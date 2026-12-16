@@ -2,6 +2,7 @@ import Combine
 import Darwin
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 P2b-1: the bundled ccpool extension and the one owner of the proxy's life cycle. Each test
 /// builds its own runtime on a temp directory, memory secrets, an ephemeral port and a fake

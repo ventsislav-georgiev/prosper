@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1259: a request follows its session's pin (ccpool v1.9.0 ccpool_proxy.py conversation() 83-85, choose() 114-147;
 // test_ccpool_proxy.py 306-333 and 426-427). #1261: a key with no usable pin is placed by the score (AgentPoolPlacementTests).

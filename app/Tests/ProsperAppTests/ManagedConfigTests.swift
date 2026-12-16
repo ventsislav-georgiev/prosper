@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #870: fakes for the ManagedConfig seams. Every root is a tempDir(); nothing here can reach the
 // real ~/.claude, ~/.config, ~/Library or the Keychain.

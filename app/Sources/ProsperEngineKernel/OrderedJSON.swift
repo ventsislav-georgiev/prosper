@@ -8,8 +8,8 @@ import Foundation
 /// turn each apply into a whole-file diff in the user's dotfiles. Strict RFC 8259 only: comments,
 /// trailing commas and duplicate keys are refused with a reason, never "fixed" on rewrite.
 /// Plain value type, no isolation.
-struct OrderedJSON: Sendable {
-    indirect enum Value: Sendable {
+package struct OrderedJSON: Sendable {
+    package indirect enum Value: Sendable {
         case object([Member])
         case array([Node])
         case string(String)
@@ -18,33 +18,39 @@ struct OrderedJSON: Sendable {
         case null
     }
 
-    struct Node: Sendable {
-        var value: Value
-        var range: Range<Int>
+    package struct Node: Sendable {
+        package var value: Value
+        package var range: Range<Int>
+
+        package init(value: Value, range: Range<Int>) { self.value = value; self.range = range }
     }
 
-    struct Member: Sendable {
-        var key: String
-        var start: Int // offset of the key's opening quote
-        var value: Node
-        var range: Range<Int> { start..<value.range.upperBound }
+    package struct Member: Sendable {
+        package var key: String
+        package var start: Int // offset of the key's opening quote
+        package var value: Node
+        package var range: Range<Int> { start..<value.range.upperBound }
+
+        package init(key: String, start: Int, value: Node) { self.key = key; self.start = start; self.value = value }
     }
 
     /// Never carries document content: a reason and a line number only.
-    struct ParseError: Error, Equatable, Sendable, CustomStringConvertible {
-        var line: Int
-        var reason: String
-        var description: String { "\(reason) (line \(line))" }
+    package struct ParseError: Error, Equatable, Sendable, CustomStringConvertible {
+        package var line: Int
+        package var reason: String
+        package var description: String { "\(reason) (line \(line))" }
     }
 
-    let bytes: [UInt8]
-    let root: Node
+    /// #2644: the UTF-8 byte order mark (ManagedTextBlock's Lines.bom reads this one).
+    package static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+    package let bytes: [UInt8]
+    package let root: Node
 
-    init(_ text: String) throws(ParseError) {
+    package init(_ text: String) throws(ParseError) {
         try self.init(bytes: Array(text.utf8))
     }
 
-    init(bytes: [UInt8]) throws(ParseError) {
+    package init(bytes: [UInt8]) throws(ParseError) {
         guard String(bytes: bytes, encoding: .utf8) != nil else {
             throw ParseError(line: 1, reason: "the file is not UTF-8 text")
         }
@@ -59,13 +65,13 @@ struct OrderedJSON: Sendable {
         self.root = root
     }
 
-    var text: String { String(decoding: bytes, as: UTF8.self) }
+    package var text: String { String(decoding: bytes, as: UTF8.self) }
     /// 3 when `bytes` start with a UTF-8 byte order mark, else 0.
-    static func markLength(_ bytes: [UInt8]) -> Int { bytes.starts(with: Lines.bom) ? Lines.bom.count : 0 }
-    var newline: String { OrderedJSON.newline(of: bytes) }
+    package static func markLength(_ bytes: [UInt8]) -> Int { bytes.starts(with: bom) ? bom.count : 0 }
+    package var newline: String { OrderedJSON.newline(of: bytes) }
 
     /// B-INFO-9: the file's majority line ending; a tie or a file with none is LF.
-    static func newline(of bytes: [UInt8]) -> String {
+    package static func newline(of bytes: [UInt8]) -> String {
         var crlf = 0, lf = 0
         for i in bytes.indices where bytes[i] == 0x0A {
             if i > 0, bytes[i - 1] == 0x0D { crlf += 1 } else { lf += 1 }
@@ -75,7 +81,7 @@ struct OrderedJSON: Sendable {
 
     // MARK: lookup
 
-    func node(at path: [String]) -> Node? {
+    package func node(at path: [String]) -> Node? {
         var node = root
         for key in path {
             guard case .object(let members) = node.value, let m = members.first(where: { $0.key == key }) else { return nil }
@@ -84,12 +90,12 @@ struct OrderedJSON: Sendable {
         return node
     }
 
-    func raw(_ node: Node) -> String { String(decoding: bytes[node.range], as: UTF8.self) }
+    package func raw(_ node: Node) -> String { String(decoding: bytes[node.range], as: UTF8.self) }
 
     // MARK: edits (each returns the new document text; the caller re-parses)
 
     /// Adds `key: value` as the last member of the object at `path`.
-    func insertingMember(_ key: String, value: Value, intoObjectAt path: [String]) -> [UInt8] {
+    package func insertingMember(_ key: String, value: Value, intoObjectAt path: [String]) -> [UInt8] {
         guard let container = node(at: path) else { return bytes }
         return insertingChild(into: container) { indent, pretty in
             OrderedJSON.quote(key) + ": " + render(value, indent: indent, pretty: pretty)
@@ -97,33 +103,33 @@ struct OrderedJSON: Sendable {
     }
 
     /// Adds `value` as the last element of the array at `path`.
-    func appendingElement(_ value: Value, toArrayAt path: [String]) -> [UInt8] {
+    package func appendingElement(_ value: Value, toArrayAt path: [String]) -> [UInt8] {
         guard let container = node(at: path) else { return bytes }
         return insertingChild(into: container) { indent, pretty in render(value, indent: indent, pretty: pretty) }
     }
 
     /// Replaces the value at `path` with `value`, rendered at that member's indentation.
-    func replacingValue(at path: [String], with value: Value) -> [UInt8] {
+    package func replacingValue(at path: [String], with value: Value) -> [UInt8] {
         guard let old = node(at: path) else { return bytes }
         let pretty = bytes.contains(0x0A)
         return splice(old.range, with: render(value, indent: lineIndent(old.range.lowerBound), pretty: pretty))
     }
 
     /// Replaces the value at `path` with raw text recorded earlier (restores it byte for byte).
-    func replacingValue(at path: [String], withRaw raw: String) -> [UInt8] {
+    package func replacingValue(at path: [String], withRaw raw: String) -> [UInt8] {
         guard let old = node(at: path) else { return bytes }
         return splice(old.range, with: raw)
     }
 
     /// Removes the member `path.last` from the object at `path.dropLast()`.
-    func removingMember(at path: [String]) -> [UInt8] {
+    package func removingMember(at path: [String]) -> [UInt8] {
         guard let key = path.last, let container = node(at: Array(path.dropLast())),
               case .object(let members) = container.value,
               let index = members.firstIndex(where: { $0.key == key }) else { return bytes }
         return removingChild(index, of: container)
     }
 
-    func removingElement(_ index: Int, fromArrayAt path: [String]) -> [UInt8] {
+    package func removingElement(_ index: Int, fromArrayAt path: [String]) -> [UInt8] {
         guard let container = node(at: path) else { return bytes }
         return removingChild(index, of: container)
     }
@@ -177,7 +183,7 @@ struct OrderedJSON: Sendable {
     }
 
     /// Leading spaces/tabs of the line that holds `offset`.
-    func lineIndent(_ offset: Int) -> String {
+    package func lineIndent(_ offset: Int) -> String {
         var start = min(offset, bytes.count)
         let first = OrderedJSON.markLength(bytes) // the mark is no indent
         while start > first, bytes[start - 1] != 0x0A { start -= 1 }
@@ -187,7 +193,7 @@ struct OrderedJSON: Sendable {
     }
 
     /// The file's own indent step, read off the root's first member; 2 spaces when it has none.
-    var indentUnit: String {
+    package var indentUnit: String {
         if case .object(let members) = root.value, let first = members.first {
             let indent = lineIndent(first.start)
             if !indent.isEmpty { return indent }
@@ -201,7 +207,7 @@ struct OrderedJSON: Sendable {
 
     // MARK: rendering, equality, hashing
 
-    static func render(_ value: Value, indent: String = "", unit: String = "  ", newline nl: String = "\n", pretty: Bool = true) -> String {
+    package static func render(_ value: Value, indent: String = "", unit: String = "  ", newline nl: String = "\n", pretty: Bool = true) -> String {
         switch value {
         case .null: return "null"
         case .bool(let b): return b ? "true" : "false"
@@ -222,7 +228,7 @@ struct OrderedJSON: Sendable {
         }
     }
 
-    static func quote(_ s: String) -> String {
+    package static func quote(_ s: String) -> String {
         var out = "\""
         for scalar in s.unicodeScalars {
             switch scalar {
@@ -242,7 +248,7 @@ struct OrderedJSON: Sendable {
 
     /// Sorted keys, compact, numbers by value: two values are deep-equal iff their canonical
     /// forms are equal. Ownership in Prosper's state is this form's SHA-256 (errata A10).
-    static func canonical(_ value: Value) -> String {
+    package static func canonical(_ value: Value) -> String {
         switch value {
         case .null, .bool, .string: return render(value, pretty: false)
         case .number(let lexeme):
@@ -257,9 +263,9 @@ struct OrderedJSON: Sendable {
         }
     }
 
-    static func hash(_ value: Value) -> String { sha256(Array(canonical(value).utf8)) }
+    package static func hash(_ value: Value) -> String { sha256(Array(canonical(value).utf8)) }
 
-    static func sha256(_ bytes: [UInt8]) -> String {
+    package static func sha256(_ bytes: [UInt8]) -> String {
         SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 }

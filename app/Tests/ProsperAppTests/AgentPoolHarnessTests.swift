@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #2004: the harness seam. ClaudeHarness holds the values the pool used before it (pinned here as literals), the
 /// old names forward to it, and a Claude-only state.json is written byte for byte as before `harness`, `kind` and the

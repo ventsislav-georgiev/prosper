@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 spec 3.6 + errata C8: the env a new Agent Session gets. Pure; no process is spawned.
 final class AgentPoolSessionEnvTests: XCTestCase {

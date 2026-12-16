@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #2012: AgentPoolMigration.migrateV1 on a temp Application Support root and a scratch defaults suite (which also holds
 /// the extension registry's record sets). No real home, defaults domain or Keychain.

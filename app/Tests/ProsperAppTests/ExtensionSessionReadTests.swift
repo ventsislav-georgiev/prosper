@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 @testable import ProsperDCH
 
 /// #2671 (Atrium port GAP-6): sessions.read {name, recent} over fake sessions and a fake read: recent clamped to

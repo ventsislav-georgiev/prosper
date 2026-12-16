@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 // #870 (spec section 2 + errata): the plain value types of the managed-config primitive.
 // Every type here is a Sendable value type with no actor isolation.

@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #920: the agents piece kind. KitRuntime over the real KitStore and a real ManagedConfig, every root (the claude: home
 // the agents land in, the config home, the state dir, the kit source) under the row's own tempDir(). Fakes only: the

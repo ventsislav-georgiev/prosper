@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1260 step A: the usage tap reads the token counts off a relayed 200 reply (Python UsageTap, ccpool_proxy.py
 // 306-351) and the end of the reply feeds AgentPoolCapacity.learn, in memory only. Pure rows over literal bodies, then

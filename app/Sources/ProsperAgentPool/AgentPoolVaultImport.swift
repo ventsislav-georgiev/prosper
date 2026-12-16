@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #871 spec 3.7: the one-time import from the Python ccpool. The vault (`{accounts: {label:
 /// {token}}}`) is read only on an explicit import call; each token goes into `AgentPoolSecrets`, is
@@ -7,47 +8,47 @@ import Foundation
 /// logs or returns a token: errors and outcomes name labels only, never quote the files.
 ///
 /// Isolation: none (an enum of static functions). Blocking file and Keychain I/O: call off main.
-enum AgentPoolVaultImport {
-    static let homeVariable = "CCPOOL_HOME"
-    static let homeDirName = ".ccpool"
-    static let vaultFileName = "vault.json"
-    static let stateFileName = "state.json"
+package enum AgentPoolVaultImport {
+    package static let homeVariable = "CCPOOL_HOME"
+    package static let homeDirName = ".ccpool"
+    package static let vaultFileName = "vault.json"
+    package static let stateFileName = "state.json"
 
     /// The ONE production path rule: `$CCPOOL_HOME/vault.json`, else `<home>/.ccpool/vault.json`.
     /// Reads nothing. One deliberate difference from the Python ccpool (QA #739 INFO-7): Python's
     /// `Path(os.environ.get(...))` reads an EMPTY variable as "" = its current directory; here an
     /// empty variable counts as unset, since the app's current directory is never the one the
     /// user ran ccpool in. (A relative value resolves against the app's directory, not theirs.)
-    static func vaultURL(home: URL, environment: [String: String]) -> URL {
+    package static func vaultURL(home: URL, environment: [String: String]) -> URL {
         let dir = environment[homeVariable].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
             ?? home.appendingPathComponent(homeDirName, isDirectory: true)
         return dir.appendingPathComponent(vaultFileName)
     }
 
-    static func stateURL(vault: URL) -> URL {
+    package static func stateURL(vault: URL) -> URL {
         vault.deletingLastPathComponent().appendingPathComponent(stateFileName)
     }
 
     /// "Move the old vault to the Trash" seam. Production: recoverable, never unlink or rm.
-    typealias Trash = @Sendable (URL) throws -> Void
-    static let moveToTrash: Trash = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    package typealias Trash = @Sendable (URL) throws -> Void
+    package static let moveToTrash: Trash = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
-    enum Choice: Equatable, Sendable { case replace, skip }
+    package enum Choice: Equatable, Sendable { case replace, skip }
 
     /// What an import would do, labels only.
-    struct Plan: Equatable, Sendable {
-        var labels: [String]
+    package struct Plan: Equatable, Sendable {
+        package var labels: [String]
         /// Labels the pool already has: each needs the caller's replace-or-skip choice.
-        var conflicts: [String]
+        package var conflicts: [String]
     }
 
-    struct Failure: Equatable, Sendable, CustomStringConvertible {
-        var label: String
-        var reason: String
-        var description: String { "\(label): \(reason)" }
+    package struct Failure: Equatable, Sendable, CustomStringConvertible {
+        package var label: String
+        package var reason: String
+        package var description: String { "\(label): \(reason)" }
     }
 
-    struct Outcome: Equatable, Sendable {
+    package struct Outcome: Equatable, Sendable {
         var imported: [String] = []
         var replaced: [String] = []
         var skipped: [String] = []
@@ -60,17 +61,17 @@ enum AgentPoolVaultImport {
         /// QA #739 INFO-2: skipped or left-alone labels whose token in the pool is not the vault's.
         var notHeld: [String] = []
         /// QA #739 INFO-3: where vault.json points when it is a symbolic link (path only).
-        var vaultLink: String?
+        package var vaultLink: String?
         /// Every vault token is now in the pool (imported, replaced, or the same token already
         /// listed): only then may the old vault go to the Trash.
-        var allHeld: Bool { failures.isEmpty && notHeld.isEmpty }
+        package var allHeld: Bool { failures.isEmpty && notHeld.isEmpty }
     }
 
     /// Why nothing was imported. Never quotes the file.
-    enum ReadError: Error, Equatable, CustomStringConvertible {
+    package enum ReadError: Error, Equatable, CustomStringConvertible {
         case unreadable, notJSON, noAccounts, tooLarge
 
-        var description: String {
+        package var description: String {
             switch self {
             case .unreadable: return "ccpool import: the old vault could not be read; nothing imported"
             case .notJSON: return "ccpool import: the old vault is not valid JSON; nothing imported"
@@ -80,22 +81,22 @@ enum AgentPoolVaultImport {
         }
     }
 
-    static let reasonNoToken = "no token in the old vault"
-    static let reasonBadLabel = "its label is too long or holds a control or invisible character; not imported"
+    package static let reasonNoToken = "no token in the old vault"
+    package static let reasonBadLabel = "its label is too long or holds a control or invisible character; not imported"
     /// Review INFO 3: an empty or blank vault label is not "too long or invisible".
-    static let reasonEmptyLabel = "its label is empty; not imported"
-    static let reasonKeychain = "the Keychain did not take the token"
-    static let reasonReadBack = "the stored token did not read back intact; not imported"
-    static let reasonState = "the account list could not be saved; not imported"
-    static let noteOrphan = "a Keychain item made for this import could not be deleted; it is listed nowhere"
-    static let noteStateUnreadable = "the old state file could not be read; cooldowns and pins were not carried"
+    package static let reasonEmptyLabel = "its label is empty; not imported"
+    package static let reasonKeychain = "the Keychain did not take the token"
+    package static let reasonReadBack = "the stored token did not read back intact; not imported"
+    package static let reasonState = "the account list could not be saved; not imported"
+    package static let noteOrphan = "a Keychain item made for this import could not be deleted; it is listed nowhere"
+    package static let noteStateUnreadable = "the old state file could not be read; cooldowns and pins were not carried"
 
     /// #1264: both files are outside data, read at most this far. A reference state of 512 pins is about 100 KiB
     /// and a vault of a few accounts a few KiB: 4 MiB is far above any real file and still cheap to hold.
-    static let maxFileBytes = 4 << 20
+    package static let maxFileBytes = 4 << 20
 
     /// nil when unreadable; `tooLarge` when above the cap (only cap + 1 bytes are ever read).
-    static func readCapped(_ url: URL) -> (data: Data?, tooLarge: Bool) {
+    package static func readCapped(_ url: URL) -> (data: Data?, tooLarge: Bool) {
         guard let h = try? FileHandle(forReadingFrom: url) else { return (nil, false) }
         defer { try? h.close() }
         let d: Data
@@ -107,7 +108,7 @@ enum AgentPoolVaultImport {
 
     /// QA #739 INFO-6: a vault label that fails the label rule is never shown or logged; the
     /// entry's place in the vault stands in for it.
-    static func shownLabel(_ label: String, at index: Int) -> String {
+    package static func shownLabel(_ label: String, at index: Int) -> String {
         AgentPoolStore.labelProblem(label) == nil ? label : "entry \(index + 1) (unusable label)"
     }
 
@@ -126,16 +127,16 @@ enum AgentPoolVaultImport {
         }
     }
 
-    struct Carried {
-        var current: String?
-        var accounts: [String: (cooldown: [String: Int], reset: [String: Int])]
+    package struct Carried {
+        package var current: String?
+        package var accounts: [String: (cooldown: [String: Int], reset: [String: Int])]
         /// Conversation key -> label (Python "pins"); valid keys only, at most AgentPoolState.pinCap.
         var pins: [String: String] = [:]
     }
 
     /// The Python state, or nil when there is none or it does not decode. #1264 (R1264-q1): only pins to an account in
     /// `known` are kept, filtered BEFORE the cap, so pins of unknown accounts never crowd out good ones.
-    static func readState(_ url: URL, known: Set<String>) -> Carried? {
+    package static func readState(_ url: URL, known: Set<String>) -> Carried? {
         guard let data = readCapped(url).data,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         func epochs(_ any: Any?) -> [String: Int] {
@@ -159,7 +160,7 @@ enum AgentPoolVaultImport {
 
     /// QA #751 INFO-6: at the Trash click, the vault again: every entry a valid label whose token
     /// the pool holds under it. Compared in memory; false when the vault cannot be read.
-    static func allHeld(vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets) -> Bool {
+    package static func allHeld(vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets) -> Bool {
         guard let entries = try? readVault(vault) else { return false }
         return entries.allSatisfy { label, token in
             guard AgentPoolStore.labelProblem(label) == nil, let token, !token.isEmpty,
@@ -169,7 +170,7 @@ enum AgentPoolVaultImport {
     }
 
     /// Reads the vault for its labels only. Nothing is written.
-    static func inspect(vault: URL, store: AgentPoolStore) throws -> Plan {
+    package static func inspect(vault: URL, store: AgentPoolStore) throws -> Plan {
         let labels = try readVault(vault).map(\.label)
         let have = store.read { Set($0.accounts.keys) }
         return Plan(labels: labels.enumerated().map { shownLabel($1, at: $0) },
@@ -180,7 +181,7 @@ enum AgentPoolVaultImport {
 
     /// Import every vault account. A label the pool already has is replaced or skipped per
     /// `choices`; with no choice it is reported back in `undecided` and left alone.
-    static func run(vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
+    package static func run(vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
                     choices: [String: Choice], now: Double) throws -> Outcome {
         let entries = try readVault(vault)
         let stateURL = stateURL(vault: vault)

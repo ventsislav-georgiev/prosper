@@ -90,12 +90,12 @@ final class ProsperEngineTargetTests: XCTestCase {
 
     // MARK: The target
 
-    /// Package.swift: the umbrella depends on exactly the kernel and the four components, ProsperApp and the tests
+    /// Package.swift: the umbrella depends on exactly the kernel and the components (#2644: ProsperAgentPool too), ProsperApp and the tests
     /// depend on it, and the package still has no product.
     func testTheUmbrellaDependsOnTheKernelAndTheComponents() throws {
         let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]\s*\)/))
-        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal""#)
+        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool""#)
         let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(app.1.contains(#""ProsperEngine","#), "ProsperApp depends on the umbrella")
         let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
@@ -108,7 +108,7 @@ final class ProsperEngineTargetTests: XCTestCase {
     /// `public` or `open`.
     func testTheUmbrellaImportsNoUIAndDeclaresNothingPublic() throws {
         let allowed: Set<String> = ["Foundation", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger",
-                                    "ProsperTerminal"]
+                                    "ProsperTerminal", "ProsperAgentPool"]
         let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/
         let text = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Engine.swift"), encoding: .utf8))
         var imports: [String] = [], seen = 0

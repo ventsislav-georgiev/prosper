@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1666 (#1664 F4a): the event record writer alone. Fake labels and tokens.
 // #1667 (F4b): the six emit sites through the proxy (AgentPoolEventWireTests below): a fake upstream on an ephemeral

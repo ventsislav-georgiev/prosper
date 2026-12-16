@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1260 step B: the learned capacity lives in state.json as numbers by Keychain id, is read back as outside data
 // (R1257-a: a bad row is dropped, never a corrupt file), and a reply that only adds pending dollars writes nothing

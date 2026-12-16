@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1677 (QA R1670 n20): the pane's "Move off an account at" below 100 % is a soft preference for new placements. A
 // reply at that share never benches the account, every account over it still serves (200, not 429), a pinned session

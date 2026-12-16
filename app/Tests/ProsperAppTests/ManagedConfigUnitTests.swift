@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #870 P1: OrderedJSON and text-block units, plus the source guards.
 final class ManagedConfigUnitTests: XCTestCase {
@@ -97,6 +99,7 @@ final class ManagedConfigUnitTests: XCTestCase {
         let forbidden = ["NSHome" + "Directory", "expandingTilde" + "InPath", "\"" + "~" + "/", "Process" + "Info.processInfo.environment"]
         let sources = swiftFiles(appDir.appendingPathComponent("Sources/ProsperApp/ManagedConfig"))
             + swiftFiles(appDir.appendingPathComponent("Sources/ProsperApp/ManagedConfigHost"))
+            + [appDir.appendingPathComponent("Sources/ProsperEngineKernel/OrderedJSON.swift")]   // #2644: the core's JSON, now the kernel's
         XCTAssertGreaterThanOrEqual(sources.count, 10)
         let tests = swiftFiles(appDir.appendingPathComponent("Tests/ProsperAppTests")).filter { $0.lastPathComponent.hasPrefix("ManagedConfig") }
         XCTAssertGreaterThanOrEqual(tests.count, 3)

@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1025: a UTF-8 byte order mark at byte 0 of a managed file stays there through insert, replace and
 /// remove of a top block, a block behind it is found, and a seed is copied byte for byte. The BOM is a

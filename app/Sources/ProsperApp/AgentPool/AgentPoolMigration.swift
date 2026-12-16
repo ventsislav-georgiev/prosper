@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 
 /// #2012 (design #2003 section 5): the one-off move of the account pool's settings from its ccpool names to the
 /// Agent Account Pool's. Not AgentPoolVaultImport (that one imports the Homebrew ccpool's vault).

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #915 (spec 3.5): host.ccpool.status() is read-only and label-level: running, port, current and each account's
 /// label, state and until. Never a token, a Keychain id, a header value or a usage figure. A temp store, memory

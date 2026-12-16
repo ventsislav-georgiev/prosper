@@ -1,0 +1,110 @@
+{
+ "entry": 2644,
+ "filter": "AgentPoolConfigTests|AgentPoolStatusTests|AgentPoolLeftoverTests|AgentPoolTargetTests",
+ "mutants": [
+  {
+   "name": "install-config-unset",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "        productionConfig = { PoolConfig.prosper() }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testInstallProsperSetsTheSeams: productionConfig() stays nil, not PoolConfig.prosper()"
+  },
+  {
+   "name": "install-sink-unset",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "        statusSink = { ExtensionPoolStatus.source = $0 }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testInstallProsperSetsTheSeams: the inert sink registers nothing, json() is the off answer"
+  },
+  {
+   "name": "install-relaunch-unset",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "        relaunchNotification = LiveStatusPublisher.updateWillRelaunch\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testInstallProsperSetsTheSeams: relaunchNotification stays nil"
+  },
+  {
+   "name": "install-folder-picker-unset",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "        AgentPoolPaneModel.folderPicker = { FolderPicker.choose(message: $0, $1) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolTargetTests.testTheFolderPickerSeamIsInertAndProsperInstallsIt: the recorder is still set after installProsper()"
+  },
+  {
+   "name": "prosper-port-moved",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "static let prosperPort: UInt16 = 8790",
+   "new": "static let prosperPort: UInt16 = 8791",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProsperConfigIsTodaysValues: cfg.port equals AgentPoolService.defaultPort (8790)"
+  },
+  {
+   "name": "production-pool-fallback",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "guard NSClassFromString(\"XCTestCase\") == nil, let pool else { return nil }",
+   "new": "guard NSClassFromString(\"XCTestCase\") == nil, let pool = pool ?? PoolConfig(directory: URL(fileURLWithPath: \"/Users/example/agentpool\"), port: 8790, keychainService: \"example.pool\", keeperPath: \"/Users/example/keeper\", launcherPath: nil) else { return nil }",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst: production(_:) never runs under XCTest, so the row reads the guard's text (no config: nothing built)"
+  },
+  {
+   "name": "production-port-not-config",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "config.port = pool.port",
+   "new": "config.port = AgentPoolService.defaultPort",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst (text row)"
+  },
+  {
+   "name": "production-keychain-not-config",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "AgentPoolKeychainSecrets(service: pool.keychainService)",
+   "new": "AgentPoolKeychainSecrets(service: \"eu.illegible.prosper.ccpool\")",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst (text row)"
+  },
+  {
+   "name": "relaunch-observer-dropped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "if let relaunch = relaunchNotification {",
+   "new": "if let relaunch = Optional<Notification.Name>.none {",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst (text row: production(_:) never runs under XCTest)"
+  },
+  {
+   "name": "live-push-sink-skipped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        statusSink(AgentPoolService.statusSource(shared?.service))\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolStatusTests.testExtensionLivePushRegistersTheOffAnswerUnderTest: the push hands the sink nothing"
+  },
+  {
+   "name": "island-session-window-own",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "static let sessionWindow: Double = PoolPlanWindow.sessionWindow",
+   "new": "static let sessionWindow: Double = 5 * 3600 + 1",
+   "expect": "killed",
+   "note": "AgentPoolTargetTests.testTheIslandForwardsToThePoolsPlanWindows"
+  },
+  {
+   "name": "island-window-not-forwarded",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "static func window(_ claim: String) -> Double { PoolPlanWindow.window(claim) }",
+   "new": "static func window(_ claim: String) -> Double { PoolPlanWindow.weekWindow }",
+   "expect": "killed",
+   "note": "AgentPoolTargetTests.testTheIslandForwardsToThePoolsPlanWindows: window(\"five_hour\") is 5 h"
+  },
+  {
+   "name": "island-fresh-not-forwarded",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "PoolPlanWindow.fresh(claim, util: util, at: at, reset: reset, now: now)",
+   "new": "PoolPlanWindow.fresh(claim, util: util, at: at, reset: reset, now: now + 7 * 86400)",
+   "expect": "killed",
+   "note": "AgentPoolTargetTests.testTheIslandForwardsToThePoolsPlanWindows: a minute-old sample reads fresh"
+  }
+ ]
+}

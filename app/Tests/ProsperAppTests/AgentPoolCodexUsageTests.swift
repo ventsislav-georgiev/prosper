@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #2010 (design #2003 sections 3 and 10, Phase 7): Refresh reads each Codex account's wham/usage, and the pane groups
 // its rows by harness. A fake usage server and a fake auth server on 127.0.0.1 port 0, memory secrets, a temp-dir store

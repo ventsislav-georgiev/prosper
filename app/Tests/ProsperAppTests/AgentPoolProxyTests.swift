@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #871: proxy checks ported from test_ccpool_proxy.py, against a fake upstream on an ephemeral
 // loopback port. No network, no production port (errata C4), dummy tokens only (C5). Every test

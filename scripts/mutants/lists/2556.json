@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "place-no-pace-scale",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "/ Double((sessions[n]?.count ?? 0) + 1) * pace\n",
    "new": "/ Double((sessions[n]?.count ?? 0) + 1)\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "place-no-pace-floor",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
    "new": "let over = util >= share || util >= nearFullFiveHour",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "place-no-spent-tier",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "util >= 1 || pace <= 0 ? 2 :",
    "new": "util >= 1 ? 2 :",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "route-drops-usage",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "now: now, share: share, usage: usage,\n                                         harness: harness) else {",
    "new": "now: now, share: share, usage: [:],\n                                         harness: harness) else {",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "conn-no-usage",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "let usage = store.usageSamples()",
    "new": "let usage: [String: AgentPoolUsageSample] = [:]",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "pace-reads-five-hour",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "for claim in harness.claims(for: model) where claim != fiveHour {",
    "new": "for claim in harness.claims(for: model) {",
    "expect": "killed",
@@ -52,15 +52,15 @@
   },
   {
    "name": "pace-no-left-cap",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
-   "old": "reset[claim].map { min(1, (Double($0) - now) / AgentPlanUsage.weekWindow) } ?? 1",
-   "new": "reset[claim].map { (Double($0) - now) / AgentPlanUsage.weekWindow } ?? 1",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "reset[claim].map { min(1, (Double($0) - now) / PoolPlanWindow.weekWindow) } ?? 1",
+   "new": "reset[claim].map { (Double($0) - now) / PoolPlanWindow.weekWindow } ?? 1",
    "expect": "killed",
    "filter": "AgentPoolPlacementTests"
   },
   {
    "name": "pace-no-left",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "pace = min(pace, (1 - used) / left)",
    "new": "pace = min(pace, (1 - used))",
    "expect": "killed",
@@ -68,23 +68,23 @@
   },
   {
    "name": "pace-no-reset-half-week",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
-   "old": "/ AgentPlanUsage.weekWindow) } ?? 1\n",
-   "new": "/ AgentPlanUsage.weekWindow) } ?? 0.5\n",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "/ PoolPlanWindow.weekWindow) } ?? 1\n",
+   "new": "/ PoolPlanWindow.weekWindow) } ?? 0.5\n",
    "expect": "killed",
    "filter": "AgentPoolPlacementTests"
   },
   {
    "name": "pace-ignores-freshness",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
-   "old": "guard let used = AgentPlanUsage.fresh(claim, util: sample.util, at: sample.at, reset: reset, now: now)?.value else { continue }",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "guard let used = PoolPlanWindow.fresh(claim, util: sample.util, at: sample.at, reset: reset, now: now)?.value else { continue }",
    "new": "guard let used = sample.util[claim] else { continue }",
    "expect": "killed",
    "filter": "AgentPoolPlacementTests"
   },
   {
    "name": "replace-requires-unified",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "if replayable, quotaCheck, replacedFrom == nil, attempts < maxAttempts, head.flatMap({ harness.pinKey($0) }) != nil {",
    "new": "if replayable, quotaCheck, replacedFrom == nil, attempts < maxAttempts, head.flatMap({ harness.pinKey($0) }) != nil, ex.unified {",
    "expect": "killed",

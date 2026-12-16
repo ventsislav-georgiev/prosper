@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "reader-unset-reads-codex",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "store.string(forKey: Key.agentIslandCodexCommand) ?? \"\"",
    "new": "store.string(forKey: Key.agentIslandCodexCommand) ?? \"codex\"",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "pool-reads-the-app-accessor",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolPaneModel.swift",
    "old": "let c = EngineSettings.current.agentIslandCodexCommand",
    "new": "let c = Preferences.agentIslandCodexCommand",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "pool-runtime-gains-an-accessor",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
    "old": "        extensionsDir?.appending(path: \"ccpool/bin/ccpool-launch\").path\n",
    "new": "        _ = Preferences.sessionBackendPath\n        return extensionsDir?.appending(path: \"ccpool/bin/ccpool-launch\").path\n",
    "expect": "killed",

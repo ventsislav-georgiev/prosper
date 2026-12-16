@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1482 (#1183 R1): the usage record. Literal rows through the proxy (a UsageTapStub upstream on an ephemeral loopback
 // port, fake secrets, a fixed store clock, the wait recorder installed FIRST, the record under the row's tempDir()), then

@@ -3,45 +3,45 @@ import Foundation
 /// #2005 (design #2003, phase 2): Codex in ChatGPT mode against chatgpt.com/backend-api/codex, auth and upstream only.
 /// A request under `/codex` uses it; Claude stays at the root. #2006 (phase 3): limits, claims, the 429 bench, pins, the
 /// usage tap and prices.
-struct AgentPoolCodexHarness: PoolHarness {
-    static let id = "codex"
+package struct AgentPoolCodexHarness: PoolHarness {
+    package static let id = "codex"
     /// The one login kind Phase 2 routes (the operator ruled out API-key accounts).
-    static let chatgptKind = "codex-chatgpt"
-    static let upstream = URL(string: "https://chatgpt.com/backend-api/codex")!
-    static let pathPrefix = "/codex"
+    package static let chatgptKind = "codex-chatgpt"
+    package static let upstream = URL(string: "https://chatgpt.com/backend-api/codex")!
+    package static let pathPrefix = "/codex"
     /// Today's set plus the client's OpenAI credential and account headers. originator, version, session_id,
     /// OpenAI-Beta and User-Agent pass through untouched.
-    static let stripRequest = ClaudeHarness.stripRequest.union(["chatgpt-account-id", "openai-organization", "openai-project", "cookie"])
+    package static let stripRequest = ClaudeHarness.stripRequest.union(["chatgpt-account-id", "openai-organization", "openai-project", "cookie"])
 
     /// The path (and query) under the Codex upstream when `path` is `/codex` or under `/codex/` (or `/codex?...`),
     /// else nil: the request is not Codex's.
-    static func rest(of path: String) -> String? {
+    package static func rest(of path: String) -> String? {
         guard path.hasPrefix(pathPrefix) else { return nil }
         let rest = String(path.dropFirst(pathPrefix.count))
         return rest.isEmpty || rest.hasPrefix("/") || rest.hasPrefix("?") ? rest : nil
     }
 
     /// The default limit id: `x-codex-<slot>-...`. Another id's claims carry its prefix and never bench.
-    static let defaultLimit = "codex"
-    static let slots = ["primary", "secondary"]
+    package static let defaultLimit = "codex"
+    package static let slots = ["primary", "secondary"]
     /// Header field -> its part of a slot. `reset-after-seconds` is from older builds (design section 3).
-    static let fields = ["used-percent", "window-minutes", "reset-at", "reset-after-seconds"]
-    static let reachedHeader = "x-codex-rate-limit-reached-type"
+    package static let fields = ["used-percent", "window-minutes", "reset-at", "reset-after-seconds"]
+    package static let reachedHeader = "x-codex-rate-limit-reached-type"
     /// Both windows are account-wide: every model draws on both.
-    static let claimsAll = [AgentPoolCore.fiveHour, "seven_day"]
-    static let displayOrder = claimsAll
-    static let display = [AgentPoolCore.fiveHour: "5h", "seven_day": "week"]
+    package static let claimsAll = [AgentPoolCore.fiveHour, "seven_day"]
+    package static let displayOrder = claimsAll
+    package static let display = [AgentPoolCore.fiveHour: "5h", "seven_day": "week"]
     /// The 429 body is read up to this many bytes (only on a 429).
-    static let bodyCap = 4096
+    package static let bodyCap = 4096
     /// (family, input, output, cached input) $/MTok, matched by substring, first hit wins; an unknown model takes the
     /// last row. shortcut: list prices as of 2026-11, update when OpenAI changes them
-    static let prices: [(family: String, input: Double, output: Double, read: Double)] = [
+    package static let prices: [(family: String, input: Double, output: Double, read: Double)] = [
         ("codex-mini-latest", 1.5, 6, 0.375), ("gpt-5-pro", 15, 120, 15), ("mini", 0.25, 2, 0.025),
         ("nano", 0.05, 0.4, 0.005), ("gpt-5", 1.25, 10, 0.125),
     ]
 
     /// The claim a window of `minutes` is: 300 five_hour, 10080 seven_day, else `window_<n>m`.
-    static func claim(minutes: Int) -> String {
+    package static func claim(minutes: Int) -> String {
         switch minutes {
         case 300: return AgentPoolCore.fiveHour
         case 10080: return "seven_day"
@@ -51,7 +51,7 @@ struct AgentPoolCodexHarness: PoolHarness {
 
     /// The pane word of a Codex claim: "5h", "week", `window_<n>m` as "<n/1440>d" or "<n/60>h" (else "<n>m"); a
     /// prefixed claim keeps its limit id ("other.5h"). Anything else is shown as itself.
-    static func displayName(_ claim: String) -> String {
+    package static func displayName(_ claim: String) -> String {
         if let dot = claim.lastIndex(of: ".") {
             return String(claim[..<dot]) + "." + displayName(String(claim[claim.index(after: dot)...]))
         }
@@ -69,7 +69,7 @@ struct AgentPoolCodexHarness: PoolHarness {
     /// `x-<limit id>-{primary,secondary}-{used-percent,window-minutes,reset-at,reset-after-seconds}` -> claim rows,
     /// named by window, never by slot. A value that is not a sane number is dropped; a slot with no usable window
     /// cannot be named and goes to `unknown` ("<id>-<slot>"). Other headers (credits, reached-type) are ignored here.
-    static func parseLimits(_ headers: [String: String], now: Double) -> (limits: [String: AgentPoolLimit], unknown: [String]) {
+    package static func parseLimits(_ headers: [String: String], now: Double) -> (limits: [String: AgentPoolLimit], unknown: [String]) {
         var groups: [String: [String: String]] = [:]   // "<id>-<slot>" -> field -> value
         for (rawKey, value) in headers {
             let key = rawKey.lowercased()
@@ -111,7 +111,7 @@ struct AgentPoolCodexHarness: PoolHarness {
     }
 
     /// Claims that may bench: the default limit id's only (another id's are recorded and shown, never bench).
-    static func benchable(_ limits: [String: AgentPoolLimit]) -> [String: AgentPoolLimit] {
+    package static func benchable(_ limits: [String: AgentPoolLimit]) -> [String: AgentPoolLimit] {
         limits.filter { !$0.key.contains(".") }
     }
 
@@ -119,7 +119,7 @@ struct AgentPoolCodexHarness: PoolHarness {
     /// header, or a body (the first `bodyCap` bytes) whose error.type is usage_limit_reached. Then the reset: the
     /// body's resets_at, its resets_in_seconds, the reset of the fullest default window, else nil (the caller's
     /// fallback). `spent` false: a throttle.
-    static func spent429(headers: [String: String], body: Data, now: Double) -> (spent: Bool, reset: Int?) {
+    package static func spent429(headers: [String: String], body: Data, now: Double) -> (spent: Bool, reset: Int?) {
         let err = ((try? JSONSerialization.jsonObject(with: body.prefix(bodyCap))) as? [String: Any])?["error"] as? [String: Any]
         let reached = !(headers[reachedHeader]?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
         guard reached || err?["type"] as? String == "usage_limit_reached" else { return (false, nil) }
@@ -136,13 +136,13 @@ struct AgentPoolCodexHarness: PoolHarness {
 
     /// #2015: whether a 400 body (its first `bodyCap` bytes) names encrypted content in error.type or error.code. The
     /// exact word is unknown (`invalid_encrypted_content` is not in Codex 0.167.2), so any "encrypted" counts.
-    static func encryptedError(_ body: Data) -> Bool {
+    package static func encryptedError(_ body: Data) -> Bool {
         guard let err = ((try? JSONSerialization.jsonObject(with: body.prefix(bodyCap))) as? [String: Any])?["error"] as? [String: Any]
         else { return false }
         return ["type", "code"].contains { (err[$0] as? String)?.lowercased().contains("encrypted") == true }
     }
 
-    enum EncryptedStrip: Equatable {
+    package enum EncryptedStrip: Equatable {
         case stripped(Data, removed: Int, kept: Int)
         /// A compaction item, or an item other than reasoning with encrypted_content: stripping would lose history.
         case blocked
@@ -152,7 +152,7 @@ struct AgentPoolCodexHarness: PoolHarness {
 
     /// #2015: the Responses request body without its `reasoning` items that carry encrypted_content (sealed by the
     /// account that made them). The other items keep their order; the rest of the body is unchanged.
-    static func stripEncrypted(_ body: Data) -> EncryptedStrip {
+    package static func stripEncrypted(_ body: Data) -> EncryptedStrip {
         guard var obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let input = obj["input"] as? [Any]
         else { return .nothing }
         var kept: [Any] = []
@@ -168,20 +168,20 @@ struct AgentPoolCodexHarness: PoolHarness {
         return .stripped(out, removed: input.count - kept.count, kept: kept.count)
     }
 
-    var id: String { Self.id }
-    var upstream: URL { Self.upstream }
-    var stripRequest: Set<String> { Self.stripRequest }
-    var displayOrder: [String] { Self.displayOrder }
-    var display: [String: String] { Self.display }
-    var prices: [(family: String, input: Double, output: Double, read: Double)] { Self.prices }
+    package var id: String { Self.id }
+    package var upstream: URL { Self.upstream }
+    package var stripRequest: Set<String> { Self.stripRequest }
+    package var displayOrder: [String] { Self.displayOrder }
+    package var display: [String: String] { Self.display }
+    package var prices: [(family: String, input: Double, output: Double, read: Double)] { Self.prices }
     // shortcut: P2 stub, Phase 6 routes codex sessions by argv (design section 9); nothing reads this rule yet
-    var env: (key: String, programs: Set<String>) { ("", []) }
+    package var env: (key: String, programs: Set<String>) { ("", []) }
 
-    func accepts(kind: String?) -> Bool { kind == Self.chatgptKind }
+    package func accepts(kind: String?) -> Bool { kind == Self.chatgptKind }
 
     /// False (nothing set) for an item that does not decode or lacks either field: the caller skips the account as
     /// it does a missing token, so no empty or raw bearer goes out.
-    func authorize(_ req: inout URLRequest, token: String) -> Bool {
+    package func authorize(_ req: inout URLRequest, token: String) -> Bool {
         // #2007: the item is a CodexCredential (design section 4); the #2005 two-field shape still decodes.
         guard let item = CodexCredential.decode(token) else { return false }
         req.setValue("Bearer \(item.accessToken)", forHTTPHeaderField: "Authorization")
@@ -189,35 +189,37 @@ struct AgentPoolCodexHarness: PoolHarness {
         return true
     }
 
-    func parseLimits(_ headers: [String: String]) -> (limits: [String: AgentPoolLimit], unknown: [String]) {
+    package func parseLimits(_ headers: [String: String]) -> (limits: [String: AgentPoolLimit], unknown: [String]) {
         Self.parseLimits(headers, now: Date().timeIntervalSince1970)
     }
-    func claims(for model: String?) -> [String] { Self.claimsAll }
-    func isKnownModel(_ model: String?) -> Bool { !(model ?? "").isEmpty }
+    package func claims(for model: String?) -> [String] { Self.claimsAll }
+    package func isKnownModel(_ model: String?) -> Bool { !(model ?? "").isEmpty }
     /// `codex/<session_id>`, else `codex/<conversation_id>`; outside data, so nil unless the whole key passes
     /// validPinKey. Never logged. `x-codex-turn-state` is the server's stickiness header, relayed, never a key.
-    func pinKey(_ head: AgentPoolRequestHead) -> String? {
+    package func pinKey(_ head: AgentPoolRequestHead) -> String? {
         guard let sid = [head.header("session_id"), head.header("conversation_id")].compactMap({ $0 }).first(where: { !$0.isEmpty })
         else { return nil }
         let key = "codex/" + sid
         return AgentPoolState.validPinKey(key) ? key : nil
     }
-    func usageTap(contentType: String?) -> AgentPoolUsageTap { AgentPoolUsageTap(contentType: contentType, codex: true) }
+    package func usageTap(contentType: String?) -> AgentPoolUsageTap { AgentPoolUsageTap(contentType: contentType, codex: true) }
     /// Codex sends no quota check.
-    func isQuotaCheck(_ obj: [String: Any]?) -> Bool { false }
+    package func isQuotaCheck(_ obj: [String: Any]?) -> Bool { false }
 
     // MARK: Refresh probe (#2010, design sections 3 and 10)
 
     /// The keeper that holds each login's refresh chain (the service's own). nil: the probe uses the stored item as it
     /// is and never refreshes. The probe itself never refreshes nor writes the Keychain: a second refresher kills the chain.
-    var keeper: CodexTokenKeeper? = nil
+    package var keeper: CodexTokenKeeper? = nil
+
+    package init(keeper: CodexTokenKeeper? = nil) { self.keeper = keeper }
 
     /// The usage answer is read up to this many bytes; a longer one is refused.
-    static let usageCap = 64 << 10
+    package static let usageCap = 64 << 10
 
     /// `<chatgpt base>/backend-api/wham/usage`, next to the Codex upstream `<chatgpt base>/backend-api/codex`.
     // shortcut: no fallback `POST /responses` probe (its headers are the answer); add it if wham/usage starts failing
-    static func usageURL(codexUpstream: URL) -> URL {
+    package static func usageURL(codexUpstream: URL) -> URL {
         codexUpstream.deletingLastPathComponent().appendingPathComponent("wham/usage")
     }
 
@@ -231,7 +233,7 @@ struct AgentPoolCodexHarness: PoolHarness {
     /// reset_after_seconds}` as the header fields `parseLimits` reads, so a window gets its claim by its length through
     /// the one window->claim map. A missing window is absent; a field that is not a number is dropped. With
     /// `rate_limit.limit_reached` the fullest window is rejected. `missing` names the key the answer lacked, never a value.
-    static func parseUsage(_ data: Data, now: Double) -> (limits: [String: AgentPoolLimit], credits: String?, missing: String?) {
+    package static func parseUsage(_ data: Data, now: Double) -> (limits: [String: AgentPoolLimit], credits: String?, missing: String?) {
         guard data.count <= usageCap else { return ([:], nil, "an answer under 64 KiB") }
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ([:], nil, "a JSON object") }
         let credits = creditsText(obj["credits"])
@@ -256,7 +258,7 @@ struct AgentPoolCodexHarness: PoolHarness {
 
     /// UNVERIFIED shape (design section 3: has_credits, unlimited, balance as a number or numeric text): "unlimited
     /// credits", "credits $<balance>", else nil. Display only: credits never keep an account routable (Q7).
-    static func creditsText(_ v: Any?) -> String? {
+    package static func creditsText(_ v: Any?) -> String? {
         guard let c = v as? [String: Any] else { return nil }
         func flag(_ k: String) -> Bool? { (c[k] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? $0.boolValue : nil } }
         if flag("unlimited") == true { return "unlimited credits" }
@@ -268,7 +270,7 @@ struct AgentPoolCodexHarness: PoolHarness {
 
     /// One GET of the usage answer with the login in `item`, no refresh. A non-2xx is a Probe with that status and no
     /// limits (a 3xx is never followed: the token reaches no other host).
-    static func usage(item: String, base: URL, timeout: TimeInterval) async -> (probe: AgentPoolUsage.Probe?, missing: String?) {
+    package static func usage(item: String, base: URL, timeout: TimeInterval) async -> (probe: AgentPoolUsage.Probe?, missing: String?) {
         guard let login = CodexCredential.decode(item) else { return (nil, "a login item that decodes") }
         let url = usageURL(codexUpstream: base)
         // Under XCTest chatgpt.com (and every OpenAI host) is never dialled, so no token can leave in a test.
@@ -299,14 +301,14 @@ struct AgentPoolCodexHarness: PoolHarness {
         return (AgentPoolUsage.Probe(status: http.statusCode, limits: parsed.limits, credits: parsed.credits), nil)
     }
 
-    func probe(token: String, base: URL, timeout: TimeInterval) async -> AgentPoolUsage.Probe? {
+    package func probe(token: String, base: URL, timeout: TimeInterval) async -> AgentPoolUsage.Probe? {
         await Self.usage(item: token, base: base, timeout: timeout).probe
     }
 
     /// The proxy's rules through the keeper: a login due (exp within 1 h, last refresh over 7 days) is refreshed first;
     /// a 401 gets one keeper refresh and one retry. A refused refresh token is a sign-out the keeper has stamped: the
     /// answer is a 401, so Refresh says so and the row reads "sign in again".
-    func probe(token: String, id: String, label: String, base: URL, timeout: TimeInterval, logger: AgentPoolLogger) async -> AgentPoolUsage.Probe? {
+    package func probe(token: String, id: String, label: String, base: URL, timeout: TimeInterval, logger: AgentPoolLogger) async -> AgentPoolUsage.Probe? {
         var item = token
         if let keeper, let c = CodexCredential.decode(item), CodexTokenKeeper.due(c, now: Date().timeIntervalSince1970) {
             switch await Self.refresh(keeper, id: id, stale: c.accessToken) {

@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 private final class LeftoverCounter: @unchecked Sendable {
     private let lock = NSLock()

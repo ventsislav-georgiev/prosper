@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1326: account-pool leftovers carried from P2b-1. (a) a rename relabels the Keychain item, (b) an ended hold
 /// leaves state.json on the next write, (d) a lost listener stays lost until Start. (c) lives in

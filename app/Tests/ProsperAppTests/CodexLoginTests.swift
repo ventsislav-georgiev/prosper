@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #2008: adding a Codex (ChatGPT) account. A fake runner stands for `codex login --device-auth` (no real codex, no
 /// ~/.codex, no OpenAI host), memory secrets for the Keychain, a temp-dir store for state.json.

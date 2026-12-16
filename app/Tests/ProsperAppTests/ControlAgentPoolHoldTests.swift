@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1862: ccpool.hold / ccpool.release over a pane rig (temp store, memory secrets, fake labels, the service never
 /// started, no port or home of the real pool). Both go through the pane's own hold and release, with undo.

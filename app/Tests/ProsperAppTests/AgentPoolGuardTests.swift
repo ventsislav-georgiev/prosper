@@ -2,6 +2,7 @@ import Network
 import Security
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 guards: the Keychain query shape (no SecItem call), the production port and upstream never
 /// touched by tests (errata C4/C5), loopback-only listener, no call site outside AgentPool/ in P1.
@@ -12,6 +13,16 @@ final class AgentPoolGuardTests: XCTestCase {
     private func swiftFiles(under dir: URL) -> [URL] {
         let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)
         return (e?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+    }
+
+    /// #2644: the pool's sources: the ProsperAgentPool target and the app's AgentPool/ folder (the pane, its views, the
+    /// migration, the control verbs and Prosper's PoolConfig). Both must be found, so a moved folder cannot pass empty.
+    private func poolFiles() -> [URL] {
+        let target = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperAgentPool"))
+        let app = swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool"))
+        XCTAssertTrue(target.contains { $0.lastPathComponent == "AgentPoolService.swift" }, "the guard read ProsperAgentPool's sources")
+        XCTAssertTrue(app.contains { $0.lastPathComponent == "AgentPoolPane.swift" }, "the guard read the app's AgentPool folder")
+        return target + app
     }
 
     private func ccpoolTestFiles() -> [URL] {
@@ -105,7 +116,7 @@ final class AgentPoolGuardTests: XCTestCase {
                 hits.insert("\(f.lastPathComponent): \((text as NSString).substring(with: m.range))")
             }
         }
-        XCTAssertFalse(swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool")).isEmpty, "the guard found the sources")
+        XCTAssertFalse(poolFiles().isEmpty, "the guard found the sources")
         XCTAssertEqual(hits, ["AppDelegate.swift: AgentPoolRuntime", "AppDelegate.swift: AgentPoolMigration", "SettingsWindow.swift: AgentPoolRuntime", "SettingsWindow.swift: AgentPoolPane",
                               "AgentIslandController.swift: AgentPoolRuntime", "AgentNewSession.swift: AgentPool",
                               "AgentNewSession.swift: AgentPoolRuntime", "ControlAgentPool.swift: AgentPoolControl"])
@@ -123,7 +134,7 @@ final class AgentPoolGuardTests: XCTestCase {
 
     // P2a: the Python ccpool's path names exist once, in the one path rule (AgentPoolVaultImport.vaultURL).
     func testAgentPoolPythonPathsNamedOnce() throws {
-        let files = swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool"))
+        let files = poolFiles()
         let all = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         // ("state.json" is also Prosper's own store file, so it is not counted.)
         for literal in ["\"vault" + ".json\"", "\"." + "ccpool\"", "\"CCPOOL" + "_HOME\""] {
@@ -135,7 +146,7 @@ final class AgentPoolGuardTests: XCTestCase {
     func testAgentPoolSourcesUseNoModalUIOrGlobalEvents() throws {
         let needles = ["NSAlert" + "(", "NSOpen" + "Panel", "NSMenu" + "(", "CGEvent" + "Post", "NSPaste" + "board", "runModal"]
         var hits: [String] = []
-        for f in swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool")) {
+        for f in poolFiles() {
             let text = try String(contentsOf: f, encoding: .utf8)
             hits += needles.filter { text.contains($0) }.map { "\(f.lastPathComponent): \($0)" }
         }
@@ -173,7 +184,7 @@ final class AgentPoolGuardTests: XCTestCase {
 
     // X16: a connection never holds its service unowned; a released service must not crash a request.
     func testAgentPoolNoUnownedReferences() throws {
-        let files = swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool"))
+        let files = poolFiles()
         XCTAssertFalse(files.isEmpty)
         let hits = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("unowned") }.map(\.lastPathComponent)
         XCTAssertEqual(hits, [])
@@ -201,7 +212,7 @@ final class AgentPoolGuardTests: XCTestCase {
         XCTAssertTrue(AgentPoolListener.isListeningTCP(l.fd), "listening (libproc; getsockopt SO_ACCEPTCONN is ENOPROTOOPT on Darwin)")
         XCTAssertNotEqual(fcntl(l.fd, F_GETFL) & O_NONBLOCK, 0)
         XCTAssertNotEqual(fcntl(l.fd, F_GETFD) & FD_CLOEXEC, 0)
-        let all = try swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool")).map { try String(contentsOf: $0, encoding: .utf8) }.joined()
+        let all = try poolFiles().map { try String(contentsOf: $0, encoding: .utf8) }.joined()
         XCTAssertFalse(all.contains("SO_REUSE" + "PORT,"), "no AgentPool source sets SO_REUSEPORT")
     }
 }

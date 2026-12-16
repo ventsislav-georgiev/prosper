@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #915 (spec B24, B26): the ccpool extension's shipped POSIX sh scripts, run under /bin/sh against listeners on
 /// ephemeral loopback ports (CCPOOL_PORT is always set; the default port is never dialled). TOOL is a scratch sh

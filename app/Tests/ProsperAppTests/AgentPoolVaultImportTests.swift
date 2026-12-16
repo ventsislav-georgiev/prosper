@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 spec 3.7: the one-time import from the Python ccpool, against a fixture vault in a temp
 /// dir. Never the real ccpool home, never the Keychain (AgentPoolMemorySecrets), dummy tokens only.

@@ -2,25 +2,25 @@ import Foundation
 import Network
 
 /// The request line and headers of one client request.
-struct AgentPoolRequestHead: Sendable {
-    var method: String
-    var path: String
+package struct AgentPoolRequestHead: Sendable {
+    package var method: String
+    package var path: String
     /// In arrival order, original case.
-    var headers: [(name: String, value: String)]
+    package var headers: [(name: String, value: String)]
 
-    func header(_ name: String) -> String? {
+    package func header(_ name: String) -> String? {
         headers.first { $0.name.lowercased() == name }?.value
     }
 
-    enum Parse {
+    package enum Parse {
         case head(AgentPoolRequestHead, contentLength: Int, rest: Data)
         case bad(String)
     }
 
-    static let maxHead = 64 << 10
+    package static let maxHead = 64 << 10
 
     /// nil while the header block is incomplete.
-    static func parse(_ buffer: Data) -> Parse? {
+    package static func parse(_ buffer: Data) -> Parse? {
         guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else {
             return buffer.count > maxHead ? .bad("request header too large") : nil
         }
@@ -48,46 +48,46 @@ struct AgentPoolRequestHead: Sendable {
 }
 
 /// One upstream attempt. Late callbacks of a superseded attempt are dropped by identity.
-final class AgentPoolExchange: AgentPoolUpstreamHandler, @unchecked Sendable {
-    enum Mode { case deciding, snippet, streaming }
-    weak var connection: AgentPoolConnection?
-    let label: String
-    let accountID: String
-    let retried: Bool
+package final class AgentPoolExchange: AgentPoolUpstreamHandler, @unchecked Sendable {
+    package enum Mode { case deciding, snippet, streaming }
+    package weak var connection: AgentPoolConnection?
+    package let label: String
+    package let accountID: String
+    package let retried: Bool
     /// #1259: the account came from a pin (AgentPoolCore.route), not from `pick`.
-    let followedPin: Bool
-    var task: URLSessionDataTask?
-    var mode = Mode.deciding
-    var snippet = Data()
-    var pendingNote = ""
+    package let followedPin: Bool
+    package var task: URLSessionDataTask?
+    package var mode = Mode.deciding
+    package var snippet = Data()
+    package var pendingNote = ""
     /// #1263: the reason words and the response header names (already through the name rule) of that note.
-    var pendingReason = ""
-    var responseHeaders = ""
+    package var pendingReason = ""
+    package var responseHeaders = ""
     /// The upstream x-should-retry word of that note ("true", "false", "absent" or "other").
-    var shouldRetry = "absent"
+    package var shouldRetry = "absent"
     /// The private part of that note: the model and the upstream body (QA #733 INFO-3).
-    var pendingPrivate = ""
+    package var pendingPrivate = ""
     /// The upstream Retry-After of a pass-through 429, handed on to the client (P2a follow-up a).
-    var retryAfter: String?
+    package var retryAfter: String?
     /// #1878: that 429 carried the unified rate-limit headers (an account-level refusal); without them upstream refused
     /// the request itself, and neither a re-place nor a shun helps.
-    var unified = false
-    var suspended = false
+    package var unified = false
+    package var suspended = false
     /// #1260, #1482: reads the usage off every relayed reply (the record); `fiveHour` is set only where learn runs
     /// (a 200 that is not a quota check). The status and the rate-limit rows go to the usage record.
-    var tap: AgentPoolUsageTap?
-    var fiveHour: AgentPoolLimit?
-    var status = 0
-    var limits: [String: AgentPoolLimit] = [:]
+    package var tap: AgentPoolUsageTap?
+    package var fiveHour: AgentPoolLimit?
+    package var status = 0
+    package var limits: [String: AgentPoolLimit] = [:]
     /// #2006: a Codex 429's response headers, kept for its spent check once the body snippet is in.
-    var upstreamHeaders: [String: String] = [:]
+    package var upstreamHeaders: [String: String] = [:]
     /// #2015: a Codex 400 after an account move, its head held back while its body is read for an encrypted-content error.
-    var held400 = false
+    package var held400 = false
     /// #2007: the Codex access token this attempt sent (never logged), and whether its login can refresh.
-    var codexAccess: String?
-    var canRefresh = false
+    package var codexAccess: String?
+    package var canRefresh = false
 
-    init(connection: AgentPoolConnection, label: String, accountID: String, retried: Bool, followedPin: Bool) {
+    package init(connection: AgentPoolConnection, label: String, accountID: String, retried: Bool, followedPin: Bool) {
         self.connection = connection
         self.label = label
         self.accountID = accountID
@@ -95,17 +95,17 @@ final class AgentPoolExchange: AgentPoolUpstreamHandler, @unchecked Sendable {
         self.followedPin = followedPin
     }
 
-    func upstreamResponse(_ response: HTTPURLResponse, decide: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+    package func upstreamResponse(_ response: HTTPURLResponse, decide: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         guard let c = connection else { return decide(.cancel) }
         c.queue.async { c.onResponse(self, response, decide: decide) }
     }
 
-    func upstreamData(_ data: Data) {
+    package func upstreamData(_ data: Data) {
         guard let c = connection else { return }
         c.queue.async { c.onData(self, data) }
     }
 
-    func upstreamDone(_ error: Error?, reused: Bool) {
+    package func upstreamDone(_ error: Error?, reused: Bool) {
         guard let c = connection else { return }
         c.queue.async { c.onDone(self, error, reused: reused) }
     }
@@ -113,40 +113,40 @@ final class AgentPoolExchange: AgentPoolUpstreamHandler, @unchecked Sendable {
 
 /// One client connection: parse one request, relay it, close (B18: the downstream connection is
 /// closed per response). Every method below runs on `queue`.
-final class AgentPoolConnection: @unchecked Sendable {
+package final class AgentPoolConnection: @unchecked Sendable {
     /// Hop-by-hop headers plus the ones the proxy owns (B10). The client's own credential never
     /// goes upstream. accept-encoding: URLSession decodes what it asked for, so it asks itself.
-    static let stripRequest = ClaudeHarness.stripRequest
+    package static let stripRequest = ClaudeHarness.stripRequest
     /// content-encoding: URLSession hands over decoded bytes, so the upstream's encoding no longer applies.
-    static let stripResponse: Set<String> = ["connection", "transfer-encoding", "content-length", "keep-alive",
+    package static let stripResponse: Set<String> = ["connection", "transfer-encoding", "content-length", "keep-alive",
                                              "content-encoding"]
     /// Flow control: suspend the upstream task while this much is queued for a slow client.
-    static let highWater = 4 << 20
-    static let lowWater = 1 << 20
+    package static let highWater = 4 << 20
+    package static let lowWater = 1 << 20
     /// How much of a streamed (above-cap) body is read before picking, to find the model.
-    static let modelScan = 64 << 10
+    package static let modelScan = 64 << 10
     /// At most this much of an upstream error body reaches the log (B28).
-    static let snippetCap = 200
+    package static let snippetCap = 200
     /// At most this many bytes of a client model name or an upstream Retry-After reach the log.
-    static let logFieldCap = 64
+    package static let logFieldCap = 64
 
-    static func capped(_ s: String) -> String { String(decoding: s.utf8.prefix(logFieldCap), as: UTF8.self) }
+    package static func capped(_ s: String) -> String { String(decoding: s.utf8.prefix(logFieldCap), as: UTF8.self) }
 
     /// #2004: Claude's request rules live in ClaudeHarness; these names forward to them.
-    static let oauthBeta = ClaudeHarness.oauthBeta
-    static func withOAuthBeta(_ list: String?) -> String { ClaudeHarness.withOAuthBeta(list) }
+    package static let oauthBeta = ClaudeHarness.oauthBeta
+    package static func withOAuthBeta(_ list: String?) -> String { ClaudeHarness.withOAuthBeta(list) }
 
     /// #1256 delay seam: run `go` on `queue` after `seconds`. Tests install a recorder that records the
     /// seconds and continues at once; no test runs this default.
-    nonisolated(unsafe) static var throttleWait: @Sendable (_ seconds: Int, _ queue: DispatchQueue,
+    package nonisolated(unsafe) static var throttleWait: @Sendable (_ seconds: Int, _ queue: DispatchQueue,
                                                             _ go: @escaping @Sendable () -> Void) -> Void = { seconds, queue, go in
         queue.asyncAfter(deadline: .now() + .seconds(seconds), execute: go)
     }
 
-    static func isQuotaCheck(_ obj: [String: Any]?) -> Bool { ClaudeHarness.isQuotaCheck(obj) }
-    static func pinKey(_ head: AgentPoolRequestHead) -> String? { ClaudeHarness.pinKey(head) }
+    package static func isQuotaCheck(_ obj: [String: Any]?) -> Bool { ClaudeHarness.isQuotaCheck(obj) }
+    package static func pinKey(_ head: AgentPoolRequestHead) -> String? { ClaudeHarness.pinKey(head) }
 
-    let queue = DispatchQueue(label: "com.prosper.ccpool.conn")
+    package let queue = DispatchQueue(label: "com.prosper.ccpool.conn")
     /// #1675: the client socket (AgentPoolFDTransport in production; NWConnection before).
     private let conn: AgentPoolTransport
     // X16: the dependencies are held strongly, never the service: a callback that outlives the
@@ -215,7 +215,7 @@ final class AgentPoolConnection: @unchecked Sendable {
     private var startedAt = 0.0
     private var routed = "pick"
 
-    init(conn: AgentPoolTransport, config: AgentPoolServiceConfig, store: AgentPoolStore, secrets: AgentPoolSecrets, logger: AgentPoolLogger,
+    package init(conn: AgentPoolTransport, config: AgentPoolServiceConfig, store: AgentPoolStore, secrets: AgentPoolSecrets, logger: AgentPoolLogger,
          upstream: AgentPoolUpstream, boundPort: UInt16, record: AgentPoolUsageRecord? = nil, events: AgentPoolEventRecord? = nil,
          keeper: CodexTokenKeeper? = nil, onClose: @escaping @Sendable (ObjectIdentifier) -> Void) {
         self.conn = conn
@@ -240,7 +240,7 @@ final class AgentPoolConnection: @unchecked Sendable {
     /// Errata E6: only a local, non-browser caller is served. Host must appear once and be
     /// 127.0.0.1 or localhost, with or without the bound port; any Origin header is refused
     /// (DNS rebinding reads health and relays; a simple cross-origin POST spends quota).
-    static func admits(_ head: AgentPoolRequestHead, port: UInt16) -> Bool {
+    package static func admits(_ head: AgentPoolRequestHead, port: UInt16) -> Bool {
         let hosts = head.headers.filter { $0.name.lowercased() == "host" }.map { $0.value.lowercased() }
         guard hosts.count == 1, let host = hosts.first else { return false }
         guard head.header("origin") == nil else { return false }
@@ -248,12 +248,12 @@ final class AgentPoolConnection: @unchecked Sendable {
         return allowed.contains(host)
     }
 
-    func start() {
+    package func start() {
         conn.start(queue: queue) { [weak self] in self?.close() }
         receive()
     }
 
-    func close() {
+    package func close() {
         guard !closed else { return }
         closed = true
         if retryingThrottle != nil, exchange == nil { log.note(nil, "client left during a throttle wait; no retry") }
@@ -374,7 +374,7 @@ final class AgentPoolConnection: @unchecked Sendable {
     }
 
     /// Best-effort top-level "model" from the start of a JSON body too large to parse whole.
-    static func scanModel(_ prefix: Data) -> String? {
+    package static func scanModel(_ prefix: Data) -> String? {
         let text = String(decoding: prefix, as: UTF8.self)
         guard let r = text.range(of: #""model"\s*:\s*"([^"\\]{1,200})""#, options: .regularExpression) else { return nil }
         let m = text[r]
@@ -596,7 +596,7 @@ final class AgentPoolConnection: @unchecked Sendable {
         }
     }
 
-    func onResponse(_ ex: AgentPoolExchange, _ response: HTTPURLResponse, decide: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+    package func onResponse(_ ex: AgentPoolExchange, _ response: HTTPURLResponse, decide: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         guard ex === exchange, !closed else { return decide(.cancel) }
         retryingThrottle = nil
         let label = ex.label
@@ -749,7 +749,7 @@ final class AgentPoolConnection: @unchecked Sendable {
         decide(.allow)
     }
 
-    func onData(_ ex: AgentPoolExchange, _ data: Data) {
+    package func onData(_ ex: AgentPoolExchange, _ data: Data) {
         guard ex === exchange, !closed else { return }
         switch ex.mode {
         case .deciding: return
@@ -786,11 +786,11 @@ final class AgentPoolConnection: @unchecked Sendable {
     /// B17, QA #733 F1: resend only a request that went out on a REUSED (pooled) connection the far
     /// end had closed (URLSessionTaskMetrics said so), once, with a body that can be sent again.
     /// A fresh connection that drops may have run the request: resending would spend quota twice.
-    static func shouldResend(_ code: URLError.Code?, retried: Bool, streamed: Bool, reused: Bool) -> Bool {
+    package static func shouldResend(_ code: URLError.Code?, retried: Bool, streamed: Bool, reused: Bool) -> Bool {
         code == .networkConnectionLost && !retried && !streamed && reused
     }
 
-    func onDone(_ ex: AgentPoolExchange, _ error: Error?, reused: Bool) {
+    package func onDone(_ ex: AgentPoolExchange, _ error: Error?, reused: Bool) {
         guard ex === exchange, !closed else { return }
         switch ex.mode {
         case .deciding:
@@ -1088,12 +1088,12 @@ final class AgentPoolConnection: @unchecked Sendable {
 
     // MARK: Loopback control (#1674)
 
-    static let holdPath = "/ccpool/hold"
-    static let clearPath = "/ccpool/clear"
-    static let controlRoutes = [holdPath, clearPath]
+    package static let holdPath = "/ccpool/hold"
+    package static let clearPath = "/ccpool/clear"
+    package static let controlRoutes = [holdPath, clearPath]
     /// A custom header forces a browser preflight, which the proxy never grants; admits() already refuses any Origin.
-    static let controlHeader = "x-ccpool-control"
-    static let controlBodyCap = 4 << 10
+    package static let controlHeader = "x-ccpool-control"
+    package static let controlBodyCap = 4 << 10
 
     /// POST /ccpool/hold?label=&hours= and POST /ccpool/clear?label=: the pane's Hold and Release, the same store calls.
     private func control(_ route: String, _ h: AgentPoolRequestHead, bodyLength: Int) {
@@ -1145,7 +1145,7 @@ final class AgentPoolConnection: @unchecked Sendable {
         sendComplete(200, contentType: "application/json", body: AgentPoolService.healthBody(store: store))
     }
 
-    func fail(_ status: Int, _ message: String, type: String, headers: [(String, String)] = []) {
+    package func fail(_ status: Int, _ message: String, type: String, headers: [(String, String)] = []) {
         let obj: [String: Any] = ["type": "error", "error": ["type": type, "message": "ccpool: \(message)"]]
         let body = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data()
         sendComplete(status, contentType: "application/json", body: body, headers: headers)
@@ -1160,7 +1160,7 @@ final class AgentPoolConnection: @unchecked Sendable {
         conn.send(out) { [weak self] _ in self?.close() }
     }
 
-    static func reason(_ status: Int) -> String {
+    package static func reason(_ status: Int) -> String {
         switch status {
         case 200: return "OK"
         case 400: return "Bad Request"
@@ -1174,27 +1174,27 @@ final class AgentPoolConnection: @unchecked Sendable {
 
 extension AgentPoolState {
     /// #1190 INFO-2: the label the account with Keychain id `id` carries now; nil once it is gone.
-    func label(ofID id: String) -> String? { accounts.first { $0.value.id == id }?.key }
+    package func label(ofID id: String) -> String? { accounts.first { $0.value.id == id }?.key }
 }
 
 /// #1263: the public part of a throughput 429 line. Every piece of outside data is a count, a fixed word, or a header
 /// name that passed the fixed rule; a header value, a model name, a body byte and a session id never get here.
-enum AgentPoolThrottleShape {
+package enum AgentPoolThrottleShape {
     /// ccpool v1.9.0 ccpool_proxy.py ROUTINE (602-606): the response headers every reply carries.
-    static let routine: Set<String> = ["date", "content-type", "content-length", "connection", "server", "request-id", "cf-ray",
+    package static let routine: Set<String> = ["date", "content-type", "content-length", "connection", "server", "request-id", "cf-ray",
                                        "via", "cf-cache-status", "x-robots-tag", "strict-transport-security",
                                        "anthropic-organization-id", "x-envoy-upstream-service-time", "retry-after"]
     /// ccpool_proxy.py PREFIX (59): the rate-limit headers the pool reads.
-    static let routinePrefix = "anthropic-ratelimit-unified-"
+    package static let routinePrefix = "anthropic-ratelimit-unified-"
     /// Request values chosen from a small set (the public API values; the reference prints them raw): else "other".
-    static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
-    static let speeds: Set<String> = ["standard", "fast"]
-    static let maxTokensLimit: Int64 = 1 << 20
-    static let nameMax = 40
-    static let namesShown = 8
+    package static let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+    package static let speeds: Set<String> = ["standard", "fast"]
+    package static let maxTokensLimit: Int64 = 1 << 20
+    package static let nameMax = 40
+    package static let namesShown = 8
 
     /// An integer (not a bool, not a float) in 1...maxTokensLimit, else "none". NSNumber: no Int() of outside text.
-    static func maxTokens(_ obj: [String: Any]?) -> String {
+    package static func maxTokens(_ obj: [String: Any]?) -> String {
         guard let n = obj?["max_tokens"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
               !["f", "d"].contains(String(cString: n.objCType)) else { return "none" }
         let v = n.int64Value
@@ -1208,16 +1208,16 @@ enum AgentPoolThrottleShape {
     }
 
     /// "bytes=N; max_tokens=X; effort=E; speed=S"; `obj` nil (a body above the replay cap, never parsed) reads "none".
-    static func request(bytes: Int, _ obj: [String: Any]?) -> String {
+    package static func request(bytes: Int, _ obj: [String: Any]?) -> String {
         let effort = (obj?["output_config"] as? [String: Any])?["effort"]
         return "bytes=\(max(0, bytes)); max_tokens=\(maxTokens(obj)); effort=\(word(effort, efforts)); speed=\(word(obj?["speed"], speeds))"
     }
 
-    static let betaMax = 120
+    package static let betaMax = 120
 
     /// The request's anthropic-beta list for the log: only letters, digits and "._,-" kept (flag names are public API
     /// words; spaces and anything else are dropped), cut at 120 bytes with a trailing "+"; "none" when absent or empty.
-    static func beta(_ value: String?) -> String {
+    package static func beta(_ value: String?) -> String {
         let kept = String(decoding: (value ?? "").utf8.filter {
             ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5a) || ($0 >= 0x61 && $0 <= 0x7a) || $0 == 0x2d || $0 == 0x2e || $0 == 0x5f || $0 == 0x2c
         }, as: UTF8.self)
@@ -1226,13 +1226,13 @@ enum AgentPoolThrottleShape {
     }
 
     /// #1878: the upstream error.type words the log may print; anything else is "other".
-    static let errorTypes: Set<String> = ["rate_limit_error", "overloaded_error", "api_error", "invalid_request_error",
+    package static let errorTypes: Set<String> = ["rate_limit_error", "overloaded_error", "api_error", "invalid_request_error",
                                           "permission_error", "authentication_error", "not_found_error", "request_too_large"]
 
     /// #1878: the body's error.type as a fixed word: an allow-listed type, else "other"; "none" when the held snippet
     /// (at most snippetCap bytes, so possibly cut mid-body) has no `"error":{..."type":"..."` to read. A scan, not a JSON
     /// parse: the real bodies are longer than the snippet. The message text is never returned.
-    static func errorType(_ snippet: Data) -> String {
+    package static func errorType(_ snippet: Data) -> String {
         let text = String(decoding: snippet.prefix(AgentPoolConnection.snippetCap), as: UTF8.self)
         guard let m = text.firstMatch(of: #/"error"\s*:\s*\{[^{}]*?"type"\s*:\s*"([^"\\]{0,64})"/#) else { return "none" }
         let word = String(m.1)
@@ -1240,7 +1240,7 @@ enum AgentPoolThrottleShape {
     }
 
     /// The upstream x-should-retry value as a fixed word: "true", "false", "absent" (no header) or "other".
-    static func shouldRetry(_ value: String?) -> String {
+    package static func shouldRetry(_ value: String?) -> String {
         guard let value else { return "absent" }
         let v = value.trimmingCharacters(in: .whitespaces).lowercased()
         return v == "true" || v == "false" ? v : "other"
@@ -1249,7 +1249,7 @@ enum AgentPoolThrottleShape {
     /// The unusual response header names (not ROUTINE, no rate-limit prefix) that pass the name rule: ASCII letters,
     /// digits and "-", 1...40 characters, lowercased, sorted, at most 8 printed then " +N more"; names that fail the
     /// rule are only counted ("; odd-headers=K"). "-" when none.
-    static func headers(_ names: [String]) -> String {
+    package static func headers(_ names: [String]) -> String {
         var good = Set<String>(), odd = 0
         for raw in names {
             let ok = !raw.isEmpty && raw.utf8.count <= nameMax && raw.utf8.allSatisfy {

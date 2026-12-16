@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871: ports of the Python ccpool unit checks (test_ccpool.py, ccpool.py selection/exhaustion
 /// rules) against the pure core. Clock injected; dummy tokens only.

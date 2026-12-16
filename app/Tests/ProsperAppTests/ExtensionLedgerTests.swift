@@ -3,6 +3,7 @@ import ProsperExtensionKit
 import SQLite3
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #2663: ledger.questions and ledger.changed (docs/extension-api-v2.md section 4, phase 5b) over temp SQLite files
 /// built here with the agent kit's questions table, a scratch grant store and scratch path settings, a fake watcher and

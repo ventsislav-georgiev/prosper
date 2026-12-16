@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1278 step B: an account whose token answers 401 on /v1/messages leaves routing (persisted in accounts.<label>.refused)
 // until a 2xx reply, Release or a new token; every account refused: one is tried anyway (not for a move, never over a

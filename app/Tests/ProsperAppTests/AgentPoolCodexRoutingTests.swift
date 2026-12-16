@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #2009 (design #2003 phase 6, section 9): a new `codex` session reaches the pool by argv `-c` words, and the pane says
 /// when routed Codex sessions never reach it. Pure values, an injected clock and an unstarted service: no process runs,

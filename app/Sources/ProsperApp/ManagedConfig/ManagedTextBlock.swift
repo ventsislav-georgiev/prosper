@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #870 (spec 2.2): a marker-delimited text block owned by one (extension, piece).
 /// Insert and remove are exact inverses, so a removal leaves the file byte-identical to what it
@@ -119,7 +120,7 @@ enum ManagedTextBlock {
 /// A UTF-8 byte order mark at byte 0 belongs to no line (#1025): line 0 starts after it, so a
 /// marker behind it is found and a splice at line 0 keeps it. Plain value type, no isolation.
 struct Lines {
-    static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+    static let bom: [UInt8] = OrderedJSON.bom
     let bytes: [UInt8]
     private(set) var starts: [Int] = []
 

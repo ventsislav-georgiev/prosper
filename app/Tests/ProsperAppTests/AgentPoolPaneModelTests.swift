@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 final class AgentPoolTestClock: @unchecked Sendable {
     private let lock = NSLock()

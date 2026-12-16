@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 import ProsperEngineKernel
 
 /// #2644 (docs/prosper-as-library.md section 3 step 8): what Prosper hands its account pool. The pool component hard-codes
@@ -31,10 +32,12 @@ extension AgentPoolStore {
 
 extension AgentPoolRuntime {
     /// #2644: Prosper's launch wiring, before the first live push: the pool Prosper builds, host.ccpool.status()'s
-    /// source, and Sparkle's relaunch notice (an update's relaunch keeps the port).
+    /// source, Sparkle's relaunch notice (an update's relaunch keeps the port) and the folder chooser.
     static func installProsper() {
         productionConfig = { PoolConfig.prosper() }
         statusSink = { ExtensionPoolStatus.source = $0 }
         relaunchNotification = LiveStatusPublisher.updateWillRelaunch
+        // The Codex import's CODEX_HOME chooser (a folder panel: app UI the pool does not reach itself).
+        AgentPoolPaneModel.folderPicker = { FolderPicker.choose(message: $0, $1) }
     }
 }

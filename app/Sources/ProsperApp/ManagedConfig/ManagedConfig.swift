@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProsperEngineKernel
 
 /// #870 (spec 2.5): a computed change set. `plan` is pure; `ManagedConfig.apply(_:)` asks consent
 /// and writes it. Plain value type, no isolation.

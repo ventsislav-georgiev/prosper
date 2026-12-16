@@ -3,47 +3,47 @@ import Foundation
 
 /// #1483 (#1183 R2): the usage record's reader (spec 3.5) and the five aggregations of the stats view (spec 3.6), as pure
 /// functions over decoded rows. Every row is outside data: one that does not decode is skipped and counted, never fatal.
-struct AgentPoolUsageEntry: Equatable, Sendable {
-    struct Tokens: Equatable, Sendable {
-        var input: Int
-        var output: Int
-        var cacheRead: Int
-        var cacheWrite5m: Int
-        var cacheWrite1h: Int
-        var total: Int { input + output + cacheRead + cacheWrite5m + cacheWrite1h }
+package struct AgentPoolUsageEntry: Equatable, Sendable {
+    package struct Tokens: Equatable, Sendable {
+        package var input: Int
+        package var output: Int
+        package var cacheRead: Int
+        package var cacheWrite5m: Int
+        package var cacheWrite1h: Int
+        package var total: Int { input + output + cacheRead + cacheWrite5m + cacheWrite1h }
     }
-    struct Claim: Equatable, Sendable {
-        var u: Double?
-        var r: Double?
-        var s: String?
+    package struct Claim: Equatable, Sendable {
+        package var u: Double?
+        package var r: Double?
+        package var s: String?
     }
-    var t: Double
-    var acct: String
-    var model: String
-    var sess: String?
-    var agent: String?
-    var path: String
-    var st: Int
-    var ms: Int
-    var done: Bool
-    var qc: Bool
-    var att: Int
-    var thr: Int
-    var mv: Bool
-    var routed: String
+    package var t: Double
+    package var acct: String
+    package var model: String
+    package var sess: String?
+    package var agent: String?
+    package var path: String
+    package var st: Int
+    package var ms: Int
+    package var done: Bool
+    package var qc: Bool
+    package var att: Int
+    package var thr: Int
+    package var mv: Bool
+    package var routed: String
     /// #2042: absent (a file from before) reads as claude; an unknown id is kept as written.
-    var harness: String = ClaudeHarness.id
-    var tokens: Tokens?
-    var lim: [String: Claim]
+    package var harness: String = ClaudeHarness.id
+    package var tokens: Tokens?
+    package var lim: [String: Claim]
 }
 
-enum AgentPoolUsageSkip: String, CaseIterable, Sendable {
+package enum AgentPoolUsageSkip: String, CaseIterable, Sendable {
     case tooLong, notJSON, version, missing, type, number, utilization, epoch, harness
 }
 
-enum AgentPoolUsageRange: Sendable {
+package enum AgentPoolUsageRange: Sendable {
     case hour, day, week, fortnight
-    var seconds: Double {
+    package var seconds: Double {
         switch self {
         case .hour: return 3600   // #1899: the limits popover's pace
         case .day: return 86_400
@@ -53,33 +53,33 @@ enum AgentPoolUsageRange: Sendable {
     }
 }
 
-struct AgentPoolUsageReadResult: Equatable, Sendable {
+package struct AgentPoolUsageReadResult: Equatable, Sendable {
     /// Rows inside the range, oldest first.
-    var rows: [AgentPoolUsageEntry] = []
-    var skipped: [AgentPoolUsageSkip: Int] = [:]
+    package var rows: [AgentPoolUsageEntry] = []
+    package var skipped: [AgentPoolUsageSkip: Int] = [:]
     /// Own day files that were not read (a symlink, a folder, a pipe or one that would not open).
-    var filesNotRead = 0
+    package var filesNotRead = 0
     /// The row cap was reached: later lines were not read.
-    var truncated = false
-    var skippedTotal: Int { skipped.values.reduce(0, +) }
+    package var truncated = false
+    package var skippedTotal: Int { skipped.values.reduce(0, +) }
 }
 
-enum AgentPoolUsageReader {
-    static let lineMax = 4 << 10
-    static let rowsMax = 500_000
+package enum AgentPoolUsageReader {
+    package static let lineMax = 4 << 10
+    package static let rowsMax = 500_000
     /// A count (tokens, ms, status, attempts) above this is not believed; it also keeps every sum far inside Int.
-    static let countMax = 1e12
-    static let epochMax = 253_402_300_800.0
-    static let utilMax = 10.0
-    static let stringMax = 256
+    package static let countMax = 1e12
+    package static let epochMax = 253_402_300_800.0
+    package static let utilMax = 10.0
+    package static let stringMax = 256
     private static let kinds = ["in", "out", "cr", "cw5", "cw1"]
 
     /// Off main. `maxRows` is the cap on lines examined (good or bad); a seam for tests, 500,000 in production.
-    static func read(directory: URL, range: AgentPoolUsageRange, now: Double, maxRows: Int = rowsMax) async -> AgentPoolUsageReadResult {
+    package static func read(directory: URL, range: AgentPoolUsageRange, now: Double, maxRows: Int = rowsMax) async -> AgentPoolUsageReadResult {
         await Task.detached { readNow(directory: directory, range: range, now: now, maxRows: maxRows) }.value
     }
 
-    static func readNow(directory: URL, range: AgentPoolUsageRange, now: Double, maxRows: Int = rowsMax) -> AgentPoolUsageReadResult {
+    package static func readNow(directory: URL, range: AgentPoolUsageRange, now: Double, maxRows: Int = rowsMax) -> AgentPoolUsageReadResult {
         var result = AgentPoolUsageReadResult()
         guard now.isFinite, now >= range.seconds, now < epochMax else { return result }
         let since = now - range.seconds
@@ -142,12 +142,12 @@ enum AgentPoolUsageReader {
         _ = finish()
     }
 
-    struct Bad: Error { var reason: AgentPoolUsageSkip }
+    package struct Bad: Error { var reason: AgentPoolUsageSkip }
 
     private static func fail<T>(_ r: AgentPoolUsageSkip) -> Result<T, Bad> { .failure(Bad(reason: r)) }
 
     /// One line to a row; the first thing wrong decides the reason.
-    static func decode(_ line: Data) -> Result<AgentPoolUsageEntry, Bad> {
+    package static func decode(_ line: Data) -> Result<AgentPoolUsageEntry, Bad> {
         guard let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return fail(.notJSON) }
         guard let v = obj["v"] else { return fail(.missing) }
         guard let vn = number(v) else { return fail(.type) }
@@ -235,7 +235,7 @@ enum AgentPoolUsageReader {
     }
 
     /// UTC `YYYY-MM-DD` of an epoch (callers keep it in 0..<epochMax).
-    static func dayString(_ t: Double) -> String {
+    package static func dayString(_ t: Double) -> String {
         var secs = time_t(t)
         var tmv = tm()
         gmtime_r(&secs, &tmv)
@@ -245,32 +245,38 @@ enum AgentPoolUsageReader {
 
 // MARK: the five aggregations (spec 3.6). Rows come oldest first, as `read` returns them.
 
-struct AgentPoolUsageTotals: Equatable, Sendable {
-    var input = 0, cacheWrite5m = 0, cacheWrite1h = 0, cacheRead = 0, output = 0
-    var requests = 0
-    var total: Int { input + cacheWrite5m + cacheWrite1h + cacheRead + output }
-    mutating func add(_ k: AgentPoolUsageEntry.Tokens) {
+package struct AgentPoolUsageTotals: Equatable, Sendable {
+    package var input = 0, cacheWrite5m = 0, cacheWrite1h = 0, cacheRead = 0, output = 0
+    package var requests = 0
+    package var total: Int { input + cacheWrite5m + cacheWrite1h + cacheRead + output }
+    package mutating func add(_ k: AgentPoolUsageEntry.Tokens) {
         input += k.input; cacheWrite5m += k.cacheWrite5m; cacheWrite1h += k.cacheWrite1h; cacheRead += k.cacheRead; output += k.output
+    }
+
+    /// The memberwise init, `package` (the app's AgentPoolControl starts an empty total).
+    package init(input: Int = 0, cacheWrite5m: Int = 0, cacheWrite1h: Int = 0, cacheRead: Int = 0, output: Int = 0, requests: Int = 0) {
+        self.input = input; self.cacheWrite5m = cacheWrite5m; self.cacheWrite1h = cacheWrite1h; self.cacheRead = cacheRead
+        self.output = output; self.requests = requests
     }
 }
 
-enum AgentPoolUsageGroup: Sendable { case account, model, session, harness }
+package enum AgentPoolUsageGroup: Sendable { case account, model, session, harness }
 
-enum AgentPoolUsageStats {
-    struct Point: Equatable, Sendable { var t: Double; var value: Double }
-    struct Marker: Equatable, Sendable { var t: Double; var reset: Double }
-    struct UtilizationSeries: Equatable, Sendable {
-        var acct: String
+package enum AgentPoolUsageStats {
+    package struct Point: Equatable, Sendable { package var t: Double; package var value: Double }
+    package struct Marker: Equatable, Sendable { package var t: Double; package var reset: Double }
+    package struct UtilizationSeries: Equatable, Sendable {
+        package var acct: String
         /// "five_hour" or "seven_day".
-        var window: String
-        var points: [Point]
-        var resets: [Marker]
+        package var window: String
+        package var points: [Point]
+        package var resets: [Marker]
     }
 
     /// 1. Per (account, window): the plotted value is the running maximum of `u` inside one reset value and starts over when
     /// the reset changes; a marker at the first row of each later reset. A row without both `u` and `r` for the window is
     /// not plotted (no reset to group it under). Quota checks count.
-    static func utilization(_ rows: [AgentPoolUsageEntry]) -> [UtilizationSeries] {
+    package static func utilization(_ rows: [AgentPoolUsageEntry]) -> [UtilizationSeries] {
         struct Key: Hashable { var acct: String; var window: String }
         var out: [Key: UtilizationSeries] = [:]
         var state: [Key: (reset: Double, max: Double)] = [:]
@@ -294,7 +300,7 @@ enum AgentPoolUsageStats {
 
     /// 2. Tokens by kind per account, model or session; quota checks and rows without usage left out. A row without a
     /// session has no bar in the session grouping.
-    static func tokens(_ rows: [AgentPoolUsageEntry], by group: AgentPoolUsageGroup) -> [(key: String, totals: AgentPoolUsageTotals)] {
+    package static func tokens(_ rows: [AgentPoolUsageEntry], by group: AgentPoolUsageGroup) -> [(key: String, totals: AgentPoolUsageTotals)] {
         var out: [String: AgentPoolUsageTotals] = [:]
         for row in rows where !row.qc {
             guard let k = row.tokens else { continue }
@@ -311,18 +317,18 @@ enum AgentPoolUsageStats {
         return out.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 
-    struct CachePoint: Equatable, Sendable {
-        var t: Double
+    package struct CachePoint: Equatable, Sendable {
+        package var t: Double
         /// cr / (in + cr + cw5 + cw1)
-        var rate: Double
-        var acct: String
+        package var rate: Double
+        package var acct: String
         /// The session's account differs from its previous request's.
-        var moved: Bool
+        package var moved: Bool
     }
 
     /// 3. Per session, oldest first; quota checks left out (a one-token probe with no cache would plot a 0 % dip and could set `moved`). A row with no usage or an empty denominator is not a point and does not set the
     /// session's previous account.
-    static func cacheHitRate(_ rows: [AgentPoolUsageEntry]) -> [(sess: String, points: [CachePoint])] {
+    package static func cacheHitRate(_ rows: [AgentPoolUsageEntry]) -> [(sess: String, points: [CachePoint])] {
         var out: [String: [CachePoint]] = [:]
         for row in rows where !row.qc {
             guard let s = row.sess, let k = row.tokens else { continue }
@@ -334,20 +340,20 @@ enum AgentPoolUsageStats {
         return out.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 
-    struct SessionSummary: Equatable, Sendable {
-        var sess: String
-        var totals: AgentPoolUsageTotals
-        var accounts: [String]
+    package struct SessionSummary: Equatable, Sendable {
+        package var sess: String
+        package var totals: AgentPoolUsageTotals
+        package var accounts: [String]
         /// Agent id ("" is the main conversation) with its own totals, biggest first.
-        var agents: [(agent: String, totals: AgentPoolUsageTotals)]
-        static func == (a: Self, b: Self) -> Bool {
+        package var agents: [(agent: String, totals: AgentPoolUsageTotals)]
+        package static func == (a: Self, b: Self) -> Bool {
             a.sess == b.sess && a.totals == b.totals && a.accounts == b.accounts
                 && a.agents.map { $0.agent } == b.agents.map { $0.agent } && a.agents.map { $0.totals } == b.agents.map { $0.totals }
         }
     }
 
     /// 4. Sessions by total tokens, biggest first (ties by id), at most `limit`; quota checks left out as in 2.
-    static func topSessions(_ rows: [AgentPoolUsageEntry], limit: Int = 20) -> [SessionSummary] {
+    package static func topSessions(_ rows: [AgentPoolUsageEntry], limit: Int = 20) -> [SessionSummary] {
         var totals: [String: AgentPoolUsageTotals] = [:]
         var accts: [String: Set<String>] = [:]
         var agents: [String: [String: AgentPoolUsageTotals]] = [:]
@@ -366,17 +372,17 @@ enum AgentPoolUsageStats {
         }
     }
 
-    struct FinishPoint: Equatable, Sendable {
-        var model: String
-        var day: String
-        var median: Double
-        var p90: Double
-        var count: Int
+    package struct FinishPoint: Equatable, Sendable {
+        package var model: String
+        package var day: String
+        package var median: Double
+        package var p90: Double
+        package var count: Int
     }
 
     /// 5. Per model per UTC day: median (the mean of the middle two for an even count) and 90th percentile (nearest rank)
     /// of `ms`, over `st` 200, `done`, not `qc`.
-    static func finishTimes(_ rows: [AgentPoolUsageEntry]) -> [FinishPoint] {
+    package static func finishTimes(_ rows: [AgentPoolUsageEntry]) -> [FinishPoint] {
         struct Key: Hashable { var model: String; var day: String }
         var groups: [Key: [Int]] = [:]
         for row in rows where row.st == 200 && row.done && !row.qc {

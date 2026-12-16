@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "clear-added",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolPaneModel.swift",
    "old": "            codexLines = []   // #2164: the card goes back to its plain form\n",
    "new": "",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "clear-cancelled",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolPaneModel.swift",
    "old": "            notice = \"Codex login cancelled; nothing added.\"\n            codexLines = []\n",
    "new": "            notice = \"Codex login cancelled; nothing added.\"\n",
    "expect": "killed",

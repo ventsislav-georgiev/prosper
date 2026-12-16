@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1672: a fake upstream on 127.0.0.1:<ephemeral> that streams slowly: each reply sends its head and first chunk, then
 /// waits for one release() before the rest and the end of the stream. No network, dummy tokens only.

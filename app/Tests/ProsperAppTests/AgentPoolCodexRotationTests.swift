@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #2006 (design #2003, phase 3): Codex limits, claims, the 429 bench and rotation, pins, the usage tap and prices.
 // A fake upstream on 127.0.0.1 port 0 answers per pool account (by the access token it sees); memory secrets, a

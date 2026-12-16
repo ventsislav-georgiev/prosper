@@ -4,49 +4,49 @@
  "mutants": [
   {
    "name": "shun-ignores-unified",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "if routed == \"place\", ex.unified {",
    "new": "if routed == \"place\" {",
    "expect": "killed"
   },
   {
    "name": "unified-always-true",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "ex.unified = unified",
    "new": "ex.unified = true",
    "expect": "killed"
   },
   {
    "name": "unified-always-false",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "ex.unified = unified",
    "new": "ex.unified = false",
    "expect": "killed"
   },
   {
    "name": "error-word-no-allowlist",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "return errorTypes.contains(word) ? word : \"other\"",
    "new": "return word",
    "expect": "killed"
   },
   {
    "name": "error-word-whole-snippet",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "String(decoding: snippet.prefix(AgentPoolConnection.snippetCap), as: UTF8.self)",
    "new": "String(decoding: snippet, as: UTF8.self)",
    "expect": "killed"
   },
   {
    "name": "error-word-cap-65",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "([^\"\\\\]{0,64})",
    "new": "([^\"\\\\]{0,65})",
    "expect": "killed"
   },
   {
    "name": "error-not-logged",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift",
    "old": "+ \"; error=\" + AgentPoolThrottleShape.errorType(ex.snippet) + \"; attempt=",
    "new": "+ \"; error=none; attempt=",
    "expect": "killed"

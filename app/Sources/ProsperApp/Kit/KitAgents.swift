@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 // #920: the agents piece kind's install half. An agent file goes to <claude>/agents/<name>.md byte for byte (the live copy's
 // bytes: the validator refused every placeholder, so the render left them as shipped). The ownership record is

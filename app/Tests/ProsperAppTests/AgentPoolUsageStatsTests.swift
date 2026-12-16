@@ -4,6 +4,7 @@ import Charts
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1484 (#1183 R3): the Usage history card. Literal rows written to a record folder under the row's tempDir() (fake
 // accounts "id-a" = Example Org A, "id-b" = Example Org B, one removed id; sessions s-0001...), read through the real

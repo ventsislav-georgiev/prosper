@@ -3,22 +3,22 @@ import Foundation
 /// #871 B20/B21: ask Anthropic directly what an account's quota is. One minimal completion per
 /// account, straight to the upstream base (never through ANTHROPIC_BASE_URL), so nothing between
 /// can forge a header. For the explicit Refresh only: never polled. No UI wiring in P1.
-enum AgentPoolUsage {
-    static let probeModel = ClaudeHarness.probeModel
-    static let marker = ClaudeHarness.marker
+package enum AgentPoolUsage {
+    package static let probeModel = ClaudeHarness.probeModel
+    package static let marker = ClaudeHarness.marker
 
-    struct Probe: Equatable, Sendable {
-        var status: Int
-        var limits: [String: AgentPoolLimit]
+    package struct Probe: Equatable, Sendable {
+        package var status: Int
+        package var limits: [String: AgentPoolLimit]
         /// #2010: a Codex account's credits as the pane shows them ("credits $12.50", "unlimited credits"); display only.
         var credits: String? = nil
     }
 
-    struct Row: Equatable, Sendable {
-        var label: String
+    package struct Row: Equatable, Sendable {
+        package var label: String
         /// nil: the probe could not answer (network error, or no rate-limit headers), never "healthy".
-        var limits: [String: AgentPoolLimit]?
-        var status: Int?
+        package var limits: [String: AgentPoolLimit]?
+        package var status: Int?
         /// Claims the probe found spent (now benched).
         var spent: [String: Int] = [:]
         /// Cooldowns still in force that the probe cannot see (holds, long Retry-After benches).
@@ -27,19 +27,19 @@ enum AgentPoolUsage {
         var credits: String? = nil
     }
 
-    struct Report: Equatable, Sendable {
-        var rows: [Row]
-        var pool: [AgentPoolCore.PoolCell]
+    package struct Report: Equatable, Sendable {
+        package var rows: [Row]
+        package var pool: [AgentPoolCore.PoolCell]
     }
 
     /// nil on a network error. A 401/403 comes back as a Probe with that status (spec 3.4: "Token rejected").
-    static func probe(token: String, base: URL, model: String = probeModel, timeout: TimeInterval = 30) async -> Probe? {
+    package static func probe(token: String, base: URL, model: String = probeModel, timeout: TimeInterval = 30) async -> Probe? {
         await ClaudeHarness.probe(token: token, base: base, model: model, timeout: timeout)
     }
 
     /// Probe every account in order, bench what the probe says is spent, record rollovers, and
     /// compute the pool headroom row. Costs one call per account.
-    static func refresh(store: AgentPoolStore, secrets: AgentPoolSecrets, base: URL, logger: AgentPoolLogger,
+    package static func refresh(store: AgentPoolStore, secrets: AgentPoolSecrets, base: URL, logger: AgentPoolLogger,
                         threshold: Double = AgentPoolCore.exhaustedDefault, harness: any PoolHarness = ClaudeHarness()) async -> Report {
         var rows: [Row] = []
         var live: [AgentPoolCore.LiveAccount] = []
@@ -113,7 +113,7 @@ enum AgentPoolUsage {
     /// #2010: Refresh for every harness in `runs`, in order, each against its own base; a harness with no account
     /// probes nothing. One report: the rows of all, the pool row of the first harness that has one (two harnesses'
     /// cells share claim names and never add up).
-    static func refresh(store: AgentPoolStore, secrets: AgentPoolSecrets, runs: [(harness: any PoolHarness, base: URL)],
+    package static func refresh(store: AgentPoolStore, secrets: AgentPoolSecrets, runs: [(harness: any PoolHarness, base: URL)],
                         logger: AgentPoolLogger, threshold: Double = AgentPoolCore.exhaustedDefault) async -> Report {
         var all = Report(rows: [], pool: [])
         for run in runs {

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 // #872 P1 (spec 4.2 placeholders and piece table, 4.3 summary, 4.5 runner line, errata A1, A4, A7,
 // A8, A10, C12): the pure render step. No file is read or written here; the caller hands in a

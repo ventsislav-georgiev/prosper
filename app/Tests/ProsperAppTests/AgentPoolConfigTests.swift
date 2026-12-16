@@ -2,6 +2,7 @@ import Foundation
 import Security
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 import ProsperEngineKernel
 
 /// #2644 (docs/prosper-as-library.md 2.2, section 3 step 8): the pool builds from a PoolConfig its host hands it, and
@@ -50,15 +51,17 @@ final class AgentPoolConfigTests: XCTestCase {
         XCTAssertTrue(AgentPoolRuntime.production(nil) == nil)
     }
 
-    /// Prosper's launch wiring sets all three; each is restored after.
+    /// Prosper's launch wiring sets all three (and the pane's folder chooser, #2644 phase B); each is restored after.
     func testInstallProsperSetsTheSeams() {
         let (config, sink, relaunch, source) = (AgentPoolRuntime.productionConfig, AgentPoolRuntime.statusSink,
                                                 AgentPoolRuntime.relaunchNotification, ExtensionPoolStatus.source)
+        let picker = AgentPoolPaneModel.folderPicker
         defer {
             AgentPoolRuntime.productionConfig = config
             AgentPoolRuntime.statusSink = sink
             AgentPoolRuntime.relaunchNotification = relaunch
             ExtensionPoolStatus.source = source
+            AgentPoolPaneModel.folderPicker = picker
         }
         AgentPoolRuntime.installProsper()
         XCTAssertEqual(AgentPoolRuntime.productionConfig(), PoolConfig.prosper())
@@ -78,8 +81,8 @@ final class AgentPoolConfigTests: XCTestCase {
     /// production(_:) builds from the config it is given (it never runs under XCTest, so its wiring is read here), and
     /// AppDelegate installs Prosper's seams before its first live push.
     func testProductionReadsTheConfigAndTheAppInstallsItFirst() throws {
-        let runtime = try source("AgentPool/AgentPoolRuntime.swift")
-        for wired in ["config.port = pool.port", "pool.directory.appendingPathComponent(\"keeper\", isDirectory: true)",
+        let runtime = try source("../ProsperAgentPool/AgentPoolRuntime.swift")   // #2644: the ProsperAgentPool target
+        for wired in ["guard NSClassFromString(\"XCTestCase\") == nil, let pool else { return nil }", "config.port = pool.port", "pool.directory.appendingPathComponent(\"keeper\", isDirectory: true)",
                       "let keeperExe = pool.keeperPath", "AgentPoolKeychainSecrets(service: pool.keychainService)",
                       "launcherPath: pool.launcherPath)", "AgentPoolRuntime(directory: pool.directory,",
                       "if let relaunch = relaunchNotification {", "addObserver(forName: relaunch,",

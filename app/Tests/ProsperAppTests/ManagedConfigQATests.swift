@@ -1,7 +1,9 @@
 import Darwin
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// A consent fake whose answer is scripted per call, and which can act on disk while the "sheet"
 /// is up (A-INFO-6, D3).

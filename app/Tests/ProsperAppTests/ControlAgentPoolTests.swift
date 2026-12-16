@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1843: ccpool.status / ccpool.usage / ccpool.pin over a pane rig (temp store, memory secrets, fake labels, the
 /// service never started). Labels only: no reply carries a token or a Keychain id.

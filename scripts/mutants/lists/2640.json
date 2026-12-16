@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "pool-log-direct",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolStore.swift",
    "old": "private let log = EngineHost.current.log.logger(category: \"ccpool\")",
    "new": "private let log = Logger(subsystem: \"com.prosper.app\", category: \"ccpool\")",
    "expect": "killed"
   },
   {
    "name": "pool-log-standard-host",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolStore.swift",
    "old": "private let log = EngineHost.current.log.logger(category: \"ccpool\")",
    "new": "private let log = EngineHost.standard.log.logger(category: \"ccpool\")",
    "expect": "killed"
   },
   {
    "name": "pool-log-category",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolStore.swift",
    "old": "logger(category: \"ccpool\")",
    "new": "logger(category: \"ccpool-pool\")",
    "expect": "killed"

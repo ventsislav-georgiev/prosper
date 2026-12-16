@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #2005 (design #2003, phase 2): `/codex/...` is relayed to the Codex upstream under a pool account's ChatGPT login.
 // A fake upstream on 127.0.0.1 port 0 stands in for both api.anthropic.com (root) and chatgpt.com/backend-api/codex;

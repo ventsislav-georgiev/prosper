@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #870 (spec 2.6, errata C11): the added/removed lines the consent sheet shows. Each planner step
 /// is one splice, so trimming the common prefix and suffix lines gives that step's exact hunk.

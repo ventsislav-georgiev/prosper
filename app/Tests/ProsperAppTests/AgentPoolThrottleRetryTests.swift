@@ -1,6 +1,7 @@
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1256: a throughput 429 (nothing spent) is retried on the SAME account up to 3 times, waiting 1, 2, 4 s or a
 // Retry-After of 1...10 s; a quota check (max_tokens == 1) and a body above the replay cap get the 429 at once.

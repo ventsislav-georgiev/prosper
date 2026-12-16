@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 
 /// #1843: the agent-control reads ccpool.status, ccpool.usage and ccpool.pin (registered by Control/ControlAgentPool.swift).
 /// Labels only: never a token, a Keychain id, the vault path or a header value. Built from the pane's own model (rows,

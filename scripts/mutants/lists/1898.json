@@ -11,7 +11,7 @@
   },
   {
    "name": "stale-week-kept",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
    "old": "if let r = reset[claim] { return Double(r) > now ? (u, r) : nil }",
    "new": "if let r = reset[claim] { return Double(r) > now || claim == \"seven_day\" ? (u, r) : nil }",
    "expect": "killed"
@@ -32,7 +32,7 @@
   },
   {
    "name": "pool-no-resets",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Plan.swift",
    "old": ".append(.init(util: sample?.util ?? [:], reset: acct.reset, spent: acct.cooldown, at:",
    "new": ".append(.init(util: sample?.util ?? [:], reset: [:], spent: acct.cooldown, at:",
    "expect": "killed",

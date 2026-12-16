@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 
 extension ControlRegistry {
     /// #2012: the Agent Account Pool's commands are pool.*; ccpool.* answers the same for one release.

@@ -16,8 +16,9 @@ final class EngineTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
-    static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift", "OutsideText.swift",
-                              "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift", "SessionBackend.swift"]   // #2690: the port
+    static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift", "OrderedJSON.swift",
+                              "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
+                              "SessionBackend.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it)
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
@@ -48,7 +49,7 @@ final class EngineTargetTests: XCTestCase {
 
     /// The engine imports Foundation, Darwin, os and ProsperCore only, and names no AppKit type.
     func testTheEngineImportsNoUIAndNamesNoAppKitType() throws {
-        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore"]
+        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "CryptoKit"]   // #2644: OrderedJSON hashes
         let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel)\b/
         let files = try engineFiles()
         XCTAssertEqual(files.count, Self.movedFiles.count, "the guard read the engine")

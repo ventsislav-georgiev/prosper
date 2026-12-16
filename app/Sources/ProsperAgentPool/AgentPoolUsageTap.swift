@@ -5,29 +5,29 @@ import Foundation
 /// passive: handed a copy of each decoded chunk after it was sent to the client, it never alters, holds or fails
 /// the relay. The body is outside data: at most `maxBuffer` bytes are held (a JSON body whole, or one event-stream
 /// line); past that the tap gives up for good. Nothing of the body is kept but the five token counts.
-struct AgentPoolUsageTap: Sendable {
+package struct AgentPoolUsageTap: Sendable {
     /// Bound of the held bytes. Python keeps 4 MiB of a JSON body and an unbounded event-stream line.
-    static let maxBuffer = 512 << 10
+    package static let maxBuffer = 512 << 10
 
-    let stream: Bool
+    package let stream: Bool
     /// #2006: an OpenAI Responses reply (Codex): `response.completed` ends the stream and its `response.usage` counts.
-    let codex: Bool
-    private(set) var dead = false
+    package let codex: Bool
+    package private(set) var dead = false
     private var buf = Data()
     /// An event stream counts only once its message_stop arrived: a cut stream learns nothing.
     private var stopped = false
     /// Only the four `keys` below ever enter it: bounded.
     private var counts: [String: Double] = [:]
-    static let keys = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+    package static let keys = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
     /// The `cache_creation` object: present = its split replaces the unsplit count (Python dollars()).
     private var split: (w5: Double?, w1: Double?)?
 
-    init(contentType: String?, codex: Bool = false) {
+    package init(contentType: String?, codex: Bool = false) {
         stream = contentType?.lowercased().contains("event-stream") ?? false
         self.codex = codex
     }
 
-    mutating func feed(_ chunk: Data) {
+    package mutating func feed(_ chunk: Data) {
         guard !dead else { return }
         guard stream else {
             guard buf.count + chunk.count <= Self.maxBuffer else { return giveUp() }
@@ -49,7 +49,7 @@ struct AgentPoolUsageTap: Sendable {
 
     /// The usage of a whole reply, or nil: gave up, no usage, a bad number, a JSON body that does not parse,
     /// an event stream without its message_stop.
-    func result() -> AgentPoolTokenUsage? {
+    package func result() -> AgentPoolTokenUsage? {
         var tap = self
         if !tap.dead, !tap.stream {
             guard let obj = try? JSONSerialization.jsonObject(with: tap.buf) as? [String: Any] else { return nil }
@@ -127,7 +127,7 @@ struct AgentPoolUsageTap: Sendable {
     }
 
     /// A token count: a JSON number (not a bool), finite, 0...AgentPoolCapacity.maxTokens; anything else is nil.
-    static func count(_ v: Any) -> Double? {
+    package static func count(_ v: Any) -> Double? {
         guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         let d = n.doubleValue
         return d.isFinite && d >= 0 && d <= AgentPoolCapacity.maxTokens ? d : nil

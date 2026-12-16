@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #947: the consent panel's queue, driven through ManagedConfigSheetConsent's presenter seam and the panel's
 /// show seam. No panel is built or ordered front. The caller's give-up is a cancel of the confirming task, which

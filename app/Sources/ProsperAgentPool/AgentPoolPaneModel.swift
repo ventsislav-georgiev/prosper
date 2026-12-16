@@ -13,30 +13,30 @@ import Foundation
 /// commit and in the detached add task's locals after; it is never logged, echoed, counted or
 /// kept in any other property.
 @MainActor
-final class AgentPoolPaneModel: ObservableObject {
-    nonisolated static let routeKey = "poolRoute.claude"
+package final class AgentPoolPaneModel: ObservableObject {
+    package nonisolated static let routeKey = "poolRoute.claude"
     /// #1890 (operator 2026-11-23): on by default. Never set: on; a stored choice (true or false) stands.
-    nonisolated static func routeValue(in defaults: UserDefaults) -> Bool {
+    package nonisolated static func routeValue(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: routeKey) == nil || defaults.bool(forKey: routeKey)
     }
     /// #2009: "Start new Codex sessions through the pool", stored like the Claude toggle: never set reads on.
-    nonisolated static let codexRouteKey = "poolRoute.codex"
-    nonisolated static func codexRouteValue(in defaults: UserDefaults) -> Bool {
+    package nonisolated static let codexRouteKey = "poolRoute.codex"
+    package nonisolated static func codexRouteValue(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: codexRouteKey) == nil || defaults.bool(forKey: codexRouteKey)
     }
     /// #1670: "Move off an account at", a Double 0.5...1.0 (1.0 = only when the account is spent).
-    nonisolated static let exhaustedKey = "poolExhaustedThreshold"
-    nonisolated static let exhaustedRange = 0.5...1.0
+    package nonisolated static let exhaustedKey = "poolExhaustedThreshold"
+    package nonisolated static let exhaustedRange = 0.5...1.0
     /// A stored value as the proxy uses it: missing, non-finite or outside 0.5...1.0 reads as the default.
-    nonisolated static func exhaustedValue(_ raw: Double?) -> Double {
+    package nonisolated static func exhaustedValue(_ raw: Double?) -> Double {
         guard let raw, raw.isFinite, exhaustedRange.contains(raw) else { return AgentPoolCore.exhaustedDefault }
         return raw
     }
-    nonisolated static func exhaustedValue(in defaults: UserDefaults) -> Double {
+    package nonisolated static func exhaustedValue(in defaults: UserDefaults) -> Double {
         exhaustedValue(defaults.object(forKey: exhaustedKey) as? Double)
     }
 
-    enum RowState: Equatable, Sendable {
+    package enum RowState: Equatable, Sendable {
         case active, ready
         case limited(until: Int, claims: [String])
         case held(until: Int)
@@ -50,70 +50,70 @@ final class AgentPoolPaneModel: ObservableObject {
         case unverified
     }
 
-    struct Row: Equatable, Identifiable {
-        var label: String
-        var state: RowState
-        var stateText: String
-        var usageText: String
+    package struct Row: Equatable, Identifiable {
+        package var label: String
+        package var state: RowState
+        package var stateText: String
+        package var usageText: String
         /// #1838: live sessions on this account (AgentPoolState.liveSessions); 0 when none.
-        var sessions = 0
+        package var sessions = 0
         /// #2010: the account's harness id, and its credits text from the last Refresh (Codex; display only).
-        var harness = ClaudeHarness.id
-        var credits: String? = nil
-        var id: String { label }
+        package var harness = ClaudeHarness.id
+        package var credits: String? = nil
+        package var id: String { label }
     }
 
-    enum ImportPhase: Equatable {
+    package enum ImportPhase: Equatable {
         case idle
         case review(AgentPoolVaultImport.Plan)
         case imported(AgentPoolVaultImport.Outcome)
         case finished(String)
     }
 
-    let store: AgentPoolStore
-    let secrets: AgentPoolSecrets
-    let service: AgentPoolService
-    let logger: AgentPoolLogger
-    let defaults: UserDefaults
-    let clock: @Sendable () -> Double
-    let timeZone: TimeZone
-    let probeBase: URL
-    let vaultURL: URL
-    let trash: AgentPoolVaultImport.Trash
-    let launcherPath: String?
+    package let store: AgentPoolStore
+    package let secrets: AgentPoolSecrets
+    package let service: AgentPoolService
+    package let logger: AgentPoolLogger
+    package let defaults: UserDefaults
+    package let clock: @Sendable () -> Double
+    package let timeZone: TimeZone
+    package let probeBase: URL
+    package let vaultURL: URL
+    package let trash: AgentPoolVaultImport.Trash
+    package let launcherPath: String?
     /// P2b-1 (spec 3.2): starts and stops the proxy with the extension and the account list. nil
     /// for a model built without it (the P2a tests drive the service directly).
-    let lifecycle: AgentPoolLifecycle?
+    package let lifecycle: AgentPoolLifecycle?
 
-    @Published var labelDraft = ""
-    @Published var tokenDraft = ""
-    @Published private(set) var busy = false
+    @Published package var labelDraft = ""
+    @Published package var tokenDraft = ""
+    @Published package private(set) var busy = false
     /// Proxy starts, stops and restarts in flight (several events can queue one each).
     @Published private var proxyJobs = 0
     /// #1660: the ccpool pid the last "Stop ccpool and start" signalled (or refused to) that still holds the port.
-    @Published private(set) var stuckPid: Int?
-    var proxyBusy: Bool { proxyJobs > 0 }
+    @Published package private(set) var stuckPid: Int?
+    package var proxyBusy: Bool { proxyJobs > 0 }
     /// QA #739 INFO-8: whether the old vault exists, checked once per appearance and on Refresh,
     /// never per render.
-    @Published private(set) var vaultExists = false
-    @Published private(set) var refreshing = false
-    @Published var notice: String?
+    @Published package private(set) var vaultExists = false
+    @Published package private(set) var refreshing = false
+    @Published package var notice: String?
     /// The account whose actions are open.
-    @Published var selected: String?
+    @Published package var selected: String?
     /// Remove asks first, in the pane: the label waiting for its confirm.
-    @Published private(set) var confirmingRemove: String?
-    @Published var renameDraft = ""
-    @Published var customHours = ""
-    @Published private(set) var report: AgentPoolUsage.Report?
-    @Published private(set) var rejected: Set<String> = []
-    @Published private(set) var unverified: Set<String> = []
-    @Published private(set) var importPhase: ImportPhase = .idle
-    @Published var importChoices: [String: AgentPoolVaultImport.Choice] = [:]
+    @Published package private(set) var confirmingRemove: String?
+    @Published package var renameDraft = ""
+    @Published package var customHours = ""
+    @Published package private(set) var report: AgentPoolUsage.Report?
+    @Published package private(set) var rejected: Set<String> = []
+    @Published package private(set) var unverified: Set<String> = []
+    @Published package private(set) var importPhase: ImportPhase = .idle
+    @Published package var importChoices: [String: AgentPoolVaultImport.Choice] = [:]
     /// #1484: the Usage history card's model; labels are today's, looked up from the Keychain id at each read.
-    lazy var usageStats = AgentPoolUsageStatsModel(directory: store.usageDirectory, clock: clock,
+    package lazy var usageStats = AgentPoolUsageStatsModel(directory: store.usageDirectory, clock: clock,
                                                 labels: { [store] in AgentPoolUsageStatsModel.labels(store.snapshot) })
 
-    init(store: AgentPoolStore, secrets: AgentPoolSecrets, service: AgentPoolService, logger: AgentPoolLogger = AgentPoolOSLog(),
+    package init(store: AgentPoolStore, secrets: AgentPoolSecrets, service: AgentPoolService, logger: AgentPoolLogger = AgentPoolOSLog(),
          defaults: UserDefaults = EngineHost.current.defaults,
          clock: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
          timeZone: TimeZone = .current, probeBase: URL = AgentPoolService.productionUpstream,
@@ -139,7 +139,7 @@ final class AgentPoolPaneModel: ObservableObject {
     /// QA #739 INFO-9: a state change made by the proxy (a limit, `current`) or by a hold reaches
     /// the visible pane at once instead of at the next 30 s tick. Formed in a nonisolated static,
     /// so the closure the store calls off main is never @MainActor (errata C7).
-    nonisolated static func republisher(_ model: AgentPoolPaneModel) -> @Sendable () -> Void {
+    package nonisolated static func republisher(_ model: AgentPoolPaneModel) -> @Sendable () -> Void {
         { [weak model] in
             guard let model else { return }
             Task { @MainActor in model.objectWillChange.send() }
@@ -148,17 +148,17 @@ final class AgentPoolPaneModel: ObservableObject {
 
     // MARK: Proxy row
 
-    var proxyRunning: Bool {
+    package var proxyRunning: Bool {
         if case .running = service.status { return true }
         return false
     }
 
-    var port: UInt16 {
+    package var port: UInt16 {
         if case .running(let p) = service.status { return p }
         return service.config.port
     }
 
-    var proxyText: String {
+    package var proxyText: String {
         switch service.status {
         case .running(let p): return "Running on 127.0.0.1:\(p)"
         case .stopped: return "Stopped"
@@ -178,49 +178,49 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// #1660: the ccpool pid "Stop ccpool and start" would signal: the held port's pid when the probe
     /// named one, never pid 1 or lower, never this process, never one that already did not stop.
-    var takeOverPid: Int? {
+    package var takeOverPid: Int? {
         guard case .heldByAgentPool(let pid?) = service.status, pid > 1, pid != Int(getpid()), pid != stuckPid else { return nil }
         return pid
     }
 
     /// The proxy button's title, also its accessibility label.
-    var proxyButtonTitle: String {
+    package var proxyButtonTitle: String {
         proxyRunning ? "Restart proxy" : takeOverPid != nil ? "Stop ccpool and start" : "Start proxy"
     }
 
     /// The proxy button: restart, take over the port from another ccpool, or start.
     @discardableResult
-    func proxyButtonAction() -> Task<Void, Never> {
+    package func proxyButtonAction() -> Task<Void, Never> {
         if proxyRunning { return restartProxy() }
         if let pid = takeOverPid { return takeOverProxy(pid: pid) }
         return startProxy()
     }
 
-    var currentText: String { store.snapshot.current ?? "none yet" }
+    package var currentText: String { store.snapshot.current ?? "none yet" }
 
     /// The proxy row's second line: with no account the proxy does not run (spec 3.2). #1838: each session has its own
     /// account (AgentPoolCore.place); only requests without a session id (other clients) share `current` (AgentPoolCore.pick).
-    var proxySubtitle: String {
+    package var proxySubtitle: String {
         guard store.hasAccounts else { return "Starts when the first account is added." }
         return "\(Self.spreadText(store.snapshot.liveSessions(now: clock())))\nOther clients: \(currentText)"
     }
 
     /// "3 sessions over 3 accounts"; a session with agents on two accounts counts once.
-    nonisolated static func spreadText(_ sessions: [String: Set<String>]) -> String {
+    package nonisolated static func spreadText(_ sessions: [String: Set<String>]) -> String {
         let n = sessions.values.reduce(into: Set<String>()) { $0.formUnion($1) }.count
         guard n > 0 else { return "No sessions yet: each new session gets the account with the most room." }
         return "\(count(n, "session")) over \(count(sessions.count, "account"))"
     }
 
-    nonisolated static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+    package nonisolated static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     /// QA #734 INFO-4: state.json exists but could not be read; account changes are refused.
-    var storeProblem: String? { store.unreadable ? AgentPoolStore.unreadableNote : nil }
+    package var storeProblem: String? { store.unreadable ? AgentPoolStore.unreadableNote : nil }
 
     // MARK: Accounts
 
     /// #1838: alphabetical by label (AgentPoolCore.labelFirst), never a hand order.
-    var rows: [Row] {
+    package var rows: [Row] {
         let now = clock()
         let st = store.snapshot
         let sessions = st.liveSessions(now: now)
@@ -235,20 +235,20 @@ final class AgentPoolPaneModel: ObservableObject {
         }
     }
 
-    struct RowGroup: Equatable, Identifiable {
+    package struct RowGroup: Equatable, Identifiable {
         /// nil: the pool lists one harness only, so no header (the look before #2010).
-        var title: String?
-        var rows: [Row]
-        var id: String { title ?? "" }
+        package var title: String?
+        package var rows: [Row]
+        package var id: String { title ?? "" }
     }
 
-    nonisolated static let harnessTitles = [(ClaudeHarness.id, "Claude"), (AgentPoolCodexHarness.id, "Codex")]
+    package nonisolated static let harnessTitles = [(ClaudeHarness.id, "Claude"), (AgentPoolCodexHarness.id, "Codex")]
 
     /// #2010: the rows grouped by harness, Claude first, each group under its harness's name; any other harness id
     /// under "Other". One group only: no header.
-    var rowGroups: [RowGroup] { Self.groups(rows) }
+    package var rowGroups: [RowGroup] { Self.groups(rows) }
 
-    nonisolated static func groups(_ rows: [Row]) -> [RowGroup] {
+    package nonisolated static func groups(_ rows: [Row]) -> [RowGroup] {
         let known = Set(harnessTitles.map(\.0))
         let groups = (harnessTitles + [("", "Other")]).compactMap { id, title -> RowGroup? in
             let r = rows.filter { id.isEmpty ? !known.contains($0.harness) : $0.harness == id }
@@ -258,7 +258,7 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     /// Precedence: a token out of routing, a rejected token, a hand hold, a limit, an unanswered check, current, ready.
-    nonisolated static func rowState(label: String, account: AgentPoolState.Account, current: String?, now: Double,
+    package nonisolated static func rowState(label: String, account: AgentPoolState.Account, current: String?, now: Double,
                                      rejected: Set<String>, unverified: Set<String>) -> RowState {
         if let since = account.refused { return account.harness == AgentPoolCodexHarness.id ? .signedOut(since: since) : .refused(since: since) }
         if rejected.contains(label) { return .rejected }
@@ -272,9 +272,9 @@ final class AgentPoolPaneModel: ObservableObject {
         return current == label ? .active : .ready
     }
 
-    nonisolated static let signedOutText = "Signed out: sign in again"
+    package nonisolated static let signedOutText = "Signed out: sign in again"
 
-    nonisolated static func stateText(_ s: RowState, timeZone: TimeZone) -> String {
+    package nonisolated static func stateText(_ s: RowState, timeZone: TimeZone) -> String {
         switch s {
         case .active: return "active"
         case .ready: return "ready"
@@ -288,7 +288,7 @@ final class AgentPoolPaneModel: ObservableObject {
         }
     }
 
-    nonisolated static func timeText(_ epoch: Int, timeZone: TimeZone) -> String {
+    package nonisolated static func timeText(_ epoch: Int, timeZone: TimeZone) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = timeZone
@@ -296,7 +296,7 @@ final class AgentPoolPaneModel: ObservableObject {
         return f.string(from: Date(timeIntervalSince1970: Double(epoch)))
     }
 
-    nonisolated static func ageText(_ seconds: Double) -> String {
+    package nonisolated static func ageText(_ seconds: Double) -> String {
         let s = max(0, Int(seconds))
         if s < 60 { return "just now" }
         if s < 3600 { return "\(s / 60) min ago" }
@@ -306,7 +306,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// "5h 42% (resets Tue 18:40) · week 10% · 3 min ago"; from proxy traffic or the last Refresh, whichever was last.
     /// A claim's reset shows only while it is ahead of now (the island's stale rule); none known: the bare cell.
-    nonisolated static func usageText(_ sample: AgentPoolUsageSample?, reset: [String: Int] = [:], now: Double,
+    package nonisolated static func usageText(_ sample: AgentPoolUsageSample?, reset: [String: Int] = [:], now: Double,
                                       timeZone: TimeZone = .current) -> String {
         guard let sample else { return "no usage seen yet" }
         let known = AgentPoolCore.displayOrder.filter { sample.util[$0] != nil }
@@ -318,17 +318,17 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     /// B6: cooldowns on a claim no model reads would never take an account out.
-    var unreachableWarning: String? {
+    package var unreachableWarning: String? {
         let keys = AgentPoolCore.unreachableKeys(store.snapshot)
         guard !keys.isEmpty else { return nil }
         return "Cooldowns on limits no model reads never skip an account: \(keys.sorted().joined(separator: ", "))"
     }
 
     /// The pool headroom row of the last Refresh ("All" in the Python status).
-    var poolText: String? { report.flatMap { Self.poolText($0.pool, timeZone: timeZone) } }
+    package var poolText: String? { report.flatMap { Self.poolText($0.pool, timeZone: timeZone) } }
 
     /// #1898: the words for pool cells, the pane's row and the Agent Island's limits popover alike.
-    nonisolated static func poolText(_ cells: [AgentPoolCore.PoolCell], timeZone: TimeZone) -> String? {
+    package nonisolated static func poolText(_ cells: [AgentPoolCore.PoolCell], timeZone: TimeZone) -> String? {
         guard !cells.isEmpty else { return nil }
         return cells.map { c in
             "\(AgentPoolCore.display[c.claim] ?? c.claim) \(Int((c.free * 100).rounded()))%"
@@ -338,10 +338,10 @@ final class AgentPoolPaneModel: ObservableObject {
 
     // MARK: Move-off threshold
 
-    var exhaustedThreshold: Double { Self.exhaustedValue(in: defaults) }
+    package var exhaustedThreshold: Double { Self.exhaustedValue(in: defaults) }
 
     /// The stepper's write: stored (bad values read as the default) and handed to the running service.
-    func setExhaustedThreshold(_ v: Double) {
+    package func setExhaustedThreshold(_ v: Double) {
         let ok = Self.exhaustedValue(v)
         objectWillChange.send()
         defaults.set(ok, forKey: Self.exhaustedKey)
@@ -350,7 +350,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     // MARK: Agent Sessions toggle
 
-    var routeAgentSessions: Bool {
+    package var routeAgentSessions: Bool {
         get { Self.routeValue(in: defaults) }
         set {
             objectWillChange.send()
@@ -360,17 +360,17 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// What the toggle shows (QA #739 F1): off while the pool has no Claude account (#2009), the stored choice
     /// otherwise. Turning it on is refused while disabled, so a stored true survives an empty pool.
-    var routeToggleShown: Bool { store.hasClaudeAccounts && routeAgentSessions }
+    package var routeToggleShown: Bool { store.hasClaudeAccounts && routeAgentSessions }
 
     /// The toggle's write (O2, QA #751 INFO-3): off is always stored; on only while `routeDisabledReason` is nil.
-    func setRouteAgentSessions(_ on: Bool) {
+    package func setRouteAgentSessions(_ on: Bool) {
         // A refused on still republishes, so the switch redraws from the stored false.
         guard !on || routeDisabledReason == nil else { objectWillChange.send(); return }
         routeAgentSessions = on
     }
 
     /// #2009: the Codex toggle (shown only while the pool lists a Codex account, which P5 adds).
-    var routeCodexSessions: Bool {
+    package var routeCodexSessions: Bool {
         get { Self.codexRouteValue(in: defaults) }
         set {
             objectWillChange.send()
@@ -378,25 +378,25 @@ final class AgentPoolPaneModel: ObservableObject {
         }
     }
 
-    var hasCodexAccounts: Bool { store.hasCodexAccounts }
+    package var hasCodexAccounts: Bool { store.hasCodexAccounts }
 
     /// #2009: routed Codex sessions and no /codex request 10 minutes after the first of them (AgentPool.CodexReach).
-    var codexNotReaching: Bool { service.config.codexReach.silent }
+    package var codexNotReaching: Bool { service.config.codexReach.silent }
 
     /// #1890: the session's inherited ANTHROPIC_BASE_URL as AgentPoolRuntime reads it (never waits here); none by default.
-    var inheritedBaseURL: @Sendable (_ wait: Bool) -> String? = { _ in nil }
+    package var inheritedBaseURL: @Sendable (_ wait: Bool) -> String? = { _ in nil }
 
     /// #1890: the foreign ANTHROPIC_BASE_URL new sessions would keep (so they are not routed); nil when there is none or
     /// it is this pool's own. Read on main at each redraw: a lock read, the login shell never runs here.
     /// #1892: Prosper's own ANTHROPIC_BASE_URL, checked too (the spawn env's source); none by default.
-    var ownBaseURL: @Sendable () -> String? = { nil }
+    package var ownBaseURL: @Sendable () -> String? = { nil }
 
-    var foreignBaseURL: String? {
+    package var foreignBaseURL: String? {
         let base = AgentPool.baseURL(port: port)
         return AgentPool.foreignBaseURL(inheritedBaseURL(false), base: base) ?? AgentPool.foreignBaseURL(ownBaseURL(), base: base)
     }
 
-    var routeDisabledReason: String? {
+    package var routeDisabledReason: String? {
         if !store.hasClaudeAccounts { return "Add an account first." }  // #2009: a Claude one (a Codex-only pool: none)
         if !proxyRunning { return "The proxy is not running." }
         return nil
@@ -404,20 +404,20 @@ final class AgentPoolPaneModel: ObservableObject {
 
     // MARK: Terminal use
 
-    var terminalCommand: String { "ANTHROPIC_BASE_URL=\(AgentPool.baseURL(port: port)) claude" }
+    package var terminalCommand: String { "ANTHROPIC_BASE_URL=\(AgentPool.baseURL(port: port)) claude" }
 
-    var launcherText: String {
+    package var launcherText: String {
         launcherPath.map { "Or run \($0), which checks the proxy first." }
             ?? "Or run bin/ccpool-launch from the extension folder, which checks the proxy first."
     }
 
     // MARK: Actions: accounts
 
-    enum AddResult: Equatable, Sendable { case added(verified: Bool), rejected, failed(String) }
+    package enum AddResult: Equatable, Sendable { case added(verified: Bool), rejected, failed(String) }
 
     /// Commit: the token buffer is cleared before any work starts.
     @discardableResult
-    func addAccount() -> Task<Void, Never> {
+    package func addAccount() -> Task<Void, Never> {
         let label = labelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let token = tokenDraft
         tokenDraft = ""
@@ -432,7 +432,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// Validate by one probe (spec 3.4): 401/403 stores nothing; a probe that cannot answer stores
     /// the token "not verified". Error text names the label at most.
-    nonisolated static func add(label: String, token: String, store: AgentPoolStore, secrets: AgentPoolSecrets,
+    package nonisolated static func add(label: String, token: String, store: AgentPoolStore, secrets: AgentPoolSecrets,
                                 base: URL) async -> AddResult {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = AgentPoolStore.labelProblem(label) { return .failed(problem.description) }
@@ -480,31 +480,34 @@ final class AgentPoolPaneModel: ObservableObject {
 
     // MARK: Actions: Codex accounts (#2008)
 
-    @Published var codexLabelDraft = ""
+    @Published package var codexLabelDraft = ""
     /// The running device login's output, shown (CodexLogin.Lines); empty when none ran.
-    @Published private(set) var codexLines: [String] = []
-    @Published private(set) var codexLoginRunning = false
+    @Published package private(set) var codexLines: [String] = []
+    @Published package private(set) var codexLoginRunning = false
     /// R1: the import's warning is up; nothing is picked or read until its Continue.
-    @Published private(set) var codexImportWarning = false
+    @Published package private(set) var codexImportWarning = false
     /// The folder of the last good import: its auth.json may be deleted, on that one click only.
-    @Published private(set) var codexImportedFolder: URL?
+    @Published package private(set) var codexImportedFolder: URL?
     /// Seams: the login child, the Codex command's words, the import's folder picker.
-    var codexRunner: CodexLogin.Runner = CodexLogin.processRunner
-    var codexCommand: @MainActor () -> [String] = {
+    package var codexRunner: CodexLogin.Runner = CodexLogin.processRunner
+    package var codexCommand: @MainActor () -> [String] = {
         // New session's Codex command, as AgentNewSession reads it; #2652: from the host's store (EngineSettings).
         let c = EngineSettings.current.agentIslandCodexCommand
         // shortcut: split on spaces, no shell quoting; a wrapper path with spaces needs quoting support then.
         return (c.isEmpty ? "codex" : c).split(separator: " ").map(String.init)
     }
-    var pickCodexFolder: @MainActor (_ done: @escaping @MainActor (URL?) -> Void) -> Void = {
-        FolderPicker.choose(message: "Choose a CODEX_HOME folder (the one holding auth.json)", $0)
+    package var pickCodexFolder: @MainActor (_ done: @escaping @MainActor (URL?) -> Void) -> Void = {
+        AgentPoolPaneModel.folderPicker("Choose a CODEX_HOME folder (the one holding auth.json)", $0)
     }
+    /// #2644: the host's folder chooser (Prosper: FolderPicker.choose, set by AgentPoolRuntime.installProsper()); the
+    /// default chooses nothing (`done(nil)`), so the pool shows no UI of its own.
+    package static var folderPicker: @MainActor (_ message: String, _ done: @escaping @MainActor (URL?) -> Void) -> Void = { _, done in done(nil) }
     /// Set by the warning's Continue and used up by the one import it allows (R1: nothing is read before the warning).
     private var codexImportAccepted = false
     private var codexHandle: CodexLogin.Handle?
 
     /// The label an empty field takes: the next free "codex-N".
-    var codexDefaultLabel: String { CodexLogin.defaultLabel(taken: Set(store.snapshot.accounts.keys)) }
+    package var codexDefaultLabel: String { CodexLogin.defaultLabel(taken: Set(store.snapshot.accounts.keys)) }
 
     private func codexLabel() -> String {
         let typed = codexLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -513,7 +516,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// "Add Codex account…": Codex's device login in a scratch CODEX_HOME under the pool's own folder.
     @discardableResult
-    func addCodexAccount() -> Task<Void, Never>? {
+    package func addCodexAccount() -> Task<Void, Never>? {
         guard !busy else { return nil }
         let label = codexLabel()
         let command = codexCommand()
@@ -537,7 +540,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// The login's text, split and cleaned off main (CodexLogin.Lines); the main actor only stores the lines. Formed in a
     /// nonisolated static, so the closure the pipe calls off main is never @MainActor (errata C7).
-    nonisolated static func codexOutput(_ model: AgentPoolPaneModel, handle: CodexLogin.Handle) -> @Sendable (String) -> Void {
+    package nonisolated static func codexOutput(_ model: AgentPoolPaneModel, handle: CodexLogin.Handle) -> @Sendable (String) -> Void {
         let lines = CodexLogin.Lines()
         return { [weak model] chunk in
             guard let model else { return }
@@ -547,10 +550,10 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     /// Cancel: the login child gets SIGTERM by its own pid; the scratch folder goes when it has exited.
-    func cancelCodexLogin() { codexHandle?.cancel() }
+    package func cancelCodexLogin() { codexHandle?.cancel() }
 
     /// "Import from a CODEX_HOME folder…", step one: the R1 warning only.
-    func requestCodexImport() {
+    package func requestCodexImport() {
         guard !busy else { return }
         notice = nil
         codexImportAccepted = false
@@ -558,10 +561,10 @@ final class AgentPoolPaneModel: ObservableObject {
         codexImportWarning = true
     }
 
-    func dismissCodexImport() { codexImportWarning = false }
+    package func dismissCodexImport() { codexImportWarning = false }
 
     /// Step two, the warning's Continue: pick the folder; the picker hands it to importCodex.
-    func continueCodexImport() {
+    package func continueCodexImport() {
         guard codexImportWarning, !busy else { return }
         codexImportWarning = false
         codexImportAccepted = true
@@ -573,7 +576,7 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// Imports `folder`'s auth.json off main, once per accepted warning.
     @discardableResult
-    func importCodex(from folder: URL) -> Task<Void, Never>? {
+    package func importCodex(from folder: URL) -> Task<Void, Never>? {
         guard codexImportAccepted, !busy else { return nil }
         codexImportAccepted = false
         let label = codexLabel()
@@ -588,14 +591,14 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     /// The offer after a good import: removes that folder's auth.json, nothing else.
-    func deleteImportedAuth() {
+    package func deleteImportedAuth() {
         guard let folder = codexImportedFolder else { return }
         codexImportedFolder = nil
         notice = CodexLogin.deleteAuth(in: folder) ? "Deleted auth.json in \(AgentPoolStore.shown(folder.path))."
             : "Could not delete auth.json in \(AgentPoolStore.shown(folder.path))."
     }
 
-    func keepImportedAuth() { codexImportedFolder = nil }
+    package func keepImportedAuth() { codexImportedFolder = nil }
 
     private func finishCodex(_ outcome: CodexLogin.Outcome, handle: CodexLogin.Handle, imported: URL? = nil) {
         guard codexHandle === handle else { return }
@@ -617,20 +620,20 @@ final class AgentPoolPaneModel: ObservableObject {
         }
     }
 
-    func select(_ label: String?) {
+    package func select(_ label: String?) {
         selected = selected == label ? nil : label
         renameDraft = selected ?? ""
         confirmingRemove = nil
     }
 
     /// The first step of Remove: asks, removes nothing.
-    func requestRemove(_ label: String) { confirmingRemove = label }
+    package func requestRemove(_ label: String) { confirmingRemove = label }
 
-    func cancelRemove() { confirmingRemove = nil }
+    package func cancelRemove() { confirmingRemove = nil }
 
     /// The confirm row's Remove: the Keychain item, the state entry and the upstream session go.
     @discardableResult
-    func confirmRemove() -> Task<Void, Never>? {
+    package func confirmRemove() -> Task<Void, Never>? {
         // QA #739 INFO-10: one account change at a time; the confirm stays open until it is free.
         guard let label = confirmingRemove, !busy else { return nil }
         confirmingRemove = nil
@@ -643,7 +646,7 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     /// `itemDeleted` false: the account is gone but its Keychain item stayed (P2a review carry 1).
-    nonisolated static func remove(_ label: String, service: AgentPoolService) -> (failure: String?, itemDeleted: Bool) {
+    package nonisolated static func remove(_ label: String, service: AgentPoolService) -> (failure: String?, itemDeleted: Bool) {
         do { return (nil, try service.removeAccount(label: label)) } catch let e as AgentPoolStoreError {
             return (e.description, true)
         } catch let e as AgentPoolSecretsError {
@@ -665,7 +668,7 @@ final class AgentPoolPaneModel: ObservableObject {
             : "Removed \(label), but its Keychain item could not be deleted; it stays in the Keychain, listed nowhere.")
     }
 
-    func rename(_ label: String, to newLabel: String) {
+    package func rename(_ label: String, to newLabel: String) {
         do {
             try store.renameAccount(label, to: newLabel, secrets: secrets)
             let to = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -679,7 +682,7 @@ final class AgentPoolPaneModel: ObservableObject {
         objectWillChange.send()
     }
 
-    func hold(_ label: String, hours: Double) {
+    package func hold(_ label: String, hours: Double) {
         guard hours > 0, hours.isFinite else { notice = "Hold for a number of hours above zero."; return }
         let now = clock()
         store.mutate { $0.hold(label, hours: hours, now: now) }
@@ -687,12 +690,12 @@ final class AgentPoolPaneModel: ObservableObject {
         objectWillChange.send()
     }
 
-    func holdCustom(_ label: String) {
+    package func holdCustom(_ label: String) {
         hold(label, hours: Double(customHours.trimmingCharacters(in: .whitespaces)) ?? 0)
     }
 
     /// Release = the Python `clear <label>`: every cooldown of that account, hold included.
-    func release(_ label: String) {
+    package func release(_ label: String) {
         store.mutate { $0.clear(label) }
         objectWillChange.send()
     }
@@ -704,7 +707,7 @@ final class AgentPoolPaneModel: ObservableObject {
     /// Replace would put the old token's verdict (and benches) on the new one. The two never overlap:
     /// Refresh waits while an import runs, and an import waits while a Refresh runs.
     @discardableResult
-    func refreshUsage() -> Task<Void, Never>? {
+    package func refreshUsage() -> Task<Void, Never>? {
         guard !importRunning else { return nil }
         refreshing = true
         checkVault()
@@ -739,16 +742,16 @@ final class AgentPoolPaneModel: ObservableObject {
     /// "Restart proxy" off the main actor: the listener and in-flight relays are kept (#1672). With a
     /// life cycle it restarts only while the proxy should run (and stops it otherwise).
     @discardableResult
-    func restartProxy() -> Task<Void, Never> { proxyTask(restart: true) }
+    package func restartProxy() -> Task<Void, Never> { proxyTask(restart: true) }
 
     /// "Start proxy". With a life cycle: start if the extension is live and the pool lists an account.
     @discardableResult
-    func startProxy() -> Task<Void, Never> { proxyTask(restart: false) }
+    package func startProxy() -> Task<Void, Never> { proxyTask(restart: false) }
 
     /// P2b-1: re-evaluate the life cycle after an event (the extension turned on or off, an account
     /// added or removed, an import). nil without a life cycle.
     @discardableResult
-    func reconcileProxy() -> Task<Void, Never>? {
+    package func reconcileProxy() -> Task<Void, Never>? {
         lifecycle == nil ? nil : proxyTask(restart: false)
     }
 
@@ -776,7 +779,7 @@ final class AgentPoolPaneModel: ObservableObject {
     /// port, waits for the port off main, then starts. With a life cycle, on its serial queue. `pid` nil
     /// (#1665, prosper://ccpool/takeover): whichever ccpool the service finds on the port.
     @discardableResult
-    func takeOverProxy(pid: Int?) -> Task<Void, Never> {
+    package func takeOverProxy(pid: Int?) -> Task<Void, Never> {
         proxyJobs += 1
         stuckPid = nil
         let service = service, lifecycle = lifecycle
@@ -798,27 +801,27 @@ final class AgentPoolPaneModel: ObservableObject {
     // MARK: Actions: import (spec 3.7)
 
     /// Shown only while there is an old vault, or an import in progress.
-    var importVisible: Bool { importPhase != .idle || vaultExists }
+    package var importVisible: Bool { importPhase != .idle || vaultExists }
 
     /// One stat of the vault path: on appearance, on Refresh, after the Trash and on Done.
-    func checkVault() {
+    package func checkVault() {
         let exists = FileManager.default.fileExists(atPath: vaultURL.path)
         if exists != vaultExists { vaultExists = exists }
     }
 
     /// An import is writing the pool (Refresh waits for it, INFO-1).
-    var importRunning: Bool {
+    package var importRunning: Bool {
         if case .review = importPhase { return busy }
         return false
     }
 
-    var canRunImport: Bool {
+    package var canRunImport: Bool {
         guard case .review(let plan) = importPhase, !busy, !refreshing else { return false }
         return plan.conflicts.allSatisfy { importChoices[$0] != nil }
     }
 
     @discardableResult
-    func beginImport() -> Task<Void, Never> {
+    package func beginImport() -> Task<Void, Never> {
         busy = true
         notice = nil
         let vault = vaultURL, store = store
@@ -841,7 +844,7 @@ final class AgentPoolPaneModel: ObservableObject {
     }
 
     @discardableResult
-    func runImport() -> Task<Void, Never>? {
+    package func runImport() -> Task<Void, Never>? {
         guard canRunImport else { return nil }
         busy = true
         let vault = vaultURL, store = store, secrets = secrets, service = service, choices = importChoices, now = clock()
@@ -873,7 +876,7 @@ final class AgentPoolPaneModel: ObservableObject {
     /// Why "Move the old vault to the Trash" is not offered after this import, or nil when it is.
     /// B1: a link is never trashed (that would leave the plaintext it points to); the pane names
     /// the target. B2: an import with failures, or a kept label holding another token, keeps it.
-    var trashBlockedReason: String? {
+    package var trashBlockedReason: String? {
         guard case .imported(let o) = importPhase else { return nil }
         // QA #751 INFO-6 (c): a link with accounts left behind says both.
         let reasons = [o.allHeld ? nil : "Not every account in the old vault is in the pool, so it stays where it is.",
@@ -883,14 +886,14 @@ final class AgentPoolPaneModel: ObservableObject {
 
     /// B1: why a vault that is a link stays. The target is an outside string: shown only after
     /// AgentPoolStore.shown drops invisible characters and caps its length (review INFO 2).
-    nonisolated static func linkReason(_ target: String) -> String {
+    package nonisolated static func linkReason(_ target: String) -> String {
         "The old vault is a link to \(AgentPoolStore.shown(target)). Prosper moves nothing: delete that file yourself once you no longer need it."
     }
 
     /// The last step: "Move the old vault to the Trash" (the default) or "Keep it". The Trash runs
     /// off main (QA #739 INFO-8); nil when nothing is left to wait for.
     @discardableResult
-    func finishImport(trash moveToTrash: Bool) -> Task<Void, Never>? {
+    package func finishImport(trash moveToTrash: Bool) -> Task<Void, Never>? {
         guard case .imported = importPhase, !busy else { return nil }
         if moveToTrash, let why = trashBlockedReason {
             importPhase = .finished(why)
@@ -908,13 +911,13 @@ final class AgentPoolPaneModel: ObservableObject {
         }
     }
 
-    nonisolated static let trashChangedReason = "The old vault changed after the import, so Prosper moved nothing; it stays where it is."
+    package nonisolated static let trashChangedReason = "The old vault changed after the import, so Prosper moved nothing; it stays where it is."
 
     /// Review INFO 1 + QA #751 INFO-6: decided again at the click, since the vault may have changed
     /// since the import read it. Only a regular file (not a link) with one name (a hard link would
     /// keep the plaintext under the other) whose every account the pool holds goes to the Trash.
     /// Blocking file I/O and Keychain reads: off main.
-    nonisolated static func trashVault(_ vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
+    package nonisolated static func trashVault(_ vault: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
                                        trash: AgentPoolVaultImport.Trash) -> String {
         var st = stat()
         guard lstat(vault.path, &st) == 0,
@@ -935,13 +938,13 @@ final class AgentPoolPaneModel: ObservableObject {
         checkVault()
     }
 
-    func dismissImport() {
+    package func dismissImport() {
         importPhase = .idle
         checkVault()
     }
 
     /// Lines summarising an import, labels only.
-    nonisolated static func summary(_ o: AgentPoolVaultImport.Outcome) -> [String] {
+    package nonisolated static func summary(_ o: AgentPoolVaultImport.Outcome) -> [String] {
         var lines: [String] = []
         if !o.imported.isEmpty { lines.append("Imported: \(o.imported.joined(separator: ", "))") }
         if !o.replaced.isEmpty { lines.append("Replaced: \(o.replaced.joined(separator: ", "))") }

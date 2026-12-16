@@ -4,33 +4,33 @@ import Foundation
 /// #1482 (#1183 R1): one row per relayed reply, JSON Lines schema v1 (spec 3.3). Only counts, fixed words, the
 /// account's Keychain id, the validated model and the session id of the pin key: never a token, a label, a header
 /// value other than the rate-limit numbers, or a body byte.
-struct AgentPoolUsageRow: Equatable, Sendable {
-    var t: Double
-    var acct: String
-    var model: String
+package struct AgentPoolUsageRow: Equatable, Sendable {
+    package var t: Double
+    package var acct: String
+    package var model: String
     /// The session and agent ids of a valid pin key; both nil without one.
-    var sess: String?
-    var agent: String?
-    var path: String
-    var st: Int
-    var ms: Int
-    var done: Bool
-    var qc: Bool
-    var att: Int
-    var thr: Int
-    var mv: Bool
-    var routed: String
+    package var sess: String?
+    package var agent: String?
+    package var path: String
+    package var st: Int
+    package var ms: Int
+    package var done: Bool
+    package var qc: Bool
+    package var att: Int
+    package var thr: Int
+    package var mv: Bool
+    package var routed: String
     /// #2042: the harness id of the account that served the row (PoolHarness.id).
-    var harness: String
-    var usage: AgentPoolTokenUsage?
-    var lim: [String: AgentPoolLimit]
+    package var harness: String
+    package var usage: AgentPoolTokenUsage?
+    package var lim: [String: AgentPoolLimit]
 
     /// The fixed five claims, in the order they are written.
-    static let claims = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]
-    static let statuses = ["allowed": "a", "allowed_warning": "w", "rejected": "r"]
+    package static let claims = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]
+    package static let statuses = ["allowed": "a", "allowed_warning": "w", "rejected": "r"]
 
     /// `[a-z0-9.-]{1,64}`, else "other".
-    static func modelWord(_ m: String?) -> String {
+    package static func modelWord(_ m: String?) -> String {
         guard let m, (1...64).contains(m.utf8.count),
               m.utf8.allSatisfy({ ($0 >= 0x61 && $0 <= 0x7a) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2e || $0 == 0x2d })
         else { return "other" }
@@ -38,7 +38,7 @@ struct AgentPoolUsageRow: Equatable, Sendable {
     }
 
     /// A fixed word, never the query string.
-    static func pathWord(_ p: String) -> String {
+    package static func pathWord(_ p: String) -> String {
         switch p.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) {
         case "/v1/messages": return "messages"
         case "/v1/messages/count_tokens": return "count_tokens"
@@ -46,13 +46,13 @@ struct AgentPoolUsageRow: Equatable, Sendable {
         }
     }
 
-    static func quote(_ s: String) -> String {
+    package static func quote(_ s: String) -> String {
         let d = (try? JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data("\"\"".utf8)
         return String(decoding: d, as: UTF8.self)
     }
 
     /// The row as one line (no newline), keys in the schema's order; nil when `t` is not a sane epoch.
-    func line() -> Data? {
+    package func line() -> Data? {
         // Below year 9999, so the day file name always has four digits and matches isOwnName.
         guard t.isFinite, (0..<253402300800).contains(t) else { return nil }
         var s = "{\"v\":1,\"t\":\(String(format: "%.3f", t)),\"acct\":\(Self.quote(acct)),\"model\":\(Self.quote(Self.modelWord(model)))"
@@ -81,15 +81,15 @@ struct AgentPoolUsageRow: Equatable, Sendable {
 /// #1482: the day files `usage-YYYY-MM-DD.jsonl` (UTC) in their own 0700 folder, files 0600 (spec 3.2, 3.4). A serial
 /// queue off the connection queue, buffered: flush at 64 rows, 5 s after the first held row, and at stop. A failed write
 /// is one log line and dropped rows; nothing here can delay, change or fail a request.
-final class AgentPoolUsageRecord: @unchecked Sendable {
-    static let rowMax = 2 << 10
-    static let dayMax = 16 << 20
-    static let folderMax = 512 << 20
-    static let keepDays = 35
-    static let flushRows = 64
-    static let flushSeconds = 5.0
+package final class AgentPoolUsageRecord: @unchecked Sendable {
+    package static let rowMax = 2 << 10
+    package static let dayMax = 16 << 20
+    package static let folderMax = 512 << 20
+    package static let keepDays = 35
+    package static let flushRows = 64
+    package static let flushSeconds = 5.0
 
-    let directory: URL
+    package let directory: URL
     private let log: AgentPoolLogger
     private let queue = DispatchQueue(label: "com.prosper.ccpool.usage")
     // Everything below is touched on `queue` only.
@@ -108,32 +108,32 @@ final class AgentPoolUsageRecord: @unchecked Sendable {
     private let flushDelay: Double
 
     /// `flushDelay` is a test seam for the 5 s flush.
-    init(directory: URL, logger: AgentPoolLogger, flushDelay: Double = AgentPoolUsageRecord.flushSeconds) {
+    package init(directory: URL, logger: AgentPoolLogger, flushDelay: Double = AgentPoolUsageRecord.flushSeconds) {
         self.directory = directory
         self.log = logger
         self.flushDelay = flushDelay
     }
 
     /// The only names this writer ever creates, lists or removes: exactly `usage-NNNN-NN-NN.jsonl`.
-    static func isOwnName(_ name: String) -> Bool {
+    package static func isOwnName(_ name: String) -> Bool {
         let b = Array(name.utf8)
         guard b.count == 22, name.hasPrefix("usage-"), name.hasSuffix(".jsonl"), b[10] == 0x2d, b[13] == 0x2d else { return false }
         return [6, 7, 8, 9, 11, 12, 14, 15].allSatisfy { (0x30...0x39).contains(b[$0]) }
     }
 
     /// Hand a row over; returns at once.
-    func add(_ row: AgentPoolUsageRow) {
+    package func add(_ row: AgentPoolUsageRow) {
         queue.async { self.take(row) }
     }
 
     /// Write what is held now (tests, and stop).
-    func flush() { queue.sync { write() } }
+    package func flush() { queue.sync { write() } }
 
     /// Waits until every row handed over so far is taken, without writing (tests).
-    func settle() { queue.sync {} }
+    package func settle() { queue.sync {} }
 
     /// Stop/quit: write what is held and say how many rows each full day dropped.
-    func stop() {
+    package func stop() {
         queue.sync {
             write()
             reportDrops(except: nil)

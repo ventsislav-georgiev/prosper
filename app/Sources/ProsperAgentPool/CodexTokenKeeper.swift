@@ -5,22 +5,22 @@ import Foundation
 /// it. The new item is written to the Keychain before anyone is handed the new access token. A refused refresh token
 /// signs the account out (the #1278 `refused` stamp; the pane row says "Signed out: sign in again") and is never
 /// retried; a network error is not a sign-out (the next trigger tries again). Nothing here logs a token or a body.
-final class CodexTokenKeeper: @unchecked Sendable {
-    static let productionURL = URL(string: "https://auth.openai.com/oauth/token")!
+package final class CodexTokenKeeper: @unchecked Sendable {
+    package static let productionURL = URL(string: "https://auth.openai.com/oauth/token")!
     // shortcut: Codex's public OAuth client id; the supervisor checked it against the strings of the installed Codex
     // 0.167.2 on 2026-11-27 (codex not executed); P5 re-checks it when the Codex version changes
-    static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
+    package static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
     /// Refresh when the access token's exp is this close (or past).
-    static let expMargin: Double = 3600
+    package static let expMargin: Double = 3600
     /// Refresh when last_refresh is older than this (Codex itself waits ~8 days).
-    static let maxAge: Double = 7 * 86400
+    package static let maxAge: Double = 7 * 86400
     /// At most this much of a refusal body is read.
-    static let bodyCap = 4096
+    package static let bodyCap = 4096
     /// A 4xx whose body names any of these is a dead chain (design section 11; a plan change kills it at once too).
     /// "refresh token" covers every auth detail that names it, "refresh token was already used" included.
-    static let signedOutWords = ["refresh_token_reused", "invalid_refresh_token", "refresh token was already used", "invalid_grant", "refresh token"]
+    package static let signedOutWords = ["refresh_token_reused", "invalid_refresh_token", "refresh token was already used", "invalid_grant", "refresh token"]
 
-    enum Outcome: Equatable, Sendable {
+    package enum Outcome: Equatable, Sendable {
         /// The stored item now (just refreshed, or refreshed by another caller since `stale` was read).
         case refreshed(String)
         /// The refresh token was refused, or the account is already refused: sign in again.
@@ -38,7 +38,7 @@ final class CodexTokenKeeper: @unchecked Sendable {
     /// Account id -> the callers waiting on its one refresh in flight.
     private var flights: [String: [@Sendable (Outcome) -> Void]] = [:]
 
-    init(store: AgentPoolStore, secrets: AgentPoolSecrets, url: URL, logger: AgentPoolLogger) {
+    package init(store: AgentPoolStore, secrets: AgentPoolSecrets, url: URL, logger: AgentPoolLogger) {
         self.store = store
         self.secrets = secrets
         self.url = url
@@ -55,7 +55,7 @@ final class CodexTokenKeeper: @unchecked Sendable {
 
     /// Whether `c` should be refreshed before use: exp within `expMargin`, or last_refresh older than `maxAge`. A login
     /// that cannot refresh never is.
-    static func due(_ c: CodexCredential, now: Double) -> Bool {
+    package static func due(_ c: CodexCredential, now: Double) -> Bool {
         guard c.canRefresh, now.isFinite else { return false }
         if let exp = CodexCredential.jwtExp(c.accessToken), exp - now < expMargin { return true }
         if let last = c.lastRefresh, now - last > maxAge { return true }
@@ -63,7 +63,7 @@ final class CodexTokenKeeper: @unchecked Sendable {
     }
 
     /// Whether a 4xx refusal body names a dead refresh chain.
-    static func signsOut(status: Int, body: Data) -> Bool {
+    package static func signsOut(status: Int, body: Data) -> Bool {
         guard (400...499).contains(status) else { return false }
         let text = String(decoding: body.prefix(bodyCap), as: UTF8.self).lowercased()
         return signedOutWords.contains { text.contains($0) }
@@ -72,7 +72,7 @@ final class CodexTokenKeeper: @unchecked Sendable {
     /// Refresh account `id`'s login, or wait on the refresh already in flight. `stale` is the access token the caller
     /// saw rejected or due: a stored item that carries another one was refreshed meanwhile and is the answer, no POST.
     /// `done` runs once, on a queue of the keeper's choosing.
-    func refresh(id: String, stale: String, done: @escaping @Sendable (Outcome) -> Void) {
+    package func refresh(id: String, stale: String, done: @escaping @Sendable (Outcome) -> Void) {
         let key = id
         let joined = lock.withLock { () -> Bool in
             defer { flights[key, default: []].append(done) }

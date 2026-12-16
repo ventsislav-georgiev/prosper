@@ -8,22 +8,22 @@ import Foundation
 /// The login's auth.json is flattened (CodexCredential.flatItem), stored through AgentPoolStore.addAccount (written, read
 /// back, listed; undone on failure) and the scratch folder is removed on every path. Nothing logs the item or the
 /// login's output: log lines carry the label and the outcome only.
-enum CodexLogin {
+package enum CodexLogin {
     /// The words after the Codex command (checked against Codex 0.167.2's strings: `login`, `--device-auth`,
     /// `cli_auth_credentials_store`). #2039: the `-c` override is a top-level option, so it goes before `login`; one argv
     /// word (no shell), so it asks Codex for the file store. A managed config can still override it; that shows as "wrote no auth.json".
-    static let loginArgs = ["-c", "cli_auth_credentials_store=\"file\"", "login", "--device-auth"]
+    package static let loginArgs = ["-c", "cli_auth_credentials_store=\"file\"", "login", "--device-auth"]
     /// An auth.json is a few KB; anything above this is not one (outside data: a picked folder).
-    static let maxAuthBytes = 1 << 20
+    package static let maxAuthBytes = 1 << 20
     /// The login's lines kept for the pane (the code and the URL are in the first few).
-    static let maxLines = 40
+    package static let maxLines = 40
 
     /// R1: shown before an import reads anything.
-    static let importWarning = "Import shares one ChatGPT login between that folder's Codex and the pool. Each refresh "
+    package static let importWarning = "Import shares one ChatGPT login between that folder's Codex and the pool. Each refresh "
         + "replaces the login's refresh token, so the two fight over it and one side gets signed out. After the import, "
         + "delete that folder's auth.json (offered next), or sign in again there with another account."
 
-    enum Outcome: Equatable, Sendable {
+    package enum Outcome: Equatable, Sendable {
         case added(String)
         case failed(String)
         case cancelled
@@ -32,24 +32,24 @@ enum CodexLogin {
     /// Runs one child: `argv` (the Codex command's words, then loginArgs) with `env` added to Prosper's own. Hands its
     /// own stop (SIGTERM to its pid) to `started`, streams its text to `output`, and returns the exit status, nil when
     /// it could not start. Tests inject a fake that writes a fixture auth.json into env["CODEX_HOME"].
-    typealias Runner = @Sendable (_ argv: [String], _ env: [String: String],
+    package typealias Runner = @Sendable (_ argv: [String], _ env: [String: String],
                                   _ started: @escaping @Sendable (_ stop: @escaping @Sendable () -> Void) -> Void,
                                   _ output: @escaping @Sendable (String) -> Void) async -> Int32?
 
     /// The cancel of one login: a cancel before the child started stops it as soon as it starts.
-    final class Handle: @unchecked Sendable {
+    package final class Handle: @unchecked Sendable {
         private let lock = NSLock()
         private var stop: (@Sendable () -> Void)?
         private var cancelled = false
 
-        var isCancelled: Bool { lock.withLock { cancelled } }
+        package var isCancelled: Bool { lock.withLock { cancelled } }
 
-        func cancel() {
+        package func cancel() {
             let s = lock.withLock { () -> (@Sendable () -> Void)? in cancelled = true; return stop }
             s?()
         }
 
-        func started(_ s: @escaping @Sendable () -> Void) {
+        package func started(_ s: @escaping @Sendable () -> Void) {
             let now = lock.withLock { () -> Bool in stop = s; return cancelled }
             if now { s() }
         }
@@ -57,12 +57,12 @@ enum CodexLogin {
 
     /// The login's output as the pane shows it: whole lines, ANSI sequences and unseen characters dropped (OutsideText),
     /// blank lines skipped, the last maxLines kept. Fed off main; `feed` returns the lines to publish.
-    final class Lines: @unchecked Sendable {
+    package final class Lines: @unchecked Sendable {
         private let lock = NSLock()
         private var partial = ""
         private var lines: [String] = []
 
-        func feed(_ chunk: String) -> [String] {
+        package func feed(_ chunk: String) -> [String] {
             lock.withLock {
                 var parts = (partial + chunk).components(separatedBy: .newlines)
                 partial = parts.removeLast()
@@ -76,14 +76,14 @@ enum CodexLogin {
     }
 
     /// One line of the login's output, shown: CSI/OSC escape sequences out, then the tree's outside-text rule.
-    static func shown(_ line: String) -> String {
+    package static func shown(_ line: String) -> String {
         let plain = line.replacingOccurrences(of: #"\x{1B}(\[[0-?]*[ -/]*[@-~]|\][^\x{07}\x{1B}]*(\x{07}|\x{1B}\\)?|.)"#,
                                               with: "", options: .regularExpression)
         return OutsideText.shown(plain, max: 300).trimmingCharacters(in: .whitespaces)
     }
 
     /// The first https URL in a shown line, for a clickable link; nil when there is none.
-    static func link(in line: String) -> URL? {
+    package static func link(in line: String) -> URL? {
         guard let r = line.range(of: #"https://[^\s<>"']+"#, options: .regularExpression) else { return nil }
         let text = String(line[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)]"))
         guard let url = URL(string: text), url.scheme == "https", url.host?.isEmpty == false else { return nil }
@@ -91,26 +91,26 @@ enum CodexLogin {
     }
 
     /// The next free "codex-N" (N from 1), the label an empty field takes.
-    static func defaultLabel(taken: Set<String>) -> String {
+    package static func defaultLabel(taken: Set<String>) -> String {
         var n = 1
         while taken.contains("codex-\(n)") { n += 1 }
         return "codex-\(n)"
     }
 
-    static let alreadyRunning = "A Codex sign-in is already running."
+    package static let alreadyRunning = "A Codex sign-in is already running."
 
     /// #2039: the one login of this process that is running (its scratch and its own stop), reachable by the quit hook
     /// whatever pane model started it. Set after the scratch is made, cleared on every exit of signIn.
-    enum Live {
+    package enum Live {
         fileprivate static let lock = NSLock()
         nonisolated(unsafe) fileprivate static var scratch: URL?
         nonisolated(unsafe) private static var stop: (@Sendable () -> Void)?
 
         static var isActive: Bool { lock.withLock { scratch != nil } }
-        enum Claim { case taken, noFolder, ok(URL) }
+        package enum Claim { case taken, noFolder, ok(URL) }
         /// One lock for the slot and the sweep: refuse when taken, sweep `root`, make the scratch, store it. A sweep from
         /// elsewhere (sweep(root:) takes the same lock) can neither miss this scratch nor delete it.
-        static func claim(root: URL) -> Claim {
+        package static func claim(root: URL) -> Claim {
             lock.withLock {
                 if scratch != nil { return .taken }
                 removeChildren(of: root)
@@ -119,12 +119,12 @@ enum CodexLogin {
                 return .ok(dir)
             }
         }
-        static func started(_ s: @escaping @Sendable () -> Void) { lock.withLock { if scratch != nil { stop = s } } }
-        static func end() { lock.withLock { scratch = nil; stop = nil } }
+        package static func started(_ s: @escaping @Sendable () -> Void) { lock.withLock { if scratch != nil { stop = s } } }
+        package static func end() { lock.withLock { scratch = nil; stop = nil } }
 
         /// applicationWillTerminate: SIGTERM to the live child (its own pid, through its stop), then its scratch goes.
         /// Synchronous, no wait; a no-op with no login live.
-        static func terminate() {
+        package static func terminate() {
             let (dir, s) = lock.withLock { () -> (URL?, (@Sendable () -> Void)?) in
                 defer { scratch = nil; stop = nil }
                 return (scratch, stop)
@@ -137,7 +137,7 @@ enum CodexLogin {
     /// #2039: removes every child of `root` (stale scratch folders of a quit or crash, with whatever they hold) unless a
     /// login of this process is live (it keeps its scratch: the sweep is skipped while busy). A symlink child is
     /// unlinked, never followed; a `root` that is not a plain folder is left alone. Run off main.
-    static func sweep(root: URL) {
+    package static func sweep(root: URL) {
         Live.lock.withLock { if Live.scratch == nil { removeChildren(of: root) } }
     }
 
@@ -150,7 +150,7 @@ enum CodexLogin {
     }
 
     /// A fresh 0700 folder under `root` (Prosper's own support folder, never ~/.codex); nil when it cannot be made.
-    static func makeScratch(root: URL) -> URL? {
+    package static func makeScratch(root: URL) -> URL? {
         let dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                          attributes: [.posixPermissions: 0o700])) != nil,
@@ -160,7 +160,7 @@ enum CodexLogin {
 
     /// The device login: scratch CODEX_HOME, `<codex> login --device-auth` through `runner`, then auth.json to the pool.
     /// Every path that adds nothing leaves no item, no account and no scratch folder.
-    static func signIn(label: String, command: [String], scratchRoot: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
+    package static func signIn(label: String, command: [String], scratchRoot: URL, store: AgentPoolStore, secrets: AgentPoolSecrets,
                        logger: AgentPoolLogger, runner: Runner, handle: Handle,
                        output: @escaping @Sendable (String) -> Void) async -> Outcome {
         if let why = labelRefusal(label, store: store) { return .failed(why) }
@@ -188,7 +188,7 @@ enum CodexLogin {
     }
 
     /// Import: `folder`'s auth.json to the pool. The folder's file is left as it is (deleteAuth is a separate click).
-    static func importFolder(_ folder: URL, label: String, store: AgentPoolStore, secrets: AgentPoolSecrets,
+    package static func importFolder(_ folder: URL, label: String, store: AgentPoolStore, secrets: AgentPoolSecrets,
                              logger: AgentPoolLogger) -> Outcome {
         if let why = labelRefusal(label, store: store) { return .failed(why) }
         guard let data = readAuth(folder) else { return .failed("No readable auth.json in that folder; nothing added.") }
@@ -196,7 +196,7 @@ enum CodexLogin {
     }
 
     /// Removes `folder`/auth.json and nothing else: unlink never removes a folder, and a link goes, not its target.
-    static func deleteAuth(in folder: URL) -> Bool {
+    package static func deleteAuth(in folder: URL) -> Bool {
         unlink(folder.appendingPathComponent("auth.json").path) == 0
     }
 
@@ -238,7 +238,7 @@ enum CodexLogin {
     // MARK: Production seams
 
     /// The real child: `/usr/bin/env <argv>` with the login PATH (LoginPath, the one New session's spawns get), off main.
-    static let processRunner: Runner = { argv, extra, started, output in
+    package static let processRunner: Runner = { argv, extra, started, output in
         guard NSClassFromString("XCTestCase") == nil else { return nil }   // tests inject a fake: never a real codex
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = LoginPath.path(login: LoginPath.read(), process: env["PATH"] ?? "", home: env["HOME"] ?? NSHomeDirectory())
@@ -255,9 +255,9 @@ enum CodexLogin {
         private let proc = Process()
         private let lock = NSLock()
         private var exited = false
-        private(set) var pid: pid_t?
+        package private(set) var pid: pid_t?
 
-        func start(argv: [String], env: [String: String], output: @escaping @Sendable (String) -> Void,
+        package func start(argv: [String], env: [String: String], output: @escaping @Sendable (String) -> Void,
                    done: @escaping @Sendable (Int32?) -> Void) {
             let pipe = Pipe()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -286,7 +286,7 @@ enum CodexLogin {
         }
 
         /// SIGTERM to the child's own pid, only while it has not exited (a reaped pid may be another process's).
-        func stop(_ pid: pid_t) {
+        package func stop(_ pid: pid_t) {
             lock.withLock { if !exited { kill(pid, SIGTERM) } }
         }
     }

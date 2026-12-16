@@ -6,7 +6,7 @@ import os.log
 /// #871 log seam, category `ccpool`. Callers pass labels, claims and statuses only: never a header,
 /// never a token, at most 200 bytes of an upstream error body. The label is a separate argument so
 /// the live logger can keep it private (a label may be an email, errata C6).
-protocol AgentPoolLogger: Sendable {
+package protocol AgentPoolLogger: Sendable {
     func note(_ label: String?, _ message: String)
     /// `detail` follows `message` but stays private in the unified log (QA #733 INFO-3: a client's
     /// model string, an upstream error body).
@@ -14,13 +14,15 @@ protocol AgentPoolLogger: Sendable {
 }
 
 extension AgentPoolLogger {
-    func note(_ label: String?, _ message: String, private detail: String) { note(label, message + detail) }
+    package func note(_ label: String?, _ message: String, private detail: String) { note(label, message + detail) }
 }
 
-struct AgentPoolOSLog: AgentPoolLogger {
+package struct AgentPoolOSLog: AgentPoolLogger {
     private let log = EngineHost.current.log.logger(category: "ccpool")
 
-    func note(_ label: String?, _ message: String) {
+    package init() {}
+
+    package func note(_ label: String?, _ message: String) {
         if let label {
             log.notice("\(label, privacy: .private): \(message, privacy: .public)")
         } else {
@@ -28,12 +30,12 @@ struct AgentPoolOSLog: AgentPoolLogger {
         }
     }
 
-    func note(_ label: String?, _ message: String, private detail: String) {
+    package func note(_ label: String?, _ message: String, private detail: String) {
         log.notice("\(label ?? "-", privacy: .private): \(message, privacy: .public)\(detail, privacy: .private)")
     }
 }
 
-enum AgentPoolStoreError: Error, Equatable, CustomStringConvertible {
+package enum AgentPoolStoreError: Error, Equatable, CustomStringConvertible {
     case emptyLabel, duplicateLabel, emptyToken, noSuchAccount, stateWriteFailed
     /// QA #734 INFO-4: state.json exists but could not be read; this process never writes it.
     case stateUnreadable
@@ -42,7 +44,7 @@ enum AgentPoolStoreError: Error, Equatable, CustomStringConvertible {
     /// #2008: the Keychain item read back differs from what was written; the item is removed, nothing listed.
     case readBackMismatch
 
-    var description: String {
+    package var description: String {
         switch self {
         case .emptyLabel: return "Agent Account Pool: an account needs a label"
         // Review INFO 8: emoji sequences stay refused (they carry U+200D or U+FE0F); the hint says so.
@@ -61,9 +63,9 @@ enum AgentPoolStoreError: Error, Equatable, CustomStringConvertible {
 
 /// P2a: the last utilisation Anthropic reported for one account, per claim, and when. Kept in
 /// memory only (proxy traffic and Refresh both write it); never persisted, never a token.
-struct AgentPoolUsageSample: Equatable, Sendable {
-    var util: [String: Double]
-    var at: Double
+package struct AgentPoolUsageSample: Equatable, Sendable {
+    package var util: [String: Double]
+    package var at: Double
 }
 
 /// The pool's state, shared by the proxy and Settings. Thread-safe; every change that alters the
@@ -74,13 +76,13 @@ struct AgentPoolUsageSample: Equatable, Sendable {
 /// written or refused: a failed write leaves the state as it was and the caller gets the error.
 /// Rotation state (benches, holds, current, resets, order) stays in memory when its write fails,
 /// with a log line, and is written again with the next change that saves.
-final class AgentPoolStore: @unchecked Sendable {
+package final class AgentPoolStore: @unchecked Sendable {
     /// Writes the encoded state to `state.json`; false when nothing was written. A test seam.
-    typealias Writer = @Sendable (_ data: Data, _ url: URL) -> Bool
+    package typealias Writer = @Sendable (_ data: Data, _ url: URL) -> Bool
 
-    let directory: URL
-    let clock: @Sendable () -> Double
-    let logger: AgentPoolLogger
+    package let directory: URL
+    package let clock: @Sendable () -> Double
+    package let logger: AgentPoolLogger
     private let writer: Writer
     private let lock = NSLock()
     private var state: AgentPoolState
@@ -88,18 +90,18 @@ final class AgentPoolStore: @unchecked Sendable {
     private var _onChange: (@Sendable () -> Void)?
     /// Set when state.json exists but could not be read (QA #734 INFO-4): the store then starts
     /// empty in memory, never writes the file, and refuses account changes.
-    let unreadable: Bool
+    package let unreadable: Bool
 
-    static let unreadableNote = "Agent Account Pool: the account list (state.json) exists but could not be read; "
+    package static let unreadableNote = "Agent Account Pool: the account list (state.json) exists but could not be read; "
         + "Prosper will not change it. Fix or move the file, then relaunch."
 
     // #2644: Prosper's folder (AgentPoolStore.defaultDirectory) is the app's, in AgentPoolProsperHost.swift.
 
-    var stateURL: URL { directory.appendingPathComponent("state.json") }
+    package var stateURL: URL { directory.appendingPathComponent("state.json") }
     /// #1482: the usage record's own folder beside state.json (tests: under their tempDir()).
-    var usageDirectory: URL { directory.appendingPathComponent("usage", isDirectory: true) }
+    package var usageDirectory: URL { directory.appendingPathComponent("usage", isDirectory: true) }
 
-    init(directory: URL, clock: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
+    package init(directory: URL, clock: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
          logger: AgentPoolLogger = AgentPoolOSLog(), writer: @escaping Writer = AgentPoolStore.atomicWrite) {
         self.directory = directory
         self.clock = clock
@@ -137,22 +139,22 @@ final class AgentPoolStore: @unchecked Sendable {
                                : "state file did not decode and could not be moved aside; left untouched, account changes refused")
     }
 
-    var now: Double { clock() }
+    package var now: Double { clock() }
 
-    func read<T>(_ body: (AgentPoolState) -> T) -> T { lock.withLock { body(state) } }
+    package func read<T>(_ body: (AgentPoolState) -> T) -> T { lock.withLock { body(state) } }
 
     /// QA #739 INFO-9: called after every change to the state (a bench, a hold, `current`, the
     /// account set), on the thread that made it and outside the lock. The pane model republishes.
-    var onChange: (@Sendable () -> Void)? {
+    package var onChange: (@Sendable () -> Void)? {
         get { lock.withLock { _onChange } }
         set { lock.withLock { _onChange = newValue } }
     }
 
-    var snapshot: AgentPoolState { read { $0 } }
+    package var snapshot: AgentPoolState { read { $0 } }
 
     /// Apply `body` under the lock; write the file only when the state changed.
     @discardableResult
-    func mutate<T>(_ body: (inout AgentPoolState) -> T) -> T {
+    package func mutate<T>(_ body: (inout AgentPoolState) -> T) -> T {
         let (out, hook) = lock.withLock { () -> (T, (@Sendable () -> Void)?) in
             var next = state
             let out = body(&next)
@@ -169,7 +171,7 @@ final class AgentPoolStore: @unchecked Sendable {
     /// Like `mutate`, but a change that cannot be written is undone in memory too: `saved` is false
     /// and the state is as before. For changes that pair with a Keychain write (P2a follow-up c).
     /// `usage`, when given, runs under the same lock right after a change was saved (#1219: a rename moves its sample there).
-    func mutateOrUndo<T>(_ body: (inout AgentPoolState) -> T,
+    package func mutateOrUndo<T>(_ body: (inout AgentPoolState) -> T,
                          usage moveUsage: ((inout [String: AgentPoolUsageSample]) -> Void)? = nil) -> (out: T, saved: Bool) {
         // Every account-set change comes through here (QA #734 INFO-6).
         let (out, saved, hook) = lock.withLock { () -> (T, Bool, (@Sendable () -> Void)?) in
@@ -196,7 +198,7 @@ final class AgentPoolStore: @unchecked Sendable {
     /// #1838: a pin-following reply changes no state, so nothing republished its sample: an account whose sessions only
     /// followed pins showed "no usage seen yet" until the pane's 30 s tick. Now the change hook runs when the shown
     /// text would change (a first sample, or a percent the pane rounds differently), not on every reply.
-    func recordUsage(id: String, limits: [String: AgentPoolLimit]) {
+    package func recordUsage(id: String, limits: [String: AgentPoolLimit]) {
         let util = AgentPoolCore.utils(limits)
         guard !util.isEmpty else { return }
         let at = now
@@ -210,44 +212,44 @@ final class AgentPoolStore: @unchecked Sendable {
     }
 
     /// The whole percents the pane shows (AgentPoolPaneModel.usageText); utils already bounds each value to 0...100.
-    static func shownPercents(_ util: [String: Double]) -> [String: Int] { util.mapValues { Int(($0 * 100).rounded()) } }
+    package static func shownPercents(_ util: [String: Double]) -> [String: Int] { util.mapValues { Int(($0 * 100).rounded()) } }
 
-    func usageSample(_ label: String) -> AgentPoolUsageSample? { lock.withLock { usage[label] } }
+    package func usageSample(_ label: String) -> AgentPoolUsageSample? { lock.withLock { usage[label] } }
 
     /// #2556: every account's last sample (label -> sample), for placement; read before a mutate, never inside one.
-    func usageSamples() -> [String: AgentPoolUsageSample] { lock.withLock { usage } }
+    package func usageSamples() -> [String: AgentPoolUsageSample] { lock.withLock { usage } }
 
     /// QA #739 F2: a replaced token's sample is not the new token's usage.
-    func forgetUsage(_ label: String) { _ = lock.withLock { usage.removeValue(forKey: label) } }
+    package func forgetUsage(_ label: String) { _ = lock.withLock { usage.removeValue(forKey: label) } }
 
     // MARK: Accounts
 
     /// QA #739 F1: the pool lists an account the proxy can pick, of any harness (the proxy runs for it).
-    var hasAccounts: Bool { read { st in st.order.contains { st.accounts[$0] != nil } } }
+    package var hasAccounts: Bool { read { st in st.order.contains { st.accounts[$0] != nil } } }
     /// #2009 (design #2003 section 1): a listed Claude account. Claude routing and the Claude toggle read this, so a
     /// pool of Codex accounts only never routes `claude`.
-    var hasClaudeAccounts: Bool {
+    package var hasClaudeAccounts: Bool {
         let claude = ClaudeHarness()
         return read { st in st.order.contains { st.accounts[$0].map { $0.harness == claude.id && claude.accepts(kind: $0.kind) } ?? false } }
     }
     /// #2009: a listed Codex account whose login kind may serve (AgentPoolConnection's rule); Codex routing needs one.
-    var hasCodexAccounts: Bool {
+    package var hasCodexAccounts: Bool {
         let codex = AgentPoolCodexHarness()
         return read { st in st.order.contains { st.accounts[$0].map { $0.harness == codex.id && codex.accepts(kind: $0.kind) } ?? false } }
     }
 
-    static let labelMax = 64
+    package static let labelMax = 64
 
     /// QA #739 INFO-6: the one label rule, for a typed label (after trimming) and a vault label alike.
-    static func labelProblem(_ label: String) -> AgentPoolStoreError? {
+    package static func labelProblem(_ label: String) -> AgentPoolStoreError? {
         if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .emptyLabel }
         guard label.unicodeScalars.count <= labelMax else { return .badLabel }
         return label.unicodeScalars.contains(where: isUnseen) ? .badLabel : nil
     }
 
     /// The rule lives in OutsideText; these forwards keep this store's callers unchanged.
-    static func isUnseen(_ s: Unicode.Scalar) -> Bool { OutsideText.isUnseen(s) }
-    static func shown(_ outside: String, max: Int = 160) -> String { OutsideText.shown(outside, max: max) }
+    package static func isUnseen(_ s: Unicode.Scalar) -> Bool { OutsideText.isUnseen(s) }
+    package static func shown(_ outside: String, max: Int = 160) -> String { OutsideText.shown(outside, max: max) }
 
     /// Why a state write failed, for callers that report it.
     private var writeFailure: AgentPoolStoreError { unreadable ? .stateUnreadable : .stateWriteFailed }
@@ -256,7 +258,7 @@ final class AgentPoolStore: @unchecked Sendable {
     /// #2008: `harness`/`kind` for a Codex login (its item is the flat CodexCredential JSON); the item is read back
     /// before the account is listed.
     @discardableResult
-    func addAccount(label: String, token: String, secrets: AgentPoolSecrets,
+    package func addAccount(label: String, token: String, secrets: AgentPoolSecrets,
                     harness: String = ClaudeHarness.id, kind: String? = nil) throws -> String {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -293,7 +295,7 @@ final class AgentPoolStore: @unchecked Sendable {
     /// is logged and returned (`itemDeleted` false): the item stays, listed nowhere, and the pane
     /// names the account (P2a review carry 1).
     @discardableResult
-    func removeAccount(label: String, secrets: AgentPoolSecrets) throws -> (id: String, itemDeleted: Bool) {
+    package func removeAccount(label: String, secrets: AgentPoolSecrets) throws -> (id: String, itemDeleted: Bool) {
         guard let id = read({ $0.accounts[label]?.id }) else { throw AgentPoolStoreError.noSuchAccount }
         let (removed, saved) = mutateOrUndo({ st -> Bool in
             guard st.accounts[label]?.id == id else { return false }
@@ -315,7 +317,7 @@ final class AgentPoolStore: @unchecked Sendable {
     /// Rename in place: same Keychain id (the secret is never rewritten), same slot in `order`,
     /// `current` and the usage sample follow. #1326 (a): with `secrets`, the Keychain item's label follows too; a failed
     /// relabel leaves the rename standing and logs the stale label (never the token).
-    func renameAccount(_ label: String, to newLabel: String, secrets: AgentPoolSecrets? = nil) throws {
+    package func renameAccount(_ label: String, to newLabel: String, secrets: AgentPoolSecrets? = nil) throws {
         let to = newLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if let problem = Self.labelProblem(to) { throw problem }
         guard to != label else { return }
@@ -355,7 +357,7 @@ final class AgentPoolStore: @unchecked Sendable {
     }
 
     /// Atomic replace: write a 0600 temp file, fsync, rename over state.json.
-    static let atomicWrite: Writer = { data, url in
+    package static let atomicWrite: Writer = { data, url in
         let directory = url.deletingLastPathComponent()
         try? FileManager.default.createDirectory(atPath: directory.path, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])

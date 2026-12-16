@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProsperEngineKernel
 
 /// #870 (spec 2.3-2.5): the pure half of plan -> apply. Reads files, writes nothing. Works on a
 /// copy of the state so later pieces see earlier pieces' claims (the `union` refcount).

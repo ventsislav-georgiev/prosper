@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// A scripted port probe: answers in order, the last answer repeats; counts every call.
 final class AgentPoolProbeScript: @unchecked Sendable {

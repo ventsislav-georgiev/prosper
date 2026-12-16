@@ -162,3 +162,10 @@ package struct EngineSettings {
         package static let xrayTopCollapsed = "xrayTopCollapsed"   // #2332
     }
 }
+
+extension EngineSettings {
+    /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
+    /// as stored (trimmed by Preferences' setter). "" = unset: the caller runs plain `codex`.
+    /// #2644: here (a String read) so the account pool component reads it without the app.
+    package var agentIslandCodexCommand: String { store.string(forKey: Key.agentIslandCodexCommand) ?? "" }
+}

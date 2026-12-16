@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 @testable import ProsperDCH
 
 /// #2626: the host feeds of docs/extension-api-v2.md section 4 over fake sources and a scratch grant store: each op

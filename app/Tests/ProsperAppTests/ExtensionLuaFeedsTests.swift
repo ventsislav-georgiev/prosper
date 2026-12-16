@@ -3,6 +3,7 @@ import LuaRuntime
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #2622: the v2 feeds as Lua (docs/extension-api-v2.md section 4 "In Lua", section 8). Fake sources, a scratch grant
 // store, a hub that pushes in place on a fake clock, and a Lua runtime as the host rows use. No dch, no XPC, no

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1257: ports of the capacity cases of ccpool 1.9.0 (test_ccpool_proxy.py 335-383), literal expectations.
 final class AgentPoolCapacityTests: XCTestCase {

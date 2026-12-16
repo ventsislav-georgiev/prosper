@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 final class KitRenderTests: XCTestCase {
     /// /tmp-style fake roots: strings only, nothing is created there.

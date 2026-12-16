@@ -12,7 +12,7 @@
   },
   {
    "name": "2203-no-pooled-figure",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Plan.swift",
    "old": "u.sessionPool = AgentPoolCore.headroom(live, claim: \"five_hour\", at: now)",
    "new": "u.sessionPool = nil",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2203-no-week-pool",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Plan.swift",
    "old": "u.weekPool = AgentPoolCore.headroom(live, claim: \"seven_day\", at: now)",
    "new": "_ = live",
    "expect": "killed",

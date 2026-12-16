@@ -4,28 +4,28 @@
  "mutants": [
   {
    "name": "strip-back",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolSessionEnv.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolSessionEnv.swift",
    "old": "EnvDelta(set: [rule.key: base]) : EnvDelta()",
    "new": "EnvDelta(set: [rule.key: base], remove: [\"ANTHROPIC_API_KEY\", \"ANTHROPIC_AUTH_TOKEN\", \"CLAUDE_CODE_OAUTH_TOKEN\"]) : EnvDelta()",
    "expect": "killed"
   },
   {
    "name": "toggle-off-blocked",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolPaneModel.swift",
    "old": "guard !on || routeDisabledReason == nil else",
    "new": "guard routeDisabledReason == nil else",
    "expect": "killed"
   },
   {
    "name": "toggle-on-allowed",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolPaneModel.swift",
    "old": "guard !on || routeDisabledReason == nil else",
    "new": "guard true else",
    "expect": "killed"
   },
   {
    "name": "revive-unset-back",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolSessionEnv.swift",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolSessionEnv.swift",
    "old": "remove.flatMap { [\"--unset\", $0] } + self.set",
    "new": "(remove + (self.set.isEmpty ? [] : [\"ANTHROPIC_API_KEY\", \"ANTHROPIC_AUTH_TOKEN\", \"CLAUDE_CODE_OAUTH_TOKEN\"])).flatMap { [\"--unset\", $0] } + self.set",
    "expect": "killed"

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1675: the proxy's BSD listener (SO_REUSEADDR, never SO_REUSEPORT) and the fd transport of its connections.
 /// Ports are 0 (the kernel's pick) or the one a row just bound itself; never the production port.

@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperAgentPool
 import ProsperDCH
 
 /// #871 P2a: the Agent Account Pool Settings pane (#2012; it was ccpool), mounted (P2b-1) as the footer of the bundled ccpool

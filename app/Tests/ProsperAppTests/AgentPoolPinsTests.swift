@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1258: session pins in the pool's state and state file (ccpool_proxy.py PINS, PIN_IDLE, load_pins, save_pins).
 /// Times are literals; no clock is read. State files live in the row's tempDir().

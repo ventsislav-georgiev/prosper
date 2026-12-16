@@ -1,6 +1,7 @@
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+@testable import ProsperAgentPool
 import ProsperCore
 
 /// In-memory fake of the native host capabilities.

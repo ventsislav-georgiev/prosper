@@ -4,53 +4,53 @@ import Foundation
 // No file, clock, network, singleton or log. Numbers come from an upstream reply: a bad one skips the step.
 
 /// One response's token counts (already resolved from the reply: cache writes split by lifetime).
-struct AgentPoolTokenUsage: Equatable, Sendable {
-    var input: Double = 0
-    var output: Double = 0
-    var cacheRead: Double = 0
+package struct AgentPoolTokenUsage: Equatable, Sendable {
+    package var input: Double = 0
+    package var output: Double = 0
+    package var cacheRead: Double = 0
     /// 5-minute cache writes (also the unsplit `cache_creation_input_tokens`).
-    var cacheWrite5m: Double = 0
-    var cacheWrite1h: Double = 0
+    package var cacheWrite5m: Double = 0
+    package var cacheWrite1h: Double = 0
 }
 
 /// What one account has learned: dollars of list-price spend per point of five-hour utilization.
 /// Numbers only, so the pool's state file can keep it.
-struct AgentPoolCapacityState: Codable, Equatable, Sendable {
+package struct AgentPoolCapacityState: Codable, Equatable, Sendable {
     /// The window's reset stamp the running max belongs to (nil before the first sample).
-    var reset: Double?
+    package var reset: Double?
     /// The window's running maximum utilization.
-    var maxUtilization: Double = 0
+    package var maxUtilization: Double = 0
     /// Dollars spent since the running max last rose.
-    var pendingDollars: Double = 0
+    package var pendingDollars: Double = 0
     /// Learned totals over all counted rises.
-    var dollars: Double = 0
-    var points: Double = 0
+    package var dollars: Double = 0
+    package var points: Double = 0
 }
 
 extension AgentPoolCapacityState {
     /// #1260 step B (R1260-a): the numbers whose change rewrites the state file. The pending dollars change on every
     /// learned reply and are left out: they ride along with the next write. nil before the first sample (not written).
-    var written: [Double]? { reset.map { [$0, maxUtilization, dollars, points] } }
+    package var written: [Double]? { reset.map { [$0, maxUtilization, dollars, points] } }
 
     /// A state-file row is outside data (R1257-a): checked as it decodes, nil when bad, so one bad row never fails the file.
-    struct Row: Decodable {
-        let state: AgentPoolCapacityState?
-        init(from decoder: Decoder) throws { state = AgentPoolCapacityState.checked(decoder) }
+    package struct Row: Decodable {
+        package let state: AgentPoolCapacityState?
+        package init(from decoder: Decoder) throws { state = AgentPoolCapacityState.checked(decoder) }
     }
 
     private struct Field: CodingKey {
-        let stringValue: String
-        init(stringValue: String) { self.stringValue = stringValue }
-        var intValue: Int? { nil }
-        init?(intValue: Int) { return nil }
+        package let stringValue: String
+        package init(stringValue: String) { self.stringValue = stringValue }
+        package var intValue: Int? { nil }
+        package init?(intValue: Int) { return nil }
     }
 
     /// The row's fields, in this order, exactly (the synthesized coder's names).
-    static let fields = ["reset", "maxUtilization", "pendingDollars", "dollars", "points"]
+    package static let fields = ["reset", "maxUtilization", "pendingDollars", "dollars", "points"]
 
     /// Exactly the five fields; each a JSON number (decode(Double) refuses a string, a bool, a null), finite,
     /// 0...AgentPoolCapacity.maxTokens; the running max at most AgentPoolCapacity.maxUtilization. Anything else: nil.
-    static func checked(_ decoder: Decoder) -> AgentPoolCapacityState? {
+    package static func checked(_ decoder: Decoder) -> AgentPoolCapacityState? {
         guard let c = try? decoder.container(keyedBy: Field.self),
               c.allKeys.count == fields.count, Set(c.allKeys.map(\.stringValue)) == Set(fields) else { return nil }
         var v: [Double] = []
@@ -65,22 +65,22 @@ extension AgentPoolCapacityState {
 
     /// #1261 (R1260-g, R1260-q1): what a capacity row may hold, on read (checked) and on write (encode): every number
     /// finite and 0...AgentPoolCapacity.maxTokens, the running max at most AgentPoolCapacity.maxUtilization.
-    var isValid: Bool {
+    package var isValid: Bool {
         [reset ?? 0, maxUtilization, pendingDollars, dollars, points].allSatisfy { $0.isFinite && $0 >= 0 && $0 <= AgentPoolCapacity.maxTokens }
             && maxUtilization <= AgentPoolCapacity.maxUtilization
     }
 }
 
-enum AgentPoolCapacity {
+package enum AgentPoolCapacity {
     /// ccpool_proxy.py:177: below this many points an account's estimate is noise.
-    static let minPoints = 0.05
+    package static let minPoints = 0.05
     /// A token count above this is absurd (one response, 1e12 tokens).
-    static let maxTokens = 1e12
+    package static let maxTokens = 1e12
     /// Utilization is a fraction (0.10 = 10 points); above this it is absurd.
-    static let maxUtilization = 10.0
+    package static let maxUtilization = 10.0
 
     /// #2004: Claude's price table lives in ClaudeHarness.
-    static let prices = ClaudeHarness.prices
+    package static let prices = ClaudeHarness.prices
 
     private static func okCount(_ v: Double) -> Bool { v.isFinite && v >= 0 && v <= maxTokens }
 
@@ -88,7 +88,7 @@ enum AgentPoolCapacity {
     /// An unknown or missing model is priced as opus (:181). Overflow: five counts <= 1e12, each times
     /// a factor <= 40 (cache writes at most 8 x 2), five terms: the sum stays below 1e14, far inside Double.
     /// #2006: `table` is the harness's (Codex's has no opus row: its unknown model takes the table's last row).
-    static func dollars(model: String?, usage u: AgentPoolTokenUsage,
+    package static func dollars(model: String?, usage u: AgentPoolTokenUsage,
                         table: [(family: String, input: Double, output: Double, read: Double)] = prices) -> Double? {
         guard okCount(u.input), okCount(u.output), okCount(u.cacheRead),
               okCount(u.cacheWrite5m), okCount(u.cacheWrite1h),
@@ -104,7 +104,7 @@ enum AgentPoolCapacity {
 
     /// The learn step (:191-212). `utilization` and `reset` are the window's five-hour fields after the
     /// response; `usage` nil counts no dollars. A bad number returns the state unchanged.
-    static func learn(_ state: AgentPoolCapacityState, model: String?, usage: AgentPoolTokenUsage?,
+    package static func learn(_ state: AgentPoolCapacityState, model: String?, usage: AgentPoolTokenUsage?,
                       utilization: Double, reset: Double,
                       table: [(family: String, input: Double, output: Double, read: Double)] = prices) -> AgentPoolCapacityState {
         guard utilization.isFinite, utilization >= 0, utilization <= maxUtilization,
@@ -133,7 +133,7 @@ enum AgentPoolCapacity {
     /// The capacity read (:220-226): the account's own dollars per point when it has at least
     /// `minPoints`, else the median of the accounts that have (upper median for an even count), else 1.0.
     /// `all` holds every account's state, the asked one included.
-    static func capacity(of own: AgentPoolCapacityState?, among all: [AgentPoolCapacityState]) -> Double {
+    package static func capacity(of own: AgentPoolCapacityState?, among all: [AgentPoolCapacityState]) -> Double {
         if let o = own, o.points >= minPoints, o.points.isFinite, o.dollars.isFinite {
             let v = o.dollars / o.points
             if v.isFinite { return v }

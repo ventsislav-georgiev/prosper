@@ -3,7 +3,7 @@ import Security
 
 /// #871: where ccpool account tokens live. The live store is the Keychain; tests use
 /// `AgentPoolMemorySecrets`. No implementation logs, prints or describes a token.
-protocol AgentPoolSecrets: Sendable {
+package protocol AgentPoolSecrets: Sendable {
     func store(token: String, id: String, label: String) throws
     func token(id: String) throws -> String?
     func remove(id: String) throws
@@ -16,18 +16,18 @@ protocol AgentPoolSecrets: Sendable {
 
 extension AgentPoolSecrets {
     // shortcut: check-then-store is not atomic, fine for the test doubles; the Keychain type overrides it with SecItemUpdate
-    func replace(token: String, id: String, label: String) throws {
+    package func replace(token: String, id: String, label: String) throws {
         guard try self.token(id: id) != nil else { throw AgentPoolSecretsError.failed(errSecItemNotFound) }
         try store(token: token, id: id, label: label)
     }
 }
 
-enum AgentPoolSecretsError: Error, Equatable, CustomStringConvertible {
+package enum AgentPoolSecretsError: Error, Equatable, CustomStringConvertible {
     /// No keychain-access-groups entitlement (swift build, self-signed build).
     case unavailable
     case failed(OSStatus)
 
-    var description: String {
+    package var description: String {
         switch self {
         case .unavailable: return "Keychain unavailable: this build has no keychain entitlement"
         case .failed(let s): return "Keychain error \(s)"
@@ -36,62 +36,62 @@ enum AgentPoolSecretsError: Error, Equatable, CustomStringConvertible {
 }
 
 /// In-memory store for tests and previews.
-final class AgentPoolMemorySecrets: AgentPoolSecrets, @unchecked Sendable {
+package final class AgentPoolMemorySecrets: AgentPoolSecrets, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: String] = [:]
     private var labels: [String: String] = [:]
     private var _refuseStore = false, _refuseRemove = false, _refuseRelabel = false
 
     /// Test switches: the next stores / removes throw like a Keychain error, and change nothing.
-    var refuseStore: Bool {
+    package var refuseStore: Bool {
         get { lock.withLock { _refuseStore } }
         set { lock.withLock { _refuseStore = newValue } }
     }
-    var refuseRemove: Bool {
+    package var refuseRemove: Bool {
         get { lock.withLock { _refuseRemove } }
         set { lock.withLock { _refuseRemove = newValue } }
     }
-    var refuseRelabel: Bool {
+    package var refuseRelabel: Bool {
         get { lock.withLock { _refuseRelabel } }
         set { lock.withLock { _refuseRelabel = newValue } }
     }
     /// The label item `id` was last stored or relabelled with.
-    func label(id: String) -> String? { lock.withLock { labels[id] } }
+    package func label(id: String) -> String? { lock.withLock { labels[id] } }
 
-    func store(token: String, id: String, label: String) throws {
+    package func store(token: String, id: String, label: String) throws {
         try lock.withLock {
             if _refuseStore { throw AgentPoolSecretsError.failed(errSecIO) }
             items[id] = token
             labels[id] = label
         }
     }
-    func token(id: String) throws -> String? { lock.withLock { items[id] } }
-    func remove(id: String) throws {
+    package func token(id: String) throws -> String? { lock.withLock { items[id] } }
+    package func remove(id: String) throws {
         try lock.withLock {
             if _refuseRemove { throw AgentPoolSecretsError.failed(errSecIO) }
             items.removeValue(forKey: id)
             labels.removeValue(forKey: id)
         }
     }
-    func relabel(id: String, label: String) throws {
+    package func relabel(id: String, label: String) throws {
         try lock.withLock {
             if _refuseRelabel || items[id] == nil { throw AgentPoolSecretsError.failed(errSecItemNotFound) }
             labels[id] = label
         }
     }
-    var count: Int { lock.withLock { items.count } }
+    package var count: Int { lock.withLock { items.count } }
 }
 
 /// One generic-password item per account in the data-protection keychain, the same keychain kind and
 /// default access group as `SyncKeyStore` (the keychain-access-groups entitlement Prosper already
 /// carries), but per Mac: not synchronizable, this-device-only. See work/871/report.txt section 1.
-struct AgentPoolKeychainSecrets: AgentPoolSecrets {
+package struct AgentPoolKeychainSecrets: AgentPoolSecrets {
     /// #2644: the Keychain service, the host's (PoolConfig.keychainService; Prosper: PoolConfig.prosper()).
-    let service: String
+    package let service: String
 
-    init(service: String) { self.service = service }
+    package init(service: String) { self.service = service }
 
-    func baseQuery(id: String) -> [String: Any] {
+    package func baseQuery(id: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -101,7 +101,7 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
         ]
     }
 
-    func addQuery(id: String, label: String, token: Data) -> [String: Any] {
+    package func addQuery(id: String, label: String, token: Data) -> [String: Any] {
         var q = baseQuery(id: id)
         q[kSecAttrLabel as String] = Self.itemLabel(label)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -110,16 +110,16 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
     }
 
     /// The name Keychain Access shows for an account's item.
-    static func itemLabel(_ label: String) -> String { "Prosper ccpool: \(label)" }
+    package static func itemLabel(_ label: String) -> String { "Prosper ccpool: \(label)" }
 
-    func readQuery(id: String) -> [String: Any] {
+    package func readQuery(id: String) -> [String: Any] {
         var q = baseQuery(id: id)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         return q
     }
 
-    static func check(_ status: OSStatus) throws {
+    package static func check(_ status: OSStatus) throws {
         switch status {
         case errSecSuccess, errSecItemNotFound: return
         case errSecMissingEntitlement: throw AgentPoolSecretsError.unavailable
@@ -127,7 +127,7 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
         }
     }
 
-    func store(token: String, id: String, label: String) throws {
+    package func store(token: String, id: String, label: String) throws {
         let add = addQuery(id: id, label: label, token: Data(token.utf8))
         var status = SecItemAdd(add as CFDictionary, nil)
         if status == errSecDuplicateItem {
@@ -139,25 +139,25 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
         try Self.check(status)
     }
 
-    func token(id: String) throws -> String? {
+    package func token(id: String) throws -> String? {
         var out: CFTypeRef?
         let status = SecItemCopyMatching(readQuery(id: id) as CFDictionary, &out)
         try Self.check(status)
         return (out as? Data).flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    func remove(id: String) throws {
+    package func remove(id: String) throws {
         try Self.check(SecItemDelete(baseQuery(id: id) as CFDictionary))
     }
 
-    func replace(token: String, id: String, label: String) throws {
+    package func replace(token: String, id: String, label: String) throws {
         let update: [String: Any] = [kSecValueData as String: Data(token.utf8), kSecAttrLabel as String: Self.itemLabel(label)]
         let status = SecItemUpdate(baseQuery(id: id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound { throw AgentPoolSecretsError.failed(status) }
         try Self.check(status)
     }
 
-    func relabel(id: String, label: String) throws {
+    package func relabel(id: String, label: String) throws {
         let update: [String: Any] = [kSecAttrLabel as String: Self.itemLabel(label)]
         let status = SecItemUpdate(baseQuery(id: id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound { throw AgentPoolSecretsError.failed(status) }

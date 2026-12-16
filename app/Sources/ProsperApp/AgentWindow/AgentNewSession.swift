@@ -1,4 +1,5 @@
 import AppKit
+import ProsperAgentPool
 import ProsperDCH
 import ProsperEngineKernel
 import Combine

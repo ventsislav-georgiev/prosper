@@ -1,71 +1,71 @@
 import Foundation
 import Network
 
-struct AgentPoolServiceConfig: Sendable {
-    var port: UInt16 = AgentPoolService.defaultPort
+package struct AgentPoolServiceConfig: Sendable {
+    package var port: UInt16 = AgentPoolService.defaultPort
     /// Upstream base (Python `CCPOOL_UPSTREAM`), a test seam only.
-    var upstream: URL = AgentPoolService.productionUpstream
+    package var upstream: URL = AgentPoolService.productionUpstream
     /// #2005: the Codex (ChatGPT login) upstream that `/codex/...` is relayed to, a test seam only.
-    var codexUpstream: URL = AgentPoolCodexHarness.upstream
+    package var codexUpstream: URL = AgentPoolCodexHarness.upstream
     /// #2007: where a Codex login's refresh token is spent (CodexTokenKeeper), a test seam only.
-    var codexRefreshURL: URL = CodexTokenKeeper.productionURL
+    package var codexRefreshURL: URL = CodexTokenKeeper.productionURL
     /// #2009: routed Codex spawns against served /codex requests, shared by every copy of this config (a class, like
     /// thresholdBox); tests inject one with their own clock.
-    var codexReach = AgentPool.CodexReach()
+    package var codexReach = AgentPool.CodexReach()
     /// Request bodies up to this are buffered and can be replayed on another account; larger ones
     /// are streamed upstream once (errata C1).
-    var replayCap: Int = 32 << 20
-    var timeout: TimeInterval = 900
+    package var replayCap: Int = 32 << 20
+    package var timeout: TimeInterval = 900
     /// The threshold as a lock-guarded box shared by every copy of this config (each connection holds a copy), so the
     /// pane's change (#1670) reaches requests already being served and later ones without a restart.
-    let thresholdBox = AgentPoolThresholdBox()
-    var exhaustedThreshold: Double {
+    package let thresholdBox = AgentPoolThresholdBox()
+    package var exhaustedThreshold: Double {
         get { thresholdBox.value }
         nonmutating set { thresholdBox.value = newValue }
     }
     /// How long the start-up probe of an occupied port waits for an answer.
-    var probeTimeout: TimeInterval = 2
+    package var probeTimeout: TimeInterval = 2
     /// The start-up port probe, a test seam: a bound socket that is not listening makes the real
     /// probe wait for it, so only an injected "free" can stage the bind race start(bindRetry:) retries.
-    var portProbe: @Sendable (_ port: UInt16, _ timeout: TimeInterval) -> AgentPoolPortProbe.Result = AgentPoolPortProbe.probe
+    package var portProbe: @Sendable (_ port: UInt16, _ timeout: TimeInterval) -> AgentPoolPortProbe.Result = AgentPoolPortProbe.probe
     /// Test seam (QA follow-up A6): runs on start()'s thread after the listener said .ready and
     /// before it is published, so a test can deliver a state change into that window. nil in production.
-    var afterReady: (@Sendable (AgentPoolListener) -> Void)? = nil
+    package var afterReady: (@Sendable (AgentPoolListener) -> Void)? = nil
     /// #1660: the one place a signal is sent ("Stop ccpool and start"); tests inject a recorder. The
     /// default refuses under XCTest, so no test signals a real process even without a fake.
-    var signal: @Sendable (_ pid: pid_t, _ sig: Int32) -> Bool = { pid, sig in
+    package var signal: @Sendable (_ pid: pid_t, _ sig: Int32) -> Bool = { pid, sig in
         NSClassFromString("XCTestCase") == nil && kill(pid, sig) == 0
     }
     /// #1660: whether `pid` runs as this user (a seam: tests name fake pids).
-    var ownedByUser: @Sendable (_ pid: pid_t) -> Bool = AgentPoolService.runsAsCurrentUser
+    package var ownedByUser: @Sendable (_ pid: pid_t) -> Bool = AgentPoolService.runsAsCurrentUser
     /// #1660: whether `pid` itself holds a listening TCP socket on 127.0.0.1:`port` (a seam: tests
     /// name fake pids). The pid the probe reports comes from the holder's own health answer; this
     /// ties it to the socket. The default only reads (libproc).
-    var listensOn: @Sendable (_ pid: pid_t, _ port: UInt16) -> Bool = AgentPoolService.listensOnLoopback
+    package var listensOn: @Sendable (_ pid: pid_t, _ port: UInt16) -> Bool = AgentPoolService.listensOnLoopback
     /// #1660/#1665: how long a signalled ccpool gets to close its listening socket (a Python proxy drains its open
     /// streams first), and how often listensOn is asked meanwhile. 600 s because a draining
     /// proxy finishes long streams (minutes); giving up early leaves the port empty (an outage).
-    var takeOverCeiling: TimeInterval = 600
-    var takeOverPoll: TimeInterval = 0.25
+    package var takeOverCeiling: TimeInterval = 600
+    package var takeOverPoll: TimeInterval = 0.25
     /// #1720: once the signalled pid left LISTEN, how long a port still held (no health answer, or the same pid) is
     /// waited on before start() reports the holder. A closing socket clears in seconds; a real other holder never does.
-    var takeOverAfterListenBound: TimeInterval = 30
+    package var takeOverAfterListenBound: TimeInterval = 30
     /// #1665: this user's pids, scanned for the port's listener when the health answer names none. Empty under
     /// XCTest, so no test reads a real process's argv.
-    var userPids: @Sendable () -> [pid_t] = { NSClassFromString("XCTestCase") == nil ? AgentPoolService.currentUserPids() : [] }
+    package var userPids: @Sendable () -> [pid_t] = { NSClassFromString("XCTestCase") == nil ? AgentPoolService.currentUserPids() : [] }
     /// #1665: a pid's argv (never its environment), its executable path and its parent (seams: tests name fake pids).
-    var argv: @Sendable (_ pid: pid_t) -> [String] = AgentPoolService.processArgv
-    var executable: @Sendable (_ pid: pid_t) -> String? = AgentPoolService.executablePath
-    var parentPid: @Sendable (_ pid: pid_t) -> pid_t? = AgentPoolService.parentOf
+    package var argv: @Sendable (_ pid: pid_t) -> [String] = AgentPoolService.processArgv
+    package var executable: @Sendable (_ pid: pid_t) -> String? = AgentPoolService.executablePath
+    package var parentPid: @Sendable (_ pid: pid_t) -> pid_t? = AgentPoolService.parentOf
     /// #1676: the port keeper that holds the listening socket across a relaunch. nil (tests, unless a row sets a link
     /// with a recording spawner): bind as before, nothing kept.
-    var keeper: AgentPoolKeeperLink? = nil
+    package var keeper: AgentPoolKeeperLink? = nil
 }
 
-final class AgentPoolThresholdBox: @unchecked Sendable {
+package final class AgentPoolThresholdBox: @unchecked Sendable {
     private let lock = NSLock()
     private var v = AgentPoolCore.exhaustedDefault
-    var value: Double {
+    package var value: Double {
         get { lock.withLock { v } }
         set { lock.withLock { v = newValue } }
     }
@@ -79,15 +79,15 @@ final class AgentPoolThresholdBox: @unchecked Sendable {
 /// Isolation: not actor-isolated. Listener callbacks run on `queue`, each connection on its own
 /// serial queue, URLSession callbacks on per-session delegate queues; shared state is behind locks
 /// (`AgentPoolStore`, `lock` here). No closure handed to Network or URLSession comes from @MainActor code.
-final class AgentPoolService: @unchecked Sendable {
-    static let defaultPort: UInt16 = 8790
-    static let productionUpstream = ClaudeHarness.upstream
-    static let healthPath = "/ccpool/health"
-    static let serviceName = "ccpool-proxy"
+package final class AgentPoolService: @unchecked Sendable {
+    package static let defaultPort: UInt16 = 8790
+    package static let productionUpstream = ClaudeHarness.upstream
+    package static let healthPath = "/ccpool/health"
+    package static let serviceName = "ccpool-proxy"
     /// First token of the `Server` header: how a probe tells a ccpool proxy from anything else.
-    static let serverHeader = "ccpool"
+    package static let serverHeader = "ccpool"
 
-    enum Status: Equatable, Sendable {
+    package enum Status: Equatable, Sendable {
         case stopped
         case running(port: UInt16)
         /// Another ccpool proxy (the Python one, or another Prosper) holds the port. Signalled only
@@ -98,17 +98,17 @@ final class AgentPoolService: @unchecked Sendable {
         case failed(String)
     }
 
-    let config: AgentPoolServiceConfig
-    let store: AgentPoolStore
-    let secrets: AgentPoolSecrets
-    let logger: AgentPoolLogger
-    let upstream = AgentPoolUpstream()
+    package let config: AgentPoolServiceConfig
+    package let store: AgentPoolStore
+    package let secrets: AgentPoolSecrets
+    package let logger: AgentPoolLogger
+    package let upstream = AgentPoolUpstream()
     /// #2007: the one refresher of every Codex login this service serves, shared by its connections.
-    let codexKeeper: CodexTokenKeeper
+    package let codexKeeper: CodexTokenKeeper
     /// #1482: the usage record writer, owned here and stopped (flushed) with the service.
-    let usageRecord: AgentPoolUsageRecord
+    package let usageRecord: AgentPoolUsageRecord
     /// #1667: the event record writer, in its own "events" folder beside usage/, stopped (flushed) with the service.
-    let eventRecord: AgentPoolEventRecord
+    package let eventRecord: AgentPoolEventRecord
     private let queue = DispatchQueue(label: "com.prosper.ccpool.listener")
     private let lock = NSLock()
     private var listener: AgentPoolListener?
@@ -122,12 +122,12 @@ final class AgentPoolService: @unchecked Sendable {
     private var bindError: String?
 
     /// Fixed reasons a `.failed` status carries (QA #739 INFO-11): never a raw system error text.
-    static let reasonCreate = "the listener could not be created"
-    static let reasonBind = "the port could not be bound"
-    static let reasonTimeout = "the bind timed out"
-    static let reasonLost = "the listener stopped after it started"
+    package static let reasonCreate = "the listener could not be created"
+    package static let reasonBind = "the port could not be bound"
+    package static let reasonTimeout = "the bind timed out"
+    package static let reasonLost = "the listener stopped after it started"
 
-    init(config: AgentPoolServiceConfig, store: AgentPoolStore, secrets: AgentPoolSecrets, logger: AgentPoolLogger = AgentPoolOSLog()) {
+    package init(config: AgentPoolServiceConfig, store: AgentPoolStore, secrets: AgentPoolSecrets, logger: AgentPoolLogger = AgentPoolOSLog()) {
         self.config = config
         self.store = store
         self.secrets = secrets
@@ -137,34 +137,34 @@ final class AgentPoolService: @unchecked Sendable {
         eventRecord = AgentPoolEventRecord(directory: store.directory.appendingPathComponent("events", isDirectory: true), logger: logger)
     }
 
-    var status: Status { lock.withLock { _status } }
+    package var status: Status { lock.withLock { _status } }
 
     /// #1219 (R1205-3): called after a status change no caller asked for (a listener lost after its start), on the
     /// thread that saw it (the listener's queue) and outside the lock. Start, stop and restart are not reported here:
     /// their callers (the pane model's proxy jobs) publish. The pane model sets its republisher (formed nonisolated).
-    var onStatusChange: (@Sendable () -> Void)? {
+    package var onStatusChange: (@Sendable () -> Void)? {
         get { lock.withLock { _onStatusChange } }
         set { lock.withLock { _onStatusChange = newValue } }
     }
 
     /// The published listener (tests deliver its state changes through its own handler, A6).
-    var currentListener: AgentPoolListener? { lock.withLock { listener } }
+    package var currentListener: AgentPoolListener? { lock.withLock { listener } }
 
     /// QA #739 F1: new Claude sessions route only while the listener runs AND the pool lists a Claude account (#2009).
-    var routable: Bool {
+    package var routable: Bool {
         guard case .running = status else { return false }
         return store.hasClaudeAccounts
     }
 
     /// The env delta for a new Agent Session (P2b's one call): base URL, health and accounts all
     /// come from this service, so no caller can route to a stopped proxy or an empty pool.
-    func sessionEnv(command: [String], on: Bool) -> AgentPool.EnvDelta {
+    package func sessionEnv(command: [String], on: Bool) -> AgentPool.EnvDelta {
         routing(on: { on }).delta(command)
     }
 
     /// P2b-2: this service's status and accounts, read at each call, behind the person's toggle `on`.
     /// #1890: `inherited` is the session's own ANTHROPIC_BASE_URL (AgentPool.InheritedBaseURL; none by default).
-    func routing(on: @escaping @Sendable () -> Bool,
+    package func routing(on: @escaping @Sendable () -> Bool,
                  inherited: @escaping @Sendable (_ wait: Bool) -> String? = { _ in nil },
                  own: @escaping @Sendable () -> String? = { nil },
                  codexOn: @escaping @Sendable () -> Bool = { false }) -> AgentPool.Routing {
@@ -174,7 +174,7 @@ final class AgentPoolService: @unchecked Sendable {
 
     /// Under XCTest the proxy never binds the production port and never dials the production
     /// upstream: the operator's own proxy may be on that port, and tests never reach the network.
-    static func refusalUnderTest(_ config: AgentPoolServiceConfig) -> String? {
+    package static func refusalUnderTest(_ config: AgentPoolServiceConfig) -> String? {
         guard NSClassFromString("XCTestCase") != nil else { return nil }
         if config.port == defaultPort { return "ccpool: refusing the production port under XCTest" }
         if refusesUnderTest(config.upstream) { return "ccpool: refusing the production upstream under XCTest" }
@@ -182,10 +182,10 @@ final class AgentPoolService: @unchecked Sendable {
     }
 
     /// #2005: the OpenAI hosts a Codex account's credential could reach.
-    static let openAIHosts: Set<String> = ["chatgpt.com", "api.openai.com", "auth.openai.com"]
+    package static let openAIHosts: Set<String> = ["chatgpt.com", "api.openai.com", "auth.openai.com"]
 
     /// True under XCTest for the production upstream host and (#2005) the OpenAI hosts: tests never dial them.
-    static func refusesUnderTest(_ url: URL) -> Bool {
+    package static func refusesUnderTest(_ url: URL) -> Bool {
         guard NSClassFromString("XCTestCase") != nil, let host = url.host?.lowercased() else { return false }
         return host == productionUpstream.host || openAIHosts.contains(host)
     }
@@ -193,7 +193,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// Bind and serve. Blocks up to a few seconds (port probe + bind): call it off the main thread.
     /// #1672 (R1665e n7): `stillWanted` is asked right before the bind; false leaves the status as it is and binds nothing.
     @discardableResult
-    func start(stillWanted: @Sendable () -> Bool = { true }) -> Status {
+    package func start(stillWanted: @Sendable () -> Bool = { true }) -> Status {
         if case .running = status { return status }
         if let why = Self.refusalUnderTest(config) { return finishStart(.failed(why), note: why) }
         // #1676: a keeper holding the port (a relaunch) hands its socket over: the queued connections are served, no
@@ -232,7 +232,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// #1675 (for #1676): serve a listening socket made elsewhere (the port keeper's), with no probe and no bind. Fails
     /// with reasonCreate, the fd left to its owner, unless it is an IPv4 socket bound to 127.0.0.1 and listening.
     @discardableResult
-    func start(listening fd: Int32) -> Status {
+    package func start(listening fd: Int32) -> Status {
         if case .running = status { return status }
         guard let l = AgentPoolListener(adopting: fd) else {
             return finishStart(.failed(Self.reasonCreate), note: "listener could not be adopted")
@@ -294,7 +294,7 @@ final class AgentPoolService: @unchecked Sendable {
 
     /// #1665: how long a bind that loses to a free-probing port keeps retrying. #1675: SO_REUSEADDR binds past
     /// TIME_WAIT at once, so this is a backstop (a socket bound but not yet listening); a live holder is never retried.
-    static let timeWaitRetry: TimeInterval = 35
+    package static let timeWaitRetry: TimeInterval = 35
 
     /// P2a (d): start, and while the bind itself loses to a port the probe found free (P1 note 5:
     /// stop() then start() can meet TIME_WAIT; endpoint reuse stays off), retry for up to
@@ -302,7 +302,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// #1672 (R1665e n7): `stillWanted` (the life cycle's shouldRun, takeOver's) is asked on every tick and before
     /// every bind, so a toggle-off or quit queued behind the retry never sees a bind land.
     @discardableResult
-    func start(bindRetry: TimeInterval, stillWanted: @Sendable () -> Bool = { true }) -> Status {
+    package func start(bindRetry: TimeInterval, stillWanted: @Sendable () -> Bool = { true }) -> Status {
         let deadline = Date().addingTimeInterval(bindRetry)
         while true {
             guard stillWanted() else { return abandonedStart() }
@@ -318,7 +318,7 @@ final class AgentPoolService: @unchecked Sendable {
     }
 
     /// #1665: the NWError's code word for the log (EADDRINUSE, dns -65554), never a system message text.
-    static func errorWord(_ e: NWError) -> String {
+    package static func errorWord(_ e: NWError) -> String {
         switch e {
         case .posix(let c):
             switch c {
@@ -334,7 +334,7 @@ final class AgentPoolService: @unchecked Sendable {
         }
     }
 
-    enum TakeOver: Equatable, Sendable {
+    package enum TakeOver: Equatable, Sendable {
         /// The port was re-probed (and freed when it held `pid`), then start(bindRetry:) ran; or at the
         /// ceiling `pid` no longer held the port and the status names the holder the last probe found.
         case started(Status)
@@ -352,7 +352,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// listens on the port (config.listensOn). #1665: its respawn loop (a shell parent running
     /// ccpool_proxy.py) gets SIGTERM first. Never SIGKILL, never by name. Blocks up to probe + ceiling +
     /// start: off main only.
-    func takeOver(pid wanted: Int?, bindRetry: TimeInterval = timeWaitRetry, stillWanted: @Sendable () -> Bool = { true }) -> TakeOver {
+    package func takeOver(pid wanted: Int?, bindRetry: TimeInterval = timeWaitRetry, stillWanted: @Sendable () -> Bool = { true }) -> TakeOver {
         if case .running = status { return .started(status) }
         guard config.port != 0, Self.refusalUnderTest(config) == nil,
               case .ccpool(let pid?, _) = probeHolder(), wanted == nil || pid == wanted else {
@@ -415,7 +415,7 @@ final class AgentPoolService: @unchecked Sendable {
 
     /// #1665: the health probe, and when it names no ccpool pid (no answer while draining, an answer without a pid),
     /// the port's listener among this user's pids, recognized as ccpool by its argv. Reads only.
-    func probeHolder() -> AgentPoolPortProbe.Result {
+    package func probeHolder() -> AgentPoolPortProbe.Result {
         let r = config.portProbe(config.port, config.probeTimeout)
         switch r {
         case .free, .ccpool(_?, _): return r
@@ -429,15 +429,15 @@ final class AgentPoolService: @unchecked Sendable {
 
     /// #1665: the Python proxy (`python3 .../ccpool_proxy.py 8790`) or the program ccpool (`ccpool ...`, a path
     /// ending in /ccpool, also under an interpreter). A bare "ccpool" word after argv[0] (`grep ccpool`) is not.
-    static func isAgentPoolArgv(_ argv: [String]) -> Bool {
+    package static func isAgentPoolArgv(_ argv: [String]) -> Bool {
         argv.first == "ccpool" || argv.contains { $0.hasSuffix("ccpool_proxy.py") || $0.hasSuffix("/ccpool") }
     }
 
-    static let loopShells: Set<String> = ["zsh", "bash", "sh", "dash"]
+    package static let loopShells: Set<String> = ["zsh", "bash", "sh", "dash"]
 
     /// #1665: `p`'s parent when it is this user's shell running a ccpool_proxy.py loop
     /// (`zsh -c 'while true; do python3 .../ccpool_proxy.py ...'`); never launchd, this process or its parent.
-    func respawnLoop(of p: pid_t) -> pid_t? {
+    package func respawnLoop(of p: pid_t) -> pid_t? {
         guard let pp = config.parentPid(p), pp > 1, pp != getpid(), pp != getppid(), config.ownedByUser(pp),
               let exe = config.executable(pp), Self.loopShells.contains((exe as NSString).lastPathComponent),
               config.argv(pp).contains(where: { $0.contains("ccpool_proxy.py") }) else { return nil }
@@ -447,7 +447,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// True when `pid` has a TCP socket in LISTEN on `port` whose local address accepts 127.0.0.1
     /// (127.0.0.1 or 0.0.0.0, or :: for IPv6). Reads only: proc_pidinfo(PROC_PIDLISTFDS), then
     /// proc_pidfdinfo(PROC_PIDFDSOCKETINFO) per socket fd. False when the pid is gone or unreadable.
-    static func listensOnLoopback(_ pid: pid_t, _ port: UInt16) -> Bool {
+    package static func listensOnLoopback(_ pid: pid_t, _ port: UInt16) -> Bool {
         let need = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard need > 0 else { return false }
         let stride = MemoryLayout<proc_fdinfo>.stride
@@ -474,12 +474,12 @@ final class AgentPoolService: @unchecked Sendable {
     }
 
     /// The process's real uid is this user's (sysctl; false when the pid is gone).
-    static func runsAsCurrentUser(_ pid: pid_t) -> Bool {
+    package static func runsAsCurrentUser(_ pid: pid_t) -> Bool {
         kinfo(pid)?.kp_eproc.e_pcred.p_ruid == getuid()
     }
 
     /// #1665: the parent pid (sysctl; nil when the pid is gone).
-    static func parentOf(_ pid: pid_t) -> pid_t? { kinfo(pid)?.kp_eproc.e_ppid }
+    package static func parentOf(_ pid: pid_t) -> pid_t? { kinfo(pid)?.kp_eproc.e_ppid }
 
     private static func kinfo(_ pid: pid_t) -> kinfo_proc? {
         var info = kinfo_proc()
@@ -490,7 +490,7 @@ final class AgentPoolService: @unchecked Sendable {
     }
 
     /// #1665: this user's pids (proc_listpids PROC_UID_ONLY). Reads only.
-    static func currentUserPids() -> [pid_t] {
+    package static func currentUserPids() -> [pid_t] {
         let need = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)
         guard need > 0 else { return [] }
         let stride = MemoryLayout<pid_t>.stride
@@ -501,7 +501,7 @@ final class AgentPoolService: @unchecked Sendable {
     }
 
     /// #1665: the executable's path (proc_pidpath; nil when the pid is gone or unreadable).
-    static func executablePath(_ pid: pid_t) -> String? {
+    package static func executablePath(_ pid: pid_t) -> String? {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let n = proc_pidpath(pid, &buf, UInt32(buf.count))
         guard n > 0, Int(n) <= buf.count else { return nil }
@@ -510,7 +510,7 @@ final class AgentPoolService: @unchecked Sendable {
 
     /// #1665: a process's argv from KERN_PROCARGS2 (argc, the exec path, then argc strings). Only the argc
     /// strings are decoded: the environment that follows them in the buffer is never read. [] when unreadable.
-    static func processArgv(_ pid: pid_t) -> [String] {
+    package static func processArgv(_ pid: pid_t) -> [String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         let head = MemoryLayout<Int32>.size
@@ -537,7 +537,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// tasks finish) and the records flushed, so new requests start fresh. Without a live listener (stopped, failed,
     /// lost) it is a plain start, with the TIME_WAIT backstop and `stillWanted` asked per tick. Blocks: off main only.
     @discardableResult
-    func restart(stillWanted: @Sendable () -> Bool = { true }) -> Status {
+    package func restart(stillWanted: @Sendable () -> Bool = { true }) -> Status {
         upstream.invalidateAll(graceful: true)
         usageRecord.flush()
         eventRecord.flush()
@@ -563,7 +563,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// Remove an account and drop its upstream URLSession with it (P2a follow-up e). False when the
     /// account is gone but its Keychain item could not be deleted (the caller says so).
     @discardableResult
-    func removeAccount(label: String) throws -> Bool {
+    package func removeAccount(label: String) throws -> Bool {
         let (id, deleted) = try store.removeAccount(label: label, secrets: secrets)
         upstream.drop(accountID: id)
         return deleted
@@ -572,7 +572,7 @@ final class AgentPoolService: @unchecked Sendable {
     /// QA #734 / A6: the running listener stopped serving (`from` nil means the current one; `error`
     /// nil for a cancel nobody asked for). The status says so and the listener is dropped, so the
     /// pane offers Start again and no session routes to it.
-    func listenerLost(_ error: NWError?, from failed: AgentPoolListener? = nil) {
+    package func listenerLost(_ error: NWError?, from failed: AgentPoolListener? = nil) {
         let (lost, hook) = lock.withLock { () -> (AgentPoolListener?, (@Sendable () -> Void)?) in
             guard let l = listener, failed == nil || failed === l else { return (nil, nil) }
             listener = nil
@@ -594,7 +594,7 @@ final class AgentPoolService: @unchecked Sendable {
 
     deinit { listener?.cancel() }
 
-    func stop() {
+    package func stop() {
         let (l, conns) = lock.withLock { () -> (AgentPoolListener?, [AgentPoolConnection]) in
             defer { listener = nil; connections.removeAll(); _status = .stopped }
             return (listener, Array(connections.values))
@@ -619,9 +619,9 @@ final class AgentPoolService: @unchecked Sendable {
     /// The local health answer: names the proxy, never relayed upstream (B9). `current` is a label,
     /// returned to loopback only (errata C6). #1673: `sessions` maps a live pin's session id to its account label
     /// (labels only, one snapshot) so the statusline shows the session's own account.
-    func healthBody() -> Data { Self.healthBody(store: store) }
+    package func healthBody() -> Data { Self.healthBody(store: store) }
 
-    static func healthBody(store: AgentPoolStore) -> Data {
+    package static func healthBody(store: AgentPoolStore) -> Data {
         var obj: [String: Any] = ["service": Self.serviceName, "pid": Int(getpid()), "impl": "prosper"]
         let state = store.snapshot
         obj["current"] = state.current.map { $0 as Any } ?? NSNull()
@@ -632,14 +632,14 @@ final class AgentPoolService: @unchecked Sendable {
 
 /// What holds a loopback port (Python `ccpool_proxy.probe`): nothing, a ccpool proxy (first
 /// `Server` header token "ccpool"; pid from its health answer when it has one), or anything else.
-enum AgentPoolPortProbe {
-    enum Result: Equatable, Sendable {
+package enum AgentPoolPortProbe {
+    package enum Result: Equatable, Sendable {
         case free
         case ccpool(pid: Int?, impl: String?)
         case other
     }
 
-    static func probe(port: UInt16, timeout: TimeInterval) -> Result {
+    package static func probe(port: UInt16, timeout: TimeInterval) -> Result {
         guard let p = NWEndpoint.Port(rawValue: port) else { return .other }
         let q = DispatchQueue(label: "com.prosper.ccpool.probe")
         let conn = NWConnection(host: .ipv4(.loopback), port: p, using: .tcp)
@@ -679,7 +679,7 @@ enum AgentPoolPortProbe {
     }
 
     /// nil while more bytes are needed.
-    static func parse(_ data: Data, complete: Bool) -> Result? {
+    package static func parse(_ data: Data, complete: Bool) -> Result? {
         guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return complete ? .other : nil }
         let head = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         let fields = head.dropFirst().compactMap { line -> (String, String)? in

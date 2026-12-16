@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #2007 (design #2003 section 4, Token refresh; sections 10 and 11): Codex logins in the Keychain item and their
 // single-holder refresh. A fake upstream and a fake auth server on 127.0.0.1 port 0, memory secrets, a temp-dir store

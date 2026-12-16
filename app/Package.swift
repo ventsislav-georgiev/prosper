@@ -165,12 +165,22 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core"),
                            .product(name: "GhosttyTerminal", package: "libghostty-spm")]
         ),
+        // #2644 (docs/prosper-as-library.md section 3 step 8): the account pool component, an internal target (no product;
+        // `package` access): the proxy, its store, the Keychain secrets, the keeper link, the usage record, the Codex login
+        // and the pane's model, built from the PoolConfig its host hands it. The kernel, ProsperDCH (the session env port)
+        // and CCPoolKeeperCore; never AppKit, SwiftUI or ProsperApp (AgentPoolTargetTests pins that). The pane and its views,
+        // the migration, the control verbs and Prosper's PoolConfig stay in the app.
+        .target(
+            name: "ProsperAgentPool",
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "CCPoolKeeperCore"],
+            linkerSettings: [.linkedFramework("Security")]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
         .target(
             name: "ProsperEngine",
-            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal"]
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool"]
         ),
         // The actual app.
         .executableTarget(
@@ -198,6 +208,8 @@ let package = Package(
                 "ProsperTerminal",
                 // #2691: the umbrella (section 3 step 5, phase 5d).
                 "ProsperEngine",
+                // #2644: the account pool component (section 3 step 8).
+                "ProsperAgentPool",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -303,7 +315,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

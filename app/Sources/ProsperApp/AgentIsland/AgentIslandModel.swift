@@ -8,6 +8,7 @@
 import AppKit
 import ProsperDCH
 import ProsperEngineKernel
+import ProsperAgentPool
 import Darwin
 import os
 import SwiftUI
@@ -1129,8 +1130,9 @@ struct AgentPlanUsage: Equatable, Sendable {
     /// #2203: every pool account of the line's harness (its 5h and week limits only), for the help; empty: the current account alone.
     var accounts: [AgentPlanLimits.Account] = []
 
-    static let sessionWindow: Double = 5 * 3600
-    static let weekWindow: Double = 7 * 86400
+    /// #2644: the pool's windows and stale rule (PoolPlanWindow, ProsperAgentPool), one rule for the line and the core.
+    static let sessionWindow: Double = PoolPlanWindow.sessionWindow
+    static let weekWindow: Double = PoolPlanWindow.weekWindow
 
     /// `util` and `at` are the sample (claim -> fraction, its epoch); `reset` claim -> epoch.
     init?(util: [String: Double], at: Double, reset: [String: Int], now: Double) {
@@ -1142,15 +1144,12 @@ struct AgentPlanUsage: Equatable, Sendable {
     }
 
     /// #1898: the 5 h claim's window; every other claim (the week and the model weeklies) is a 7-day one.
-    static func window(_ claim: String) -> Double { claim == "five_hour" ? sessionWindow : weekWindow }
+    static func window(_ claim: String) -> Double { PoolPlanWindow.window(claim) }
 
     /// One limit under the stale rule: its value and reset, or nil (unknown, out of range, or its window is over).
-    /// #1898: the island's popover runs every account's every claim through this same rule.
+    /// #1898: the island's popover runs every account's every claim through this same rule (#2644: PoolPlanWindow.fresh).
     static func fresh(_ claim: String, util: [String: Double], at: Double, reset: [String: Int], now: Double) -> (value: Double, reset: Int?)? {
-        // Outside data: the pool keeps 0...100 (its core's utils); checked again before the percent's Int().
-        guard let u = util[claim], (0...100).contains(u), at.isFinite, now.isFinite else { return nil }
-        if let r = reset[claim] { return Double(r) > now ? (u, r) : nil }
-        return now - at < window(claim) ? (u, nil) : nil
+        PoolPlanWindow.fresh(claim, util: util, at: at, reset: reset, now: now)
     }
 
     static func percent(_ u: Double) -> String { "\(Int((u * 100).rounded()))%" }

@@ -2,6 +2,7 @@ import CCPoolKeeperCore
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #1676: the ccpool port keeper. Every keeper here runs in-process (PortKeeper on a temp dir, a fake spawner, a
 /// code-sign seam); no row starts the real CCPoolKeeper executable or any process. Ports are 0 (the kernel's pick).

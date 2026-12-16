@@ -3,6 +3,7 @@ import os
 import ProsperCore
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 @testable import ProsperDCH
 
 /// #2639 (docs/prosper-as-library.md section 2.4, step 1a): the engine folders' Application Support paths and bundled
@@ -932,7 +933,7 @@ final class EngineHostTests: XCTestCase {
         let before: [String: String] = [
             "AgentIsland/AgentIslandController.swift": "agentisland eu.illegible.prosper",
             "AgentIsland/DchConfigWriter.swift": "agentisland eu.illegible.prosper",
-            "AgentPool/AgentPoolStore.swift": "ccpool com.prosper.app",
+            "../ProsperAgentPool/AgentPoolStore.swift": "ccpool com.prosper.app",   // #2644: the ProsperAgentPool target
             "../ProsperTerminal/AgentTerminalCore.swift": "agent-terminal eu.illegible.prosper",   // #2698: the controller's core
             "AgentWindow/AgentTranscriptModel.swift": "agent-window-compat eu.illegible.prosper",
             "Harness/BunHarness.swift": "BunHarness com.prosper.app",
@@ -968,7 +969,7 @@ final class EngineHostTests: XCTestCase {
     }
     // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
     static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
-                                "../ProsperDCH", "../ProsperTerminal"]   // #2698: the terminal controller's core logs as it did
+                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool"]   // #2698: the terminal controller's core logs as it did
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []
@@ -1007,7 +1008,7 @@ final class EngineHostTests: XCTestCase {
     func testTheXCTestGuardedToolSitesReadTheHost() throws {
         let sources = Dictionary(try engineSources().map { ($0.name, $0.text) }, uniquingKeysWith: { a, _ in a })
         // #2644: Prosper's PoolConfig reads them (the pool's production(_:) takes the config, no tool lookup of its own).
-        let runtime = try XCTUnwrap(sources["AgentPool/AgentPoolRuntime.swift"])
+        let runtime = try XCTUnwrap(sources["../ProsperAgentPool/AgentPoolRuntime.swift"])
         XCTAssertFalse(runtime.contains("EngineHost.current.tools"), "the pool reads no tool path itself")
         let prosper = try XCTUnwrap(sources["AgentPool/AgentPoolProsperHost.swift"])
         XCTAssertTrue(prosper.contains("static func prosper(host: EngineHost = .current) -> PoolConfig"))

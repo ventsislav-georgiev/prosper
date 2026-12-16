@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1263: the log line of a throughput 429 says the request's shape (bytes, max_tokens, effort, speed, the NAMES of unusual
 // response headers) and the attempts (attempt, retry, outcome); a served reply after throttles says its count and outcome.

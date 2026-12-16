@@ -7,17 +7,17 @@ import Network
 /// live 0.0.0.0:P one; there the real port probe (a connect to 127.0.0.1) finds the wildcard listener first, so only
 /// the probe-to-bind race is exposed. SO_REUSEPORT is never set.
 /// The surface the service and its rows use (port, state, stateUpdateHandler, cancel) keeps NWListener's shapes.
-final class AgentPoolListener: @unchecked Sendable {
-    enum Failure: Error, Equatable {
+package final class AgentPoolListener: @unchecked Sendable {
+    package enum Failure: Error, Equatable {
         /// socket() or an option failed.
         case create(POSIXErrorCode)
         /// bind() or listen() failed (EADDRINUSE: something listens on the port).
         case bind(POSIXErrorCode)
     }
 
-    static let backlog: Int32 = 128
-    let fd: Int32
-    let port: NWEndpoint.Port?
+    package static let backlog: Int32 = 128
+    package let fd: Int32
+    package let port: NWEndpoint.Port?
     private let lock = NSLock()
     private var _state: NWListener.State = .ready
     private var _handler: (@Sendable (NWListener.State) -> Void)?
@@ -27,24 +27,24 @@ final class AgentPoolListener: @unchecked Sendable {
     private var paused = false
     /// Confined to the start queue: an accept-error episode was already reported (reset by the next accept).
     private var exhausted = false
-    static let fdPause: DispatchTimeInterval = .milliseconds(100)
+    package static let fdPause: DispatchTimeInterval = .milliseconds(100)
     /// accept(2) as (fd, errno): a test seam, set before start().
-    var acceptCall: @Sendable (Int32) -> (fd: Int32, err: Int32) = AgentPoolListener.systemAccept
+    package var acceptCall: @Sendable (Int32) -> (fd: Int32, err: Int32) = AgentPoolListener.systemAccept
 
-    static func systemAccept(_ fd: Int32) -> (fd: Int32, err: Int32) {
+    package static func systemAccept(_ fd: Int32) -> (fd: Int32, err: Int32) {
         let c = Darwin.accept(fd, nil, nil)
         return (c, c < 0 ? errno : 0)
     }
 
-    var state: NWListener.State { lock.withLock { _state } }
+    package var state: NWListener.State { lock.withLock { _state } }
     /// Called with .cancelled once the socket is closed (on the start queue; on cancel()'s thread when never started).
-    var stateUpdateHandler: (@Sendable (NWListener.State) -> Void)? {
+    package var stateUpdateHandler: (@Sendable (NWListener.State) -> Void)? {
         get { lock.withLock { _handler } }
         set { lock.withLock { _handler = newValue } }
     }
 
     /// socket, SO_REUSEADDR, SO_NOSIGPIPE, non-blocking, close-on-exec, bind 127.0.0.1:`port` (0: any), listen.
-    static func open(port: UInt16) -> Result<AgentPoolListener, Failure> {
+    package static func open(port: UInt16) -> Result<AgentPoolListener, Failure> {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(.create(code(errno))) }
         var one: Int32 = 1
@@ -76,7 +76,7 @@ final class AgentPoolListener: @unchecked Sendable {
 
     /// #1676: adopt a listening socket made elsewhere (the port keeper's). nil, the fd left to its owner, unless it is
     /// an IPv4 socket bound to 127.0.0.1 and listening; once started or cancelled the listener owns and closes it.
-    init?(adopting fd: Int32) {
+    package init?(adopting fd: Int32) {
         var a = sockaddr_in()
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &a) {
@@ -90,7 +90,7 @@ final class AgentPoolListener: @unchecked Sendable {
     }
 
     /// TCP and LISTEN, read through libproc on our own pid: Darwin answers getsockopt(SO_ACCEPTCONN) with ENOPROTOOPT.
-    static func isListeningTCP(_ fd: Int32) -> Bool {
+    package static func isListeningTCP(_ fd: Int32) -> Bool {
         var si = socket_fdinfo()
         let size = Int32(MemoryLayout<socket_fdinfo>.size)
         return proc_pidfdinfo(getpid(), fd, PROC_PIDFDSOCKETINFO, &si, size) == size
@@ -98,7 +98,7 @@ final class AgentPoolListener: @unchecked Sendable {
     }
 
     /// SO_NOSIGPIPE, O_NONBLOCK and FD_CLOEXEC (set on every accepted fd too: accept() does not carry them all).
-    static func configure(_ fd: Int32) -> Bool {
+    package static func configure(_ fd: Int32) -> Bool {
         var one: Int32 = 1
         let fl = fcntl(fd, F_GETFL)
         let fdf = fcntl(fd, F_GETFD)
@@ -107,11 +107,11 @@ final class AgentPoolListener: @unchecked Sendable {
             && fdf >= 0 && fcntl(fd, F_SETFD, fdf | FD_CLOEXEC) == 0
     }
 
-    static func code(_ e: Int32) -> POSIXErrorCode { POSIXErrorCode(rawValue: e) ?? .EIO }
+    package static func code(_ e: Int32) -> POSIXErrorCode { POSIXErrorCode(rawValue: e) ?? .EIO }
 
     /// Accept on `queue` until EAGAIN, each connected fd handed to `accept` (which owns it). No-op once cancelled.
     /// After any error but EAGAIN/EINTR/ECONNABORTED (EMFILE, ENOBUFS ...) the source is suspended for `fdPause`, never spun; `exhausted` runs once per episode.
-    func start(queue: DispatchQueue, accept: @escaping @Sendable (Int32) -> Void, exhausted onExhausted: (@Sendable () -> Void)? = nil) {
+    package func start(queue: DispatchQueue, accept: @escaping @Sendable (Int32) -> Void, exhausted onExhausted: (@Sendable () -> Void)? = nil) {
         lock.withLock {
             guard !cancelled, source == nil else { return }
             let fd = fd
@@ -137,7 +137,7 @@ final class AgentPoolListener: @unchecked Sendable {
     }
 
     /// Close the socket once; the handler then sees .cancelled.
-    func cancel() {
+    package func cancel() {
         let (first, started) = lock.withLock { () -> (Bool, DispatchSourceRead?) in
             defer { cancelled = true }
             guard !cancelled else { return (false, nil) }
@@ -189,7 +189,7 @@ final class AgentPoolListener: @unchecked Sendable {
 
 /// #1675: what AgentPoolConnection needs of its client socket (NWConnection's surface before #1675). Every call but
 /// cancel() is made on the queue given to start(), and every callback runs there, never inside the call that asked.
-protocol AgentPoolTransport: AnyObject, Sendable {
+package protocol AgentPoolTransport: AnyObject, Sendable {
     /// `onFailed` runs once when the socket errs (not after cancel()).
     func start(queue: DispatchQueue, onFailed: @escaping @Sendable () -> Void)
     /// 1 to 64 KiB, or done at EOF, or an error.
@@ -203,12 +203,12 @@ protocol AgentPoolTransport: AnyObject, Sendable {
 }
 
 /// #1675: AgentPoolTransport over a connected non-blocking fd (accepted by AgentPoolListener), with read and write sources.
-final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
-    static let maxRead = 1 << 16
+package final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
+    package static let maxRead = 1 << 16
     private struct Chunk {
-        let data: Data
-        var sent: Int
-        let done: (@Sendable (Error?) -> Void)?
+        package let data: Data
+        package var sent: Int
+        package let done: (@Sendable (Error?) -> Void)?
     }
 
     private let fd: Int32
@@ -229,10 +229,10 @@ final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
     private var closedFD = false
     private var live = 0
     /// Counts for the per-chunk work row: read() and write() calls made.
-    private(set) var reads = 0, writes = 0
+    package private(set) var reads = 0, writes = 0
 
     /// Takes ownership of `fd`.
-    init(fd: Int32) {
+    package init(fd: Int32) {
         self.fd = fd
         _ = AgentPoolListener.configure(fd)
     }
@@ -241,7 +241,7 @@ final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
 
-    func start(queue: DispatchQueue, onFailed: @escaping @Sendable () -> Void) {
+    package func start(queue: DispatchQueue, onFailed: @escaping @Sendable () -> Void) {
         guard lock.withLock({ () -> Bool in
             guard !cancelled, self.queue == nil else { return false }
             self.queue = queue
@@ -265,7 +265,7 @@ final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
         // Created suspended; armed (resumed) only while a receive or a send waits.
     }
 
-    func receive(_ handler: @escaping @Sendable (Data?, Bool, Error?) -> Void) {
+    package func receive(_ handler: @escaping @Sendable (Data?, Bool, Error?) -> Void) {
         guard !isCancelled, let reader else { return }
         onRead = handler
         if !readArmed { readArmed = true; reader.resume() }
@@ -286,13 +286,13 @@ final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
         if readArmed { readArmed = false; reader?.suspend() }
     }
 
-    func send(_ data: Data, completion: (@Sendable (Error?) -> Void)?) {
+    package func send(_ data: Data, completion: (@Sendable (Error?) -> Void)?) {
         guard !isCancelled, queue != nil else { return }
         pending.append(Chunk(data: data, sent: 0, done: completion))
         armWrite()
     }
 
-    func finish(_ completion: @escaping @Sendable () -> Void) {
+    package func finish(_ completion: @escaping @Sendable () -> Void) {
         guard !isCancelled, queue != nil else { return }
         finishing = completion
         armWrite()
@@ -346,7 +346,7 @@ final class AgentPoolFDTransport: AgentPoolTransport, @unchecked Sendable {
         if !isCancelled { f?() }
     }
 
-    func cancel() {
+    package func cancel() {
         let (first, q) = lock.withLock { () -> (Bool, DispatchQueue?) in
             defer { cancelled = true }
             return (!cancelled, queue)

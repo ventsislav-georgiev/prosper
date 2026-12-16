@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1262: after the three same-account retries of a throughput 429 a keyed conversation moves ONCE to the account
 // route()/place() gives with the refusing account excluded; refused there too, it is pinned back and one 429 goes out.

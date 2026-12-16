@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 P2a: the (unmounted) ccpool pane. Hosted offscreen only: the window is never ordered front
 /// or made key, nothing is clicked, no global event is posted.

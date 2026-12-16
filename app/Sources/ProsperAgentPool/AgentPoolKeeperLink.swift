@@ -12,16 +12,16 @@ import Foundation
 /// keeper.
 ///
 /// Isolation: none; every call runs on the service's caller (the life cycle's queue), state behind `lock`.
-final class AgentPoolKeeperLink: @unchecked Sendable {
-    let directory: URL
-    let port: UInt16
+package final class AgentPoolKeeperLink: @unchecked Sendable {
+    package let directory: URL
+    package let port: UInt16
     /// Starts the keeper with `listening` as its fd 3 and `control` as its fd 4; its pid or nil. A seam: tests record.
-    let spawner: @Sendable (_ listening: Int32, _ control: Int32) -> pid_t?
+    package let spawner: @Sendable (_ listening: Int32, _ control: Int32) -> pid_t?
     private let lock = NSLock()
     private var control: Int32 = -1
 
     /// nil when the app has no team (`team` nil): no keeper is spawned, fetched from or told to exit.
-    init?(directory: URL, port: UInt16, spawner: @escaping @Sendable (_ listening: Int32, _ control: Int32) -> pid_t?,
+    package init?(directory: URL, port: UInt16, spawner: @escaping @Sendable (_ listening: Int32, _ control: Int32) -> pid_t?,
           team: String? = PortKeeper.systemOwnTeam) {
         guard team != nil else { return nil }
         self.directory = directory
@@ -29,10 +29,10 @@ final class AgentPoolKeeperLink: @unchecked Sendable {
         self.spawner = spawner
     }
 
-    var socketPath: String { PortKeeper.socketPath(dir: directory.path, port: port) }
+    package var socketPath: String { PortKeeper.socketPath(dir: directory.path, port: port) }
 
     /// The keeper's listening socket (a new fd the caller owns), or nil when no keeper answers. The connection stays open.
-    func fetch() -> Int32? {
+    package func fetch() -> Int32? {
         lock.withLock {
             guard let c = connected() else { return nil }
             var b = PortKeeper.fetch
@@ -47,7 +47,7 @@ final class AgentPoolKeeperLink: @unchecked Sendable {
     /// Start a keeper holding `listening` (a fd the caller keeps): its control link replaces any held one. False when
     /// the dir is not safe, the socketpair fails, or the spawner refused.
     @discardableResult
-    func spawn(listening fd: Int32) -> Bool {
+    package func spawn(listening fd: Int32) -> Bool {
         guard PortKeeper.secureDir(directory.path) else { return false }
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return false }
@@ -68,7 +68,7 @@ final class AgentPoolKeeperLink: @unchecked Sendable {
 
     /// ccpool turned off, or the app quits for good: the keeper closes the port and exits (one reached over the socket
     /// when this app holds no link, e.g. one left by an earlier launch). No-op when none runs.
-    func exit() {
+    package func exit() {
         lock.withLock {
             guard let c = connected() else { return }
             var b = PortKeeper.exit
@@ -82,7 +82,7 @@ final class AgentPoolKeeperLink: @unchecked Sendable {
     }
 
     /// The app goes away but the keeper stays (an update relaunch): just close the link.
-    func detach() { lock.withLock { dropLocked() } }
+    package func detach() { lock.withLock { dropLocked() } }
 
     private func dropLocked() {
         if control >= 0 { close(control) }
@@ -124,7 +124,7 @@ final class AgentPoolKeeperLink: @unchecked Sendable {
     /// The production spawner: posix_spawn of `executable` in its own session (setsid), every fd closed but the two
     /// (POSIX_SPAWN_CLOEXEC_DEFAULT), stdio on /dev/null, an empty environment. Refuses under XCTest, so no test starts a
     /// real keeper. The child is reaped by a process source, never waited on a thread.
-    static func posixSpawn(executable: String, directory: URL, port: UInt16) -> @Sendable (Int32, Int32) -> pid_t? {
+    package static func posixSpawn(executable: String, directory: URL, port: UInt16) -> @Sendable (Int32, Int32) -> pid_t? {
         { listening, control in
             guard NSClassFromString("XCTestCase") == nil, FileManager.default.isExecutableFile(atPath: executable) else { return nil }
             var fa: posix_spawn_file_actions_t?

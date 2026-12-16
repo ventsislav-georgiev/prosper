@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1483 (#1183 R2): the usage record's reader and the five aggregations. Literal rows in files under the row's tempDir()
 // (fake accounts "acct-a", sessions "s-0001"), literal expected series. Nothing here touches the real folder.

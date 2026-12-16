@@ -1,6 +1,7 @@
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// Host services whose fs calls go to the real disk (FSReads), so a read answers with the
 /// file's bytes. Every path a test passes is under a tempDir() home; watches are recorded.

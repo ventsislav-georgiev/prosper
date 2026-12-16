@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 // #1261: a new or moving conversation is placed by the capacity score of ccpool v1.9.0 (ccpool_proxy.py place()
 // 150-166, util_now 215-217, capacity 220-226). Pure rows on values (no server, no wait, no clock), plus two store

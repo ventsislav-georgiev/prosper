@@ -2,6 +2,7 @@ import Darwin
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// #871 P2a follow-ups (c), (d), (e) from the P1 review. (a) and (b) need the proxy rig and live in
 /// AgentPoolProxyTests. Loopback and ephemeral ports only, dummy tokens, AgentPoolMemorySecrets.

@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 @testable import ProsperDCH
 
 /// #1898: the plan usage line's popover, every pool account's limits and reset times, read only. Fakes only: the

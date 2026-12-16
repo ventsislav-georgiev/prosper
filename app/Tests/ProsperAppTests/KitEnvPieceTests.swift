@@ -1,6 +1,8 @@
 import Foundation
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperAgentPool
 
 /// OQ-193 (#1706): the env piece kind and a permissions piece's disable_bypass, through the real ManagedConfig over a
 /// scratch claude root (makeMCEnv, under a tempDir()). Fakes only: no real ~/.claude, no real Claude Code.

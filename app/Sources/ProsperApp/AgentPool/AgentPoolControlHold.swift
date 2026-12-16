@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 import ProsperEngineKernel
 
 /// #1862: the agent-control writes ccpool.hold and ccpool.release (registered by Control/ControlAgentPool.swift). Both go

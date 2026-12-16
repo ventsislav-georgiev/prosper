@@ -4,27 +4,27 @@ import Foundation
 /// #1666 (#1664 F4a): one row per pool event, JSON Lines schema v1. Only fixed words, the account label (allowed in this
 /// plain file), a claim name, a reset epoch and the session id of a valid pin key: never a token, a header value other
 /// than the rate-limit numbers, or a body byte.
-struct AgentPoolEventRow: Equatable, Sendable {
-    enum Kind: String, Sendable, CaseIterable {
+package struct AgentPoolEventRow: Equatable, Sendable {
+    package enum Kind: String, Sendable, CaseIterable {
         case bench, rotate, retire
         case throttleMove = "throttle-move"
         case pinBack = "pin-back"
         case allBenched = "all-benched"
     }
 
-    var t: Double
-    var ev: Kind
-    var acct: String?
-    var from: String?
-    var to: String?
+    package var t: Double
+    package var ev: Kind
+    package var acct: String?
+    package var from: String?
+    package var to: String?
     /// Written only when it is one of the five fixed claims.
-    var claim: String?
-    var reset: Int?
+    package var claim: String?
+    package var reset: Int?
     /// Written only when it is a valid pin key.
-    var sess: String?
+    package var sess: String?
 
     /// The row as one line (no newline), keys in the schema's order, absent keys omitted; nil when `t` is not a sane epoch.
-    func line() -> Data? {
+    package func line() -> Data? {
         // Below year 9999, so the day file name always has four digits and matches isOwnName.
         guard t.isFinite, (0..<253402300800).contains(t) else { return nil }
         let q = AgentPoolUsageRow.quote
@@ -42,15 +42,15 @@ struct AgentPoolEventRow: Equatable, Sendable {
 /// #1666: the day files `events-YYYY-MM-DD.jsonl` (UTC) in their own 0700 folder, files 0600 (spec 3.2, 3.4). A serial
 /// queue off the connection queue, buffered: flush at 64 rows, 5 s after the first held row, and at stop. A failed write
 /// is one log line and dropped rows; nothing here can delay, change or fail a request.
-final class AgentPoolEventRecord: @unchecked Sendable {
-    static let rowMax = 2 << 10
-    static let dayMax = 16 << 20
-    static let folderMax = 512 << 20
-    static let keepDays = 35
-    static let flushRows = 64
-    static let flushSeconds = 5.0
+package final class AgentPoolEventRecord: @unchecked Sendable {
+    package static let rowMax = 2 << 10
+    package static let dayMax = 16 << 20
+    package static let folderMax = 512 << 20
+    package static let keepDays = 35
+    package static let flushRows = 64
+    package static let flushSeconds = 5.0
 
-    let directory: URL
+    package let directory: URL
     private let log: AgentPoolLogger
     private let queue = DispatchQueue(label: "com.prosper.ccpool.events")
     // Everything below is touched on `queue` only.
@@ -69,32 +69,32 @@ final class AgentPoolEventRecord: @unchecked Sendable {
     private let flushDelay: Double
 
     /// `flushDelay` is a test seam for the 5 s flush.
-    init(directory: URL, logger: AgentPoolLogger, flushDelay: Double = AgentPoolEventRecord.flushSeconds) {
+    package init(directory: URL, logger: AgentPoolLogger, flushDelay: Double = AgentPoolEventRecord.flushSeconds) {
         self.directory = directory
         self.log = logger
         self.flushDelay = flushDelay
     }
 
     /// The only names this writer ever creates, lists or removes: exactly `events-NNNN-NN-NN.jsonl`.
-    static func isOwnName(_ name: String) -> Bool {
+    package static func isOwnName(_ name: String) -> Bool {
         let b = Array(name.utf8)
         guard b.count == 23, name.hasPrefix("events-"), name.hasSuffix(".jsonl"), b[11] == 0x2d, b[14] == 0x2d else { return false }
         return [7, 8, 9, 10, 12, 13, 15, 16].allSatisfy { (0x30...0x39).contains(b[$0]) }
     }
 
     /// Hand a row over; returns at once.
-    func add(_ row: AgentPoolEventRow) {
+    package func add(_ row: AgentPoolEventRow) {
         queue.async { self.take(row) }
     }
 
     /// Write what is held now (tests, and stop).
-    func flush() { queue.sync { write() } }
+    package func flush() { queue.sync { write() } }
 
     /// Waits until every row handed over so far is taken, without writing (tests).
-    func settle() { queue.sync {} }
+    package func settle() { queue.sync {} }
 
     /// Stop/quit: write what is held and say how many rows each full day dropped.
-    func stop() {
+    package func stop() {
         queue.sync {
             write()
             reportDrops(except: nil)
