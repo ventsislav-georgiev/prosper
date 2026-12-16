@@ -19,8 +19,8 @@
   {
    "name": "chip-remote-gate",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "guard remoteHost == nil, phase == .live, child != nil, let grid",
-   "new": "guard phase == .live, child != nil, let grid",
+   "old": "guard remoteHost == nil, phase == .live, core.child != nil, let grid",
+   "new": "guard phase == .live, core.child != nil, let grid",
    "expect": "killed"
   },
   {
@@ -33,8 +33,8 @@
   {
    "name": "fit-no-gate",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard sizedElsewhere, let child else { return }\n        sessionPty = nil",
-   "new": "        guard let child else { return }\n        sessionPty = nil",
+   "old": "        guard sizedElsewhere, let child = core.child else { return }\n        sessionPty = nil",
+   "new": "        guard let child = core.child else { return }\n        sessionPty = nil",
    "expect": "killed"
   },
   {
@@ -46,49 +46,49 @@
   },
   {
    "name": "retry-any-code",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            if code == 1 { reconnectLater() }",
    "new": "            if code != 0 { reconnectLater() }",
    "expect": "killed"
   },
   {
    "name": "retry-never",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            if code == 1 { reconnectLater() }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "no-cap",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        guard reconnects < Self.reconnectBackoff.count else { return }\n        let gen = generation, k = key\n        let delay = Self.reconnectBackoff[reconnects]",
    "new": "        let gen = generation, k = key\n        let delay = Self.reconnectBackoff[min(reconnects, Self.reconnectBackoff.count - 1)]",
    "expect": "killed"
   },
   {
    "name": "no-backoff",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        let delay = Self.reconnectBackoff[reconnects]",
    "new": "        let delay = Self.reconnectBackoff[0]",
    "expect": "killed"
   },
   {
    "name": "retry-keeps-count",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        reattached = false\n        reconnects = 0\n        begin()",
    "new": "        reattached = false\n        begin()",
    "expect": "killed"
   },
   {
    "name": "no-settle-reset",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "                    self.reconnects = 0\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "timer-no-gen-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            guard let self, self.generation == gen, self.key == k, self.child == nil else { return }\n            self.begin()",
    "new": "            guard let self, self.key == k, self.child == nil else { return }\n            self.begin()",
    "expect": "killed"

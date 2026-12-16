@@ -8,6 +8,9 @@ import ProsperTerminal
 /// ProsperApp, and declares nothing `public` (no product yet). These rows pin that boundary, the moved file (PtyChild),
 /// the types split out of AgentWindow/AgentTerminal.swift, and the attach argv through the target's own API. The moved
 /// code needed nothing of the app's, so the phase adds no seam: the last row pins that no wiring entry point exists.
+/// #2698 (phase 6b): AgentTerminalCore (the controller's attach, phases, back-pressured drain and kept sessions) and the
+/// screen seam (AgentTerminalScreen, AgentTerminalScreenEvents) moved too. The app reaches the core through instance hooks
+/// its controller sets (no static seam, so no row saves one); the last rows drive the core with fakes.
 final class TerminalTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -17,9 +20,10 @@ final class TerminalTargetTests: XCTestCase {
     /// Moved whole from ProsperApp (Server/PtyChild.swift).
     static let movedFiles = ["PtyChild.swift"]
     /// Everything ProsperTerminal holds: PtyChild and the Foundation-only top of AgentTerminal.swift.
-    static let terminalFiles = ["AgentTerminalAttach.swift", "PtyChild.swift"]
+    static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "PtyChild.swift"]
     /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only.
-    static let movedTypes = ["AgentTerminalChild", "AgentTerminalIO", "AgentTerminalInbox", "AgentTerminalSpawn",
+    static let movedTypes = ["AgentTerminalChild", "AgentTerminalCore", "AgentTerminalIO", "AgentTerminalInbox",
+                             "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
                              "AgentTerminalWriter", "PtyChild"]
 
     private func files() throws -> [URL] {
@@ -34,7 +38,7 @@ final class TerminalTargetTests: XCTestCase {
 
     /// Comments and string literals out, so a doc line naming AppKit is not an import.
     private static func code(_ text: String) -> String {
-        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#////[^\n]*/#, with: "")
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#///[^\n]*/#, with: "")
             .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
     }
 
@@ -61,12 +65,17 @@ final class TerminalTargetTests: XCTestCase {
             for m in text.matches(of: /\bpackage\s+(?:final\s+)?(?:protocol|struct|class)\s+(\w+)/) { declared.insert(String(m.1)) }
         }
         XCTAssertEqual(declared.sorted(), Self.movedTypes, "every moved type is ProsperTerminal's")
-        // The renderer stays in the app until phase 6c.
+        // #2698 (6b): the libghostty screen and the controller stay in the app until phase 6c; the controller owns a core.
         let terminal = Self.code(try String(contentsOf: Self.prosperAppDir.appendingPathComponent("AgentWindow/AgentTerminal.swift"),
                                             encoding: .utf8))
-        for t in ["struct AgentTerminalScreenEvents", "protocol AgentTerminalScreen", "final class AgentGhosttyScreen",
-                  "final class AgentTerminalController"] {
+        for t in ["final class AgentGhosttyScreen: AgentTerminalScreen", "final class AgentTerminalController: ObservableObject",
+                  "let core = AgentTerminalCore(makeScreen: { AgentGhosttyScreen($0) })"] {
             XCTAssertTrue(terminal.contains(t), t)
+        }
+        // The attach, the drain and the kept sessions left with the core: no copy of their bodies in the controller.
+        for t in ["private func begin()", "private func start()", "private func keepShown()", "private func restore(",
+                  "private func childExited(", "private func reconnectLater()", "private struct Kept", "box.unschedule()"] {
+            XCTAssertFalse(terminal.contains(t), t)
         }
     }
 
@@ -184,11 +193,161 @@ final class TerminalTargetTests: XCTestCase {
             if text.contains("ProsperTerminalWiring") { wiring.append(f.lastPathComponent) }
         }
         XCTAssertEqual(wiring, [], "no wiring entry point")
-        var statics: [String] = []
+        var statics: [String] = [], owned: [String] = []
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\bstatic\s+var\s+(\w+)/) { statics.append("\(f.lastPathComponent): \(m.1)") }
+            for m in text.matches(of: /(?:\b(\w+)\s+)?\bstatic\s+var\s+(\w+)/) {
+                let entry = "\(f.lastPathComponent): \(m.2)"
+                if m.1 == "private" || m.1 == "fileprivate" { owned.append(entry) } else { statics.append(entry) }
+            }
         }
         XCTAssertEqual(statics, [], "no installable static seam in ProsperTerminal")
+        // #2698: the core's one private static var is the keep order across a window's panes (no row installs it).
+        XCTAssertEqual(owned, ["AgentTerminalCore.swift: keptTick"])
+    }
+
+    // MARK: #2698 (6b): the core through the target's API (fakes only: no pty, no dch, no libghostty)
+
+    private static let api = AgentSessionKey(dir: "/Users/example/.dch", name: "api")
+    private static let apiQA = AgentSessionKey(dir: "/Users/example/.dch", name: "api-qa")
+
+    @MainActor private final class FakeScreen: AgentTerminalScreen {
+        var fed: [[UInt8]] = []
+        func feed(_ bytes: [UInt8]) { fed.append(bytes) }
+    }
+
+    private final class FakeChild: AgentTerminalChild, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _terminated = 0
+        var terminated: Int { lock.withLock { _terminated } }
+        func run() {}
+        func write(_ bytes: [UInt8]) {}
+        func resize(cols: Int, rows: Int) {}
+        func redraw() {}
+        func terminate() { lock.withLock { _terminated += 1 } }
+    }
+
+    /// One core with fakes: every attach gets a fresh screen, child and io (newest last); no timer fires.
+    @MainActor private final class Rig {
+        var screens: [FakeScreen] = []
+        var events: [AgentTerminalScreenEvents] = []
+        var children: [FakeChild] = []
+        var ios: [AgentTerminalIO] = []
+        var published: [AgentTerminalCore.Published] = []
+        var kept: [AnyObject?] = [], restored: [AnyObject?] = []
+        let core: AgentTerminalCore
+
+        init() {
+            core = AgentTerminalCore(makeScreen: { _ in FakeScreen() })
+            core.makeScreen = { [unowned self] e in
+                let s = FakeScreen()
+                self.screens.append(s)
+                self.events.append(e)
+                return s
+            }
+            core.spawn = { [unowned self] _, io in
+                let c = FakeChild()
+                self.children.append(c)
+                self.ios.append(io)
+                return c
+            }
+            core.request = { _, cols, rows in AgentTerminalSpawn(exe: "/bin/cat", args: [], env: [:], cols: cols, rows: rows) }
+            core.passiveShim = { nil }
+            core.after = { _, _ in }
+            core.probeOffMain = false
+            core.clientVersion = { _ in nil }
+            core.knownVersion = { _ in nil }
+            core.published = { [unowned self] in self.published.append($0) }
+            core.keeping = { [unowned self] in self.kept.append($0) }
+            core.restoring = { [unowned self] in self.restored.append($0) }
+        }
+
+        /// Attach `key` and bring it live: the view's grid, then the screen's report of it at this attach's generation.
+        func live(_ key: AgentSessionKey) {
+            core.attach(key, leave: .end)
+            core.gridChanged(cols: 80, rows: 24)
+            core.gridChanged(cols: 80, rows: 24, generation: core.generation)
+        }
+    }
+
+    /// Runs the main queue until `done` holds or two seconds pass.
+    @MainActor private func spin(_ done: () -> Bool) {
+        let end = Date().addingTimeInterval(2)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    }
+
+    /// The core's drain feeds what the pump handed over, holds it while the renderer reports a backlog and feeds it once
+    /// the backlog ends; the drain that reveals is the only one that sets `revealed` (#2482: one publish, not one a frame).
+    @MainActor func testTheCoreDrainsAndHoldsBytesWhileTheRendererIsBacklogged() throws {
+        let rig = Rig()
+        rig.live(Self.api)
+        XCTAssertEqual(rig.core.phase, .live)
+        let io = try XCTUnwrap(rig.ios.last), screen = try XCTUnwrap(rig.screens.last), events = try XCTUnwrap(rig.events.last)
+        io.output([65])
+        spin { screen.fed.count == 1 }
+        XCTAssertEqual(screen.fed, [[65]])
+        XCTAssertTrue(rig.core.revealed)
+        let reveals = rig.published.filter { $0 == .revealed }.count
+        events.backlog(true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))   // the backlog's main hop
+        io.output([66])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(screen.fed, [[65]], "held while backlogged")
+        events.backlog(false)
+        spin { screen.fed.count == 2 }
+        XCTAssertEqual(screen.fed, [[65], [66]], "fed once the backlog ended")
+        XCTAssertEqual(rig.published.filter { $0 == .revealed }.count, reveals, "a revealed pane's drain sets no reveal")
+    }
+
+    /// A switch keeps the shown live session (its host view handed back through `keeping`), its output waits unparsed,
+    /// and a switch back restores it whole (the same screen and host, `restoring`) and feeds what arrived meanwhile. A
+    /// teardown (attach nil, .end) ends every client.
+    @MainActor func testTheCoreKeepsASwitchedAwaySessionAndRestoresItWhole() throws {
+        let rig = Rig()
+        let token = NSObject()
+        rig.live(Self.api)
+        rig.core.host = token
+        let ioA = try XCTUnwrap(rig.ios.last), screenA = try XCTUnwrap(rig.screens.last), childA = try XCTUnwrap(rig.children.last)
+        rig.live(Self.apiQA)
+        XCTAssertEqual(rig.core.keptKeys, [Self.api])
+        XCTAssertTrue(rig.kept.count == 1 && rig.kept.last.flatMap { $0 } === token, "the shown host went with the kept one")
+        XCTAssertTrue(rig.core.host == nil)
+        XCTAssertEqual(rig.core.phase, .live)
+        XCTAssertEqual(childA.terminated, 0, "kept, not ended")
+        ioA.output([7])
+        spin { rig.core.keptDrains == 1 }
+        XCTAssertEqual(rig.core.keptDrains, 1)
+        XCTAssertEqual(screenA.fed, [], "a kept session's bytes wait unparsed")
+        XCTAssertEqual(rig.core.keptInboxBytes, 1)
+        rig.core.attach(Self.api, leave: .end)
+        XCTAssertEqual(rig.core.phase, .live, "restored at once, no new attach")
+        XCTAssertTrue(rig.core.screen === screenA)
+        XCTAssertTrue(rig.core.host === token && rig.restored.last.flatMap { $0 } === token)
+        XCTAssertEqual(screenA.fed, [[7]], "what arrived meanwhile is fed")
+        XCTAssertEqual(rig.core.keptKeys, [Self.apiQA])
+        XCTAssertEqual(rig.children.count, 2, "no third client")
+        rig.core.attach(nil, leave: .end)
+        XCTAssertEqual(rig.core.keptKeys, [])
+        XCTAssertEqual(rig.children.map(\.terminated), [1, 1], "the shown and the kept client end")
+        XCTAssertEqual(rig.core.phase, .idle)
+    }
+
+    /// Past `keptCap` attached, the oldest kept client ends (one per switch); a cap of 1 keeps nothing (every switch
+    /// detaches, as before #1782).
+    @MainActor func testTheCoreEndsTheOldestKeptClientPastTheCap() throws {
+        let rig = Rig()
+        rig.core.keptCap = 2
+        rig.live(Self.api)
+        rig.live(Self.apiQA)
+        rig.live(AgentSessionKey(dir: "/Users/example/.dch", name: "web"))
+        XCTAssertEqual(rig.core.keptKeys, [Self.apiQA], "shown + 1 kept")
+        XCTAssertEqual(rig.children.map(\.terminated), [1, 0, 0], "the oldest kept client ended")
+        let one = Rig()
+        one.core.keptCap = 1
+        one.live(Self.api)
+        one.live(Self.apiQA)
+        XCTAssertEqual(one.core.keptKeys, [])
+        XCTAssertEqual(one.children.map(\.terminated), [1, 0])
+        XCTAssertTrue(one.kept.isEmpty, "a detach hands no host back")
     }
 }

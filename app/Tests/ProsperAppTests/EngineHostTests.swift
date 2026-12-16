@@ -933,7 +933,7 @@ final class EngineHostTests: XCTestCase {
             "AgentIsland/AgentIslandController.swift": "agentisland eu.illegible.prosper",
             "AgentIsland/DchConfigWriter.swift": "agentisland eu.illegible.prosper",
             "AgentPool/AgentPoolStore.swift": "ccpool com.prosper.app",
-            "AgentWindow/AgentTerminal.swift": "agent-terminal eu.illegible.prosper",
+            "../ProsperTerminal/AgentTerminalCore.swift": "agent-terminal eu.illegible.prosper",   // #2698: the controller's core
             "AgentWindow/AgentTranscriptModel.swift": "agent-window-compat eu.illegible.prosper",
             "Harness/BunHarness.swift": "BunHarness com.prosper.app",
             "Harness/CodexHarness.swift": "CodexHarness com.prosper.app",
@@ -968,7 +968,7 @@ final class EngineHostTests: XCTestCase {
     }
     // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
     static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
-                                "../ProsperDCH"]
+                                "../ProsperDCH", "../ProsperTerminal"]   // #2698: the terminal controller's core logs as it did
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []

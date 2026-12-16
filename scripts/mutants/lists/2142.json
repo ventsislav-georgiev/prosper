@@ -45,8 +45,8 @@
   {
    "name": "loader-reveals-at-300ms",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        after(loading == nil ? Self.revealAfter : Self.loadingRevealAfter) {",
-   "new": "        after(Self.revealAfter) {",
+   "old": "            return loading == nil ? Self.revealAfter : Self.loadingRevealAfter\n",
+   "new": "            return Self.revealAfter\n",
    "expect": "killed",
    "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: revealed at 0.31 s"
   },

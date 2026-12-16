@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "exit-check-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            guard !on, status == 0 else { return }\n",
    "new": "            guard !on else { return }\n",
    "expect": "killed"
   },
   {
    "name": "passive-also-activates",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            guard !on, status == 0 else { return }\n",
    "new": "            guard status == 0 else { return }\n",
    "expect": "killed"

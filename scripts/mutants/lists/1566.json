@@ -12,7 +12,7 @@
   {
    "name": "no-live-check",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "guard phase == .live, child != nil, let key,",
+   "old": "guard phase == .live, core.child != nil, let key,",
    "new": "guard let key,",
    "expect": "killed"
   },

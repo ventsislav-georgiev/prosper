@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2482-reveal-every-drain",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        guard !revealed else { return }\n",
    "new": "",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2482-never-reveal-on-drain",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        guard !revealed else { return }\n",
    "new": "        guard revealed else { return }\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2482-no-feed-op",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        Perf.end(\"term.drain.feed\", feedOp)\n",
    "new": "        _ = feedOp\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2482-no-marks-op",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        Perf.end(\"term.drain.marks\", marksOp)\n",
    "new": "        _ = marksOp\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2482-no-reveal-op",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        Perf.end(\"term.drain.reveal\", revealOp)\n",
    "new": "        _ = revealOp\n",
    "expect": "killed",

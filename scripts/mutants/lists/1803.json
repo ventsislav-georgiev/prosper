@@ -4,8 +4,8 @@
  "mutants": [
   {
    "name": "focus-resend-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard child === c else { return }\n        view?.refocusSurface()\n    }\n",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        guard child === c else { return }\n        refocus()\n    }\n",
    "new": "        guard child === c else { return }\n    }\n",
    "expect": "killed"
   },
@@ -18,14 +18,14 @@
   },
   {
    "name": "focus-for-kept-client",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard child === c else { return }\n        view?.refocusSurface()\n",
-   "new": "        view?.refocusSurface()\n",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        guard child === c else { return }\n        refocus()\n",
+   "new": "        refocus()\n",
    "expect": "killed"
   },
   {
    "name": "focus-on-failed-exit",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "            guard !on, status == 0 else { return }\n",
    "new": "            guard !on else { return }\n",
    "expect": "killed"

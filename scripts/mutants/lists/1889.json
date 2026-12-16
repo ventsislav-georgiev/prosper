@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "keep-no-fresh-writer",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        writer = AgentTerminalWriter()   // #1889: the kept entry owns the old one; a later detach() must never unwire it\n",
    "new": "",
    "expect": "killed"

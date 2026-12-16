@@ -214,14 +214,14 @@
   },
   {
    "name": "D18",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "guard let pid = child.clientPid, shim.offers(\"passive\"), shim.offers(\"active\") else { return }",
    "new": "guard let pid = child.clientPid, shim.offers(\"passive\") else { return }",
    "expect": "killed"
   },
   {
    "name": "D19",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "if let shim = passiveShim() {",
    "new": "if false, let shim = passiveShim() {",
    "expect": "killed"

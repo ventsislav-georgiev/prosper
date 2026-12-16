@@ -40,15 +40,15 @@
   {
    "name": "remote-fit-here",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard remoteHost == nil, phase == .live, child != nil, let grid, let p = sessionPty, p.clients > 1 else { return false }\n",
-   "new": "        guard phase == .live, child != nil, let grid, let p = sessionPty, p.clients > 1 else { return false }\n",
+   "old": "        guard remoteHost == nil, phase == .live, core.child != nil, let grid, let p = sessionPty, p.clients > 1 else { return false }\n",
+   "new": "        guard phase == .live, core.child != nil, let grid, let p = sessionPty, p.clients > 1 else { return false }\n",
    "expect": "killed"
   },
   {
    "name": "same-key-dead-client-respawns",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard key != self.key else { return }\n        focusPending = false",
-   "new": "        guard key != self.key || (key != nil && child == nil) else { return }\n        focusPending = false",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        guard key != self.key else { return }\n",
+   "new": "        guard key != self.key || (key != nil && child == nil) else { return }\n",
    "expect": "killed"
   }
  ]

@@ -68,8 +68,8 @@
   {
    "name": "m13-drain-hook",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        view?.marks.output()   // #1559",
-   "new": "        // #1559",
+   "old": "core.drained = { [weak self] in self?.view?.marks.output() }",
+   "new": "core.drained = { }",
    "expect": "killed"
   },
   {

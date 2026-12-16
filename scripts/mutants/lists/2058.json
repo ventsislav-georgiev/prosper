@@ -5,7 +5,7 @@
   {
    "name": "reveal-waits",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        attach(k, leave: .detach)\n        revealed = true\n",
+   "old": "        attach(k, leave: .detach)\n        core.revealed = true\n",
    "new": "        attach(k, leave: .detach)\n",
    "expect": "killed"
   },

@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2170-no-fast-path",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "if let v = knownVersion(path) {",
    "new": "if false, let v = knownVersion(path) {",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2170-fast-path-skips-probe-answer",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "versionProbed(v, generation: gen)   // #2170",
    "new": "_ = v   // #2170",
    "expect": "killed",

@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "no-passive-on-keep",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        setPassive(true, key: key, child: child, version: version)\n",
    "new": "\n",
    "expect": "killed"
   },
   {
    "name": "no-active-on-restore",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        setPassive(false, key: k.key, child: k.child, version: k.version)   // #1793/#1803/#1806: focus-in once --active exits 0\n",
    "new": "\n",
    "expect": "killed"
   },
   {
    "name": "gate-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "DchCommand.gate(.init(path: DchCommand.dchPath, version: version), masters: [], minimum: Self.passiveDch).isOK",
    "new": "true",
    "expect": "killed"
@@ -32,21 +32,21 @@
   },
   {
    "name": "no-pid-guard",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "guard let pid = child.clientPid, let version,",
    "new": "guard let pid = child.clientPid ?? pid_t?(1), let version,",
    "expect": "killed"
   },
   {
    "name": "verb-swapped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "[on ? \"--passive\" : \"--active\", key.name",
    "new": "[on ? \"--active\" : \"--passive\", key.name",
    "expect": "killed"
   },
   {
    "name": "uncounted",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        passiveToggles += 1\n",
    "new": "\n",
    "expect": "killed"

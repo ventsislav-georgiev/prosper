@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2362-no-delay",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "let wait = box.delay()   //",
    "new": "let wait = 0.0 * box.delay()   //",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2362-after-is-async",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { owner?.drain(box) } }",
    "new": "DispatchQueue.main.async { MainActor.assumeIsolated { owner?.drain(box) } }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2362-exit-no-tail",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "        if box === inbox { drain(box) }\n",
    "new": "\n",
    "expect": "killed",

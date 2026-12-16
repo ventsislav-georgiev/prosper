@@ -12,8 +12,8 @@
   {
    "name": "letgo-any-key",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard k == key, phase == .live, remoteHost == nil, let child else { return }\n",
-   "new": "        guard phase == .live, remoteHost == nil, let child else { return }\n",
+   "old": "        guard k == key, phase == .live, remoteHost == nil, let child = core.child else { return }\n",
+   "new": "        guard phase == .live, remoteHost == nil, let child = core.child else { return }\n",
    "expect": "killed"
   },
   {

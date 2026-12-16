@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "cap_per_pane",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "var peers = keptPeers?() ?? []",
    "new": "var peers: [AgentTerminalController] = []",
    "expect": "killed"
@@ -18,28 +18,28 @@
   },
   {
    "name": "newest_first",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "$0.kept[0].at < $1.kept[0].at",
    "new": "$0.kept[0].at > $1.kept[0].at",
    "expect": "killed"
   },
   {
    "name": "detach_drops",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "if key == nil, leave == .end { dropKept() }",
    "new": "if key == nil, leave != .keep { dropKept() }",
    "expect": "killed"
   },
   {
    "name": "end_needs_key",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "if key == nil, leave == .end { dropKept() }",
    "new": "if key == nil, leave == .end, self.key != nil { dropKept() }",
    "expect": "killed"
   },
   {
    "name": "keep_detaches",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
    "old": "if key != nil || leave == .keep, keptCap > 1 { keepShown() }",
    "new": "if key != nil, keptCap > 1 { keepShown() }",
    "expect": "killed"

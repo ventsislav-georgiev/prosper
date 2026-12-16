@@ -1,0 +1,86 @@
+{
+ "entry": 2698,
+ "filter": "TerminalTargetTests|AgentTerminalTests|AgentTerminalKeepTests|XrayGridMarksTests",
+ "mutants": [
+  {
+   "name": "2698-backlog-ignored",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "if backlogged { return box.unschedule() }",
+   "new": "if false, backlogged { return box.unschedule() }",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreDrainsAndHoldsBytesWhileTheRendererIsBacklogged: the byte is fed while backlogged"
+  },
+  {
+   "name": "2698-backlog-end-no-drain",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "if !on, let inbox { drain(inbox) }",
+   "new": "if false, !on, let inbox { drain(inbox) }",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreDrainsAndHoldsBytesWhileTheRendererIsBacklogged: the held byte is never fed"
+  },
+  {
+   "name": "2698-keeping-hook-dropped",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        keeping(host)   // #1559",
+   "new": "        // #1559",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreKeepsASwitchedAwaySessionAndRestoresItWhole: no host handed back on keep"
+  },
+  {
+   "name": "2698-restoring-hook-dropped",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        restoring(k.view)\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreKeepsASwitchedAwaySessionAndRestoresItWhole: the restored host never reaches the app"
+  },
+  {
+   "name": "2698-host-not-restored",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        host = k.view\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreKeepsASwitchedAwaySessionAndRestoresItWhole: core.host is nil after the restore"
+  },
+  {
+   "name": "2698-host-kept-on-keep",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        self.screen = nil\n        host = nil\n",
+   "new": "        self.screen = nil\n",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheCoreKeepsASwitchedAwaySessionAndRestoresItWhole: the shown host stays after the keep"
+  },
+  {
+   "name": "2698-drained-hook-dropped",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalCore.swift",
+   "old": "        drained()   // #1559, #1628",
+   "new": "        // #1559, #1628",
+   "expect": "killed",
+   "note": "XrayGridMarksTests (the marks follow output through the controller's drained hook, as 1559 m13-drain-hook)"
+  },
+  {
+   "name": "2698-reveal-mirror-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "            case .revealed: revealed = core.revealed\n",
+   "new": "            case .revealed: break\n",
+   "expect": "killed",
+   "note": "AgentTerminalTests (c.revealed never turns true: the reveal rows)"
+  },
+  {
+   "name": "2698-phase-mirror-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "            case .phase: phase = core.phase\n",
+   "new": "            case .phase: break\n",
+   "expect": "killed",
+   "note": "AgentTerminalTests (c.phase stays idle; the $phase sink row)"
+  },
+  {
+   "name": "2698-restore-view-not-wired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "            v?.owner = self\n            if let v { view = v }\n",
+   "new": "            v?.owner = self\n",
+   "expect": "killed",
+   "note": "AgentTerminalKeepTests (a kept session shown again: its host view is the controller's view; focus and marks follow it)"
+  }
+ ]
+}
