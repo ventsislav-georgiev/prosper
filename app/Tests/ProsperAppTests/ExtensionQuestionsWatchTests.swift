@@ -113,7 +113,8 @@ final class ExtensionQuestionsWatchTests: XCTestCase {
             if let n { o["questions"] = n }
             return o
         }
-        return (try? JSONSerialization.data(withJSONObject: list)) ?? Data()
+        // sorted keys: two dictionaries with the same keys can serialize them in different orders (CI flake 12-16)
+        return (try? JSONSerialization.data(withJSONObject: list, options: .sortedKeys)) ?? Data()
     }
 
     private func set(_ r: Rig, _ rows: [(String, Any?)]) -> [(dir: String, json: Data)] {

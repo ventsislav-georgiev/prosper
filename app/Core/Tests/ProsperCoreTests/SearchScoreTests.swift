@@ -119,8 +119,11 @@ final class SearchScoreTests: XCTestCase {
         // The 50 ms budget is the Mac app's (under the launcher debounce). The Windows CI job runs a debug build on a
         // shared runner with no shipped app to hold it to (40-58 ms seen, #2559 QA q1539): a looser bound there still
         // catches a complexity regression without flaking.
+        // The macOS CI job also runs a debug build on a shared runner (61 ms seen 12-16, run 49789857123).
         #if os(Windows)
         let budget = 150.0
+        #elseif DEBUG
+        let budget = 100.0
         #else
         let budget = 50.0
         #endif
