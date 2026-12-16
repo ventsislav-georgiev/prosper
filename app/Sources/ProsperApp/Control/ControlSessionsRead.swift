@@ -35,6 +35,10 @@ enum ControlSessionsRead {
         return ((try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any])?["screen"].flatMap { $0 as? String }.map { Data($0.utf8) }
     }
 
+    /// #2699: sessions.get's PR links from a transcript when dch has none on record (PRLinks.inTranscript: one read of
+    /// the last 256 KiB per call, nothing between calls). Rows put a recorder; they save and restore it.
+    static var transcriptPRs: (_ path: String) -> [URL] = { PRLinks.inTranscript(path: $0) }
+
     nonisolated static let states = ["idle", "needs-you", "ended"]
     nonisolated static let defaultLines = 60, maxLines = 500
     nonisolated static let screenMaxChars = 64 << 10
@@ -119,7 +123,17 @@ enum ControlSessionsRead {
         o["effort"] = s.effort.map { .string($0) } ?? .null
         o["pty"] = s.pty.map { .object(["cols": .number(Double($0.cols)), "rows": .number(Double($0.rows)),
                                         "clients": .number(Double($0.clients))]) } ?? .null
-        o["prs"] = .array((s.meta?.openPRs ?? []).map { p in
+        // #2699: dch sent no `prs` object (hasPRs false: it does not know): the links in the transcript's last 256 KiB,
+        // marked prs_source "transcript". A known list, an empty one included, is dch's answer and stays as is.
+        var open = s.meta?.openPRs ?? []
+        if s.meta?.hasPRs != true, let path = s.transcriptPath, !path.isEmpty {
+            let found = transcriptPRs(path)
+            if !found.isEmpty {
+                open = found.map(PRLinks.pr)
+                o["prs_source"] = .string("transcript")
+            }
+        }
+        o["prs"] = .array(open.map { p in
             .object(["label": p.label.map { .string($0) } ?? .null, "title": .string(String(p.title.prefix(200))),
                      "url": p.pullURL.map { .string($0.absoluteString) } ?? .null])
         })
@@ -332,7 +346,7 @@ extension ControlRegistry {
         }
         func timeout(_ d: Double) -> ControlArg { ControlArg(type: "number", summary: "seconds, 1 to 60, default \(Int(d))") }
         r.register(ControlCommand(name: "sessions.get",
-                                  summary: "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs, shells (pid, command, monitor).",
+                                  summary: "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor).",
                                   args: ["name": name], mutates: false) { _, a in try ControlSessionsRead.get(a) })
         r.register(ControlCommand(
             name: "sessions.wait",

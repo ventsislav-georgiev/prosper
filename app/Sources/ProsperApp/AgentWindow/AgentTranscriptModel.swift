@@ -96,6 +96,15 @@ struct TranscriptAssembler {
         return AgentTodos.chip(folded.items, partial: !(folded.known || (fromStart && !todosTrimmed)))
     }
 
+    /// #2699: the GitHub pull links in the lines read so far (PRLinks), newest first, at most PRLinks.maxLinks. A fresh
+    /// assembler (another file, a reopen, a stop) starts empty.
+    private(set) var prLinks: [URL] = []
+
+    /// #2699: the links in one line the read already holds (no read of its own), ahead of the older ones.
+    mutating func notePRLinks(_ line: Data) {
+        prLinks = PRLinks.merge(PRLinks.find(in: line), prLinks)
+    }
+
     mutating func setTaskStore(_ s: [AgentTodos.Item]?) {
         storeRead = true
         guard s != taskStore else { return }
@@ -396,6 +405,36 @@ struct TranscriptHandoff<T>: @unchecked Sendable {
     var value: T
 }
 
+/// #2699: the transcript PR links of each running transcript model (an Agents window pane's open session), for the X-ray
+/// PRs tab when dch sent no `prs` object. Written only by AgentTranscriptModel.publish when its links change (no read
+/// of its own); a model gone (deallocated) or with no links has no entry.
+@MainActor
+final class TranscriptPRLinks: ObservableObject {
+    static let shared = TranscriptPRLinks()
+
+    private struct Entry {
+        weak var owner: AnyObject?
+        let key: AgentSessionKey
+        let links: [URL]
+    }
+    @Published private var entries: [ObjectIdentifier: Entry] = [:]
+
+    func set(_ owner: AnyObject, key: AgentSessionKey?, _ links: [URL]) {
+        let id = ObjectIdentifier(owner)
+        guard let key, !links.isEmpty else {
+            if entries[id] != nil { entries[id] = nil }
+            return
+        }
+        entries[id] = Entry(owner: owner, key: key, links: links)
+    }
+
+    /// The links a live model holds for `key`; nil for none.
+    func links(_ key: AgentSessionKey?) -> [URL]? {
+        guard let key else { return nil }
+        return entries.values.first { $0.owner != nil && $0.key == key }?.links
+    }
+}
+
 @MainActor
 final class AgentTranscriptModel: ObservableObject {
     nonisolated static let minimumDch = [1, 30, 0]
@@ -421,6 +460,8 @@ final class AgentTranscriptModel: ObservableObject {
     /// a tool (Focused's "Working" summary).
     @Published private(set) var todos: AgentTodos?
     @Published private(set) var toolPending = false
+    /// #2699: the assembler's PR links as last handed to TranscriptPRLinks.shared.
+    private(set) var prLinks: [URL] = []
     /// #821: the chip's list is open. Per session, like `showAnyway`.
     @Published var todosOpen = false
     /// "Show the conversation anyway" over a terminal-first reason. Per session:
@@ -609,7 +650,15 @@ final class AgentTranscriptModel: ObservableObject {
             case .lines(let lines, let more):
                 r.missing = false
                 r.grew = !lines.isEmpty
-                for l in lines { r.assembler.add(TranscriptDecoder.decode(l), source: l.range) }
+                for l in lines {
+                    r.assembler.add(TranscriptDecoder.decode(l), source: l.range)
+                    // #2699: PR links from the lines this read holds, in the last PRLinks.windowBytes it reached only
+                    // (an opening read starts a page back): what sessions.get reads from the file's end.
+                    if case .line(let d, let range) = l, r.tail.offset <= range.upperBound
+                        || r.tail.offset - range.upperBound <= UInt64(PRLinks.windowBytes) {
+                        r.assembler.notePRLinks(d)
+                    }
+                }
                 r.more = more
                 break loop
             }
@@ -732,6 +781,13 @@ final class AgentTranscriptModel: ObservableObject {
         if t == nil, todosOpen { todosOpen = false }
         let p = assembler.toolPending
         if p != toolPending { toolPending = p }
+        // #2699: the open session's transcript PR links, for the X-ray PRs tab when dch has none on record.
+        let links = assembler.prLinks
+        // Another session always comes through close() (a fresh, empty assembler), so the key moves only with [] links.
+        if links != prLinks {
+            prLinks = links
+            TranscriptPRLinks.shared.set(self, key: source?.key, links)
+        }
         syncAsk()
         let o = (tail?.earliestLoaded ?? 0) > 0 || assembler.dropped > 0
         if o != olderAvailable { olderAvailable = o }

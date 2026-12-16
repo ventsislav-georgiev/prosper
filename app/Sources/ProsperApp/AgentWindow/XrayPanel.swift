@@ -3232,6 +3232,8 @@ struct XrayBottomTitle<Content: View>: View {
 /// read (the sidebar count icons' AgentSession); the name alone while the list is unknown. Its own view, as XrayBottomTitle.
 struct XrayBottomSessionTitle<Content: View>: View {
     @ObservedObject var store: AgentIslandStore
+    /// #2699: the open sessions' transcript PR links (PRs counts them only when dch has none on record).
+    @ObservedObject var links = TranscriptPRLinks.shared
     let target: XrayTarget?
     let tab: XrayBottomTab
     @ViewBuilder let content: (String, String, Bool) -> Content
@@ -3239,8 +3241,9 @@ struct XrayBottomSessionTitle<Content: View>: View {
     var body: some View {
         let _ = XrayBottomTitles.probe?(tab.rawValue)
         let s = XrayBottomLists.session(store.sessions, target)
-        let n = XrayBottomTitles.count(tab, s)
-        let loading = XrayBottomTitles.state(tab, s, listed: store.listed) == .loading   // #2520
+        let t = links.links(s?.key)   // #2699
+        let n = XrayBottomTitles.count(tab, s, transcript: t)
+        let loading = XrayBottomTitles.state(tab, s, listed: store.listed, transcript: t) == .loading   // #2520
         content(XrayBottomTitles.title(tab, count: n), XrayBottomTitles.spoken(tab, count: n, loading: loading), loading)
     }
 }
@@ -3259,12 +3262,13 @@ enum XrayBottomTitles {
     /// #2241: the rows PRs, Agents or Shells lists for `s` (XrayBottomPRs/Agents/Shells.lines.count, without building
     /// them); nil while that list is unknown (no live local session, no `subagents` from dch, #2200: no `prs` object).
     /// The merged footer is never a row.
-    static func count(_ t: XrayBottomTab, _ s: AgentSession?) -> Int? {
+    /// #2699: `transcript` (the open session's transcript PR links) counts PRs only when dch sent no `prs` object.
+    static func count(_ t: XrayBottomTab, _ s: AgentSession?, transcript: [URL]? = nil) -> Int? {
         guard let s else { return nil }
         switch t {
         case .agents: return s.subagents?.filter(\.live).count
         case .shells: return s.shells.count
-        case .prs: return s.meta.flatMap { $0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil }
+        case .prs: return s.meta.flatMap { $0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil } ?? XrayBottomPRs.fallback(s, transcript)?.count
         case .questions, .schedules: return nil
         }
     }
@@ -3278,8 +3282,8 @@ enum XrayBottomTitles {
 
     /// #2520: PRs, Agents or Shells: loading until the island's first listing (`listed`); after it a list that is still
     /// unknown (no live session here, no `subagents`, no `prs` object, #2200) is unavailable, as before.
-    static func state(_ t: XrayBottomTab, _ s: AgentSession?, listed: Bool) -> XrayBottomCount {
-        state(count: count(t, s), loading: !listed)
+    static func state(_ t: XrayBottomTab, _ s: AgentSession?, listed: Bool, transcript: [URL]? = nil) -> XrayBottomCount {
+        state(count: count(t, s, transcript: transcript), loading: !listed)
     }
 
     /// #2520: Questions or Schedules, from the panel's own rule (XrayPanelModel.loading: no rows and its source has not
@@ -3348,6 +3352,8 @@ struct XrayBottomEmpty: View {
 /// lines, so a publish that leaves them alone (another session, the activity, the alias) evaluates no list body.
 struct XrayBottomSession: View {
     @ObservedObject var store: AgentIslandStore
+    /// #2699: the open sessions' transcript PR links (the PRs list shows them only when dch has none on record).
+    @ObservedObject var links = TranscriptPRLinks.shared
     let target: XrayTarget?
     let tab: XrayBottomTab
     /// #2229: the PRs tab's clock minute (XrayBottomPane.prsTick): a new one evaluates this body again, so the status
@@ -3356,7 +3362,8 @@ struct XrayBottomSession: View {
 
     var body: some View {
         if store.listed {
-            XrayBottomLists.body(tab, XrayBottomLists.session(store.sessions, target), now: Date().timeIntervalSince1970)
+            let s = XrayBottomLists.session(store.sessions, target)
+            XrayBottomLists.body(tab, s, now: Date().timeIntervalSince1970, transcript: links.links(s?.key))   // #2699
         } else {   // #2183: before the island's first listing nothing is known yet: Reading…, never "not known here"
             ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2205: the loader centred in the pane
         }
@@ -3373,11 +3380,11 @@ enum XrayBottomLists {
         return all.first { $0.key.name == t.name && $0.key.dir == dir }
     }
 
-    @MainActor @ViewBuilder static func body(_ tab: XrayBottomTab, _ s: AgentSession?, now: TimeInterval) -> some View {
+    @MainActor @ViewBuilder static func body(_ tab: XrayBottomTab, _ s: AgentSession?, now: TimeInterval, transcript: [URL]? = nil) -> some View {
         switch tab {
         case .agents: XrayBottomAgents(s, now: now).equatable()
         case .shells: XrayBottomShells(s, now: now).equatable()
-        case .prs: XrayBottomPRs(s, now: now).equatable()
+        case .prs: XrayBottomPRs(s, now: now, transcript: transcript).equatable()
         case .questions, .schedules: EmptyView()
         }
     }
@@ -4816,20 +4823,39 @@ struct XrayBottomPRs: View, Equatable {
         return XrayTaskRow.age(Date(timeIntervalSince1970: at), now: Date(timeIntervalSince1970: now))
     }
 
-    init(_ s: AgentSession?, now: TimeInterval = Date().timeIntervalSince1970) {
+    /// #2699: under each PR found in the session's transcript (dch has none on record).
+    static let fromTranscript = "From the session's transcript"
+
+    /// #2699: the open session's transcript PR links, only when dch does not know its PRs (no `prs` object: hasPRs
+    /// false, or no meta at all) and there is at least one. A known list, an empty one included, is dch's answer.
+    static func fallback(_ s: AgentSession?, _ transcript: [URL]?) -> [URL]? {
+        guard let s, s.meta?.hasPRs != true, let transcript, !transcript.isEmpty else { return nil }
+        return transcript
+    }
+
+    init(_ s: AgentSession?, now: TimeInterval = Date().timeIntervalSince1970, transcript: [URL]? = nil) {
         merged = max(0, s?.meta?.merged ?? 0)
         unknownText = s == nil ? Self.unknown : Self.unreported
         refresh = XrayPRRefresh.Target(s)
         let checked = s?.meta.flatMap { $0.hasPRs ? $0.checked : nil }
         let age = Self.statusAge(checked, now: now)   // #2229: once per list; the dim, only past staleAfter
         status = Self.statusLine(checked, now: now)   // #2395: the row's text, at any age
-        lines = s?.meta.flatMap { m in
+        lines = Self.fallback(s, transcript).map(Self.transcriptLines) ?? s?.meta.flatMap { (m) -> [XrayBottomLine]? in
             guard m.hasPRs else { return nil }
             return m.openPRs.enumerated().compactMap { i, pr in
                 pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
                                               detail: OutsideText.shown(pr.title, max: 160), url: pr.pullURL,
                                               badges: XrayPRBadge.of(pr), copy: pr.copyText, stale: age?.spoken) }   // #2051, #2229
             }
+        }
+    }
+
+    /// #2699: dch does not know: the transcript's links, plain rows (no status, no badges), each opening its PR.
+    static func transcriptLines(_ found: [URL]) -> [XrayBottomLine] {
+        found.enumerated().compactMap { i, u in
+            let pr = PRLinks.pr(u)
+            return pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120), detail: fromTranscript,
+                                                 url: pr.pullURL, badges: [], copy: pr.copyText) }
         }
     }
 

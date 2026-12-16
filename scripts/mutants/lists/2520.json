@@ -26,8 +26,8 @@
   {
    "name": "L4",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "state(count: count(t, s), loading: !listed)",
-   "new": "state(count: count(t, s), loading: listed)",
+   "old": "state(count: count(t, s, transcript: transcript), loading: !listed)",
+   "new": "state(count: count(t, s, transcript: transcript), loading: listed)",
    "expect": "killed"
   },
   {

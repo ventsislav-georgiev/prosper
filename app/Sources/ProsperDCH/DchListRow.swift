@@ -430,27 +430,15 @@ package struct DchSessionMeta: Equatable, Sendable {
             return "\(repo)#\(num)"
         }
 
-        /// A GitHub owner or repo name: ASCII letters, digits and "-_.", never empty, "." or "..".
-        package static func isName(_ s: Substring) -> Bool {
-            !s.isEmpty && s != "." && s != ".."
-                && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
-        }
+        /// A GitHub owner or repo name (#2699: PRLinks.isName, the one rule).
+        package static func isName(_ s: Substring) -> Bool { PRLinks.isName(s) }
 
         /// `url` only when it is exactly `https://github.com/<owner>/<repo>/pull/<digits>`:
         /// no userinfo, port, query or fragment, owner/repo in GitHub's name charset
         /// and within GitHub's lengths (owner 39, repo 100), so the forwarded url is bounded.
         /// Anything else is a label, never opened.
-        package var pullURL: URL? {
-            guard let c = URLComponents(string: url), c.scheme == "https", c.host == "github.com",
-                  c.user == nil, c.password == nil, c.port == nil, c.query == nil, c.fragment == nil
-            else { return nil }
-            let p = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-            func name(_ s: Substring) -> Bool { Self.isName(s) }
-            guard p.count == 5, p[0].isEmpty, name(p[1]), name(p[2]), p[1].count <= 39, p[2].count <= 100, p[3] == "pull",
-                  (1...9).contains(p[4].count), p[4].allSatisfy({ $0.isASCII && $0.isNumber })
-            else { return nil }
-            return c.url
-        }
+        /// #2699: the rule is PRLinks.pullURL's, shared with the transcript and screen text scan.
+        package var pullURL: URL? { PRLinks.pullURL(url) }
 
         /// "prosper#12": the repo's name part and the number. From the URL when it
         /// is clickable, so the label names what opens; else from `repo`/`num`.

@@ -29,8 +29,8 @@
   {
    "name": "2200-meta-nil-empty",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        lines = s?.meta.flatMap { m in\n",
-   "new": "        lines = s.map { $0.meta ?? DchSessionMeta() }.flatMap { m in\n",
+   "old": "?? s?.meta.flatMap { (m) -> [XrayBottomLine]? in",
+   "new": "?? s.map { $0.meta ?? DchSessionMeta() }.flatMap { (m) -> [XrayBottomLine]? in",
    "expect": "killed",
    "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone (meta nil row), testPRsUnknownAndEmptyLinesDrawFromTheStore (1st case) (no meta reads as the known empty list (the TIP behaviour))"
   },
