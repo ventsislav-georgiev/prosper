@@ -81,10 +81,15 @@ package enum PRLinks {
     }
 
     /// The pull links in the last `windowBytes` of the transcript at `path` (read-only, one bounded read); [] when it
-    /// cannot be read.
+    /// cannot be read. Non-blocking open, then the type is checked on the opened descriptor: only a regular file is
+    /// read, so a path naming a FIFO never waits on a writer (ctl reads it on main).
     package static func inTranscript(path: String) -> [URL] {
         transcriptReads.withLock { $0 += 1 }
-        guard let h = FileHandle(forReadingAtPath: path) else { return [] }
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return [] }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { close(fd); return [] }
+        let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? h.close() }
         do {
             let size = try h.seekToEnd()

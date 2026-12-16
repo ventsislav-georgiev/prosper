@@ -91,6 +91,10 @@ final class PRLinksTests: XCTestCase {
         XCTAssertEqual(PRLinks.inTranscript(path: url.deletingLastPathComponent().appendingPathComponent("none.jsonl").path), [])
         let small = try transcript([line(a), line(pull(2))], "small.jsonl")
         XCTAssertEqual(PRLinks.inTranscript(path: small.path).map(\.absoluteString), [pull(2), a], "a short file whole")
+        let fifo = small.deletingLastPathComponent().appendingPathComponent("fifo.jsonl").path
+        XCTAssertEqual(mkfifo(fifo, 0o600), 0)
+        XCTAssertEqual(PRLinks.inTranscript(path: fifo), [], "a FIFO is not read and the open does not wait on a writer")
+        XCTAssertEqual(PRLinks.inTranscript(path: small.deletingLastPathComponent().path), [], "nor a folder")
     }
 
     // MARK: ctl sessions.get
