@@ -181,7 +181,13 @@ public actor ProsperExtensionSession {
                 .filesOpen, args: .object(["session": .string(session), "path": .string(path)]))
             let answer = try await link.open(Envelope.request(request).encoded())
             // The host answered, so the send itself went through, `ok:false` or not (the catch below resets then).
-            let result = try ProsperExtensionClient.result(of: answer.reply, answering: request)
+            let result: JSONValue
+            do {
+                result = try ProsperExtensionClient.result(of: answer.reply, answering: request)
+            } catch {
+                try? answer.handle?.close()   // QA q1717: a handle beside an unusable reply is closed now, not at free
+                throw error
+            }
             failedSends = 0
             return FileOpenReply(result: result, handle: answer.handle)
         } catch let e as ProsperExtensionError {
