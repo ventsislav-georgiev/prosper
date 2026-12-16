@@ -1,0 +1,254 @@
+{
+ "entry": 2666,
+ "filter": "ExtensionHelperSupervisorTests",
+ "mutants": [
+  {
+   "name": "running-check-skipped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "           let r = ExtensionHelperPath.verifyRunning(running, pinned: spec.pinned, helper: helperSignature) {\n",
+   "new": "           false, let r = ExtensionHelperPath.verifyRunning(running, pinned: spec.pinned, helper: helperSignature) {\n",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses, testACDHashPinComparesTheRunningCodeWithTheHelperFile"
+  },
+  {
+   "name": "running-mismatch-not-terminated",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            refuse(id, token: token, r)\n            terminate(process)\n",
+   "new": "            refuse(id, token: token, r)\n",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses (signals [SIGTERM], then SIGKILL)"
+  },
+  {
+   "name": "running-mismatch-not-refused",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            refuse(id, token: token, r)\n            terminate(process)\n",
+   "new": "            terminate(process)\n",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses (state, the refused line)"
+  },
+  {
+   "name": "running-team-unverified-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "return child.teamID == team && child.teamVerified ? nil : .runningMismatch",
+   "new": "return child.teamID == team ? nil : .runningMismatch",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses (the unverified answer)"
+  },
+  {
+   "name": "running-team-not-compared",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "return child.teamID == team && child.teamVerified ? nil : .runningMismatch",
+   "new": "return child.teamVerified ? nil : .runningMismatch",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses (another team)"
+  },
+  {
+   "name": "running-unreadable-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard let child else { return .runningMismatch }\n",
+   "new": "        guard let child else { return nil }\n",
+   "expect": "killed",
+   "note": "testARunningMismatchKillsTheChildAndRefuses (nil answer), testVerifyRunningRules"
+  },
+  {
+   "name": "running-cdhash-not-compared",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "guard let helper, !child.cdhashes.isEmpty, child.cdhashes == helper.cdhashes,",
+   "new": "guard let helper, !child.cdhashes.isEmpty,",
+   "expect": "killed",
+   "note": "testACDHashPinComparesTheRunningCodeWithTheHelperFile (other cdhash)"
+  },
+  {
+   "name": "running-cdhash-empty-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "guard let helper, !child.cdhashes.isEmpty, child.cdhashes == helper.cdhashes,",
+   "new": "guard let helper, child.cdhashes == helper.cdhashes,",
+   "expect": "killed",
+   "note": "testVerifyRunningRules (no cdhash)"
+  },
+  {
+   "name": "running-cdhash-identifier-not-compared",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "              child.identifier == helper.identifier else { return .runningMismatch }",
+   "new": "              true else { return .runningMismatch }",
+   "expect": "killed",
+   "note": "testACDHashPinComparesTheRunningCodeWithTheHelperFile (same cdhash, another identifier)"
+  },
+  {
+   "name": "helper-file-signature-not-read",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "let helperSignature = spec.pinned.teamID == nil ? signature(path) : nil",
+   "new": "let helperSignature: ModeBAppSignature? = nil",
+   "expect": "killed",
+   "note": "testACDHashPinComparesTheRunningCodeWithTheHelperFile (the matching helper is refused)"
+  },
+  {
+   "name": "held-lines-relayed-at-once",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            if slots[id]?.verified == true { return got }\n",
+   "new": "            return got\n",
+   "expect": "killed",
+   "note": "testLinesBeforeTheCheckAreHeld, testARunningMismatchKillsTheChildAndRefuses (held line never goes out)"
+  },
+  {
+   "name": "early-exit-refused-not-backed-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        let unverified = running == nil && !process.isRunning\n",
+   "new": "        let unverified = false\n",
+   "expect": "killed",
+   "note": "testAChildThatExitsBeforeTheCheckBacksOffAndItsLinesAreDropped, testEightExitsBeforeTheCheckGiveUp"
+  },
+  {
+   "name": "nil-read-while-running-not-refused",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        let unverified = running == nil && !process.isRunning\n",
+   "new": "        let unverified = running == nil\n",
+   "expect": "killed",
+   "note": "testANilReadWhileStillRunningIsStillRefused, testARunningMismatchKillsTheChildAndRefuses"
+  },
+  {
+   "name": "unverified-held-lines-relayed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            slots[id]?.held = []\n                slots[id]?.heldBytes = 0\n            }\n            slots[id]?.process = process\n",
+   "new": "            }\n            slots[id]?.process = process\n",
+   "expect": "survives",
+   "note": "equivalent: exited() also clears the held lines and nothing releases them on this path; the drop is defence in depth"
+  },
+  {
+   "name": "unverified-releases-held",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                          detail: .reason(\"it exited before its code could be checked\"))\n",
+   "new": "                          detail: .reason(\"it exited before its code could be checked\"))\n            releaseHeld(id, token: token)\n",
+   "expect": "killed",
+   "note": "testAChildThatExitsBeforeTheCheckBacksOffAndItsLinesAreDropped (relay empty)"
+  },
+  {
+   "name": "held-never-released",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            releaseHeld(id, token: token)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testLinesBeforeTheCheckAreHeld, testARunningMatchRelays"
+  },
+  {
+   "name": "held-verified-never-set",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                    slots[id]?.verified = true\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testARunningMatchRelays, testLinesBeforeTheCheckAreHeld (later lines stay held)"
+  },
+  {
+   "name": "held-line-cap-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            guard held.count < ExtensionHelperSupervisor.heldMaxLines,\n",
+   "new": "            guard true,\n",
+   "expect": "killed",
+   "note": "testHeldLinesAreCapped"
+  },
+  {
+   "name": "held-verified-kept-on-restart",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            slot.verified = false\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testLinesBeforeTheCheckAreHeld (the restart's check)"
+  },
+  {
+   "name": "reap-not-queued-by-reconcile",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        queueReapOnce()\n        let ids = Set(wanted.map(\\.id))\n",
+   "new": "        let ids = Set(wanted.map(\\.id))\n",
+   "expect": "killed",
+   "note": "testAnOrphanIsReapedWithNoHelperWanted"
+  },
+  {
+   "name": "reap-on-every-reconcile",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            return !reapQueued\n",
+   "new": "            return true\n",
+   "expect": "killed",
+   "note": "testAnOrphanWithTheSameStartTimeAndPathIsReaped (once per run: pid 901)"
+  },
+  {
+   "name": "reap-file-not-cleared",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        flush()\n        for e in ended {\n",
+   "new": "        for e in ended {\n",
+   "expect": "killed",
+   "note": "testAnOrphanIsReapedWithNoHelperWanted, testAReusedPidIsLeftAlone (the file is gone)"
+  },
+  {
+   "name": "reap-audit-without-pid",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "detail: .reason(\"\\(Self.orphanReason) (pid \\(e.pid))\"))",
+   "new": "detail: .reason(Self.orphanReason))",
+   "expect": "killed",
+   "note": "testAnOrphanWithTheSameStartTimeAndPathIsReaped (the stop line's detail)"
+  },
+  {
+   "name": "pidfile-entry-not-recorded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                slots[id]?.entry = .init(id: id, pid: process.pid, start: info.start, path: info.path)\n",
+   "new": "                _ = info\n",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop"
+  },
+  {
+   "name": "pidfile-not-written-on-start",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        scheduleFlush()\n        if unverified {\n",
+   "new": "        if unverified {\n",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop"
+  },
+  {
+   "name": "pidfile-not-written-on-exit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard let next else { return }\n        scheduleFlush()\n",
+   "new": "        guard let next else { return }\n",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop (an exit clears it)"
+  },
+  {
+   "name": "pidfile-entry-kept-on-exit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            slot.entry = nil\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop (an exit clears it)"
+  },
+  {
+   "name": "pidfile-not-written-on-stop",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard let process else { return }\n        scheduleFlush()\n",
+   "new": "        guard let process else { return }\n",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop (a stop clears it)"
+  },
+  {
+   "name": "pidfile-not-cleared-at-quit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        pidFile?.write([], fm: fm)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testThePidFileIsWrittenOnStartAndClearedOnStop (quit clears it with no queue turn)"
+  },
+  {
+   "name": "pidfile-size-cap-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "              size.intValue <= Self.maxBytes,\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testThePidFileReadsNothingFromABadFile (valid JSON padded past maxBytes)"
+  },
+  {
+   "name": "pidfile-entry-cap-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        return Array(list.prefix(Self.maxEntries))\n",
+   "new": "        return list\n",
+   "expect": "killed",
+   "note": "testThePidFileReadsNothingFromABadFile (maxEntries + 4 entries)"
+  }
+ ]
+}

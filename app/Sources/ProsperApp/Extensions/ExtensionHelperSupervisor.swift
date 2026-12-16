@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import os
 import ProsperExtensionKit
+import Security
 
 // #2632: the resident helper (docs/extension-api-v2.md section 9, "Decided 2026-12-15: a resident helper"). A mode (b)
 // extension may name a helper executable inside its own signed app bundle. While its record is trusted, enabled and
@@ -25,6 +26,8 @@ enum ExtensionHelperPath {
         /// QA q1711 r3: the helper is named only by the Lua half, whose `[extension.native]` names no app, or another one.
         case halfNamesNoApp
         case halfNamesOtherApp(String)
+        /// #2666 (QA q1711 r2): the code running after the launch does not meet the pin, or could not be read.
+        case runningMismatch
 
         var text: String {
             switch self {
@@ -46,6 +49,7 @@ enum ExtensionHelperPath {
             case .notExecutable: return "the helper is not executable"
             case .unsigned: return "the app's signature could not be read or is not valid"
             case .signatureMismatch: return "the app's signature no longer matches the one recorded when it was added"
+            case .runningMismatch: return "the started helper's signature does not match the app"
             }
         }
     }
@@ -111,6 +115,23 @@ enum ExtensionHelperPath {
         let now = ModeBAddFlow.identity(bundleID: pinned.appBundleID, sig)
         guard now.peer == pinned.peer else { return .signatureMismatch }
         guard now.teamID == nil || sig.teamVerified else { return .signatureMismatch }
+        return nil
+    }
+
+    /// #2666 (QA q1711 r2): the code that runs after the launch (`child`, read by pid) against the pin, so a helper
+    /// swapped between the checks and the exec is caught. A team pin: the running code is signed by that team, verified
+    /// (`teamVerified`: it met `anchor apple generic` and the team as leaf OU; its identifier is the helper's own, not
+    /// the app's). A cdhash pin (an ad-hoc side-load, whose cdhash is the app's main executable's): the running code's
+    /// identifier and cdhashes equal those of the helper file (`helper`, read before the bundle check). nil child or
+    /// helper: refused.
+    static func verifyRunning(_ child: ModeBAppSignature?, pinned: ModeBIdentity,
+                              helper: ModeBAppSignature?) -> Refusal? {
+        guard let child else { return .runningMismatch }
+        if let team = pinned.teamID {
+            return child.teamID == team && child.teamVerified ? nil : .runningMismatch
+        }
+        guard let helper, !child.cdhashes.isEmpty, child.cdhashes == helper.cdhashes,
+              child.identifier == helper.identifier else { return .runningMismatch }
         return nil
     }
 
@@ -226,6 +247,65 @@ protocol ExtensionHelperRelaySink: AnyObject, Sendable {
     func deliver(record: String, data: JSONValue) -> Int
 }
 
+/// #2666 (QA q1711 r4): what the process table says of a pid: its start time (microseconds since 1970) and the path of
+/// its executable.
+struct ExtensionHelperProcInfo: Equatable, Sendable {
+    let start: Int64
+    let path: String
+}
+
+/// #2666: the process lookups and the one signal the orphan reap needs (rows use a fake table).
+protocol ExtensionHelperProcessTable: Sendable {
+    /// nil: the pid is gone or could not be read.
+    func info(_ pid: Int32) -> ExtensionHelperProcInfo?
+    func signal(_ pid: Int32, _ sig: Int32)
+}
+
+/// #2666 (QA q1711 r4): the helpers running now (pid, start time, executable path), as one small JSON file, so the
+/// next launch after a crash can end the ones left behind. The location is injected (rows use a tempDir()).
+struct ExtensionHelperPidFile: Sendable {
+    struct Entry: Codable, Equatable, Sendable {
+        let id: String
+        let pid: Int32
+        let start: Int64
+        let path: String
+    }
+
+    /// A file larger than this, or more entries than `maxEntries`, is not read past.
+    static let maxBytes = 256 * 1024
+    static let maxEntries = 256
+    static let fileName = "extension-helpers.json"
+
+    let url: URL
+
+    /// Application Support/Prosper/extension-helpers.json (the audit log's folder).
+    static var live: ExtensionHelperPidFile {
+        ExtensionHelperPidFile(url: ExtensionAuditLog.defaultDirectory.appendingPathComponent(fileName))
+    }
+
+    /// The entries recorded; [] when there is no file or it is too big or not the expected JSON.
+    func read(fm: FileManager = .default) -> [Entry] {
+        guard let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              size.intValue <= Self.maxBytes,
+              let data = try? Data(contentsOf: url),
+              let list = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
+        return Array(list.prefix(Self.maxEntries))
+    }
+
+    /// Replaces the file with `entries`; none: the file is removed.
+    func write(_ entries: [Entry], fm: FileManager = .default) {
+        guard !entries.isEmpty else {
+            try? fm.removeItem(at: url)
+            return
+        }
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        guard let data = try? enc.encode(entries) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
 extension ExtensionFeedHub: ExtensionHelperRelaySink {
     @discardableResult
     func deliver(record: String, data: JSONValue) -> Int {
@@ -249,6 +329,11 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     static let lineMax = 1 << 20
     /// The most stderr bytes logged per chunk.
     static let stderrMax = 1024
+    /// #2666: stdout lines held until the running code's check passes: at most this many, and `lineMax` bytes in all;
+    /// the ones past either are dropped.
+    static let heldMaxLines = 256
+    /// #2666: the reason of the stop line an orphan reap writes.
+    static let orphanReason = "left running by an earlier run of Prosper"
     static let grant = Grant.systemHelper.rawValue
 
     /// What to run for one record: the helper path as declared, the bundle it is resolved in, and the identity the
@@ -324,6 +409,22 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         var dropping = false
         /// The exit reported before `launch` returned.
         var earlyExit: ExtensionHelperExit?
+        /// #2666: the running code met the pin; until then stdout lines are held, not relayed.
+        var verified = false
+        var held: [ExtensionHelperLineFramer.Item] = []
+        var heldBytes = 0
+        /// #2666: this helper's line in the pid file.
+        var entry: ExtensionHelperPidFile.Entry?
+
+        /// Holds `item` unless the held lines are at `heldMaxLines` or it would take them past `lineMax` bytes.
+        mutating func hold(_ item: ExtensionHelperLineFramer.Item) {
+            var n = 0
+            if case .line(let d) = item { n = d.count }
+            guard held.count < ExtensionHelperSupervisor.heldMaxLines,
+                  heldBytes + n <= ExtensionHelperSupervisor.lineMax else { return }
+            held.append(item)
+            heldBytes += n
+        }
     }
 
     private let launcher: ExtensionHelperLauncher
@@ -331,18 +432,26 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     private let audit: ExtensionAuditLog?
     private let relay: ExtensionHelperRelaySink?
     private let signature: @Sendable (URL) -> ModeBAppSignature?
+    /// #2666 (QA q1711 r2): the running code of a pid (rows pass a fake; never a real process's signature).
+    private let childSignature: @Sendable (Int32) -> ModeBAppSignature?
     private let logStderr: @Sendable (String, String) -> Void
     private let fm: FileManager
     /// QA q1711 r1: Prosper's environment, the source of the helper's minimal one (rows pass a fake).
     private let sourceEnvironment: @Sendable () -> [String: String]
+    /// #2666 (QA q1711 r4): the process table and the pid file; either nil: nothing recorded, nothing reaped.
+    private let processes: ExtensionHelperProcessTable?
+    private let pidFile: ExtensionHelperPidFile?
 
     private let lock = NSLock()
     private var slots: [String: Slot] = [:]       // guarded by `lock`; running or backing off
     private var states: [String: State] = [:]     // guarded by `lock`; the last state of every id seen
     private var nextToken: UInt64 = 0             // guarded by `lock`
+    private var reapQueued = false                // guarded by `lock`
 
     init(launcher: ExtensionHelperLauncher, scheduler: ExtensionHelperScheduler, audit: ExtensionAuditLog?,
          relay: ExtensionHelperRelaySink?, signature: @escaping @Sendable (URL) -> ModeBAppSignature?,
+         childSignature: @escaping @Sendable (Int32) -> ModeBAppSignature?,
+         processes: ExtensionHelperProcessTable? = nil, pidFile: ExtensionHelperPidFile? = nil,
          logStderr: @escaping @Sendable (String, String) -> Void = ExtensionHelperSupervisor.osLog,
          fm: FileManager = .default,
          environment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }) {
@@ -351,6 +460,9 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         self.audit = audit
         self.relay = relay
         self.signature = signature
+        self.childSignature = childSignature
+        self.processes = processes
+        self.pidFile = pidFile
         self.logStderr = logStderr
         self.fm = fm
         self.sourceEnvironment = environment
@@ -382,6 +494,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     /// no spec is stopped with `reason(id)`. A spec refused or given up on is tried again only when it changes or after
     /// a reconcile without it (disable, revoke or untrust, then back).
     func reconcile(_ wanted: [Spec], reason: (String) -> StopReason) {
+        queueReapOnce()
         let ids = Set(wanted.map(\.id))
         let running: [String] = lock.withLock {
             refusedTable = refusedTable.filter { ids.contains($0.key) }
@@ -412,6 +525,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     /// matches the slot's). The backoff
     /// starts at 1 s.
     func start(_ spec: Spec) {
+        queueReapOnce()
         let token: UInt64 = lock.withLock {
             nextToken &+= 1
             slots[spec.id] = Slot(spec: spec, token: nextToken)
@@ -431,6 +545,8 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         case .failure(let r): return refuse(id, token: token, r)
         case .success(let u): path = u
         }
+        // #2666: a cdhash pin compares the running code with the helper file's own signature, read before the bundle check
+        let helperSignature = spec.pinned.teamID == nil ? signature(path) : nil
         if let appPath = spec.appPath,
            let r = ExtensionHelperPath.verify(appPath: appPath, pinned: spec.pinned, signature: signature) {
             return refuse(id, token: token, r)
@@ -448,10 +564,31 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             exited(id, token: token, .code(-1), launchFailed: true)
             return
         }
+        // #2666 (QA q1711 r2): the code that runs now, by its pid, against the pin: a swap between the checks above and
+        // the exec ends it here (SIGTERM, SIGKILL 3 s later), refused and remembered like any refusal. Its stdout is held
+        // until this passes.
+        let running = childSignature(process.pid)
+        // #2666 round 1: nothing read because it already ended is an exit, not a refusal: it backs off and counts toward
+        // giveUpAfter like any quick exit. Its held lines are dropped (its code was never checked), never relayed.
+        let unverified = running == nil && !process.isRunning
+        if !unverified,
+           let r = ExtensionHelperPath.verifyRunning(running, pinned: spec.pinned, helper: helperSignature) {
+            refuse(id, token: token, r)
+            terminate(process)
+            return
+        }
+        let info = unverified ? nil : processes?.info(process.pid)
         let (keep, early): (Bool, ExtensionHelperExit?) = lock.withLock {
             guard slots[id]?.token == token else { return (false, nil) }
+            if unverified {
+                slots[id]?.held = []
+                slots[id]?.heldBytes = 0
+            }
             slots[id]?.process = process
             slots[id]?.startedAt = scheduler.now()
+            if let info {
+                slots[id]?.entry = .init(id: id, pid: process.pid, start: info.start, path: info.path)
+            }
             states[id] = .running(pid: process.pid, path: path.path)
             let early = slots[id]?.earlyExit
             slots[id]?.earlyExit = nil
@@ -462,9 +599,89 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             terminate(process)
             return
         }
-        audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "ok",
-                      detail: .reason("pid \(process.pid), \(path.path)"))
+        scheduleFlush()
+        if unverified {
+            audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "unverified",
+                          detail: .reason("it exited before its code could be checked"))
+        } else {
+            audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "ok",
+                          detail: .reason("pid \(process.pid), \(path.path)"))
+            releaseHeld(id, token: token)
+        }
         if let early { exited(id, token: token, early) }
+    }
+
+    /// #2666: the lines held while the running code was checked go out, in order; a chunk that lands meanwhile is held
+    /// behind them, and the slot is marked verified only once none is left, so later lines never overtake them.
+    private func releaseHeld(_ id: String, token: UInt64) {
+        while true {
+            let batch: [ExtensionHelperLineFramer.Item]? = lock.withLock {
+                guard slots[id]?.token == token else { return nil }
+                guard let held = slots[id]?.held, !held.isEmpty else {
+                    slots[id]?.verified = true
+                    return nil
+                }
+                slots[id]?.held = []
+                slots[id]?.heldBytes = 0
+                return held
+            }
+            guard let batch else { return }
+            relayItems(id, batch)
+        }
+    }
+
+    // MARK: the pid file and the orphan reap (#2666, QA q1711 r4)
+
+    /// The pid file now holds the helpers running now (queued: written on the scheduler's queue, never the caller's).
+    private func scheduleFlush() {
+        guard pidFile != nil else { return }
+        scheduler.after(0) { [weak self] in self?.flush() }
+    }
+
+    private func flush() {
+        guard let pidFile else { return }
+        let entries: [ExtensionHelperPidFile.Entry] = lock.withLock {
+            slots.values.compactMap(\.entry).sorted { $0.id < $1.id }
+        }
+        pidFile.write(entries, fm: fm)
+    }
+
+    /// The first reconcile or start queues the reap once, ahead of every attempt (the scheduler's queue is serial).
+    private func queueReapOnce() {
+        guard pidFile != nil, processes != nil else { return }
+        let first: Bool = lock.withLock {
+            defer { reapQueued = true }
+            return !reapQueued
+        }
+        guard first else { return }
+        scheduler.after(0) { [weak self] in self?.reapOrphans() }
+    }
+
+    /// Whether `pid` is still the process recorded in `e`: the same start time and the same executable path. A pid with
+    /// another start time or path was reused and is never signalled.
+    private static func same(_ e: ExtensionHelperPidFile.Entry, _ table: ExtensionHelperProcessTable) -> Bool {
+        guard e.pid > 1, let now = table.info(e.pid) else { return false }
+        return now.start == e.start && now.path == e.path
+    }
+
+    /// The helpers a crashed run left behind: each recorded pid still alive with the same start time and executable path
+    /// gets SIGTERM, then SIGKILL after `killGrace` if it is still that process; one stop line each. Then the file is
+    /// cleared (rewritten with the helpers running now: none yet, the reap runs ahead of every attempt).
+    func reapOrphans() {
+        guard let pidFile, let processes else { return }
+        var ended: [ExtensionHelperPidFile.Entry] = []
+        for e in pidFile.read(fm: fm) where Self.same(e, processes) {
+            processes.signal(e.pid, SIGTERM)
+            ended.append(e)
+            audit?.append(ext: e.id, grant: Self.grant, op: "helper.stop", outcome: "ok",
+                          detail: .reason("\(Self.orphanReason) (pid \(e.pid))"))
+        }
+        flush()
+        for e in ended {
+            scheduler.after(Self.killGrace) {
+                if Self.same(e, processes) { processes.signal(e.pid, SIGKILL) }
+            }
+        }
     }
 
     private func refuse(_ id: String, token: UInt64, _ r: ExtensionHelperPath.Refusal) {
@@ -507,6 +724,10 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             slot.startedAt = 0
             slot.framer = ExtensionHelperLineFramer(max: Self.lineMax)
             slot.dropping = false
+            slot.verified = false
+            slot.held = []
+            slot.heldBytes = 0
+            slot.entry = nil
             nextToken &+= 1
             slot.token = nextToken
             states[id] = .backingOff(attempt: slot.failures, at: scheduler.now() + delay)
@@ -514,6 +735,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             return (delay, nextToken, false)
         }
         guard let next else { return }
+        scheduleFlush()
         if next.gaveUp {
             audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "gave_up",
                           detail: .reason(StopReason.crashLoop.text))
@@ -544,6 +766,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             return slot.process
         }
         guard let process else { return }
+        scheduleFlush()
         audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
         terminate(process)
     }
@@ -570,6 +793,8 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             }
             return out.sorted { $0.0 < $1.0 }
         }
+        // #2666: Prosper is quitting, the queue may never run again: the pid file is cleared here
+        pidFile?.write([], fm: fm)
         for (id, p) in ended {
             audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
             p.signal(SIGTERM)
@@ -584,12 +809,19 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
 
     /// stdout bytes: framed into lines; each JSON line goes to the record's connections. A line over `lineMax` or not
     /// JSON is dropped; the first drop of a burst (drops with no good line between) writes one audit line.
+    /// #2666: until the running code's check passes, the framed lines are held (Slot.hold), not relayed.
     private func stdout(_ id: String, token: UInt64, _ chunk: Data) {
         let items: [ExtensionHelperLineFramer.Item]? = lock.withLock {
-            guard slots[id]?.token == token else { return nil }
-            return slots[id]?.framer.feed(chunk)
+            guard slots[id]?.token == token, let got = slots[id]?.framer.feed(chunk) else { return nil }
+            if slots[id]?.verified == true { return got }
+            for item in got { slots[id]?.hold(item) }
+            return nil
         }
-        for item in items ?? [] {
+        relayItems(id, items ?? [])
+    }
+
+    private func relayItems(_ id: String, _ items: [ExtensionHelperLineFramer.Item]) {
+        for item in items {
             let value: JSONValue?
             let why: String
             switch item {
@@ -729,12 +961,70 @@ struct LiveHelperScheduler: ExtensionHelperScheduler {
     }
 }
 
+/// #2666 (QA q1711 r4): the real process table (proc_pidinfo PROC_PIDTBSDINFO for the start time, proc_pidpath for the
+/// executable). Rows never run it; the reap signals only a pid whose start time and path match what was recorded.
+struct LiveHelperProcessTable: ExtensionHelperProcessTable {
+    func info(_ pid: Int32) -> ExtensionHelperProcInfo? {
+        guard pid > 1 else { return nil }
+        var bsd = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size else { return nil }
+        // the kernel's values, checked before the conversion and the arithmetic (no trap on a bad read)
+        guard bsd.pbi_start_tvsec < 1 << 40, bsd.pbi_start_tvusec < 1_000_000 else { return nil }
+        let start = Int64(bsd.pbi_start_tvsec) * 1_000_000 + Int64(bsd.pbi_start_tvusec)
+        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let n = proc_pidpath(pid, &buf, UInt32(buf.count))
+        guard n > 0, Int(n) <= buf.count else { return nil }
+        let path = String(decoding: buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return ExtensionHelperProcInfo(start: start, path: path)
+    }
+
+    func signal(_ pid: Int32, _ sig: Int32) {
+        guard pid > 1 else { return }
+        _ = Darwin.kill(pid, sig)
+    }
+}
+
+/// #2666 (QA q1711 r2): the running code of a pid through SecCode: SecCodeCopyGuestWithAttributes by pid, then
+/// SecCodeCheckValidity (the running code is validly signed and its file on disk is still the code that runs), then
+/// its identifier, team and cdhash; a team counts as verified only when the running code meets `anchor apple generic`
+/// with that team as leaf OU. nil: gone, unsigned or invalid. Rows never run it.
+enum ExtensionHelperRunningCode {
+    static func read(pid: Int32) -> ModeBAppSignature? {
+        guard pid > 1 else { return nil }
+        var code: SecCode?
+        let attrs = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &code) == errSecSuccess, let code,
+              SecCodeCheckValidity(code, [], nil) == errSecSuccess else { return nil }
+        var info: CFDictionary?
+        let staticView = unsafeBitCast(code, to: SecStaticCode.self)
+        guard SecCodeCopySigningInformation(staticView, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let d = info as? [String: Any], let identifier = d[kSecCodeInfoIdentifier as String] as? String else { return nil }
+        let team = d[kSecCodeInfoTeamIdentifier as String] as? String
+        let hashes = ((d[kSecCodeInfoUnique as String] as? Data).map { [$0] } ?? [])
+            .map { $0.prefix(20).map { String(format: "%02x", $0) }.joined() }
+        var verified = false
+        if let team, ExtensionPeerRequirement.validTeam(team) {
+            var requirement: SecRequirement?
+            let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+            if SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement {
+                verified = SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+            }
+        }
+        return ModeBAppSignature(identifier: identifier, teamID: team, cdhashes: hashes, teamVerified: verified)
+    }
+}
+
 extension ExtensionHelperSupervisor {
     /// The app's supervisor: the live launcher and clock, the app's audit log, the XPC host's hub, the real signature
-    /// read. Built only from the app's wiring (ExtensionXPCService.start, never under XCTest) and applicationWillTerminate.
+    /// reads (the bundle's and, #2666, the running helper's), the real process table and the pid file in Application
+    /// Support. Built only from the app's wiring (ExtensionXPCService.start, never under XCTest) and
+    /// applicationWillTerminate.
     static let shared = ExtensionHelperSupervisor(
         launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: ExtensionAuditLog.shared,
-        relay: ExtensionXPCHost.shared.hub, signature: { ModeBAddFlow.readSignature($0) })
+        relay: ExtensionXPCHost.shared.hub, signature: { ModeBAddFlow.readSignature($0) },
+        childSignature: { ExtensionHelperRunningCode.read(pid: $0) },
+        processes: LiveHelperProcessTable(), pidFile: .live)
 
     /// Whether the app built `shared` (applicationWillTerminate stops helpers only then: it never builds it).
     @MainActor static var sharedStarted = false

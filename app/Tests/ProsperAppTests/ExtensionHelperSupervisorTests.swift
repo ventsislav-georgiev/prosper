@@ -193,13 +193,28 @@ struct HelperRig {
         "SECRET_TOKEN": "fake-token", "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib", "SSH_AUTH_SOCK": "/tmp/agent.sock",
     ]
 
-    init(_ test: XCTestCase, signature: ModeBAppSignature? = HelperRig.goodSignature) throws {
+    /// #2666: the running-code seam (a fake: no real process's signature is read).
+    let child: FakeChildSignature
+    /// #2666: the fake process table and, with `pidFile: true`, a pid file in a tempDir().
+    let processes = FakeHelperProcessTable()
+    let pidFile: ExtensionHelperPidFile?
+
+    init(_ test: XCTestCase, signature: ModeBAppSignature? = HelperRig.goodSignature,
+         child: ModeBAppSignature? = HelperRig.goodSignature, pidFile: Bool = false,
+         signatureByURL: (@Sendable (URL) -> ModeBAppSignature?)? = nil) throws {
         app = test.tempDir("helper-app").appendingPathComponent("Board.app", isDirectory: true)
         try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
         log = ExtensionAuditLog(directory: test.tempDir("helper-audit"))
+        let c = FakeChildSignature(child)
+        self.child = c
+        let file = pidFile ? ExtensionHelperPidFile(url: test.tempDir("helper-pids").appendingPathComponent("helpers.json")) : nil
+        self.pidFile = file
         let sig = signature, lines = stderr, calls = signatureCalls
         supervisor = ExtensionHelperSupervisor(launcher: launcher, scheduler: clock, audit: log, relay: relay,
-                                               signature: { _ in calls.add(); return sig }, logStderr: { lines.add($0, $1) },
+                                               signature: { url in calls.add(); return signatureByURL?(url) ?? sig },
+                                               childSignature: { c.read($0) },
+                                               processes: pidFile ? processes as ExtensionHelperProcessTable : nil, pidFile: file,
+                                               logStderr: { lines.add($0, $1) },
                                                environment: { HelperRig.sourceEnvironment })
     }
 
@@ -210,8 +225,9 @@ struct HelperRig {
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
     }
 
-    func spec(_ rel: String = HelperRig.rel, id: String = HelperRig.ext, appPath: String? = nil) -> ExtensionHelperSupervisor.Spec {
-        .init(id: id, helper: rel, appPath: appPath ?? app.path, pinned: HelperRig.pinned)
+    func spec(_ rel: String = HelperRig.rel, id: String = HelperRig.ext, appPath: String? = nil,
+              pinned: ModeBIdentity = HelperRig.pinned) -> ExtensionHelperSupervisor.Spec {
+        .init(id: id, helper: rel, appPath: appPath ?? app.path, pinned: pinned)
     }
 
     func lines(_ op: String) -> [ExtensionAuditLog.Entry] { log.read(limit: 1_000).filter { $0.op == op } }
@@ -222,6 +238,56 @@ struct HelperRig {
         supervisor.reconcile(wanted, reason: reason)
         clock.advance(0)
     }
+}
+
+/// #2666: the running-code seam's fake: what it answers, the pids it was asked about, and a hook run inside the check
+/// (a row pushes stdout from there to see it held).
+final class FakeChildSignature: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _answer: ModeBAppSignature?
+    private var _pids: [Int32] = []
+    private var _onCheck: (@Sendable (Int32) -> Void)?
+
+    init(_ answer: ModeBAppSignature?) { _answer = answer }
+
+    var answer: ModeBAppSignature? {
+        get { lock.withLock { _answer } }
+        set { lock.withLock { _answer = newValue } }
+    }
+    var onCheck: (@Sendable (Int32) -> Void)? {
+        get { lock.withLock { _onCheck } }
+        set { lock.withLock { _onCheck = newValue } }
+    }
+    var pids: [Int32] { lock.withLock { _pids } }
+
+    func read(_ pid: Int32) -> ModeBAppSignature? {
+        let (answer, hook): (ModeBAppSignature?, (@Sendable (Int32) -> Void)?) = lock.withLock {
+            _pids.append(pid)
+            return (_answer, _onCheck)
+        }
+        hook?(pid)
+        return answer
+    }
+}
+
+/// #2666: a fake process table: pids with their start time and path; every signal is recorded, never sent.
+final class FakeHelperProcessTable: ExtensionHelperProcessTable, @unchecked Sendable {
+    private let lock = NSLock()
+    private var table: [Int32: ExtensionHelperProcInfo] = [:]
+    private var _signals: [String] = []
+
+    func set(_ pid: Int32, start: Int64, path: String) {
+        lock.withLock { table[pid] = ExtensionHelperProcInfo(start: start, path: path) }
+    }
+
+    func remove(_ pid: Int32) { lock.withLock { table[pid] = nil } }
+
+    /// "pid:signal" for every signal, in order.
+    var signals: [String] { lock.withLock { _signals } }
+
+    func info(_ pid: Int32) -> ExtensionHelperProcInfo? { lock.withLock { table[pid] } }
+
+    func signal(_ pid: Int32, _ sig: Int32) { lock.withLock { _signals.append("\(pid):\(sig)") } }
 }
 
 /// A flag set from any thread (the signature seam's call), with the thread it was set on.
@@ -636,6 +702,296 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
             r.reconcile([r.spec()]) { _ in .disable }
             XCTAssertEqual(r.launcher.launched.count, 1)
         }
+    }
+
+    // MARK: #2666 (QA q1711 r2): the running code against the pin
+
+    /// A running helper whose code is not the pin's (unreadable, another team, a team not verified) gets SIGTERM, then
+    /// SIGKILL 3 s later; one refused start line, no ok line, its held lines never go out, and it is not retried.
+    func testARunningMismatchKillsTheChildAndRefuses() throws {
+        let wrongTeam = ModeBAppSignature(identifier: HelperRig.appID, teamID: "ZZZZZ99999", cdhashes: [], teamVerified: true)
+        let unverified = ModeBAppSignature(identifier: HelperRig.appID, teamID: HelperRig.team, cdhashes: [],
+                                           teamVerified: false)
+        for answer in [nil, wrongTeam, unverified] {
+            let r = try HelperRig(self, child: answer)
+            let launcher = r.launcher
+            r.child.onCheck = { _ in launcher.processes.last?.io.stdout(Data("{\"early\":1}\n".utf8)) }
+            r.reconcile([r.spec()]) { _ in .disable }
+            XCTAssertEqual(r.launcher.launched.count, 1)
+            XCTAssertEqual(r.child.pids, [4_242], "the started pid was checked")
+            let p = try XCTUnwrap(r.launcher.processes.last)
+            XCTAssertEqual(p.signals, [SIGTERM])
+            r.clock.advance(3)
+            XCTAssertEqual(p.signals, [SIGTERM, SIGKILL])
+            let text = ExtensionHelperPath.Refusal.runningMismatch.text
+            XCTAssertEqual(text, "the started helper's signature does not match the app")
+            XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.refused(text)))
+            XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["refused"])
+            XCTAssertEqual(r.lines("helper.start").last?.detail, text)
+            XCTAssertTrue(r.relay.got.isEmpty, "a held line never goes out")
+            XCTAssertTrue(r.supervisor.pid(HelperRig.ext) == nil)
+            // remembered like a refusal: the same spec is not tried again
+            r.reconcile([r.spec()]) { _ in .disable }
+            r.clock.advance(60)
+            XCTAssertEqual(r.launcher.launched.count, 1)
+        }
+    }
+
+    /// Round 1 (a): a helper that exits before its code can be read is an exit, not a refusal: one unverified start line,
+    /// then the plain stop line, backing off; the lines it wrote are dropped, never relayed.
+    func testAChildThatExitsBeforeTheCheckBacksOffAndItsLinesAreDropped() throws {
+        let r = try HelperRig(self, child: nil)
+        let launcher = r.launcher
+        r.child.onCheck = { _ in
+            launcher.processes.last?.io.stdout(Data("{\"early\":1}\n".utf8))
+            launcher.processes.last?.exit(3)
+        }
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.launched.count, 1)
+        XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["unverified"])
+        XCTAssertEqual(r.lines("helper.start").last?.detail, "it exited before its code could be checked")
+        XCTAssertEqual(r.lines("helper.stop").map(\.outcome), ["ok"])
+        XCTAssertEqual(r.lines("helper.stop").last?.detail, "exit 3")
+        guard case .backingOff(let attempt, _)? = r.supervisor.state(HelperRig.ext) else {
+            return XCTFail("not backing off: \(String(describing: r.supervisor.state(HelperRig.ext)))")
+        }
+        XCTAssertEqual(attempt, 1)
+        XCTAssertTrue(r.relay.got.isEmpty, "a line from unchecked code never goes out")
+        XCTAssertEqual(r.launcher.processes.last?.signals, [], "nothing to end")
+        XCTAssertEqual(r.clock.pending.first, 1)
+        r.clock.advance(1)
+        XCTAssertEqual(r.launcher.launched.count, 2, "retried")
+    }
+
+    /// Round 1 (b): eight such exits in a row give up as a crash loop.
+    func testEightExitsBeforeTheCheckGiveUp() throws {
+        let r = try HelperRig(self, child: nil)
+        let launcher = r.launcher
+        r.child.onCheck = { _ in launcher.processes.last?.exit(3) }
+        r.reconcile([r.spec()]) { _ in .disable }
+        for _ in 0..<7 { r.clock.advance(r.clock.pending.first ?? 0) }
+        XCTAssertEqual(r.launcher.launched.count, 8)
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
+        XCTAssertTrue(r.clock.pending.isEmpty, "\(r.clock.pending)")
+        XCTAssertEqual(r.lines("helper.start").filter { $0.outcome == "unverified" }.count, 8)
+        XCTAssertEqual(r.lines("helper.stop").last?.outcome, "gave_up")
+        XCTAssertTrue(r.lines("helper.start").allSatisfy { $0.outcome != "refused" })
+    }
+
+    /// Round 1 (c): nothing read while the child still runs stays a refusal, and the child is ended.
+    func testANilReadWhileStillRunningIsStillRefused() throws {
+        let r = try HelperRig(self, child: nil)
+        r.reconcile([r.spec()]) { _ in .disable }
+        let p = try XCTUnwrap(r.launcher.processes.last)
+        XCTAssertEqual(p.signals, [SIGTERM])
+        r.clock.advance(3)
+        XCTAssertEqual(p.signals, [SIGTERM, SIGKILL])
+        XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["refused"])
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext),
+                       .stopped(.refused(ExtensionHelperPath.Refusal.runningMismatch.text)))
+    }
+
+    /// A running helper that meets the pin runs and relays; the check ran on the started pid.
+    func testARunningMatchRelays() throws {
+        let r = try HelperRig(self)
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.child.pids, [4_242])
+        guard case .running(let pid, _)? = r.supervisor.state(HelperRig.ext) else { return XCTFail("not running") }
+        XCTAssertEqual(pid, 4_242)
+        XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["ok"])
+        r.launcher.processes.last?.io.stdout(Data("{\"a\":1}\n".utf8))
+        XCTAssertEqual(r.relay.got.map(\.1), [.object(["a": .int(1)])])
+        XCTAssertEqual(r.launcher.processes.last?.signals, [])
+    }
+
+    /// Lines the helper writes before the check passes are held (not relayed during the check), then go out first, in
+    /// order, ahead of later ones.
+    func testLinesBeforeTheCheckAreHeld() throws {
+        let r = try HelperRig(self)
+        let launcher = r.launcher, relay = r.relay
+        let during = HelperGrantLists()
+        r.child.onCheck = { _ in
+            launcher.processes.last?.io.stdout(Data("{\"n\":1}\n{\"n\":".utf8))
+            launcher.processes.last?.io.stdout(Data("2}\n".utf8))
+            during.add(["\(relay.got.count)"])
+        }
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(during.all, [["0"]], "nothing went out while the check ran")
+        r.launcher.processes.last?.io.stdout(Data("{\"n\":3}\n".utf8))
+        XCTAssertEqual(r.relay.got.map(\.1), [.object(["n": .int(1)]), .object(["n": .int(2)]), .object(["n": .int(3)])])
+        // the restart after an exit is checked again: its early lines are held too
+        r.launcher.processes.last?.exit(1)
+        r.clock.advance(1)
+        XCTAssertEqual(r.child.pids, [4_242, 4_243])
+        XCTAssertEqual(during.all, [["0"], ["3"]], "nothing went out while the restart's check ran")
+        XCTAssertEqual(r.relay.got.count, 5)
+    }
+
+    /// The running-code rules on their own: a team pin wants that team, verified; a cdhash pin wants the helper file's
+    /// identifier and non-empty cdhashes; nothing read is a mismatch.
+    func testVerifyRunningRules() {
+        typealias P = ExtensionHelperPath
+        let team = HelperRig.pinned
+        let good = HelperRig.goodSignature
+        XCTAssertTrue(P.verifyRunning(good, pinned: team, helper: nil) == nil)
+        XCTAssertEqual(P.verifyRunning(nil, pinned: team, helper: good), .runningMismatch)
+        let hash = String(repeating: "cd", count: 20)
+        let adhoc = ModeBIdentity(appBundleID: HelperRig.appID, route: .sideLoad, cdhashes: [String(repeating: "ab", count: 20)])
+        let helper = ModeBAppSignature(identifier: "io.example.Board.helper", teamID: nil, cdhashes: [hash])
+        XCTAssertTrue(P.verifyRunning(helper, pinned: adhoc, helper: helper) == nil)
+        XCTAssertEqual(P.verifyRunning(helper, pinned: adhoc, helper: nil), .runningMismatch)
+        let bare = ModeBAppSignature(identifier: "io.example.Board.helper", teamID: nil, cdhashes: [])
+        XCTAssertEqual(P.verifyRunning(bare, pinned: adhoc, helper: bare), .runningMismatch, "no cdhash: nothing to compare")
+    }
+
+    /// Held lines are capped: at most heldMaxLines lines; the ones past it are dropped.
+    func testHeldLinesAreCapped() throws {
+        let r = try HelperRig(self)
+        let launcher = r.launcher
+        let n = ExtensionHelperSupervisor.heldMaxLines + 5
+        r.child.onCheck = { _ in
+            let text = (0..<n).map { "{\"n\":\($0)}\n" }.joined()
+            launcher.processes.last?.io.stdout(Data(text.utf8))
+        }
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.relay.got.count, ExtensionHelperSupervisor.heldMaxLines)
+        XCTAssertEqual(r.relay.got.last?.1, .object(["n": .int(ExtensionHelperSupervisor.heldMaxLines - 1)]))
+    }
+
+    /// A cdhash pin (an ad-hoc side-load): the running code must carry the helper file's own identifier and cdhash.
+    func testACDHashPinComparesTheRunningCodeWithTheHelperFile() throws {
+        let appHash = String(repeating: "ab", count: 20), helperHash = String(repeating: "cd", count: 20)
+        let pinned = ModeBIdentity(appBundleID: HelperRig.appID, route: .sideLoad, cdhashes: [appHash])
+        let appSig = ModeBAppSignature(identifier: HelperRig.appID, teamID: nil, cdhashes: [appHash])
+        let helperSig = ModeBAppSignature(identifier: "io.example.Board.helper", teamID: nil, cdhashes: [helperHash])
+        let bySig: @Sendable (URL) -> ModeBAppSignature? = { $0.lastPathComponent == "BoardHelper" ? helperSig : appSig }
+        let other = ModeBAppSignature(identifier: "io.example.Board.helper", teamID: nil,
+                                      cdhashes: [String(repeating: "ef", count: 20)])
+        let otherID = ModeBAppSignature(identifier: "io.example.Other", teamID: nil, cdhashes: [helperHash])
+        for (child, runs) in [(helperSig, true), (other, false), (appSig, false), (otherID, false)] {
+            let r = try HelperRig(self, child: child, signatureByURL: bySig)
+            r.reconcile([r.spec(pinned: pinned)]) { _ in .disable }
+            XCTAssertEqual(r.lines("helper.start").map(\.outcome), [runs ? "ok" : "refused"], "\(child)")
+            XCTAssertEqual(r.launcher.processes.last?.signals, runs ? [] : [SIGTERM])
+        }
+    }
+
+    // MARK: #2666 (QA q1711 r4): orphans after a crash
+
+    private static let orphanPath = "/Users/example/Board.app/Contents/Helpers/BoardHelper"
+
+    /// A recorded pid still alive with the same start time and path is a helper a crash left: SIGTERM at the first
+    /// reconcile, before any start, SIGKILL 3 s later while it is still that process; one stop line; the file cleared.
+    func testAnOrphanWithTheSameStartTimeAndPathIsReaped() throws {
+        let r = try HelperRig(self, pidFile: true)
+        let file = try XCTUnwrap(r.pidFile)
+        file.write([.init(id: HelperRig.ext, pid: 900, start: 111, path: Self.orphanPath)])
+        r.processes.set(900, start: 111, path: Self.orphanPath)
+        r.processes.set(4_242, start: 222, path: Self.orphanPath)
+        r.child.onCheck = { [processes = r.processes] _ in
+            XCTAssertEqual(processes.signals, ["900:\(SIGTERM)"], "reaped before the new helper started")
+        }
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.processes.signals, ["900:\(SIGTERM)"])
+        XCTAssertEqual(r.child.pids, [4_242])
+        let stop = r.lines("helper.stop")
+        XCTAssertEqual(stop.count, 1)
+        XCTAssertEqual(stop.last?.detail, "\(ExtensionHelperSupervisor.orphanReason) (pid 900)")
+        // the file now holds only the new helper, not the orphan
+        XCTAssertEqual(file.read(), [.init(id: HelperRig.ext, pid: 4_242, start: 222, path: Self.orphanPath)])
+        r.clock.advance(2.9)
+        XCTAssertEqual(r.processes.signals, ["900:\(SIGTERM)"])
+        r.clock.advance(0.1)
+        XCTAssertEqual(r.processes.signals, ["900:\(SIGTERM)", "900:\(SIGKILL)"])
+        // once per run: an entry recorded later is not reaped by the next reconcile
+        file.write([.init(id: "com.example.other", pid: 901, start: 5, path: Self.orphanPath)])
+        r.processes.set(901, start: 5, path: Self.orphanPath)
+        r.reconcile([]) { _ in .disable }
+        XCTAssertEqual(r.processes.signals.filter { $0.hasPrefix("901:") }, [])
+    }
+
+    /// The reap runs at the first reconcile even with no helper wanted, and clears the file.
+    func testAnOrphanIsReapedWithNoHelperWanted() throws {
+        let r = try HelperRig(self, pidFile: true)
+        let file = try XCTUnwrap(r.pidFile)
+        file.write([.init(id: HelperRig.ext, pid: 900, start: 111, path: Self.orphanPath)])
+        r.processes.set(900, start: 111, path: Self.orphanPath)
+        r.reconcile([]) { _ in .disable }
+        XCTAssertEqual(r.processes.signals, ["900:\(SIGTERM)"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+    }
+
+    /// A pid with another start time or another path was reused: never signalled. Neither is a gone pid, nor pid 0 or
+    /// 1. One that changes between SIGTERM and the SIGKILL deadline gets no SIGKILL. The file is cleared either way.
+    func testAReusedPidIsLeftAlone() throws {
+        let r = try HelperRig(self, pidFile: true)
+        let file = try XCTUnwrap(r.pidFile)
+        file.write([.init(id: "a", pid: 901, start: 111, path: Self.orphanPath),
+                    .init(id: "b", pid: 902, start: 111, path: Self.orphanPath),
+                    .init(id: "c", pid: 903, start: 111, path: Self.orphanPath),
+                    .init(id: "d", pid: 1, start: 111, path: Self.orphanPath),
+                    .init(id: "e", pid: 0, start: 111, path: Self.orphanPath),
+                    .init(id: "f", pid: 904, start: 111, path: Self.orphanPath)])
+        r.processes.set(901, start: 112, path: Self.orphanPath)                   // another start time
+        r.processes.set(902, start: 111, path: "/Users/example/Other.app/x")      // another path
+        r.processes.set(1, start: 111, path: Self.orphanPath)
+        r.processes.set(0, start: 111, path: Self.orphanPath)
+        r.processes.set(904, start: 111, path: Self.orphanPath)                   // the one orphan
+        r.reconcile([]) { _ in .disable }
+        XCTAssertEqual(r.processes.signals, ["904:\(SIGTERM)"])
+        XCTAssertEqual(r.lines("helper.stop").count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        r.processes.set(904, start: 999, path: Self.orphanPath)                   // it ended and the pid was reused
+        r.clock.advance(3)
+        XCTAssertEqual(r.processes.signals, ["904:\(SIGTERM)"], "no SIGKILL to a reused pid")
+    }
+
+    /// The pid file holds each running helper (pid, start time, path): written on start, rewritten on a restart,
+    /// cleared on stop and at quit.
+    func testThePidFileIsWrittenOnStartAndClearedOnStop() throws {
+        let r = try HelperRig(self, pidFile: true)
+        let file = try XCTUnwrap(r.pidFile)
+        r.processes.set(4_242, start: 222, path: Self.orphanPath)
+        r.processes.set(4_243, start: 333, path: Self.orphanPath)
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(file.read(), [.init(id: HelperRig.ext, pid: 4_242, start: 222, path: Self.orphanPath)])
+        // an exit clears it; the restart writes the new pid
+        r.launcher.processes.last?.exit(1)
+        r.clock.advance(0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        r.clock.advance(1)
+        XCTAssertEqual(file.read().map(\.pid), [4_243])
+        // a stop clears it
+        r.reconcile([]) { _ in .disable }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        // quit clears it at once (no queue turn)
+        r.processes.set(4_244, start: 444, path: Self.orphanPath)
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(file.read().map(\.pid), [4_244])
+        r.supervisor.stopAll(.quit)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+    }
+
+    /// The pid file: missing or not JSON reads as none; over maxBytes is not read.
+    func testThePidFileReadsNothingFromABadFile() throws {
+        let file = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
+        XCTAssertEqual(file.read(), [])
+        try Data("not json".utf8).write(to: file.url)
+        XCTAssertEqual(file.read(), [])
+        let one = ExtensionHelperPidFile.Entry(id: "a", pid: 900, start: 1, path: "/Users/example/x")
+        file.write([one])
+        XCTAssertEqual(file.read(), [one])
+        // valid JSON padded past maxBytes: not read
+        var padded = try JSONEncoder().encode([one])
+        padded.append(Data(repeating: 0x20, count: ExtensionHelperPidFile.maxBytes))
+        try padded.write(to: file.url)
+        XCTAssertEqual(file.read(), [])
+        // more than maxEntries: only the first maxEntries
+        file.write((0..<(ExtensionHelperPidFile.maxEntries + 4)).map {
+            .init(id: "a", pid: Int32(1_000 + $0), start: 1, path: "/Users/example/x")
+        })
+        XCTAssertEqual(file.read().count, ExtensionHelperPidFile.maxEntries)
+        XCTAssertEqual(file.read().last?.pid, Int32(1_000 + ExtensionHelperPidFile.maxEntries - 1))
     }
 }
 
@@ -1141,8 +1497,12 @@ final class ExtensionHelperLiveTests: XCTestCase {
         let calls = HelperSeamCalls()
         // QA q1711 r1: a fake source environment, never the real one
         let source = ["HOME": "/Users/example", "PATH": "/usr/bin:/bin", "SECRET_TOKEN": "fake-token"]
+        // #2666: the running-code seam is a fake (a script has no signature to read); the pid file is in a tempDir()
+        let pidFile = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
         let sup = ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
                                             relay: relay, signature: { _ in calls.add(); return HelperRig.goodSignature },
+                                            childSignature: { _ in HelperRig.goodSignature },
+                                            processes: LiveHelperProcessTable(), pidFile: pidFile,
                                             logStderr: { _, _ in }, environment: { source })
         addTeardownBlock { sup.stopAll(.quit) }   // whatever it started, by its own pid
         let spec = ExtensionHelperSupervisor.Spec(id: HelperRig.ext, helper: rel, appPath: app.path, pinned: HelperRig.pinned)
@@ -1158,8 +1518,50 @@ final class ExtensionHelperLiveTests: XCTestCase {
         guard case .success = sup.send(HelperRig.ext, .object(["ping": .int(2)])) else { return XCTFail("send") }
         XCTAssertTrue(wait { relay.got.count >= 2 })
         XCTAssertEqual(relay.got.last?.1, .object(["ping": .int(2)]))
+        // #2666: the pid file holds this pid, with the start time the real table reads for it (not the path: macOS
+        // /bin/sh re-execs /bin/bash, so this script's path read at its start may be either)
+        XCTAssertTrue(wait { pidFile.read().first?.pid == pid })
+        let info = try XCTUnwrap(LiveHelperProcessTable().info(pid))
+        XCTAssertEqual(pidFile.read().map(\.id), [HelperRig.ext])
+        XCTAssertEqual(pidFile.read().first?.start, info.start)
+        XCTAssertTrue(pidFile.read().first?.path.hasPrefix("/") == true)
         sup.stop(HelperRig.ext, .disable)
         XCTAssertTrue(wait { kill(pid, 0) != 0 }, "SIGTERM ended the pid it started")
+        XCTAssertTrue(wait { !FileManager.default.fileExists(atPath: pidFile.url.path) }, "a stop clears the pid file")
+    }
+
+    /// #2666 (QA q1711 r4): a run that ends without stopping its helper (a crash) leaves it in the pid file; the next
+    /// supervisor's first reconcile ends it. The only pid signalled is the one this row started.
+    func testTheNextRunReapsAHelperACrashLeft() throws {
+        let app = tempDir().appendingPathComponent("Echo.app", isDirectory: true)
+        let rel = "Contents/Helpers/sleeper"
+        let file = app.appendingPathComponent(rel)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // /bin/bash, not /bin/sh: macOS /bin/sh re-execs bash, and the reap wants the path recorded at the start
+        try "#!/bin/bash\nwhile IFS= read -r line; do :; done\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        let pidFile = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
+        func make() -> ExtensionHelperSupervisor {
+            ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
+                                      relay: nil, signature: { _ in HelperRig.goodSignature },
+                                      childSignature: { _ in HelperRig.goodSignature },
+                                      processes: LiveHelperProcessTable(), pidFile: pidFile,
+                                      logStderr: { _, _ in }, environment: { ["PATH": "/usr/bin:/bin"] })
+        }
+        let first = make()
+        addTeardownBlock { first.stopAll(.quit) }   // whatever it started, by its own pid
+        first.reconcile([.init(id: HelperRig.ext, helper: rel, appPath: app.path, pinned: HelperRig.pinned)]) { _ in .disable }
+        XCTAssertTrue(wait { first.pid(HelperRig.ext) != nil })
+        let pid = try XCTUnwrap(first.pid(HelperRig.ext))
+        defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
+        XCTAssertTrue(wait { pidFile.read().first?.pid == pid })
+        XCTAssertEqual(pidFile.read().first?.path, LiveHelperProcessTable().info(pid)?.path)
+        // the "crash": `first` is never stopped; a new supervisor over the same file reaps it
+        let next = make()
+        next.reconcile([]) { _ in .disable }
+        XCTAssertTrue(wait { kill(pid, 0) != 0 }, "the next run ended the helper the crash left")
+        // (`first` restarts its helper after its 1 s backoff and records the new pid: only this pid must be gone)
+        XCTAssertTrue(wait { pidFile.read().allSatisfy { $0.pid != pid } }, "and cleared it from the file")
     }
 
     private func wait(_ ok: () -> Bool) -> Bool {

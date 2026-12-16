@@ -723,7 +723,12 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
   - System Access is an explicit grant, shown in the Settings footer (section 6; today's footer is PA:Extensions/ExtensionsSettingsView.swift:332-368) and revocable;
   - every start is audited;
   - the helper's path must be inside the extension's signed app bundle, and nowhere else;
-  - on revoke, Prosper kills the helper (the pid it started, SIGTERM then SIGKILL).
+  - on revoke, Prosper kills the helper (the pid it started, SIGTERM then SIGKILL);
+  - #2666 (QA q1711 r2): after the launch the running helper's own code, read by its pid, must still meet the pin, so a
+    helper swapped between the checks and the exec is ended (SIGTERM, SIGKILL 3 s later) and refused before any of its
+    output is relayed;
+  - #2666 (QA q1711 r4): the running helpers are recorded on disk, so a helper a Prosper crash left running is ended at
+    the next launch instead of running next to a second copy.
 - **What the safeguards do not cover.** macOS privacy (TCC) counts a child process as its parent's: the helper's
   responsible process is Prosper. So the helper acts with every macOS permission Prosper holds (Accessibility, Screen
   Recording, Apple Events automation, Calendars, the microphone and any other Prosper was given), and no macOS prompt
@@ -753,13 +758,31 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
 - **Environment.** The helper gets a minimal environment: `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `LANG`,
   `LANGUAGE` and `SHELL`, each only when Prosper has it, and nothing else
   (ExtensionHelperSupervisor.helperEnvironment).
-- **Checks at every start** (PA:Extensions/ExtensionHelperSupervisor.swift:15-133, ExtensionHelperPath): refused when
+- **Checks at every start** (PA:Extensions/ExtensionHelperSupervisor.swift:16-154, ExtensionHelperPath): refused when
   the path is empty, absolute, has `..`, `.` or an empty part, or is over 1,024 bytes; when the bundle or any part
   under it is a symlink (each part is looked at without following it); when the last part is not a regular executable
   file; when the resolved file is not strictly inside the resolved bundle; and when the bundle's signature, read
   through Add an App…'s seam (ModeBAddFlow.readSignature: strict, nested code), no longer gives the identity pinned
   at add (ModeBAddFlow.identity, a team only when verified). A refusal writes one `helper.start` line with outcome
   `refused` and is not retried until the declaration changes.
+- **The running code** (#2666, QA q1711 r2; ExtensionHelperPath.verifyRunning, ExtensionHelperRunningCode): right after
+  the launch, on the same queue, the started pid's code is read (SecCodeCopyGuestWithAttributes by pid, then
+  SecCodeCheckValidity, which also fails when the file on disk is no longer the code that runs). A team pin wants that
+  team, verified against `anchor apple generic` with the team as leaf OU (the helper's identifier is its own, not the
+  app's). A cdhash pin (an ad-hoc side-load, whose pinned cdhash is the app's main executable's) wants the identifier
+  and cdhash of the helper file as read just before the bundle check; that narrows the window for an ad-hoc bundle but
+  does not close it the way a team pin does. Unreadable or not matching: SIGTERM to that pid, SIGKILL 3 s later, one
+  `helper.start` line `refused` ("the started helper's signature does not match the app"), not retried, like any
+  refusal. A helper that exits before its code can be read is refused the same way. Its stdout lines are held until
+  the check passes (at most 256 lines and 1 MiB; the ones past either are dropped), then go out first, in order; on a
+  mismatch they are dropped.
+- **Orphans after a crash** (#2666, QA q1711 r4; ExtensionHelperPidFile, ExtensionHelperSupervisor.reapOrphans):
+  every running helper's pid, start time (proc_pidinfo PROC_PIDTBSDINFO) and executable path (proc_pidpath) are kept
+  in Application Support/Prosper/extension-helpers.json, written on the supervisor's queue on every start, exit and
+  stop, and cleared at quit. The first reconcile of a run, ahead of every start, reads it: each pid still alive with
+  the same start time and the same path gets SIGTERM and, 3 s later if it is still that process, SIGKILL, with one
+  `helper.stop` line ("left running by an earlier run of Prosper (pid N)"); a pid with another start time or path was
+  reused and is never signalled. Then the file is cleared.
 - **Supervision** (ExtensionHelperSupervisor, same file): it runs while the record is trusted, enabled and holds
   `system.helper` (ExtensionRegistry.helperSpecs). An exit restarts it after 1, 2, 4, 8, 16, then 30 s (capped); a
   helper that stayed up 60 s starts the backoff over. After 8 exits in a row (launch failures included) with no 60 s
