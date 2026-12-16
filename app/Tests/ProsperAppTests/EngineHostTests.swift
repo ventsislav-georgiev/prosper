@@ -1,5 +1,5 @@
 import os
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import ProsperCore
 import XCTest
 @testable import ProsperApp

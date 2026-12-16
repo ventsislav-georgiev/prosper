@@ -3,7 +3,7 @@ import os
 
 /// #2639 (docs/prosper-as-library.md section 2.4, step 1a): what the host app supplies to the engine folders
 /// (SessionBackend, Server, AgentIsland, AgentWindow, the account pool, Control, Harness and the managed config core).
-/// #2643 (step 4): in the ProsperEngine target, at package access; not public yet. Its default store is AppDefaults.store,
+/// #2643 (step 4): in the ProsperEngineKernel target, at package access; not public yet. Its default store is AppDefaults.store,
 /// the one Preferences.defaults returns. Every engine store path is computed from `storageRoot`,
 /// and every bundled tool comes from `tools`, so nothing in those folders asks Application Support or Bundle.main itself
 /// (EngineHostTests.testNoEngineFolderLooksUpSupportOrBundledTools pins that). #2640 (step 1b): the engine's direct store

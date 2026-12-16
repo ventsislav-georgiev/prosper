@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #871 spec 3.6 + errata C8: which env a new Agent Session gets when "Start new Claude sessions
 /// through the pool" is on. Pure; the spawn path applies the delta (P2b).

@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import ProsperExtensionKit
 
 /// Parsed `extension.toml` — the static contract an extension declares before any

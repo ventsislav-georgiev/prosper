@@ -8,7 +8,7 @@
 // fully down — a disabled install never touches EventKit at all.
 
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import Combine
 import SwiftUI
 

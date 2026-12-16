@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import CoreGraphics
 
 // MARK: - Minimal event tap (port of Ice's EventTap essentials)

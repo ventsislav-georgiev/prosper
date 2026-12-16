@@ -4,7 +4,7 @@
 // store, the cards, the panel).
 
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #2360 (stalls R1): the poll queue's lists wait here for ONE main hop. Each list is the whole list (a tick's, a
 /// follow line's or a forced refresh's, all sent from the one serial poll queue), so one that arrives while another

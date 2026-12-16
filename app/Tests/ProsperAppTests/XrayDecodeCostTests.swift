@@ -1,5 +1,5 @@
 import Foundation
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
 

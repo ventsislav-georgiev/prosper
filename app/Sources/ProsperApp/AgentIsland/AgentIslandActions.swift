@@ -5,7 +5,7 @@
 // by DchCommand.gate.
 
 import Darwin
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 /// One `dch --history --json` record, keyed like a live session (socket dir, name).

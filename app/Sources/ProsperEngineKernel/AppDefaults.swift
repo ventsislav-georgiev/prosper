@@ -1,7 +1,7 @@
 import Foundation
 
 // #2643 (docs/prosper-as-library.md section 3 step 4): the app's one defaults store and its XCTest stand-in, moved here
-// from Preferences.swift so EngineHost (ProsperEngine) defaults to the same store without ProsperApp. Preferences.defaults
+// from Preferences.swift so EngineHost (ProsperEngineKernel) defaults to the same store without ProsperApp. Preferences.defaults
 // and Preferences.scratchSuitePath return these.
 
 /// #535: `Preferences.defaults` under XCTest. Its values live in this object, never in

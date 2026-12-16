@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 // #918 S2 (spec 4.6, 4.12 row 8, errata A12): the facts the kit pane shows, as pure functions. Nothing here runs,
 // sources or writes anything; file system reads go through the caller's KitDir, arrive as values, or (R1422-i1) are a

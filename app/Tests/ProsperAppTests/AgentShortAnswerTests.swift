@@ -1,5 +1,5 @@
 import MLXLMCommon   // ToolSpec, as in AgentModelReadOnceTests (a type only: no model is loaded)
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import XCTest
 import os
 @testable import ProsperApp

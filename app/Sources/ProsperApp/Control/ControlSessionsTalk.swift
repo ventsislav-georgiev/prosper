@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1839: talk to a running session over the control channel: sessions.say (the window composer's send),
 /// sessions.interrupt (its Esc) and sessions.prompt (the question a blocked session waits on). Say and interrupt take

@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1863: other machines over the control channel: remote.list (the hosts and their sessions and History records as
 /// the Agent Sessions sidebar lists them: "Other machines" and History's host rows) and remote.resume (a remote History

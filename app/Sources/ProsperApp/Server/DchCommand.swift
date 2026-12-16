@@ -1,7 +1,7 @@
 // dch CLI (#2642: moved out of DchConnection.swift, no UI).
 
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import os.log
 
 // MARK: - dch CLI

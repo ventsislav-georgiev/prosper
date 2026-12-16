@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import SwiftUI
 
 /// #1417 (#1356 step 3, design 3.10, spec 5.6): a Refs row's card, shown through the window's XrayCardPresenter. The

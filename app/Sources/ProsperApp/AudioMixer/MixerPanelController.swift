@@ -4,7 +4,7 @@
 // (and the per-app icon bitmaps it holds) does not idle in memory.
 
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import Combine
 import SwiftUI
 

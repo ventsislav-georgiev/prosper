@@ -1,5 +1,5 @@
 import Darwin
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 // #2494 (#2489 step 3a): the session backend interface of docs/session-backend.md, core verbs only. Two backends:

@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1841: saved layouts over the control channel: layouts.list/switch/new/rename/delete. Every command goes through the
 /// window model's own ops (switchLayout, previousLayout, newLayout, renameLayout, deleteLayout), so the 9-layout cap, the

@@ -1,5 +1,5 @@
 import CryptoKit
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 import os
 

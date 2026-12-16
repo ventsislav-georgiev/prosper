@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 @testable import ProsperApp
 
 /// #1313 step b: AgentIsland.endLabel shows dch's outside text through OutsideText.shown (unseen scalars dropped, capped).

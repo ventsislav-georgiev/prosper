@@ -1,5 +1,5 @@
 import Darwin
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 /// #870 (spec 2.1): the three roots. Always injected; tests pass temp dirs.

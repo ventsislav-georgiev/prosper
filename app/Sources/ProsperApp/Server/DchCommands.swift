@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #619: the phone runs a fixed allowlist of this Mac's palette commands over Remote Terminal
 /// (P4 of the phone-parity plan). DchConnection only dispatches 0x28 commands and 0x29

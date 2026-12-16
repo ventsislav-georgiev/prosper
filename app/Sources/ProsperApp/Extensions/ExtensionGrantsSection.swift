@@ -1,5 +1,5 @@
 import ProsperExtensionKit
-import ProsperEngine
+import ProsperEngineKernel
 import SwiftUI
 
 /// #2635: the Grants section of a record in Settings > Extensions (docs/extension-api-v2.md section 6, the user's view):

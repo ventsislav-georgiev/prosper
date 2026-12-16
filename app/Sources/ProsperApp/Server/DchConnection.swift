@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import ProsperEngineKernel
 import Network
 import os.log
 import ProsperCore

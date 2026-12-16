@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 @testable import ProsperApp
 
 /// #928: a theme's labels and title come from an extension's files and are shown and read aloud.

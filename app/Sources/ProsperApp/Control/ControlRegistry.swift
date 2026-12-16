@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #1807: a JSON value that crosses threads (Sendable), for control requests, replies and arg schemas.
 indirect enum ControlJSON: Sendable, Equatable, Codable {

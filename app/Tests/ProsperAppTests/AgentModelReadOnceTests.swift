@@ -1,5 +1,5 @@
 import MLXLMCommon   // ToolSpec, as in DchChatTests (a type only: no model is loaded)
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import XCTest
 import os
 import Synchronization

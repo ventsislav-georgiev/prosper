@@ -63,7 +63,13 @@ final class ExtensionReservedIDTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
         let re = try NSRegularExpression(pattern: #""ext\.([A-Za-z0-9_-]+)\."#)
         var found = Set<String>()
-        for case let url as URL in fm.enumerator(at: sources, includingPropertiesForKeys: nil)! where url.pathExtension == "swift" {
+        // #2681: the engine kernel's sources too; a key literal there is an app key all the same.
+        let kernelDir = sources.deletingLastPathComponent().appendingPathComponent("ProsperEngineKernel")
+        let kernel = (fm.enumerator(at: kernelDir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(kernel.isEmpty, "the scan read the kernel's sources")
+        let app = (fm.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+        for url in app + kernel where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { !$0.drop(while: { $0 == " " }).hasPrefix("//") }.joined(separator: "\n")
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

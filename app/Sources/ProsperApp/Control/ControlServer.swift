@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1807: the agent control channel. The running app listens on one Unix socket (0600, owner uid only);
 /// `ProsperApp ctl <cmd>` (ControlCLI) sends one newline-terminated JSON request per connection and reads one

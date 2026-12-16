@@ -1,5 +1,5 @@
 import AppKit
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import Foundation
 import ProsperExtensionKit
 import SwiftUI

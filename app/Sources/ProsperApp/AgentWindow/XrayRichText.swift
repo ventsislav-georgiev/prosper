@@ -1,5 +1,5 @@
 import SwiftUI
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1760: a card snippet's inline Markdown as styled runs, built once when the card's data is parsed (never in a body).
 /// Order (clean after parse): transcript tags folded to Markdown or dropped, line-start block marks made compact,

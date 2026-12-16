@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import os
 import AppKit
 import ProsperCore
@@ -200,7 +200,7 @@ enum Preferences {
     /// real `com.apple.dt.xctest.tool` domain, so a test run never writes the user's real
     /// defaults, two concurrent `swift test` runs never share state, and no write goes through
     /// CFPreferences (#535, see `XCTestDefaults`).
-    /// #2643: AppDefaults.store (ProsperEngine), the same store EngineHost defaults to.
+    /// #2643: AppDefaults.store (ProsperEngineKernel), the same store EngineHost defaults to.
     nonisolated(unsafe) static let defaults: UserDefaults = AppDefaults.store
 
     /// The XCTest store's name (#535: no plist is written there any more). In the small

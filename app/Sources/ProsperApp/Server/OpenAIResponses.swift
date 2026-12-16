@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import MLXLMCommon
 
 /// Parser + payload builders for the OpenAI **Responses** API (`POST /v1/responses`).

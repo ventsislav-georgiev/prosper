@@ -5,7 +5,7 @@
 // the whole feature up or tears it fully down off a single pref + style read.
 
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import SwiftUI
 import StatsCore
 

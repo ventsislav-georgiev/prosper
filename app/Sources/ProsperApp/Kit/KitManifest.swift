@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 // #872 P1 (spec 4.2, errata A2-A10): the `[contributes.kit]` table. Plain Sendable value types,
 // no actor isolation. Nothing here reads a file: the validator (KitValidator.swift) does, through

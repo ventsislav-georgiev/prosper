@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #2286: perf.report, a read over the #2079 performance store (PerfStore): per-op count and p50/p95/max, the stalls
 /// with their event kinds and the slowest few, for a date range; #2285: MetricKit hangs per day (count, total, longest

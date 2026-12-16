@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "ascii-string-shortcut",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "if s.utf8.allSatisfy({ ($0 >= 0x20 && $0 < 0x7F) || (newlines && $0 == 0x0A) }) { return s }",
    "new": "if s.isEmpty && s.utf8.allSatisfy({ ($0 >= 0x20 && $0 < 0x7F) || (newlines && $0 == 0x0A) }) { return s }",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "ascii-shortcut-no-newline",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "|| (newlines && $0 == 0x0A) })",
    "new": "|| (false && $0 == 0x0A) })",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "ascii-scalar-path",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "if (u.value >= 0x20 && u.value < 0x7F) || (newlines && u.value == 0x0A) {",
    "new": "if newlines && u.value == 0x0A {",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "walk-drops-newline",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "if (u.value >= 0x20 && u.value < 0x7F) || (newlines && u.value == 0x0A) {",
    "new": "if (u.value >= 0x20 && u.value < 0x7F) {",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "ascii-keeps-mark-count",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "                marks = 0\n                continue\n",
    "new": "                continue\n",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "cap-counts-always",
-   "file": "app/Sources/ProsperEngine/OutsideText.swift",
+   "file": "app/Sources/ProsperEngineKernel/OutsideText.swift",
    "old": "if s.utf8.count <= max { return s }",
    "new": "if s.utf8.count < 0 { return s }",
    "expect": "killed",

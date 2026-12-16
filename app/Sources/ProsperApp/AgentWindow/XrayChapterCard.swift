@@ -1,5 +1,5 @@
 import SwiftUI
-import ProsperEngine
+import ProsperEngineKernel
 
 // #1472: a Prompts or Responses row's card for a pane with no transcript to jump in (Terminal mode, a remote row): the
 // prompt and its response from dch's chapters, shaped as the memory card (plain text that scrolls, the same presenter,

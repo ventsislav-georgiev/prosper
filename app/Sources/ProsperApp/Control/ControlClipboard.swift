@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1861: clipboard.put {text} over the control channel: an agent puts plain text on the clipboard through Prosper's own
 /// pasteboard seam (Pasteboard.general, a private per-process pasteboard under XCTest). Before the write the clip there

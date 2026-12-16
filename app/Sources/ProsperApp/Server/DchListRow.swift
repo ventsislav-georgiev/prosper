@@ -2,7 +2,7 @@
 // backend, Agent Island and Remote Terminal share.
 
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 // MARK: - Session list rows
 

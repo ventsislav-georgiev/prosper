@@ -189,7 +189,7 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 
 #### Perf
 
-- **Where.** `Perf` is signposts only and imports only Darwin and `os` (P:app/Sources/ProsperEngine/Perf.swift:1-9,
+- **Where.** `Perf` is signposts only and imports only Darwin and `os` (P:app/Sources/ProsperEngineKernel/Perf.swift:1-9,
   moved there by #2643). `PerfRecorder` imports AppKit and MetricKit and counts `NSApp.windows`
   (PA:PerfRecorder.swift:1-4, 234-236). It writes to
   `Application Support/Prosper/perf` (:35-43). Its singleton is `PerfRecorder.shared` (:221).
@@ -317,7 +317,7 @@ in Atrium is its domain, its board and views, its plugin model and its config: a
 - **Transcript decoding** pinned to tested Claude Code versions (`AgentTranscriptModel`).
 - **Prompt answering and Always allow**, with the dch config writer (PA:AgentIsland/AgentIslandPrompt.swift,
   DchConfigWriter.swift). Owner-only (2.5).
-- **The owner lock and the #2378 master move** (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:112).
+- **The owner lock and the #2378 master move** (P:app/Sources/ProsperEngineKernel/EngineOwnerLock.swift:112).
 - **Many global shortcuts** with a recorder, per-action storage and conflict checks. Atrium registers one chord.
 - **Window actions** through Accessibility (`WindowManager`).
 - **Notifications.** Atrium posts none.
@@ -334,11 +334,11 @@ own package beside `app/Core`, so an outside app resolves none of MLX, swift-tra
 
 **The kernel** (`ProsperEngineKernel`) is what every component needs and nothing more:
 
-- the host context, `EngineHost` and `ToolLocator` (today P:app/Sources/ProsperEngine/EngineHost.swift:17-117, step 1);
+- the host context, `EngineHost` and `ToolLocator` (today P:app/Sources/ProsperEngineKernel/EngineHost.swift:17-117, step 1);
 - settings storage: reads and writes by `SettingsKeys` name on `host.defaults`, without `Preferences.swift`'s AppKit
   accessors (PA:Preferences.swift:3);
-- logging (`EngineLog`), `Perf` signposts (P:app/Sources/ProsperEngine/Perf.swift) and the owner lock
-  (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:112);
+- logging (`EngineLog`), `Perf` signposts (P:app/Sources/ProsperEngineKernel/Perf.swift) and the owner lock
+  (P:app/Sources/ProsperEngineKernel/EngineOwnerLock.swift:112);
 - the ports components meet at, so they need not link each other: `SessionBackend`, `BackendSpawn`, `BackendInfo`,
   `BackendScreen` (today PA:SessionBackend/SessionBackend.swift:9-80) and a `Notifier` the host implements;
 - `ProcessRun`, the bounded one-shot child (PA:Extensions/ProcessRun.swift:11).
@@ -639,7 +639,7 @@ never cross.
 | Piece | Process | Why | What crosses |
 | --- | --- | --- | --- |
 | DCH: `SessionFeed` and its `--follow` child, session actions, X-ray, transcript and PR reads | plugin | Foundation only (1.2). One feed per plugin serves every surface | `topics`, `questions`, `pullRequests` and `health` snapshots out; `spawn`, `stop`, `revive` and `answer` actions in (A:ARCHITECTURE.md:1737-1785) |
-| DCH owner work: the prompt answerer, `DchConfigWriter`, the #2378 master move, and the owner lock that gates them | plugin | The gate and the work it gates belong in one process (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:18-22, 26-59) | the role, as the components state in (b) |
+| DCH owner work: the prompt answerer, `DchConfigWriter`, the #2378 master move, and the owner lock that gates them | plugin | The gate and the work it gates belong in one process (P:app/Sources/ProsperEngineKernel/EngineOwnerLock.swift:18-22, 26-59) | the role, as the components state in (b) |
 | Terminal attach argv (`SessionBackend.attach`, today `AgentTerminalSpawn`, PA:AgentWindow/AgentTerminal.swift:35-90) | plugin (`prosper-attach`) | The dch rules (trusted path, version floor, shim) stay with DCH (PA:Server/DchCommand.swift:103-117) | the session key, in the environment Atrium sets. `prosper-attach` runs the `BackendSpawn` in its own place, so the pty talks to dch directly |
 | Terminal: the pty, the drain, the libghostty surface, kept sessions, find | Atrium | The surface is an `NSView` (PA:AgentWindow/AgentTerminal.swift:1282), and a view cannot sit in another process's window. The pty pump hands each chunk to the renderer and waits for it to be taken (PA:Server/PtyChild.swift:6-11), and a pipe hop per chunk would add a copy and lose that back-pressure | nothing: the bytes go from the pty to the surface inside one process |
 | Shortcuts: Carbon hotkeys, `KeyTap`, window actions | Atrium | A Carbon hotkey reaches the application event target of the process that registered it, pumped by that process's main run loop (PA:GlobalHotKey.swift:6-12, 92-107, 123-131). Atrium's own chord works the same way (A:Sources/Atrium/GlobalShortcut.swift:54, 77). The action shows an Atrium window, and the pipe has no message that tells Atrium to show one | nothing |
@@ -751,7 +751,7 @@ when it runs (2.5).
 
 - **Prosper.app starts while the plugin is the owner.**
   - Prosper's lock finds a holder that is not the release bundle. It asks that holder to yield, through a distributed
-    notification, then retries once a second, five times (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:257-282).
+    notification, then retries once a second, five times (P:app/Sources/ProsperEngineKernel/EngineOwnerLock.swift:257-282).
   - The plugin is not the release build, so it yields when the asker's bundle id is `eu.illegible.prosper` (:292-302).
     For that check the plugin needs a pid-to-bundle-id lookup. When the lookup is unset, every yield request is
     ignored (:173-177), so the plugin's `EngineHost` supplies one: `processIdentity`, below.

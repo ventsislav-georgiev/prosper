@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 @testable import ProsperApp
 
 final class OutsideTextTests: XCTestCase {

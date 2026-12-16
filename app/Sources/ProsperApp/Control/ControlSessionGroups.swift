@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1856: session groups and History pins over the control channel: sessions.groups.list/set, island.showGroup,
 /// history.pin/unpin. Groups are stored the way the Settings editor stores them (SessionGroupsEditor's rules, then

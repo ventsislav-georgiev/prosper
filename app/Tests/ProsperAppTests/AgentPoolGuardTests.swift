@@ -84,7 +84,10 @@ final class AgentPoolGuardTests: XCTestCase {
     func testAgentPoolNoCallSiteOutsideItsDirectory() throws {
         let symbol = try NSRegularExpression(pattern: #"\bAgentPool\w*|\bsessionEnv\b"#)
         var hits: Set<String> = []
-        for f in swiftFiles(under: sourcesDir) where !f.path.contains("/AgentPool/") {
+        // #2681: the engine kernel target too (a pool symbol there would put the pool in every component's base).
+        let kernel = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngineKernel"))
+        XCTAssertFalse(kernel.isEmpty, "the guard read the kernel's sources")
+        for f in swiftFiles(under: sourcesDir) + kernel where !f.path.contains("/AgentPool/") {
             let text = try String(contentsOf: f, encoding: .utf8)
             for m in symbol.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 hits.insert("\(f.lastPathComponent): \((text as NSString).substring(with: m.range))")

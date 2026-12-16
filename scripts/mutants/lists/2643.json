@@ -20,7 +20,7 @@
   },
   {
    "name": "E3-perf-begin-always-clock",
-   "file": "app/Sources/ProsperEngine/Perf.swift",
+   "file": "app/Sources/ProsperEngineKernel/Perf.swift",
    "old": "t0: opRecorder == nil ? 0 : now())",
    "new": "t0: now())",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "E4-perf-end-records-nothing",
-   "file": "app/Sources/ProsperEngine/Perf.swift",
+   "file": "app/Sources/ProsperEngineKernel/Perf.swift",
    "old": "if op.t0 != 0, let record = opRecorder { record(\"\\(name)\", now() &- op.t0) }",
    "new": "if false, op.t0 != 0, let record = opRecorder { record(\"\\(name)\", now() &- op.t0) }",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "E6-lock-default-lookup-says-release",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "package var bundleIDOf: @MainActor (pid_t) -> String? = { _ in nil }",
    "new": "package var bundleIDOf: @MainActor (pid_t) -> String? = { _ in EngineOwnerLock.releaseBundleID }",
    "expect": "killed",

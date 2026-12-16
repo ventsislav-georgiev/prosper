@@ -5,7 +5,7 @@
 // file layer (`write`, atomic, the path injected). Foundation and Darwin only, every function nonisolated.
 
 import Darwin
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 import os
 

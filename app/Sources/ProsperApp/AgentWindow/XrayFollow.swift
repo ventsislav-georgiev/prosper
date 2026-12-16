@@ -1,5 +1,5 @@
 import Combine
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 import os
 

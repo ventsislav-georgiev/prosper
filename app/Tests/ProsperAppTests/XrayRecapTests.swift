@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 @testable import ProsperApp
 
 /// #1625 (dch #516, 1.113.0 `--since`): the "since you were last here" recap: the parse pinned to dch's shape (fixture

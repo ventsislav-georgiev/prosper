@@ -1,5 +1,5 @@
 import Combine
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 /// #871 P2a: everything the ccpool Settings pane shows and does, derived from the store, the

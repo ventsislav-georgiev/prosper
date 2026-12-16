@@ -1,5 +1,5 @@
 import Foundation
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
 
@@ -423,9 +423,9 @@ final class EngineOwnerLockTests: XCTestCase {
             .appendingPathComponent("Sources/ProsperApp")
     }
 
-    /// #2643: the lock moved to the ProsperEngine target.
+    /// #2643: the lock moved to the ProsperEngineKernel target.
     private var engineDir: URL {
-        sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngine")
+        sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngineKernel")
     }
 
     // MARK: - Gated work in the island

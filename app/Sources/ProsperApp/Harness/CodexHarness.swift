@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import os.log
 
 /// `CodingHarness` backed by the OpenAI Codex `app-server` (JSON-RPC 2.0 over stdio).

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 @testable import ProsperApp
 
 /// #1537 (OQ-95 part 3): the Claude plan usage (session and weekly limit) on the open island, from the account

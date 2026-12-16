@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import TOMLDecoder
 
 /// A manifest parsed + validated against the host, paired with its on-disk

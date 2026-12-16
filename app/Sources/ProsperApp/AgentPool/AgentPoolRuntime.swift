@@ -1,5 +1,5 @@
 import Combine
-import ProsperEngine
+import ProsperEngineKernel
 import Foundation
 
 /// #871 P2b-1, spec 3.2: the proxy runs while the bundled ccpool extension is live AND the pool

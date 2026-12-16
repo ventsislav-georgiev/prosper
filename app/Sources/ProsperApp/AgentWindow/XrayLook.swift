@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngineKernel
 import SwiftUI
 
 /// #2041: the X-ray drawer's and its cards' colours. Settings > Agent Island > X-ray > Follow theme, off by default

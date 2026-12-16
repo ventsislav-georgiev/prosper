@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import SwiftUI
 
 // #919 S4: a kit's Install in the Marketplace opens this sheet instead of installing: the download is prepared (S3:

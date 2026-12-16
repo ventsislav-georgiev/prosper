@@ -1,5 +1,5 @@
 import SwiftUI
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #918 S4 (spec 4.6, 4.9, 4.12; errata A9): the kit pane over KitPaneModel, UNMOUNTED (S5 adds the Settings tab).
 /// House Neon components and `sz()` throughout. Every control comes from `controls(_:)`, the one list the view draws

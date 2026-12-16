@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 import Darwin  // malloc_zone_pressure_relief (malloc/malloc.h)
 
 /// Frees the shared on-device model after a period of inactivity — but ONLY while

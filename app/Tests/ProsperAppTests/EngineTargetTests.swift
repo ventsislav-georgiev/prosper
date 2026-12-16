@@ -1,16 +1,22 @@
 import XCTest
 @testable import ProsperApp
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
+import ProsperCore
 
-/// #2643 (docs/prosper-as-library.md section 3 step 4, first slice): ProsperEngine is an internal target ProsperApp
+/// #2643 (docs/prosper-as-library.md section 3 step 4, first slice): ProsperEngineKernel is an internal target ProsperApp
 /// depends on. It holds Perf, EngineHost, the owner lock, OutsideText and the app's defaults store, and builds without
 /// AppKit, SwiftUI, MLX or libghostty. These rows pin the boundary and the three seams the move needed.
+/// #2681 (section 3 step 5, phase 5a): the target was ProsperEngine and is ProsperEngineKernel (ProsperEngine becomes the
+/// umbrella product later). It gained the settings store behind EngineSettings (EngineSettingsStore.swift); the typed
+/// reads stay in ProsperApp as an extension. ProcessRun stays in ProsperApp: its group kill and live-group registry
+/// are CodexHarness's statics.
 final class EngineTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngine", isDirectory: true)
+    private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
-    static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "OutsideText.swift", "Perf.swift"]
+    static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift", "OutsideText.swift",
+                              "Perf.swift"]
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
@@ -57,14 +63,53 @@ final class EngineTargetTests: XCTestCase {
     /// no product (step 6 makes products).
     func testThePackageWiresTheEngineAsAnInternalTarget() throws {
         let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
-        let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]\s*\)/))
+        let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperEngineKernel",\s*dependencies: \[([^\]]*)\]\s*\)/))
         XCTAssertEqual(String(target.1), #".product(name: "ProsperCore", package: "Core")"#)
         let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
-        XCTAssertTrue(app.1.contains(#""ProsperEngine","#), "ProsperApp depends on the engine")
+        XCTAssertTrue(app.1.contains(#""ProsperEngineKernel","#), "ProsperApp depends on the engine")
         let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
-        XCTAssertTrue(tests.1.contains(#""ProsperEngine""#), "the rows import the engine")
-        XCTAssertFalse(pkg.contains(#"products: ["ProsperEngine"]"#) || pkg.contains(#".library(name: "ProsperEngine""#),
+        XCTAssertTrue(tests.1.contains(#""ProsperEngineKernel""#), "the rows import the engine")
+        XCTAssertFalse(pkg.contains(#"products: ["ProsperEngineKernel"]"#) || pkg.contains(#".library(name: "ProsperEngineKernel""#),
                        "no product yet")
+        // #2681: the package has no product at all (the umbrella ProsperEngine and the component products are step 9),
+        // and the old target name is gone, folder included.
+        XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no new product")
+        XCTAssertFalse(pkg.contains(#"name: "ProsperEngine","#), "the target is ProsperEngineKernel now")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.appDir.appendingPathComponent("Sources/ProsperEngine").path),
+                       "the old folder is gone")
+    }
+
+    /// #2681: kernel declarations are `package` at most, never `public` (public API is step 9).
+    func testTheKernelDeclaresNothingPublic() throws {
+        var hits: [String] = []
+        for f in try engineFiles() {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
+                hits.append("\(f.lastPathComponent): \(m.1)")
+            }
+        }
+        XCTAssertEqual(hits, [], "package access, not public")
+    }
+
+    /// #2681: the settings store is the kernel's (EngineSettingsStore.swift: the struct, `current` and the key names), and
+    /// ProsperApp's EngineSettings.swift only extends it with the reads whose value types are ProsperApp's.
+    func testTheSettingsStoreIsTheKernelsAndTheAppOnlyExtendsIt() throws {
+        let kernel = try String(contentsOf: Self.engineDir.appendingPathComponent("EngineSettingsStore.swift"), encoding: .utf8)
+        XCTAssertTrue(kernel.contains("package struct EngineSettings {"))
+        XCTAssertTrue(kernel.contains("    package enum Key {"))
+        let app = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/ProsperApp/EngineSettings.swift"),
+                             encoding: .utf8)
+        XCTAssertTrue(app.firstMatch(of: /\b(struct|enum|class)\s+EngineSettings\b/) == nil, "no second declaration in ProsperApp")
+        XCTAssertTrue(app.firstMatch(of: /\benum\s+Key\b/) == nil, "the key names are the kernel's alone")
+        XCTAssertTrue(app.contains("\nextension EngineSettings {\n"))
+        // The kernel's store reads what is written under the key name on the store it was given.
+        let store = scratchDefaults("engine-kernel-store")
+        let settings = EngineSettings(store: store)
+        XCTAssertTrue(settings.store === store)
+        XCTAssertEqual(EngineSettings.Key.clipboardHistoryEnabled, SettingsKeys.clipboardHistoryEnabled)
+        store.set("api-qa", forKey: EngineSettings.Key.agentIslandCodexCommand)
+        XCTAssertEqual(settings.agentIslandCodexCommand, "api-qa")
+        XCTAssertTrue(EngineSettings.current.store === EngineHost.current.defaults, "current reads the host's store")
     }
 
     // MARK: The seams the move needed

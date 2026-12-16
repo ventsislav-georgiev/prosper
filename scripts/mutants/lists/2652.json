@@ -12,7 +12,7 @@
   },
   {
    "name": "reader-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let agentIslandCodexCommand = \"agentIslandCodexCommand\"",
    "new": "static let agentIslandCodexCommand = \"agentIslandCodexCmd\"",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "reader-reads-the-standard-host",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "EngineSettings(store: EngineHost.current.",
    "new": "EngineSettings(store: EngineHost.standard.",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "s2-isolate-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let isolateRemoteSessions = \"isolateRemoteSessions\"",
    "new": "static let isolateRemoteSessions = \"isolateRemote\"",
    "expect": "killed",
@@ -180,7 +180,7 @@
   },
   {
    "name": "s3-sort-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let agentIslandSort = \"agentIslandSort\"",
    "new": "static let agentIslandSort = \"agentIslandSortOrder\"",
    "expect": "killed",
@@ -316,7 +316,7 @@
   },
   {
    "name": "s4-reader-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let agentWindowStyle = \"agentWindowStyle\"",
    "new": "static let agentWindowStyle = \"agentWindowStyl\"",
    "expect": "killed",
@@ -508,7 +508,7 @@
   },
   {
    "name": "s6-sensor-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let sensorsHeadlineSensor = \"sensorsHeadlineSensor\"",
    "new": "static let sensorsHeadlineSensor = \"sensorsHeadline\"",
    "expect": "killed",
@@ -564,7 +564,7 @@
   },
   {
    "name": "s5-reader-key-renamed",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "static let xrayHiddenBand = \"xrayHiddenBand\"",
    "new": "static let xrayHiddenBand = \"xrayHidden\"",
    "expect": "killed",

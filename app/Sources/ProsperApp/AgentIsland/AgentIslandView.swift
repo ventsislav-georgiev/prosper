@@ -5,7 +5,7 @@
 // no spinner (the standing no-new-animation rule).
 
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import SwiftUI
 
 // AgentState.color returns SwiftUI's Color, so it lives with its main reader (#2642: moved from AgentIslandModel.swift).

@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #1860: xray.chapters, xray.tasks, xray.memory and xray.recap, read-only, for a live session named by `session` or
 /// `cwd`, through ControlXray's reader (the gate, the target, the drawer's runner), deadline (`timeout`) and caps. Each

@@ -4,17 +4,17 @@
  "mutants": [
   {
    "name": "pref-key-maxitems",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
-   "old": "        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems\n",
-   "new": "        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryEnabled\n",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
+   "old": "        package static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems\n",
+   "new": "        package static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryEnabled\n",
    "expect": "killed",
    "note": "Preferences reads clipboardHistoryMaxItems under the core key: 42 stored under the literal key reads back 42 (SettingsKeysWiringTests.testStoredValuesAreReadUnderTheMacKeys)"
   },
   {
    "name": "pref-key-gender",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
-   "old": "        static let emojiGender = SettingsKeys.emojiGender\n",
-   "new": "        static let emojiGender = SettingsKeys.emojiSkinTone\n",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
+   "old": "        package static let emojiGender = SettingsKeys.emojiGender\n",
+   "new": "        package static let emojiGender = SettingsKeys.emojiSkinTone\n",
    "expect": "killed",
    "note": "Preferences reads emojiGender under its own key: female stored reads female (SettingsKeysWiringTests.testStoredValuesAreReadUnderTheMacKeys)"
   },

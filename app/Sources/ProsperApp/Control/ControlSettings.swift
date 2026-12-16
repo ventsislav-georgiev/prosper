@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import ProsperCore
 
 /// #1810: one user-facing setting as the control channel sees it. Value and write go through the real store

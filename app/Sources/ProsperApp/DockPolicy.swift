@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 
 /// Temporarily shows a Dock icon (and a Cmd-Tab entry) while any Prosper window
 /// is on screen.

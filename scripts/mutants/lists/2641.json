@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2641-gate-follower-allows",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if first { skipped(work, pid) }\n        return false\n",
    "new": "        if first { skipped(work, pid) }\n        return true\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2641-gate-logs-every-skip",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if first { skipped(work, pid) }",
    "new": "        if true { skipped(work, pid) }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2641-gate-promotion-keeps-logged",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            if role == .owner { $0.logged = [] }\n",
    "new": "",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2641-flock-failure-ignored",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard flock(file.fd, LOCK_EX | LOCK_NB) == 0 else { return false }",
    "new": "        _ = flock(file.fd, LOCK_EX | LOCK_NB)",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2641-no-record-write",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        writeRecord()\n        stopFollowing()\n",
    "new": "        stopFollowing()\n",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2641-folder-mode-755",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "attributes: [.posixPermissions: 0o700])",
    "new": "attributes: [.posixPermissions: 0o755])",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2641-close-keeps-fd",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            _ = flock(file.fd, LOCK_UN)\n            Darwin.close(file.fd)\n            file.fd = -1\n",
    "new": "",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2641-deinit-keeps-fd",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "    deinit { if fd >= 0 { Darwin.close(fd) } }",
    "new": "    deinit { }",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2641-start-twice",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "    package func start() {\n        guard role == nil else { return }\n",
    "new": "    package func start() {\n",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2641-retry-when-closed",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "    package func retry() {\n        guard cancelRetry != nil else { return }\n",
    "new": "    package func retry() {\n",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "2641-retry-ignores-yield",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if let y = yieldedTo, isAlive(y) { return }   // never take it back from the release build while it runs\n",
    "new": "",
    "expect": "killed",
@@ -92,7 +92,7 @@
   },
   {
    "name": "2641-no-exit-watch",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            cancelWatch = watchExit(owner) { [weak self] in self?.ownerExited(owner) }\n",
    "new": "",
    "expect": "killed",
@@ -100,7 +100,7 @@
   },
   {
    "name": "2641-no-retry-timer",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            cancelRetry = every(Self.retryInterval, Self.retryTolerance) { [weak self] in self?.retry() }\n",
    "new": "            cancelRetry = {}\n",
    "expect": "killed",
@@ -108,7 +108,7 @@
   },
   {
    "name": "2641-retry-armed-each-time",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if cancelRetry == nil {\n            cancelRetry = every(",
    "new": "        if true {\n            cancelRetry = every(",
    "expect": "killed",
@@ -116,7 +116,7 @@
   },
   {
    "name": "2641-own-pid-is-owner",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "owner = holder.map(\\.pid).flatMap { $0 != me ? $0 : nil }",
    "new": "owner = holder.map(\\.pid)",
    "expect": "killed",
@@ -124,7 +124,7 @@
   },
   {
    "name": "2641-dev-asks-too",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard isRelease, holder?.bundleId != Self.releaseBundleID, let channel else { return }",
    "new": "        guard holder?.bundleId != Self.releaseBundleID, let channel else { return }",
    "expect": "killed",
@@ -132,7 +132,7 @@
   },
   {
    "name": "2641-asks-a-release-holder",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard isRelease, holder?.bundleId != Self.releaseBundleID, let channel else { return }",
    "new": "        guard isRelease, let channel else { return }",
    "expect": "killed",
@@ -140,7 +140,7 @@
   },
   {
    "name": "2641-no-quick-retry",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        quickRetry(Self.yieldRetries)\n",
    "new": "",
    "expect": "killed",
@@ -148,7 +148,7 @@
   },
   {
    "name": "2641-quick-retry-unbounded",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard left > 0 else { return }\n",
    "new": "",
    "expect": "killed",
@@ -156,7 +156,7 @@
   },
   {
    "name": "2641-quick-retry-when-closed",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            guard let self, self.cancelRetry != nil else { return }",
    "new": "            guard let self else { return }",
    "expect": "killed",
@@ -164,7 +164,7 @@
   },
   {
    "name": "2641-exit-keeps-yielded",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if yieldedTo == owner { yieldedTo = nil }\n",
    "new": "",
    "expect": "killed",
@@ -172,7 +172,7 @@
   },
   {
    "name": "2641-release-holder-yields",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard from != pid, role == .owner, !isRelease else { return }",
    "new": "        guard from != pid, role == .owner else { return }",
    "expect": "killed",
@@ -180,7 +180,7 @@
   },
   {
    "name": "2641-own-pid-yields",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard from != pid, role == .owner, !isRelease else { return }",
    "new": "        guard role == .owner, !isRelease else { return }",
    "expect": "killed",
@@ -188,7 +188,7 @@
   },
   {
    "name": "2641-follower-yields",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard from != pid, role == .owner, !isRelease else { return }",
    "new": "        guard from != pid, !isRelease else { return }",
    "expect": "killed",
@@ -196,7 +196,7 @@
   },
   {
    "name": "2641-yield-keeps-lock",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        _ = flock(file.fd, LOCK_UN)   // -1 (unlocked owner): EBADF, nothing held\n",
    "new": "",
    "expect": "killed",
@@ -204,7 +204,7 @@
   },
   {
    "name": "2641-unopenable-follows",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "            setRole(.owner)\n            return true\n        }\n        guard flock",
    "new": "            return false\n        }\n        guard flock",
    "expect": "killed",
@@ -212,7 +212,7 @@
   },
   {
    "name": "2641-record-pid-1",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "Data(buf[0..<n])), rec.pid > 1 else { return nil }",
    "new": "Data(buf[0..<n])) else { return nil }",
    "expect": "killed",
@@ -220,7 +220,7 @@
   },
   {
    "name": "2641-record-unbounded",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard n > 0, n <= Self.maxRecordBytes else { return nil }",
    "new": "        guard n > 0 else { return nil }",
    "expect": "killed",
@@ -228,7 +228,7 @@
   },
   {
    "name": "2641-pid-text-zero",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "let v = Int32(text), v > 1 else { return nil }",
    "new": "let v = Int32(text), v >= 0 else { return nil }",
    "expect": "killed",
@@ -236,7 +236,7 @@
   },
   {
    "name": "2641-pid-text-plus",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "guard text.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),   // Int32(\"+5\") would parse\n",
    "new": "guard\n",
    "expect": "killed",
@@ -244,7 +244,7 @@
   },
   {
    "name": "2641-role-not-announced",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        onRoleChange(r)\n",
    "new": "",
    "expect": "killed",
@@ -252,7 +252,7 @@
   },
   {
    "name": "2641-gate-not-set",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        gate.set(r)\n",
    "new": "",
    "expect": "killed",
@@ -332,7 +332,7 @@
   },
   {
    "name": "2651-yield-skips-bundle-check",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard bundleIDOf(from) == Self.releaseBundleID else {",
    "new": "        guard true else {",
    "expect": "killed",
@@ -340,7 +340,7 @@
   },
   {
    "name": "2651-yield-any-bundle",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard bundleIDOf(from) == Self.releaseBundleID else {",
    "new": "        guard bundleIDOf(from) != nil else {",
    "expect": "killed",
@@ -348,7 +348,7 @@
   },
   {
    "name": "2651-no-retake",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        after(Self.yieldRetakeDelay) { [weak self] in self?.retakeIfUnclaimed(from) }\n",
    "new": "",
    "expect": "killed",
@@ -356,7 +356,7 @@
   },
   {
    "name": "2651-retake-delay-in-window",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "yieldRetryDelay * TimeInterval(yieldRetries + 1)",
    "new": "yieldRetryDelay * TimeInterval(yieldRetries)",
    "expect": "killed",
@@ -364,7 +364,7 @@
   },
   {
    "name": "2651-retake-any-asker",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard yieldedTo == asker, cancelRetry != nil else { return }",
    "new": "        guard cancelRetry != nil else { return }",
    "expect": "killed",
@@ -372,7 +372,7 @@
   },
   {
    "name": "2651-retake-when-closed",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        guard yieldedTo == asker, cancelRetry != nil else { return }",
    "new": "        guard yieldedTo == asker else { return }",
    "expect": "killed",
@@ -380,7 +380,7 @@
   },
   {
    "name": "2651-retake-no-acquire",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        if acquire() {\n            Self.log.notice(\"engine owner lock: pid \\(asker)",
    "new": "        if false {\n            Self.log.notice(\"engine owner lock: pid \\(asker)",
    "expect": "killed",
@@ -388,7 +388,7 @@
   },
   {
    "name": "2651-retry-asks-no-tolerance",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "every(Self.retryInterval, Self.retryTolerance)",
    "new": "every(Self.retryInterval, 0)",
    "expect": "killed",
@@ -396,7 +396,7 @@
   },
   {
    "name": "2651-tolerance-zero",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "    package static let retryTolerance: TimeInterval = retryInterval / 10\n",
    "new": "    package static let retryTolerance: TimeInterval = 0\n",
    "expect": "killed",
@@ -404,7 +404,7 @@
   },
   {
    "name": "2651-timer-drops-tolerance",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "        t.tolerance = tolerance\n",
    "new": "",
    "expect": "killed",
@@ -412,7 +412,7 @@
   },
   {
    "name": "2651-log-own-subsystem",
-   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineOwnerLock.swift",
    "old": "nonisolated static let log = EngineHost.current.log.logger(category: \"engine-owner\")",
    "new": "nonisolated static let log = Logger(subsystem: \"eu.illegible.prosper\", category: \"engine-owner\")",
    "expect": "killed",
@@ -420,7 +420,7 @@
   },
   {
    "name": "2651-log-app-subsystem",
-   "file": "app/Sources/ProsperEngine/EngineHost.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineHost.swift",
    "old": "\"LLMServer\", \"ccpool\"]",
    "new": "\"LLMServer\", \"ccpool\", \"engine-owner\"]",
    "expect": "killed",

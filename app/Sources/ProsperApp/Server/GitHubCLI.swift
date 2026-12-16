@@ -1,5 +1,5 @@
 import Foundation
-import ProsperEngine
+import ProsperEngineKernel
 
 /// #2223: the one place Prosper itself runs GitHub's `gh` (the X-ray PRs tab's auto-merge toggle), only as
 /// `gh api graphql` with GitHub's own auto-merge mutations (never `gh pr merge`, which may merge or enqueue at once).

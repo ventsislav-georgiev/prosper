@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperEngine
+@testable import ProsperEngineKernel
 import os
 @testable import ProsperApp
 
@@ -32,8 +32,8 @@ final class PerfSignpostTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
-        // #2643: ProsperApp and the ProsperEngine target it depends on.
-        let files = ["ProsperApp", "ProsperEngine"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        // #2643: ProsperApp and the ProsperEngineKernel target it depends on.
+        let files = ["ProsperApp", "ProsperEngineKernel"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         var begun = Set<String>(), ended = Set<String>()
         for file in files {
@@ -57,8 +57,8 @@ final class PerfSignpostTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
-        // #2643: ProsperApp and the ProsperEngine target it depends on.
-        let files = ["ProsperApp", "ProsperEngine"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        // #2643: ProsperApp and the ProsperEngineKernel target it depends on.
+        let files = ["ProsperApp", "ProsperEngineKernel"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Perf.swift" }
         XCTAssertFalse(files.isEmpty)
         XCTAssertTrue(files.contains { $0.lastPathComponent == "EngineOwnerLock.swift" }, "the scan reads the engine target")

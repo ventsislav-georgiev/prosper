@@ -1,5 +1,5 @@
 import AppKit
-import ProsperEngine
+import ProsperEngineKernel
 import CryptoKit
 import Foundation
 import LuaRuntime
