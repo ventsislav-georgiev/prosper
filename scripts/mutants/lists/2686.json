@@ -1,6 +1,6 @@
 {
  "entry": 2686,
- "filter": "LauncherTargetTests|FileSearchViewableTests|PerfSignpostTests|ExtensionReservedIDTests|ProsperEngineTargetTests",
+ "filter": "LauncherTargetTests|FileActionsTests|FileSearchViewableTests|PerfSignpostTests|ExtensionReservedIDTests|ProsperEngineTargetTests",
  "mutants": [
   {"name": "L1-install-not-called", "file": "app/Sources/ProsperApp/AppDelegate.swift", "old": "        LauncherSeams.install()\n", "new": "        // LauncherSeams.install()\n", "expect": "killed", "note": "LauncherTargetTests.testAppDelegateInstallsTheSeamsAtLaunch: the call is gone from the launch path"},
   {"name": "L2-view-seam-ignored", "file": "app/Sources/ProsperLauncher/FileActions.swift", "old": "guard viewText(url, viewable) else { return false }", "new": "guard viewText(url, viewable) || true else { return false }", "expect": "killed", "note": "LauncherTargetTests.testTheSeamsAreInertUntilTheAppSetsThem: an unset viewer answers handled"},
