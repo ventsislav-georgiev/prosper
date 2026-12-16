@@ -1,0 +1,97 @@
+{
+ "entry": 2683,
+ "filter": "ShortcutsTargetTests",
+ "mutants": [
+  {
+   "name": "M1-claim-swaps-key-and-mods",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "claim(combo.keyCode, combo.carbonModifiers, id, action)",
+   "new": "claim(combo.carbonModifiers, combo.keyCode, id, action)",
+   "expect": "killed"
+  },
+  {
+   "name": "M2-register-always-true",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "        return handle.isRegistered\n",
+   "new": "        return true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "M3-failed-filter-inverted",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "bindings.filter { !$0.handle.isRegistered }.map(\\.label)",
+   "new": "bindings.filter { $0.handle.isRegistered }.map(\\.label)",
+   "expect": "killed"
+  },
+  {
+   "name": "M4-chords-filter-dropped",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "bindings.filter { $0.handle.isRegistered }.map { ($0.handle.keyCode",
+   "new": "bindings.map { ($0.handle.keyCode",
+   "expect": "killed"
+  },
+  {
+   "name": "M5-unregister-skipped",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "        bindings.forEach { $0.handle.unregister() }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "M6-bindings-kept",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "        bindings.removeAll()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "M7-label-dropped",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "label: label, isDefaultRunner: isDefaultRunner",
+   "new": "label: \"\", isDefaultRunner: isDefaultRunner",
+   "expect": "killed"
+  },
+  {
+   "name": "M8-runner-flag-dropped",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "isDefaultRunner: isDefaultRunner, handle: handle",
+   "new": "isDefaultRunner: false, handle: handle",
+   "expect": "killed"
+  },
+  {
+   "name": "M9-action-not-passed",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "combo.carbonModifiers, id, action)",
+   "new": "combo.carbonModifiers, id, {})",
+   "expect": "killed"
+  },
+  {
+   "name": "M10-id-not-passed",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "combo.carbonModifiers, id, action)",
+   "new": "combo.carbonModifiers, 0, action)",
+   "expect": "killed"
+  },
+  {
+   "name": "M11-quit-keeps-hotkeys",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        autocomplete.stop()\n        hotKeyRegistry.unregisterAll()\n",
+   "new": "        autocomplete.stop()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "M12-conflicts-not-reported",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "reportHotKeyConflicts(hotKeyRegistry.failedLabels)",
+   "new": "reportHotKeyConflicts([])",
+   "expect": "killed"
+  },
+  {
+   "name": "M13-rebuild-keeps-old",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "    private func registerHotKeys() {\n        hotKeyRegistry.unregisterAll()\n",
+   "new": "    private func registerHotKeys() {\n",
+   "expect": "killed"
+  }
+ ]
+}

@@ -1,6 +1,7 @@
 import XCTest
 import Carbon
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// `KeyCombo.label` is the one formatter every user-visible combo display routes
 /// through — it must never trust the stored `display` string (see its doc comment:

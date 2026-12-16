@@ -2,6 +2,7 @@ import Carbon
 import CoreGraphics
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// Mouse module, entry A: the `com.prosper.mouse` extension shell and the shared
 /// `EventTap`: the manifest the Settings page reads and the `dispatch` return

@@ -12,6 +12,7 @@
 // lookup is cached for half a second.
 
 import AppKit
+import ProsperShortcuts
 
 /// The mouse features that can be excepted per app. Grows with the module.
 enum MouseScope: String, CaseIterable {

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #129: while the cursor is over a SCROLLABLE inner list the pane must not move
 /// at all; a list too short to scroll must leave the pane exactly as it was.

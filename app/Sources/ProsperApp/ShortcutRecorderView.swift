@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import SwiftUI
+import ProsperShortcuts
 
 /// SwiftUI wrapper around an AppKit shortcut recorder. Click to record, then
 /// press the desired combo (at least one modifier required). Reports the new

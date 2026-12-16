@@ -3,6 +3,7 @@ import ProsperEngineKernel
 import Carbon
 import CoreServices
 import ProsperCore
+import ProsperShortcuts
 import UserNotifications
 
 /// Owns the app's long-lived objects and wires them together on launch.
@@ -52,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var menuBar: MenuBarController?
-    private var hotKeys: [GlobalHotKey] = []
+    private let hotKeyRegistry = ShortcutRegistry()   // #2683: the registration manager (ProsperShortcuts)
     private var runnerPanel: RunnerPanel?
     private var clipboardPanel: ClipboardPanel?
     private var settingsWindow: SettingsWindow?
@@ -871,18 +872,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func registerHotKeys() {
-        hotKeys.forEach { $0.unregister() }
-        hotKeys.removeAll()
+        hotKeyRegistry.unregisterAll()
 
         let toggleAutocomplete: () -> Void = { [weak self] in
             DispatchQueue.main.async { self?.setAutocomplete(enabled: !Preferences.autocompleteEnabled) }
         }
 
-        // (hotkey, human label) pairs so a registration conflict can name the
+        // Every binding goes through hotKeyRegistry with a human label, so a registration conflict can name the
         // offending binding to the user. Every combo is read from the store and
         // skipped when it has no modifier (unset / cleared by the user) so a
         // disabled shortcut never registers a bare key.
-        var bound: [(key: GlobalHotKey, label: String, isDefaultRunner: Bool)] = []
         let extensionRegistrations = ExtensionShortcuts.registrations(
             registry: extensions,
             overrides: ShortcutStore.extensionKeybindings(),
@@ -946,14 +945,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                held: held)
         var builtInResults: [(action: ShortcutAction, isRegistered: Bool)] = []
         for reg in registrations {
-            let key = GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
-                                   id: reg.action.hotKeyId, handler: reg.payload)
-            builtInResults.append((reg.action, key.isRegistered))
-            bound.append(
-                (key,
-                 "\(reg.action.title) (\(reg.combo.label))",
-                 reg.action == .runner && reg.combo.chord == reg.action.defaultCombo.chord)
-            )
+            let isRegistered = hotKeyRegistry.register(
+                id: reg.action.hotKeyId, combo: reg.combo, label: "\(reg.action.title) (\(reg.combo.label))",
+                isDefaultRunner: reg.action == .runner && reg.combo.chord == reg.action.defaultCombo.chord,
+                action: reg.payload)
+            builtInResults.append((reg.action, isRegistered))
         }
         // #2532: the status menu reads this, so it holds what RegisterEventHotKey accepted, not what was attempted.
         ShortcutStore.registeredBuiltIns = ShortcutStore.registeredActions(builtInResults)
@@ -973,13 +969,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .prefix(GlobalHotKey.customMaxRegistered)
         for (i, cs) in customShortcuts.enumerated() {
             let prefix = cs.prefix
-            bound.append(
-                (GlobalHotKey(keyCode: cs.combo.keyCode, modifiers: cs.combo.carbonModifiers,
-                              id: GlobalHotKey.customIdBase + UInt32(i)) { [weak self] in
-                    DispatchQueue.main.async { self?.openRunner(prefill: prefix) }
-                },
-                 "\(cs.label) (\(cs.combo.label))", false)
-            )
+            hotKeyRegistry.register(id: GlobalHotKey.customIdBase + UInt32(i), combo: cs.combo,
+                                    label: "\(cs.label) (\(cs.combo.label))") { [weak self] in
+                DispatchQueue.main.async { self?.openRunner(prefill: prefix) }
+            }
         }
 
         // User-defined app shortcuts: each launches or focuses ONE app directly —
@@ -998,15 +991,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       sc.name, sc.combo.label, target)
                 continue
             }
-            bound.append(
-                (GlobalHotKey(keyCode: sc.combo.keyCode, modifiers: sc.combo.carbonModifiers,
-                              id: id) {
-                    // launchOrFocus (not NSRunningApplication.activate) because we
-                    // fire while Prosper is a background app — see its doc comment.
-                    DispatchQueue.main.async { AppControl.launchOrFocus(target) }
-                },
-                 "Launch \(sc.name) (\(sc.combo.label))", false)
-            )
+            hotKeyRegistry.register(id: id, combo: sc.combo, label: "Launch \(sc.name) (\(sc.combo.label))") {
+                // launchOrFocus (not NSRunningApplication.activate) because we
+                // fire while Prosper is a background app — see its doc comment.
+                DispatchQueue.main.async { AppControl.launchOrFocus(target) }
+            }
         }
 
         // Extension-command hotkeys, in ONE range (300+) with one registrar: the
@@ -1025,39 +1014,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let item = reg.item
             // #2619: a panel view's hotkey toggles its panel; every other id runs its command.
             let panel = ExtensionShortcuts.panelTarget(commandID)
-            bound.append(
-                (GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
-                              id: GlobalHotKey.extensionIdBase + UInt32(i)) { [weak self] in
-                    Task { @MainActor in
-                        if let panel {
-                            ExtensionPanels.shared.toggle(extensionID: panel.extensionID, viewID: panel.viewID)
-                        } else {
-                            self?.pressExtensionAction(commandID: commandID, item: item, userAction: true)
-                        }
+            hotKeyRegistry.register(id: GlobalHotKey.extensionIdBase + UInt32(i), combo: reg.combo,
+                                    label: reg.label) { [weak self] in
+                Task { @MainActor in
+                    if let panel {
+                        ExtensionPanels.shared.toggle(extensionID: panel.extensionID, viewID: panel.viewID)
+                    } else {
+                        self?.pressExtensionAction(commandID: commandID, item: item, userAction: true)
                     }
-                },
-                 reg.label, false)
-            )
+                }
+            }
         }
 
-        hotKeys = bound.map(\.key)
-        let failed = bound.filter { !$0.key.isRegistered }
         let spotlightUsesCommandSpace = SpotlightShortcutConflict.spotlightUsesCommandSpace()
-        let spotlightConflict = bound.contains { binding in
+        let spotlightConflict = hotKeyRegistry.bindings.contains { binding in
             SpotlightShortcutConflict.shouldPresent(
                 isDefaultRunner: binding.isDefaultRunner,
                 spotlightUsesCommandSpace: spotlightUsesCommandSpace)
         }
         if spotlightConflict { SpotlightShortcutConflict.presentIfNeeded() }
-        reportHotKeyConflicts(failed
-            .map(\.label))
+        reportHotKeyConflicts(hotKeyRegistry.failedLabels)
 
         // Reserve every successfully-registered native chord so an extension key
         // rule (hammerspoon-compat) on the same chord yields to the dedicated Carbon
         // hotkey instead of swallowing it in the shared tap (e.g. openlid's
         // cmd+alt+ctrl+l). Only registered ones — an unclaimed combo should still
         // let a shim rule handle it.
-        let reserved = Set(hotKeys.filter(\.isRegistered).map {
+        let reserved = Set(hotKeyRegistry.registeredChords.map {
             KeyChord(carbonKeyCode: $0.keyCode, carbonModifiers: $0.modifiers)
         })
         ExtensionKeyRules.shared.setReservedChords(reserved)
@@ -1277,7 +1260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the atexit shortcut below — a hyper remap must never outlive the app.
         HyperKey.shared.clearMapping()
         autocomplete.stop()
-        hotKeys.forEach { $0.unregister() }
+        hotKeyRegistry.unregisterAll()
         BunHarness.shared.shutdown()
         // #2039: an unfinished Codex sign-in does not outlive the app (no runtime may be built when the pool is off).
         CodexLogin.Live.terminate()

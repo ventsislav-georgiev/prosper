@@ -2,6 +2,7 @@ import AppKit
 import ProsperEngineKernel
 import ProsperCore
 import SwiftUI
+import ProsperShortcuts
 
 /// An NSPanel that can become key so its hosted text field accepts typing.
 final class KeyablePanel: NSPanel {

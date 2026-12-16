@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #1818: actions.list / actions.run over a fake extension and a recorder in place of the hotkey paths.
 @MainActor

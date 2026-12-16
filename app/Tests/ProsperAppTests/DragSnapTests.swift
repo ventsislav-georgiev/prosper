@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// Drag-to-snap geometry + the hot-path budget. `SnapZone.at` runs on every mouse
 /// drag event (~120 Hz) and `WindowManager.targetFrame` feeds both the live

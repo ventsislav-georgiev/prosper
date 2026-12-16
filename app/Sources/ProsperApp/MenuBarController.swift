@@ -1,4 +1,5 @@
 import AppKit
+import ProsperShortcuts
 
 /// Owns the status-bar item and its menu.
 @MainActor

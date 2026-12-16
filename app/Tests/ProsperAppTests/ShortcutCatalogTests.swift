@@ -1,6 +1,7 @@
 import Carbon
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// The one searchable Actions catalog behind Settings › Shortcuts.
 ///

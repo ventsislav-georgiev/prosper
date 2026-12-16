@@ -3,6 +3,7 @@ import Carbon
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #859 — the first row of "All Actions" had its key field's top border cut off
 /// right under the filter field (operator, UI scale below 1.0).

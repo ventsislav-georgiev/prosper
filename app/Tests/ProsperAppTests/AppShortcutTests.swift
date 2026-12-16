@@ -1,6 +1,7 @@
 import XCTest
 import Carbon
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// App shortcuts: a global hotkey that launches/focuses one app (⌘⇧D → DBeaver).
 /// The load-bearing logic is the pure `AppShortcut.registrations` rule, which decides

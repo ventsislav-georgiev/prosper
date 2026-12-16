@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import ProsperApp
 import ProsperCore
+import ProsperShortcuts
 
 /// #1113: the rest of the window shortcut rule (#1102): the calendar popup hotkey, custom runner
 /// shortcuts, the paste target a hotkey's refocus picks, and which toggle each hotkey is registered

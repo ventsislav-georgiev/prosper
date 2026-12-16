@@ -68,8 +68,8 @@
   {
    "name": "m-pkg-extra-dep",
    "file": "app/Package.swift",
-   "old": "dependencies: [\"ProsperEngineKernel\", .product(name: \"ProsperCore\", package: \"Core\")]",
-   "new": "dependencies: [\"ProsperEngineKernel\", \"SMCKit\", .product(name: \"ProsperCore\", package: \"Core\")]",
+   "old": "name: \"ProsperDCH\",\n            dependencies: [\"ProsperEngineKernel\", .product(name: \"ProsperCore\", package: \"Core\")]",
+   "new": "name: \"ProsperDCH\",\n            dependencies: [\"ProsperEngineKernel\", \"SMCKit\", .product(name: \"ProsperCore\", package: \"Core\")]",
    "expect": "killed"
   }
  ]

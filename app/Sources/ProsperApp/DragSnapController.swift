@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ProsperShortcuts
 
 /// Optional modifier the user can require to be held during a drag before it snaps.
 enum DragSnapModifier: String, CaseIterable, Sendable {

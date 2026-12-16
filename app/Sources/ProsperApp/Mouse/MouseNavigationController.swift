@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CoreGraphics
+import ProsperShortcuts
 
 /// Side button → keystroke mapping. Pure, so the table is testable without a tap.
 enum MouseNavigation {

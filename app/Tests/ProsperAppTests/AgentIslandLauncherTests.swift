@@ -4,6 +4,7 @@ import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
 import ProsperCore
+import ProsperShortcuts
 
 /// #1536 (OQ-95 part 2): the launcher's Open Agent Island command and its optional global shortcut.
 /// No hotkey is registered (the rows read `ShortcutStore` values and `windowHotkey`'s closure without

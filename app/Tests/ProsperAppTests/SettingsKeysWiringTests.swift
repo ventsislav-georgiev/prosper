@@ -3,6 +3,7 @@ import Carbon
 import XCTest
 @testable import ProsperApp
 import ProsperCore
+import ProsperShortcuts
 
 /// #2578 (Windows C5): the Mac reads the v1 settings' keys and defaults from ProsperCore's `SettingsKeys`. Each row
 /// writes under the literal key the Mac has always used and reads it back through `Preferences` / `ShortcutStore`,

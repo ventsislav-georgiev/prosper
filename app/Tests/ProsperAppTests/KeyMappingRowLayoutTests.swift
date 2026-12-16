@@ -3,6 +3,7 @@ import Carbon
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #868 — #859's `sizeThatFits` also resized the two key-rule recorders (the
 /// trigger and the remap target, both `.frame(width: sz(96), height: sz(24))

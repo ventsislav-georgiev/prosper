@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import AppKit
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// Menu-bar manager math. All load-bearing logic (divider lengths, spacing key
 /// mapping) lives in the AX-free `MenuBarLogic` / `MenuBarStore` so it can be

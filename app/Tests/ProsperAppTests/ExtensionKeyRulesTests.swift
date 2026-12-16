@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 final class ExtensionKeyRulesTests: XCTestCase {
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ProsperShortcuts
 
 /// #1818: `actions.list` / `actions.run`, every action the Shortcuts pane and the command runner reach, with no
 /// per-action code. The list is ShortcutCatalog.build over the built-ins and ExtensionShortcuts.bindableActions (so a

@@ -18,7 +18,7 @@ private let axGetWindow: AXGetWindowFn? = {
 /// API (same permission as autocomplete). The half/maximize/center cases are bound
 /// to rebindable global shortcuts in `ShortcutAction`; the quarter cases exist for
 /// drag-to-corner snapping (`DragSnapController`) and share the same geometry path.
-enum WindowAction {
+package enum WindowAction {
     case leftHalf
     case rightHalf
     case topHalf
@@ -31,7 +31,7 @@ enum WindowAction {
     case bottomRightQuarter
 
     /// Half-screen snaps that cycle their size on repeat presses (keyboard only).
-    var isDirectionalHalf: Bool {
+    package var isDirectionalHalf: Bool {
         switch self {
         case .leftHalf, .rightHalf, .topHalf, .bottomHalf: return true
         default: return false
@@ -40,7 +40,7 @@ enum WindowAction {
 }
 
 @MainActor
-enum WindowManager {
+package enum WindowManager {
 
     // Repeat-press cycle state. Pressing the same directional snap again on the
     // same window steps the fraction of the screen it occupies along this
@@ -57,7 +57,7 @@ enum WindowManager {
 
     /// Moves/resizes the frontmost window for `action`. No-op when there is no
     /// focused window or it doesn't expose position/size (some AX-opaque apps).
-    static func perform(_ action: WindowAction) {
+    package static func perform(_ action: WindowAction) {
         guard let win = focusedWindowElement(),
               let current = axFrame(win) else { return }
         let v = visibleFrameAX(for: current)
@@ -84,7 +84,7 @@ enum WindowManager {
     /// from the same `targetFrame` the live footprint preview uses, so the window
     /// lands exactly where the preview showed it. Resets the keyboard cycle so a
     /// later keyboard snap starts fresh.
-    static func snap(_ win: AXUIElement, to action: WindowAction, onScreen screen: NSScreen) {
+    package static func snap(_ win: AXUIElement, to action: WindowAction, onScreen screen: NSScreen) {
         guard let current = axFrame(win) else { return }
         let v = visibleFrameAX(for: screen)
         let target = targetFrame(for: action, visible: v, current: current)
@@ -101,7 +101,7 @@ enum WindowManager {
     /// it. This is the ONE place snap rects are computed — keyboard, drop, and the
     /// drag footprint preview all call it, so the preview can never disagree with the
     /// final placement.
-    static func targetFrame(for action: WindowAction, visible v: CGRect,
+    package static func targetFrame(for action: WindowAction, visible v: CGRect,
                             current: CGRect, fraction: CGFloat = 0.5) -> CGRect {
         let halfW = (v.width / 2).rounded()
         let halfH = (v.height / 2).rounded()
@@ -145,7 +145,7 @@ enum WindowManager {
     /// margin to the screen edge is also `gap`. The older "outer full gap, interior
     /// half" model made outer windows 0.5·gap narrower; that was a model artifact,
     /// not rounding, so it isn't fixable by sharing integer edges.
-    static func targetFrame(zone normRect: CGRect, visible v: CGRect, gap: CGFloat) -> CGRect {
+    package static func targetFrame(zone normRect: CGRect, visible v: CGRect, gap: CGFloat) -> CGRect {
         let half = max(0, gap) / 2
         let vp = v.insetBy(dx: half, dy: half)
         let raw = CGRect(x: vp.minX + normRect.minX * vp.width,
@@ -166,17 +166,11 @@ enum WindowManager {
                       height: max(1, placed.height.rounded()))
     }
 
-    /// All zone target rects for a layout. The overlay tiles AND the drop placement
-    /// both come from here, so the preview is exactly where the window lands.
-    static func targetFrames(layout zones: [LayoutZone], visible v: CGRect, gap: CGFloat) -> [CGRect] {
-        zones.map { targetFrame(zone: $0.rect, visible: v, gap: gap) }
-    }
-
     /// Snap a window into a layout zone (normalized AX rect) on a screen — the
     /// layout-mode analogue of `snap(_:to:onScreen:)`. When `moveOnly` is set
     /// (Quick Positions), the window keeps its current size and only its origin
     /// moves to the zone anchor, clamped to the visible frame.
-    static func snap(_ win: AXUIElement, toZone normRect: CGRect, onScreen screen: NSScreen,
+    package static func snap(_ win: AXUIElement, toZone normRect: CGRect, onScreen screen: NSScreen,
                      gap: CGFloat, moveOnly: Bool = false) {
         let v = visibleFrameAX(for: screen)
         let zoneRect = targetFrame(zone: normRect, visible: v, gap: gap)
@@ -194,7 +188,7 @@ enum WindowManager {
     /// moveOnly drop origin: pin the zone anchor inside the visible frame. A window
     /// WIDER/TALLER than the visible frame clamps to the top-left edge (`v.minX`/
     /// `v.minY`) — the outer `max(v.minX, …)` wins when `v.maxX - width < v.minX`.
-    static func moveOnlyOrigin(zoneOrigin: CGPoint, size: CGSize, visible v: CGRect) -> CGPoint {
+    package static func moveOnlyOrigin(zoneOrigin: CGPoint, size: CGSize, visible v: CGRect) -> CGPoint {
         CGPoint(x: min(max(v.minX, zoneOrigin.x), max(v.minX, v.maxX - size.width)),
                 y: min(max(v.minY, zoneOrigin.y), max(v.minY, v.maxY - size.height)))
     }
@@ -216,7 +210,7 @@ enum WindowManager {
     /// plus its owning pid. Walks up from the hit element to the enclosing
     /// `AXWindow`. Used by drag-snap to grab whatever window the user is dragging.
     /// Cursor is read in the AX top-left global space via a synthetic CGEvent.
-    static func windowUnderCursor() -> (element: AXUIElement, pid: pid_t)? {
+    package static func windowUnderCursor() -> (element: AXUIElement, pid: pid_t)? {
         let loc = CGEvent(source: nil)?.location ?? .zero  // top-left global coords
         let sys = AXUIElementCreateSystemWide()
         // These calls run synchronously on the main thread. Cap how long a hung or
@@ -265,7 +259,7 @@ enum WindowManager {
     private static let axTimeout: Float = 0.25
 
     /// True when the window will accept a size change (skips fixed-size dialogs).
-    static func isResizable(_ win: AXUIElement) -> Bool {
+    package static func isResizable(_ win: AXUIElement) -> Bool {
         var settable = DarwinBoolean(false)
         guard AXUIElementIsAttributeSettable(win, kAXSizeAttribute as CFString, &settable) == .success else {
             return false
@@ -274,7 +268,7 @@ enum WindowManager {
     }
 
     /// The window's current frame in the AX top-left global space, or nil.
-    static func axFrame(_ win: AXUIElement) -> CGRect? {
+    package static func axFrame(_ win: AXUIElement) -> CGRect? {
         guard let pos = axPoint(win, kAXPositionAttribute),
               let size = axSize(win, kAXSizeAttribute) else { return nil }
         return CGRect(origin: pos, size: size)
@@ -284,7 +278,7 @@ enum WindowManager {
     /// long-standing private `_AXUIElementGetWindow` (the only reliable AX→CGWindowID
     /// bridge; matching by pid+bounds is ambiguous). App is notarized/independently
     /// distributed (not Mac App Store), so the private symbol is acceptable.
-    static func windowID(_ win: AXUIElement) -> CGWindowID? {
+    package static func windowID(_ win: AXUIElement) -> CGWindowID? {
         guard let fn = axGetWindow else { return nil }
         var wid = CGWindowID(0)
         return fn(win, &wid) == .success ? wid : nil
@@ -294,7 +288,7 @@ enum WindowManager {
     /// or nil. Unlike `axFrame`, this reflects the live on-screen position even for
     /// apps that don't push AXPosition updates during a user drag (e.g. Telegram /
     /// Qt) — the window server owns the geometry, so it's authoritative for movement.
-    static func serverFrame(of wid: CGWindowID) -> CGRect? {
+    package static func serverFrame(of wid: CGWindowID) -> CGRect? {
         guard let arr = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid)
                 as? [[String: Any]],
               let bounds = arr.first?[kCGWindowBounds as String] else { return nil }
@@ -307,7 +301,7 @@ enum WindowManager {
     /// (`windowUnderCursor`) returns nil. Returns the CGWindowID, owning pid, and the
     /// server frame; the AX element (for moving the window) is resolved separately via
     /// `axWindow(pid:windowID:)`.
-    static func serverWindowUnderCursor() -> (windowID: CGWindowID, pid: pid_t, bounds: CGRect)? {
+    package static func serverWindowUnderCursor() -> (windowID: CGWindowID, pid: pid_t, bounds: CGRect)? {
         let loc = CGEvent(source: nil)?.location ?? .zero        // top-left global
         guard let arr = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                    kCGNullWindowID) as? [[String: Any]] else { return nil }
@@ -318,7 +312,7 @@ enum WindowManager {
     /// is ordered front-to-back) normal window (layer 0) whose bounds contain the
     /// cursor. Split out from the CGWindowList call so the layer filter, hit test, and
     /// front-to-back ordering are unit-testable without live windows.
-    static func pickWindow(infos: [[String: Any]], cursor: CGPoint)
+    package static func pickWindow(infos: [[String: Any]], cursor: CGPoint)
         -> (windowID: CGWindowID, pid: pid_t, bounds: CGRect)? {
         for w in infos {
             guard (w[kCGWindowLayer as String] as? Int) == 0,
@@ -336,7 +330,7 @@ enum WindowManager {
     /// app's windows and matches by id; falls back to the app's first window if the id
     /// match fails. Used to recover a movable element when AX hit-testing can't (Qt) —
     /// the app-level window list is exposed even when content-pixel hit-tests are not.
-    static func axWindow(pid: pid_t, windowID wid: CGWindowID) -> AXUIElement? {
+    package static func axWindow(pid: pid_t, windowID wid: CGWindowID) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, axTimeout)
         var ref: CFTypeRef?
@@ -362,7 +356,7 @@ enum WindowManager {
     /// The common path is just the AX hit-test + one `windowID` read; the fallback
     /// adds a full-window-list snapshot + the app's window enumeration, paid only for
     /// apps whose AX tree is dormant.
-    static func draggableWindowUnderCursor() -> (element: AXUIElement, pid: pid_t, windowID: CGWindowID?)? {
+    package static func draggableWindowUnderCursor() -> (element: AXUIElement, pid: pid_t, windowID: CGWindowID?)? {
         if let (el, pid) = windowUnderCursor() {
             return (el, pid, windowID(el))
         }
@@ -469,7 +463,7 @@ enum WindowManager {
     }
 
     /// Visible frame of a specific screen, in the AX top-left global space.
-    static func visibleFrameAX(for screen: NSScreen) -> CGRect {
+    package static func visibleFrameAX(for screen: NSScreen) -> CGRect {
         toAX(screen.visibleFrame)
     }
 
@@ -477,7 +471,7 @@ enum WindowManager {
     /// drag events. `NSScreen.hashValue` is the default object hash and AppKit may
     /// vend a fresh `NSScreen` for the same physical display between event ticks, so
     /// it is neither stable nor collision-free; the screen number is. 0 if missing.
-    static func displayID(of screen: NSScreen) -> CGDirectDisplayID {
+    package static func displayID(of screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
 
@@ -486,7 +480,7 @@ enum WindowManager {
     /// purpose: the caller classifies snap zones against the returned screen's frame,
     /// and falling back to the wrong screen for a point in the dead gap between
     /// mismatched displays would snap the window to a screen the cursor isn't on.
-    static func screenContaining(axPoint p: CGPoint) -> NSScreen? {
+    package static func screenContaining(axPoint p: CGPoint) -> NSScreen? {
         // Runs per drag event: snapshot the screen list once and hoist the primary
         // height instead of re-reading `NSScreen.screens` inside toAX per screen.
         let screens = NSScreen.screens
@@ -503,20 +497,20 @@ enum WindowManager {
     /// to the primary's top-left for ALL screens, so the primary height is the only
     /// one that matters; secondary displays extend into ±Y and round-trip exactly.
     /// Do NOT "fix" this to `.main` — it would break every multi-monitor placement.
-    static func toAX(_ r: CGRect) -> CGRect {
+    package static func toAX(_ r: CGRect) -> CGRect {
         toAX(r, primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
     }
 
     /// Same flip with the primary height hoisted — for per-event loops over
     /// multiple screens that shouldn't re-read `NSScreen.screens` per rect.
-    static func toAX(_ r: CGRect, primaryHeight: CGFloat) -> CGRect {
+    package static func toAX(_ r: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(x: r.origin.x, y: primaryHeight - r.origin.y - r.height,
                width: r.width, height: r.height)
     }
 
     /// Flip an AX top-left rect back into the AppKit bottom-left global space — for
     /// placing AppKit overlay windows (the footprint) over an AX-computed target.
-    static func axToAppKit(_ r: CGRect) -> CGRect {
+    package static func axToAppKit(_ r: CGRect) -> CGRect {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         return CGRect(x: r.origin.x, y: primaryHeight - r.origin.y - r.height,
                       width: r.width, height: r.height)

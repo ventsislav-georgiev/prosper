@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #2522: the Agents window's drawer chords (Shift-Command-X, Z and `), rebindable in Settings, and Settings' Reset All
 /// Shortcuts. Offscreen only: key events are built and handed to the pure route, never posted; every store write goes to

@@ -3,6 +3,7 @@ import Carbon
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #1093 - what VoiceOver gets from the shortcut recorder: one button with no child under it, an announcement when
 /// recording starts and when a new combination lands, and the action it records for spoken with the combination.

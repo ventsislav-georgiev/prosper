@@ -12,6 +12,7 @@
 
 import AppKit
 import os
+import ProsperShortcuts
 
 /// #414: which closer wins the status-item click race, for the next beta's logs.
 private let popoverLog = Logger(subsystem: "eu.illegible.prosper", category: "popover")

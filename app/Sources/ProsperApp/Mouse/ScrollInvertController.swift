@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ProsperShortcuts
 
 /// The scroll fields a `scrollWheel` event carries, read once per event.
 /// Value type on the stack — the hot path must not allocate.

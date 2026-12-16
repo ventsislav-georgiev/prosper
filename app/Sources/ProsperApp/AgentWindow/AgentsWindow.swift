@@ -4,6 +4,7 @@ import ProsperEngineKernel
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+import ProsperShortcuts
 
 // #797 Agent window D1: the "Agent Sessions" window. A sidebar of every dch session (fed by
 // Agent Island's store, no new fork or poll) and the selected session's read-only

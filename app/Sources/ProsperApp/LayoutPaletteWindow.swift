@@ -1,4 +1,5 @@
 import AppKit
+import ProsperShortcuts
 
 /// Mosaic-style "snap palette": a strip of layout-template thumbnails shown near the
 /// top of the screen while dragging a window in `.palette` snap mode. Each thumbnail

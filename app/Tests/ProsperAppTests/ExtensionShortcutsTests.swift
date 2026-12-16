@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperApp
 import ProsperCore
+import ProsperShortcuts
 
 /// Settings › Shortcuts › Extension Commands. Three contracts live entirely
 /// outside Lua and none of them fail loudly on their own: what the pane offers to

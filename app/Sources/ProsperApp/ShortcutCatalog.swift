@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Foundation
+import ProsperShortcuts
 
 /// Which store a row's binding is written back to. The row view never knows;
 /// `SettingsModel.apply(_:to:)` below is the only place that maps kind → method,

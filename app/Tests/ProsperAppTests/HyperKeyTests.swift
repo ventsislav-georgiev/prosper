@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// Caps-Lock hyper key (plan #016). Everything interesting is pure: the hold/tap
 /// state machine takes injected nanos, and the `hidutil` table helpers are string

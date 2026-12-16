@@ -3,6 +3,7 @@ import ProsperEngineKernel
 import os
 import AppKit
 import ProsperCore
+import ProsperShortcuts
 
 /// Max length band for inline completions, mapped to a token budget.
 enum CompletionLength: String, CaseIterable {

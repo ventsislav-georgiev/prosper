@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import ProsperEngineKernel
 import CoreGraphics
 
@@ -9,8 +9,8 @@ import CoreGraphics
 ///
 /// Backs the mouse module's long-lived scroll/navigation taps.
 @MainActor
-final class EventTap {
-    enum Location {
+package final class EventTap {
+    package enum Location {
         case session, hid
     }
 
@@ -22,20 +22,20 @@ final class EventTap {
     private nonisolated(unsafe) var machPort: CFMachPort?
     private nonisolated(unsafe) var source: CFRunLoopSource?
     private var isAdded = false   // guards against double CFRunLoopAddSource
-    let label: String
+    package let label: String
 
-    var isEnabled: Bool {
+    package var isEnabled: Bool {
         guard let machPort else { return false }
         return CGEvent.tapIsEnabled(tap: machPort)
     }
 
     @MainActor
-    struct Proxy {
+    package struct Proxy {
         fileprivate let tap: EventTap
-        func enable() { tap.enable() }
+        package func enable() { tap.enable() }
     }
 
-    init(label: String,
+    package init(label: String,
          options: CGEventTapOptions,
          location: Location,
          place: CGEventTapPlacement = .tailAppendEventTap,
@@ -78,7 +78,7 @@ final class EventTap {
     /// event, a non-nil event is passed back to the system (return the same event to
     /// pass through, possibly after mutating it in place). Callbacks that only
     /// observe must `return nil`.
-    nonisolated static func dispatch(_ tap: EventTap, _ type: CGEventType,
+    nonisolated package static func dispatch(_ tap: EventTap, _ type: CGEventType,
                                      _ event: CGEvent) -> Unmanaged<CGEvent>? {
         // CGEvent isn't Sendable, but the C handler fires synchronously on the main
         // run loop where the tap was installed — the hand-off is real-thread-safe.
@@ -97,13 +97,13 @@ final class EventTap {
         return verdict.map { Unmanaged.passUnretained($0) }
     }
 
-    func enable() {
+    package func enable() {
         guard let source, let machPort else { return }
         if !isAdded { CFRunLoopAddSource(runLoop, source, mode); isAdded = true }
         CGEvent.tapEnable(tap: machPort, enable: true)
     }
 
-    func disable() {
+    package func disable() {
         guard let source, let machPort else { return }
         if isAdded { CFRunLoopRemoveSource(runLoop, source, mode); isAdded = false }
         CGEvent.tapEnable(tap: machPort, enable: false)

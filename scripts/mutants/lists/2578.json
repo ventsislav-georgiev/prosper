@@ -28,7 +28,7 @@
   },
   {
    "name": "runner-default-alt",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": ".launcherHotKey)   // #2578: ⌘Space",
    "new": ".launcherAltHotKey)   // #2578: ⌘Space",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "keycombo-init-swap",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": "self.init(keyCode: stored.keyCode, carbonModifiers: stored.carbonModifiers, display: stored.display)",
    "new": "self.init(keyCode: stored.carbonModifiers, carbonModifiers: stored.keyCode, display: stored.display)",
    "expect": "killed",

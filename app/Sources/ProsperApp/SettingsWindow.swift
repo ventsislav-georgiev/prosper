@@ -5,6 +5,7 @@ import ProsperCore
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+import ProsperShortcuts
 
 /// Hosts the SwiftUI Settings window, toggled from the menu bar (⌘,). The
 /// window is built on open and torn down on close (a closed-but-alive hosting

@@ -1,5 +1,6 @@
 import Carbon
 import Foundation
+import ProsperShortcuts
 
 // Phase 4 §D — declarative per-app key remapping evaluated inside the single shared
 // CGEvent tap (AutocompleteEngine). The matcher (`KeyRuleEngine`) is pure and

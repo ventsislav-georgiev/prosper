@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #1003 (QA #19 on #204): the `.mouseCancelled` path, which no test reached (QA's three
 /// mutants, mask, cancel-without-abort and cancel-ignored, all survived). No monitor is

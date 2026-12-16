@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+import ProsperShortcuts
 
 // #2619: Lua live panels. Every row here is offscreen: the panels get a recording presenter (no window is built,
 // shown, ordered front or made key), a fake clock, a scratch defaults suite and fake host services. No row touches

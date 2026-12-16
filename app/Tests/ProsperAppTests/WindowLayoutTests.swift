@@ -1,6 +1,7 @@
 import XCTest
 import CoreGraphics
 @testable import ProsperApp
+import ProsperShortcuts
 
 @MainActor
 final class WindowLayoutTests: XCTestCase {

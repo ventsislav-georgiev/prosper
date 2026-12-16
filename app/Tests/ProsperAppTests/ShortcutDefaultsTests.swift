@@ -2,6 +2,7 @@ import Carbon
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #1177: "Open Agent Sessions" ships on ⇧⌥S. Values only: no hotkey is registered, no window opens.
 /// The store rows read and write `Preferences.defaults`, which under XCTest is the in-memory

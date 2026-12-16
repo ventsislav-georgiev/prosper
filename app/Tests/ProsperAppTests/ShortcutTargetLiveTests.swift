@@ -3,6 +3,7 @@ import TOMLDecoder
 import XCTest
 @testable import ProsperApp
 import ProsperCore
+import ProsperShortcuts
 
 /// #985: the Settings › Shortcuts runner targets follow their extensions. A built-in
 /// target (Open App, Run Shell Command, Quicklinks) is offered only while the extension

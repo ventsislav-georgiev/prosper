@@ -156,7 +156,7 @@
   },
   {
    "name": "2522-menu-upper-no-shift",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": "        if lower != key { mods |= UInt32(shiftKey) }\n",
    "new": "",
    "expect": "killed",
@@ -164,7 +164,7 @@
   },
   {
    "name": "2522-menu-case-sensitive",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": "        if let c = keyCodeTable[lower] { code = c }",
    "new": "        if let c = keyCodeTable[key] { code = c }",
    "expect": "killed",
@@ -188,7 +188,7 @@
   },
   {
    "name": "2522-menu-no-fkeys",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": "        else if let s = key.unicodeScalars.first, let c = functionKeyCharacters.first(where: { $0.value == s.value })?.key { code = c }\n",
    "new": "",
    "expect": "killed",

@@ -39,7 +39,7 @@
   },
   {
    "name": "default-on",
-   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
    "old": "            // #1536 (OQ-95): opt-in; the launcher's Open Agent Island command is the always-available trigger.\n            return unsetKeyCombo\n",
    "new": "            return KeyCombo(keyCode: UInt32(kVK_ANSI_I), carbonModifiers: UInt32(controlKey | optionKey), display: \"⌃⌥I\")\n",
    "expect": "killed"

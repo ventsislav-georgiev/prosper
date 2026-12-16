@@ -136,6 +136,18 @@ let package = Package(
             name: "ProsperDCH",
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")]
         ),
+        // #2683 (docs/prosper-as-library.md section 3 step 7): the Shortcuts component, an internal target (no product;
+        // `package` access): GlobalHotKey, the KeyCombo model, the ShortcutRegistry, EventTap, the hyper key's pure
+        // layers and WindowManager. The kernel and ProsperCore only: never SwiftUI or ProsperApp
+        // (ShortcutsTargetTests pins that).
+        .target(
+            name: "ProsperShortcuts",
+            dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")],
+            linkerSettings: [
+                .linkedFramework("Carbon"),              // RegisterEventHotKey
+                .linkedFramework("ApplicationServices"), // Accessibility (window actions)
+            ]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -154,6 +166,8 @@ let package = Package(
                 "ProsperEngineKernel",
                 // #2689: the DCH component (section 3 step 5, phase 5b).
                 "ProsperDCH",
+                // #2683: the Shortcuts component (section 3 step 7).
+                "ProsperShortcuts",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -259,7 +273,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

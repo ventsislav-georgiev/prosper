@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import os
 import SwiftUI
+import ProsperShortcuts
 
 // #2619 (docs/extension-api-v2.md section 8, phase 2a): Lua live panels. An extension declares
 // `[[contributes.views]] kind = "panel"` and owns one window per such view: host.panel.open / update / close push

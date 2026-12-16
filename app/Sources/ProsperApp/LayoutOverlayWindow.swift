@@ -1,4 +1,5 @@
 import AppKit
+import ProsperShortcuts
 
 /// The set of layout zones shown on top of the screen while dragging a window in
 /// `.layouts` snap mode — the "boxes" the user drops a window into. One click-

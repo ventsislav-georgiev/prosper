@@ -1,0 +1,230 @@
+import XCTest
+@testable import ProsperApp
+import ProsperShortcuts
+
+/// #2683 (docs/prosper-as-library.md section 3 step 7): ProsperShortcuts is the Shortcuts component's internal target.
+/// It depends on the kernel and ProsperCore only, never imports SwiftUI or ProsperApp, and declares nothing `public`
+/// (no product yet). These rows pin that boundary, the moved and split files, and the ShortcutRegistry lifted out of
+/// AppDelegate.registerHotKeys(), driven through its `register` seam: no row reaches RegisterEventHotKey, creates an
+/// event tap or posts an event.
+@MainActor
+final class ShortcutsTargetTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let shortcutsDir = appDir.appendingPathComponent("Sources/ProsperShortcuts", isDirectory: true)
+    private static let prosperAppDir = appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
+
+    /// Moved whole from ProsperApp.
+    static let movedFiles = ["EventTap.swift", "GlobalHotKey.swift", "WindowManager.swift"]
+    /// Everything ProsperShortcuts holds: the moved files, the two split out (KeyCombo out of Shortcuts.swift,
+    /// HyperKeyState out of Extensions/HyperKey.swift) and the new registry.
+    static let shortcutsFiles = ["EventTap.swift", "GlobalHotKey.swift", "HyperKeyState.swift", "KeyCombo.swift",
+                                 "ShortcutRegistry.swift", "WindowManager.swift"]
+
+    private func files() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: Self.shortcutsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+    }
+
+    /// Comments and string literals out, so a doc line naming SwiftUI is not an import.
+    private static func code(_ text: String) -> String {
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#////[^\n]*/#, with: "")
+            .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
+    }
+
+    private static func appSource(_ path: String) throws -> String {
+        try String(contentsOf: prosperAppDir.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    // MARK: The target
+
+    /// The files are in ProsperShortcuts and gone from ProsperApp (a copy left behind would not compile, but a rename
+    /// back would).
+    func testTheMovedFilesLiveInProsperShortcutsAndAreGoneFromTheApp() throws {
+        XCTAssertEqual(try files().map(\.lastPathComponent).sorted(), Self.shortcutsFiles)
+        let all = (FileManager.default.enumerator(at: Self.prosperAppDir, includingPropertiesForKeys: nil)?.allObjects
+            as? [URL] ?? [])
+        XCTAssertTrue(all.count > 100, "the guard walked ProsperApp")
+        let left = all.map(\.lastPathComponent).filter { Self.shortcutsFiles.contains($0) }
+        XCTAssertEqual(left, [], "no copy in ProsperApp")
+    }
+
+    /// The split halves left in ProsperApp declare none of the moved types.
+    func testTheSplitFilesKeepOnlyTheAppHalves() throws {
+        let shortcuts = Self.code(try Self.appSource("Shortcuts.swift"))
+        let hyper = Self.code(try Self.appSource("Extensions/HyperKey.swift"))
+        let layout = Self.code(try Self.appSource("WindowManagerLayout.swift"))
+        for decl in ["struct KeyCombo", "struct CustomShortcut", "struct AppShortcut", "enum ShortcutAction",
+                     "let unsetKeyCombo"] {
+            XCTAssertFalse(shortcuts.contains(decl), decl)
+        }
+        XCTAssertTrue(shortcuts.contains("enum ShortcutStore"), "the store stays in the app")
+        for decl in ["enum HyperMods", "enum HyperSoloAction", "struct HyperKeyState", "enum HyperKeyMapping"] {
+            XCTAssertFalse(hyper.contains(decl), decl)
+        }
+        XCTAssertTrue(hyper.contains("final class HyperKey"), "the live class stays in the app")
+        XCTAssertTrue(layout.contains("extension WindowManager"), "the layout entry point stays in the app")
+        XCTAssertFalse(layout.contains("enum WindowManager"))
+    }
+
+    /// ProsperShortcuts imports the system frameworks it needs, ProsperCore and the kernel only: never SwiftUI or
+    /// ProsperApp.
+    func testProsperShortcutsImportsNoSwiftUIAndNoApp() throws {
+        let allowed: Set<String> = ["Foundation", "AppKit", "Carbon", "CoreGraphics", "ApplicationServices",
+                                    "ProsperCore", "ProsperEngineKernel"]
+        let files = try files()
+        XCTAssertEqual(files.count, Self.shortcutsFiles.count, "the guard read ProsperShortcuts")
+        var imports: [String] = [], seen = 0
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
+                seen += 1
+                let name = String(m.1)
+                if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
+            }
+        }
+        XCTAssertTrue(seen >= files.count, "every file's imports were read")
+        XCTAssertEqual(imports, [], "ProsperShortcuts builds without SwiftUI or ProsperApp")
+    }
+
+    /// Package.swift: the target depends on exactly the kernel and ProsperCore, ProsperApp and the tests depend on it,
+    /// and the package still has no product.
+    func testThePackageWiresProsperShortcutsAsAnInternalTarget() throws {
+        let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperShortcuts",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")"#)
+        let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(app.1.contains(#""ProsperShortcuts","#), "ProsperApp depends on ProsperShortcuts")
+        let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(tests.1.contains(#""ProsperShortcuts""#), "the rows import ProsperShortcuts")
+        XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
+    }
+
+    /// `package` access at most, never `public` or `open` (public API is a later step).
+    func testProsperShortcutsDeclaresNothingPublic() throws {
+        var hits: [String] = [], packaged = 0
+        for f in try files() {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
+                hits.append("\(f.lastPathComponent): \(m.1)")
+            }
+        }
+        XCTAssertTrue(packaged > 50, "the guard read the declarations")
+        XCTAssertEqual(hits, [], "package access, not public")
+    }
+
+    /// AppDelegate binds Prosper's actions to closures and registers them through the registry: it builds no
+    /// GlobalHotKey of its own and keeps no list of them.
+    func testAppDelegateRegistersThroughTheRegistry() throws {
+        let src = Self.code(try Self.appSource("AppDelegate.swift"))
+        XCTAssertFalse(src.contains("GlobalHotKey("), "no hotkey built outside the registry")
+        XCTAssertFalse(src.contains("[GlobalHotKey]"), "no hotkey list in AppDelegate")
+        XCTAssertEqual(src.components(separatedBy: "hotKeyRegistry.register(").count - 1, 4,
+                       "built-ins, custom, app and extension shortcuts each register through the registry")
+        XCTAssertEqual(src.components(separatedBy: "hotKeyRegistry.unregisterAll()").count - 1, 2,
+                       "before a rebuild and at quit")
+        XCTAssertTrue(src.contains("reportHotKeyConflicts(hotKeyRegistry.failedLabels)"))
+        XCTAssertTrue(src.contains("hotKeyRegistry.registeredChords.map"))
+    }
+
+    // MARK: The registry, through its seam
+
+    private final class FakeHandle: ShortcutHandle {
+        let isRegistered: Bool
+        let keyCode: UInt32
+        let modifiers: UInt32
+        var unregisters = 0
+        init(isRegistered: Bool, keyCode: UInt32, modifiers: UInt32) {
+            self.isRegistered = isRegistered
+            self.keyCode = keyCode
+            self.modifiers = modifiers
+        }
+        func unregister() { unregisters += 1 }
+    }
+
+    /// Records every claim instead of calling Carbon; `refused` ids come back unregistered (another app holds them).
+    private final class Recorder {
+        var claims: [(keyCode: UInt32, modifiers: UInt32, id: UInt32)] = []
+        var handles: [FakeHandle] = []
+        var actions: [UInt32: () -> Void] = [:]
+        var refused: Set<UInt32> = []
+
+        @MainActor func registry() -> ShortcutRegistry {
+            ShortcutRegistry { [self] keyCode, modifiers, id, action in
+                claims.append((keyCode, modifiers, id))
+                actions[id] = action
+                let h = FakeHandle(isRegistered: !refused.contains(id), keyCode: keyCode, modifiers: modifiers)
+                handles.append(h)
+                return h
+            }
+        }
+    }
+
+    private let optionSpace = KeyCombo(keyCode: 49, carbonModifiers: 2048, display: "\u{2325}Space")
+    private let commandShiftD = KeyCombo(keyCode: 2, carbonModifiers: 768, display: "\u{21E7}\u{2318}D")
+    private let controlL = KeyCombo(keyCode: 37, carbonModifiers: 4096, display: "\u{2303}L")
+
+    /// Each registration claims its combo's key code and modifiers under its id, in the order made, and is kept.
+    func testRegisterClaimsEachChordInOrder() {
+        let rec = Recorder()
+        let registry = rec.registry()
+        XCTAssertTrue(registry.register(id: 1, combo: optionSpace, label: "Open Runner (\u{2325}Space)", action: {}))
+        XCTAssertTrue(registry.register(id: 200, combo: commandShiftD, label: "Launch DB", action: {}))
+        XCTAssertTrue(registry.register(id: 300, combo: controlL, label: "Run api", action: {}))
+        XCTAssertEqual(rec.claims.map(\.id), [1, 200, 300])
+        XCTAssertEqual(rec.claims.map(\.keyCode), [49, 2, 37])
+        XCTAssertEqual(rec.claims.map(\.modifiers), [2048, 768, 4096])
+        XCTAssertEqual(registry.bindings.map(\.id), [1, 200, 300])
+        XCTAssertEqual(registry.bindings.map(\.combo), [optionSpace, commandShiftD, controlL])
+        XCTAssertEqual(registry.bindings.map(\.label), ["Open Runner (\u{2325}Space)", "Launch DB", "Run api"])
+        XCTAssertEqual(registry.failedLabels, [])
+        XCTAssertEqual(registry.registeredChords.map(\.keyCode), [49, 2, 37])
+        XCTAssertEqual(registry.registeredChords.map(\.modifiers), [2048, 768, 4096])
+    }
+
+    /// A chord the system refuses is kept as a binding, reported by its label and left out of the held chords; the
+    /// ones around it are untouched.
+    func testARefusedChordIsReportedAsAConflict() {
+        let rec = Recorder()
+        rec.refused = [200]
+        let registry = rec.registry()
+        XCTAssertTrue(registry.register(id: 1, combo: optionSpace, label: "Open Runner", action: {}))
+        XCTAssertFalse(registry.register(id: 200, combo: commandShiftD, label: "Launch DB", action: {}))
+        XCTAssertTrue(registry.register(id: 300, combo: controlL, label: "Run api", action: {}))
+        XCTAssertEqual(registry.bindings.count, 3, "a refused chord is still a binding")
+        XCTAssertEqual(registry.failedLabels, ["Launch DB"])
+        XCTAssertEqual(registry.registeredChords.map(\.keyCode), [49, 37])
+    }
+
+    /// unregisterAll releases every chord once, refused ones included, and forgets the bindings, so a rebuild starts
+    /// empty.
+    func testUnregisterAllReleasesEveryChordAndForgets() {
+        let rec = Recorder()
+        rec.refused = [300]
+        let registry = rec.registry()
+        registry.register(id: 1, combo: optionSpace, label: "a", action: {})
+        registry.register(id: 300, combo: controlL, label: "b", action: {})
+        registry.unregisterAll()
+        XCTAssertEqual(rec.handles.map(\.unregisters), [1, 1])
+        XCTAssertTrue(registry.bindings.isEmpty)
+        XCTAssertEqual(registry.failedLabels, [])
+        XCTAssertTrue(registry.registeredChords.isEmpty)
+        registry.register(id: 1, combo: optionSpace, label: "a", action: {})
+        XCTAssertEqual(registry.bindings.map(\.id), [1], "the rebuild holds only its own bindings")
+        XCTAssertEqual(rec.handles.first?.unregisters, 1, "a released handle is not released again")
+    }
+
+    /// The closure the host bound is the one the press runs; the default-runner flag rides along.
+    func testAPressRunsTheBoundActionAndTheRunnerFlagIsKept() {
+        let rec = Recorder()
+        let registry = rec.registry()
+        var fired: [String] = []
+        registry.register(id: 1, combo: optionSpace, label: "runner", isDefaultRunner: true) { fired.append("runner") }
+        registry.register(id: 2, combo: controlL, label: "translate") { fired.append("translate") }
+        rec.actions[2]?()
+        rec.actions[1]?()
+        XCTAssertEqual(fired, ["translate", "runner"])
+        XCTAssertEqual(registry.bindings.map(\.isDefaultRunner), [true, false])
+    }
+}

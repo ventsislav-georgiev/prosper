@@ -10,7 +10,7 @@ import Foundation
 /// the last-installed one, so every press reaches a single handler that then only
 /// recognizes its own id — every other shortcut silently dies. We therefore
 /// install ONE process-wide handler and dispatch to a shared id → closure map.
-final class GlobalHotKey {
+package final class GlobalHotKey {
 
     // Unique signature shared by all Prosper hotkeys.
     private static let signature: OSType = 0x50525350 // 'PRSP'
@@ -29,9 +29,9 @@ final class GlobalHotKey {
     ///
     /// An overlap is invisible at runtime: the later registrar just overwrites the
     /// earlier closure, so a user's shortcut quietly starts doing something else.
-    static let customIdBase: UInt32 = 100
-    static let customMaxRegistered = 100
-    static let extensionIdBase: UInt32 = 300
+    package static let customIdBase: UInt32 = 100
+    package static let customMaxRegistered = 100
+    package static let extensionIdBase: UInt32 = 300
 
     // Process-wide dispatch state. Touched only on the main thread (registration
     // happens on the main actor; the Carbon callback is pumped by the main run
@@ -44,19 +44,19 @@ final class GlobalHotKey {
 
     /// The keycode + Carbon modifier mask this instance claimed (kept for
     /// diagnostics so callers can describe a failed binding to the user).
-    let keyCode: UInt32
-    let modifiers: UInt32
+    package let keyCode: UInt32
+    package let modifiers: UInt32
 
     /// `false` when `RegisterEventHotKey` rejected the combo — almost always
     /// `eventHotKeyExistsErr` (-9878) because another app (Raycast, Spotlight,
     /// Alfred…) already owns it. A non-registered hotkey never fires, so callers
     /// surface this to the user rather than failing silently.
-    private(set) var isRegistered = false
+    package private(set) var isRegistered = false
 
     /// Creates the hotkey for the given keycode + Carbon modifier mask.
     /// Defaults to Option+L (kVK_ANSI_L = 37, optionKey). `id` must be unique
     /// across concurrently registered hotkeys.
-    init(keyCode: UInt32 = UInt32(kVK_ANSI_L),
+    package init(keyCode: UInt32 = UInt32(kVK_ANSI_L),
          modifiers: UInt32 = UInt32(optionKey),
          id: UInt32 = 1,
          handler: @escaping () -> Void) {
@@ -137,7 +137,7 @@ final class GlobalHotKey {
         }
     }
 
-    func unregister() {
+    package func unregister() {
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
             self.hotKeyRef = nil

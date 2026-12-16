@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperShortcuts
 
 /// #122 — the Shortcuts pane tore and stuttered while scrolling with the full
 /// catalog (hundreds of rows once every extension's items are expanded).

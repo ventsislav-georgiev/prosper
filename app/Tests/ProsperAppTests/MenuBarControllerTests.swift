@@ -3,6 +3,7 @@ import Carbon
 import XCTest
 
 @testable import ProsperApp
+import ProsperShortcuts
 
 final class MenuBarControllerTests: XCTestCase {
     private let pos = "NSStatusItem Preferred Position "
