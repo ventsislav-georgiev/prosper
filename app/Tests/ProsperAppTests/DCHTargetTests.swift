@@ -238,6 +238,7 @@ final class DCHTargetTests: XCTestCase {
 
     /// DchBackend.spawn names a Claude program through the seam, as AgentIsland.newSessionArgs does once the app wired it.
     func testTheWiringNamesASpawnAsTheIslandDoes() {
+        installFeedUntilTeardown()   // install() also sets the four feed seams: restore them (QA q1755 r1)
         // install() sets both seams: restore both (QA q1751: transportCheck would otherwise stay on the real check).
         let was = DchBackend.naming, wasTransport = DchCommand.transportCheck
         defer { DchBackend.naming = was; DchCommand.transportCheck = wasTransport }
@@ -255,6 +256,7 @@ final class DCHTargetTests: XCTestCase {
 
     /// The wiring sets the transport seam to the app's route and Tailscale reads, and the app installs it first at launch.
     func testTheAppInstallsTheWiringAtLaunch() throws {
+        installFeedUntilTeardown()   // install() also sets the four feed seams: restore them (QA q1755 r1)
         let wasNaming = DchBackend.naming, wasTransport = DchCommand.transportCheck
         defer { DchBackend.naming = wasNaming; DchCommand.transportCheck = wasTransport }
         DchCommand.transportCheck = { false }
