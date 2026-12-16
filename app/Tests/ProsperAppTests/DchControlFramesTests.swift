@@ -1861,12 +1861,13 @@ final class DchControlFramesTests: XCTestCase {
             return (info?["ops"] as? [String] ?? ["no reply"], reply, Date().timeIntervalSince(start))
         }
         let first = handshake()
-        XCTAssertLessThan(first.reply, 0.5, "the reply waited on the hung probe")
+        // the probe is bound at 2 s: a reply under 1.5 s did not wait on it (0.5 s failed once on a loaded runner, QA q1730 n1)
+        XCTAssertLessThan(first.reply, 1.5, "the reply waited on the hung probe")
         XCTAssertFalse(first.ops.contains("revive_no_message"))
         XCTAssertGreaterThanOrEqual(first.probe, 2, "the probe timed out")
         let ran = runs()   // 1, or 0 when a fresh script's first exec outlasts the timeout
         let next = handshake()
-        XCTAssertLessThan(next.reply, 0.5)
+        XCTAssertLessThan(next.reply, 1.5)
         XCTAssertFalse(next.ops.contains("revive_no_message"))
         XCTAssertLessThan(next.probe, 1, "the timed-out probe ran again")   // a rerun takes the 2 s bound
         XCTAssertEqual(runs(), ran, "the timed-out probe ran again")
