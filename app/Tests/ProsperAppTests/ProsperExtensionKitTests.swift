@@ -202,11 +202,11 @@ final class ProsperExtensionKitTests: XCTestCase {
             "subscribe", "sessions.list", "questions.list", "prs.list", "refs.list", "files.open", "ledger.questions",
             "ccpool.status", "questions.answer", "sessions.start", "sessions.stop", "panel.open", "panel.close",
             "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack", "helper.send",
-            "sessions.history", "sessions.revive",
+            "sessions.history", "sessions.revive", "sessions.read", "ledger.projects",
         ])
         XCTAssertEqual(Event.known.map(\.rawValue), [
             "sessions.changed", "sessions.state", "questions.changed", "prs.changed", "ledger.changed", "ccpool.changed",
-            "terminal.output", "terminal.resync", "helper.message", "sessions.history.changed",
+            "terminal.output", "terminal.resync", "helper.message", "sessions.history.changed", "refs.changed",
         ])
         // An op this kit does not know still decodes, so the host can answer unsupported.
         XCTAssertEqual(try Envelope.decode(data(#"{"v":2,"id":"a","op":"forge.prs","args":{}}"#)),
@@ -263,6 +263,19 @@ final class ProsperExtensionKitTests: XCTestCase {
         let again = try JSONDecoder().decode(SessionsHistory.self, from: JSONEncoder().encode(h))
         XCTAssertEqual(again, h)
         XCTAssertEqual(String(decoding: try JSONEncoder().encode(SessionName(name: "api-old")), as: UTF8.self), #"{"name":"api-old"}"#)
+    }
+
+    /// #2671: sessions.read's args and result, refs.list's (and refs.changed's) list and ledger.projects' rows keep the
+    /// wire names the host sends.
+    func testScrollbackRefsAndLedgerProjectsKeepTheirWireNames() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(SessionReadArgs(name: "api", recent: 500)), as: UTF8.self)
+                           .contains(#""recent":500"#), true)
+        let read = try JSONDecoder().decode(SessionScrollback.self, from: data(#"{"name":"api","text":"a\nb","truncated":true}"#))
+        XCTAssertEqual(read, SessionScrollback(name: "api", text: "a\nb", truncated: true))
+        let refs = try JSONDecoder().decode(RefsList.self, from: data(#"{"session":"api","refs":[{"kind":"file","value":"/Users/example/a.swift","defined":false,"count":2}]}"#))
+        XCTAssertEqual(refs.refs.first, SessionRef(kind: "file", value: "/Users/example/a.swift", defined: false, count: 2))
+        let projects = try JSONDecoder().decode(LedgerProjects.self, from: data(#"{"rows":[{"name":"api","paths":["/Users/example/api"]}]}"#))
+        XCTAssertEqual(projects.rows.first, LedgerProject(name: "api", paths: ["/Users/example/api"]))
     }
 
     func testUnknownSessionRowFieldsSurviveARoundTrip() throws {

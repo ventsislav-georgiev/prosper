@@ -199,6 +199,12 @@ final class ExtensionXPCModeBTests: XCTestCase {
         XCTAssertTrue(ExtensionXPCDispatch.selfGated.contains(.sessionsRevive))
         guard case .success(let history) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .sessionsHistory)) else { return XCTFail() }
         XCTAssertEqual(history, [.feedSessions])
+        // #2671: sessions.read is a terminal read, ledger.projects a ledger feed, refs.changed refs.list's grant
+        guard case .success(let read) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .sessionsRead)) else { return XCTFail() }
+        XCTAssertEqual(read, [.terminalRead])
+        guard case .success(let projects) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .ledgerProjects)) else { return XCTFail() }
+        XCTAssertEqual(projects, [.feedLedger])
+        XCTAssertEqual(ExtensionXPCDispatch.grant(for: .refsChanged), .feedFiles)
     }
 
     // MARK: broker registration seam

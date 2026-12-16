@@ -58,6 +58,8 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let ccpoolStatus: Op = "ccpool.status"
     /// #2670: the ended sessions of this host (the island's History), behind `feed.sessions`.
     public static let sessionsHistory: Op = "sessions.history"
+    /// #2671: the projects of the ledger the user picked in Settings (`{rows:[{name, paths}]}`), behind `feed.ledger`.
+    public static let ledgerProjects: Op = "ledger.projects"
     // actions (§4)
     public static let questionsAnswer: Op = "questions.answer"
     public static let sessionsStart: Op = "sessions.start"
@@ -72,6 +74,9 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let terminalInput: Op = "terminal.input"
     public static let terminalResize: Op = "terminal.resize"
     public static let terminalAck: Op = "terminal.ack"
+    /// #2671: one live session's plain-text scrollback, once (`{name, recent}` -> `{name, text, truncated}`), behind
+    /// `terminal.read` and its scope.
+    public static let sessionsRead: Op = "sessions.read"
     // the resident helper (§9, #2632): args.message, one JSON value, goes to the extension's helper as one stdin line
     public static let helperSend: Op = "helper.send"
 
@@ -80,7 +85,7 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
         .subscribe, .sessionsList, .questionsList, .prsList, .refsList, .filesOpen, .ledgerQuestions, .ccpoolStatus,
         .questionsAnswer, .sessionsStart, .sessionsStop, .panelOpen, .panelClose,
         .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .helperSend,
-        .sessionsHistory, .sessionsRevive,
+        .sessionsHistory, .sessionsRevive, .sessionsRead, .ledgerProjects,
     ]
 }
 
@@ -102,6 +107,8 @@ public struct Event: RawRepresentable, Codable, Sendable, Hashable, ExpressibleB
     public static let ccpoolChanged: Event = "ccpool.changed"
     /// #2670: `sessions.history`'s push, the whole ended list, when it changed (a session ended or was revived).
     public static let sessionsHistoryChanged: Event = "sessions.history.changed"
+    /// #2671: `refs.list`'s push, `{session, refs}`, when a read of that session's X-ray refs differs from the last one.
+    public static let refsChanged: Event = "refs.changed"
     public static let terminalOutput: Event = "terminal.output"
     public static let terminalResync: Event = "terminal.resync"
     /// The resident helper (§9, #2632): one JSON line the helper wrote to its stdout; `data` is that JSON value. Sent to
@@ -110,6 +117,6 @@ public struct Event: RawRepresentable, Codable, Sendable, Hashable, ExpressibleB
 
     public static let known: [Event] = [
         .sessionsChanged, .sessionsState, .questionsChanged, .prsChanged, .ledgerChanged, .ccpoolChanged,
-        .terminalOutput, .terminalResync, .helperMessage, .sessionsHistoryChanged,
+        .terminalOutput, .terminalResync, .helperMessage, .sessionsHistoryChanged, .refsChanged,
     ]
 }

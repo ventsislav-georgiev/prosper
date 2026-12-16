@@ -1,0 +1,104 @@
+{
+ "entry": 2671,
+ "filter": "ExtensionSessionReadTests|ExtensionFilesTests/(testRefsChangedPushesOncePerChangeOfASessionsList|testRefsChangedGoesOnlyToFeedFilesHoldersWhoseScopeCoversTheSession|testRefsListsReadFeedsRefsChangedAndTheLastUnsubscribeForgetsTheLists|testTheRefsStoreHandsEachReadToItsListener)|ExtensionLedgerTests/(testABodyIsCutTo8KAtAUTF8Boundary|testLedgerProjectsAnswersEachProjectsNameAndPaths|testLedgerProjectsIsBehindFeedLedgerWithItsOwnRate|testMappingAndOrderOpenFirstThenNewestAsked)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule",
+ "mutants": [
+  {
+   "name": "SR1-no-clamp",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "return min(max(n, recentRange.lowerBound), recentRange.upperBound)",
+   "new": "return n",
+   "expect": "killed"
+  },
+  {
+   "name": "SR2-bad-recent-served",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "let recent = Self.recent(request.args[\"recent\"]) else {",
+   "new": "let recent = Self.recent(request.args[\"recent\"]) ?? Optional(500) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "SR3-remote-read",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "guard let target = await sessions.session(named: name), AgentTerminalSpawn.remoteHost(target.key) == nil else {",
+   "new": "guard let target = await sessions.session(named: name) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "SR4-no-scope",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "guard scope.covers(target.subject) else {",
+   "new": "guard scope.covers(target.subject) || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "SR5-cut-keeps-oldest",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "var start = data.endIndex - limit",
+   "new": "var start = data.startIndex",
+   "expect": "killed"
+  },
+  {
+   "name": "SR6-cut-mid-character",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "while start < data.endIndex, data[start] & 0xC0 == 0x80 { start += 1 }",
+   "new": "while start < data.startIndex, data[start] & 0xC0 == 0x80 { start += 1 }",
+   "expect": "killed"
+  },
+  {
+   "name": "SR7-no-grant-needed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "case .sessionsRead: return .success([.terminalRead])",
+   "new": "case .sessionsRead: return .success([])",
+   "expect": "killed"
+  },
+  {
+   "name": "RC1-same-list-pushes",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "guard subs.values.contains(where: { $0.events.contains(.refsChanged) }), lastRefs[session] != list else { return false }",
+   "new": "guard subs.values.contains(where: { $0.events.contains(.refsChanged) }) else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "RC2-unscoped-push",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "deliver(.refsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { _ in data }",
+   "new": "deliver(.refsChanged, session: nil) { _ in data }",
+   "expect": "killed"
+  },
+  {
+   "name": "RC3-lists-kept-past-last-subscriber",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "if !subs.values.contains(where: { $0.events.contains(.refsChanged) }) { lastRefs = [:] }",
+   "new": "if subs.values.contains(where: { $0.events.contains(.refsChanged) }) { lastRefs = [:] }",
+   "expect": "killed"
+  },
+  {
+   "name": "RC4-refs-list-read-not-offered",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "        recordRead(session, read)\n",
+   "new": "        _ = recordRead\n",
+   "expect": "killed"
+  },
+  {
+   "name": "LB1-body-cut-mid-character",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "while end > 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }",
+   "new": "while end < 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }",
+   "expect": "killed"
+  },
+  {
+   "name": "LB2-paths-not-trimmed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": ".map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }",
+   "new": ".map { String($0) }",
+   "expect": "killed"
+  },
+  {
+   "name": "LP3-shared-rate-slot",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "guard takeSlot(holder.id + \"\\u{1}projects\") else {",
+   "new": "guard takeSlot(holder.id) else {",
+   "expect": "killed"
+  }
+ ]
+}

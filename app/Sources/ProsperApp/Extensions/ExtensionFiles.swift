@@ -82,6 +82,8 @@ final class ExtensionFiles: @unchecked Sendable {
     let source: ExtensionRefsSource
     let audit: ExtensionAuditLog?
     private let now: @Sendable () -> TimeInterval
+    /// #2671: where each refs read goes for refs.changed (the app's: ExtensionFeedXrayRefs.shared; rows pass a recorder).
+    let recordRead: @Sendable (String, XrayRefs) -> Void
 
     private struct Key: Hashable {
         let ext: String
@@ -95,10 +97,12 @@ final class ExtensionFiles: @unchecked Sendable {
     private var handles: [String: [UInt64: Int]] = [:]   // guarded by `lock`: handles given, by ext then connection
 
     init(source: ExtensionRefsSource, audit: ExtensionAuditLog?,
-         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 }) {
+         now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
+         recordRead: @escaping @Sendable (String, XrayRefs) -> Void = { ExtensionFeedXrayRefs.shared.record($0, $1) }) {
         self.source = source
         self.audit = audit
         self.now = now
+        self.recordRead = recordRead
     }
 
     // MARK: refs.list
@@ -132,8 +136,15 @@ final class ExtensionFiles: @unchecked Sendable {
 
     /// The session's refs as section 4 lists them, in the Refs tab's order (XrayRefs.ordered), at most maxRefs, with
     /// every ref pointing into ~/.claude left out, and the file values among them. nil: the read failed.
+    /// #2671: the read is offered for refs.changed too (`recordRead`).
     func compute(_ session: String) async -> (refs: [JSONValue], files: Set<String>)? {
         guard let read = await source.refs(session: session) else { return nil }
+        recordRead(session, read)
+        return Self.rows(read)
+    }
+
+    /// #2671: one refs read as refs.list's rows (compute's mapping; refs.changed sends the same list).
+    static func rows(_ read: XrayRefs) -> (refs: [JSONValue], files: Set<String>) {
         var refs: [JSONValue] = [], files: Set<String> = []
         let roots = ClaudeRoots()
         for e in read.ordered {

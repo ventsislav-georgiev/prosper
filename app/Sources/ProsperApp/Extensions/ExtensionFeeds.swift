@@ -141,6 +141,23 @@ final class ExtensionFeedXrayQuestions: @unchecked Sendable {
     func snapshot() -> [String: [Question]] { lock.withLock { bySession } }
 }
 
+/// #2671: where each X-ray refs read of a live session is offered for refs.changed: the Refs tab's (XrayPanelModel.refs'
+/// didSet, on main) and refs.list's own (ExtensionFiles.compute). It keeps nothing: the hub keeps the last list it
+/// pushed per session and compares there, off main. No listener (no mode (b) host, every row): nothing happens.
+final class ExtensionFeedXrayRefs: @unchecked Sendable {
+    static let shared = ExtensionFeedXrayRefs()
+
+    private let lock = NSLock()
+    private var listener: (@Sendable (String, XrayRefs) -> Void)?   // guarded by `lock`
+
+    func setListener(_ l: (@Sendable (String, XrayRefs) -> Void)?) { lock.withLock { listener = l } }
+
+    func record(_ session: String, _ refs: XrayRefs) {
+        let notify = lock.withLock { listener }
+        notify?(session, refs)
+    }
+}
+
 extension XrayTasks {
     /// The read as `questions.list` questions: the whole description when there is one, else the title.
     var feedQuestions: [Question] {
@@ -198,6 +215,7 @@ struct ExtensionFeeds: Sendable {
             .filesOpen: { request, holder in await feeds.files.open(request, holder, feeds: feeds) },
             .ledgerQuestions: { request, holder in await feeds.ledger.questions(request, holder) },
             .sessionsHistory: { _, holder in .success(feeds.sessionsHistory(holder)) },   // #2670
+            .ledgerProjects: { request, holder in await feeds.ledger.projects(request, holder) },   // #2671
         ]
     }
 
@@ -525,6 +543,10 @@ final class ExtensionFeedHub: @unchecked Sendable {
     private var firstConnection: (@Sendable () -> Void)?           // guarded by `lock`
     /// #2670: the last sessions.history list (unscoped) the subscribers were sent or started from; nil: no subscriber.
     private var lastHistory: [JSONValue]?                          // guarded by `lock`
+    /// #2671: the refs list last pushed per session (refs.changed); emptied when no subscriber is left.
+    private var lastRefs: [String: [JSONValue]] = [:]              // guarded by `lock`
+    /// #2671: the most sessions whose last refs list is kept; past it one kept session is dropped (its next read pushes).
+    static let maxRefSessions = ExtensionFiles.maxKept
 
     init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
          schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule, hop: Hop? = nil,
@@ -696,6 +718,31 @@ final class ExtensionFeedHub: @unchecked Sendable {
         }
     }
 
+    /// #2671: an X-ray refs read of the live session `session` landed (ExtensionFeedXrayRefs; the Refs tab's runs on
+    /// main): one lock and a hop, as questionsDidChange. No refs.changed subscriber, nothing more.
+    func refsDidChange(_ session: String, _ refs: XrayRefs) {
+        guard lock.withLock({ subs.values.contains { $0.events.contains(.refsChanged) } }) else { return }
+        hop { [weak self] in self?.sendRefsIfChanged(session, refs) }
+    }
+
+    /// #2671: refs.changed `{session, refs}` (refs.list's shape and cuts) to each subscriber whose feed.files scope
+    /// covers the session, only when the list differs from the last one pushed for it (the compare and the store under
+    /// one lock, so two reads with one new list push once). The first read after a subscribe pushes.
+    private func sendRefsIfChanged(_ session: String, _ read: XrayRefs) {
+        let list = ExtensionFiles.rows(read).refs
+        let changed: Bool = lock.withLock {
+            guard subs.values.contains(where: { $0.events.contains(.refsChanged) }), lastRefs[session] != list else { return false }
+            if lastRefs[session] == nil, lastRefs.count >= Self.maxRefSessions, let drop = lastRefs.keys.first {
+                lastRefs[drop] = nil
+            }
+            lastRefs[session] = list
+            return true
+        }
+        guard changed else { return }
+        let data: JSONValue = .object(["session": .string(session), "refs": .array(list)])
+        deliver(.refsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { _ in data }
+    }
+
     /// The pool status changed: a coalesced ccpool.changed (at most 1/s).
     func ccpoolDidChange() {
         let step = lock.withLock { ccpoolGate.offer(at: now()) }
@@ -823,6 +870,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
         }
         // #2670: with no sessions.history.changed subscriber left, no baseline: the next one starts from the list then
         if !subs.values.contains(where: { $0.events.contains(.sessionsHistoryChanged) }) { lastHistory = nil }
+        // #2671: with no refs.changed subscriber left, no kept lists: the next one's first read of a session pushes
+        if !subs.values.contains(where: { $0.events.contains(.refsChanged) }) { lastRefs = [:] }
     }
 
     /// Whole seconds since 1970 for `sessions.state`'s `at`; 0 for a clock that is not finite.

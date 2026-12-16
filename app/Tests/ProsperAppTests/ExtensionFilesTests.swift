@@ -488,3 +488,133 @@ final class ExtensionFilesTests: XCTestCase {
         XCTAssertEqual(files.openCount(ext), 0, "the connection's end releases its handles")
     }
 }
+
+// MARK: - refs.changed (#2671)
+
+/// A connection's pushes, decoded.
+private final class RefsSink: ExtensionPushSink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _pushes: [Push] = []
+    var pushes: [Push] { lock.withLock { _pushes.filter { $0.event == .refsChanged } } }
+    func push(_ envelope: Data) {
+        guard case .push(let p)? = try? Envelope.decode(envelope) else { return }
+        lock.withLock { _pushes.append(p) }
+    }
+}
+
+/// #2671 (Atrium port GAP-7): refs.changed {session, refs} hangs off the X-ray refs reads that already happen (the
+/// Refs tab's, refs.list's): once per change of a session's list, never for the same list again, only to subscribers
+/// whose feed.files covers the session. The hub's hop and pushes run in place.
+extension ExtensionFilesTests {
+    private static let other = "com.example.other"
+
+    private func hub(_ r: Rig, holders: [String: GrantHolder]) -> ExtensionFeedHub {
+        let hub = ExtensionFeedHub(feeds: r.feeds, hop: { $0() }, pushRun: { queue, block in queue.sync(execute: block) })
+        hub.setHolderLookup { holders[$0] }
+        return hub
+    }
+
+    private func subscribed(_ hub: ExtensionFeedHub, _ record: String, _ events: [Event] = [.refsChanged]) -> (UInt64, RefsSink) {
+        let sink = RefsSink()
+        let id = hub.register(record: record, sink: sink)
+        _ = hub.subscribe(Request(id: "s", op: .subscribe, args: .object(["events": .array(events.map { .string($0.rawValue) })])),
+                          connection: id)
+        return (id, sink)
+    }
+
+    private static func read(_ refs: [[String: Any]]) -> XrayRefs? { XrayRefs.parse(refsJSON(refs)) }
+
+    private func pushedValues(_ p: Push?) -> [String] {
+        guard case .array(let refs)? = p?.data["refs"] else { return [] }
+        return refs.compactMap { $0["value"]?.stringValue }
+    }
+
+    /// The first read after a subscribe pushes; the same list again (even from a read that differs only in what
+    /// refs.list leaves out) pushes nothing; a changed list pushes once more, with refs.list's shape.
+    func testRefsChangedPushesOncePerChangeOfASessionsList() throws {
+        let r = rig([])
+        let hub = hub(r, holders: [ext: r.holder])
+        let (_, sink) = subscribed(hub, ext)
+        let a = try XCTUnwrap(Self.read([Self.ref("pull", "#12"), Self.ref("url", "https://example.com/a")]))
+        hub.refsDidChange("api", a)
+        XCTAssertEqual(sink.pushes.count, 1)
+        XCTAssertEqual(sink.pushes.last?.data["session"]?.stringValue, "api")
+        XCTAssertEqual(Set(pushedValues(sink.pushes.last)), ["#12", "https://example.com/a"])
+        hub.refsDidChange("api", a)
+        XCTAssertEqual(sink.pushes.count, 1, "the same list again: no push")
+        let termAdded = try XCTUnwrap(Self.read([Self.ref("pull", "#12"), Self.ref("url", "https://example.com/a"), Self.ref("term", "FOO_BAR")]))
+        hub.refsDidChange("api", termAdded)
+        XCTAssertEqual(sink.pushes.count, 1, "a term (not one of refs.list's kinds) changes nothing refs.list lists")
+        let b = try XCTUnwrap(Self.read([Self.ref("pull", "#12")]))
+        hub.refsDidChange("api", b)
+        XCTAssertEqual(sink.pushes.count, 2)
+        XCTAssertEqual(pushedValues(sink.pushes.last), ["#12"])
+        hub.refsDidChange("api", b)
+        XCTAssertEqual(sink.pushes.count, 2)
+        let typed = try JSONDecoder().decode(RefsList.self, from: JSONEncoder().encode(try XCTUnwrap(sink.pushes.last?.data)))
+        XCTAssertEqual(typed.refs.first, SessionRef(kind: "pull", value: "#12", defined: false, count: 1))
+    }
+
+    /// Only a subscriber whose feed.files is held now and whose scope covers the session gets the push; a subscriber
+    /// to another event gets none.
+    func testRefsChangedGoesOnlyToFeedFilesHoldersWhoseScopeCoversTheSession() throws {
+        let r = rig([])
+        XCTAssertTrue(r.store.setScope(r.holder, .feedFiles, .names(["api"])))
+        let o = GrantHolder(id: Self.other, trusted: true, isSystem: false, requested: [.feedFiles])
+        XCTAssertTrue(r.store.setGrant(o, .feedFiles, true))
+        XCTAssertTrue(r.store.setScope(o, .feedFiles, .groups(["qa"])))
+        let none = GrantHolder(id: "com.example.none", trusted: true, isSystem: false, requested: [.feedFiles])
+        let hub = hub(r, holders: [ext: r.holder, Self.other: o, none.id: none])
+        let (_, mine) = subscribed(hub, ext)
+        let (_, theirs) = subscribed(hub, Self.other)
+        let (_, ungranted) = subscribed(hub, none.id)
+        let (_, elsewhere) = subscribed(hub, ext, [.sessionsChanged])
+        let a = try XCTUnwrap(Self.read([Self.ref("pull", "#1")]))
+        hub.refsDidChange("api", a)
+        hub.refsDidChange("api-qa", a)
+        XCTAssertEqual(mine.pushes.compactMap { $0.data["session"]?.stringValue }, ["api"])
+        XCTAssertEqual(theirs.pushes.compactMap { $0.data["session"]?.stringValue }, ["api-qa"], "api-qa is in the qa group")
+        XCTAssertTrue(ungranted.pushes.isEmpty, "feed.files not held: nothing")
+        XCTAssertTrue(elsewhere.pushes.isEmpty, "not subscribed to refs.changed: nothing")
+    }
+
+    /// refs.list's own read feeds refs.changed (ExtensionFiles.compute offers each read); with no refs.changed
+    /// subscriber nothing is kept, so after the last one leaves the next subscriber's first read pushes again.
+    func testRefsListsReadFeedsRefsChangedAndTheLastUnsubscribeForgetsTheLists() async throws {
+        let src = FakeRefs()
+        src.json = Self.refsJSON([Self.ref("issue", "API-7")])
+        let store = ExtensionGrantStore(defaults: scratchDefaults("files-refs"), center: NotificationCenter())
+        final class HubBox: @unchecked Sendable { var hub: ExtensionFeedHub? }
+        let box = HubBox()
+        let files = ExtensionFiles(source: src, audit: nil, recordRead: { box.hub?.refsDidChange($0, $1) })
+        let feeds = ExtensionFeeds(sources: FakeRows(Self.defaultRows), grants: store, files: files)
+        let h = GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.feedFiles])
+        XCTAssertTrue(store.setGrant(h, .feedFiles, true))
+        let hub = ExtensionFeedHub(feeds: feeds, hop: { $0() }, pushRun: { queue, block in queue.sync(execute: block) })
+        hub.setHolderLookup { $0 == h.id ? h : nil }
+        box.hub = hub
+        let (id, sink) = subscribed(hub, ext)
+        let out = await files.refsList(request(.refsList, ["session": .string("api")]), h, feeds: feeds)
+        XCTAssertEqual(values(out), ["API-7"])
+        XCTAssertEqual(sink.pushes.count, 1, "refs.list's read is a read")
+        XCTAssertEqual(pushedValues(sink.pushes.last), ["API-7"])
+        hub.unregister(id)
+        let (_, again) = subscribed(hub, ext)
+        let a = try XCTUnwrap(Self.read([Self.ref("issue", "API-7")]))
+        hub.refsDidChange("api", a)
+        XCTAssertEqual(again.pushes.count, 1, "a new subscriber's first read pushes, even of the list sent before")
+    }
+
+    /// The store hands each read to its listener and keeps nothing; with no listener a read is dropped.
+    func testTheRefsStoreHandsEachReadToItsListener() throws {
+        let store = ExtensionFeedXrayRefs()
+        final class Seen: @unchecked Sendable { let lock = NSLock(); var names: [String] = [] }
+        let seen = Seen()
+        let a = try XCTUnwrap(Self.read([Self.ref("pull", "#1")]))
+        store.record("api", a)
+        store.setListener { name, _ in seen.lock.withLock { seen.names.append(name) } }
+        store.record("api", a)
+        store.record("api-qa", a)
+        XCTAssertEqual(seen.lock.withLock { seen.names }, ["api", "api-qa"])
+    }
+}

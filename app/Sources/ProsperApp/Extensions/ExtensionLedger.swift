@@ -202,6 +202,9 @@ final class ExtensionLedger: @unchecked Sendable {
     static let unreadMessage = "the ledger file could not be read as a ledger"
     static let argsMessage = "ledger.questions takes {project?, state?}: project a string, state one of open, answered, dropped, note"
     static let rateMessage = "at most one ledger.questions per second"
+    /// #2671: a question's body, in UTF-8 bytes.
+    static let maxBodyBytes = 8 << 10
+    static let projectsRateMessage = "at most one ledger.projects per second"
 
     /// The app's: the paths set in Settings, FSEvents, audited (no audit file under XCTest).
     static let shared = ExtensionLedger(paths: .shared, watcher: LiveExtensionLedgerWatcher(),
@@ -247,7 +250,7 @@ final class ExtensionLedger: @unchecked Sendable {
         return (project, state)
     }
 
-    /// `ledger.questions {project?, state?}` -> `{questions:[{id, project, text, asked_at, state, session?}]}`, in this
+    /// `ledger.questions {project?, state?}` -> `{questions:[{id, project, text, body, asked_at, state, session?}]}` (#2671: body), in this
     /// order: the arguments (failed), a path set for the record (failed), the path still allowed (failed: a folder on
     /// it may have been swapped for a symlink into a secret root since it was set), the rate (rate_limited: one read
     /// per extension per second), then the read off main (failed with one message for a missing file, a file that is
@@ -269,6 +272,60 @@ final class ExtensionLedger: @unchecked Sendable {
         return .success(.object(["questions": .array(rows)]))
     }
 
+    // MARK: ledger.projects (#2671)
+
+    /// The most paths kept per project.
+    static let maxProjectPaths = 100
+
+    /// `ledger.projects` -> `{rows:[{name, paths:[...]}]}` from the same file ledger.questions reads, in this order: a
+    /// path set for the record (failed), the path still allowed (failed), the rate (rate_limited: one per extension per
+    /// second, a slot of its own beside ledger.questions'), then the read-only read off main (failed with
+    /// unreadMessage: a missing file, not SQLite, or no projects table). Arguments are ignored (it takes none).
+    func projects(_ request: Request, _ holder: GrantHolder) async -> Reply.Outcome {
+        let op = request.op.rawValue
+        guard let stored = paths.path(holder.id) else {   // the same refusals as ledger.questions'
+            return self.refuse(holder, op, .failed, Self.noPathMessage)
+        }
+        guard let path = ExtensionLedgerPaths.allowed(stored) else {
+            return self.refuse(holder, op, .failed, Self.refusedPathMessage, reason: "secret")
+        }
+        guard takeSlot(holder.id + "\u{1}projects") else { return refuse(holder, op, .rateLimited, Self.projectsRateMessage) }
+        let rows = await withCheckedContinuation { (c: CheckedContinuation<[JSONValue]?, Never>) in
+            DispatchQueue.global(qos: .utility).async { c.resume(returning: Self.readProjects(path)) }
+        }
+        guard let rows else { return .failure(ReplyError(code: .failed, message: Self.unreadMessage)) }
+        return .success(.object(["rows": .array(rows)]))
+    }
+
+    static let projectsQuery = "SELECT name, paths FROM projects ORDER BY name LIMIT ?1"
+
+    /// The projects of the ledger at `path`, by name, at most maxRows: `paths` is the kit's one-per-line text split into
+    /// lines, each trimmed, empty ones left out, at most maxProjectPaths, each cut as the other feeds cut strings. nil:
+    /// the file did not open, is not SQLite, has no projects table, or a step failed.
+    static func readProjects(_ path: String) -> [JSONValue]? {
+        guard let db = openReadOnly(path) else { return nil }
+        defer { sqlite3_close_v2(db) }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, projectsQuery, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int(stmt, 1, Int32(maxRows))
+        var out: [JSONValue] = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_DONE { break }
+            guard rc == SQLITE_ROW else { return nil }
+            func text(_ i: Int32) -> String {
+                guard sqlite3_column_type(stmt, i) != SQLITE_NULL, let c = sqlite3_column_text(stmt, i) else { return "" }
+                return String(cString: c)
+            }
+            let lines = text(1).split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            out.append(.object(["name": .string(ExtensionFeeds.cut(text(0))),
+                                "paths": .array(lines.prefix(maxProjectPaths).map { JSONValue.string(ExtensionFeeds.cut($0)) })]))
+        }
+        return out
+    }
+
     /// The database at `path` opened read-only (no create, no write), with the busy timeout; nil when it does not open.
     /// The caller closes it.
     static func openReadOnly(_ path: String) -> OpaquePointer? {
@@ -282,7 +339,7 @@ final class ExtensionLedger: @unchecked Sendable {
     }
 
     static let query = """
-        SELECT qid, project, title, asked_at, status, session FROM questions
+        SELECT qid, project, title, asked_at, status, session, substr(CAST(body AS BLOB), 1, ?4) FROM questions
         WHERE (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR status = ?2)
         ORDER BY (status = 'OPEN') DESC, asked_at DESC, project, qid LIMIT ?3
         """
@@ -299,6 +356,7 @@ final class ExtensionLedger: @unchecked Sendable {
         if let project { sqlite3_bind_text(stmt, 1, project, -1, transient) } else { sqlite3_bind_null(stmt, 1) }
         if let state { sqlite3_bind_text(stmt, 2, state.uppercased(), -1, transient) } else { sqlite3_bind_null(stmt, 2) }
         sqlite3_bind_int(stmt, 3, Int32(max(0, min(limit, maxRows))))
+        sqlite3_bind_int(stmt, 4, Int32(maxBodyBytes + 1))   // #2671: one byte past the cap tells a cut body
         var out: [JSONValue] = []
         while true {
             let rc = sqlite3_step(stmt)
@@ -323,7 +381,20 @@ final class ExtensionLedger: @unchecked Sendable {
             "state": .string(ExtensionFeeds.cut((text(4) ?? "").lowercased())),
         ]
         if let s = text(5) { o["session"] = .string(ExtensionFeeds.cut(s)) }
+        // #2671: the body, read as at most maxBodyBytes + 1 bytes (the query's substr), cut at a UTF-8 boundary
+        let blob = sqlite3_column_blob(stmt, 6), n = sqlite3_column_bytes(stmt, 6)   // the pointer first, then its size
+        let bytes: [UInt8] = n > 0 ? blob.map { Array(UnsafeRawBufferPointer(start: $0, count: Int(n))) } ?? [] : []
+        o["body"] = .string(utf8Prefix(bytes))
         return .object(o)
+    }
+
+    /// #2671: `bytes` as text, at most `limit` bytes of it: past the limit the cut moves back to the start of the
+    /// character it would split, so the text never ends in part of one.
+    static func utf8Prefix(_ bytes: [UInt8], limit: Int = maxBodyBytes) -> String {
+        guard bytes.count > limit else { return String(decoding: bytes, as: UTF8.self) }
+        var end = max(0, limit)
+        while end > 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }   // bytes[end] is the first byte left out
+        return String(decoding: bytes[..<end], as: UTF8.self)
     }
 
     // MARK: ledger.changed

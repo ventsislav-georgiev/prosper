@@ -1052,7 +1052,11 @@ final class XrayPanelModel: ObservableObject {
     @Published var corpus: XrayChapters.Corpus?
     /// #1415: the refs of dch's `--json` read (gate A on only); nil: none read. "Show all kinds" (dch `a`).
     @Published var refs: XrayRefs? {
-        didSet { if refs != oldValue { refCountMemo = nil } }
+        didSet {
+            if refs != oldValue { refCountMemo = nil }
+            // #2671: refs.changed (a live session's read; a History record is not a session). The hub compares off main.
+            if refs != oldValue, let r = refs, !target.record { ExtensionFeedXrayRefs.shared.record(target.name, r) }
+        }
     }
     @Published var showAllRefs = false { didSet { if showAllRefs != oldValue { listChanged() } } }
     /// #1416: the ref card's data from the last --ref read (XrayPanels.runRef), or why it has none.

@@ -110,6 +110,16 @@ public actor ProsperExtensionClient {
     public func sessionsRevive(name: String) async throws -> SessionName {
         try await call(.sessionsRevive, SessionName(name: name))
     }
+    /// #2671: the live session `name`'s last `recent` lines (1...500) as plain text, once (`terminal.read`).
+    public func sessionsRead(name: String, recent: Int) async throws -> SessionScrollback {
+        try await call(.sessionsRead, SessionReadArgs(name: name, recent: recent))
+    }
+    /// #2671: the X-ray refs of the live session `session` (`feed.files`); `refs.changed` pushes the same shape.
+    public func refsList(session: String) async throws -> RefsList {
+        try await call(.refsList, SessionFilter(session: session))
+    }
+    /// #2671: the projects of the ledger set for this extension in Settings (`feed.ledger`).
+    public func ledgerProjects() async throws -> LedgerProjects { try await call(.ledgerProjects, NoArgs()) }
 
     // MARK: subscribe
 

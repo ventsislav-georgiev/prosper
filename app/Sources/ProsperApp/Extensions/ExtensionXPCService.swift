@@ -226,6 +226,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .sessionsChanged, .sessionsState, .sessionsHistoryChanged: return .feedSessions   // #2670: history
         case .questionsChanged: return .feedQuestions
         case .prsChanged: return .feedPRs
+        case .refsChanged: return .feedFiles   // #2671: refs.list's push, refs.list's grant
         case .ledgerChanged: return .feedLedger
         case .ccpoolChanged: return .feedCCPool
         case .terminalOutput, .terminalResync: return .terminalRead
@@ -257,7 +258,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .questionsList: return .success([.feedQuestions])
         case .prsList: return .success([.feedPRs])
         case .refsList, .filesOpen: return .success([.feedFiles])
-        case .ledgerQuestions: return .success([.feedLedger])
+        case .ledgerQuestions, .ledgerProjects: return .success([.feedLedger])   // #2671: projects
         case .ccpoolStatus: return .success([.feedCCPool])
         case .questionsAnswer: return .success([.actAnswer])
         case .sessionsStart, .sessionsRevive: return .success([.actSessionsStart])   // #2670: a revive is a start
@@ -266,6 +267,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .terminalAttach:
             return .success(request.args["mode"]?.stringValue == "active" ? [.terminalRead, .terminalWrite] : [.terminalRead])
         case .terminalFocus, .terminalResize, .terminalAck: return .success([.terminalRead])
+        case .sessionsRead: return .success([.terminalRead])   // #2671: a one-shot read is a terminal read
         case .terminalInput: return .success([.terminalRead, .terminalWrite])
         case .helperSend: return .success([.systemHelper])   // #2632: refused before any handler; nothing is spawned
         case .panelOpen, .panelClose: return .success([])   // the extension's own scenes: no grant (section 4)
@@ -682,6 +684,9 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         dispatch.handlers[.helperSend] = { request, holder in
             ExtensionHelperSupervisor.shared.send(holder.id, request.args["message"])
         }
+        // #2671: sessions.read, one bounded `dch --read --recent N` of a live session (terminal.read and its scope)
+        let reads = ExtensionSessionRead(grants: .shared, audit: audit, sessions: LiveExtensionTerminalSessions(feeds: hub.feeds))
+        dispatch.handlers.merge(reads.handlers()) { first, _ in first }
         let host = ExtensionXPCHost(dispatch: dispatch, hub: hub, terminals: terminals)
         hub.setHolderLookup { [weak host] id in host?.holder(id) }
         // #2669: a row count of open questions that moves reads that session's questions (ExtensionQuestionsWatch), while
@@ -697,6 +702,8 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         // #2670: the island's History reads feed sessions.history; while a connection is open a session leaving reads it
         ExtensionFeedIslandHistory.shared.setWanted { [weak hub] in hub?.hasConnections ?? false }
         ExtensionFeedIslandHistory.shared.setListener { [weak hub] in hub?.historyDidChange() }
+        // #2671: every X-ray refs read of a live session (the Refs tab's, refs.list's) feeds refs.changed
+        ExtensionFeedXrayRefs.shared.setListener { [weak hub] session, refs in hub?.refsDidChange(session, refs) }
         return host
     }()
 

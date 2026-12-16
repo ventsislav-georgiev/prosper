@@ -199,6 +199,53 @@ public struct SessionName: Codable, Sendable, Equatable {
     public init(name: String) { self.name = name }
 }
 
+/// #2671: `sessions.read` args: a live session's name and how many of its last lines, 1...500.
+public struct SessionReadArgs: Codable, Sendable, Equatable {
+    public var name: String
+    public var recent: Int
+    public init(name: String, recent: Int) { self.name = name; self.recent = recent }
+}
+
+/// #2671: `sessions.read` result: the session's last lines as plain text, at most 64 KiB (the newest kept), and
+/// whether the host cut it.
+public struct SessionScrollback: Codable, Sendable, Equatable {
+    public var name: String
+    public var text: String
+    public var truncated: Bool
+    public init(name: String, text: String, truncated: Bool) { self.name = name; self.text = text; self.truncated = truncated }
+}
+
+/// #2671: one ref of `refs.list` and `refs.changed`: kind file, pull, issue, ticket, commit or url.
+public struct SessionRef: Codable, Sendable, Equatable {
+    public var kind: String
+    public var value: String
+    public var defined: Bool
+    public var count: Int
+    public init(kind: String, value: String, defined: Bool, count: Int) {
+        self.kind = kind; self.value = value; self.defined = defined; self.count = count
+    }
+}
+
+/// #2671: `refs.list` result and `refs.changed` data: one session's whole list.
+public struct RefsList: Codable, Sendable, Equatable {
+    public var session: String
+    public var refs: [SessionRef]
+    public init(session: String, refs: [SessionRef]) { self.session = session; self.refs = refs }
+}
+
+/// #2671: one project of `ledger.projects`: its name and the cwd substrings it claims.
+public struct LedgerProject: Codable, Sendable, Equatable {
+    public var name: String
+    public var paths: [String]
+    public init(name: String, paths: [String]) { self.name = name; self.paths = paths }
+}
+
+/// #2671: `ledger.projects` result.
+public struct LedgerProjects: Codable, Sendable, Equatable {
+    public var rows: [LedgerProject]
+    public init(rows: [LedgerProject]) { self.rows = rows }
+}
+
 /// `sessions.state` data: `{name, from, to, reason, at}`.
 public struct SessionStateChange: Codable, Sendable, Equatable {
     public var name: String

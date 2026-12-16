@@ -121,7 +121,7 @@ final class ExtensionLedgerTests: XCTestCase {
 
     /// One question row as the kit writes it.
     private struct Q {
-        var project = "prosper", qid: String, title: String, status = "OPEN", askedAt: String, session: String? = nil
+        var project = "prosper", qid: String, title: String, status = "OPEN", askedAt: String, session: String? = nil, body = ""
     }
 
     private static func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "''") + "'" }
@@ -144,8 +144,8 @@ final class ExtensionLedgerTests: XCTestCase {
         XCTAssertEqual(Self.exec(db, "BEGIN;"), SQLITE_OK)
         for q in qs {
             let session = q.session.map(Self.quoted) ?? "NULL"
-            let sql = "INSERT INTO questions (project, qid, title, status, asked_at, updated_by, session) VALUES ("
-                + [q.project, q.qid, q.title, q.status, q.askedAt, "worker"].map(Self.quoted).joined(separator: ", ")
+            let sql = "INSERT INTO questions (project, qid, title, status, asked_at, updated_by, body, session) VALUES ("
+                + [q.project, q.qid, q.title, q.status, q.askedAt, "worker", q.body].map(Self.quoted).joined(separator: ", ")
                 + ", \(session));"
             XCTAssertEqual(Self.exec(db, sql), SQLITE_OK, sql)
         }
@@ -186,7 +186,7 @@ final class ExtensionLedgerTests: XCTestCase {
         XCTAssertEqual(ids(out), ["Q3", "Q1", "Q2", "Q5", "Q4"], "OPEN first, then asked_at newest first")
         let q1 = questions(out)?.first { $0["id"]?.stringValue == "Q1" }
         XCTAssertEqual(q1, .object(["id": .string("Q1"), "project": .string("prosper"), "text": .string("old open"),
-                                    "asked_at": .string("2026-12-01T10:00:00Z"), "state": .string("open"),
+                                    "asked_at": .string("2026-12-01T10:00:00Z"), "state": .string("open"), "body": .string(""),
                                     "session": .string("api")]))
         let q4 = questions(out)?.first { $0["id"]?.stringValue == "Q4" }
         XCTAssertEqual(q4?["state"]?.stringValue, "note")
@@ -590,5 +590,105 @@ final class ExtensionLedgerTests: XCTestCase {
         XCTAssertFalse(without.showsLedgerFile, "only an extension that asks for feed.ledger gets the row")
         without.setLedgerFile(file)
         XCTAssertTrue(paths.path(ext) == nil, "and cannot set one")
+    }
+}
+
+// MARK: - body and ledger.projects (#2671)
+
+/// #2671 (Atrium port GAP-8): each ledger.questions row carries its body, at most 8 KB cut at a UTF-8 boundary, and
+/// ledger.projects reads the same file's projects as {rows:[{name, paths}]}, behind feed.ledger. Temp ledgers only.
+extension ExtensionLedgerTests {
+    /// The kit's projects table, verbatim.
+    private static let projectsSchema = """
+        CREATE TABLE projects (name TEXT PRIMARY KEY, alias_of TEXT, paths TEXT NOT NULL DEFAULT '', trailer TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+        """
+
+    /// A ledger with the questions table and a projects table holding `projects` (name, paths).
+    private func makeProjectsLedger(_ projects: [(String, String)], name: String = "projects.sqlite3") -> String {
+        let path = makeLedger([], name: name)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(Self.exec(db, Self.projectsSchema), SQLITE_OK)
+        for (n, p) in projects {
+            let sql = "INSERT INTO projects (name, paths, created_at) VALUES (\(Self.quoted(n)), \(Self.quoted(p)), '2026-12-01');"
+            XCTAssertEqual(Self.exec(db, sql), SQLITE_OK, sql)
+        }
+        return path
+    }
+
+    private func projectRows(_ o: Reply.Outcome) -> [JSONValue]? {
+        guard case .success(let v) = o, case .array(let a)? = v["rows"] else { return nil }
+        return a
+    }
+
+    private func projectsRequest() -> Request { Request(id: "p", op: .ledgerProjects) }
+
+    /// A body under the cap is whole; a longer one is cut to at most 8192 bytes, back to the start of the character the
+    /// cut would split (never part of one); an empty body is "".
+    func testABodyIsCutTo8KAtAUTF8Boundary() async {
+        let r = rig()
+        let long = "x" + String(repeating: "é", count: 5_000)   // 1 + 10,000 bytes: byte 8192 is inside an é
+        let exact = String(repeating: "a", count: ExtensionLedger.maxBodyBytes)
+        let path = makeLedger([
+            Q(qid: "Q1", title: "short", askedAt: "2026-12-03T00:00:00Z", body: "why it matters"),
+            Q(qid: "Q2", title: "long", askedAt: "2026-12-02T00:00:00Z", body: long),
+            Q(qid: "Q3", title: "exact", askedAt: "2026-12-01T00:00:00Z", body: exact),
+        ])
+        XCTAssertTrue(r.paths.set(ext, path))
+        let out = await r.ledger.questions(request(), r.holder)
+        let body: (String) -> String? = { id in self.questions(out)?.first(where: { $0["id"]?.stringValue == id })?["body"]?.stringValue }
+        XCTAssertEqual(body("Q1"), "why it matters")
+        XCTAssertEqual(body("Q2")?.utf8.count, ExtensionLedger.maxBodyBytes - 1, "the split é is left out whole")
+        XCTAssertEqual(body("Q2"), "x" + String(repeating: "é", count: 4_095))
+        XCTAssertEqual(body("Q3"), exact, "exactly 8192 bytes is whole")
+        XCTAssertEqual(ExtensionLedger.utf8Prefix(Array("ab😀".utf8), limit: 5), "ab")
+        XCTAssertEqual(ExtensionLedger.utf8Prefix(Array("ab😀".utf8), limit: 6), "ab😀")
+        XCTAssertEqual(ExtensionLedger.utf8Prefix(Array("ab😀c".utf8), limit: 6), "ab😀")
+        XCTAssertEqual(ExtensionLedger.utf8Prefix([], limit: 5), "")
+    }
+
+    /// ledger.projects: every project by name, paths split from the kit's one-per-line text, trimmed, empty lines out.
+    func testLedgerProjectsAnswersEachProjectsNameAndPaths() async throws {
+        let r = rig()
+        let path = makeProjectsLedger([
+            ("docs", ""),
+            ("api", "/Users/example/api\n  /Users/example/api-qa  \n\n/Users/example/shared\n"),
+        ])
+        XCTAssertTrue(r.paths.set(ext, path))
+        let out = await r.ledger.projects(projectsRequest(), r.holder)
+        XCTAssertEqual(projectRows(out), [
+            .object(["name": .string("api"), "paths": .array([.string("/Users/example/api"), .string("/Users/example/api-qa"),
+                                                               .string("/Users/example/shared")])]),
+            .object(["name": .string("docs"), "paths": .array([])]),
+        ])
+        guard case .success(let v) = out else { return XCTFail("not served") }
+        let typed = try JSONDecoder().decode(LedgerProjects.self, from: JSONEncoder().encode(v))
+        XCTAssertEqual(typed.rows.map(\.name), ["api", "docs"])
+    }
+
+    /// Without feed.ledger ledger.projects is not_granted; no path set is failed with the Settings message; a ledger with
+    /// no projects table is failed with the one unread message; its rate slot is its own (a ledger.questions in the same
+    /// second does not take it), one a second.
+    func testLedgerProjectsIsBehindFeedLedgerWithItsOwnRate() async {
+        let r = rig(grant: false)
+        let hub = ExtensionFeedHub(feeds: r.feeds)
+        let d = ExtensionXPCDispatch.feeds(grants: r.store, audit: nil, hub: hub)
+        let refused = await d.outcome(projectsRequest(), holder: r.holder)
+        XCTAssertEqual(failure(refused)?.code, .notGranted)
+        XCTAssertTrue(r.store.setGrant(r.holder, .feedLedger, true))
+        let noPath = await d.outcome(projectsRequest(), holder: r.holder)
+        XCTAssertEqual(failure(noPath)?.message, ExtensionLedger.noPathMessage)
+        XCTAssertTrue(r.paths.set(ext, makeLedger([], name: "noprojects.sqlite3")))
+        let noTable = await d.outcome(projectsRequest(), holder: r.holder)
+        XCTAssertEqual(failure(noTable)?.message, ExtensionLedger.unreadMessage)
+        r.clock.t += 1
+        XCTAssertTrue(r.paths.set(ext, makeProjectsLedger([("api", "/Users/example/api")])))
+        let q = await d.outcome(request(), holder: r.holder)
+        XCTAssertTrue(questions(q) != nil, "ledger.questions served")
+        let p = await d.outcome(projectsRequest(), holder: r.holder)
+        XCTAssertEqual(projectRows(p)?.count, 1, "ledger.projects served in the same second: its own slot")
+        let again = await d.outcome(projectsRequest(), holder: r.holder)
+        XCTAssertEqual(failure(again)?.code, .rateLimited)
     }
 }

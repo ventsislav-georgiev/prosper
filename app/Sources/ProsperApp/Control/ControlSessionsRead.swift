@@ -10,17 +10,22 @@ enum ControlSessionsRead {
     /// `dch --read <name>` in the session's own socket dir (AgentPromptIO.live's read), under the island's timeout and an
     /// output cap; a cancel SIGTERMs it (XrayPanels.run's way). nil: it timed out or never ran. Never a real dch under
     /// XCTest: rows put a fake.
-    static var readScreen: @Sendable (_ key: AgentSessionKey) async -> Data? = { key in
+    static var readScreen: @Sendable (_ key: AgentSessionKey) async -> Data? = { key in await boundedRead(key) }
+
+    /// readScreen's read: `dch --read <name>` plus `extra` (#2671: sessions.read's `--recent N`), bounded as above.
+    /// nil: it timed out, went over the cap, or never ran (always under XCTest). A dch shim's `read NAME` takes no extra
+    /// words: it answers its screen.
+    nonisolated static func boundedRead(_ key: AgentSessionKey, extra: [String] = [], outputLimit: Int = screenMaxChars * 4) async -> Data? {
         guard NSClassFromString("XCTestCase") == nil else { return nil }
         // #2494: a dch shim's `read NAME` (its "screen" text); else dch's `--read`, unchanged.
         let shim = SessionBackends.shim
         let path = shim?.path ?? DchCommand.dchPath, env = AgentIsland.listEnv(dir: key.dir), child = XrayChild()
-        let args = shim == nil ? ["--read", key.name] : ["read", key.name]
+        let args = shim == nil ? ["--read", key.name] + extra : ["read", key.name]
         let r = await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 DispatchQueue.global(qos: .userInitiated).async {
                     c.resume(returning: XrayPanels.runBounded(child, path, args, env,
-                                                              timeout: DchCommand.islandTimeout, outputLimit: screenMaxChars * 4))
+                                                              timeout: DchCommand.islandTimeout, outputLimit: outputLimit))
                 }
             }
         } onCancel: { child.cancel() }
