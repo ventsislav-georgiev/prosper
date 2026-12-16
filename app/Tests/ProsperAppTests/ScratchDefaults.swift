@@ -1,3 +1,4 @@
+import ProsperLauncher
 import Foundation
 @testable import ProsperEngineKernel
 import XCTest
@@ -326,7 +327,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources).
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
@@ -338,6 +339,8 @@ final class PreferencesScratchStoreTests: XCTestCase {
                       "#2694: the scan reads ProsperShortcuts")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperTerminal/") && $0.lastPathComponent == "PtyChild.swift" },
                       "#2682: the scan reads ProsperTerminal")
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLauncher/") && $0.lastPathComponent == "Quickdirs.swift" },
+                      "#2686: the scan reads ProsperLauncher")
         let rule = /\.\s*(register\s*\(\s*defaults\s*:|setPersistentDomain\b|removePersistentDomain\b|setVolatileDomain\b|removeVolatileDomain\b|addSuite\b|removeSuite\b)/
         var hits: [String] = []
         for url in files where url.pathExtension == "swift" {
@@ -370,7 +373,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources): its stores take their defaults injected.
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
@@ -382,6 +385,8 @@ final class PreferencesScratchStoreTests: XCTestCase {
                       "#2694: the scan reads ProsperShortcuts")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperTerminal/") && $0.lastPathComponent == "PtyChild.swift" },
                       "#2682: the scan reads ProsperTerminal")
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLauncher/") && $0.lastPathComponent == "Quickdirs.swift" },
+                      "#2686: the scan reads ProsperLauncher")
         // #385 (QA #155): matched over the whole comment-stripped file, so a call wrapped across lines
         // (`UserDefaults` / `.standard`, `UserDefaults(` / `suiteName:`) still counts, reported at the
         // line the match starts on. Spellings: `UserDefaults.standard`, a typed `UserDefaults = .standard`,

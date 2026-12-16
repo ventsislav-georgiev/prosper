@@ -175,12 +175,25 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", "ProsperDCH", "CCPoolKeeperCore"],
             linkerSettings: [.linkedFramework("Security")]
         ),
+        // #2686 (docs/prosper-as-library.md section 3 step 12, part 12a): the Launcher component, an internal target (no
+        // product; `package` access): AppIndex, MenuCommandIndex, FileSearchEngine, FileActions, SystemCommands
+        // (QuicklinkStore, ShellRunner, AppLauncher) and Quickdirs, the Mac services behind ProsperCore's launcher seams.
+        // The kernel and ProsperCore; AppKit for NSWorkspace, ApplicationServices for menu commands. Never SwiftUI or
+        // ProsperApp (LauncherTargetTests pins that). CommandRouter and the runner panel stay in the app.
+        .target(
+            name: "ProsperLauncher",
+            dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")],
+            linkerSettings: [
+                .linkedFramework("AppKit"),               // NSWorkspace
+                .linkedFramework("ApplicationServices"), // Accessibility (menu commands)
+            ]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
         .target(
             name: "ProsperEngine",
-            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool"]
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher"]
         ),
         // The actual app.
         .executableTarget(
@@ -210,6 +223,8 @@ let package = Package(
                 "ProsperEngine",
                 // #2644: the account pool component (section 3 step 8).
                 "ProsperAgentPool",
+                // #2686: the Launcher component (section 3 step 12, part 12a).
+                "ProsperLauncher",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -315,7 +330,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

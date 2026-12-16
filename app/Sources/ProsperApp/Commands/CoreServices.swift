@@ -1,17 +1,61 @@
+import AppKit
 import Foundation
 import ProsperCore
+import ProsperLauncher
 
-// The Mac side of ProsperCore's seams (#2557): the shared instances backed by
-// `Preferences.defaults`, the emoji preferences, and the extension registry as
-// the router's `CommandExtensionHost`. The core never reads `Preferences` or the
-// registry itself.
+// The Mac side of ProsperCore's seams (#2557): the emoji preferences and the
+// extension registry as the router's `CommandExtensionHost`. The core never reads
+// `Preferences` or the registry itself. #2686: the shared FrecencyStore and
+// CurrencyService moved to ProsperLauncher (LauncherShared.swift); this file sets
+// the Launcher's seams to the app's viewer and board at launch.
 
-extension FrecencyStore {
-    static let shared = FrecencyStore(defaults: Preferences.defaults, pathState: FrecencyStore.livePathState)
+/// #2686: the app halves of ProsperLauncher's seams. `install()` runs at launch (AppDelegate) and in the rows that
+/// exercise the viewer or the board; `Saved` puts back what a row replaced.
+@MainActor
+enum LauncherSeams {
+    /// The text viewer's rule and intake, the app's board and its document rule, as the launcher reaches them.
+    static func install() {
+        FileActions.viewText = { url, viewable in
+            guard viewable || TextViewerRouting.isDocument(url) else { return false }
+            TextViewerIntake.shared.receive(url)
+            return true
+        }
+        FileActions.copyBoard = { Pasteboard.general }
+        FileSearchEngine.documentRule = { url, types in TextViewerRouting.isDocument(url, typesWithoutExtension: types) }
+    }
+
+    /// The three seams as they were, for a row's tearDown.
+    @MainActor struct Saved {
+        let viewText = FileActions.viewText
+        let copyBoard = FileActions.copyBoard
+        let documentRule = FileSearchEngine.documentRule
+
+        func restore() {
+            FileActions.viewText = viewText
+            FileActions.copyBoard = copyBoard
+            FileSearchEngine.documentRule = documentRule
+        }
+    }
 }
 
-extension CurrencyService {
-    static let shared = CurrencyService(defaults: Preferences.defaults)
+extension QuickdirStore {
+    /// One activation prefix per configured quickdir that has a non-empty prefix,
+    /// each locking the runner into that quickdir's browse listing. Fed to
+    /// `ExtensionRegistry.dynamicModeProvider`. #2686: stays in the app (it builds
+    /// the registry's type) while the store moved to ProsperLauncher.
+    @MainActor
+    static func modeSpecs() -> [ExtensionRegistry.ModeTriggerSpec] {
+        all().compactMap { cfg in
+            let p = cfg.prefix.trimmingCharacters(in: .whitespaces)
+            guard !p.isEmpty else { return nil }
+            return ExtensionRegistry.ModeTriggerSpec(
+                prefix: p + " ",
+                commandID: "quickdirs.run",
+                title: cfg.name,
+                icon: "folder",
+                arg: cfg.name)
+        }
+    }
 }
 
 /// The launcher settings the core reads, straight from `Preferences` on every read.

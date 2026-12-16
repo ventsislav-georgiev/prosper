@@ -1,3 +1,4 @@
+import ProsperLauncher
 import CryptoKit
 import Foundation
 import LuaRuntime

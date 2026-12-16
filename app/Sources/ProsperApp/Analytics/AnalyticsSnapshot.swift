@@ -1,3 +1,4 @@
+import ProsperLauncher
 import Foundation
 
 /// Builds the flat property dictionary sent to Aptabase once a day. Aptabase props

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import os
+import ProsperEngineKernel
 
 /// One configured quickdir: a root directory whose immediate subdirectories are
 /// browsed from the runner, with its own activation prefix and an action template
@@ -10,24 +11,34 @@ import os
 /// e.g. `https://example.com/?repo={name}`) — substituting `{path}` (full path),
 /// `{name}` (directory name), and `{query}` (the trailing filter text). URL
 /// targets are opened via `NSWorkspace`; everything else runs through the shell.
-struct QuickdirConfig: Codable, Equatable, Identifiable, Sendable {
-    var name: String        // display + lookup key, e.g. "projects"
-    var path: String        // root dir, e.g. "~/projects"
-    var prefix: String      // runner mode trigger letters, e.g. "p" (no trailing space)
-    var action: String      // shell command or URL template; {path} {name} {query}
-    var actionLabel: String // action-bar verb, e.g. "Open in VSCode"
+package struct QuickdirConfig: Codable, Equatable, Identifiable, Sendable {
+    package var name: String        // display + lookup key, e.g. "projects"
+    package var path: String        // root dir, e.g. "~/projects"
+    package var prefix: String      // runner mode trigger letters, e.g. "p" (no trailing space)
+    package var action: String      // shell command or URL template; {path} {name} {query}
+    package var actionLabel: String // action-bar verb, e.g. "Open in VSCode"
 
-    var id: String { name }
+    package var id: String { name }
+
+    /// #2686: the memberwise init, spelled out for other modules.
+    package init(name: String, path: String, prefix: String, action: String, actionLabel: String) {
+        self.name = name; self.path = path; self.prefix = prefix; self.action = action; self.actionLabel = actionLabel
+    }
 }
 
 /// One browsable subdirectory surfaced to the runner.
-struct QuickdirHit: Sendable, Equatable, Identifiable {
-    let configName: String  // owning quickdir
-    let name: String        // subdirectory name
-    let path: String        // full expanded path
-    let actionLabel: String // verb shown in the action bar
+package struct QuickdirHit: Sendable, Equatable, Identifiable {
+    package let configName: String  // owning quickdir
+    package let name: String        // subdirectory name
+    package let path: String        // full expanded path
+    package let actionLabel: String // verb shown in the action bar
 
-    var id: String { configName + "/" + name }
+    package var id: String { configName + "/" + name }
+
+    /// #2686: the memberwise init, spelled out for other modules.
+    package init(configName: String, name: String, path: String, actionLabel: String) {
+        self.configName = configName; self.name = name; self.path = path; self.actionLabel = actionLabel
+    }
 }
 
 /// Owns the quickdirs configuration. Storage lives in the SAME namespaced
@@ -38,13 +49,13 @@ struct QuickdirHit: Sendable, Equatable, Identifiable {
 /// Mirrored to a human-editable file at `~/.config/prosper/quickdirs.json` for
 /// export / version-control / bulk-import, reconciled at launch (mirrors the
 /// `QuicklinkStore` design).
-enum QuickdirStore {
-    static let extensionID = "com.prosper.quickdirs"
+package enum QuickdirStore {
+    package static let extensionID = "com.prosper.quickdirs"
     /// The single pref key the Lua extension decodes via `host.prefs.get("dirs")`.
     private static var dirsKey: String { "ext.\(extensionID).dirs" }
     private static var mirrorKey: String { "ext.\(extensionID).diskMirror" }
 
-    static var fileURL: URL {
+    package static var fileURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/prosper/quickdirs.json", isDirectory: false)
     }
@@ -57,8 +68,8 @@ enum QuickdirStore {
     // MARK: - Read / write
 
     /// All configured quickdirs, in saved order.
-    static func all() -> [QuickdirConfig] {
-        guard let raw = Preferences.defaults.string(forKey: dirsKey),
+    package static func all() -> [QuickdirConfig] {
+        guard let raw = AppDefaults.store.string(forKey: dirsKey),
               let data = raw.data(using: .utf8),
               let items = try? JSONDecoder().decode([QuickdirConfig].self, from: data)
         else { return [] }
@@ -66,14 +77,14 @@ enum QuickdirStore {
     }
 
     /// Replace the whole set (used by the config UI), persisting to prefs + file.
-    static func replaceAll(_ items: [QuickdirConfig]) {
+    package static func replaceAll(_ items: [QuickdirConfig]) {
         let cleaned = items.map { sanitize($0) }
         store(cleaned)
         writeFile(cleaned)
     }
 
     /// Upsert by `name` (renaming removes the old key). Used by `qd add`.
-    static func save(_ config: QuickdirConfig) {
+    package static func save(_ config: QuickdirConfig) {
         let c = sanitize(config)
         guard !c.name.isEmpty, !c.path.isEmpty else { return }
         var items = all().filter { $0.name.caseInsensitiveCompare(c.name) != .orderedSame }
@@ -84,7 +95,7 @@ enum QuickdirStore {
     }
 
     /// Remove by name (no-op if absent).
-    static func remove(name: String) {
+    package static func remove(name: String) {
         let key = name.trimmingCharacters(in: .whitespaces)
         let items = all().filter { $0.name.caseInsensitiveCompare(key) != .orderedSame }
         store(items)
@@ -104,14 +115,14 @@ enum QuickdirStore {
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(items),
               let json = String(data: data, encoding: .utf8) else { return }
-        Preferences.defaults.set(json, forKey: dirsKey)
+        AppDefaults.store.set(json, forKey: dirsKey)
     }
 
     // MARK: - Lookup / listing
 
     /// Resolve a typed token (a quickdir's name OR its prefix, case-insensitive)
     /// to its config. Prefix matches win over name matches.
-    static func config(forToken token: String) -> QuickdirConfig? {
+    package static func config(forToken token: String) -> QuickdirConfig? {
         let t = token.trimmingCharacters(in: .whitespaces).lowercased()
         guard !t.isEmpty else { return nil }
         let items = all()
@@ -119,16 +130,16 @@ enum QuickdirStore {
             ?? items.first { $0.name.lowercased() == t }
     }
 
-    static func config(named name: String) -> QuickdirConfig? {
+    package static func config(named name: String) -> QuickdirConfig? {
         all().first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     /// #985 test seam: how many folder listings were asked for (a row proves an off extension asks for none).
-    static let listingCalls = OSAllocatedUnfairLock(initialState: 0)
+    package static let listingCalls = OSAllocatedUnfairLock(initialState: 0)
 
     /// Immediate subdirectories of a quickdir's root, filtered (case-insensitive
     /// contains) by `filter`, sorted by name.
-    static func listing(config: QuickdirConfig, filter: String) -> [QuickdirHit] {
+    package static func listing(config: QuickdirConfig, filter: String) -> [QuickdirHit] {
         listingCalls.withLock { $0 += 1 }
         let expanded = (config.path as NSString).expandingTildeInPath
         guard !expanded.isEmpty,
@@ -152,7 +163,7 @@ enum QuickdirStore {
 
     /// Substitute `{path}` / `{name}` / `{query}` (any case) in the action
     /// template, URL-encoding when the action is a URL.
-    static func resolvedAction(_ config: QuickdirConfig, dirPath: String, dirName: String, query: String) -> String {
+    package static func resolvedAction(_ config: QuickdirConfig, dirPath: String, dirName: String, query: String) -> String {
         let isURL = config.action.contains("://")
         func enc(_ s: String) -> String { isURL ? urlEncode(s) : s }
         var out = config.action
@@ -168,7 +179,7 @@ enum QuickdirStore {
     /// Run a quickdir's action against the selected directory: open URLs through
     /// `NSWorkspace`, otherwise run the shell command on a background queue.
     @MainActor
-    static func run(hit: QuickdirHit, query: String) {
+    package static func run(hit: QuickdirHit, query: String) {
         guard let config = config(named: hit.configName) else { return }
         // No action configured → reveal the directory in Finder.
         guard !config.action.isEmpty else {
@@ -190,33 +201,14 @@ enum QuickdirStore {
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
-    // MARK: - Dynamic mode triggers
-
-    /// One activation prefix per configured quickdir that has a non-empty prefix,
-    /// each locking the runner into that quickdir's browse listing. Fed to
-    /// `ExtensionRegistry.dynamicModeProvider`.
-    @MainActor
-    static func modeSpecs() -> [ExtensionRegistry.ModeTriggerSpec] {
-        all().compactMap { cfg in
-            let p = cfg.prefix.trimmingCharacters(in: .whitespaces)
-            guard !p.isEmpty else { return nil }
-            return ExtensionRegistry.ModeTriggerSpec(
-                prefix: p + " ",
-                commandID: "quickdirs.run",
-                title: cfg.name,
-                icon: "folder",
-                arg: cfg.name)
-        }
-    }
-
     // MARK: - Disk sync
 
     /// Reconcile the on-disk file with prefs. Call once at launch. The file wins
     /// when it changed externally since we last wrote it; otherwise prefs win.
-    static func bootstrap() {
+    package static func bootstrap() {
         let onDisk = (try? String(contentsOf: fileURL, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let mirror = Preferences.defaults.string(forKey: mirrorKey)
+        let mirror = AppDefaults.store.string(forKey: mirrorKey)
         if let onDisk, !onDisk.isEmpty, onDisk != mirror,
            let data = onDisk.data(using: .utf8),
            let doc = try? JSONDecoder().decode(Document.self, from: data) {
@@ -236,6 +228,6 @@ enum QuickdirStore {
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? json.write(to: fileURL, atomically: true, encoding: .utf8)
-        Preferences.defaults.set(json, forKey: mirrorKey)
+        AppDefaults.store.set(json, forKey: mirrorKey)
     }
 }

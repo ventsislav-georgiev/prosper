@@ -1,3 +1,4 @@
+import ProsperLauncher
 import XCTest
 @testable import ProsperApp
 import ProsperCore
@@ -6,7 +7,7 @@ import ProsperCore
 /// read, which can disagree with Spotlight on a name with no extension); the viewer's own refusal answers
 /// for a non-text file. The viewer window is never built: the intake's `show` is a recorder.
 @MainActor
-final class FileSearchViewTrustTests: XCTestCase {
+final class FileSearchViewTrustTests: LauncherSeamsTestCase {
 
     /// An extensionless file of `bytes` in the row's own tempDir, and what the intake was asked to show.
     private func act(_ name: String, _ bytes: [UInt8], viewable: Bool) throws -> (url: URL, handled: Bool, shown: [String]) {
@@ -85,7 +86,7 @@ final class FileSearchViewTrustTests: XCTestCase {
 
 /// #1164 round 2: the runner's mark, and the trust given to a marked path with a non-text extension.
 @MainActor
-final class FileSearchViewTrustRunnerTests: XCTestCase {
+final class FileSearchViewTrustRunnerTests: LauncherSeamsTestCase {
     private let filesMode = RunnerMode.ext(id: "files.run", title: "Find Files", icon: "doc.text.magnifyingglass")
     private let bundled: (String) -> (extensionID: String, isSystem: Bool)? = { $0 == "files.run" ? ("com.prosper.files", true) : nil }
 

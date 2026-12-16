@@ -6,8 +6,9 @@ import ProsperCore
 // source (the application folders and the Info.plist reads) and forwards the rest.
 
 /// The Mac `AppCatalogSource`: the application folders `AppIndex.scan` walks.
-struct MacAppCatalogSource: AppCatalogSource {
-    func scan() -> [AppEntry] { AppIndex.scan() }
+package struct MacAppCatalogSource: AppCatalogSource {
+    package init() {}
+    package func scan() -> [AppEntry] { AppIndex.scan() }
 }
 
 /// Indexes installed applications across the standard macOS locations and ranks
@@ -21,19 +22,19 @@ struct MacAppCatalogSource: AppCatalogSource {
 /// table for renamed/aliased system apps (e.g. the old "System Preferences" is now
 /// "System Settings" on macOS 13+).
 @MainActor
-final class AppIndex {
-    static let shared = AppIndex()
+package final class AppIndex {
+    package static let shared = AppIndex()
 
     /// The core catalog over the Mac folders: the list, its lowercased cache, the
     /// alias table and the build age live there; the members below forward to it.
     private let catalog = AppCatalog(source: MacAppCatalogSource())
 
-    var apps: [AppEntry] { catalog.apps }
+    package var apps: [AppEntry] { catalog.apps }
 
     /// Directories scanned for `.app` bundles. Top level of each plus the
     /// `Utilities` subfolders — deep recursion is avoided (large apps bundle
     /// dozens of helper `.app`s inside `Contents/`, which must not appear here).
-    nonisolated static let searchDirs: [String] = {
+    package nonisolated static let searchDirs: [String] = {
         let home = NSHomeDirectory()
         return [
             "/Applications",
@@ -50,7 +51,7 @@ final class AppIndex {
     /// found. Only a single level is descended and `.app` bundles are never
     /// entered, so this stays cheap and never surfaces helper apps from inside a
     /// bundle's `Contents/`.
-    nonisolated static let nestedRoots: [String] = {
+    package nonisolated static let nestedRoots: [String] = {
         let home = NSHomeDirectory()
         return [
             "/Applications",
@@ -63,27 +64,27 @@ final class AppIndex {
     /// scanned wholesale — it holds dozens of internal helper apps (Dock,
     /// Spotlight, loginwindow, …) that must not flood the launcher — so the few
     /// user-facing ones are listed explicitly.
-    nonisolated static let extraAppPaths: [String] = [
+    package nonisolated static let extraAppPaths: [String] = [
         "/System/Library/CoreServices/Finder.app",
     ]
 
     /// Builds (or rebuilds, if older than `maxAge`) the app index.
     @discardableResult
-    func ensureBuilt(maxAge: TimeInterval = 300) -> [AppEntry] {
+    package func ensureBuilt(maxAge: TimeInterval = 300) -> [AppEntry] {
         catalog.ensureBuilt(maxAge: maxAge)
     }
 
     /// Ranked app matches for `query` (best first). Empty when nothing matches.
-    func search(_ query: String, limit: Int = 6) -> [AppEntry] {
+    package func search(_ query: String, limit: Int = 6) -> [AppEntry] {
         catalog.search(query, limit: limit)
     }
 
     /// The single best match for `query`, or nil.
-    func best(_ query: String) -> AppEntry? { catalog.best(query) }
+    package func best(_ query: String) -> AppEntry? { catalog.best(query) }
 
     /// The full built index plus its parallel lowercased-name array (see
     /// `AppCatalog.entriesWithLower`).
-    func entriesWithLower() -> (apps: [AppEntry], lower: [String]) {
+    package func entriesWithLower() -> (apps: [AppEntry], lower: [String]) {
         catalog.entriesWithLower()
     }
 
@@ -94,7 +95,7 @@ final class AppIndex {
     /// `Wrapper/X.app`, whose plist is flat). Never `Bundle(url:)`: that registers every
     /// scanned app in `Bundle.allBundles` for the life of the process. A missing, oversized
     /// or malformed plist gives nil, which is what `Bundle(url:)?.bundleIdentifier` gave.
-    nonisolated static func bundleIdentifier(ofApp path: String) -> String? {
+    package nonisolated static func bundleIdentifier(ofApp path: String) -> String? {
         for rel in ["Contents/Info.plist", "WrappedBundle/Info.plist"] {
             if let id = bundleIdentifier(inPlist: (path as NSString).appendingPathComponent(rel)) { return id }
         }
@@ -111,11 +112,11 @@ final class AppIndex {
               let id = (obj as? [String: Any])?["CFBundleIdentifier"] as? String else { return nil }
         return id
     }
-    nonisolated static let maxInfoPlistBytes = 1_048_576
+    package nonisolated static let maxInfoPlistBytes = 1_048_576
 
     /// Test seam: install a prebuilt list (e.g. a scan of a fake tree) so the shared
     /// index never walks the real application folders; nil forgets it.
-    func install(apps list: [AppEntry]?) {
+    package func install(apps list: [AppEntry]?) {
         catalog.install(apps: list)
     }
 
@@ -129,7 +130,7 @@ final class AppIndex {
     /// output order. Search is unaffected too: `rank` / `SearchScore.before` sort by
     /// score with their own tie-breaks, so this only makes equal-score ties
     /// deterministic instead of dependent on directory enumeration.
-    nonisolated static func scan(dirs: [String] = searchDirs,
+    package nonisolated static func scan(dirs: [String] = searchDirs,
                                  nested: [String] = nestedRoots,
                                  extraPaths: [String] = extraAppPaths) -> [AppEntry] {
         let fm = FileManager.default
@@ -176,14 +177,14 @@ final class AppIndex {
     }
 
     /// Ranks `apps` against `query` (the body lives in `AppCatalog.rank`, #2573).
-    nonisolated static func rank(query: String, in apps: [AppEntry], limit: Int) -> [AppEntry] {
+    package nonisolated static func rank(query: String, in apps: [AppEntry], limit: Int) -> [AppEntry] {
         AppCatalog.rank(query: query, in: apps, limit: limit)
     }
 
     /// Classic fuzzy subsequence test: are all chars of `needle` found in
     /// `haystack` in order (not necessarily contiguous)? The body lives in
     /// ProsperCore's `SearchScore.isSubsequence` (#2557).
-    nonisolated static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
+    package nonisolated static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
         SearchScore.isSubsequence(needle, of: haystack)
     }
 }

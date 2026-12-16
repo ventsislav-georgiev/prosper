@@ -20,7 +20,7 @@
   },
   {
    "name": "install-forwards-an-empty-list",
-   "file": "app/Sources/ProsperApp/Commands/AppIndex.swift",
+   "file": "app/Sources/ProsperLauncher/AppIndex.swift",
    "old": "        catalog.install(apps: list)\n",
    "new": "        catalog.install(apps: list.map { _ in [] })\n",
    "expect": "killed",

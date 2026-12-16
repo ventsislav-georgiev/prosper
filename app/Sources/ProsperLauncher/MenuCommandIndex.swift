@@ -12,24 +12,29 @@ import ApplicationServices
 /// One pressable menu item of the frontmost app, without the `AXUIElement` — the
 /// element lives in `MenuCommandIndex`'s parallel store so this type stays pure
 /// and testable, and so a row that outlives its generation can't press anything.
-struct MenuCommand: Codable, Equatable {
+package struct MenuCommand: Codable, Equatable {
     /// `"<generation>:<index>"` — see `MenuCommandIndex.decodeIndex`.
-    let id: String
+    package let id: String
     /// Menu path above the item, e.g. `["Format", "Font"]`.
-    let path: [String]
-    let title: String
+    package let path: [String]
+    package let title: String
     /// Formatted glyphs, e.g. `"⇧⌘E"`. nil when the item has no key equivalent.
-    let shortcut: String?
+    package let shortcut: String?
 
     /// `Format › Font › Bold` — the palette's secondary line and the extension's subtitle.
-    var breadcrumb: String { (path + [title]).joined(separator: " › ") }
+    package var breadcrumb: String { (path + [title]).joined(separator: " › ") }
+
+    /// #2686: the memberwise init, spelled out for other modules.
+    package init(id: String, path: [String], title: String, shortcut: String?) {
+        self.id = id; self.path = path; self.title = title; self.shortcut = shortcut
+    }
 }
 
 /// Turns AX's `AXMenuItemCmdChar` / `AXMenuItemCmdModifiers` pair into glyphs.
-enum MenuShortcut {
+package enum MenuShortcut {
     /// Modifier bitmask, upstream's: bit0 ⇧, bit1 ⌥, bit2 ⌃, and bit3 *set* means
     /// the item has **no** ⌘ — the mask records the absence, not the presence.
-    static func format(char: String?, modifiers: Int) -> String? {
+    package static func format(char: String?, modifiers: Int) -> String? {
         guard let char, !char.isEmpty else { return nil }
         var glyphs = ""
         if modifiers & 0x04 != 0 { glyphs += "⌃" }
@@ -48,27 +53,30 @@ enum MenuShortcut {
 /// warm inside the TTL is a no-op, which is what makes calling it from `present()`
 /// on every open cheap.
 @MainActor
-final class MenuCommandIndex {
-    static let shared = MenuCommandIndex()
+package final class MenuCommandIndex {
+    package static let shared = MenuCommandIndex()
+
+    /// #2686: spelled out so the rows (another module) can build a fresh index.
+    package init() {}
 
     /// Reserved row-action id shared by the palette rows and `host.menus.press`.
-    nonisolated static let pressActionID = "menus.press"
+    package nonisolated static let pressActionID = "menus.press"
 
     /// Upstream's caps.
-    nonisolated static let maximumDepth = 4
-    nonisolated static let maximumItems = 400
-    nonisolated static let axTimeout: Float = 0.35
+    package nonisolated static let maximumDepth = 4
+    package nonisolated static let maximumItems = 400
+    package nonisolated static let axTimeout: Float = 0.35
     /// Upstream's cache lifetime. A menu bar changes with the app's own state
     /// (Undo greying out, a Window list growing), so it can't be cached forever.
-    nonisolated static let ttl: TimeInterval = 8
+    package nonisolated static let ttl: TimeInterval = 8
     /// Settling delay between reactivating the target app and pressing the item.
     /// ponytail: a constant, not a handshake — bump it if presses land early.
-    nonisolated static let activationSettle: TimeInterval = 0.06
+    package nonisolated static let activationSettle: TimeInterval = 0.06
 
     private(set) var generation = 0
     /// Localized name of the app the current rows belong to — the palette prefixes
     /// row subtitles with it. Resolved once per walk, not per keystroke.
-    private(set) var appName = ""
+    package private(set) var appName = ""
     private var pid: pid_t?
     private var rows: [MenuCommand] = []
     private var elements: [AXUIElement] = []
@@ -77,7 +85,7 @@ final class MenuCommandIndex {
 
     /// True when a walk for `requested` would produce anything new.
     /// Pure so the cache policy is testable without an AX tree.
-    nonisolated static func needsWalk(requested: pid_t, cached: pid_t?, loadedAt: Date,
+    package nonisolated static func needsWalk(requested: pid_t, cached: pid_t?, loadedAt: Date,
                           loading: Bool, now: Date) -> Bool {
         if loading { return false }
         if cached != requested { return true }
@@ -88,7 +96,7 @@ final class MenuCommandIndex {
     /// generation the index has since replaced. Pure; the stale check is the whole
     /// point of the generation prefix — index 12 of the previous app's File menu is
     /// a different command than index 12 of this one.
-    nonisolated static func decodeIndex(_ id: String, generation: Int) -> Int? {
+    package nonisolated static func decodeIndex(_ id: String, generation: Int) -> Int? {
         let parts = id.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2,
               let gen = Int(parts[0]), let idx = Int(parts[1]),
@@ -98,7 +106,7 @@ final class MenuCommandIndex {
 
     /// Kicks off a background walk of `pid`'s menu bar unless the cache is still
     /// fresh or a walk is already in flight. Returns immediately.
-    func warm(pid: pid_t?) {
+    package func warm(pid: pid_t?) {
         guard let pid,
               Self.needsWalk(requested: pid, cached: self.pid, loadedAt: loadedAt,
                              loading: loading, now: Date()) else { return }
@@ -127,10 +135,10 @@ final class MenuCommandIndex {
 
     /// Whatever the last completed walk produced. Empty until then — the palette
     /// simply shows no menu rows on the first keystrokes after opening.
-    func cached() -> [MenuCommand] { rows }
+    package func cached() -> [MenuCommand] { rows }
 
     /// `cached()` as a JSON array, for `host.menus.list()`.
-    func cachedJSON() -> String {
+    package func cachedJSON() -> String {
         guard let data = try? JSONEncoder().encode(rows),
               let json = String(data: data, encoding: .utf8) else { return "[]" }
         return json
@@ -140,7 +148,7 @@ final class MenuCommandIndex {
     /// unknown; true means the press was dispatched (AX runs off the main actor,
     /// so the item's own success isn't awaited).
     @discardableResult
-    func press(id: String) -> Bool {
+    package func press(id: String) -> Bool {
         guard let idx = Self.decodeIndex(id, generation: generation),
               idx < elements.count else { return false }
         let element = elements[idx]

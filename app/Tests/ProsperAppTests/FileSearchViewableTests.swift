@@ -1,3 +1,4 @@
+import ProsperLauncher
 import XCTest
 @testable import ProsperApp
 import ProsperCore
@@ -7,7 +8,7 @@ import ProsperCore
 /// offers "Open in Prosper" exactly on viewable hits. Values only: no Spotlight, no window, nothing opened.
 /// Type trees are literals (a type differs between macOS versions), never asked of the system.
 @MainActor
-final class FileSearchViewableTests: XCTestCase {
+final class FileSearchViewableTests: LauncherSeamsTestCase {
 
     private static let home = "/Users/example"
     private static let plainText = ["public.plain-text", "public.text", "public.data", "public.item", "public.content"]

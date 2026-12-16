@@ -84,8 +84,12 @@ final class ExtensionReservedIDTests: XCTestCase {
         let pool = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperAgentPool"), includingPropertiesForKeys: nil)?
             .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
         XCTAssertTrue(pool.contains { $0.lastPathComponent == "AgentPoolCore.swift" }, "the scan read ProsperAgentPool's sources")
+        // #2686: ProsperLauncher's too.
+        let launcher = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperLauncher"), includingPropertiesForKeys: nil)?
+            .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(launcher.contains { $0.lastPathComponent == "FileActions.swift" }, "the scan read ProsperLauncher's sources")
         let app = (fm.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-        for url in app + kernel + dch + shortcuts + terminal + pool where url.pathExtension == "swift" {
+        for url in app + kernel + dch + shortcuts + terminal + pool + launcher where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { !$0.drop(while: { $0 == " " }).hasPrefix("//") }.joined(separator: "\n")
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

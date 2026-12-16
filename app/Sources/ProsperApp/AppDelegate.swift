@@ -1,3 +1,4 @@
+import ProsperLauncher
 import AppKit
 import ProsperAgentPool
 import ProsperDCH
@@ -89,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // #2690: ProsperDCH's seams that reach ProsperApp's code (DchBackend.naming, DchCommand.transportCheck), first.
         ProsperDCHWiring.install()
+        // #2686: ProsperLauncher's seams (the text viewer, the board, the viewer's document rule).
+        LauncherSeams.install()
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus
         // through the inline-completion pipeline directly, writes JSON, and

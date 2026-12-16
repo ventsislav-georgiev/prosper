@@ -1,3 +1,4 @@
+import ProsperLauncher
 import XCTest
 import Carbon
 @testable import ProsperApp

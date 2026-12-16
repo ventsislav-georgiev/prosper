@@ -1,3 +1,4 @@
+import ProsperLauncher
 import AppKit
 import ProsperDCH
 import ApplicationServices

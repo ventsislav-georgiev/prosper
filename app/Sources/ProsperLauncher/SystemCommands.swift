@@ -1,11 +1,12 @@
 import AppKit
 import ProsperCore
+import ProsperEngineKernel
 
 /// Base64 encode/decode helper for the runner.
-enum Base64Tool {
+package enum Base64Tool {
     /// `base64 <text>` → encoded; `unbase64 <text>` / `base64d <text>` → decoded.
     /// Returns (label, value) or nil if the prefix doesn't match.
-    static func run(_ input: String) -> (label: String, value: String)? {
+    package static func run(_ input: String) -> (label: String, value: String)? {
         let lower = input.lowercased()
         if let body = strip(input, prefixes: ["base64 ", "b64 "]) {
             return ("Base64 encode", Data(body.utf8).base64EncodedString())
@@ -36,10 +37,10 @@ enum Base64Tool {
 /// names work — "System Preferences" resolves to the shipping "System Settings",
 /// "calc" → Calculator, partial names → best match. Falls back to LaunchServices
 /// bundle-id / exact-path lookup so an explicit bundle id still works.
-enum AppLauncher {
+package enum AppLauncher {
     /// Returns the launched app's display name, or nil if not found.
     @MainActor
-    static func launch(named raw: String) -> String? {
+    package static func launch(named raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return nil }
 
@@ -68,7 +69,7 @@ enum AppLauncher {
 
     /// Launches a resolved app bundle URL.
     @MainActor
-    static func open(_ url: URL) {
+    package static func open(_ url: URL) {
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }
@@ -79,36 +80,36 @@ enum AppLauncher {
 /// the cancel kills zsh's whole process group (TERM, SIGKILL after 1 s), so neither zsh
 /// nor anything it started outlives the extension's timeout (unless the call opts out
 /// with `keep_running`).
-enum ShellRunner {
+package enum ShellRunner {
     /// Captured output stops at the cap. Past it the pipe is still read and discarded, so a
     /// `> cmd` with a lot of output still finishes its side effects, but only up to
     /// `drainCap` bytes in all: then the read end is closed and the writer gets SIGPIPE,
     /// as under `| head` (#1026: `> yes` drained forever). `> cmd` is read by a human: 1 MiB
     /// plus the marker. host.shell.run output is parsed (bookmarks JSON), so its cap is a
     /// memory guard only and truncation is reported as a flag, never in the text.
-    static let outputCap = 1 << 20
-    static let hostOutputCap = 64 << 20
-    static let drainCap = 256 << 20
-    static let truncationMarker = "[output truncated at 1 MiB]"
+    package static let outputCap = 1 << 20
+    package static let hostOutputCap = 64 << 20
+    package static let drainCap = 256 << 20
+    package static let truncationMarker = "[output truncated at 1 MiB]"
     /// Tests never run a real login shell (it sources the operator's zprofile).
-    static let shellFlag = loginFlag(underTest: NSClassFromString("XCTestCase") != nil)
-    static func loginFlag(underTest: Bool) -> String { underTest ? "-c" : "-lc" }
+    package static let shellFlag = loginFlag(underTest: NSClassFromString("XCTestCase") != nil)
+    package static func loginFlag(underTest: Bool) -> String { underTest ? "-c" : "-lc" }
     /// Test seam (#1026): the environment zsh gets, so a test points ZDOTDIR and HOME at a
     /// dir it made and zsh reads no real dotfile. nil (production): inherit ours.
-    nonisolated(unsafe) static var testEnvironment: [String: String]?
+    package nonisolated(unsafe) static var testEnvironment: [String: String]?
     /// How zsh ended (#1055): its exit status, or the signal that killed it.
-    enum Exit: Equatable, Sendable {
+    package enum Exit: Equatable, Sendable {
         case exit(Int32)
         case signal(Int32)
     }
 
     /// `> cmd`: 1 MiB, marker appended on truncation.
-    static func run(_ command: String) async -> String {
+    package static func run(_ command: String) async -> String {
         let r = await run(command, cap: outputCap)
         return r.truncated ? r.text + "\n" + truncationMarker : r.text
     }
 
-    static func run(_ command: String, cap: Int,
+    package static func run(_ command: String, cap: Int,
                     shellFlag: String = ShellRunner.shellFlag) async -> (text: String, truncated: Bool, exit: Exit?) {
         let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
         // exit nil = nothing ran: a blank command, a cancel before the spawn, zsh not launched.
@@ -140,7 +141,7 @@ enum ShellRunner {
             let pid = self.pid
             lock.unlock()
             // Foundation spawns the child as its own group leader (ProcessGroupKillTests).
-            if pid > 0 { CodexHarness.killGroup(pid, grace: 1) }
+            if pid > 0 { ProcessGroups.killGroup(pid, grace: 1) }
         }
 
         func execute(_ cmd: String, cap: Int, shellFlag: String,
@@ -225,7 +226,7 @@ enum ShellRunner {
 /// edited externally since we last wrote it, the file wins and is imported into
 /// UserDefaults; otherwise UserDefaults wins and the file is rewritten (capturing
 /// `ql add` / dialog edits made since the last launch).
-enum QuicklinkStore {
+package enum QuicklinkStore {
     private static let extensionID = "com.prosper.quicklinks"
     private static var linksKey: String { "ext.\(extensionID).links" }
     private static var descriptionsKey: String { "ext.\(extensionID).descriptions" }
@@ -233,16 +234,21 @@ enum QuicklinkStore {
     private static var mirrorKey: String { "ext.\(extensionID).diskMirror" }
 
     /// Human-editable export/import file: `~/.config/prosper/quicklinks.json`.
-    static var fileURL: URL {
+    package static var fileURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/prosper/quicklinks.json", isDirectory: false)
     }
 
     /// One on-disk entry. `description` is optional for friendlier hand-editing.
-    struct Entry: Codable {
-        let name: String
-        let url: String
-        var description: String?
+    package struct Entry: Codable {
+        package let name: String
+        package let url: String
+        package var description: String?
+
+        /// #2686: the memberwise init, spelled out for other modules.
+        package init(name: String, url: String, description: String? = nil) {
+            self.name = name; self.url = url; self.description = description
+        }
     }
     private struct Document: Codable {
         var version: Int = 1
@@ -251,7 +257,7 @@ enum QuicklinkStore {
 
     /// Saves (or overwrites) a quicklink. `name` is the lookup key used by
     /// `ql <name>`; `target` is a URL / path / deeplink (may contain `{query}`).
-    static func save(name: String, target: String, description: String) {
+    package static func save(name: String, target: String, description: String) {
         let key = name.trimmingCharacters(in: .whitespaces)
         let value = target.trimmingCharacters(in: .whitespaces)
         guard !key.isEmpty, !value.isEmpty else { return }
@@ -271,7 +277,7 @@ enum QuicklinkStore {
     /// Replaces the entire set (used by the Settings config UI). Entries missing a
     /// name or target are dropped; a rename is just a different key here, so the
     /// old key disappears with no separate remove step.
-    static func replaceAll(_ items: [QuicklinkHit]) {
+    package static func replaceAll(_ items: [QuicklinkHit]) {
         var links: [String: String] = [:]
         var descs: [String: String] = [:]
         for item in items {
@@ -290,7 +296,7 @@ enum QuicklinkStore {
     // MARK: - Read / search / delete (runner UI)
 
     /// All saved quicklinks, sorted by name.
-    static func all() -> [QuicklinkHit] {
+    package static func all() -> [QuicklinkHit] {
         let links = load(linksKey)
         let descs = load(descriptionsKey)
         return links.keys.sorted().map {
@@ -300,7 +306,7 @@ enum QuicklinkStore {
 
     /// Quicklinks whose name (or description) contains `query`, case-insensitively.
     /// An empty query returns all. Name matches sort before description-only matches.
-    static func search(_ query: String) -> [QuicklinkHit] {
+    package static func search(_ query: String) -> [QuicklinkHit] {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         let items = all()
         guard !needle.isEmpty else { return items }
@@ -314,14 +320,14 @@ enum QuicklinkStore {
     /// Quicklinks whose NAME contains `query`, case-insensitively. Used by the
     /// bare-name launcher path (no `ql` verb): name-only keeps it predictable and
     /// avoids description matches shadowing app search. Empty query → none.
-    static func nameMatches(_ query: String) -> [QuicklinkHit] {
+    package static func nameMatches(_ query: String) -> [QuicklinkHit] {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return [] }
         return all().filter { $0.name.lowercased().contains(needle) }
     }
 
     /// Deletes a quicklink by name (no-op if absent) and rewrites the disk file.
-    static func remove(name: String) {
+    package static func remove(name: String) {
         let key = name.trimmingCharacters(in: .whitespaces)
         guard !key.isEmpty else { return }
         var links = load(linksKey)
@@ -336,7 +342,7 @@ enum QuicklinkStore {
 
     /// Substitutes `{query}` / `{Query}` / `{argument}` (any case) in a target with
     /// `query`, percent-encoding when the target is a URL. Mirrors the Lua opener.
-    static func resolve(target: String, query: String) -> String {
+    package static func resolve(target: String, query: String) -> String {
         let isURL = target.contains("://")
         let value = isURL ? urlEncode(query) : query
         var out = target
@@ -357,9 +363,9 @@ enum QuicklinkStore {
     // MARK: - Disk sync
 
     /// Reconciles the on-disk file with UserDefaults. Call once at launch.
-    static func bootstrap() {
+    package static func bootstrap() {
         let onDisk = readFileRaw()
-        let mirror = Preferences.defaults.string(forKey: mirrorKey)
+        let mirror = AppDefaults.store.string(forKey: mirrorKey)
 
         if let onDisk, onDisk != mirror {
             // The file changed since we last wrote it → an external edit / import.
@@ -401,7 +407,7 @@ enum QuicklinkStore {
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try json.write(to: url, atomically: true, encoding: .utf8)
-            Preferences.defaults.set(json, forKey: mirrorKey)
+            AppDefaults.store.set(json, forKey: mirrorKey)
         } catch {
             NSLog("prosper: failed to write quicklinks.json: \(error)")
         }
@@ -419,7 +425,7 @@ enum QuicklinkStore {
     // MARK: - UserDefaults maps (what the Lua extension reads)
 
     private static func load(_ key: String) -> [String: String] {
-        guard let raw = Preferences.defaults.string(forKey: key),
+        guard let raw = AppDefaults.store.string(forKey: key),
               let data = raw.data(using: .utf8),
               let map = try? JSONDecoder().decode([String: String].self, from: data)
         else { return [:] }
@@ -429,6 +435,6 @@ enum QuicklinkStore {
     private static func store(_ map: [String: String], _ key: String) {
         guard let data = try? JSONEncoder().encode(map),
               let json = String(data: data, encoding: .utf8) else { return }
-        Preferences.defaults.set(json, forKey: key)
+        AppDefaults.store.set(json, forKey: key)
     }
 }

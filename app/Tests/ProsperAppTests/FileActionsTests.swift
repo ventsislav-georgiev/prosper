@@ -1,3 +1,4 @@
+import ProsperLauncher
 import XCTest
 @testable import ProsperApp
 import ProsperCore
@@ -6,7 +7,7 @@ import ProsperCore
 /// operations (NSWorkspace open/reveal, pasteboard, trash, qlmanage) are thin
 /// `@MainActor` wrappers verified by QA / e2e; here we lock the dispatch rules
 /// the runner and host depend on.
-final class FileActionsTests: XCTestCase {
+final class FileActionsTests: LauncherSeamsTestCase {
 
     func testBuiltInIdsRecognized() {
         for id in [FileActions.ID.open, FileActions.ID.reveal, FileActions.ID.quickLook,
@@ -65,7 +66,7 @@ final class FileActionsTests: XCTestCase {
 /// #1106 (design #1105 D4): the shipped `files` extension offers "Open in Prosper" (file.view) only
 /// on rows the search marked viewable (#1148), after Reveal, and the native action opens only a text document.
 @MainActor
-final class FileActionsViewRowTests: XCTestCase {
+final class FileActionsViewRowTests: LauncherSeamsTestCase {
 
     /// Host services whose Spotlight search returns `rows`; nothing else does anything.
     private final class RowServices: ExtensionHostServices, @unchecked Sendable {
@@ -213,7 +214,7 @@ final class MockFileActionPerformer: FileActionPerforming, @unchecked Sendable {
 /// The dispatcher couples an action to its side effects (perform + frecency bump);
 /// tested here with a mock performer and an isolated frecency store.
 @MainActor
-final class FileActionDispatcherTests: XCTestCase {
+final class FileActionDispatcherTests: LauncherSeamsTestCase {
 
     private func isolatedFrecency() -> FrecencyStore {
         let d = scratchDefaults("dispatch-frecency")

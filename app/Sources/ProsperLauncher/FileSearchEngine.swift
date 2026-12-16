@@ -11,32 +11,39 @@ import UniformTypeIdentifiers
 /// content-type tree) directly — no subprocess, no per-file `stat` — honors
 /// Spotlight scope constants, and can stream **live** result updates for a future
 /// incremental-results enhancement. Read-only — it never touches the matched files.
-enum FileSearchEngine {
+package enum FileSearchEngine {
 
     /// Default search scope: the user's home folder (Alfred's default), keeping
     /// results off the noisy system / cache trees. Overridden by an `in:` filter.
-    static var defaultScope: String { NSHomeDirectory() }
+    package static var defaultScope: String { NSHomeDirectory() }
 
-    static let maxResults = 15
-    static let maxCandidates = 250
+    package static let maxResults = 15
+    package static let maxCandidates = 250
     /// Wall-clock ceiling for one Spotlight gather; resumes with whatever was found.
-    static let timeout: TimeInterval = 4.0
+    package static let timeout: TimeInterval = 4.0
 
     // MARK: - Query model
 
     /// A structured file search. The Lua extension parses the typed text into these
     /// fields (`kind:`, `ext:`, `in:` tokens) and hands them over as JSON; heavy
     /// lifting stays here in native code.
-    struct FileQuery: Equatable {
-        var name: String = ""
-        var kinds: [String] = []     // friendly kind names: image, pdf, folder, …
-        var exts: [String] = []      // file extensions: pdf, png, …
-        var scope: String = defaultScope
-        var content: Bool = false    // match file contents, not just the name
-        var limit: Int = maxResults
+    package struct FileQuery: Equatable {
+        package var name: String = ""
+        package var kinds: [String] = []     // friendly kind names: image, pdf, folder, …
+        package var exts: [String] = []      // file extensions: pdf, png, …
+        package var scope: String = defaultScope
+        package var content: Bool = false    // match file contents, not just the name
+        package var limit: Int = maxResults
+
+        /// #2686: the memberwise init, spelled out so the app and the tests (other modules) can build one.
+        package init(name: String = "", kinds: [String] = [], exts: [String] = [], scope: String = defaultScope,
+                     content: Bool = false, limit: Int = maxResults) {
+            self.name = name; self.kinds = kinds; self.exts = exts
+            self.scope = scope; self.content = content; self.limit = limit
+        }
 
         /// Decodes the options object the Lua `host.files.search{…}` wrapper sends.
-        static func decode(json: String) -> FileQuery {
+        package static func decode(json: String) -> FileQuery {
             guard let data = json.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             else { return FileQuery() }
@@ -63,18 +70,25 @@ enum FileSearchEngine {
     }
 
     /// One ranked result, enriched with native metadata for display + actions.
-    struct FileHit: Equatable {
-        let name: String
-        let path: String
-        let display: String   // path with the home folder abbreviated to `~`
-        let isDir: Bool
-        let kind: String      // localized kind (e.g. "PDF document")
-        let size: Int64
-        let modified: TimeInterval
-        let viewable: Bool    // the Text Viewer opens it (isViewable); the files extension offers Open in Prosper
+    package struct FileHit: Equatable {
+        package let name: String
+        package let path: String
+        package let display: String   // path with the home folder abbreviated to `~`
+        package let isDir: Bool
+        package let kind: String      // localized kind (e.g. "PDF document")
+        package let size: Int64
+        package let modified: TimeInterval
+        package let viewable: Bool    // the Text Viewer opens it (isViewable); the files extension offers Open in Prosper
+
+        /// #2686: the memberwise init, spelled out for other modules.
+        package init(name: String, path: String, display: String, isDir: Bool, kind: String, size: Int64,
+                     modified: TimeInterval, viewable: Bool) {
+            self.name = name; self.path = path; self.display = display; self.isDir = isDir
+            self.kind = kind; self.size = size; self.modified = modified; self.viewable = viewable
+        }
 
         /// JSON object the Lua layer decodes (via host.json) into a list item.
-        var jsonObject: [String: Any] {
+        package var jsonObject: [String: Any] {
             ["name": name, "path": path, "display": display,
              "isDir": isDir, "kind": kind, "size": size, "modified": modified, "viewable": viewable]
         }
@@ -83,24 +97,32 @@ enum FileSearchEngine {
     /// #1148: the viewer's own rule (TextViewerRouting.isDocument) over the hit's path, with every type of
     /// Spotlight's tree for an extensionless name (order-free; identifiers UTType does not know are dropped).
     /// Reads no file: `isDirectory` is given so URL does not stat the path. Never a folder (the viewer refuses one).
-    static func isViewable(path: String, isDir: Bool, contentTypeTree: [String]) -> Bool {
-        !isDir && TextViewerRouting.isDocument(URL(fileURLWithPath: path, isDirectory: false)) {
+    package static func isViewable(path: String, isDir: Bool, contentTypeTree: [String]) -> Bool {
+        !isDir && documentRule(URL(fileURLWithPath: path, isDirectory: false)) {
             contentTypeTree.compactMap { UTType($0) }
         }
     }
 
+    /// #2686 seam: the text viewer's document rule (`TextViewerRouting.isDocument(_:typesWithoutExtension:)`, an app
+    /// type), set at launch by the app. Unset, no hit is viewable.
+    package nonisolated(unsafe) static var documentRule: (_ url: URL, _ typesWithoutExtension: () -> [UTType]) -> Bool =
+        { _, _ in false }
+
     /// A candidate paired with its enrichment, ranked without further I/O.
-    struct Candidate: Equatable {
-        let hit: FileHit
-        var name: String { hit.name }
-        var modified: TimeInterval { hit.modified }
+    package struct Candidate: Equatable {
+        package let hit: FileHit
+        package var name: String { hit.name }
+        package var modified: TimeInterval { hit.modified }
+
+        /// #2686: the memberwise init, spelled out for other modules.
+        package init(hit: FileHit) { self.hit = hit }
     }
 
     // MARK: - Search entry point
 
     /// Ranked hits for `q`, encoded as a JSON array string `[{…FileHit…}]`. Empty
     /// (`"[]"`) for a blank/too-short name with no filters, or no matches.
-    static func searchJSON(_ q: FileQuery,
+    package static func searchJSON(_ q: FileQuery,
                            index: FileIndex = SpotlightFileIndex(),
                            frecency: FrecencyStore = .shared,
                            now: TimeInterval = Date().timeIntervalSince1970) async -> String {
@@ -114,7 +136,7 @@ enum FileSearchEngine {
     /// production; an in-memory fake under test), then ranks by name tier +
     /// frecency + recency. A bare name under two chars floods the index, so it is
     /// allowed only when a `kind:`/`ext:` filter narrows the search.
-    static func search(_ q: FileQuery,
+    package static func search(_ q: FileQuery,
                        index: FileIndex = SpotlightFileIndex(),
                        frecency: FrecencyStore = .shared,
                        now: TimeInterval = Date().timeIntervalSince1970) async -> [FileHit] {
@@ -131,7 +153,7 @@ enum FileSearchEngine {
     /// Ranks `candidates` against the typed `name`, blending frecency `boosts`.
     /// Sort key (high → low): name-match **tier**, then frecency, then shorter
     /// name, then most-recently modified, then alphabetical. Trimmed to `limit`.
-    static func rank(_ candidates: [Candidate], query: String,
+    package static func rank(_ candidates: [Candidate], query: String,
                      boosts: [String: Double], limit: Int = maxResults) -> [Candidate] {
         let ql = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let ranked = candidates.sorted { a, b in
@@ -148,7 +170,7 @@ enum FileSearchEngine {
 
     /// Coarse name-match tier (4 → 0). A blank query (filter-only search) gives
     /// every candidate the same tier so frecency/recency drive the order.
-    static func tier(name: String, query ql: String) -> Int {
+    package static func tier(name: String, query ql: String) -> Int {
         guard !ql.isEmpty else { return 0 }
         let nl = name.lowercased()
         if nl == ql { return 4 }
@@ -163,7 +185,7 @@ enum FileSearchEngine {
 
     /// Friendly `kind:` names → Spotlight content-type-tree UTIs. Unknown kinds
     /// fall through to being treated as an extension (see `buildPredicate`).
-    static let kindUTI: [String: String] = [
+    package static let kindUTI: [String: String] = [
         "image": "public.image",
         "photo": "public.image",
         "audio": "public.audio",
@@ -191,7 +213,7 @@ enum FileSearchEngine {
     /// over the display name, also the text content when `content`); `kind:` values
     /// are OR-ed (content-type tree); `ext:` values are OR-ed (filename suffix); an
     /// unknown `kind:` becomes an extension match.
-    static func buildPredicate(_ q: FileQuery) -> NSPredicate? {
+    package static func buildPredicate(_ q: FileQuery) -> NSPredicate? {
         var groups: [NSPredicate] = []
 
         for w in q.name.split(whereSeparator: { $0 == " " }).map(String.init) {
@@ -233,10 +255,10 @@ enum FileSearchEngine {
 
     /// Spotlight search scopes for `q` — the (tilde-expanded) `in:` path, or the
     /// home folder by default. `NSMetadataQuery` accepts directory path strings.
-    static func searchScopes(_ q: FileQuery) -> [String] { [q.scope] }
+    package static func searchScopes(_ q: FileQuery) -> [String] { [q.scope] }
 
     /// Replaces a leading `home` with `~` for compact display.
-    static func abbreviate(_ path: String, home: String) -> String {
+    package static func abbreviate(_ path: String, home: String) -> String {
         guard !home.isEmpty, path == home || path.hasPrefix(home + "/") else { return path }
         return "~" + String(path.dropFirst(home.count))
     }
@@ -245,20 +267,27 @@ enum FileSearchEngine {
 
     /// A file as the index sees it — the metadata the filters operate on. Production
     /// reads these from `NSMetadataItem`; tests supply them directly.
-    struct IndexedFile: Equatable {
-        var path: String
-        var contentTypeTree: [String] = []  // UTIs, e.g. ["com.adobe.pdf", "public.data"]
-        var textContent: String = ""
-        var isDir: Bool = false
-        var kind: String = "File"           // localized kind for display
-        var size: Int64 = 0
-        var modified: TimeInterval = 0
+    package struct IndexedFile: Equatable {
+        package var path: String
+        package var contentTypeTree: [String] = []  // UTIs, e.g. ["com.adobe.pdf", "public.data"]
+        package var textContent: String = ""
+        package var isDir: Bool = false
+        package var kind: String = "File"           // localized kind for display
+        package var size: Int64 = 0
+        package var modified: TimeInterval = 0
 
-        var name: String { (path as NSString).lastPathComponent }
-        var ext: String { (path as NSString).pathExtension.lowercased() }
+        /// #2686: the memberwise init, spelled out for other modules.
+        package init(path: String, contentTypeTree: [String] = [], textContent: String = "", isDir: Bool = false,
+                     kind: String = "File", size: Int64 = 0, modified: TimeInterval = 0) {
+            self.path = path; self.contentTypeTree = contentTypeTree; self.textContent = textContent
+            self.isDir = isDir; self.kind = kind; self.size = size; self.modified = modified
+        }
+
+        package var name: String { (path as NSString).lastPathComponent }
+        package var ext: String { (path as NSString).pathExtension.lowercased() }
 
         /// The ranked candidate this file becomes (home-relative display path).
-        func candidate(home: String) -> Candidate {
+        package func candidate(home: String) -> Candidate {
             Candidate(hit: FileHit(
                 name: name, path: path, display: FileSearchEngine.abbreviate(path, home: home),
                 isDir: isDir, kind: kind, size: size, modified: modified,
@@ -271,7 +300,7 @@ enum FileSearchEngine {
     /// `NSMetadataQuery` translation (name words AND-ed; kinds OR-ed; exts OR-ed;
     /// unknown kind → extension; the groups AND together). Pure → testable, and the
     /// fake `FileIndex` evaluates exactly this.
-    static func matches(_ file: IndexedFile, _ q: FileQuery) -> Bool {
+    package static func matches(_ file: IndexedFile, _ q: FileQuery) -> Bool {
         let nameL = file.name.lowercased()
         let contentL = file.textContent.lowercased()
         for w in q.name.split(whereSeparator: { $0 == " " }).map({ String($0).lowercased() }) {
@@ -301,14 +330,15 @@ enum FileSearchEngine {
 
 /// The source of file-search candidates. Abstracted so the production Spotlight
 /// query can be swapped for an in-memory fake in tests (mocked file system).
-protocol FileIndex: Sendable {
+package protocol FileIndex: Sendable {
     func gather(_ query: FileSearchEngine.FileQuery, limit: Int) async -> [FileSearchEngine.Candidate]
 }
 
 /// Production `FileIndex`: builds the `NSMetadataQuery` predicate + scopes and runs
 /// the Spotlight gather (`FileSpotlight`).
-struct SpotlightFileIndex: FileIndex {
-    func gather(_ q: FileSearchEngine.FileQuery, limit: Int) async -> [FileSearchEngine.Candidate] {
+package struct SpotlightFileIndex: FileIndex {
+    package init() {}
+    package func gather(_ q: FileSearchEngine.FileQuery, limit: Int) async -> [FileSearchEngine.Candidate] {
         guard let predicate = FileSearchEngine.buildPredicate(q) else { return [] }
         return await FileSpotlight.gather(
             predicate: predicate, scopes: FileSearchEngine.searchScopes(q),
@@ -322,11 +352,11 @@ struct SpotlightFileIndex: FileIndex {
 /// actor; the calling extension worker awaits the result off-main (the host bridge
 /// blocks the worker, never main, so the run loop stays free to gather).
 @MainActor
-enum FileSpotlight {
+package enum FileSpotlight {
 
     /// Gathers up to `limit` candidates matching `predicate` within `scopes`,
     /// resuming with whatever was found by `timeout` if the gather runs long.
-    static func gather(predicate: NSPredicate, scopes: [String],
+    package static func gather(predicate: NSPredicate, scopes: [String],
                        limit: Int, timeout: TimeInterval) async -> [FileSearchEngine.Candidate] {
         let query = NSMetadataQuery()
         query.predicate = predicate
