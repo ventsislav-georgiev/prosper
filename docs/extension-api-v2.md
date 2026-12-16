@@ -436,6 +436,18 @@ then KILL 1 s later. QA r4: an overflow before the passive toggle (:790) dropped
 replied, the client is ended and a fresh one started inside the attach, with no push for a stream the extension does
 not know yet (:707); a known stream gets `terminal.resync` and one reattach (:699).
 
+**(detach built)** #2674: `terminal.detach{stream}` -> `{detached: true}` ends one stream without ending the
+connection, for a pane the extension closed (PA:Extensions/ExtensionTerminalStreams.swift `detach`, :1107). It needs
+`terminal.read` (PA:Extensions/ExtensionXPCService.swift:270) and is a connection handler: only a stream attached on the
+same XPC connection is detached. Another extension's stream, this extension's stream on another of its connections, an
+unknown id and a stream already detached or closed are `not_found`, and nothing of theirs is touched; a missing or empty
+`stream` is `failed`. The stream closes through the same `close` (:1132) a connection's end uses: it leaves the table at
+once, so its slot in the 8-per-extension and 16-per-app caps is free for the next attach (the 2 s per-session attach
+rate still applies) and output its client still gives is dropped; an active client gets its passive toggle first, then
+SIGTERM and SIGKILL 1 s later by its recorded pid, and the user's pane is told to take its size back (`letGo`); any
+focus or active state goes with the stream. One `terminal.detached` audit line, reason "extension detached" (grant
+`terminal.read`, the session). The kit's wrapper is `ProsperExtensionClient.terminalDetach(stream:)`.
+
 Prosper owns the dch client and the extension owns the pixels. The extension renders with its own libghostty.
 Atrium and Prosper pin the same fork, `ventsislav-georgiev/libghostty-spm` at `2.2.2026110702-prosper.2`
 (P:app/Package.swift:65-68; A:Package.swift:23). A version skew therefore affects only rendering, never the byte
@@ -472,7 +484,11 @@ stream.
 - **Backpressure.** Credit-based. The extension acknowledges with `terminal.ack{stream, bytes}`, and the host sends
   at most 1 MiB unacknowledged. The host buffers up to 4 MiB per stream. Past that it drops the buffer, sends
   `terminal.resync{stream}`, and reattaches passive so that dch redraws. The session itself is never blocked.
-- **Limits.** At most 8 streams per extension and 16 per app.
+- **Limits.** At most 8 streams per extension and 16 per app. A stream holds its slot until it is detached, its
+  client exits, or its connection ends.
+- **Detach.** `terminal.detach{stream}` ends one stream of the asking connection when its pane closes, the way the
+  connection's end ends each stream (below), and frees its slot at once. Errors: `not_found` (not this connection's
+  stream, unknown, or already detached), `failed` (no stream id), `not_granted` (no `terminal.read`).
 - **The extension dies.** The XPC invalidation handler flips every stream of that extension to passive, then sends
   SIGTERM to the recorded client pid and SIGKILL 1 s later. Only that pid is signalled. The session keeps running,
   and an audit line records `terminal.detached (extension exited)`. The same happens when the user revokes

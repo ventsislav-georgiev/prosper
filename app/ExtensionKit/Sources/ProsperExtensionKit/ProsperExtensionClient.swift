@@ -114,6 +114,11 @@ public actor ProsperExtensionClient {
     public func sessionsRead(name: String, recent: Int) async throws -> SessionScrollback {
         try await call(.sessionsRead, SessionReadArgs(name: name, recent: recent))
     }
+    /// #2674: ends terminal stream `stream` this connection attached (its pane closed), freeing its slot in the stream
+    /// cap without ending the connection (`terminal.read`); an unknown or already detached stream throws `not_found`.
+    public func terminalDetach(stream: String) async throws -> TerminalDetached {
+        try await call(.terminalDetach, TerminalStreamID(stream: stream))
+    }
     /// #2671: the X-ray refs of the live session `session` (`feed.files`); `refs.changed` pushes the same shape.
     public func refsList(session: String) async throws -> RefsList {
         try await call(.refsList, SessionFilter(session: session))

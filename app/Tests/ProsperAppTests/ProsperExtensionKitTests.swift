@@ -202,7 +202,7 @@ final class ProsperExtensionKitTests: XCTestCase {
             "subscribe", "sessions.list", "questions.list", "prs.list", "refs.list", "files.open", "ledger.questions",
             "ccpool.status", "questions.answer", "sessions.start", "sessions.stop", "panel.open", "panel.close",
             "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack", "helper.send",
-            "sessions.history", "sessions.revive", "sessions.read", "ledger.projects",
+            "sessions.history", "sessions.revive", "sessions.read", "ledger.projects", "terminal.detach",
         ])
         XCTAssertEqual(Event.known.map(\.rawValue), [
             "sessions.changed", "sessions.state", "questions.changed", "prs.changed", "ledger.changed", "ccpool.changed",
@@ -263,6 +263,12 @@ final class ProsperExtensionKitTests: XCTestCase {
         let again = try JSONDecoder().decode(SessionsHistory.self, from: JSONEncoder().encode(h))
         XCTAssertEqual(again, h)
         XCTAssertEqual(String(decoding: try JSONEncoder().encode(SessionName(name: "api-old")), as: UTF8.self), #"{"name":"api-old"}"#)
+    }
+
+    /// #2674: terminal.detach's args and result keep their wire names.
+    func testTerminalDetachKeepsItsWireNames() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(TerminalStreamID(stream: "t3")), as: UTF8.self), #"{"stream":"t3"}"#)
+        XCTAssertEqual(try JSONDecoder().decode(TerminalDetached.self, from: data(#"{"detached":true}"#)), TerminalDetached(detached: true))
     }
 
     /// #2671: sessions.read's args and result, refs.list's (and refs.changed's) list and ledger.projects' rows keep the

@@ -199,6 +199,18 @@ public struct SessionName: Codable, Sendable, Equatable {
     public init(name: String) { self.name = name }
 }
 
+/// #2674: `terminal.detach` args: the stream id `terminal.attach` answered.
+public struct TerminalStreamID: Codable, Sendable, Equatable {
+    public var stream: String
+    public init(stream: String) { self.stream = stream }
+}
+
+/// #2674: `terminal.detach` result: always `{detached: true}` (an unknown stream is the error `not_found`).
+public struct TerminalDetached: Codable, Sendable, Equatable {
+    public var detached: Bool
+    public init(detached: Bool) { self.detached = detached }
+}
+
 /// #2671: `sessions.read` args: a live session's name and how many of its last lines, 1...500.
 public struct SessionReadArgs: Codable, Sendable, Equatable {
     public var name: String

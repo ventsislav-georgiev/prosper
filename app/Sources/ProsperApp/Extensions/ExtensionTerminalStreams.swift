@@ -36,6 +36,9 @@ import ProsperExtensionKit
 // active client passive first, then TERM, then KILL. QA r4: an overflow before the passive toggle dropped dch's attach
 // redraw: before the attach replies the client is replaced once (no push for a stream the extension does not know);
 // a known stream gets `terminal.resync{stream}` and one reattach.
+//
+// #2674: `terminal.detach{stream}` closes one stream of the asking connection the way the connection's end closes all of
+// them (`close`), so a closed pane frees its slot without ending the connection.
 
 /// The scope subject and the dch key of the live session an attach names.
 struct ExtensionTerminalTarget: Sendable, Equatable {
@@ -127,6 +130,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         case sessionEnded = "session ended"
         /// #2662: an active stream's passive toggle did not exit 0: the client is ended rather than left active.
         case passiveFailed = "passive toggle failed"
+        /// #2674: the extension said `terminal.detach{stream}` (its pane closed) on the connection that attached it.
+        case extensionDetached = "extension detached"
     }
 
     /// The live spawn: PtyChild through AgentTerminal's own, which refuses under XCTest (rows hand in a fake).
@@ -502,10 +507,12 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
                 .terminalResize: { request, holder in streams.resize(request, holder) }]
     }
 
-    /// The dispatch's connection handler for terminal.attach: a stream's pushes go to the connection it was opened on.
+    /// The dispatch's connection handlers for terminal.attach (a stream's pushes go to the connection it was opened on)
+    /// and (#2674) terminal.detach (only a stream that connection attached).
     func connectionHandlers() -> [Op: ExtensionXPCDispatch.ConnectionHandler] {
         let streams = self
-        return [.terminalAttach: { request, holder, connection in await streams.attach(request, holder, connection: connection) }]
+        return [.terminalAttach: { request, holder, connection in await streams.attach(request, holder, connection: connection) },
+                .terminalDetach: { request, _, connection in streams.detach(request, connection: connection) }]
     }
 
     // MARK: rows
@@ -1088,6 +1095,26 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         close({ $0.connection == connection }, .extensionExited)
     }
 
+    static let detachArgsMessage = "terminal.detach needs {stream}: a stream id"
+
+    /// #2674: `terminal.detach{stream}` -> `{detached: true}`: the extension closed the pane showing stream `stream`.
+    /// It closes exactly as a connection's end closes each of its streams (`close`): out of the table at once (its
+    /// output is dropped from then on and its slot in the per-extension and per-app caps is free), an active client
+    /// flipped passive first, then TERM and KILL by its recorded pid, the user's pane told to take its size back, one
+    /// `terminal.detached` audit line ("extension detached"). Only a stream attached on this same connection: another
+    /// connection's (another extension's, or this one's other connection) and an unknown or already closed id are
+    /// not_found, and nothing of theirs is touched. terminal.read was checked by the dispatch.
+    func detach(_ request: Request, connection: UInt64) -> Reply.Outcome {
+        guard let id = request.args["stream"]?.stringValue, !id.isEmpty else {
+            return .failure(ReplyError(code: .failed, message: Self.detachArgsMessage))
+        }
+        guard close({ $0.id == id && $0.connection == connection }, .extensionDetached) > 0 else {
+            return .failure(ReplyError(code: .notFound, message: "no such terminal stream"))
+        }
+        Self.log.notice("terminal stream \(id, privacy: .public) detached by its extension")
+        return .success(.object(["detached": .bool(true)]))
+    }
+
     /// #2662 n1: the XPC connection `connection` was accepted from process `pid` (NSXPCConnection.processIdentifier,
     /// ExtensionXPCHost's accept). A stream it attaches goes active only while that pid is the frontmost application's.
     func connectionOpened(_ connection: UInt64, peer pid: pid_t) {
@@ -1100,13 +1127,15 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         close({ $0.ext == id }, why)
     }
 
-    private func close(_ match: (TermStream) -> Bool, _ why: Ending, toggleFirst: Bool = true) {
+    /// Closes every stream `match` picks; returns how many it closed (#2674: detach answers not_found on 0).
+    @discardableResult
+    private func close(_ match: (TermStream) -> Bool, _ why: Ending, toggleFirst: Bool = true) -> Int {
         let gone: [TermStream] = lock.withLock {
             let hit = streams.values.filter(match)
             for s in hit { streams[s.id] = nil }
             return hit.sorted { $0.id < $1.id }
         }
-        guard !gone.isEmpty else { return }
+        guard !gone.isEmpty else { return 0 }
         for s in gone {
             guard let c = s.client else { continue }
             // #2662, section 5: an active client is flipped passive first (one toggle, bounded by the toggle itself:
@@ -1132,6 +1161,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
                           session: names.count == 1 ? names.first : nil, outcome: "ok", detail: .reason(why.rawValue))
         }
         Self.log.notice("terminal streams closed: \(gone.count) (\(why.rawValue, privacy: .public))")
+        return gone.count
     }
 
     /// SIGTERM to `client`'s recorded pid, then SIGKILL `killAfter` later unless it exited meanwhile. Only that pid:

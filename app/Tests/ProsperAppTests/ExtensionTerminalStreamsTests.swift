@@ -1463,6 +1463,137 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(f.rig.spawns.count, ProsperExtensionLimits.terminalStreamsPerApp)
     }
 
+    // MARK: detach (#2674)
+
+    private func detach(_ f: Fixture, _ stream: String, holder h: GrantHolder? = nil,
+                        connection: UInt64 = 7) async -> Reply.Outcome {
+        let request = Request(id: "r4", op: .terminalDetach, args: .object(["stream": .string(stream)]))
+        return await f.dispatch.outcome(request, holder: h ?? holder(), connection: connection)
+    }
+
+    private func detachedLines(_ f: Fixture, _ id: String? = nil) -> [ExtensionAuditLog.Entry] {
+        f.audit.read(ext: id ?? ext, limit: 50).filter { $0.op == "terminal.detached" }
+    }
+
+    /// A detach frees its slot in the per-extension cap at once: with 8 streams the 9th attach is refused, after one
+    /// detach it works. The detached client gets SIGTERM then SIGKILL by its recorded pid (no other client is signalled),
+    /// and one `terminal.detached` line ("extension detached", its session) is written.
+    func testDetachFreesItsSlotSoTheNinthAttachWorks() async {
+        let f = fixture()
+        var ids: [String] = []
+        for _ in 0..<ProsperExtensionLimits.terminalStreamsPerExtension { ids.append(await attached(f)) }
+        let ninth = await attach(f)
+        XCTAssertEqual(code(ninth), .rateLimited, "the cap is full")
+        guard let first = ids.first, let pid = f.streams.pid(of: first) else { return XCTFail("no first stream") }
+        let o = await detach(f, first)
+        XCTAssertEqual(o, .success(.object(["detached": .bool(true)])))
+        XCTAssertEqual(f.streams.count, ProsperExtensionLimits.terminalStreamsPerExtension - 1, "its slot is free at once")
+        XCTAssertEqual(f.rig.signals, [Sig(pid: pid, sig: SIGTERM)], "only the detached client, SIGTERM first")
+        XCTAssertEqual(f.rig.scheduled, [1], "SIGKILL 1 s later")
+        f.rig.runScheduled()
+        XCTAssertEqual(f.rig.signals, [Sig(pid: pid, sig: SIGTERM), Sig(pid: pid, sig: SIGKILL)])
+        let lines = detachedLines(f)
+        XCTAssertEqual(lines.count, 1, "one audit line per detach")
+        XCTAssertEqual(lines.last?.detail, "extension detached")
+        XCTAssertEqual(lines.last?.session, "api")
+        XCTAssertEqual(lines.last?.grant, Grant.terminalRead.rawValue)
+        let again = await attach(f)
+        XCTAssertNotNil(streamID(again), "the 9th attach after a detach: \(message(again))")
+        XCTAssertEqual(f.streams.count, ProsperExtensionLimits.terminalStreamsPerExtension)
+    }
+
+    /// Output the detached client still gives is never pushed, and the stream answers not_found from then on.
+    func testOutputAfterDetachIsNotDelivered() async {
+        let f = fixture()
+        let id = await attached(f)
+        guard let child = f.rig.children.last else { return XCTFail("no client") }
+        child.feed([0x41, 0x42])
+        XCTAssertEqual(f.rig.outputs(id).count, 1, "live output goes out")
+        _ = await detach(f, id)
+        child.feed([0x43, 0x44])
+        child.feed(Self.chunk)
+        XCTAssertEqual(f.rig.outputs(id).count, 1, "nothing after the detach")
+        XCTAssertTrue(f.streams.buffered(of: id) == nil, "nothing held for it either")
+        let late = await ack(f, id, 1)
+        XCTAssertEqual(code(late), .notFound)
+    }
+
+    /// An active stream detached closes as a connection's end closes it (the passive toggle first, then TERM, then the
+    /// let-go, so the user's pane takes its size back), input and focus answer not_found, and the connection stays: a
+    /// new active stream on it still goes active (its peer is still recorded).
+    func testDetachingAnActiveStreamReleasesItLikeAConnectionEnd() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        guard let child = f.rig.children.last else { return XCTFail("no client") }
+        let toggles = f.rig.toggles.count
+        let o = await detach(f, id)
+        XCTAssertEqual(o, .success(.object(["detached": .bool(true)])))
+        await f.streams.reattachesSettled()
+        XCTAssertEqual(f.rig.toggles.count, toggles + 1)
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", String(child.pid)])
+        XCTAssertEqual(Array(f.rig.events.suffix(3)), ["toggle --passive", "sig \(SIGTERM)", "letgo api"])
+        XCTAssertEqual(f.rig.letGos, ["api"])
+        XCTAssertFalse(f.streams.isActive(id))
+        let typed = await input(f, id, [0x61])
+        XCTAssertEqual(code(typed), .notFound)
+        XCTAssertTrue(child.written.isEmpty, "no input reaches the detached client")
+        let focused = await focus(f, id, true)
+        XCTAssertEqual(code(focused), .notFound)
+        XCTAssertEqual(f.rig.turns, 0, "no flip queued for it")
+        let next = await activeStream(f)
+        XCTAssertNotEqual(next, id)
+        XCTAssertTrue(f.streams.isActive(next), "the connection still serves")
+    }
+
+    /// Only a stream this connection attached: another extension's stream, this extension's stream on another
+    /// connection and an unknown id are not_found, and none of them is touched (no signal, no line, its output still
+    /// goes out).
+    func testAnotherConnectionsStreamIsNotFoundAndUntouched() async {
+        let f = fixture()
+        let theirs = await attached(f, holder: holder("com.example.other"), connection: 8)
+        let mineElsewhere = await attached(f, "api-qa", connection: 9)
+        let o = await detach(f, theirs)
+        XCTAssertEqual(code(o), .notFound, "another extension's stream")
+        let viaTheirs = await detach(f, theirs, holder: holder("com.example.other"), connection: 7)
+        XCTAssertEqual(code(viaTheirs), .notFound, "its own extension, but not the connection that attached it")
+        let elsewhere = await detach(f, mineElsewhere)
+        XCTAssertEqual(code(elsewhere), .notFound, "this extension's stream on another connection")
+        let unknown = await detach(f, "t99")
+        XCTAssertEqual(code(unknown), .notFound)
+        XCTAssertEqual(f.streams.count, 2)
+        XCTAssertTrue(f.rig.signals.isEmpty, "nothing signalled")
+        XCTAssertTrue(f.rig.scheduled.isEmpty)
+        XCTAssertTrue(detachedLines(f).isEmpty && detachedLines(f, "com.example.other").isEmpty, "no line")
+        f.rig.children.first?.feed([0x41])
+        XCTAssertEqual(f.rig.outputs(theirs).count, 1, "their output still goes out")
+        let own = await detach(f, theirs, holder: holder("com.example.other"), connection: 8)
+        XCTAssertEqual(own, .success(.object(["detached": .bool(true)])), "its own connection detaches it")
+    }
+
+    /// A second detach of the same stream is not_found and signals nothing more; a detach with no stream id is failed,
+    /// and an extension without terminal.read is not_granted (nothing closes either way).
+    func testDetachTwiceIsNotFoundAndArgsAndGrantAreChecked() async {
+        let f = fixture()
+        let id = await attached(f)
+        let kept = await attached(f, "api-qa")
+        let none = await send(f, .terminalDetach, [:])
+        XCTAssertEqual(code(none), .failed)
+        let empty = await detach(f, "")
+        XCTAssertEqual(code(empty), .failed)
+        let ungranted = await detach(f, id, holder: holder("com.example.none"))
+        XCTAssertEqual(code(ungranted), .notGranted)
+        XCTAssertEqual(f.streams.count, 2, "nothing closed")
+        XCTAssertTrue(f.rig.signals.isEmpty)
+        let once = await detach(f, id)
+        XCTAssertEqual(once, .success(.object(["detached": .bool(true)])))
+        let twice = await detach(f, id)
+        XCTAssertEqual(code(twice), .notFound)
+        XCTAssertEqual(f.rig.signals.count, 1, "one SIGTERM, from the first detach")
+        XCTAssertEqual(detachedLines(f).count, 1)
+        XCTAssertEqual(f.streams.count, 1)
+        XCTAssertTrue(f.streams.pid(of: kept) != nil, "the other stream stays")
+    }
+
     // MARK: death
 
     func testConnectionEndSendsTermThenKillToTheRecordedPidsOnly() async {

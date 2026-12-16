@@ -267,6 +267,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .terminalAttach:
             return .success(request.args["mode"]?.stringValue == "active" ? [.terminalRead, .terminalWrite] : [.terminalRead])
         case .terminalFocus, .terminalResize, .terminalAck: return .success([.terminalRead])
+        case .terminalDetach: return .success([.terminalRead])   // #2674: its stream was attached under terminal.read
         case .sessionsRead: return .success([.terminalRead])   // #2671: a one-shot read is a terminal read
         case .terminalInput: return .success([.terminalRead, .terminalWrite])
         case .helperSend: return .success([.systemHelper])   // #2632: refused before any handler; nothing is spawned

@@ -205,6 +205,9 @@ final class ExtensionXPCModeBTests: XCTestCase {
         guard case .success(let projects) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .ledgerProjects)) else { return XCTFail() }
         XCTAssertEqual(projects, [.feedLedger])
         XCTAssertEqual(ExtensionXPCDispatch.grant(for: .refsChanged), .feedFiles)
+        // #2674: terminal.detach is behind terminal.read alone, as ack and resize are
+        guard case .success(let detach) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .terminalDetach)) else { return XCTFail() }
+        XCTAssertEqual(detach, [.terminalRead])
     }
 
     // MARK: broker registration seam

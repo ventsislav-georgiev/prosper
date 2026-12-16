@@ -74,6 +74,9 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let terminalInput: Op = "terminal.input"
     public static let terminalResize: Op = "terminal.resize"
     public static let terminalAck: Op = "terminal.ack"
+    /// #2674: ends one stream this connection attached (`{stream}` -> `{detached:true}`), freeing its slot; behind
+    /// `terminal.read`.
+    public static let terminalDetach: Op = "terminal.detach"
     /// #2671: one live session's plain-text scrollback, once (`{name, recent}` -> `{name, text, truncated}`), behind
     /// `terminal.read` and its scope.
     public static let sessionsRead: Op = "sessions.read"
@@ -85,7 +88,7 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
         .subscribe, .sessionsList, .questionsList, .prsList, .refsList, .filesOpen, .ledgerQuestions, .ccpoolStatus,
         .questionsAnswer, .sessionsStart, .sessionsStop, .panelOpen, .panelClose,
         .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .helperSend,
-        .sessionsHistory, .sessionsRevive, .sessionsRead, .ledgerProjects,
+        .sessionsHistory, .sessionsRevive, .sessionsRead, .ledgerProjects, .terminalDetach,
     ]
 }
 

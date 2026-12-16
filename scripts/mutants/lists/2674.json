@@ -1,0 +1,78 @@
+{
+ "entry": 2674,
+ "filter": "ExtensionTerminalStreamsTests/(testDetachFreesItsSlotSoTheNinthAttachWorks|testOutputAfterDetachIsNotDelivered|testDetachingAnActiveStreamReleasesItLikeAConnectionEnd|testAnotherConnectionsStreamIsNotFoundAndUntouched|testDetachTwiceIsNotFoundAndArgsAndGrantAreChecked)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule|ProsperExtensionKitTests/(testGrantOpAndEventNamesAreTheDesigns|testTerminalDetachKeepsItsWireNames)",
+ "mutants": [
+  {
+   "name": "TD1-any-connections-stream",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard close({ $0.id == id && $0.connection == connection }, .extensionDetached) > 0 else {",
+   "new": "guard close({ $0.id == id }, .extensionDetached) > 0 else {",
+   "expect": "killed",
+   "note": "the signaller is the rows' recorder (no process is signalled)"
+  },
+  {
+   "name": "TD2-every-stream-of-the-connection",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard close({ $0.id == id && $0.connection == connection }, .extensionDetached) > 0 else {",
+   "new": "guard close({ $0.connection == connection }, .extensionDetached) > 0 else {",
+   "expect": "killed",
+   "note": "the signaller is the rows' recorder (no process is signalled)"
+  },
+  {
+   "name": "TD3-not-found-never-answered",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": ".extensionDetached) > 0 else {",
+   "new": ".extensionDetached) >= 0 else {",
+   "expect": "killed"
+  },
+  {
+   "name": "TD4-empty-stream-id-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard let id = request.args[\"stream\"]?.stringValue, !id.isEmpty else {\n            return .failure(ReplyError(code: .failed, message: Self.detachArgsMessage))",
+   "new": "guard let id = request.args[\"stream\"]?.stringValue else {\n            return .failure(ReplyError(code: .failed, message: Self.detachArgsMessage))",
+   "expect": "killed"
+  },
+  {
+   "name": "TD5-no-toggle-first",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "$0.connection == connection }, .extensionDetached) > 0",
+   "new": "$0.connection == connection }, .extensionDetached, toggleFirst: false) > 0",
+   "expect": "killed"
+  },
+  {
+   "name": "TD6-wrong-audit-reason",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "$0.connection == connection }, .extensionDetached) > 0",
+   "new": "$0.connection == connection }, .extensionExited) > 0",
+   "expect": "killed"
+  },
+  {
+   "name": "TD7-no-dispatch-row",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                .terminalDetach: { request, _, connection in streams.detach(request, connection: connection) }]",
+   "new": "                ]",
+   "expect": "killed"
+  },
+  {
+   "name": "TD8-no-grant-rule",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "        case .terminalDetach: return .success([.terminalRead])",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "TD9-no-grant-needed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "case .terminalDetach: return .success([.terminalRead])",
+   "new": "case .terminalDetach: return .success([])",
+   "expect": "killed"
+  },
+  {
+   "name": "TD10-kit-op-not-known",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Names.swift",
+   "old": ".sessionsRead, .ledgerProjects, .terminalDetach,",
+   "new": ".sessionsRead, .ledgerProjects,",
+   "expect": "killed"
+  }
+ ]
+}
