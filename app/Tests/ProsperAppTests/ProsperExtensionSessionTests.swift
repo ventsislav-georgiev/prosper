@@ -33,6 +33,20 @@ final class ProsperExtensionSessionTests: XCTestCase {
             return try Envelope.reply(reply).encoded()
         }
 
+        /// #2668: the files.open requests that came through `open(_:)` (never through `send`).
+        var opened: [Request] { lock.withLock { openedRequests } }
+        private var openedRequests: [Request] = []
+
+        /// Answers like the host's `open(_:reply:)`: the reply envelope and, on success only, a handle (on /dev/null).
+        func open(_ envelope: Data) async throws -> (reply: Data, handle: FileHandle?) {
+            guard case .request(let r) = try Envelope.decode(envelope) else { throw Refused() }
+            lock.withLock { openedRequests.append(r) }
+            guard let reply = answer(r) else { throw Refused() }
+            var handle: FileHandle?
+            if case .success = reply.outcome { handle = FileHandle(forReadingAtPath: "/dev/null") }
+            return (try Envelope.reply(reply).encoded(), handle)
+        }
+
         func closed() async {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let now: Bool = lock.withLock {
@@ -225,6 +239,109 @@ final class ProsperExtensionSessionTests: XCTestCase {
         let st = await s.state
         XCTAssertEqual(st, .connected)
         await s.stop()
+    }
+
+    // MARK: #2668: files.open through the session
+
+    private func connected(_ link: FakeLink) async -> ProsperExtensionSession {
+        let s = ProsperExtensionSession(connector: FakeConnector([.link { link }]), clock: FakeClock())
+        await s.start()
+        let ok = await reach(s) { $0 == .connected }
+        XCTAssertTrue(ok)
+        return s
+    }
+
+    func testOpenReturnsTheResultAndTheHandleThroughTheLinksOpen() async throws {
+        let link = FakeLink(answer: { r in
+            r.args["path"] == .string("/Users/example/lost") ? nil : .success(id: r.id, result: r.args)
+        })
+        let s = await connected(link)
+        _ = try? await s.open(path: "/Users/example/lost", session: "api")
+        var failed = await s.failedSends
+        XCTAssertEqual(failed, 1)
+        let got = try await s.open(path: "/Users/example/acme/notes.md", session: "api")
+        XCTAssertEqual(got.result, .object(["session": .string("api"), "path": .string("/Users/example/acme/notes.md")]))
+        XCTAssertTrue(got.handle != nil, "the handle comes back")
+        try got.handle?.close()
+        XCTAssertEqual(link.opened.map(\.op.rawValue), ["files.open", "files.open"])
+        XCTAssertEqual(link.opened.last?.args["path"], .string("/Users/example/acme/notes.md"))
+        XCTAssertEqual(link.opened.last?.args["session"], .string("api"))
+        XCTAssertEqual(link.ops, [], "files.open never goes through send")
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 0)
+        await s.stop()
+    }
+
+    func testOpenHostErrorIsThrownAndResetsTheCount() async throws {
+        let link = FakeLink(answer: { r in
+            r.op == .filesOpen && r.args["path"] == .string("/Users/example/secret")
+                ? .failure(id: r.id, code: .notGranted, message: "no")
+                : nil
+        })
+        let s = await connected(link)
+        for _ in 0..<2 { _ = try? await s.open(path: "/Users/example/other", session: "api") }
+        var failed = await s.failedSends
+        XCTAssertEqual(failed, 2)
+        do {
+            _ = try await s.open(path: "/Users/example/secret", session: "api")
+            XCTFail("ok:false throws")
+        } catch let e as ProsperExtensionError {
+            XCTAssertEqual(e, .host(ReplyError(code: .notGranted, message: "no")))
+        }
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 0, "ok:false is a reply")
+        let st = await s.state
+        XCTAssertEqual(st, .connected)
+        await s.stop()
+    }
+
+    func testOpenTransportErrorsCountTowardRefused() async throws {
+        let s = await connected(FakeLink(answer: { _ in nil }))
+        for _ in 0..<2 {
+            do { _ = try await s.open(path: "/Users/example/a", session: "api"); XCTFail("transport error throws") } catch {}
+        }
+        var failed = await s.failedSends
+        XCTAssertEqual(failed, 2)
+        let before = await s.state
+        XCTAssertEqual(before, .connected)
+        do { _ = try await s.open(path: "/Users/example/a", session: "api"); XCTFail("transport error throws") } catch {}
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 3)
+        let after = await s.state
+        XCTAssertEqual(after, .refused)
+    }
+
+    func testOpenWithoutAConnectionThrowsNotConnected() async {
+        let s = ProsperExtensionSession(connector: FakeConnector([.fail]), clock: FakeClock())
+        do {
+            _ = try await s.open(path: "/Users/example/a", session: "api")
+            XCTFail("not started")
+        } catch let e as ProsperExtensionSessionError {
+            XCTAssertEqual(e, .notConnected)
+        } catch { XCTFail("\(error)") }
+        let failed = await s.failedSends
+        XCTAssertEqual(failed, 0, "not a failed send")
+    }
+
+    func testOpenOnARefusedOrStoppedSessionThrowsThatState() async throws {
+        let refused = await connected(FakeLink(answer: { _ in nil }))
+        for _ in 0..<3 { _ = try? await refused.open(path: "/Users/example/a", session: "api") }
+        do {
+            _ = try await refused.open(path: "/Users/example/a", session: "api")
+            XCTFail("refused is final")
+        } catch let e as ProsperExtensionSessionError {
+            XCTAssertEqual(e, .refused)
+        } catch { XCTFail("\(error)") }
+        let link = FakeLink()
+        let stopped = await connected(link)
+        await stopped.stop()
+        do {
+            _ = try await stopped.open(path: "/Users/example/a", session: "api")
+            XCTFail("stopped is final")
+        } catch let e as ProsperExtensionSessionError {
+            XCTAssertEqual(e, .stopped)
+        } catch { XCTFail("\(error)") }
+        XCTAssertEqual(link.opened.count, 0, "nothing was sent")
     }
 
     // MARK: #2654 n1: the client pins Prosper

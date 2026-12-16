@@ -1,0 +1,62 @@
+{
+  "entry": 2668,
+  "filter": "ProsperExtensionSessionTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "open-ignores-refused",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "FileOpenReply {\n        switch state {\n        case .refused: throw ProsperExtensionSessionError.refused\n",
+      "new": "FileOpenReply {\n        switch state {\n",
+      "expect": "killed"
+    },
+    {
+      "name": "open-ignores-stopped",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "FileOpenReply {\n        switch state {\n        case .refused: throw ProsperExtensionSessionError.refused\n        case .stopped: throw ProsperExtensionSessionError.stopped\n",
+      "new": "FileOpenReply {\n        switch state {\n        case .refused: throw ProsperExtensionSessionError.refused\n",
+      "expect": "killed"
+    },
+    {
+      "name": "open-not-connected-as-stopped",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "        guard let client, let link else { throw ProsperExtensionSessionError.notConnected }\n",
+      "new": "        guard let client, let link else { throw ProsperExtensionSessionError.stopped }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "open-host-error-keeps-count",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "        } catch let e as ProsperExtensionError {\n            failedSends = 0\n            throw e\n        } catch {\n            sendFailed()\n            throw error\n        }\n    }\n\n    // MARK: private",
+      "new": "        } catch let e as ProsperExtensionError {\n            throw e\n        } catch {\n            sendFailed()\n            throw error\n        }\n    }\n\n    // MARK: private",
+      "expect": "killed"
+    },
+    {
+      "name": "open-success-keeps-count",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "            failedSends = 0\n            return FileOpenReply(result: result, handle: answer.handle)\n",
+      "new": "            return FileOpenReply(result: result, handle: answer.handle)\n",
+      "expect": "killed"
+    },
+    {
+      "name": "open-transport-error-not-counted",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "        } catch {\n            sendFailed()\n            throw error\n        }\n    }\n\n    // MARK: private",
+      "new": "        } catch {\n            throw error\n        }\n    }\n\n    // MARK: private",
+      "expect": "killed"
+    },
+    {
+      "name": "open-args-swapped",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "args: .object([\"session\": .string(session), \"path\": .string(path)]))",
+      "new": "args: .object([\"session\": .string(path), \"path\": .string(session)]))",
+      "expect": "killed"
+    },
+    {
+      "name": "open-drops-handle",
+      "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+      "old": "return FileOpenReply(result: result, handle: answer.handle)",
+      "new": "return FileOpenReply(result: result, handle: nil)",
+      "expect": "killed"
+    }
+  ]
+}

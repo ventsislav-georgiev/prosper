@@ -30,6 +30,9 @@ public struct ReconnectBackoff: Sendable, Equatable {
 public protocol ProsperExtensionLink: ProsperExtensionTransport {
     /// Returns once the connection has ended (invalidated or interrupted). Returns at once when it already has.
     func closed() async
+    /// #2668: a `files.open` request envelope through the host's `open(_:reply:)`: the reply envelope and, on success,
+    /// a read-only FileHandle (nil on any error). `XPCExtensionLink` is the one that talks to the host.
+    func open(_ envelope: Data) async throws -> (reply: Data, handle: FileHandle?)
     /// Ends the connection.
     func cancel()
 }
@@ -62,6 +65,15 @@ public enum ProsperExtensionSessionError: Error, Sendable, Equatable {
     case refused
     /// `stop()` was called.
     case stopped
+}
+
+/// #2668: what `ProsperExtensionSession.open(path:session:)` returns: the reply's result (`{session, path}`) and the
+/// read-only handle on the file. The handle is the caller's to close. (`@unchecked Sendable`: FileHandle is not
+/// declared Sendable on every SDK, and the handle is handed over, not shared.)
+public struct FileOpenReply: @unchecked Sendable {
+    public let result: JSONValue
+    public let handle: FileHandle?
+    public init(result: JSONValue, handle: FileHandle?) { self.result = result; self.handle = handle }
 }
 
 public actor ProsperExtensionSession {
@@ -146,6 +158,34 @@ public actor ProsperExtensionSession {
             return result
         } catch let e as ProsperExtensionError {
             failedSends = 0   // the host answered: the send itself went through
+            throw e
+        } catch {
+            sendFailed()
+            throw error
+        }
+    }
+
+    /// #2668: `files.open {session, path}` through the current connection's `open(_:)`: the decoded result and, on
+    /// success, the read-only handle (the caller closes it; Prosper counts it as open until the connection ends, at
+    /// most 8 per extension). State checks and failed-send bookkeeping are `call`'s: a transport failure counts toward
+    /// `.refused`, any reply (even `ok:false`, thrown as `ProsperExtensionError.host`) resets the count.
+    public func open(path: String, session: String) async throws -> FileOpenReply {
+        switch state {
+        case .refused: throw ProsperExtensionSessionError.refused
+        case .stopped: throw ProsperExtensionSessionError.stopped
+        default: break
+        }
+        guard let client, let link else { throw ProsperExtensionSessionError.notConnected }
+        do {
+            let request = await client.makeRequest(
+                .filesOpen, args: .object(["session": .string(session), "path": .string(path)]))
+            let answer = try await link.open(Envelope.request(request).encoded())
+            // The host answered, so the send itself went through, `ok:false` or not (the catch below resets then).
+            let result = try ProsperExtensionClient.result(of: answer.reply, answering: request)
+            failedSends = 0
+            return FileOpenReply(result: result, handle: answer.handle)
+        } catch let e as ProsperExtensionError {
+            failedSends = 0
             throw e
         } catch {
             sendFailed()

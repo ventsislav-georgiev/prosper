@@ -62,8 +62,17 @@ public actor ProsperExtensionClient {
 
     /// Sends `op` with raw args and returns the raw result, or throws the host's error as `.host(ReplyError)`.
     public func call(_ op: Op, args: JSONValue = .object([:])) async throws -> JSONValue {
-        let request = Request(id: makeID(), op: op, args: args)
+        let request = makeRequest(op, args: args)
         let bytes = try await transport.send(Envelope.request(request).encoded())
+        return try Self.result(of: bytes, answering: request)
+    }
+
+    /// #2668: the request `call` would send (a fresh id from this client's `makeID`). `ProsperExtensionSession.open`
+    /// sends it through the link's `open(_:)`, which `call` has no way to do.
+    func makeRequest(_ op: Op, args: JSONValue) -> Request { Request(id: makeID(), op: op, args: args) }
+
+    /// #2668: a reply envelope's bytes as the result of `request`, or the error `call` throws for them.
+    static func result(of bytes: Data, answering request: Request) throws -> JSONValue {
         let envelope: Envelope
         do { envelope = try Envelope.decode(bytes) } catch {
             throw ProsperExtensionError.envelope(error)   // typed throws: `error` is the EnvelopeError
