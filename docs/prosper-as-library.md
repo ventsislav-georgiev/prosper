@@ -1045,7 +1045,7 @@ change widened the plan to every component in 2.1. The questions below are kept 
    umbrella.** Prosper enables every component, and the umbrella keeps its `Package.swift` short.
 9. **May the pool run in a non-Prosper host while Prosper.app is down?** In 2.6 (c), the Atrium plugin uses any ccpool
    proxy that answers on the port and never starts a second one. This question is about the case where nothing
-   answers. Recommended: **yes, on port 8790,** with the host's own storage root, accounts and Keychain service (2.5).
+   answers. Answered (2026-12-16): **yes, on port 8790,** with the host's own storage root, accounts and Keychain service (2.5).
    It starts only when the probe finds the port free, and stops when Prosper.app takes the owner lock. Prosper's own
    pool then probes again (section 3, step 8). The alternative is client-only: the plugin routes only to a proxy that
    is already running, and sessions started while Prosper.app is down run without the pool. A third option, the
