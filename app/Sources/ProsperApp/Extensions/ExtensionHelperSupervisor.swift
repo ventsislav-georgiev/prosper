@@ -118,7 +118,8 @@ enum ExtensionHelperPath {
     /// Whether the file at `url` (already resolved by `resolve`; opened as is, a symlink not followed) starts with one
     /// of `machOMagics`. A `#!` script, a short or empty file, or one that cannot be opened: false.
     static func isMachO(_ url: URL) -> Bool {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // O_NONBLOCK (QA q1718 r1): a file swapped for a FIFO after the lstat must not block the helper queue
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         var magic: UInt32 = 0
@@ -472,6 +473,9 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     private var nextToken: UInt64 = 0             // guarded by `lock`
     private var reapQueued = false                // guarded by `lock`
     /// #2666 round 2: pid-file entries of helpers another live Prosper owns (left alone by the reap), kept in the file.
+    // shortcut (QA q1718 r2): read once, at this run's first reap; entries another live Prosper writes later are
+    // dropped by this run's next flush, so its orphans after a crash may go unreaped. Upgrade to a merge with the
+    // file at each flush if two Prosper copies running helpers at once becomes a real setup.
     private var foreign: [ExtensionHelperPidFile.Entry] = []   // guarded by `lock`
 
     init(launcher: ExtensionHelperLauncher, scheduler: ExtensionHelperScheduler, audit: ExtensionAuditLog?,
