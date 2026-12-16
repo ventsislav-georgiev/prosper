@@ -13,11 +13,17 @@ final class XrayReadyTests: XCTestCase {
     static let base = XrayChaptersTests.base
 
     /// The perf sink on a store in tempDir for the body; the "xray.ready.*" op lines it got (ms, in order).
-    func withSink(_ body: () async throws -> Void) async rethrows -> [String: [Double]] {
-        let store = PerfStore(dir: tempDir())
+    /// #2677: the sink is restored and then the store flushed, on every exit (a throw too): an op a decode task records
+    /// after the body (or a body that throws) is written now, while tempDir still exists, never by the store's batch
+    /// timer after teardown (that write re-created the folder and failed PreferencesScratchStoreTests in later runs).
+    func withSink(batchDelay: TimeInterval = 5, _ body: () async throws -> Void) async rethrows -> [String: [Double]] {
+        let store = PerfStore(dir: tempDir(), batchDelay: batchDelay)
         let was = PerfRecorder.sink
         PerfRecorder.sink = store
-        defer { PerfRecorder.sink = was }
+        defer {
+            PerfRecorder.sink = was
+            store.flush()
+        }
         try await body()
         store.flush()
         let now = Date().timeIntervalSince1970
@@ -531,5 +537,28 @@ final class XrayReadyTests: XCTestCase {
         }
         XCTAssertEqual(ops["xray.ready.questions"], [900])
         XCTAssertEqual(ops["xray.ready.tasks"], [3000])
+    }
+
+    /// #2677: a decode op still pending in the store when withSink exits (here a body that throws after it, so the
+    /// body's own flush never runs) is written before the folder goes; the store's batch timer, firing after the folder
+    /// was removed (as tempDir's teardown does), finds nothing pending and creates no folder. Red with the sink
+    /// restored without the flush (the timer writes the line and re-creates the folder).
+    func testALateDecodeOpNeverRecreatesTheSinkFolderAfterTeardown() async throws {
+        struct Late: Error {}
+        var dir: URL?
+        do {
+            _ = try await withSink(batchDelay: 0.3) {
+                dir = PerfRecorder.sink?.dir
+                PerfRecorder.recordOp("xray.decode.memory", ns: 5_000_000)
+                throw Late()
+            }
+            XCTFail("control: the body threw")
+        } catch is Late {}
+        let d = try XCTUnwrap(dir)
+        let written = (try? FileManager.default.contentsOfDirectory(atPath: d.path)) ?? []
+        XCTAssertEqual(written.filter { $0.hasSuffix(".jsonl") }.count, 1, "the exit flush wrote the line before teardown")
+        try FileManager.default.removeItem(at: d)   // what tempDir's teardown does
+        try await Task.sleep(for: .seconds(1))      // past the batch timer
+        XCTAssertFalse(FileManager.default.fileExists(atPath: d.path), "the batch timer re-created the removed folder")
     }
 }

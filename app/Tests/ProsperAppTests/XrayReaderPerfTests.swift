@@ -51,7 +51,10 @@ final class XrayReaderPerfTests: XCTestCase {
         let (was, floor) = (PerfRecorder.sink, PerfRecorder.floorForTests)
         PerfRecorder.sink = store
         PerfRecorder.floorForTests = 0
-        defer { (PerfRecorder.sink, PerfRecorder.floorForTests) = (was, floor) }
+        defer {   // #2677: flushed on every exit, after the restore, so the batch timer never writes after teardown
+            (PerfRecorder.sink, PerfRecorder.floorForTests) = (was, floor)
+            store.flush()
+        }
         try await body()
         return Self.ops(store)
     }
