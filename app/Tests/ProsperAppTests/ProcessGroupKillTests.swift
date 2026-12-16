@@ -306,19 +306,26 @@ final class ProcessGroupKillTests: XCTestCase {
     /// of them parked, a GCD/cooperative escalate starved. Only a whole-process starvation shows
     /// it at run time, so a scan.
     func testShutdownNeverWaitsAndEscalateOwnsAThread() throws {
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+        let appDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp/Harness/CodexHarness.swift"), encoding: .utf8)
-        func body(_ signature: String) throws -> Substring {
+        let harness = try String(contentsOf: appDir.appendingPathComponent("Sources/ProsperApp/Harness/CodexHarness.swift"),
+                                 encoding: .utf8)
+        // #2693: killGroup and escalate are the kernel's ProcessGroups; CodexHarness.killGroup forwards to it.
+        let kernel = try String(contentsOf: appDir.appendingPathComponent("Sources/ProsperEngineKernel/ProcessGroups.swift"),
+                                encoding: .utf8)
+        func body(_ signature: String, in source: String) throws -> Substring {
             let start = try XCTUnwrap(source.range(of: signature), signature)
             let end = try XCTUnwrap(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex))
             return source[start.upperBound..<end.lowerBound]
         }
-        let shutdown = try body("func shutdown() async {")
+        let shutdown = try body("func shutdown() async {", in: harness)
         XCTAssertTrue(shutdown.contains("Self.killGroup(proc.processIdentifier)"), String(shutdown))
         XCTAssertFalse(shutdown.contains("waitUntilExit("), String(shutdown))
         XCTAssertFalse(shutdown.contains("Task.detached"), String(shutdown))
-        let kill = try body("static func killGroup(_ pgid: pid_t")
+        let forward = try body("static func killGroup(_ pgid: pid_t", in: harness)
+        XCTAssertEqual(forward.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").last?
+            .trimmingCharacters(in: .whitespaces), "ProcessGroups.killGroup(pgid, grace: grace, blocking: blocking)")
+        let kill = try body("static func killGroup(_ pgid: pid_t", in: kernel)
         XCTAssertTrue(kill.contains("else { Thread.detachNewThread { escalate(pgid, grace: grace) } }"), String(kill))
         XCTAssertFalse(kill.contains("DispatchQueue"), String(kill))
         XCTAssertFalse(kill.contains("Task"), String(kill))

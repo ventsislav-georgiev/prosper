@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "shell",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "process.arguments = Array(argv.dropFirst())",
    "new": "process.arguments = [\"-c\", argv.joined(separator: \" \")]; process.executableURL = URL(fileURLWithPath: \"/bin/sh\")",
    "expect": "killed"
   },
   {
    "name": "relative",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "guard path.hasPrefix(\"/\") else",
    "new": "guard true else",
    "expect": "killed"
   },
   {
    "name": "regular",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "guard st.st_mode & S_IFMT == S_IFREG else",
    "new": "guard true else",
    "expect": "killed"
@@ -32,57 +32,57 @@
   },
   {
    "name": "env",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "process.environment = ProcessRun.environment",
    "new": "process.environment = ProcessInfo.processInfo.environment.merging(ProcessRun.environment) { $1 }",
    "expect": "killed"
   },
   {
    "name": "stdin",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "process.standardInput = FileHandle.nullDevice",
    "new": "_ = FileHandle.nullDevice",
    "expect": "killed"
   },
   {
    "name": "leader-only",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
-   "old": "if pid > 0 { CodexHarness.killGroup(pid, grace: 1) }",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "if pid > 0 { ProcessGroups.killGroup(pid, grace: 1) }",
    "new": "if pid > 0 { _ = Darwin.kill(pid, SIGTERM) }",
    "expect": "killed"
   },
   {
    "name": "no-cancel",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "        } onCancel: {\n            job.kill()",
    "new": "        } onCancel: {\n            _ = job",
    "expect": "killed"
   },
   {
    "name": "cap-clamp",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "let cap = min(max(cap, 0), maxBytes)",
    "new": "let cap = max(cap, 0)",
    "expect": "killed"
   },
   {
    "name": "no-drain",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "if n > room { result.truncated = true }",
    "new": "if n > room { result.truncated = true; open[i] = -1; continue }",
    "expect": "killed"
   },
   {
    "name": "concurrency",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "guard n < maxConcurrent else",
    "new": "guard true else",
    "expect": "killed"
   },
   {
    "name": "unregistered",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
-   "old": "CodexHarness.livePGIDs.withLock { $0[pid] = CodexHarness.startTime(pid) ?? 0 }",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "ProcessGroups.livePGIDs.withLock { $0[pid] = ProcessGroups.startTime(pid) ?? 0 }",
    "new": "_ = pid",
    "expect": "killed"
   },
@@ -95,7 +95,7 @@
   },
   {
    "name": "raw-text",
-   "file": "app/Sources/ProsperApp/Extensions/ProcessRun.swift",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
    "old": "let shown = OutsideText.shown(path)",
    "new": "let shown = path",
    "expect": "killed"

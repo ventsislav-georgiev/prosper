@@ -8,15 +8,16 @@ import ProsperCore
 /// AppKit, SwiftUI, MLX or libghostty. These rows pin the boundary and the three seams the move needed.
 /// #2681 (section 3 step 5, phase 5a): the target was ProsperEngine and is ProsperEngineKernel (ProsperEngine becomes the
 /// umbrella product later). It gained the settings store behind EngineSettings (EngineSettingsStore.swift); the typed
-/// reads stay in ProsperApp as an extension. ProcessRun stays in ProsperApp: its group kill and live-group registry
-/// are CodexHarness's statics.
+/// reads stay in ProsperApp as an extension.
+/// #2693 (phase 5a2): ProcessRun is a kernel member, with the group kill and the live-group registry it calls
+/// (ProcessGroups.swift, out of CodexHarness, whose old names forward to them).
 final class EngineTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
     static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift", "OutsideText.swift",
-                              "Perf.swift"]
+                              "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift"]
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
@@ -75,8 +76,27 @@ final class EngineTargetTests: XCTestCase {
         // and the old target name is gone, folder included.
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no new product")
         XCTAssertFalse(pkg.contains(#"name: "ProsperEngine","#), "the target is ProsperEngineKernel now")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.appDir.appendingPathComponent("Sources/ProsperEngine").path),
-                       "the old folder is gone")
+        // #2693 (QA q1748): the old folder holds no source. A checkout may keep the folder itself (a .DS_Store left
+        // behind), which SwiftPM ignores; a .swift file in it is what would matter.
+        let old = Self.appDir.appendingPathComponent("Sources/ProsperEngine", isDirectory: true)
+        XCTAssertEqual(Self.swiftFiles(under: old), [], "the old folder holds no source")
+    }
+
+    /// The .swift files under `dir`, by name (none for a missing folder).
+    static func swiftFiles(under dir: URL) -> [String] {
+        (FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" }.map(\.lastPathComponent)
+    }
+
+    /// #2693: the old-folder check passes a folder a checkout kept with only a .DS_Store in it, and still finds a source.
+    func testTheOldFolderCheckSkipsAStrayFileAndFindsASource() throws {
+        let dir = tempDir("old-engine-folder")
+        XCTAssertEqual(Self.swiftFiles(under: dir.appendingPathComponent("missing")), [], "a missing folder holds nothing")
+        try Data().write(to: dir.appendingPathComponent(".DS_Store"))
+        XCTAssertEqual(Self.swiftFiles(under: dir), [], "a .DS_Store is not a source")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Sub"), withIntermediateDirectories: true)
+        try Data().write(to: dir.appendingPathComponent("Sub/Left.swift"))
+        XCTAssertEqual(Self.swiftFiles(under: dir), ["Left.swift"], "a source left behind is found")
     }
 
     /// #2681: kernel declarations are `package` at most, never `public` (public API is step 9).

@@ -1,6 +1,7 @@
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+import ProsperEngineKernel
 
 /// No-op host services: host.process.run does not go through them.
 private final class ProcRunServices: ExtensionHostServices, @unchecked Sendable {

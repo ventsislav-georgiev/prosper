@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import LuaRuntime
+import ProsperEngineKernel
 
 /// #915 (spec 3.5): the account pool's read-only, label-level status behind host.ccpool.status(), as a JSON object
 /// {running, port, current?, accounts: [{label, state, until?}]}. Its owner (the native pool) sets `source` at launch;

@@ -1,0 +1,42 @@
+{
+ "entry": 2693,
+ "filter": "ProcessRunTests/testAtMostTwoRunAtOnceAndGroupsAreRegistered|ProcessGroupKillTests/(testStartRegistersTheCodexGroupAndShutdownUnregistersIt|testShutdownNeverWaitsAndEscalateOwnsAThread|testBlockingKillGroupReturnsWithTheGroupGone|testKillLiveGroupsBlockingSignalsAndDrainsTheRegistry)|EngineTargetTests",
+ "note": "fwd-sendsignal-setter-dropped and fwd-maykillgroup-true (tg2693a/mutate.py) are left out: under them real signals can reach pgids the other rows use, and a list has one shared filter; they need a single-test list of their own.",
+ "mutants": [
+  {
+   "name": "fwd-livepgids-fresh",
+   "file": "app/Sources/ProsperApp/Harness/CodexHarness.swift",
+   "old": "static var livePGIDs: OSAllocatedUnfairLock<[pid_t: UInt64]> { ProcessGroups.livePGIDs }",
+   "new": "static var livePGIDs: OSAllocatedUnfairLock<[pid_t: UInt64]> { OSAllocatedUnfairLock(initialState: [:]) }",
+   "expect": "killed"
+  },
+  {
+   "name": "fwd-killgroup-drops-blocking",
+   "file": "app/Sources/ProsperApp/Harness/CodexHarness.swift",
+   "old": "        ProcessGroups.killGroup(pgid, grace: grace, blocking: blocking)\n",
+   "new": "        ProcessGroups.killGroup(pgid, grace: grace)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "fwd-starttime-nil",
+   "file": "app/Sources/ProsperApp/Harness/CodexHarness.swift",
+   "old": "nonisolated static func startTime(_ pid: pid_t) -> UInt64? { ProcessGroups.startTime(pid) }",
+   "new": "nonisolated static func startTime(_ pid: pid_t) -> UInt64? { _ = pid; return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "old-folder-counts-any-file",
+   "file": "app/Tests/ProsperAppTests/EngineTargetTests.swift",
+   "old": "            .filter { $0.pathExtension == \"swift\" }.map(\\.lastPathComponent)\n    }\n",
+   "new": "            .map(\\.lastPathComponent)\n    }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "moved-files-drops-processgroups",
+   "file": "app/Tests/ProsperAppTests/EngineTargetTests.swift",
+   "old": "\"Perf.swift\", \"ProcessGroups.swift\", \"ProcessRun.swift\"]",
+   "new": "\"Perf.swift\", \"ProcessRun.swift\"]",
+   "expect": "killed"
+  }
+ ]
+}

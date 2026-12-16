@@ -1,5 +1,4 @@
 import Darwin
-import ProsperEngineKernel
 import Foundation
 import os
 
@@ -7,32 +6,46 @@ import os
 /// path to an existing regular executable, run directly (no shell, no PATH lookup) with a fixed environment, stdin
 /// /dev/null and the extension's directory as cwd. The child leads its own group (Foundation's Process spawns with
 /// POSIX_SPAWN_SETPGROUP, ProcessGroupKillTests); a timeout or a dropped request ends that group with #833's kill
-/// (CodexHarness.killGroup: SIGTERM, SIGKILL after 1 s). Each stream is capped and drained. At most two run at once
-/// for the app, and each live group is in CodexHarness.livePGIDs so the quit drain takes it down.
-enum ProcessRun {
-    static let maxTimeout: TimeInterval = 10
-    static let defaultTimeout: TimeInterval = 5
-    static let maxBytes = 1 << 20
-    static let maxConcurrent = 2
+/// (ProcessGroups.killGroup: SIGTERM, SIGKILL after 1 s). Each stream is capped and drained. At most two run at once
+/// for the app, and each live group is in ProcessGroups.livePGIDs so the quit drain takes it down.
+/// #2693: a kernel member (docs/prosper-as-library.md section 3 step 5); the group kill and the registry came with it
+/// out of CodexHarness (ProcessGroups.swift), so it needs nothing from ProsperApp.
+package enum ProcessRun {
+    package static let maxTimeout: TimeInterval = 10
+    package static let defaultTimeout: TimeInterval = 5
+    package static let maxBytes = 1 << 20
+    package static let maxConcurrent = 2
     /// argv entries past this are refused (a table that size is a bug, not a command line).
-    static let maxArgs = 1024
-    static let environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"]
+    package static let maxArgs = 1024
+    package static let environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
+                                      "LANG": "en_US.UTF-8"]
     /// How long the reader keeps going past the deadline for the group kill to land (grace 1 s + 1 s).
-    static let killSlack: TimeInterval = 2.5
+    package static let killSlack: TimeInterval = 2.5
 
-    struct Result: Equatable, Sendable {
-        var status: Int32?
-        var stdout = ""
-        var stderr = ""
-        var timedOut = false
-        var truncated = false
+    package struct Result: Equatable, Sendable {
+        package var status: Int32?
+        package var stdout = ""
+        package var stderr = ""
+        package var timedOut = false
+        package var truncated = false
         /// The refusal, in host words: argv[1] in it went through OutsideText.shown.
-        var error: String?
+        package var error: String?
 
-        var ok: Bool { error == nil && !timedOut && status == 0 }
+        /// The memberwise init, spelled out: a synthesized one is internal and ProsperApp builds a timed-out Result.
+        package init(status: Int32? = nil, stdout: String = "", stderr: String = "", timedOut: Bool = false,
+                     truncated: Bool = false, error: String? = nil) {
+            self.status = status
+            self.stdout = stdout
+            self.stderr = stderr
+            self.timedOut = timedOut
+            self.truncated = truncated
+            self.error = error
+        }
+
+        package var ok: Bool { error == nil && !timedOut && status == 0 }
 
         /// The Lua table: {ok, status, stdout, stderr, timed_out, truncated[, error]}.
-        var lua: [String: Any] {
+        package var lua: [String: Any] {
             var t: [String: Any] = ["ok": ok, "stdout": stdout, "stderr": stderr, "timed_out": timedOut,
                                     "truncated": truncated]
             if let status { t["status"] = Int(status) }
@@ -41,13 +54,13 @@ enum ProcessRun {
         }
     }
 
-    static func refused(_ why: String) -> Result { Result(error: "host.process.run: " + why) }
+    package static func refused(_ why: String) -> Result { Result(error: "host.process.run: " + why) }
 
     private static let running = OSAllocatedUnfairLock(initialState: 0)
 
     /// The refusal for `argv` run in `cwd`, nil when it may run. Only argv[0] (Lua's argv[1]) is checked: the rest
     /// are arguments, passed as they are.
-    static func refusal(argv: [String], cwd: URL?) -> String? {
+    package static func refusal(argv: [String], cwd: URL?) -> String? {
         guard let path = argv.first, !path.isEmpty else { return "argv[1] is missing" }
         guard argv.count <= maxArgs else { return "argv has more than \(maxArgs) entries" }
         let shown = OutsideText.shown(path)
@@ -60,8 +73,8 @@ enum ProcessRun {
     }
 
     /// Runs `argv` and returns how it ended. Cancelling the calling task (the request was dropped) kills the group.
-    static func run(argv: [String], cwd: URL?, timeout: TimeInterval = defaultTimeout,
-                    maxBytes cap: Int = maxBytes) async -> Result {
+    package static func run(argv: [String], cwd: URL?, timeout: TimeInterval = defaultTimeout,
+                            maxBytes cap: Int = maxBytes) async -> Result {
         if let why = refusal(argv: argv, cwd: cwd) { return refused(why) }
         guard let cwd else { return refused("the extension has no directory") }
         let taken = running.withLock { n -> Bool in
@@ -97,7 +110,7 @@ enum ProcessRun {
                 defer { stopped = true }
                 return stopped ? 0 : self.pid
             }
-            if pid > 0 { CodexHarness.killGroup(pid, grace: 1) }
+            if pid > 0 { ProcessGroups.killGroup(pid, grace: 1) }
         }
 
         func execute(argv: [String], cwd: URL, timeout: TimeInterval, cap: Int) -> Result {
@@ -119,7 +132,7 @@ enum ProcessRun {
                 return ProcessRun.refused("argv[1] did not start: \(OutsideText.shown(argv[0]))")
             }
             pid = process.processIdentifier
-            CodexHarness.livePGIDs.withLock { $0[pid] = CodexHarness.startTime(pid) ?? 0 }
+            ProcessGroups.livePGIDs.withLock { $0[pid] = ProcessGroups.startTime(pid) ?? 0 }
             lock.unlock()
 
             let deadline = Date().addingTimeInterval(timeout)
@@ -161,8 +174,8 @@ enum ProcessRun {
             // A group the kill took is unregistered by its escalate. A leader that ended by itself may leave members
             // behind: they go the same way (the id stays reserved while one lives); an empty group is unregistered here.
             if !killed {
-                if CodexHarness.sendSignal(-pgid, 0) == 0 { CodexHarness.killGroup(pgid, grace: 1) }
-                else { CodexHarness.livePGIDs.withLock { _ = $0.removeValue(forKey: pgid) } }
+                if ProcessGroups.sendSignal(-pgid, 0) == 0 { ProcessGroups.killGroup(pgid, grace: 1) }
+                else { ProcessGroups.livePGIDs.withLock { _ = $0.removeValue(forKey: pgid) } }
             }
             result.timedOut = timedOut
             // A signal death reads as the shell's 128 + signal, so status is always a number once it ran.
