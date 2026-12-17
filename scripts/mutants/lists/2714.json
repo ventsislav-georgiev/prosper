@@ -99,6 +99,51 @@
    "old": "contributors: agentPool.map { [$0.routing] } ?? []) }\n",
    "new": "contributors: []) }\n",
    "expect": "killed"
+  },
+  {
+   "name": "engine-stop-takes-only-the-published-pool",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        let pool = agentPool ?? poolStarting\n",
+   "new": "        let pool = agentPool\n",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopAndAStartDuringThePoolStartNeverLeaveTwoPoolsLive",
+   "note": "QA q1794 r1: stop() misses the pool still starting; the second start() builds a pool while the first is live"
+  },
+  {
+   "name": "engine-pool-starting-never-set",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            poolStarting = pool\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopAndAStartDuringThePoolStartNeverLeaveTwoPoolsLive",
+   "note": "nothing for stop() to take: the first pool is never quit"
+  },
+  {
+   "name": "engine-pool-start-race-publishes",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            guard stops == stopsBefore else { return }\n            poolStarting = nil\n",
+   "new": "            poolStarting = nil\n",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopAndAStartDuringThePoolStartNeverLeaveTwoPoolsLive",
+   "note": "QA q1794 n1: the first start() publishes the quit pool over the second start()'s"
+  },
+  {
+   "name": "engine-pool-build-race-starts",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            guard stops == stopsBefore else { return }\n            poolStarting = pool\n",
+   "new": "            poolStarting = pool\n",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopDuringThePoolBuildLeavesThatPoolUnstarted",
+   "note": "a pool a stop() passed by during its build is started and left live"
+  },
+  {
+   "name": "engine-pool-start-race-quits-again",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            guard stops == stopsBefore else { return }\n            poolStarting = nil\n",
+   "new": "            guard stops == stopsBefore else { await pool.quit(); return }\n            poolStarting = nil\n",
+   "expect": "survives",
+   "filter": "ProsperEngineTargetTests/testAStopAndAStartDuringThePoolStartNeverLeaveTwoPoolsLive",
+   "note": "equivalent: a second quit of the pool stop() took is harmless (Pool.quit only sets live false and queues a stop)"
   }
  ]
 }

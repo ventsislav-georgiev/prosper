@@ -185,6 +185,10 @@ public actor Engine {
     /// #2710: the stop() still stopping the feed, putting the seams back and freeing the slot; a start() or another
     /// stop() waits for it, so neither runs while the seams are half put back.
     private var stopping: Task<Void, Never>?
+    /// #2714 (QA q1794 r1): the pool start() is starting (set before its `await pool.start()`, cleared when start()
+    /// publishes it). stop() takes it like agentPool and quits it, so the next start() waits that quit out (`stopping`)
+    /// and never builds a second pool on the same config while this one still settles.
+    private var poolStarting: Pool?
 
     /// #2704: how often the feed's poller ticks (the island's period).
     package static let pollEvery: TimeInterval = 1
@@ -262,16 +266,17 @@ public actor Engine {
         started = listed
         guard backend != nil else { return }
         let stopsBefore = stops
-        // #2714: the pool (it needs DCH, so a backend is here), built and started on main before the feed. A stop() that
-        // ran meanwhile found no pool to quit: this start quits it and publishes nothing.
+        // #2714: the pool (it needs DCH, so a backend is here), built and started on main before the feed.
         if listed.contains(.agentPool), let config = poolConfig {
             let build = makePool, host = host
             let pool = await MainActor.run { build(config, host) }
+            // QA q1794 r1: a stop() that ran during the build never saw this pool: it is never started.
+            guard stops == stopsBefore else { return }
+            poolStarting = pool
             await pool.start()
-            guard stops == stopsBefore else {
-                await pool.quit()
-                return
-            }
+            // A stop() that ran during the start took it (poolStarting) and quits it in its `finishing`: not quit here.
+            guard stops == stopsBefore else { return }
+            poolStarting = nil
             agentPool = pool
         }
         // #2704: DCH's session feed, started on main (SessionFeed is main-actor).
@@ -297,8 +302,11 @@ public actor Engine {
     public func stop() async {
         stops += 1
         let feed = sessionFeed ?? feedStart?.cancel()
-        let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping, pool = agentPool
+        let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping
+        // #2714 (QA q1794 r1): the published pool, or the one a start() is still starting (Pool.quit waits for its start).
+        let pool = agentPool ?? poolStarting
         agentPool = nil
+        poolStarting = nil
         savedSeams = nil
         feedStart = nil
         sessionFeed = nil

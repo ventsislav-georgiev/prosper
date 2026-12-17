@@ -243,6 +243,112 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertFalse(pool.runtime.lifecycle.live, "stop() quit it")
     }
 
+    /// QA q1794 r1: the pools an engine's makePool seam built, in order, and how many of the earlier ones were live
+    /// (started and not quit) when each was built. Main-actor, as makePool is.
+    @MainActor private final class PoolBuilds {
+        var pools: [Pool] = []
+        var liveAtBuild: [Int] = []
+        let defaults: UserDefaults
+        var stoppedDuringBuild = false
+        var live: Int { pools.filter { $0.runtime.lifecycle.live }.count }
+        init(defaults: UserDefaults) { self.defaults = defaults }
+    }
+
+    /// A client-mode pool on `dir`'s folder with memory secrets and no account: it binds nothing (a client with no
+    /// account leaves a free port free), and its one settle per start asks `probe` about the fake port 1 (never dialed:
+    /// the probe seam answers), so a row can hold that start in flight. No keeper, no Keychain, never port 8790.
+    @MainActor private static func probedPool(_ dir: URL, defaults: UserDefaults,
+                                              probe: @escaping @Sendable () -> AgentPoolPortProbe.Result) -> Pool {
+        var cfg = AgentPoolServiceConfig()
+        cfg.port = 1
+        cfg.clientMode = true
+        cfg.upstream = URL(string: "http://127.0.0.1:9")!
+        cfg.portProbe = { _, _ in probe() }
+        return Pool(runtime: AgentPoolRuntime(directory: dir.appendingPathComponent("agentpool"), secrets: AgentPoolMemorySecrets(),
+                                              config: cfg, vaultURL: dir.appendingPathComponent("vault-file"), defaults: defaults,
+                                              probeBase: cfg.upstream, logger: AgentPoolCapturingLogger(), trash: { _ in },
+                                              baseURLProbe: nil))
+    }
+
+    /// QA q1794 r1 (and n1): a stop() and then a start() while the first start() is still inside its pool's start never
+    /// leave two pools live on one config. stop() takes the pool still starting and quits it, so the second start() builds
+    /// its pool only after that quit; the first start() then neither publishes its pool nor quits it again.
+    @MainActor
+    func testAStopAndAStartDuringThePoolStartNeverLeaveTwoPoolsLive() async throws {
+        let (host, dir) = fakeHost()
+        setHostSeams(Seen())
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let builds = PoolBuilds(defaults: scratchDefaults("engine-pool-race"))
+        let holding: @Sendable () -> AgentPoolPortProbe.Result = {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 10)
+            return .free
+        }
+        let free: @Sendable () -> AgentPoolPortProbe.Result = { .free }
+        let makePool: @MainActor @Sendable (PoolConfig, EngineHost) -> Pool = { _, _ in
+            // Every build is on the same folder (one config); only the first one's start is held.
+            let first = builds.pools.isEmpty
+            builds.liveAtBuild.append(builds.live)
+            let pool = Self.probedPool(dir, defaults: builds.defaults, probe: first ? holding : free)
+            builds.pools.append(pool)
+            return pool
+        }
+        let engine = Engine(host: host, components: [.dch, .agentPool], dchSeams: .library,
+                            makePoller: { AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false }) },
+                            pool: poolConfig(dir), makePool: makePool)
+        let firstStart = Task { () async throws -> Void in try await engine.start() }
+        let held = await Self.waited(entered, seconds: 5)
+        XCTAssertTrue(held, "the first start() is inside its pool's start")
+        await engine.stop()
+        XCTAssertEqual(builds.pools.count, 1)
+        XCTAssertTrue(builds.pools.first.map { !$0.runtime.lifecycle.live } ?? false,
+                      "stop() took the pool still starting and quit it")
+        do { try await engine.start() } catch { XCTFail("the second start() threw \(error)") }
+        release.signal()
+        _ = await firstStart.result
+        XCTAssertEqual(builds.pools.count, 2, "the second start() built its own pool")
+        XCTAssertEqual(builds.liveAtBuild, [0, 0], "no earlier pool was live when the next one was built")
+        let published = await engine.agentPool
+        XCTAssertTrue(published != nil && published === builds.pools.last, "engine.agentPool is the second start()'s pool")
+        XCTAssertTrue(builds.pools.first.map { !$0.runtime.lifecycle.live } ?? false, "the first pool stays quit")
+        XCTAssertEqual(builds.live, 1, "one live pool")
+        await engine.stop()
+        XCTAssertEqual(builds.live, 0, "stop() quit the second pool")
+    }
+
+    /// QA q1794 r1: a stop() that runs while start() is still building its pool on main never sees that pool; start()
+    /// then never starts it and publishes nothing.
+    @MainActor
+    func testAStopDuringThePoolBuildLeavesThatPoolUnstarted() async throws {
+        let (host, dir) = fakeHost()
+        setHostSeams(Seen())
+        let builds = PoolBuilds(defaults: scratchDefaults("engine-pool-build"))
+        let box = EngineBox()
+        let stopped = DispatchSemaphore(value: 0)
+        let engine = Engine(host: host, components: [.dch, .agentPool], dchSeams: .library,
+                            makePoller: { AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false }) },
+                            pool: poolConfig(dir), makePool: { _, _ in
+                                // The engine's actor is free while start() waits for this build on main: stop() runs now.
+                                let engine = box.engine
+                                Task.detached { await engine?.stop(); stopped.signal() }
+                                builds.stoppedDuringBuild = stopped.wait(timeout: .now() + 5) == .success
+                                let pool = Self.probedPool(dir, defaults: builds.defaults, probe: { .free })
+                                builds.pools.append(pool)
+                                return pool
+                            })
+        box.engine = engine
+        do { try await engine.start() } catch { XCTFail("start() threw \(error)") }
+        XCTAssertTrue(builds.stoppedDuringBuild, "stop() ran during the build")
+        XCTAssertEqual(builds.pools.count, 1)
+        XCTAssertEqual(builds.live, 0, "the pool a stop() passed by is never started")
+        let published = await engine.agentPool, started = await engine.started
+        XCTAssertTrue(published == nil, "nothing published")
+        XCTAssertEqual(started, [])
+        await engine.stop()
+        box.engine = nil
+    }
+
     /// `.agentPool` without the host's PoolConfig refuses to start, before anything starts; DCH alone has no pool and
     /// no contributor.
     func testTheAgentPoolNeedsTheHostsConfigAndDCHAloneHasNone() async throws {
