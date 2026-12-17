@@ -651,8 +651,11 @@ package enum DchCommand {
     /// gets each stdout chunk as it comes (a restart reports per session).
     /// #1405: `outputLimit` (nil: none, every caller but X-ray's reads) stops the read at max + 1 bytes of stdout,
     /// ends the child through its `terminate` (its own pid, not once it exited) and returns (no data, stderr, DchCommand.overCap); the status of every other path is unchanged.
-    /// #1410: `stdin` (nil: none, the child inherits ours as before) is the child's whole stdin, a pipe written and closed
-    /// before the spawn; over PIPE_BUF bytes (the write could block) nothing runs (-1).
+    /// #1410: `stdin` (nil: none, the child inherits ours as before) is the child's whole stdin, a pipe written and closed.
+    /// #2711: written after the spawn by a writer thread (a write past PIPE_BUF can block until the child reads; the
+    /// caller never does), so up to `stdinMax` bytes run; over it nothing runs (-1). The write end has F_SETNOSIGPIPE: a
+    /// child that exits without reading ends the write with EPIPE (its status comes back), never SIGPIPE in Prosper; any
+    /// other write failure, or a pipe that cannot be made, is -1.
     package static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
                                  cwd: String? = nil, onPid: (pid_t) -> Void = { _ in },
                                  onOutput: (Data) -> Void = { _ in },
@@ -660,12 +663,15 @@ package enum DchCommand {
                                  outputLimit: (max: Int, terminate: @Sendable (pid_t) -> Void)? = nil,
                                  stdin: Data? = nil) -> (out: Data, err: String, status: Int32) {
         let p = Process()
+        var input: (read: Int32, write: Int32)?
         if let stdin {
-            guard stdin.count <= Int(PIPE_BUF) else { return (Data(), "", -1) }
-            let input = Pipe()
-            let w = input.fileHandleForWriting
-            do { try w.write(contentsOf: stdin); try w.close() } catch { return (Data(), "", -1) }
-            p.standardInput = input
+            guard stdin.count <= stdinMax else { return (Data(), "", -1) }
+            var fds: [Int32] = [-1, -1]
+            guard Darwin.pipe(&fds) == 0 else { return (Data(), "", -1) }
+            _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC); _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+            guard fcntl(fds[1], F_SETNOSIGPIPE, 1) == 0 else { close(fds[0]); close(fds[1]); return (Data(), "", -1) }
+            input = (fds[0], fds[1])
+            p.standardInput = FileHandle(fileDescriptor: fds[0], closeOnDealloc: false)
         }
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -683,8 +689,21 @@ package enum DchCommand {
         final class Reaped: @unchecked Sendable { let lock = NSLock(); var done = false }
         let reaped = Reaped()
         p.terminationHandler = { _ in reaped.lock.withLock { reaped.done = true }; onExit(); exited.signal() }
-        do { try p.run() } catch { return (Data(), "", -1) }
+        do { try p.run() } catch {
+            if let input { close(input.read); close(input.write) }
+            return (Data(), "", -1)
+        }
         onPid(p.processIdentifier)
+        // #2711: the child has its copy of the read end; ours is closed so a child that exits makes the write EPIPE.
+        final class Wrote: @unchecked Sendable { var failed = false }
+        let wrote = Wrote(), writer = DispatchGroup()
+        if let input, let stdin {
+            close(input.read)
+            DispatchQueue.global().async(group: writer) {
+                wrote.failed = !writeAll(input.write, stdin)
+                close(input.write)
+            }
+        }
         // R988c-1: stderr is read to its end on another thread while this one drains stdout (the screen), so
         // a child writing more than a pipe holds to stderr never blocks; only its first 4096 bytes are kept.
         // Written by the reader only, read only after group.wait(): the group orders the two.
@@ -715,9 +734,31 @@ package enum DchCommand {
         group.wait()
         p.waitUntilExit()
         exited.wait()
+        writer.wait()   // the child exited, so its read end is gone: a write still pending ends with EPIPE
+        if wrote.failed { return (Data(), "", -1) }
         // A cut can end inside a UTF-8 sequence: decode what is valid (U+FFFD for the cut end), never "" for all of it.
         let text = String(data: err.kept, encoding: .utf8) ?? (err.cut ? String(decoding: err.kept, as: UTF8.self) : "")
         return over ? (Data(), text, DchCommand.overCap) : (data, text, p.terminationStatus)
+    }
+
+    /// #2711: the most stdin runCapturingBoth writes: 64 KiB, past the largest caller (an X-ray answer, answerMax 4000
+    /// bytes plus its newline; a search is 200 at most; LoginPath's is empty).
+    package static let stdinMax = 64 * 1024
+
+    /// #2711: writes all of `data` to `fd`, retrying EINTR and short writes. false on any failure but EPIPE (the child
+    /// closed its stdin or exited without reading it all: not ours to fail; its status answers).
+    package static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) -> Bool in
+            guard let base = buf.baseAddress else { return true }
+            var off = 0
+            while off < buf.count {
+                let n = Darwin.write(fd, base + off, buf.count - off)
+                if n > 0 { off += n; continue }
+                if n < 0 && errno == EINTR { continue }
+                return n < 0 && errno == EPIPE
+            }
+            return true
+        }
     }
 
     /// #477: every Agent Island dch call (--ls-json, -lj, --read, --status, --send)

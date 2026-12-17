@@ -61,7 +61,7 @@ public struct SessionActions: Sendable {
     /// False, nothing run: a qid dch does not take or a text it would refuse (XrayAnswerRules: empty, over 4000 bytes, a
     /// hidden character), a name dch would read as a flag, or a dch below 1.189.0 or of unknown version. False after the
     /// run: no such question or already answered (5), no answer_command (1), the command failed (3), a refusal (2), no
-    /// answer in time, or a text over the pipe's one write (PIPE_BUF, runCapturingBoth: nothing runs, as in the tab).
+    /// answer in time. #2711: a text of up to 4000 bytes reaches dch whole (runCapturingBoth writes stdin after the spawn).
     public func answer(session: SessionRow, qid: String, text: String) -> Bool {
         guard XrayAnswerRules.qidOK(qid), XrayAnswerRules.answerCheck(text) == nil, let name = XrayReader.target(session),
               version().map({ DchCommand.isAtLeast($0, XrayAnswerRules.minimumDch) }) == true else { return false }

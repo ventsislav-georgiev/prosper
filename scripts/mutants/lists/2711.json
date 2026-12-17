@@ -1,0 +1,64 @@
+{
+ "entry": 2711,
+ "filter": "XrayStdinTests",
+ "mutants": [
+  {
+   "name": "stdin-cap-back-to-pipe-buf",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "            guard stdin.count <= stdinMax else { return (Data(), \"\", -1) }\n",
+   "new": "            guard stdin.count <= Int(PIPE_BUF) else { return (Data(), \"\", -1) }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "stdin-cap-dropped",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "            guard stdin.count <= stdinMax else { return (Data(), \"\", -1) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "writer-never-closes",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "                wrote.failed = !writeAll(input.write, stdin)\n                close(input.write)\n",
+   "new": "                wrote.failed = !writeAll(input.write, stdin)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "parent-keeps-read-end",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "            close(input.read)\n            DispatchQueue",
+   "new": "            DispatchQueue",
+   "expect": "killed"
+  },
+  {
+   "name": "epipe-counts-as-failure",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "                return n < 0 && errno == EPIPE\n",
+   "new": "                return false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "any-error-is-success",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "                return n < 0 && errno == EPIPE\n",
+   "new": "                return true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "write-failure-not-minus-one",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "        if wrote.failed { return (Data(), \"\", -1) }\n",
+   "new": "",
+   "expect": "survives",
+   "note": "a non-EPIPE write failure on a fresh pipe (EBADF, EIO) cannot be produced from a test without a seam; writeAll's false is pinned by testWriteAllFailsOnlyOnANonEPIPEError"
+  },
+  {
+   "name": "no-nosigpipe",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "            guard fcntl(fds[1], F_SETNOSIGPIPE, 1) == 0 else",
+   "new": "            guard true else",
+   "expect": "killed",
+   "note": "testAChildThatNeverReadsReturnsItsStatus: the write to a closed pipe raises SIGPIPE in xctest (it does not ignore SIGPIPE), the run crashes"
+  }
+ ]
+}

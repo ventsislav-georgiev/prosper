@@ -20,6 +20,8 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.201.0 *(unreleased)*
 
+- Agent Sessions: an X-ray Questions tab answer longer than 512 bytes (up to the 4000-byte limit) now reaches the
+  session instead of failing. (#2711)
 - Agent Sessions: the X-ray PRs tab and `ctl sessions.get` list a session's pull requests from its transcript when dch
   has none on record for it (links in the transcript's last 256 KiB, newest first, at most 50). (#2699)
 - Agent Account Pool: when another ccpool proxy stops serving port 8790 without quitting, Prosper notices within about
