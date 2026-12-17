@@ -18,7 +18,10 @@ private let axGetWindow: AXGetWindowFn? = {
 /// API (same permission as autocomplete). The half/maximize/center cases are bound
 /// to rebindable global shortcuts in `ShortcutAction`; the quarter cases exist for
 /// drag-to-corner snapping (`DragSnapController`) and share the same geometry path.
-package enum WindowAction {
+///
+/// #2706 (docs 2.2): public, the argument of `WindowActions.perform`. Swift cannot hide a case of a public enum, so the
+/// four quarters (drag-snap's) are public too; `perform` places them on the frontmost window like the rest.
+public enum WindowAction: Sendable {
     case leftHalf
     case rightHalf
     case topHalf

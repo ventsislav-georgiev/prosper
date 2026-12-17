@@ -58,6 +58,13 @@ package final class ShortcutRegistry {
         bindings.removeAll()
     }
 
+    /// #2706: releases the one chord held under `id` and forgets its binding (`Shortcuts.unregister`). An id the
+    /// registry does not hold is a no-op.
+    package func unregister(id: UInt32) {
+        bindings.filter { $0.id == id }.forEach { $0.handle.unregister() }
+        bindings.removeAll { $0.id == id }
+    }
+
     /// The labels of the bindings the system refused, in registration order.
     package var failedLabels: [String] {
         bindings.filter { !$0.handle.isRegistered }.map(\.label)

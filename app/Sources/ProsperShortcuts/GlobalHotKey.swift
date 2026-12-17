@@ -26,12 +26,15 @@ package final class GlobalHotKey {
     ///   300+     extension commands (`extensionIdBase`) — manifest keybindings
     ///            AND user-bound extension shortcuts, numbered by one registrar
     ///            (`ExtensionShortcuts.registrations`) so they cannot collide
+    ///   65536+   the public `Shortcuts` API (`hostIdBase`, #2706): a host's own
+    ///            chords, numbered once per process so two instances never meet
     ///
     /// An overlap is invisible at runtime: the later registrar just overwrites the
     /// earlier closure, so a user's shortcut quietly starts doing something else.
     package static let customIdBase: UInt32 = 100
     package static let customMaxRegistered = 100
     package static let extensionIdBase: UInt32 = 300
+    package static let hostIdBase: UInt32 = 65536
 
     // Process-wide dispatch state. Touched only on the main thread (registration
     // happens on the main actor; the Carbon callback is pumped by the main run

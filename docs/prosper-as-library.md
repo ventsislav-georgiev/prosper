@@ -535,12 +535,21 @@ Terminal:
 
 Shortcuts:
 
-- `KeyCombo` (struct, Codable): key code, modifiers, display name on the current layout.
-- `Shortcuts` (class, main actor): `register(_ combo:, id:, action: @escaping () -> Void) -> Registration`,
-  `unregister(_:)`, `conflicts(for:) -> [ShortcutID]`. Carbon hotkeys: no permission prompt.
-- `KeyTap` (class): a listen-only or filtering event tap for HyperKey and snippet expansion. `permission:
-  PermissionState`. It never asks by itself.
-- `WindowActions`: `perform(_ action: WindowAction)`, `.leftHalf` to `.center`. Needs Accessibility.
+- `KeyCombo` (struct, Codable, #2706): `keyCode`, `carbonModifiers`, `display` (the name its builder gave it, as
+  Prosper stores it: the recorder writes the current layout's glyphs) and the init. The rest of the model (labels,
+  manifest parsing, `ShortcutAction`, the store) stays the app's.
+- `Shortcuts` (class, main actor, #2706): `init()`, `register(_ combo:, id:, action: @escaping () -> Void) ->
+  Registration`, `unregister(_:)`, `conflicts(for:) -> [ShortcutID]`, a thin wrapper over `ShortcutRegistry` and
+  `GlobalHotKey`. Carbon hotkeys: no permission prompt. `ShortcutID` wraps the host's string; `Registration` carries
+  `id`, `combo` and `isRegistered`. `conflicts(for:)` lists the ids on that chord the system refused (another app or
+  an earlier claim holds it). Host ids start at 65536, apart from Prosper's own ranges.
+- `KeyTap` (class, main actor, #2706): `init(mode: .listenOnly | .filtering, handler:)` over a session tap on key
+  down, key up and modifier changes, `start() -> Bool`, `stop()`, `isRunning`, and `permission: PermissionState`
+  (`.granted`, `.denied`, `.unknown`): Accessibility for `.filtering`, Input Monitoring for `.listenOnly`. It never
+  asks by itself: `start()` makes no tap until the permission is granted. The handler's return is the verdict in
+  `.filtering` mode (`nil` swallows). HyperKey and snippet expansion in Prosper.app still run on the app's own tap.
+- `WindowActions` (#2706): `perform(_ action: WindowAction)` on the frontmost window, `.leftHalf` to `.center` (the
+  four drag-snap quarters are public too: a public enum shows every case). Needs Accessibility; it never prompts.
 
 AgentPool:
 

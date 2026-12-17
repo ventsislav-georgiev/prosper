@@ -3,8 +3,8 @@ import XCTest
 import ProsperShortcuts
 
 /// #2683 (docs/prosper-as-library.md section 3 step 7): ProsperShortcuts is the Shortcuts component's internal target.
-/// It depends on the kernel and ProsperCore only, never imports SwiftUI or ProsperApp, and declares nothing `public`
-/// (no product yet). These rows pin that boundary, the moved and split files, and the ShortcutRegistry lifted out of
+/// It depends on the kernel and ProsperCore only, never imports SwiftUI or ProsperApp, and declares `public` only docs
+/// 2.2's Shortcuts API (#2706: KeyCombo, Shortcuts, KeyTap, WindowActions; ShortcutsAPITests drives it). These rows pin that boundary, the moved and split files, and the ShortcutRegistry lifted out of
 /// AppDelegate.registerHotKeys(), driven through its `register` seam: no row reaches RegisterEventHotKey, creates an
 /// event tap or posts an event.
 @MainActor
@@ -18,9 +18,9 @@ final class ShortcutsTargetTests: XCTestCase {
     static let movedFiles = ["EventTap.swift", "GlobalHotKey.swift", "WindowManager.swift"]
     /// Everything ProsperShortcuts holds: the moved files, the two split out (KeyCombo out of Shortcuts.swift,
     /// HyperKeyState out of Extensions/HyperKey.swift), the new registry and SecureInput (#2702, out of
-    /// ProsperApp/Autocomplete: the keyboard's secure-input state).
+    /// ProsperApp/Autocomplete: the keyboard's secure-input state), and the public API (#2706).
     static let shortcutsFiles = ["EventTap.swift", "GlobalHotKey.swift", "HyperKeyState.swift", "KeyCombo.swift",
-                                 "SecureInput.swift", "ShortcutRegistry.swift", "WindowManager.swift"]
+                                 "SecureInput.swift", "ShortcutRegistry.swift", "ShortcutsAPI.swift", "WindowManager.swift"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.shortcutsDir, includingPropertiesForKeys: nil)
@@ -77,7 +77,7 @@ final class ShortcutsTargetTests: XCTestCase {
     /// ProsperApp.
     func testProsperShortcutsImportsNoSwiftUIAndNoApp() throws {
         let allowed: Set<String> = ["Foundation", "AppKit", "Carbon", "CoreGraphics", "ApplicationServices",
-                                    "Carbon.HIToolbox", "IOKit", "ProsperCore", "ProsperEngineKernel"]
+                                    "Carbon.HIToolbox", "IOKit", "IOKit.hid", "ProsperCore", "ProsperEngineKernel"]
         let files = try files()
         XCTAssertEqual(files.count, Self.shortcutsFiles.count, "the guard read ProsperShortcuts")
         var imports: [String] = [], seen = 0
@@ -106,18 +106,33 @@ final class ShortcutsTargetTests: XCTestCase {
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
     }
 
-    /// `package` access at most, never `public` or `open` (public API is a later step).
-    func testProsperShortcutsDeclaresNothingPublic() throws {
+    /// #2706 (step 9d1): docs 2.2's Shortcuts API, exactly. Everything else stays `package`; nothing is `open`.
+    static let publicAPI = [
+        "KeyCombo.swift: struct KeyCombo", "KeyCombo.swift: var keyCode", "KeyCombo.swift: var carbonModifiers",
+        "KeyCombo.swift: var display", "KeyCombo.swift: init",
+        "ShortcutsAPI.swift: struct ShortcutID", "ShortcutsAPI.swift: let rawValue", "ShortcutsAPI.swift: init",
+        "ShortcutsAPI.swift: struct Registration", "ShortcutsAPI.swift: let id", "ShortcutsAPI.swift: let combo",
+        "ShortcutsAPI.swift: let isRegistered",
+        "ShortcutsAPI.swift: class Shortcuts", "ShortcutsAPI.swift: init", "ShortcutsAPI.swift: func register",
+        "ShortcutsAPI.swift: func unregister", "ShortcutsAPI.swift: func conflicts",
+        "ShortcutsAPI.swift: enum PermissionState",
+        "ShortcutsAPI.swift: class KeyTap", "ShortcutsAPI.swift: enum Mode", "ShortcutsAPI.swift: typealias Handler",
+        "ShortcutsAPI.swift: let mode", "ShortcutsAPI.swift: init", "ShortcutsAPI.swift: var permission",
+        "ShortcutsAPI.swift: var isRunning", "ShortcutsAPI.swift: func start", "ShortcutsAPI.swift: func stop",
+        "ShortcutsAPI.swift: enum WindowActions", "ShortcutsAPI.swift: func perform",
+        "WindowManager.swift: enum WindowAction",
+    ]
+
+    /// `public` only on the host API above (EngineTargetTests.publicDeclarations' rule), nothing `open`.
+    func testProsperShortcutsDeclaresOnlyTheHostAPIPublic() throws {
         var hits: [String] = [], packaged = 0
-        for f in try files() {
+        for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
-            }
+            hits += EngineTargetTests.publicDeclarations(text).map { "\(f.lastPathComponent): \($0)" }
         }
         XCTAssertTrue(packaged > 50, "the guard read the declarations")
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(hits, Self.publicAPI, "public: the host API only")
     }
 
     /// AppDelegate binds Prosper's actions to closures and registers them through the registry: it builds no

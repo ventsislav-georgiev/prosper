@@ -1,0 +1,167 @@
+{
+ "entry": 2706,
+ "filter": "ShortcutsAPITests",
+ "mutants": [
+  {
+   "name": "register-id-not-advanced",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        Self.nextHotKeyID += 1\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "register-drops-the-action",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "label: id.rawValue, action: action)",
+   "new": "label: id.rawValue, action: {})",
+   "expect": "killed"
+  },
+  {
+   "name": "register-hides-a-refusal",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "isRegistered: accepted,",
+   "new": "isRegistered: true,",
+   "expect": "killed"
+  },
+  {
+   "name": "unregister-does-nothing",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        registry.unregister(id: registration.hotKeyID)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "registry-unregister-keeps-the-binding",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "        bindings.removeAll { $0.id == id }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "registry-unregister-releases-the-others",
+   "file": "app/Sources/ProsperShortcuts/ShortcutRegistry.swift",
+   "old": "bindings.filter { $0.id == id }.forEach",
+   "new": "bindings.filter { $0.id != id }.forEach",
+   "expect": "killed"
+  },
+  {
+   "name": "conflicts-any-chord",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": ".filter { $0.combo.chord == combo.chord && !$0.handle.isRegistered }",
+   "new": ".filter { !$0.handle.isRegistered }",
+   "expect": "killed"
+  },
+  {
+   "name": "conflicts-accepted-too",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": ".filter { $0.combo.chord == combo.chord && !$0.handle.isRegistered }",
+   "new": ".filter { $0.combo.chord == combo.chord }",
+   "expect": "killed"
+  },
+  {
+   "name": "conflicts-compare-the-display",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": ".filter { $0.combo.chord == combo.chord && !$0.handle.isRegistered }",
+   "new": ".filter { $0.combo == combo && !$0.handle.isRegistered }",
+   "expect": "killed"
+  },
+  {
+   "name": "permission-granted-reads-unknown",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "case kIOHIDAccessTypeGranted: self = .granted",
+   "new": "case kIOHIDAccessTypeGranted: self = .unknown",
+   "expect": "killed"
+  },
+  {
+   "name": "permission-denied-reads-unknown",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "case kIOHIDAccessTypeDenied: self = .denied",
+   "new": "case kIOHIDAccessTypeDenied: self = .unknown",
+   "expect": "killed"
+  },
+  {
+   "name": "permission-unknown-reads-denied",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        default: self = .unknown\n",
+   "new": "        default: self = .denied\n",
+   "expect": "killed"
+  },
+  {
+   "name": "permission-filtering-reads-input-monitoring",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "case .filtering: return Self.accessibilityTrusted() ? .granted : .denied",
+   "new": "case .filtering: return PermissionState(listenAccess: Self.listenAccess())",
+   "expect": "killed"
+  },
+  {
+   "name": "start-without-the-permission",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        guard permission == .granted else { return false }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "tap-options-swapped",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "mode == .listenOnly ? .listenOnly : .defaultTap",
+   "new": "mode == .listenOnly ? .defaultTap : .listenOnly",
+   "expect": "killed"
+  },
+  {
+   "name": "tap-not-reused",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        if let tap {\n",
+   "new": "        if let tap, mode == .listenOnly, mode == .filtering {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "refused-tap-kept",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        guard made.isEnabled else { return false }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "stop-does-nothing",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        tap?.disable()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "disabled-tap-not-rearmed",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "            reenable()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "rearm-only-on-timeout",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {",
+   "new": "if type == .tapDisabledByTimeout {",
+   "expect": "killed"
+  },
+  {
+   "name": "listen-only-swallows",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "return mode == .filtering ? verdict : event",
+   "new": "return verdict",
+   "expect": "killed"
+  },
+  {
+   "name": "filtering-ignores-the-verdict",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "return mode == .filtering ? verdict : event",
+   "new": "return event",
+   "expect": "killed"
+  },
+  {
+   "name": "window-action-mapping",
+   "file": "app/Sources/ProsperShortcuts/ShortcutsAPI.swift",
+   "old": "        performer(action)\n",
+   "new": "        performer(.center)\n",
+   "expect": "killed"
+  }
+ ]
+}

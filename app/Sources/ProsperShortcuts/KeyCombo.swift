@@ -9,13 +9,17 @@ import ProsperCore
 
 /// A rebindable key combination: a virtual key code plus a Carbon modifier mask
 /// (kVK_* / cmdKey|optionKey|controlKey|shiftKey), with a cached display string.
-package struct KeyCombo: Codable, Equatable, Hashable, Sendable {
-    package var keyCode: UInt32
-    package var carbonModifiers: UInt32
-    package var display: String
+///
+/// #2706 (docs 2.2): public, with its three stored fields and the init, so a host builds and stores its own combos.
+/// `display` is the name the builder gave it, as Prosper stores it today (the recorder writes the glyphs of the current
+/// layout). Everything else on it stays `package`.
+public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
+    public var keyCode: UInt32
+    public var carbonModifiers: UInt32
+    public var display: String
 
-    /// The memberwise init, spelled out: a synthesized one is internal, and ProsperApp builds combos.
-    package init(keyCode: UInt32, carbonModifiers: UInt32, display: String) {
+    /// The memberwise init, spelled out: a synthesized one is internal, and ProsperApp and hosts build combos.
+    public init(keyCode: UInt32, carbonModifiers: UInt32, display: String) {
         self.keyCode = keyCode
         self.carbonModifiers = carbonModifiers
         self.display = display
