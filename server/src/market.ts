@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Ctx, Env } from "./types";
 import { signDetached } from "./jwt";
 import { requireSession } from "./middleware";
-import { hmacSha256Hex, intEnv, normalizeEmail, nowSec } from "./util";
+import { hmacSha256Hex, intEnv, normalizeEmail, nowSec, sha256Hex, timingSafeEqual } from "./util";
 
 /**
  * Extension marketplace. Authenticated publish + public browse/download, all on
@@ -22,6 +22,8 @@ import { hmacSha256Hex, intEnv, normalizeEmail, nowSec } from "./util";
  *
  * #2634: kind "native" (an extension app) is published on its own route, its archive streamed into R2
  * (MARKET_ARCHIVES, keyed by sha256, see migrations/0013_market_native.sql) and streamed back from /archive.
+ * #2656: only the build pipeline publishes it (MARKET_BUILD_TOKEN), with a manifest text signed by the market build
+ * key (MARKET_BUILD_PUBKEY), stored and served verbatim (docs/extension-api-v2.md section 7).
  */
 const market = new Hono<Env>();
 
@@ -297,15 +299,37 @@ const PROSPER_NAMESPACE = "eu.illegible.prosper";
 const BUNDLE_ID_RE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const MAX_BUNDLE_ID_LEN = 128;
 const SHA256_RE = /^[0-9a-f]{64}$/;
-/** The manifest signature as it is carried: base64url, opaque here (8b verifies it, 8c makes it). */
-const SIGNATURE_RE = /^[A-Za-z0-9_-]{16,1024}$/;
-/** The X-Market-Manifest header (base64url JSON): bounded before it is decoded. Base64 of the 16 KB manifest cap
- *  plus the signature and framing. */
-const MAX_NATIVE_HEADER = 24_576;
+/** The manifest signature as it is carried: an Ed25519 signature (64 bytes) in unpadded base64url. */
+const SIGNATURE_RE = /^[A-Za-z0-9_-]{86}$/;
+/** The X-Market-Manifest header (base64url JSON): bounded before it is decoded. The 16 KB manifest text at most
+ *  doubles as a JSON string (a valid JSON text holds no raw control character but \t, \n and \r, each escaped to
+ *  two), plus the signature and framing, in base64: 4/3 x (2 x 16384 + 256) is under 48 KiB. */
+const MAX_NATIVE_HEADER = 49_152;
 
-/** Native publishing is closed unless the session's email is in MARKET_NATIVE_PUBLISHERS (comma-separated, trimmed,
- *  case-insensitive). Unset or empty closes it to everyone: until 8c builds, signs and notarizes from source, an open
- *  route would let any publisher host arbitrary binaries on our domain. 8c replaces this with the pipeline's identity. */
+/** #2656: the build pipeline's bearer token (MARKET_BUILD_TOKEN). Unset or empty is closed. Both sides are hashed
+ *  first, so the compare runs over two equal-length digests and its time says nothing about the token. */
+async function buildTokenOk(expected: string | undefined, authorization: string | undefined): Promise<boolean> {
+  if (!expected) return false;
+  const given = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
+  return timingSafeEqual(await sha256Hex(given), await sha256Hex(expected));
+}
+
+/** #2656: MARKET_BUILD_PUBKEY, the market build key's raw 32-byte Ed25519 public key in base64url, as a verify key.
+ *  Null when it is unset or is not 32 bytes of base64url: native publishing is then closed. */
+async function buildKey(raw: string | undefined): Promise<CryptoKey | null> {
+  // 43 base64url characters are exactly 32 bytes; importKey refuses a point that is not a key.
+  if (!raw || !/^[A-Za-z0-9_-]{43}$/.test(raw)) return null;
+  try {
+    const bytes = b64ToBytes(raw.replace(/-/g, "+").replace(/_/g, "/"));
+    return await crypto.subtle.importKey("raw", bytes, { name: "Ed25519" }, false, ["verify"]);
+  } catch {
+    return null;
+  }
+}
+
+/** A native publish's owner (the manifest's "owner", the author's email) must be in MARKET_NATIVE_PUBLISHERS
+ *  (comma-separated, trimmed, case-insensitive). Unset or empty closes native publishing to every author: only
+ *  allowlisted authors' builds are signed and published by the pipeline (OQ-255). */
 function nativePublisherAllowed(list: string | undefined, email: string): boolean {
   const who = normalizeEmail(email);
   if (!who) return false;
@@ -325,6 +349,7 @@ type NativeOk = {
   appex: string | null;
   sha: string;
   bytes: number;
+  owner: string;
   manifest: Record<string, unknown>;
 };
 type NativeRefusal = { refusal: { error: string; max?: string }; status: 400 | 413 };
@@ -368,7 +393,9 @@ function checkNativeManifest(raw: unknown, cap: number): NativeOk | NativeRefusa
   // The cap, from the manifest alone: before the body is touched.
   if (bytes > cap) return no("too_large", 413, String(cap));
   if (JSON.stringify(m).length > MAX_MANIFEST_LEN) return no("manifest_too_large");
-  return { id, version, title: m.title, app, appex, sha, bytes, manifest: m };
+  // Missing or not a string reads as "": never on the allowlist, so it is refused as native_publish_closed.
+  const owner = typeof m.owner === "string" ? m.owner : "";
+  return { id, version, title: m.title, app, appex, sha, bytes, owner, manifest: m };
 }
 
 /** Streams `body` into R2 under `key`: never held in memory whole. Each chunk is counted and hashed on its way
@@ -422,14 +449,17 @@ async function storeArchive(
   return putFailed ? "storage_failed" : "ok";
 }
 
-// POST /market/publish/native — a native app: the manifest and its signature ride the X-Market-Manifest header
-// (base64url JSON {"manifest": {...}, "signature": "..."}); the body is the archive itself, streamed to R2.
+// POST /market/publish/native — the build pipeline publishes a native app it built and signed (section 7, route 1).
+// Authorization: Bearer <MARKET_BUILD_TOKEN>. The X-Market-Manifest header is base64url JSON
+// {"manifest_text": "<the manifest JSON, as a string>", "signature": "<base64url Ed25519>"}: the signature is the
+// market build key's over the exact UTF-8 bytes of manifest_text. The body is the archive itself, streamed to R2.
 async function publishNative(c: Ctx) {
-  const email = c.get("email");
-  // First: before the header is decoded, the body is read, or anything is written to R2 or D1.
-  if (!nativePublisherAllowed(c.env.MARKET_NATIVE_PUBLISHERS, email)) {
-    return c.json({ error: "native_publish_closed" }, 403);
+  // First: before the header is decoded, the body is read, or anything touches D1, R2 or KV.
+  if (!(await buildTokenOk(c.env.MARKET_BUILD_TOKEN, c.req.header("authorization")))) {
+    return c.json({ error: "unauthorized" }, 401);
   }
+  const key = await buildKey(c.env.MARKET_BUILD_PUBKEY);
+  if (!key) return c.json({ error: "native_publish_unconfigured" }, 503);
   const cap = intEnv(c.env.MARKET_NATIVE_MAX_BYTES, NATIVE_MAX_BYTES);
   const header = c.req.header("x-market-manifest") ?? "";
   if (header.length > MAX_NATIVE_HEADER) return c.json({ error: "manifest_too_large" }, 400);
@@ -442,12 +472,32 @@ async function publishNative(c: Ctx) {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return c.json({ error: "invalid_body" }, 400);
   }
-  const envelope = parsed as { manifest?: unknown; signature?: unknown };
-  const m = checkNativeManifest(envelope.manifest, cap);
-  if ("refusal" in m) return c.json(m.refusal, m.status);
+  const envelope = parsed as { manifest_text?: unknown; signature?: unknown };
+  const text = envelope.manifest_text;
+  if (typeof text !== "string") return c.json({ error: "invalid_body" }, 400);
+  if (text.length > MAX_MANIFEST_LEN) return c.json({ error: "manifest_too_large" }, 400);
+  const signed = new TextEncoder().encode(text);
+  // A lone surrogate has no UTF-8 form: the bytes verified would not be the text stored and served.
+  if (utf8.decode(signed) !== text) return c.json({ error: "invalid_body" }, 400);
   if (typeof envelope.signature !== "string" || !SIGNATURE_RE.test(envelope.signature)) {
     return c.json({ error: "invalid_signature" }, 400);
   }
+  const sig = b64ToBytes(envelope.signature.replace(/-/g, "+").replace(/_/g, "/"));
+  if (!(await crypto.subtle.verify("Ed25519", key, sig, signed))) {
+    return c.json({ error: "manifest_signature_invalid" }, 403);
+  }
+  let manifestJson: unknown = null;
+  try {
+    manifestJson = JSON.parse(text);
+  } catch {
+    manifestJson = null;
+  }
+  const m = checkNativeManifest(manifestJson, cap);
+  if ("refusal" in m) return c.json(m.refusal, m.status);
+  if (!nativePublisherAllowed(c.env.MARKET_NATIVE_PUBLISHERS, m.owner)) {
+    return c.json({ error: "native_publish_closed" }, 403);
+  }
+  const owner = normalizeEmail(m.owner);
   // The cap again, from the declared length: all before one byte of the body is read, stored or charged.
   const declared = c.req.header("content-length");
   if (declared === undefined || !/^\d{1,15}$/.test(declared)) return c.json({ error: "length_required" }, 411);
@@ -461,7 +511,8 @@ async function publishNative(c: Ctx) {
   )
     .bind(m.id)
     .first<{ owner_email: string; kind: string; app_bundle_id: string | null; appex_bundle_id: string | null }>();
-  if (existing && existing.owner_email !== email) return c.json({ error: "not_owner" }, 403);
+  // One owner per listing: a new version of an existing listing must name the same author.
+  if (existing && normalizeEmail(existing.owner_email) !== owner) return c.json({ error: "not_owner" }, 403);
   if (existing && kindChanges(existing.kind, "native")) return c.json({ error: "kind_change" }, 409);
   // A listing's code identities are fixed at its first publish: the installed app and its grants are bound to them.
   if (existing && (existing.app_bundle_id !== m.app || existing.appex_bundle_id !== m.appex)) {
@@ -486,7 +537,7 @@ async function publishNative(c: Ctx) {
   if (dupe) return c.json({ error: "version_exists" }, 409);
 
   // The same publish rate limit as every kind.
-  const rlKey = `rl:publish:${email}`;
+  const rlKey = `rl:publish:${owner}`;
   const count = parseInt((await c.env.KV.get(rlKey)) ?? "0", 10);
   if (count >= 20) return c.json({ error: "rate_limited" }, 429);
   await c.env.KV.put(rlKey, String(count + 1), { expirationTtl: 3600 });
@@ -498,7 +549,7 @@ async function publishNative(c: Ctx) {
   if (stored !== "ok") return c.json({ error: stored }, 400);
 
   const now = nowSec();
-  const publisher = await publisherValue(c.env.SUPPORTER_SIGNING_JWK, email);
+  const publisher = await publisherValue(c.env.SUPPORTER_SIGNING_JWK, owner);
   const signature = await signDetached(
     c.env.SUPPORTER_SIGNING_JWK,
     claimMessage({ id: m.id, version: m.version, sha256: m.sha, publisher_email: publisher, published_at: now }),
@@ -511,7 +562,7 @@ async function publishNative(c: Ctx) {
       `INSERT INTO package_versions
          (package_id, version, manifest, sha256, signature, size, artifact_key, published_at, publisher, manifest_signature)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
-    ).bind(m.id, m.version, JSON.stringify(mf), m.sha, signature, m.bytes, artifactKey, now, publisher, envelope.signature),
+    ).bind(m.id, m.version, text, m.sha, signature, m.bytes, artifactKey, now, publisher, envelope.signature),
     c.env.DB.prepare(
       `INSERT INTO packages
          (id, owner_email, name, title, description, author, icon, license,
@@ -521,7 +572,7 @@ async function publishNative(c: Ctx) {
          name = ?3, title = ?4, description = ?5, author = ?6, icon = ?7,
          license = ?8, latest_version = ?9, status = 'active', updated_at = ?10`,
     ).bind(
-      m.id, email, opt("name") ?? m.title, m.title, opt("description") ?? "", opt("author") ?? "",
+      m.id, owner, opt("name") ?? m.title, m.title, opt("description") ?? "", opt("author") ?? "",
       opt("icon"), opt("license"), m.version, now, m.app, m.appex,
     ),
   ]);
@@ -695,6 +746,8 @@ async function download(c: Ctx) {
       published_at: row.published_at,
       size: row.size,
       manifest: JSON.parse(row.manifest),
+      // #2656: the stored text verbatim, the exact bytes the market build key signed (the client verifies these).
+      manifest_text: row.manifest,
       manifest_signature: row.manifest_signature,
       archive: `/market/archive/${id}/${version}`,
     });
@@ -971,7 +1024,7 @@ market.get("/packages/:id", packageDetail);
 market.get("/download/:id/:version", download);
 market.get("/archive/:id/:version", archive);
 market.post("/publish", requireSession, publish);
-market.post("/publish/native", requireSession, publishNative);
+market.post("/publish/native", publishNative); // #2656: the build pipeline's bearer token, not a session
 market.delete("/packages/:id", requireSession, yank);
 
 export { market, claimMessage, publisherValue, gunzipPadded, storeArchive };

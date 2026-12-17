@@ -57,7 +57,16 @@ const OPEN = { MARKET_NATIVE_PUBLISHERS: `${PUB},${OTHER}` };
 const MIGRATIONS = new URL("../migrations/", import.meta.url);
 const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const KEY = { priv: JSON.stringify(await crypto.subtle.exportKey("jwk", kp.privateKey)), pub: kp.publicKey };
-const SIG = "c2lnbmVkLWJ5LXRoZS1waXBlbGluZQ"; // a base64url stand-in for the pipeline's manifest signature
+// #2656: the pipeline's bearer and a market build key made here for the test (never a real key).
+const BUILD_TOKEN = "build-token-for-tests-0123456789";
+const buildKp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const BUILD_PUB = Buffer.from(await crypto.subtle.exportKey("raw", buildKp.publicKey)).toString("base64url");
+const otherKp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+/** base64url Ed25519 over the exact UTF-8 bytes of `text`, by the build key unless `key` says otherwise. */
+const signText = async (text, key = buildKp.privateKey) =>
+  Buffer.from(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(text))).toString("base64url");
+const verifyText = async (text, sigB64url) =>
+  crypto.subtle.verify("Ed25519", buildKp.publicKey, Buffer.from(sigB64url, "base64url"), new TextEncoder().encode(text));
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 function d1(db, log) {
@@ -138,6 +147,8 @@ function setup(vars = {}) {
     },
     MARKET_ARCHIVES: bucket,
     SUPPORTER_SIGNING_JWK: KEY.priv,
+    MARKET_BUILD_TOKEN: BUILD_TOKEN,
+    MARKET_BUILD_PUBKEY: BUILD_PUB,
     ...OPEN,
     ...vars,
   };
@@ -193,13 +204,19 @@ function counted(bytes, pulled) {
   }, { highWaterMark: 0 }); // no read-ahead: every pull is a read by the route
 }
 
-/** POST /publish/native. `opts.length` overrides Content-Length (null drops it); `opts.pulled` counts body pulls. */
-function publishNative(t, email, m, archive, opts = {}) {
+/** POST /publish/native as the build pipeline: `owner` goes into the manifest (last key), the manifest text is
+ *  JSON.stringify of it (or `opts.text`), signed by the test build key (or `opts.signature`, or `opts.signer`).
+ *  `opts.auth` overrides the Authorization header (null drops it); `opts.length` overrides Content-Length (null drops
+ *  it); `opts.pulled` counts body pulls; `opts.rawHeader` replaces the whole X-Market-Manifest header. */
+async function publishNative(t, owner, m, archive, opts = {}) {
+  const text = opts.text ?? (m === null ? "null" : JSON.stringify({ ...m, owner }));
+  const signature = "signature" in opts ? opts.signature : await signText(text, opts.signer);
   const headers = {
-    Authorization: `Bearer ${TOKEN[email]}`,
     "Content-Type": "application/zip",
-    "X-Market-Manifest": opts.rawHeader ?? header({ manifest: m, signature: opts.signature ?? SIG }),
+    "X-Market-Manifest": opts.rawHeader ?? header({ manifest_text: text, signature }),
   };
+  const auth = opts.auth === undefined ? `Bearer ${BUILD_TOKEN}` : opts.auth;
+  if (auth !== null) headers.Authorization = auth;
   const length = opts.length === undefined ? String(archive.length) : opts.length;
   if (length !== null) headers["Content-Length"] = length;
   const pulled = opts.pulled ?? { n: 0 };
@@ -225,34 +242,137 @@ function nothingSpent(t, r, pulled, status, error, why) {
   assert.equal(t.kv.size, 0, `${why}: no KV write`);
 }
 
-test("native publishing is closed unless MARKET_NATIVE_PUBLISHERS lists the session's email; a refusal reads and writes nothing", async () => {
+/** A refusal that also left no listing, no version and nothing in R2. */
+function refusedClean(t, r, pulled, status, error, why) {
+  nothingSpent(t, r, pulled, status, error, why);
+  assert.deepEqual(r.json, { error }, `${why}: body`);
+  assert.equal(t.raw.prepare(`SELECT count(*) AS n FROM packages`).get().n, 0, `${why}: no listing`);
+  assert.equal(t.raw.prepare(`SELECT count(*) AS n FROM package_versions`).get().n, 0, `${why}: no version`);
+  assert.equal(t.bucket.objects.size, 0, `${why}: nothing in R2`);
+}
+
+test("native publish needs the build token first: missing, wrong or unset answers 401 before anything is read or spent", async () => {
   const id = "io.github.example.board";
   const a = Buffer.concat([ARCHIVE, Buffer.from(id)]);
-  const refused = async (vars, email, why, opts = {}) => {
+  const refused = async (vars, auth, why, opts = {}) => {
     const t = setup(vars), pulled = { n: 0 };
-    const r = await publishNative(t, email, manifest(id, a), a, { pulled, ...opts });
-    nothingSpent(t, r, pulled, 403, "native_publish_closed", why);
-    assert.deepEqual(r.json, { error: "native_publish_closed" }, `${why}: body`);
-    assert.equal(t.raw.prepare(`SELECT count(*) AS n FROM packages`).get().n, 0, `${why}: no listing`);
-    assert.equal(t.raw.prepare(`SELECT count(*) AS n FROM package_versions`).get().n, 0, `${why}: no version`);
-    assert.equal(t.bucket.objects.size, 0, `${why}: nothing in R2`);
+    const r = await publishNative(t, PUB, manifest(id, a), a, { pulled, auth, ...opts });
+    refusedClean(t, r, pulled, 401, "unauthorized", why);
   };
-  // unset (the shipped default) and empty refuse everyone, the publishers of every other row included
+  await refused({}, null, "no Authorization header");
+  await refused({}, "Bearer wrong-token", "a wrong token");
+  await refused({}, `Bearer ${BUILD_TOKEN}x`, "the token with a byte more");
+  await refused({}, `Bearer ${BUILD_TOKEN.slice(0, -1)}`, "the token with a byte less");
+  await refused({}, BUILD_TOKEN, "the token without the Bearer scheme");
+  await refused({}, `Bearer  ${BUILD_TOKEN}`, "an extra space");
+  await refused({}, "Bearer ", "an empty bearer");
+  await refused({}, `Bearer ${TOKEN[PUB]}`, "a user's session token no longer opens the route");
+  // unset or empty closes it, even to a request that carries an empty bearer
+  await refused({ MARKET_BUILD_TOKEN: undefined }, `Bearer ${BUILD_TOKEN}`, "token unset");
+  await refused({ MARKET_BUILD_TOKEN: "" }, "Bearer ", "token empty");
+  // first: before the pubkey, the header, the owner or the length is looked at
+  await refused({ MARKET_BUILD_PUBKEY: undefined }, "Bearer wrong", "before the pubkey");
+  await refused({}, null, "before the header", { rawHeader: "!!not base64url!!" });
+  await refused({ MARKET_NATIVE_PUBLISHERS: undefined }, null, "before the owner");
+  await refused({}, null, "before the length", { length: null });
+});
+
+test("the build token is compared in constant time: both sides hashed, then timingSafeEqual", async () => {
+  // Not observable from a reply: the source is the evidence. A plain === on the tokens would pass every row above.
+  const src = readFileSync(new URL("../src/market.ts", import.meta.url), "utf8");
+  const fn = src.slice(src.indexOf("async function buildTokenOk("), src.indexOf("async function buildKey("));
+  assert.match(fn, /return timingSafeEqual\(await sha256Hex\(given\), await sha256Hex\(expected\)\);/);
+  assert.doesNotMatch(fn, /[!=]==?\s*(given|expected)\b|\b(given|expected)\s*[!=]==?/, "no plain compare of the tokens");
+});
+
+test("MARKET_BUILD_PUBKEY unset or malformed: every native publish is refused 503 before the header is read", async () => {
+  const id = "io.github.example.board";
+  const a = Buffer.concat([ARCHIVE, Buffer.from(id)]);
+  const raw = Buffer.from(await crypto.subtle.exportKey("raw", buildKp.publicKey));
+  for (const [pubkey, why] of [
+    [undefined, "unset"],
+    ["", "empty"],
+    ["not-a-key", "not a key"],
+    [raw.toString("base64"), "padded standard base64"],
+    [raw.subarray(1).toString("base64url"), "31 bytes"],
+    [Buffer.concat([raw, Buffer.from([1])]).toString("base64url"), "33 bytes"],
+    [` ${BUILD_PUB}`, "a leading space"],
+  ]) {
+    const t = setup({ MARKET_BUILD_PUBKEY: pubkey }), pulled = { n: 0 };
+    const r = await publishNative(t, PUB, manifest(id, a), a, { pulled });
+    refusedClean(t, r, pulled, 503, "native_publish_unconfigured", why);
+    // before the header is decoded: a header that is not even base64url is still the 503
+    const u = setup({ MARKET_BUILD_PUBKEY: pubkey }), p = { n: 0 };
+    const broken = await publishNative(u, PUB, manifest(id, a), a, { pulled: p, rawHeader: "!!not base64url!!" });
+    refusedClean(u, broken, p, 503, "native_publish_unconfigured", `${why}, broken header`);
+  }
+  // the same request publishes once the key is set
+  const t = setup();
+  assert.equal((await publishNative(t, PUB, manifest(id, a), a)).status, 200);
+});
+
+test("a manifest signature that does not verify against the build key is refused 403 before the manifest is used", async () => {
+  const id = "io.github.example.board";
+  const a = Buffer.concat([ARCHIVE, Buffer.from(id)]);
+  const text = JSON.stringify({ ...manifest(id, a), owner: PUB });
+  const good = await signText(text);
+  const flipped = Buffer.from(good, "base64url");
+  flipped[10] ^= 1;
+  for (const [opts, why] of [
+    [{ text, signer: otherKp.privateKey }, "signed by another key"],
+    [{ text, signature: await signText(JSON.stringify({ ...manifest(id, a, { version: "9.0.0" }), owner: PUB })) }, "a signature over different text"],
+    [{ text: `${text} `, signature: good }, "the signed text plus a space: other bytes, the same JSON"],
+    [{ text: JSON.stringify({ ...manifest(id, a), owner: OTHER }), signature: good }, "the owner swapped after signing"],
+    [{ text, signature: flipped.toString("base64url") }, "one bit flipped"],
+    [{ text, signature: "A".repeat(86) }, "well-formed but not a signature"],
+  ]) {
+    const t = setup(), pulled = { n: 0 };
+    const r = await publishNative(t, PUB, null, a, { pulled, ...opts });
+    refusedClean(t, r, pulled, 403, "manifest_signature_invalid", why);
+  }
+  // a text with a lone surrogate has no UTF-8 form: refused as a body before any signature is weighed
+  const lone = text.replace('"T io', '"\ud800T io');
+  assert.notEqual(lone, text);
+  const t = setup(), pulled = { n: 0 };
+  const r = await publishNative(t, PUB, null, a, { pulled, text: lone });
+  refusedClean(t, r, pulled, 400, "invalid_body", "lone surrogate");
+  // not a string, or missing: the envelope is refused as a body
+  for (const env of [{ manifest_text: { kind: "native" }, signature: good }, { signature: good }, { manifest: JSON.parse(text), signature: good }]) {
+    const u = setup(), p = { n: 0 };
+    const res = await publishNative(u, PUB, null, a, { pulled: p, rawHeader: header(env) });
+    refusedClean(u, res, p, 400, "invalid_body", JSON.stringify(Object.keys(env)));
+  }
+  // a signed text that is not JSON
+  const u = setup(), p = { n: 0 };
+  const notJson = await publishNative(u, PUB, null, a, { pulled: p, text: "kind = \"native\"" });
+  refusedClean(u, notJson, p, 400, "invalid_body", "signed, not JSON");
+});
+
+test("native publishing is closed unless MARKET_NATIVE_PUBLISHERS lists the manifest's owner; a refusal reads and writes nothing", async () => {
+  const id = "io.github.example.board";
+  const a = Buffer.concat([ARCHIVE, Buffer.from(id)]);
+  const refused = async (vars, owner, why, opts = {}) => {
+    const t = setup(vars), pulled = { n: 0 };
+    const r = await publishNative(t, owner, manifest(id, a), a, { pulled, ...opts });
+    refusedClean(t, r, pulled, 403, "native_publish_closed", why);
+  };
+  // unset (the shipped default) and empty refuse every author, the owners of every other row included
   for (const email of [PUB, OTHER]) {
     await refused({ MARKET_NATIVE_PUBLISHERS: undefined }, email, `unset, ${email}`);
     await refused({ MARKET_NATIVE_PUBLISHERS: "" }, email, `empty, ${email}`);
     await refused({ MARKET_NATIVE_PUBLISHERS: " , ,, " }, email, `only separators, ${email}`);
   }
-  // an email not on the list, and a near miss of a listed one
-  await refused({ MARKET_NATIVE_PUBLISHERS: `${PUB}` }, STRANGER, "unlisted email");
+  // an owner not on the list, and a near miss of a listed one
+  await refused({ MARKET_NATIVE_PUBLISHERS: `${PUB}` }, STRANGER, "unlisted owner");
   await refused({ MARKET_NATIVE_PUBLISHERS: `x${PUB},${PUB}x, publisher@example` }, PUB, "near misses only");
-  // an empty entry never admits an empty session email
-  await refused({ MARKET_NATIVE_PUBLISHERS: `${PUB}, ,` }, NOBODY, "empty session email");
-  // the check comes before the header is decoded or the length read: a broken request is still a 403 while closed
-  await refused({ MARKET_NATIVE_PUBLISHERS: undefined }, PUB, "before the header", { rawHeader: "!!not base64url!!" });
+  // an empty entry never admits an empty, missing or non-string owner
+  await refused({ MARKET_NATIVE_PUBLISHERS: `${PUB}, ,` }, NOBODY, "empty owner");
+  await refused({ MARKET_NATIVE_PUBLISHERS: `${PUB}, ,` }, NOBODY, "no owner key", { text: JSON.stringify(manifest(id, a)) });
+  await refused({}, NOBODY, "owner not a string", { text: JSON.stringify({ ...manifest(id, a), owner: [PUB] }) });
+  // the length is never weighed for a refused owner
   await refused({ MARKET_NATIVE_PUBLISHERS: undefined }, PUB, "before the length", { length: null });
 
-  // listed: trimmed and compared case-insensitively, on the list's side and on the session's side
+  // listed: trimmed and compared case-insensitively, on the list's side and on the owner's side
   for (const [list, email] of [
     [`${PUB}`, PUB],
     [`  ${PUB.toUpperCase()}  `, PUB],
@@ -264,7 +384,30 @@ test("native publishing is closed unless MARKET_NATIVE_PUBLISHERS lists the sess
     assert.equal(r.status, 200, `${JSON.stringify(list)} admits ${email}: ${r.text}`);
     assert.equal(r.json.ok, true);
     assert.deepEqual([...t.bucket.objects.keys()], [`native/${sha(a)}`], `${email}: stored`);
+    assert.equal(t.raw.prepare(`SELECT owner_email FROM packages WHERE id = ?`).get(id).owner_email, email.toLowerCase(), "the new listing's owner is the manifest's");
   }
+});
+
+test("a new version of a native listing must name the same owner (case-insensitively); another allowlisted author is refused", async () => {
+  const id = "io.github.example.board";
+  const t = setup();
+  assert.equal((await ok(t, id)).r.status, 200);
+  const a = Buffer.from("version two");
+  const pulled = { n: 0 };
+  const other = await publishNative(t, OTHER, manifest(id, a, { version: "1.1.0" }), a, { pulled });
+  assert.equal(other.status, 403, other.text);
+  assert.deepEqual(other.json, { error: "not_owner" });
+  assert.equal(pulled.n, 0, "no body read");
+  assert.equal(t.bucket.puts.length, 1, "no R2 put");
+  assert.equal(t.raw.prepare(`SELECT latest_version, owner_email FROM packages WHERE id = ?`).get(id).owner_email, PUB);
+  // the same author in another case is the same owner, and a stored owner in another case still matches
+  const same = await publishNative(t, PUB.toUpperCase(), manifest(id, a, { version: "1.1.0" }), a);
+  assert.equal(same.status, 200, `the owner in upper case: ${same.text}`);
+  t.raw.prepare(`UPDATE packages SET owner_email = ? WHERE id = ?`).run(" Publisher@Example.COM", id);
+  const b = Buffer.from("version three");
+  const stored = await publishNative(t, PUB, manifest(id, b, { version: "1.2.0" }), b);
+  assert.equal(stored.status, 200, `a stored owner in another case: ${stored.text}`);
+  assert.equal(t.raw.prepare(`SELECT latest_version FROM packages WHERE id = ?`).get(id).latest_version, "1.2.0");
 });
 
 test("native publish then download: rows keep the manifest, size, hash and both signatures; the archive streams back", async () => {
@@ -276,7 +419,9 @@ test("native publish then download: rows keep the manifest, size, hash and both 
   assert.equal(t.bucket.puts.at(-1).opts.sha256, sha(a), "R2 checks the hash itself");
   assert.equal(t.kv.has(`pkg:io.github.example.board:1.0.0`), false, "no KV artifact");
   const v = t.raw.prepare(`SELECT * FROM package_versions WHERE package_id = ?`).get("io.github.example.board");
-  assert.deepEqual(JSON.parse(v.manifest), manifest("io.github.example.board", a));
+  const text = JSON.stringify({ ...manifest("io.github.example.board", a), owner: PUB });
+  const SIG = await signText(text);
+  assert.equal(v.manifest, text, "the signed text, stored verbatim");
   assert.equal(v.size, a.length);
   assert.equal(v.sha256, sha(a));
   assert.equal(v.manifest_signature, SIG);
@@ -295,8 +440,9 @@ test("native publish then download: rows keep the manifest, size, hash and both 
   assert.equal(dl.json.kind, "native");
   assert.equal(dl.json.size, a.length);
   assert.equal(dl.json.manifest_signature, SIG);
+  assert.equal(dl.json.manifest_text, text);
   assert.equal(dl.json.blob, undefined, "no base64 blob for a native version");
-  assert.deepEqual(dl.json.manifest, manifest("io.github.example.board", a));
+  assert.deepEqual(dl.json.manifest, { ...manifest("io.github.example.board", a), owner: PUB });
   const claim = claimMessage({ id: dl.json.id, version: dl.json.version, sha256: dl.json.sha256, publisher_email: dl.json.publisher_email, published_at: dl.json.published_at });
   assert.equal(await crypto.subtle.verify("Ed25519", KEY.pub, Buffer.from(dl.json.signature, "base64url"), new TextEncoder().encode(claim)), true);
   assert.equal(dl.json.archive, "/market/archive/io.github.example.board/1.0.0");
@@ -310,6 +456,31 @@ test("native publish then download: rows keep the manifest, size, hash and both 
   assert.equal(res.headers.get("content-disposition"), 'attachment; filename="extension.zip"');
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await drain(res.body), a, "the stored bytes, streamed");
+});
+
+test("manifest_text is stored and served byte for byte as signed: whitespace, key order and non-ASCII kept; other kinds carry none", async () => {
+  const id = "io.github.example.board";
+  const a = Buffer.concat([ARCHIVE, Buffer.from(id)]);
+  const m = { owner: ` ${MIXED} `, ...manifest(id, a, { title: "Böard ✓ \"quoted\"", description: "line one\nline two" }) };
+  // pretty-printed, owner first, a trailing newline and a CRLF: none of it survives a JSON round trip
+  const text = `${JSON.stringify(m, null, 2).replace("\n", "\r\n")}\n`;
+  assert.notEqual(JSON.stringify(JSON.parse(text)), text);
+  const t = setup({ MARKET_NATIVE_PUBLISHERS: MIXED.toLowerCase() });
+  const r = await publishNative(t, MIXED, null, a, { text });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(t.raw.prepare(`SELECT manifest FROM package_versions WHERE package_id = ?`).get(id).manifest, text);
+  assert.equal(t.raw.prepare(`SELECT owner_email FROM packages WHERE id = ?`).get(id).owner_email, MIXED.toLowerCase());
+  const dl = await t.req(`/download/${id}/1.0.0`);
+  assert.equal(dl.status, 200, dl.text);
+  assert.equal(dl.json.manifest_text, text, "the exact text");
+  assert.deepEqual(Buffer.from(dl.json.manifest_text, "utf8"), Buffer.from(text, "utf8"), "the exact bytes");
+  assert.equal(await verifyText(dl.json.manifest_text, dl.json.manifest_signature), true, "the client's check holds");
+  assert.deepEqual(dl.json.manifest, JSON.parse(text));
+  // an extension's download is unchanged: no manifest_text
+  assert.equal((await jsonPublish(t, "io.github.example.ext", "1.0.0")).status, 200);
+  const ext = await t.req("/download/io.github.example.ext/1.0.0");
+  assert.equal(ext.status, 200, ext.text);
+  assert.equal("manifest_text" in ext.json, false);
 });
 
 test("native: an own-windows-only app (no appex) publishes with a NULL appex_bundle_id", async () => {
@@ -596,30 +767,41 @@ test("native manifest refusals: kind, id, version, title, archive, fields, signa
     const r = await publishNative(t, PUB, manifest("io.github.example.board", ARCHIVE, over), ARCHIVE, { pulled });
     nothingSpent(t, r, pulled, 400, error, JSON.stringify(over).slice(0, 80));
   }
-  for (const signature of [undefined, "", "short", "has space in it here", "x".repeat(1025), 5]) {
+  // the signature's shape: 64 bytes of unpadded base64url (86 characters), or it is not weighed at all
+  for (const signature of [undefined, null, "", "short", "has space in it here", "x".repeat(85), "x".repeat(87), `${"x".repeat(84)}==`, 5]) {
     const t = setup();
     const pulled = { n: 0 };
     const r = await publishNative(t, PUB, manifest("io.github.example.board", ARCHIVE), ARCHIVE, { pulled, signature });
-    if (signature === undefined) {
-      // publishNative fills SIG for undefined: send an envelope without one instead
-      const u = setup();
-      const p2 = { n: 0 };
-      const r2 = await publishNative(u, PUB, null, ARCHIVE, { pulled: p2, rawHeader: header({ manifest: manifest("io.github.example.board", ARCHIVE) }) });
-      nothingSpent(u, r2, p2, 400, "invalid_signature", "no signature");
-      continue;
-    }
     nothingSpent(t, r, pulled, 400, "invalid_signature", `signature ${String(signature).slice(0, 20)}`);
   }
-  for (const rawHeader of ["", "not base64 json", header([1]), header("x"), "A".repeat(24_577)]) {
+  // a manifest text over the 16 KB cap, even signed, and even when only its stored whitespace is over it (the text
+  // is what is stored and served, not its re-serialization)
+  for (const [text, why] of [
+    [JSON.stringify({ ...manifest("io.github.example.board", ARCHIVE), owner: PUB, pad: " ".repeat(16_384) }), "content over the cap"],
+    [`${JSON.stringify({ ...manifest("io.github.example.board", ARCHIVE), owner: PUB })}${" ".repeat(16_384)}`, "trailing whitespace over the cap"],
+  ]) {
+    const t = setup(), pulled = { n: 0 };
+    const r = await publishNative(t, PUB, null, ARCHIVE, { pulled, text });
+    nothingSpent(t, r, pulled, 400, "manifest_too_large", why);
+  }
+  for (const rawHeader of ["", "not base64 json", header([1]), header("x"), "A".repeat(49_152), "A".repeat(49_153)]) {
     const t = setup();
     const pulled = { n: 0 };
     const r = await publishNative(t, PUB, null, ARCHIVE, { pulled, rawHeader });
-    const error = rawHeader.length > 24_576 ? "manifest_too_large" : "invalid_body";
-    nothingSpent(t, r, pulled, 400, error, `header ${rawHeader.slice(0, 20)}`);
+    const error = rawHeader.length > 49_152 ? "manifest_too_large" : "invalid_body";
+    nothingSpent(t, r, pulled, 400, error, `header ${rawHeader.slice(0, 20)} (${rawHeader.length})`);
   }
-  const t = setup();
-  const anon = await t.req("/publish/native", { method: "POST", headers: { "X-Market-Manifest": header({ manifest: manifest("io.github.example.board", ARCHIVE), signature: SIG }) }, body: "x" });
-  assert.equal(anon.status, 401, "a session is required");
+  // a manifest near the 16 KB cap, with its quotes escaped inside the header JSON, still fits the header cap
+  {
+    const t = setup();
+    const near = manifest("io.github.example.board", ARCHIVE, { description: "\"".repeat(7_800) });
+    const text = JSON.stringify({ ...near, owner: PUB });
+    assert.ok(text.length <= 16_384, `within the text cap: ${text.length}`);
+    const sent = header({ manifest_text: text, signature: await signText(text) });
+    assert.ok(sent.length > 32_768, `over the old header cap: ${sent.length}`);
+    const r = await publishNative(t, PUB, near, ARCHIVE);
+    assert.equal(r.status, 200, `near the cap: ${r.text.slice(0, 200)}`);
+  }
 });
 
 test("native: owner, version and rate-limit rules hold as for every kind", async () => {

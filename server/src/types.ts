@@ -26,10 +26,15 @@ export type Bindings = {
   MARKET_MAX_BYTES?: string;
   MARKET_KIT_MAX_BYTES?: string; // packed cap for kind "kit"; default 524288
   MARKET_NATIVE_MAX_BYTES?: string; // #2634: archive cap for kind "native"; default 67108864 (64 MiB)
-  // #2634: who may POST /market/publish/native — comma-separated emails, trimmed, case-insensitive. Unset or empty =
-  // closed to everyone (the shipped default; deliberately not in wrangler.jsonc vars). 8c replaces it with the
-  // build/sign/notarize pipeline's identity.
+  // #2634/#2656: the authors whose native builds may be published: the signed manifest's "owner", matched against
+  // this comma-separated list, trimmed, case-insensitive. Unset or empty = closed to every author (deliberately not
+  // in wrangler.jsonc vars).
   MARKET_NATIVE_PUBLISHERS?: string;
+  // #2656: the build pipeline's bearer for POST /market/publish/native (wrangler secret). Unset = closed (401).
+  MARKET_BUILD_TOKEN?: string;
+  // #2656: the market build key's raw 32-byte Ed25519 public key, base64url (a var). Unset or malformed = every
+  // native publish is refused (503 native_publish_unconfigured).
+  MARKET_BUILD_PUBKEY?: string;
   APNS_TOPIC?: string; // bundle id; falls back to "eu.illegible.prosperios"
   PUSH_CRON_BUDGET?: string; // subrequests (APNs + D1) per live-status cron run; default 44
 };

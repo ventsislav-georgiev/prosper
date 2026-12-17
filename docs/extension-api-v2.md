@@ -599,7 +599,7 @@ distributions." The Marketplace delivers native extension apps, and Prosper inst
  "app_bundle_id":"io.github.example.Board","appex_bundle_id":"io.github.example.Board.ProsperUI",
  "min_macos":"15.0","min_prosper":"2.300.0","grants":["feed.sessions","feed.questions","terminal.read"],
  "source":{"repo":"https://example.org/board.git","tag":"v1.4.0","commit":"<sha>"},
- "archive":{"sha256":"<hex>","bytes":5242880}}
+ "archive":{"sha256":"<hex>","bytes":5242880},"owner":"author@example.org"}
 ```
 
 `appex_bundle_id` is present for mode (a) and omitted for an own-windows-only extension; the checks below then apply
@@ -655,6 +655,36 @@ Prosper's Developer ID. Authors need no Apple account. Prosper still downloads, 
 itself, so the user sees no Gatekeeper dialog, and Prosper's own `notarized` check stands in for Gatekeeper. The
 Marketplace install path accepts route 1 only: ad-hoc or un-notarized code is refused there.
 
+**Decided 2026-12-17 (operator, OQ-255): who builds, signs and publishes.** A separate builds repo builds on a
+GitHub-hosted macOS runner with no secrets; a separate job signs and notarizes the built archive with the dedicated
+certificate. Builds from authors on the allowlist (`MARKET_NATIVE_PUBLISHERS`) are signed and published with no
+per-build click once the entitlement allow-list check passes.
+
+**The manifest signature and the publish call (#2656).** The pipeline is the only publisher of `native` listings:
+
+- The manifest carries `owner`, the author's email. The manifest signature is Ed25519 over the exact UTF-8 bytes of
+  the manifest text (the JSON exactly as the pipeline wrote it, not a re-serialization), made by a dedicated
+  **market build key**. Only the builds repo's signing job holds its private half. It is a separate key from the
+  server's claim key (`SUPPORTER_SIGNING_JWK`) and from the Developer ID certificate.
+- `POST /market/publish/native` takes `Authorization: Bearer <MARKET_BUILD_TOKEN>` (a Worker secret) instead of a
+  user session. The `X-Market-Manifest` header is base64url JSON
+  `{"manifest_text": "<the manifest JSON, as a string>", "signature": "<base64url Ed25519, 86 characters>"}`; the
+  body is the archive. The Worker verifies the signature with `MARKET_BUILD_PUBKEY` (a Worker var: the key's raw
+  32-byte public key in base64url), parses `manifest_text` for its checks, and stores the text verbatim in the
+  version row with the signature in `manifest_signature`.
+- Refused, in this order and before the body is read or anything is stored: a missing or wrong token, or
+  `MARKET_BUILD_TOKEN` unset (401 `unauthorized`); `MARKET_BUILD_PUBKEY` unset or not a 32-byte key (503
+  `native_publish_unconfigured`); a header that is not that envelope or a `manifest_text` that is not a string
+  (400 `invalid_body`); a signature that is not 86 base64url characters (400 `invalid_signature`); a signature that
+  does not verify over `manifest_text` (403 `manifest_signature_invalid`); the manifest field checks below; an `owner`
+  not in `MARKET_NATIVE_PUBLISHERS` (403 `native_publish_closed`; unset or empty refuses every author). A new listing
+  is owned by `owner`; a new version of an existing listing must name the same owner, compared case-insensitively
+  (403 `not_owner`).
+- A native version's download answers `manifest_text` (the stored text, verbatim) beside the parsed `manifest` and
+  `manifest_signature`, so the client verifies the signature over the bytes that were signed, with the market build
+  key's public half pinned in the app. That client check is #2718. The claim signature (the server's, over the
+  archive's sha256 and size) is unchanged.
+
 **Route 2: a local side-load of the author's own build (not from the Marketplace).** An author testing on their own
 Mac points Settings → Extensions at their own build. It never goes through the Marketplace: there is no Marketplace
 manifest, no listing carries `cdhash` pins, and the record is labelled "Not from the Marketplace" in Settings. The
@@ -672,14 +702,15 @@ it records at side-load: the team id if the build has one, else its `cdhash` val
 packed cap for extensions and themes (market.ts:103) and 512 KB for kits (:104). A native app is several MB (an app
 with libghostty more). `native` archives therefore go to an object store (an R2 bucket, a new binding beside the KV
 and D1 ones in P:server/wrangler.jsonc), keyed by sha256, with their own cap (proposed 64 MiB) checked before upload.
-The D1 row keeps the manifest, the size, the hash and the signature, and the Worker streams the download. The kind
+The D1 row keeps the manifest text as signed, the size, the hash and both signatures, and the Worker streams the
+download. The kind
 list gains `native` beside `theme`, `extension` and `kit` (market.ts:129), and a kind never changes, as today
 (market.ts:221).
 
 **Install path (checks before the first launch).**
 
 1. The user picks the listing. Prosper downloads the archive and checks its size and sha256 against the manifest, and
-   the manifest's Marketplace signature.
+   the manifest signature over `manifest_text` with the pinned market build key (#2718).
 2. It unpacks into a staging folder, refusing absolute paths, `..` and symlinks that leave the bundle, and moves the
    app into `~/Applications`.
 3. It checks the code with `SecStaticCodeCheckValidity` (strict, all architectures, nested code) against the
