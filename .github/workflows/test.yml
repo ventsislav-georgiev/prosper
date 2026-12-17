@@ -193,7 +193,8 @@ jobs:
         timeout-minutes: 15
         run: |
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift build --disable-keychain --build-system native --scratch-path "$RUNNER_TEMP/engine-host-build"
+          # --force-resolved-versions: Examples/EngineHost/Package.resolved pins the root's versions (QA q1781 r1).
+          swift build --disable-keychain --build-system native --force-resolved-versions --scratch-path "$RUNNER_TEMP/engine-host-build"
 
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
