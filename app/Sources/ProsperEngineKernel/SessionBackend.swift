@@ -39,10 +39,15 @@ package struct BackendInfo: Equatable, Sendable {
 }
 
 /// A client or stream child Prosper starts itself (attach on its own pty, list-follow on pipes): what to exec.
-package struct BackendSpawn: Equatable, Sendable {
-    package let path: String
-    package let args: [String]
-    package let env: [String: String]
+/// #2707: public (SessionActions.attach gives a host's own terminal one: the program, its argv and its env); the init
+/// stays `package`.
+public struct BackendSpawn: Equatable, Sendable {
+    /// The executable: the host's dch.
+    public let path: String
+    /// Its arguments, without the program name.
+    public let args: [String]
+    /// The whole environment the child gets.
+    public let env: [String: String]
 
     package init(path: String, args: [String], env: [String: String]) { (self.path, self.args, self.env) = (path, args, env) }
 }

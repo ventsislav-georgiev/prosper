@@ -459,7 +459,8 @@ Kernel:
 - `EngineRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.5. (This study called it `OwnerRole`; the shipped
   name is `EngineRole`.)
 - `SessionBackend`, `BackendInfo`, `BackendSpawn`, `BackendScreen`: the types that exist today
-  (SessionBackend.swift:9-80), made public.
+  (SessionBackend.swift:9-80), made public. Shipped so far (#2707): `BackendSpawn` (`path`, `args`, `env`), what
+  `SessionActions.attach` gives a host; the others stay `package` until a public signature needs them.
 - `EngineHost` (struct): `init(storageRoot:tools:defaults:log:)` (defaults: the process's standard store and
   Prosper's subsystems), and `ToolLocator` (struct): `init(dch:poolKeeper:poolLauncher:)`. `poolKeeper` is optional
   (#2708): a DCH-only host names none, and `.agentPool` then refuses to start (`unavailable`).
@@ -483,13 +484,23 @@ DCH:
   row carries, the master's version). Prosper-only, never in a host's rows: the model and effort, the transcript
   mapping (path, session id, foreground, pty size), the known-count carry, the extension feeds' rows and the Text
   Viewer edit-session rule.
-- `SessionActions`: `start(name:cwd:harness:group:)`, `stop(name:)`, `answer(session:qid:text:)`, and
-  `attach(session:mode:) -> BackendSpawn` for a terminal the host renders itself.
+- `SessionActions` (#2707, `engine.sessionActions`, nil until DCH started): `start(name:cwd:harness:group:) -> Bool`
+  (`dch --spawn NAME [--group G] -- HARNESS` in the feed's socket dir, the new session's env built as Prosper's: the
+  Claude Code identity stripped, then the env contributors), `stop(session:) -> Bool?` (`dch -k`; the shipped
+  shape takes the `SessionRow`, so a session is named by its name and socket dir), and
+  `attach(session:mode:) -> BackendSpawn` (`.attach`, or `.scrollback(lines:)`) for a terminal the host renders itself.
+  Synchronous, bounded dch calls: call them off main. Starting and stopping only the sessions the host started,
+  unless the user acts (2.5), is the host's policy. `answer(session:qid:text:)` (an X-ray question's answer, dch's
+  `--xray NAME --answer QID -`) is not shipped yet: it comes with `XrayReader`, which lists the questions (#2709).
 - `XrayReader`: `questions(session:)`, `refs(session:)`, `search(session:text:scope:)`.
 - `TranscriptReader`: `entries(session:tail:)` and `prs(session:)`, labels and URLs only.
-- `PromptReader`: `pending(session:) -> SessionPrompt?` (question, options, an id) and `answer(_:option:)`, which
-  re-reads and answers only when the prompt is unchanged, as the island does today (AgentIslandPrompt.swift:1-12).
-  Owner only for automatic answers (2.5).
+- `PromptReader` (#2707, `engine.promptReader`): `pending(session:) -> SessionPrompt?` (`question`, the option labels
+  `options`, an `id` that changes when the dialog does, the countdown aside) and `answer(_:option:) -> Bool` (`option`
+  1 is the first label), which re-reads and types the option's key only when the dialog is unchanged, its caret is on
+  no typed-text row and dch says blocked, as the island does today (AgentIslandPrompt.swift:1-12); like the island's
+  card it never answers a preview form, "Chat about this", or (unless it is a "No" option) a mode change or a prompt
+  with hidden characters or its head off screen. Owner only for automatic answers (2.5): the host checks
+  `engine.role`, the reader does not.
 - `SessionEnvContributor`: AgentPool registers one. Shipped as a function type, `@Sendable (argv, env) -> env`, not
   the protocol `env(forNew:) -> EnvDelta` this study sketched (#2704).
 

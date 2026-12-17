@@ -1,0 +1,223 @@
+{
+ "entry": 2707,
+ "filter": "ProsperEngineTargetTests|AgentIslandControlsTests/testSpawnEnvDropsTheClaudeCodeIdentity",
+ "note": "#2707: a host's SessionActions (the argv, dir, cwd and env a start, stop or attach builds over the host's dch) and PromptReader (the unchanged-prompt re-check, the card's refusals, the prompt id). Not mutated: the option range (1...9) (an out-of-range option finds no option, so the guard is equivalent), the preview-form guard (a re-read never parses to the same preview prompt under the fake, so answer() refuses either way), the no-mirror read (the fake never exits 3) and a Codex prompt's letter (no Codex fixture).",
+ "mutants": [
+  {
+   "name": "M1-start-flag-name",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
+   "new": "guard !name.isEmpty, !harness.isEmpty else { return false }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "a name dch reads as a flag (-k) is run"
+  },
+  {
+   "name": "M2-start-empty-name",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
+   "new": "guard !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "an empty name is run"
+  },
+  {
+   "name": "M3-start-empty-harness",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
+   "new": "guard !name.isEmpty, !name.hasPrefix(\"-\") else { return false }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "an empty harness is run"
+  },
+  {
+   "name": "M4-start-env-unbuilt",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "let env = Self.spawnEnv(spawn.env, argv: harness, contributors)",
+   "new": "let env = spawn.env",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "the contributors never reach the new session's env"
+  },
+  {
+   "name": "M5-start-cwd",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "path: spawn.path, cwd: cwd, onPid:",
+   "new": "path: spawn.path, onPid:",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "the new session does not start in the given folder"
+  },
+  {
+   "name": "M6-start-status",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "return out?.status == 0",
+   "new": "return out != nil",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "a start dch refused (exit 1, the fake's api-fail) reads as started"
+  },
+  {
+   "name": "M7-stop-dir",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "backend.kill(AgentSessionKey(dir: session.dir, name: session.name))",
+   "new": "backend.kill(AgentSessionKey(dir: dir, name: session.name))",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "stop runs in the engine's dir, not the row's"
+  },
+  {
+   "name": "M8-attach-scrollback-zero",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "if case .scrollback(let n) = mode, n > 0 { lines = n }",
+   "new": "if case .scrollback(let n) = mode { lines = n }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "0 rows asks dch for --scrollback 0"
+  },
+  {
+   "name": "M9-attach-dir",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "return backend.attach(AgentSessionKey(dir: session.dir, name: session.name), create: nil",
+   "new": "return backend.attach(AgentSessionKey(dir: dir, name: session.name), create: nil",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "attach's DCH_SOCKET_DIR is the engine's dir, not the row's"
+  },
+  {
+   "name": "M10-engine-dir",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "SessionActions(backend: $0, dir: DchCommand.defaultSocketDir)",
+   "new": "SessionActions(backend: $0, dir: \"/Users/example/elsewhere\")",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "a new session starts outside the socket dir the feed lists"
+  },
+  {
+   "name": "M11-strip-forward",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "static func spawnEnv(_ env: [String: String]) -> [String: String] { SessionActions.stripIdentity(env) }",
+   "new": "static func spawnEnv(_ env: [String: String]) -> [String: String] { env }",
+   "expect": "killed",
+   "filter": "AgentIslandControlsTests/testSpawnEnvDropsTheClaudeCodeIdentity",
+   "note": "the app's forwarder drops the strip"
+  },
+  {
+   "name": "M12-strip-key",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "|| k == \"CLAUDE_PID\" || k == \"CLAUDE_EFFORT\") }",
+   "new": "|| k == \"CLAUDE_PID\") }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testANewSessionsEnvIsStrippedThenContributed",
+   "note": "CLAUDE_EFFORT reaches the new session"
+  },
+  {
+   "name": "M13-answer-unchanged",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "              now.sameDialog(expected),",
+   "new": "              now.sameDialog(now),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "a changed dialog is answered"
+  },
+  {
+   "name": "M14-answer-blocked",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "?.trimmingCharacters(in: .whitespacesAndNewlines) == \"blocked\"",
+   "new": "?.trimmingCharacters(in: .whitespacesAndNewlines) != nil",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "a session dch no longer says blocked is answered"
+  },
+  {
+   "name": "M15-answer-caret-input",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": ".flatMap({ $0.caretOnInput ? nil : $0.prompt }),",
+   "new": ".flatMap({ $0.prompt }),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "a digit is typed into a question form's Other row"
+  },
+  {
+   "name": "M16-answer-allowed-wiring",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "let o = expected.options.first(where: { $0.digit == option }), Self.allowed(o, in: expected),",
+   "new": "let o = expected.options.first(where: { $0.digit == option }),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "answer() skips the card's refusals (the mode change is typed)"
+  },
+  {
+   "name": "M17-allowed-mode-change",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "!(o.isModeChange || p.hasHiddenCharacters || !p.topFound)",
+   "new": "!(p.hasHiddenCharacters || !p.topFound)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesWhatTheCardRefuses|ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "a mode change is answered"
+  },
+  {
+   "name": "M18-allowed-hidden",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "!(o.isModeChange || p.hasHiddenCharacters || !p.topFound)",
+   "new": "!(o.isModeChange || !p.topFound)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesWhatTheCardRefuses|ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "a prompt with a hidden character is answered"
+  },
+  {
+   "name": "M19-allowed-off-top",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "!(o.isModeChange || p.hasHiddenCharacters || !p.topFound)",
+   "new": "!(o.isModeChange || p.hasHiddenCharacters)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesWhatTheCardRefuses",
+   "note": "a prompt whose head is off screen is answered"
+  },
+  {
+   "name": "M20-allowed-no-always",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "return o.style(first: false) == .deny || !(",
+   "new": "return !(",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesWhatTheCardRefuses",
+   "note": "a No option is refused on a prompt with its head off screen"
+  },
+  {
+   "name": "M21-allowed-chat",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "guard o.label.filter({ !$0.isWhitespace }) != \"Chataboutthis\" else { return false }",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesWhatTheCardRefuses",
+   "note": "Chat about this is answered"
+  },
+  {
+   "name": "M22-id-countdown",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "let m = AgentPrompt.maskingCountdown(prompt)",
+   "new": "let m = prompt",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testThePromptIdFollowsTheDialogIdentity",
+   "note": "the id changes every countdown tick"
+  },
+  {
+   "name": "M23-id-detail",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "[String(o.digit), o.label, o.hint ?? \"\"] + o.detail }",
+   "new": "[String(o.digit), o.label, o.hint ?? \"\"] }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testThePromptIdFollowsTheDialogIdentity",
+   "note": "an option's detail lines are not in the id"
+  },
+  {
+   "name": "M24-id-context",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "var fields = [m.question] + m.context + m.preview",
+   "new": "var fields = [m.question] + m.preview",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testPromptReaderAnswersOnlyAnUnchangedPrompt",
+   "note": "another command in the same dialog keeps the id"
+  }
+ ]
+}

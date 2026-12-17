@@ -7,7 +7,7 @@
 import Foundation
 import ProsperEngineKernel
 
-package struct AgentPromptOption: Hashable {
+package struct AgentPromptOption: Hashable, Sendable {
     /// 1-9: the one key a click sends.
     package let digit: Int
     package let label: String
@@ -75,7 +75,7 @@ package struct AgentPromptOption: Hashable {
         + ["accept edits", "allow all edits", "auto mode"].map { $0.filter { !$0.isWhitespace } }
 }
 
-package struct AgentPrompt: Hashable {
+package struct AgentPrompt: Hashable, Sendable {
     /// The line right above option 1: "Do you want to proceed?", the question
     /// text. An AskUserQuestion's whole question instead: every line under its
     /// header-chip line, trimmed and joined with single spaces (#526).
@@ -211,6 +211,34 @@ package struct AgentPromptScreen: Equatable {
     /// The memberwise init, `package` (#2685).
     package init(prompt: AgentPrompt, caret: Int? = nil, checked: [Bool]? = nil, footer: String? = nil) {
         (self.prompt, self.caret, self.checked, self.footer) = (prompt, caret, checked, footer)
+    }
+
+    /// #818: the caret is on a row where a digit is typed as text instead of answering: a
+    /// question form's Other row (its "Type something." placeholder, or typed text: the row right
+    /// above "Chat about this"; #825: chip line or not, so a form whose top scrolled off fails
+    /// closed), a plan's feedback row (it carries
+    /// "shift+tab to approve with this feedback"), or any row while the footer shows Claude Code's
+    /// "ctrl+g to edit in …" (2.1.318 adds it under a question form only with the caret on Other,
+    /// live05; a plan footer always has it). No caret: true.
+    /// #2707: moved from ProsperApp's AgentIslandPrompt.swift unchanged (the island's answer and a host's PromptReader
+    /// both ask it); its two words are `planFeedbackHint` and `isPlaceholder`, which AgentPlanForm.feedbackHint and
+    /// AgentWindowDriver.isPlaceholder forward to.
+    package var caretOnInput: Bool {
+        let flat = { (s: String) in s.filter { !$0.isWhitespace } }
+        guard let c = caret, let o = prompt.options.first(where: { $0.digit == c }) else { return true }
+        if Self.isPlaceholder(o.label) || footer?.contains("ctrl+g to edit in") == true
+            || flat(([o.label] + o.detail).joined()).hasSuffix(flat(Self.planFeedbackHint)) { return true }
+        // QA #658: typed Other text can read "Chat about this"; the real row is the last one.
+        let chat = prompt.options.last { flat($0.label) == "Chataboutthis" }?.digit
+        return chat == c + 1
+    }
+
+    /// A plan's feedback row's hint (AgentPlanForm.feedbackHint).
+    package static let planFeedbackHint = "shift+tab to approve with this feedback"
+
+    /// Claude Code's empty Other row text, whitespace dropped as the screen read may split it.
+    package static func isPlaceholder(_ text: String) -> Bool {
+        ["Typesomething.", "Typesomething"].contains(text.filter { !$0.isWhitespace })
     }
 }
 
@@ -795,7 +823,8 @@ extension AgentPrompt {
             pattern: "(?:\\A|(?<=\\n))( *⚠\\x{FE0F}?\(w)\(head)\(w))[0-9]{1,2}:[0-9]{2}(,\(w)\(tail))(?=\\n|\\z)")
     }()
 
-    private static func maskingCountdown(_ p: AgentPrompt) -> AgentPrompt {
+    /// #2707: `package` for PromptReader's prompt id (one id per sameDialog identity).
+    package static func maskingCountdown(_ p: AgentPrompt) -> AgentPrompt {
         let s = p.context.joined(separator: "\n")
         let masked = countdown.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "$1m:ss$2")
         guard masked != s else { return p }

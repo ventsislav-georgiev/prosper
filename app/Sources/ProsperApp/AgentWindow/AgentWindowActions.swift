@@ -217,7 +217,7 @@ enum AgentPlanForm {
     static let terminal = ["Yes, clear context", "Yes, and switch to"]
     /// Known "No" rows: the feedback row (its label or its placeholder, with or without its hint) and Ultraplan.
     static let no = ["No, keep planning", "Tell Claude what to change", "No, refine with Ultraplan in a cloud session"]
-    static let feedbackHint = "shift+tab to approve with this feedback"
+    static let feedbackHint = AgentPromptScreen.planFeedbackHint   // #2707: ProsperDCH's word (caretOnInput moved there)
 
     enum Row: Equatable { case approve, terminal, no, unknown }
 
@@ -1017,7 +1017,7 @@ struct AgentWindowDriver: Sendable {
 
     /// Claude Code's empty Other row text, whitespace dropped as the screen read may split it.
     static func isPlaceholder(_ text: String) -> Bool {
-        ["Typesomething.", "Typesomething"].contains(text.filter { !$0.isWhitespace })
+        AgentPromptScreen.isPlaceholder(text)   // #2707: ProsperDCH's rule (caretOnInput moved there)
     }
 }
 

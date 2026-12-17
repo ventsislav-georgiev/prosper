@@ -138,6 +138,7 @@ package enum EngineDCHDefaults {
 /// starts only those; a component that is linked but not listed builds nothing. Minimal on purpose: no per-component
 /// start or stop, no component states and no pause yet (2.6 adds them).
 /// #2704 (step 9b): public: init(host:components:), start(), stop(), role and sessionFeed. The rest stays `package`.
+/// #2707 (step 9b2): sessionActions and promptReader too.
 public actor Engine {
     package nonisolated let host: EngineHost
     /// The components the host listed, in its order, each once.
@@ -154,6 +155,11 @@ public actor Engine {
     /// #2704: DCH's typed accessor for a host (docs 2.2 `engine.dch`): the live session list, nil when DCH was not
     /// started (and after stop()).
     public private(set) var sessionFeed: SessionFeed?
+    /// #2707 (docs 2.2): DCH's session actions (start, stop, attach) over the host's dch, nil when DCH was not started
+    /// (and after stop()). A new session starts in the socket dir the feed lists (DchCommand.defaultSocketDir).
+    public var sessionActions: SessionActions? { dch.map { SessionActions(backend: $0, dir: DchCommand.defaultSocketDir) } }
+    /// #2707 (docs 2.2): DCH's prompt reader over the host's dch, nil when DCH was not started (and after stop()).
+    public var promptReader: PromptReader? { dch.map { PromptReader(backend: $0) } }
     /// The seams start() replaced (`.library` only), put back by stop().
     private var savedSeams: EngineDCHDefaults.Saved?
     /// #2704: bumped by every stop(), so a start() whose feed was still starting on main when stop() ran knows it.

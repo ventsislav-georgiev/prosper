@@ -58,5 +58,15 @@ if let feed = await engine.sessionFeed {
     for row in rows {
         print("\(row.title)\t\(row.state)")
     }
+    // #2707: read-only: the prompt each session is waiting on, if any ("  ? question<TAB>1. label<TAB>2. label").
+    // A host answers with `reader.answer(prompt, option:)` and starts or stops sessions with `engine.sessionActions`;
+    // this sample never does. Answering by itself (no person choosing) is the session owner's only (role == .owner).
+    if let reader = await engine.promptReader {
+        for row in rows {
+            guard let prompt = reader.pending(session: row) else { continue }
+            let options = prompt.options.enumerated().map { "\($0.offset + 1). \($0.element)" }
+            print((["  ? \(prompt.question)"] + options).joined(separator: "\t"))
+        }
+    }
 }
 await engine.stop()

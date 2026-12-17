@@ -128,7 +128,7 @@ final class ProsperEngineTargetTests: XCTestCase {
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
     static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
-                            "init", "var role", "func start", "func stop"]
+                            "var sessionActions", "var promptReader", "init", "var role", "func start", "func stop"]
 
     /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
     /// only the host API (#2704; nothing `open`).
@@ -279,8 +279,11 @@ final class ProsperEngineTargetTests: XCTestCase {
         let dch = await engine.dch
         XCTAssertTrue(dch != nil)
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir])
+        // #2707: counted from here: the feed's own first tick (scheduled at .now() on the poll queue) also calls the
+        // host's pruneFeeds, and may land before this line (seen 2 of 2 runs here).
+        let prunes = seen.prunes
         AgentIslandPoller.pruneFeeds([])
-        XCTAssertEqual(seen.prunes, 1)
+        XCTAssertTrue(seen.prunes > prunes, "pruneFeeds is still the host's")
         assertHostSetSeamsUntouched("host mode")
         assertHostListSeams("host mode: the list seams and the dch path are the host's")
         await engine.stop()
@@ -547,5 +550,263 @@ final class ProsperEngineTargetTests: XCTestCase {
         let dchError = await startError(dchOnly)
         XCTAssertTrue(dchError == nil, "DCH alone needs no keeper")
         await dchOnly.stop()
+    }
+
+    // MARK: #2707: SessionActions and PromptReader over the host's dch
+
+    /// #2707: a fake dch at the host's dch path (fakeHost names `dir/dch`): each call appends one line to `calls.log`
+    /// ("ARGV|sock=DCH_SOCKET_DIR|pwd=DIR|claude=CLAUDECODE"), `--read` prints `screen.txt`, `--status` prints
+    /// `status.txt`; every call exits 0. Never a real dch.
+    private func writeActionDch(in dir: URL) throws -> (log: URL, screen: URL, status: URL) {
+        let log = dir.appendingPathComponent("calls.log"), screen = dir.appendingPathComponent("screen.txt")
+        let status = dir.appendingPathComponent("status.txt")
+        try Data().write(to: log)
+        try Data("blocked\n".utf8).write(to: status)
+        let script = """
+        #!/bin/sh
+        echo "$*|sock=$DCH_SOCKET_DIR|pwd=$(pwd -P)|claude=$CLAUDECODE" >> '\(log.path)'
+        if [ "$1" = "--read" ]; then exec /bin/cat '\(screen.path)'; fi
+        if [ "$1" = "--status" ]; then exec /bin/cat '\(status.path)'; fi
+        if [ "$2" = "api-fail" ]; then exit 1; fi
+        exit 0
+        """
+        let dch = dir.appendingPathComponent("dch")
+        try Data(script.utf8).write(to: dch)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dch.path)
+        return (log, screen, status)
+    }
+
+    /// The fake's call lines so far.
+    private func calls(_ log: URL) -> [String] {
+        ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// A row the way the feed gives it: `name` in `dir`.
+    private func row(_ name: String, dir: String) -> SessionRow {
+        SessionRow(AgentSession(key: AgentSessionKey(dir: dir, name: name), alias: "", activity: 0, state: .blocked, agents: 1))
+    }
+
+    /// Claude Code's Bash permission dialog (the island's fixture); `command` is the line the dialog asks about.
+    private static func bashScreen(_ command: String = "rm -rf .build && swift build -c release") -> String {
+        """
+        ⏺ I will clean the build tree and rebuild.
+
+        ──────────────────────────────────────────────────────────────────────────────────────────
+         Bash command
+
+           \(command)
+           Clean and rebuild the release products
+
+         Do you want to proceed?
+         ❯ 1. Yes
+           2. Yes, and don't ask again for rm commands in /Users/example/proj
+           3. No, and tell Claude what to do differently (esc)
+        """
+    }
+
+    /// Claude Code's Edit dialog: option 2 switches the permission mode (shift+tab).
+    private static let editScreen = """
+    ──────────────────────────────────────────────────────────────────────────────────────────
+     Edit file
+     Do you want to make this edit to Parser.swift?
+     ❯ 1. Yes
+       2. Yes, allow all edits during this session (shift+tab)
+       3. No, and tell Claude what to do differently (esc)
+    """
+
+    /// An AskUserQuestion form with the caret on `caret` (5 is its "Type something." row).
+    private static func askScreen(caret: Int) -> String {
+        let rows = ["Production", "Staging", "Local only", "Preview", "Type something."].enumerated().map { i, label in
+            "\(i + 1 == caret ? "❯" : " ") \(i + 1). \(label)"
+        }
+        return """
+        ──────────────────────────────────────────────────────────────────────────────────────────
+         ←  ☐ Target  ✔ Submit  →
+
+        Which deployment target?
+
+        \(rows.joined(separator: "\n"))
+        ──────────────────────────────────────────────────────────────────────────────────────────
+          6. Chat about this
+
+        Enter to select · ↑/↓ to navigate · Esc to cancel
+        """
+    }
+
+    /// start(), stop() and attach() run the host's dch (host.tools.dch) with today's argv: `--spawn NAME --group G --
+    /// HARNESS` (the host-set naming applied) in the feed's socket dir, cwd the given folder, no Claude Code identity in
+    /// its env; `-k NAME` in the row's dir; attach gives `-E -a NAME` (and `--scrollback N`) without running anything. A
+    /// name dch would read as a flag, an empty name or an empty harness runs nothing. After stop() there are no actions.
+    func testSessionActionsRunTheHostsDchArgv() async throws {
+        let (host, dir) = fakeHost()
+        let fake = try writeActionDch(in: dir)
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.sessionActions
+        let actions = try XCTUnwrap(started)
+        let dch = dir.appendingPathComponent("dch").path
+        XCTAssertEqual(actions.backend.path, dch, "the host's dch")
+        let work = dir.appendingPathComponent("work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+
+        XCTAssertTrue(actions.start(name: "api", cwd: work.path, harness: ["claude"], group: "backend"))
+        let spawn = calls(fake.log).last ?? ""
+        XCTAssertTrue(spawn.hasPrefix("--spawn api --group backend -- claude --host-named api|sock=\(DchCommand.defaultSocketDir)|"),
+                      spawn)
+        XCTAssertTrue(spawn.contains("/work|claude="), "cwd is the given folder: \(spawn)")
+        XCTAssertTrue(spawn.hasSuffix("|claude="), "no Claude Code identity in the new session's env: \(spawn)")
+        XCTAssertTrue(actions.start(name: "api-qa", cwd: work.path, harness: ["codex", "--full-auto"]))
+        XCTAssertTrue((calls(fake.log).last ?? "").hasPrefix("--spawn api-qa -- codex --full-auto --host-named api-qa|"),
+                      "no group: no --group")
+        // The contributors run on the new session's env, after the strip, given the harness argv (spec 6.1).
+        let routed = SessionActions(backend: actions.backend, dir: "/Users/example/sockets",
+                                    contributors: [{ argv, env in env.merging(["CLAUDECODE": "routed-" + argv.joined()]) { $1 } }])
+        XCTAssertTrue(routed.start(name: "api", cwd: work.path, harness: ["claude"]))
+        let contributed = calls(fake.log).last ?? ""
+        XCTAssertTrue(contributed.hasPrefix("--spawn api -- claude --host-named api|sock=/Users/example/sockets|"), contributed)
+        XCTAssertTrue(contributed.hasSuffix("|claude=routed-claude"), "the contributor's env reached dch: \(contributed)")
+        XCTAssertFalse(actions.start(name: "api-fail", cwd: work.path, harness: ["claude"]), "dch said it failed (exit 1)")
+        let before = calls(fake.log).count
+        XCTAssertFalse(actions.start(name: "-k", cwd: work.path, harness: ["claude"]), "a flag-like name")
+        XCTAssertFalse(actions.start(name: "", cwd: work.path, harness: ["claude"]), "an empty name")
+        XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: []), "an empty harness")
+        XCTAssertEqual(calls(fake.log).count, before, "a refused start runs nothing")
+
+        let sockets = dir.appendingPathComponent("sockets").path
+        let api = row("api", dir: sockets)
+        XCTAssertEqual(actions.stop(session: api), true)
+        XCTAssertTrue((calls(fake.log).last ?? "").hasPrefix("-k api|sock=\(sockets)|"), calls(fake.log).last ?? "")
+
+        let attach = actions.attach(session: api)
+        XCTAssertEqual(attach.path, dch)
+        XCTAssertEqual(attach.args, ["-E", "-a", "api"])
+        XCTAssertEqual(attach.env["DCH_SOCKET_DIR"], sockets)
+        XCTAssertEqual(actions.attach(session: api, mode: .scrollback(lines: 200)).args, ["-E", "-a", "api", "--scrollback", "200"])
+        XCTAssertEqual(actions.attach(session: api, mode: .scrollback(lines: 0)).args, ["-E", "-a", "api"], "0 rows: a plain attach")
+        XCTAssertEqual(calls(fake.log).count, before + 1, "attach runs nothing")
+
+        await engine.stop()
+        let after = await engine.sessionActions, reader = await engine.promptReader
+        XCTAssertTrue(after == nil && reader == nil, "stopped: no actions, no reader")
+    }
+
+    /// The new session's env: the Claude Code identity stripped first, then each contributor in order, given the argv.
+    func testANewSessionsEnvIsStrippedThenContributed() {
+        let env = ["PATH": "/p", "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_PID": "9", "CLAUDE_EFFORT": "high",
+                   "CLAUDE_CONFIG_DIR": "/Users/example/.c"]
+        XCTAssertEqual(SessionActions.stripIdentity(env), ["PATH": "/p", "CLAUDE_CONFIG_DIR": "/Users/example/.c"])
+        let first: SessionEnvContributor = { argv, env in env.merging(["A": argv.joined(separator: " ")]) { $1 } }
+        let second: SessionEnvContributor = { _, env in env.merging(["A": (env["A"] ?? "") + "+", "B": env["CLAUDECODE"] ?? "-"]) { $1 } }
+        XCTAssertEqual(SessionActions.spawnEnv(env, argv: ["claude", "-c"], [first, second]),
+                       ["PATH": "/p", "CLAUDE_CONFIG_DIR": "/Users/example/.c", "A": "claude -c+", "B": "-"])
+    }
+
+    /// pending() reads the screen through the host's dch and gives the question, the labels and an id; the same dialog
+    /// gives the same id, another one another id. answer() types the option's digit only when the re-read is the same
+    /// dialog and dch says blocked: a screen changed in between, a session no longer blocked, an option out of range
+    /// and the card's refusals (a mode change, hidden characters, the caret on a typed-text row) send nothing.
+    func testPromptReaderAnswersOnlyAnUnchangedPrompt() async throws {
+        let (host, dir) = fakeHost()
+        let fake = try writeActionDch(in: dir)
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.promptReader
+        let reader = try XCTUnwrap(started)
+        let sockets = dir.appendingPathComponent("sockets").path
+        let api = row("api", dir: sockets)
+        let sends = { self.calls(fake.log).filter { $0.hasPrefix("--send ") } }
+
+        try Data(Self.bashScreen().utf8).write(to: fake.screen)
+        let prompt = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertEqual(prompt.question, "Do you want to proceed?")
+        XCTAssertEqual(prompt.options.count, 3)
+        XCTAssertEqual(prompt.options.first, "Yes")
+        XCTAssertTrue(prompt.options.last?.hasPrefix("No, and tell Claude") == true)
+        XCTAssertEqual(prompt.session, api)
+        XCTAssertTrue((calls(fake.log).last ?? "").hasPrefix("--read api|sock=\(sockets)|"), "read in the row's dir")
+        XCTAssertEqual(reader.pending(session: api)?.id, prompt.id, "the same dialog: the same id")
+
+        // Unchanged and blocked: the digit, through the host's dch.
+        XCTAssertTrue(reader.answer(prompt, option: 1))
+        XCTAssertTrue((sends().last ?? "").hasPrefix("--send api -- 1|sock=\(sockets)|"), sends().last ?? "")
+        XCTAssertEqual(sends().count, 1)
+
+        // The screen changed between the read and the answer: nothing is typed.
+        try Data(Self.bashScreen("rm -rf / --no-preserve-root").utf8).write(to: fake.screen)
+        XCTAssertFalse(reader.answer(prompt, option: 1), "another command: another dialog")
+        XCTAssertTrue(reader.pending(session: api)?.id != prompt.id, "another dialog: another id")
+        try Data("⏺ Done.\n".utf8).write(to: fake.screen)
+        XCTAssertFalse(reader.answer(prompt, option: 1), "no prompt any more")
+        XCTAssertTrue(reader.pending(session: api) == nil, "no prompt: nil")
+        XCTAssertEqual(sends().count, 1, "a changed screen sends nothing")
+
+        // The same screen, but dch no longer says blocked.
+        try Data(Self.bashScreen().utf8).write(to: fake.screen)
+        try Data("working\n".utf8).write(to: fake.status)
+        XCTAssertFalse(reader.answer(prompt, option: 1), "not blocked")
+        try Data("blocked\n".utf8).write(to: fake.status)
+        XCTAssertFalse(reader.answer(prompt, option: 0), "option 0")
+        XCTAssertFalse(reader.answer(prompt, option: 4), "no option 4")
+        XCTAssertEqual(sends().count, 1)
+
+        // A mode change is never answered; that dialog's "No" is.
+        try Data(Self.editScreen.utf8).write(to: fake.screen)
+        let edit = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertFalse(reader.answer(edit, option: 2), "a mode change")
+        XCTAssertEqual(sends().count, 1)
+        XCTAssertTrue(reader.answer(edit, option: 3), "No is always allowed")
+        XCTAssertTrue((sends().last ?? "").hasPrefix("--send api -- 3|"))
+
+        // Hidden characters: only a "No" option answers.
+        try Data(Self.bashScreen("rm -rf .build\u{200B} && swift build").utf8).write(to: fake.screen)
+        let hidden = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertFalse(reader.answer(hidden, option: 1), "a hidden character")
+        XCTAssertEqual(sends().count, 2)
+
+        // The re-read's caret on a question form's Other row: a digit would be typed as text there.
+        try Data(Self.askScreen(caret: 5).utf8).write(to: fake.screen)
+        let other = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertFalse(reader.answer(other, option: 1), "the caret on Type something.")
+        try Data(Self.askScreen(caret: 1).utf8).write(to: fake.screen)
+        let ask = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertTrue(reader.answer(ask, option: 2), "the caret on an option")
+        XCTAssertTrue((sends().last ?? "").hasPrefix("--send api -- 2|"))
+        XCTAssertEqual(sends().count, 3)
+        await engine.stop()
+    }
+
+    /// The card's refusals that need no layout (PromptReader.allowed): "Chat about this" never; a "No" option always;
+    /// any other only with no mode change, no hidden character and the dialog's head on screen.
+    func testTheReaderRefusesWhatTheCardRefuses() {
+        let yes = AgentPromptOption(digit: 1, label: "Yes", hint: nil)
+        let mode = AgentPromptOption(digit: 2, label: "Yes, allow all edits during this session", hint: "shift+tab")
+        let no = AgentPromptOption(digit: 3, label: "No, and tell Claude what to do differently", hint: "esc")
+        let chat = AgentPromptOption(digit: 4, label: "Chat about this", hint: nil)
+        let plain = AgentPrompt(question: "Do you want to proceed?", context: ["Bash command", "swift build"],
+                                options: [yes, mode, no, chat])
+        XCTAssertEqual([yes, mode, no, chat].map { PromptReader.allowed($0, in: plain) }, [true, false, true, false])
+        let offTop = AgentPrompt(question: plain.question, context: plain.context, options: plain.options, topFound: false)
+        XCTAssertEqual([yes, no].map { PromptReader.allowed($0, in: offTop) }, [false, true], "head off screen: only No")
+        let hidden = AgentPrompt(question: plain.question, context: ["swift\u{202E} build"], options: plain.options)
+        XCTAssertEqual([yes, no].map { PromptReader.allowed($0, in: hidden) }, [false, true], "hidden character: only No")
+    }
+
+    /// The prompt id ignores the auto-block countdown (as sameDialog does) and changes with an option's detail.
+    func testThePromptIdFollowsTheDialogIdentity() throws {
+        let p = try XCTUnwrap(AgentPrompt.parse(Self.bashScreen()))
+        let api = row("api", dir: "/Users/example/sockets")
+        let id = SessionPrompt(session: api, prompt: p).id
+        XCTAssertEqual(id, SessionPrompt.id(p), "a pure function of the prompt")
+        XCTAssertFalse(id.isEmpty)
+        let tick = { (t: String) in AgentPrompt(question: p.question, context: p.context + ["⚠ Claude Code will automatically block this request in \(t), to avoid holding up an unattended session"], options: p.options) }
+        XCTAssertEqual(SessionPrompt.id(tick("4:59")), SessionPrompt.id(tick("4:58")), "the countdown is masked")
+        var detailed = p.options
+        if let last = detailed.popLast() { detailed.append(AgentPromptOption(digit: last.digit, label: last.label, hint: last.hint, detail: ["more"])) }
+        XCTAssertNotEqual(SessionPrompt.id(AgentPrompt(question: p.question, context: p.context, options: detailed)), id,
+                          "an option's detail is part of the identity")
     }
 }

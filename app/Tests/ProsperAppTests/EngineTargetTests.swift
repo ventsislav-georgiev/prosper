@@ -123,6 +123,9 @@ final class EngineTargetTests: XCTestCase {
         "EngineHost.swift: struct ToolLocator", "EngineHost.swift: var dch", "EngineHost.swift: var poolKeeper",
         "EngineHost.swift: var poolLauncher", "EngineHost.swift: init", "EngineHost.swift: protocol EngineLog",
         "EngineOwnerLock.swift: enum EngineRole",
+        // #2707: SessionActions.attach's answer.
+        "SessionBackend.swift: struct BackendSpawn", "SessionBackend.swift: let path", "SessionBackend.swift: let args",
+        "SessionBackend.swift: let env",
     ]
 
     /// #2681: kernel declarations are `package` at most. #2704 (step 9b): `public` only on the host API, nothing `open`.

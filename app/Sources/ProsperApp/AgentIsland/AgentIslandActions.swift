@@ -1659,10 +1659,9 @@ extension AgentIsland {
     }
 
     /// --spawn passes its env to the session: a Claude Code identity in it
-    /// would make the child Claude think it runs inside the caller's.
-    static func spawnEnv(_ env: [String: String]) -> [String: String] {
-        env.filter { k, _ in !(k == "CLAUDECODE" || k.hasPrefix("CLAUDE_CODE_") || k == "CLAUDE_PID" || k == "CLAUDE_EFFORT") }
-    }
+    /// would make the child Claude think it runs inside the caller's. #2707: the rule is ProsperDCH's now (a host
+    /// engine's new sessions strip the same keys); this name forwards.
+    static func spawnEnv(_ env: [String: String]) -> [String: String] { SessionActions.stripIdentity(env) }
 
     /// --spawn has no --json. #580 (QA #452 L1): a program that cannot be executed
     /// prints "dch: <name>: <cmd>: <reason>", then "dch: failed to spawn session":

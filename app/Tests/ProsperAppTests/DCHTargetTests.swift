@@ -23,6 +23,7 @@ final class DCHTargetTests: XCTestCase {
     static let dchFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchBackends.swift",
                            "DchCommand.swift", "DchListMapping.swift",   // #2708: the library row mapping
                            "DchListRow.swift", "DchNames.swift", "LoginPath.swift",
+                           "PromptReader.swift", "SessionActions.swift",   // #2707: a host's prompt reader and session actions
                            "SessionEnvContributor.swift",   // #2644: DCH's env port, out of AgentIslandController.swift
                            "SessionFeed.swift",
                            "SessionRow.swift"]   // #2704: the host's session row
@@ -91,6 +92,13 @@ final class DCHTargetTests: XCTestCase {
     /// #2704: ProsperDCH's public declarations, by file (docs 2.2's SessionRow, SessionFeed's face, SessionEnvContributor,
     /// and AgentState, which SessionRow.state names).
     static let publicAPI = ["AgentSession.swift: enum AgentState", "AgentSession.swift: func",
+                            // #2707: SessionActions (start, stop, attach) and PromptReader with its SessionPrompt.
+                            "PromptReader.swift: struct SessionPrompt", "PromptReader.swift: let session",
+                            "PromptReader.swift: let question", "PromptReader.swift: let options", "PromptReader.swift: let id",
+                            "PromptReader.swift: struct PromptReader", "PromptReader.swift: func pending",
+                            "PromptReader.swift: func answer", "SessionActions.swift: struct SessionActions",
+                            "SessionActions.swift: func start", "SessionActions.swift: func stop", "SessionActions.swift: enum AttachMode",
+                            "SessionActions.swift: func attach",
                             "SessionEnvContributor.swift: typealias SessionEnvContributor",
                             "SessionFeed.swift: class SessionFeed", "SessionFeed.swift: var current", "SessionFeed.swift: var rows",
                             "SessionRow.swift: struct SessionRow"]
@@ -196,7 +204,8 @@ final class DCHTargetTests: XCTestCase {
     func testThePortIsTheKernelsAndTheBackendsAreProsperDCHs() throws {
         let kernel = Self.code(try Self.source("Sources/ProsperEngineKernel/SessionBackend.swift"))
         XCTAssertTrue(kernel.contains("package protocol SessionBackend<Key, Row>: Sendable {"))
-        for t in ["BackendInfo", "BackendSpawn", "BackendScreen"] { XCTAssertTrue(kernel.contains("package struct \(t): Equatable, Sendable {"), t) }
+        for t in ["BackendInfo", "BackendScreen"] { XCTAssertTrue(kernel.contains("package struct \(t): Equatable, Sendable {"), t) }
+        XCTAssertTrue(kernel.contains("public struct BackendSpawn: Equatable, Sendable {"), "#2707: public, SessionActions.attach's answer")
         let dch = Self.code(try Self.source("Sources/ProsperDCH/DchBackends.swift"))
         for t in ["struct DchBackend: SessionBackend", "struct DchShimBackend: SessionBackend", "enum SessionBackends"] {
             XCTAssertTrue(dch.contains("package \(t) {"), t)

@@ -38,7 +38,9 @@ final class SessionReadsTargetTests: XCTestCase {
     func testTheRecognizersLiveInProsperDCHAndTheAppDeclaresNone() throws {
         XCTAssertEqual(try files().map(\.lastPathComponent).sorted(), Self.readFiles)
         let prompt = Self.code(try Self.source("Sources/ProsperDCH/SessionReads/AgentPromptParse.swift"))
-        for decl in ["package struct AgentPromptOption: Hashable {", "package struct AgentPrompt: Hashable {",
+        // #2707: both Sendable (a host's SessionPrompt carries one); the caret's input-row rule moved here.
+        for decl in ["package struct AgentPromptOption: Hashable, Sendable {", "package struct AgentPrompt: Hashable, Sendable {",
+                     "package var caretOnInput: Bool {",
                      "package enum AgentCard: Equatable {", "package struct AgentPromptScreen: Equatable {",
                      "package static func card(screen: String) -> AgentCard {",
                      "package static func parse(_ screen: String) -> AgentPrompt? {",
@@ -66,16 +68,16 @@ final class SessionReadsTargetTests: XCTestCase {
     }
 
     /// The app half of AgentIslandPrompt.swift holds only answering: the dch port, the answer with its re-read, Always
-    /// allow and the caret's input-row rule (it reads AgentPlanForm and AgentWindowDriver, app types). No parse.
+    /// allow. No parse; #2707: the caret's input-row rule (caretOnInput) moved to ProsperDCH, its two words with it.
     func testTheAppHalfHoldsOnlyAnswering() throws {
         let half = Self.code(try Self.source("Sources/ProsperApp/AgentIsland/AgentIslandPrompt.swift"))
         for kept in ["struct AgentPromptIO: Sendable {", "static func answer(", "static func autoAllow(",
-                     "enum AgentAutoAllow: Equatable {", "enum AgentPromptAnswer: Equatable", "var caretOnInput: Bool {",
+                     "enum AgentAutoAllow: Equatable {", "enum AgentPromptAnswer: Equatable",
                      "parseScreen(screen, multi: false)"] {
             XCTAssertTrue(half.contains(kept), kept)
         }
         for gone in ["static func parse(", "static func codex(", "static func unframe(", "static func option(",
-                     "var allowYes:", "func sameDialog("] {
+                     "var allowYes:", "func sameDialog(", "var caretOnInput: Bool {"] {   // #2707: caretOnInput is ProsperDCH's
             XCTAssertFalse(half.contains(gone), gone)
         }
         let watch = Self.code(try Self.source("Sources/ProsperApp/AgentWindow/TranscriptWatch.swift"))
