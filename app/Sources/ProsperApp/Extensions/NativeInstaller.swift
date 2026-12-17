@@ -179,11 +179,31 @@ final class NativeInstaller {
         /// not be put back (in the Trash, or in the kept work folder); nil when there was no old copy and the new one
         /// could not be taken out of the Applications folder.
         case rollbackFailed(where: String?)
+        /// #2721 (QA q1811 n1): a refusal after the move whose new copy could be neither moved out of the Applications
+        /// folder nor sent to the Trash: it is still `at`. `old`: where the old copy is (as `rollbackFailed`), nil for a
+        /// new install.
+        case leftInApplications(at: String, old: String?)
+
+        /// Where a failed rollback left the old copy, if it did.
+        var oldCopy: String? {
+            switch self {
+            case .rollbackFailed(let place): return place
+            case .leftInApplications(_, let old): return old
+            default: return nil
+            }
+        }
 
         var errorDescription: String? {
             let why: String
             switch self {
             case .stage(let r): return r.errorDescription
+            case .leftInApplications(let at, let old):
+                let new = "Not installed: the install failed and the new app could not be taken out of the Applications "
+                    + "folder or moved to the Trash. It is still at \(OutsideText.shown(at, max: 400)); Prosper has not "
+                    + "recorded it."
+                guard let old else { return new }
+                return new + " The previous version is at \(OutsideText.shown(old, max: 400)); move it back to the "
+                    + "Applications folder to use it."
             case .rollbackFailed(let place):
                 guard let place else {
                     return "Not installed: the install failed and the new app could not be taken out of the Applications "
@@ -265,7 +285,7 @@ final class NativeInstaller {
         case .success(let s): staged = s
         }
         let result = place(staged)
-        if case .failure(.rollbackFailed(let place?)) = result, NativeInstall.isUnder(place, root: staged.work.path) {
+        if case .failure(let r) = result, let place = r.oldCopy, NativeInstall.isUnder(place, root: staged.work.path) {
             return result   // the old copy is only in the work folder: it stays
         }
         RemoteInstaller.removeWorkFolder(staged.work, tempRoot: seams.tempRoot)
@@ -323,11 +343,11 @@ final class NativeInstaller {
         }
         // The code is checked again where it now lives: a move is not where a swap may happen.
         if let refusal = NativeInstall.checkBundle(dest, manifest: m, seams: seams.stage) {
-            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
+            if let r = rollBack(dest, aside: aside, work: staged.work) { return .failure(r) }
             return .failure(.stage(refusal))
         }
         guard seams.register(dest) else {
-            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
+            if let r = rollBack(dest, aside: aside, work: staged.work) { return .failure(r) }
             return .failure(.registerFailed)
         }
         let wanted = m.grants ?? []
@@ -338,7 +358,7 @@ final class NativeInstaller {
         do {
             try records.set(record, for: m.id)
         } catch {
-            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
+            if let r = rollBack(dest, aside: aside, work: staged.work) { return .failure(r) }
             return .failure(.recordFailed(Self.describe(error)))
         }
         if old == nil {
@@ -351,13 +371,18 @@ final class NativeInstaller {
     }
 
     /// The new copy at `dest` goes back into the work folder (removed with it), and the old copy, if one was moved
-    /// aside, returns to `dest`. #2721 (QA q1810 r1): true only when both moves worked (with no old copy, the first).
-    private func rollBack(_ dest: URL, aside: URL?, work: URL) -> Bool {
+    /// aside, returns to `dest`. #2721 (QA q1810 r1): nil only when both worked (with no old copy, the first); else the
+    /// refusal that says where each copy is.
+    private func rollBack(_ dest: URL, aside: URL?, work: URL) -> Refusal? {
         let rejected = work.appendingPathComponent("rejected", isDirectory: true)
         try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
         let out = (try? seams.move(dest, rejected.appendingPathComponent(dest.lastPathComponent, isDirectory: true))) != nil
-        guard out else { return false }
-        return restore(aside, to: dest)
+        // #2721 (QA q1811 n1): a new copy that cannot be moved out goes to the Trash (Seams.discard) before giving up;
+        // if that fails too it is left at `dest`, and the refusal names it.
+        if !out, (try? seams.discard(dest)) == nil {
+            return .leftInApplications(at: dest.path, old: aside.map(keptOldPath))
+        }
+        return restore(aside, to: dest) ? nil : keptOld(aside)
     }
 
     /// The old copy back at `dest`; true when there is none or the move worked.
@@ -370,9 +395,12 @@ final class NativeInstaller {
     /// where the person can find it and the system's clearing of the temp folder does not reach it; if that fails too
     /// it stays in the work folder, which `install` then keeps. The refusal names where it is.
     private func keptOld(_ aside: URL?) -> Refusal {
-        guard let aside else { return .rollbackFailed(where: nil) }
-        if let went = try? seams.discard(aside) { return .rollbackFailed(where: went.path) }
-        return .rollbackFailed(where: aside.path)
+        .rollbackFailed(where: aside.map(keptOldPath))
+    }
+
+    /// Where the old copy ends up: the Trash (Seams.discard), else the work folder.
+    private func keptOldPath(_ aside: URL) -> String {
+        (try? seams.discard(aside))?.path ?? aside.path
     }
 
     // MARK: - uninstall

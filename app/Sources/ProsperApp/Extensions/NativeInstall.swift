@@ -73,6 +73,10 @@ enum NativeInstall {
         /// #2721 (QA q1810 r2): the signed manifest's grants and the app's own ProsperExtension grants (what the enable
         /// sheet offers) are not the same set.
         case grantsMismatch
+        /// #2721 (QA q1811 r1): the app declares a grant name this Prosper does not know (the sheet would drop it).
+        case unknownGrant(String)
+        /// #2721 (QA q1811 r1): the app declares more grant names than the enable sheet reads (maxNames).
+        case tooManyGrants(Int)
 
         var errorDescription: String? {
             let why: String
@@ -101,6 +105,9 @@ enum NativeInstall {
             case .manifestMismatch: why = "the Marketplace manifest does not match its signed text."
             case .notAZip: why = "the archive is not a zip archive."
             case .grantsMismatch: why = "the grants the app asks for are not the ones its Marketplace listing shows."
+            case .unknownGrant(let name): why = "the app asks for a grant this Prosper does not know: \"\(name)\"."
+            case .tooManyGrants(let n):
+                why = "the app names \(n) grants, more than the \(ModeBNativeManifest.maxNames) Prosper reads."
             }
             return "Not installed: " + why + " Nothing was changed."
         }
@@ -369,7 +376,12 @@ enum NativeInstall {
         // through ModeBAddFlow.manifest), while the record and the held-grant review use the signed manifest's: the two
         // must be the same set. An app with no ProsperExtension dict declares none.
         let declared = (try? ModeBAddFlow.manifest(app).get())?.grants ?? []
-        guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }
+        // #2721 (QA q1811 r1): the sheet reads them through ModeBNativeManifest(grantNames:), which keeps the first
+        // maxNames, drops unknown names and dedupes: refuse what it would drop, then compare what it keeps.
+        guard declared.count <= ModeBNativeManifest.maxNames else { return .tooManyGrants(declared.count) }
+        let parsed = ModeBNativeManifest(title: "", grantNames: declared)
+        if let unknown = parsed.unknownGrants.first { return .unknownGrant(unknown) }
+        guard Set(parsed.grants) == Set(m.grants ?? []) else { return .grantsMismatch }
         if let refusal = checkCode(app, identifier: m.app_bundle_id, seams: seams) { return refusal }
         guard let appexID = m.appex_bundle_id else { return nil }
 

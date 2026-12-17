@@ -311,22 +311,20 @@ final class NativeInstallerTests: XCTestCase {
 
     // MARK: #2721 (QA q1810)
 
-    /// r1: an update whose moved code fails the re-check, and whose new copy cannot be moved out to work/rejected, so
-    /// the old copy cannot be put back: the refusal is rollbackFailed, names where the old copy is (the Trash), says
-    /// nothing about "Nothing was changed", the old copy is there whole, and the record is the old one.
-    func testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays() async throws {
+    /// r1 / QA q1811 n1: an update whose moved code fails the re-check, and whose new copy cannot be moved out to
+    /// work/rejected (the move seam refuses): the new copy goes to the discard seam (the Trash) instead, the old copy is
+    /// put back whole, the refusal is the re-check's, and the record is the old one.
+    func testUpdateWhoseNewCopyCannotMoveOutSendsItToTheTrashAndRestoresTheOld() async throws {
         let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
                      release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
         guard case .success(.installed(let v1)) = await e.installer.install(id: id, version: "1.4.0") else { return XCTFail("v1") }
         e.calls.failInApps = true
         e.calls.failMoveInto = "/rejected/"
         let result = await e.installer.update(id: id)
-        guard case .failure(.rollbackFailed(let place?)) = result else { return XCTFail("not rollbackFailed: \(result)") }
-        let text = result.failureText ?? ""
-        XCTAssertTrue(text.contains(place), text)
-        XCTAssertFalse(text.contains("Nothing was changed"), text)
-        XCTAssertTrue(place.hasPrefix(e.bin.path + "/"), place)
-        XCTAssertEqual(marker(URL(fileURLWithPath: place, isDirectory: true)), "one")
+        guard case .failure(.stage) = result else { return XCTFail("not the re-check's refusal: \(result)") }
+        let dest = e.apps.appendingPathComponent("Board.app", isDirectory: true)
+        XCTAssertTrue(e.calls.discarded.contains(dest), "\(e.calls.discarded)")
+        XCTAssertEqual(marker(dest), "one")
         XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
         XCTAssertEqual(e.calls.registered.count, 1)
     }
@@ -346,8 +344,8 @@ final class NativeInstallerTests: XCTestCase {
         XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
     }
 
-    /// r1: the same, and the Trash refuses the old copy too: it stays in the work folder, which is kept, and the text
-    /// names it there.
+    /// r1 / QA q1811 n1: the new copy can be neither moved out nor sent to the Trash, so the old one cannot go back
+    /// either: it stays in the work folder, which is kept, and the text names both places.
     func testRollbackFailureWithNoTrashKeepsTheWorkFolder() async throws {
         let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
                      release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
@@ -356,22 +354,45 @@ final class NativeInstallerTests: XCTestCase {
         e.calls.failMoveInto = "/rejected/"
         e.calls.failDiscard = true
         let result = await e.installer.update(id: id)
-        guard case .failure(.rollbackFailed(let place?)) = result else { return XCTFail("not rollbackFailed: \(result)") }
-        XCTAssertTrue(place.hasPrefix(e.tempRoot.path + "/"), place)
-        XCTAssertTrue(place.hasSuffix("/previous/Board.app"), place)
-        XCTAssertEqual(marker(URL(fileURLWithPath: place, isDirectory: true)), "one")
-        XCTAssertTrue((result.failureText ?? "").contains(place))
+        guard case .failure(.leftInApplications(let at, let old?)) = result else { return XCTFail("not left: \(result)") }
+        let dest = e.apps.appendingPathComponent("Board.app", isDirectory: true)
+        XCTAssertEqual(at, dest.path)
+        XCTAssertEqual(marker(dest), "two")
+        XCTAssertTrue(old.hasPrefix(e.tempRoot.path + "/"), old)
+        XCTAssertTrue(old.hasSuffix("/previous/Board.app"), old)
+        XCTAssertEqual(marker(URL(fileURLWithPath: old, isDirectory: true)), "one")
+        let text = result.failureText ?? ""
+        XCTAssertTrue(text.contains(old) && text.contains(dest.path), text)
         XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
     }
 
-    /// r1: a new install (no old copy) whose new copy cannot be moved back out says so, not "Nothing was changed".
-    func testInstallWhoseRollbackFailsSaysTheAppWasLeft() async throws {
+    /// QA q1811 n1: a new install whose new copy can be neither moved back out nor sent to the Trash names where it
+    /// is, not "Nothing was changed"; nothing is recorded.
+    func testInstallWhoseRollbackFailsSaysWhereTheAppWasLeft() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one")])
+        e.calls.failInApps = true
+        e.calls.failMoveInto = "/rejected/"
+        e.calls.failDiscard = true
+        let result = await e.installer.install(id: id, version: "1.4.0")
+        let dest = e.apps.appendingPathComponent("Board.app", isDirectory: true)
+        XCTAssertEqual(result, .failure(.leftInApplications(at: dest.path, old: nil)))
+        let text = result.failureText ?? ""
+        XCTAssertTrue(text.contains(dest.path), text)
+        XCTAssertFalse(text.contains("Nothing was changed"), text)
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).all().isEmpty)
+    }
+
+    /// QA q1811 n1: the same new install with a working Trash: the new copy goes there and the re-check's refusal
+    /// stands; the Applications folder is empty again.
+    func testInstallWhoseNewCopyCannotMoveOutSendsItToTheTrash() async throws {
         let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one")])
         e.calls.failInApps = true
         e.calls.failMoveInto = "/rejected/"
         let result = await e.installer.install(id: id, version: "1.4.0")
-        XCTAssertEqual(result, .failure(.rollbackFailed(where: nil)))
-        XCTAssertFalse((result.failureText ?? "").contains("Nothing was changed"))
+        guard case .failure(.stage) = result else { return XCTFail("not the re-check's refusal: \(result)") }
+        let dest = e.apps.appendingPathComponent("Board.app", isDirectory: true)
+        XCTAssertTrue(e.calls.discarded.contains(dest), "\(e.calls.discarded)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
         XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).all().isEmpty)
     }
 

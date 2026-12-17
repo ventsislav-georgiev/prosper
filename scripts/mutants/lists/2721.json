@@ -69,18 +69,18 @@
   {
    "name": "rollback-reports-success",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
-   "old": "guard out else { return false }",
-   "new": "guard out else { return true }",
+   "old": "if !out, (try? seams.discard(dest)) == nil {",
+   "new": "if !out, false {",
    "expect": "killed",
-   "note": "r1: testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays, testInstallWhoseRollbackFailsSaysTheAppWasLeft"
+   "note": "q1811 n1: testRollbackFailureWithNoTrashKeepsTheWorkFolder, testInstallWhoseRollbackFailsSaysWhereTheAppWasLeft"
   },
   {
    "name": "old-copy-not-sent-to-bin",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
-   "old": "if let went = try? seams.discard(aside) { return .rollbackFailed(where: went.path) }",
-   "new": "if let went = Optional<URL>.none { return .rollbackFailed(where: went.path) }",
+   "old": "(try? seams.discard(aside))?.path ?? aside.path",
+   "new": "aside.path",
    "expect": "killed",
-   "note": "r1: testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays (the named place is not the stand-in bin)"
+   "note": "r1: testUpdateWhoseRestoreFailsKeepsTheOldCopy (the named place is not the stand-in bin)"
   },
   {
    "name": "restore-reports-success",
@@ -93,7 +93,7 @@
   {
    "name": "grants-set-check-gone",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
-   "old": "guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }",
+   "old": "guard Set(parsed.grants) == Set(m.grants ?? []) else { return .grantsMismatch }",
    "new": "guard true else { return .grantsMismatch }",
    "expect": "killed",
    "note": "r2: testManifestGrantsThatAreNotTheAppsAreRefused"
@@ -101,8 +101,8 @@
   {
    "name": "grants-compared-in-order",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
-   "old": "guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }",
-   "new": "guard declared == (m.grants ?? []) else { return .grantsMismatch }",
+   "old": "guard Set(parsed.grants) == Set(m.grants ?? []) else { return .grantsMismatch }",
+   "new": "guard parsed.grants == (m.grants ?? []) else { return .grantsMismatch }",
    "expect": "killed",
    "note": "r2: testTheSameGrantsInAnotherOrderAreStaged"
   },
@@ -129,6 +129,30 @@
    "new": "if let aside, false { _ = try? seams.discard(aside) }",
    "expect": "killed",
    "note": "n1: testUpdateSendsThePreviousCopyToTheDiscardSeam"
+  },
+  {
+   "name": "new-copy-not-sent-to-bin",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if !out, (try? seams.discard(dest)) == nil {",
+   "new": "if !out {",
+   "expect": "killed",
+   "note": "q1811 n1: testUpdateWhoseNewCopyCannotMoveOutSendsItToTheTrashAndRestoresTheOld, testInstallWhoseNewCopyCannotMoveOutSendsItToTheTrash"
+  },
+  {
+   "name": "unknown-grant-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "if let unknown = parsed.unknownGrants.first { return .unknownGrant(unknown) }",
+   "new": "if let unknown = Optional<String>.none { return .unknownGrant(unknown) }",
+   "expect": "killed",
+   "note": "q1811 r1: testAnUnknownGrantNameIsRefused"
+  },
+  {
+   "name": "grant-count-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard declared.count <= ModeBNativeManifest.maxNames else { return .tooManyGrants(declared.count) }",
+   "new": "guard true else { return .tooManyGrants(declared.count) }",
+   "expect": "killed",
+   "note": "q1811 r1: testMoreGrantNamesThanTheSheetReadsAreRefused"
   }
  ]
 }

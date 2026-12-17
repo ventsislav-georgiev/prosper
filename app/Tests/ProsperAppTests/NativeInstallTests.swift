@@ -562,4 +562,37 @@ final class NativeInstallTests: XCTestCase {
         XCTAssertEqual(staged.manifest.grants, ["feed.sessions", "terminal.read"])
         RemoteInstaller.removeWorkFolder(staged.work, tempRoot: root)
     }
+
+    // MARK: #2721 (QA q1811 r1): checkBundle reads the grants as the enable sheet does
+
+    /// A grant name this Prosper does not know is refused, though the known names match the listing.
+    func testAnUnknownGrantNameIsRefused() async throws {
+        let root = tempDir(), rec = Recorder()
+        let archive = Self.zip(NativeInstallFixture.bundle(grants: ["feed.sessions", "example.unknown"]))
+        let result = await stage(fixture.reply(for: archive, grants: ["feed.sessions"]), serve: archive, root: root,
+                                 recorder: rec)
+        XCTAssertEqual(refusal(result, root: root), .unknownGrant("example.unknown"))
+        let text = NativeInstall.Refusal.unknownGrant("example.unknown").errorDescription ?? ""
+        XCTAssertTrue(text.contains("example.unknown"), text)
+    }
+
+    /// 33 names (one more than ModeBNativeManifest.maxNames) are refused, though they dedupe to the listed set.
+    func testMoreGrantNamesThanTheSheetReadsAreRefused() async throws {
+        let root = tempDir(), rec = Recorder()
+        let names = Array(repeating: "feed.sessions", count: ModeBNativeManifest.maxNames + 1)
+        let archive = Self.zip(NativeInstallFixture.bundle(grants: names))
+        let result = await stage(fixture.reply(for: archive, grants: ["feed.sessions"]), serve: archive, root: root,
+                                 recorder: rec)
+        XCTAssertEqual(refusal(result, root: root), .tooManyGrants(33))
+    }
+
+    /// A duplicate name under the cap is the same set once the sheet's parser dedupes it: staged.
+    func testADuplicateGrantNameWithTheSameSetIsStaged() async throws {
+        let root = tempDir(), rec = Recorder()
+        let archive = Self.zip(NativeInstallFixture.bundle(grants: ["feed.sessions", "feed.sessions"]))
+        let result = await stage(fixture.reply(for: archive, grants: ["feed.sessions"]), serve: archive, root: root,
+                                 recorder: rec)
+        guard case .success(let staged) = result else { return XCTFail("refused: \(result)") }
+        RemoteInstaller.removeWorkFolder(staged.work, tempRoot: root)
+    }
 }
