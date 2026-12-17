@@ -506,7 +506,8 @@ DCH:
   `options`, an `id` that changes when the dialog does, the countdown aside) and `answer(_:option:) -> Bool` (`option`
   1 is the first label), which re-reads and types the option's key only when the dialog is unchanged, its caret is on
   no typed-text row and dch says blocked, as the island does today (AgentIslandPrompt.swift:1-12); like the island's
-  card it never answers a preview form, "Chat about this", or (unless it is a "No" option) a mode change or a prompt
+  card it never answers a preview form, a plan approval (any of its rows, "No" ones included; #2710), "Chat about
+  this", or (unless it is a "No" option) a mode change or a prompt
   with hidden characters or its head off screen. Owner only for automatic answers (2.5): the host checks
   `engine.role`, the reader does not.
 - `SessionEnvContributor`: AgentPool registers one. Shipped as a function type, `@Sendable (argv, env) -> env`, not

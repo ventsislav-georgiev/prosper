@@ -117,8 +117,8 @@
   {
    "name": "M15-stop-restores-nothing",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "if let saved = savedSeams { EngineDCHDefaults.restore(saved) }",
-   "new": "_ = savedSeams",
+   "old": "if let saved { EngineDCHDefaults.restore(saved) }",
+   "new": "_ = saved",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: liveDirs is the library's after stop"
   },

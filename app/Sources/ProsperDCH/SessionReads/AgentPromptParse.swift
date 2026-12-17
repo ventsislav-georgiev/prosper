@@ -899,3 +899,40 @@ extension AgentPrompt {
     }
 
 }
+
+/// #2710 (QA q1785 r1): Claude Code's plan approval ("Ready to code?", #802) by its on-screen words, moved from
+/// ProsperApp's AgentPlanForm unchanged (it forwards here), so a host's PromptReader refuses a plan prompt as the
+/// island card does (#823). The window's plan check (AgentPlanForm.check) stays the app's.
+package enum AgentPlanPrompt {
+    package static let title = "Ready to code?"
+    package static let lead = "Here is Claude's plan:"
+    package static let question = "Claude has written up a plan and is ready to execute. Would you like to proceed?"
+    /// The approve rows the window offers: each keeps the conversation and leaves plan mode for
+    /// a mode the human picks by its name.
+    package static let approve = ["Yes, auto-accept edits", "Yes, manually approve edits", "Yes, and use auto mode"]
+    /// Known rows left to the terminal: clearing the context, bypass permissions ("Yes, and switch to …").
+    package static let terminal = ["Yes, clear context", "Yes, and switch to"]
+    /// Known "No" rows: the feedback row (its label or its placeholder, with or without its hint) and Ultraplan.
+    package static let no = ["No, keep planning", "Tell Claude what to change", "No, refine with Ultraplan in a cloud session"]
+
+    package enum Row: Equatable { case approve, terminal, no, unknown }
+
+    package static func flat(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+
+    /// A plan approval: any one of its title, lead line, question or approve rows (a renamed part
+    /// then fails a `check`). The island card answers none of its rows (#823), nor does a host's PromptReader.
+    package static func isPlan(_ p: AgentPrompt) -> Bool {
+        p.context.contains { flat($0) == flat(lead) || flat($0) == flat(title) } || flat(p.question) == flat(question)
+            || p.options.contains { row($0) == .approve }
+    }
+
+    /// A row by its label and detail lines, all whitespace dropped (a narrow pty wraps anywhere).
+    package static func row(_ o: AgentPromptOption) -> Row {
+        let t = flat(([o.label] + o.detail).joined())
+        if o.hint == nil, approve.map(flat).contains(t) { return .approve }
+        if terminal.map(flat).contains(where: t.hasPrefix) { return .terminal }
+        let hint = flat(AgentPromptScreen.planFeedbackHint)
+        if no.map(flat).contains(where: { t == $0 || t == $0 + hint }) { return .no }
+        return .unknown
+    }
+}

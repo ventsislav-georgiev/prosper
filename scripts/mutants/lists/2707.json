@@ -6,8 +6,8 @@
   {
    "name": "M1-start-flag-name",
    "file": "app/Sources/ProsperDCH/SessionActions.swift",
-   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
-   "new": "guard !name.isEmpty, !harness.isEmpty else { return false }",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
+   "new": "guard !name.isEmpty, !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
    "note": "a name dch reads as a flag (-k) is run"
@@ -15,8 +15,8 @@
   {
    "name": "M2-start-empty-name",
    "file": "app/Sources/ProsperDCH/SessionActions.swift",
-   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
-   "new": "guard !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
+   "new": "guard !name.hasPrefix(\"-\"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
    "note": "an empty name is run"
@@ -24,8 +24,8 @@
   {
    "name": "M3-start-empty-harness",
    "file": "app/Sources/ProsperDCH/SessionActions.swift",
-   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty else { return false }",
-   "new": "guard !name.isEmpty, !name.hasPrefix(\"-\") else { return false }",
+   "old": "guard !name.isEmpty, !name.hasPrefix(\"-\"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
+   "new": "guard !name.isEmpty, !name.hasPrefix(\"-\"), group.map(DchGroupName.validName) ?? true else {",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
    "note": "an empty harness is run"

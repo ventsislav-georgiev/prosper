@@ -206,39 +206,26 @@ struct AgentPlanInput: Equatable, Sendable {
 
 /// #802: Claude Code's plan approval ("Ready to code?", 2.1.318). The window approves only from
 /// rows it knows by their on-screen label, only after the plan on screen matched the transcript's.
+/// #2710: its words, `isPlan` and `row` are ProsperDCH's (AgentPlanPrompt, moved unchanged, so a host's PromptReader
+/// refuses a plan prompt too); these forward. The window's `check` stays here.
 enum AgentPlanForm {
-    static let title = "Ready to code?"
-    static let lead = "Here is Claude's plan:"
-    static let question = "Claude has written up a plan and is ready to execute. Would you like to proceed?"
-    /// The approve rows the window offers: each keeps the conversation and leaves plan mode for
-    /// a mode the human picks by its name.
-    static let approve = ["Yes, auto-accept edits", "Yes, manually approve edits", "Yes, and use auto mode"]
-    /// Known rows left to the terminal: clearing the context, bypass permissions ("Yes, and switch to …").
-    static let terminal = ["Yes, clear context", "Yes, and switch to"]
-    /// Known "No" rows: the feedback row (its label or its placeholder, with or without its hint) and Ultraplan.
-    static let no = ["No, keep planning", "Tell Claude what to change", "No, refine with Ultraplan in a cloud session"]
+    static let title = AgentPlanPrompt.title
+    static let lead = AgentPlanPrompt.lead
+    static let question = AgentPlanPrompt.question
+    static let approve = AgentPlanPrompt.approve
+    static let terminal = AgentPlanPrompt.terminal
+    static let no = AgentPlanPrompt.no
     static let feedbackHint = AgentPromptScreen.planFeedbackHint   // #2707: ProsperDCH's word (caretOnInput moved there)
 
-    enum Row: Equatable { case approve, terminal, no, unknown }
+    typealias Row = AgentPlanPrompt.Row
 
-    static func flat(_ s: String) -> String { s.filter { !$0.isWhitespace } }
+    static func flat(_ s: String) -> String { AgentPlanPrompt.flat(s) }
 
-    /// A plan approval: any one of its title, lead line, question or approve rows (a renamed part
-    /// then fails a `check`). The island card answers none of its rows (#823).
-    static func isPlan(_ p: AgentPrompt) -> Bool {
-        p.context.contains { flat($0) == flat(lead) || flat($0) == flat(title) } || flat(p.question) == flat(question)
-            || p.options.contains { row($0) == .approve }
-    }
+    /// A plan approval: any one of its title, lead line, question or approve rows (AgentPlanPrompt.isPlan).
+    static func isPlan(_ p: AgentPrompt) -> Bool { AgentPlanPrompt.isPlan(p) }
 
-    /// A row by its label and detail lines, all whitespace dropped (a narrow pty wraps anywhere).
-    static func row(_ o: AgentPromptOption) -> Row {
-        let t = flat(([o.label] + o.detail).joined())
-        if o.hint == nil, approve.map(flat).contains(t) { return .approve }
-        if terminal.map(flat).contains(where: t.hasPrefix) { return .terminal }
-        let hint = flat(feedbackHint)
-        if no.map(flat).contains(where: { t == $0 || t == $0 + hint }) { return .no }
-        return .unknown
-    }
+    /// A row by its label and detail lines, all whitespace dropped (AgentPlanPrompt.row).
+    static func row(_ o: AgentPromptOption) -> Row { AgentPlanPrompt.row(o) }
 
     struct Verdict: Equatable {
         /// The approve rows' digits; empty when any check failed.

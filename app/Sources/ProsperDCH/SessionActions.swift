@@ -38,9 +38,13 @@ public struct SessionActions: Sendable {
     /// A new session `name` running `harness` (the program and its words, `["claude"]`), its working dir `cwd`, in
     /// `group` when given: `dch --spawn NAME [--group G] -- HARNESS` (DchBackend.spawn, the host's dch), with the new
     /// session's env built as Prosper's is (`spawnEnv`). True when dch said it started; false for an empty name, a
-    /// name dch would read as a flag, an empty harness, a dch error or no answer in `spawnTimeout`.
+    /// name dch would read as a flag, an empty harness, a dch error or no answer in `spawnTimeout`. #2710 (QA q1785 n2):
+    /// false, running nothing, for a group dch would not keep (DchGroupName.validName: empty once trimmed, over 32
+    /// bytes, an "=", a control character, one of its own tab names).
     public func start(name: String, cwd: String, harness: [String], group: String? = nil) -> Bool {
-        guard !name.isEmpty, !name.hasPrefix("-"), !harness.isEmpty else { return false }
+        guard !name.isEmpty, !name.hasPrefix("-"), !harness.isEmpty, group.map(DchGroupName.validName) ?? true else {
+            return false
+        }
         let spawn = backend.spawn(AgentSessionKey(dir: dir, name: name), argv: harness, group: group)
         let env = Self.spawnEnv(spawn.env, argv: harness, contributors)
         let out = DchCommand.bounded(Self.spawnTimeout) { onPid, onExit in

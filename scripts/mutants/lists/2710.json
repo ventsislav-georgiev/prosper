@@ -1,0 +1,115 @@
+{
+ "entry": 2710,
+ "filter": "ProsperEngineTargetTests|AgentWindowPlanTests/testAgentWindowPlanApprovalTheIslandAllowsNothingAndEnablesNoModeChange",
+ "note": "#2710: PromptReader.answer refuses a plan prompt (any row) and its preview, 1...9 and Codex-letter guards are pinned (a refusal before the re-read runs no dch); SessionActions.start refuses a group dch would not keep; Engine.stop stops and drains the feed before it puts the host's seams back and frees the slot, and start() and a second stop() wait for that. Not mutated: stop()'s `stopping = nil` cleanup (start()'s wait loop clears a finished task too: equivalent).",
+ "mutants": [
+  {
+   "name": "P1-answer-plan",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "expected.preview.isEmpty, !AgentPlanPrompt.isPlan(expected),",
+   "new": "expected.preview.isEmpty,",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanAndTypesACodexLetter",
+   "note": "a plan's No row (Ultraplan) and its feedback row are typed"
+  },
+  {
+   "name": "P2-answer-range",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "guard (1...9).contains(option), expected.preview.isEmpty,",
+   "new": "guard expected.preview.isEmpty,",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanAndTypesACodexLetter",
+   "note": "option 10 reaches the re-read: a dch --read runs"
+  },
+  {
+   "name": "P3-answer-preview",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "(1...9).contains(option), expected.preview.isEmpty, !AgentPlanPrompt",
+   "new": "(1...9).contains(option), !AgentPlanPrompt",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanAndTypesACodexLetter",
+   "note": "a preview form reaches the re-read: a dch --read runs"
+  },
+  {
+   "name": "P4-answer-codex-key",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "let typed = expected.codex ? o.codexKey : String(option),",
+   "new": "let typed = Optional(String(option)),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanAndTypesACodexLetter",
+   "note": "Codex gets the digit: option 2 (esc) is sent, option 1 sends 1 not y"
+  },
+  {
+   "name": "P5-plan-forward",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+   "old": "static func isPlan(_ p: AgentPrompt) -> Bool { AgentPlanPrompt.isPlan(p) }",
+   "new": "static func isPlan(_ p: AgentPrompt) -> Bool { false }",
+   "expect": "killed",
+   "filter": "AgentWindowPlanTests/testAgentWindowPlanApprovalTheIslandAllowsNothingAndEnablesNoModeChange",
+   "note": "the island card enables a plan's No row and loses the plan caption"
+  },
+  {
+   "name": "G1-start-group",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "!harness.isEmpty, group.map(DchGroupName.validName) ?? true else {",
+   "new": "!harness.isEmpty else {",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
+   "note": "a group dch would not keep is spawned"
+  },
+  {
+   "name": "E1-stop-restore-first",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            if let feed { await Self.stopAndDrain(feed) }\n            if let saved { EngineDCHDefaults.restore(saved) }",
+   "new": "            if let saved { EngineDCHDefaults.restore(saved) }\n            if let feed { await Self.stopAndDrain(feed) }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testStopLetsNoFeedTickReachTheRestoredSeams",
+   "note": "the tick in flight runs the host's restored prune before stop() returns"
+  },
+  {
+   "name": "E2-stop-no-drain",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }",
+   "new": "        _ = queue",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testStopLetsNoFeedTickReachTheRestoredSeams",
+   "note": "the tick in flight finishes after the restore and runs the host's prune"
+  },
+  {
+   "name": "E3-feedstart-not-cancelled",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            guard !cancelled else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopWhileTheFeedStartsLeavesNoFeed",
+   "note": "the overtaken feed starts, is never stopped and ticks into the host's prune"
+  },
+  {
+   "name": "E4-stop-no-cancel",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "let feed = sessionFeed ?? feedStart?.cancel()",
+   "new": "let feed = sessionFeed",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStopWhileTheFeedStartsLeavesNoFeed",
+   "note": "the stop never cancels the feed start: it starts and ticks into the host's prune"
+  },
+  {
+   "name": "E5-start-no-wait",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        while let s = stopping {\n            await s.value\n            if stopping == s { stopping = nil }\n        }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAStartDuringAStopsDrainSavesTheHostsSeams",
+   "note": "the restart saves the library's seams, so its stop leaves them installed"
+  },
+  {
+   "name": "E6-stop-no-prior",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            await prior?.value\n",
+   "new": "            _ = prior\n",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testASecondStopWaitsForTheFirstsDrain",
+   "note": "the second stop frees the slot mid-drain; the other engine saves the library's seams"
+  }
+ ]
+}

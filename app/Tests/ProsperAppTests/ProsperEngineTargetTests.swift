@@ -446,6 +446,87 @@ final class ProsperEngineTargetTests: XCTestCase {
         let otherError = await startError(other)
         XCTAssertTrue(otherError == nil, "the stop freed the slot")
         await other.stop()
+        // #2710: the overtaken feed never started, so no tick of it reaches the host's prune the stop put back.
+        try await Task.sleep(nanoseconds: UInt64(Engine.pollEvery * 2 * 1_000_000_000))
+        XCTAssertEqual(seen.prunes, 0, "no feed tick after the stop")
+    }
+
+    /// #2710 (QA q1786 n1): stop() stops the feed and drains its poll queue BEFORE it puts the host's seams back. A tick
+    /// in flight when stop() is called (held in its dirs read, right before its prune) runs the library's prune, never
+    /// the host's, and once stop() has returned no tick reaches a host seam over three tick intervals.
+    func testStopLetsNoFeedTickReachTheRestoredSeams() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let (engine, inTick) = heldTickEngine(host)
+        try await engine.start()
+        let ticking = await Self.waited(inTick, seconds: 10)
+        XCTAssertTrue(ticking, "the feed's first tick is in flight")
+        await engine.stop()
+        XCTAssertEqual(seen.prunes, 0, "the tick in flight was drained before the seams went back")
+        try await Task.sleep(nanoseconds: UInt64(Engine.pollEvery * 3 * 1_000_000_000))
+        XCTAssertEqual(seen.prunes, 0, "no tick reaches the host's prune after stop()")
+        AgentIslandPoller.pruneFeeds([])
+        XCTAssertEqual(seen.prunes, 1, "the host's prune is back")
+    }
+
+    /// #2710: a start() called while a stop() still drains its feed waits for that stop to put the seams back, so it
+    /// saves the host's seams (not the library's) and its own stop() puts the host's back.
+    func testAStartDuringAStopsDrainSavesTheHostsSeams() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let (engine, inTick) = heldTickEngine(host)
+        try await engine.start()
+        let ticking = await Self.waited(inTick, seconds: 10)
+        XCTAssertTrue(ticking, "the feed's first tick is in flight")
+        async let stopped: Void = engine.stop()
+        try await Task.sleep(nanoseconds: 100_000_000)   // the stop is draining the 300 ms tick now
+        try await engine.start()
+        await stopped
+        await engine.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "the host's dirs, not the library's")
+        assertHostListSeams("the restart saved the host's seams")
+    }
+
+    /// #2710: a second stop() while the first still drains its feed waits for it, so the slot is freed only once the
+    /// seams are back: another engine started right after it saves, and puts back, the host's seams.
+    func testASecondStopWaitsForTheFirstsDrain() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let (engine, inTick) = heldTickEngine(host)
+        try await engine.start()
+        let ticking = await Self.waited(inTick, seconds: 10)
+        XCTAssertTrue(ticking, "the feed's first tick is in flight")
+        async let first: Void = engine.stop()
+        try await Task.sleep(nanoseconds: 100_000_000)   // the first stop is draining the 300 ms tick now
+        await engine.stop()
+        let other = inert(host, [.dch])
+        let otherError = await startError(other)
+        XCTAssertTrue(otherError == nil, "the slot is free once the second stop returned")
+        await first
+        await other.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "the host's dirs, not the library's")
+        assertHostListSeams("the other engine saved the host's seams")
+    }
+
+    /// An engine whose feed ticks hold 300 ms in their dirs read (right before the prune), signalling `inTick` as each
+    /// one starts. Its poller lists nothing and reads no socket dir.
+    private func heldTickEngine(_ host: EngineHost) -> (Engine, DispatchSemaphore) {
+        let inTick = DispatchSemaphore(value: 0)
+        let engine = inert(host, [.dch], makePoller: {
+            AgentIslandPoller(dirs: { inTick.signal(); Thread.sleep(forTimeInterval: 0.3); return [] },
+                              list: { _, _ in [] }, listOnly: { false })
+        })
+        return (engine, inTick)
+    }
+
+    /// True when `semaphore` is signalled within `seconds` (waited on a global queue, never on the test's executor).
+    private static func waited(_ semaphore: DispatchSemaphore, seconds: Double) async -> Bool {
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global().async { done.resume(returning: semaphore.wait(timeout: .now() + seconds) == .success) }
+        }
     }
 
     /// The engine the poller seam reaches back to.
@@ -673,6 +754,10 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertFalse(actions.start(name: "-k", cwd: work.path, harness: ["claude"]), "a flag-like name")
         XCTAssertFalse(actions.start(name: "", cwd: work.path, harness: ["claude"]), "an empty name")
         XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: []), "an empty harness")
+        // #2710 (QA q1785 n2): a group dch would not keep (DchGroupName.validName).
+        XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: ["claude"], group: "Sessions"), "a dch tab's name")
+        XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: ["claude"], group: "a=b"), "an =")
+        XCTAssertFalse(actions.start(name: "api", cwd: work.path, harness: ["claude"], group: " "), "empty once trimmed")
         XCTAssertEqual(calls(fake.log).count, before, "a refused start runs nothing")
 
         let sockets = dir.appendingPathComponent("sockets").path
@@ -794,6 +879,62 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertEqual([yes, no].map { PromptReader.allowed($0, in: offTop) }, [false, true], "head off screen: only No")
         let hidden = AgentPrompt(question: plain.question, context: ["swift\u{202E} build"], options: plain.options)
         XCTAssertEqual([yes, no].map { PromptReader.allowed($0, in: hidden) }, [false, true], "hidden character: only No")
+    }
+
+    /// Codex's exec approval (tests/fake_codex_tui.py's dialog): option 1 has the letter "y", option 2 only "(esc)".
+    private static let codexScreen = [">_ OpenAI Codex (v0.167.2)", "", "Would you like to run the following command?", "",
+                                      "$ rm -rf build", "", "› 1. Yes, proceed (y)",
+                                      "  2. No, and tell Codex what to do differently (esc)", "",
+                                      "  Press enter to confirm or esc to cancel"].joined(separator: "\n")
+
+    /// #2710 (QA q1785 r1, n1): a plan approval is refused whole, its "No…" rows included, as the card answers none
+    /// (#823; "No, refine with Ultraplan" would start a cloud session); so are an option outside 1...9 and a preview
+    /// form; none of them runs dch. A Codex prompt types its option's letter, never the digit; an option with no
+    /// letter is refused.
+    func testTheReaderRefusesAPlanAndTypesACodexLetter() async throws {
+        let (host, dir) = fakeHost()
+        let fake = try writeActionDch(in: dir)
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.promptReader
+        let reader = try XCTUnwrap(started)
+        let api = row("api", dir: dir.appendingPathComponent("sockets").path)
+        let sends = { self.calls(fake.log).filter { $0.hasPrefix("--send ") } }
+
+        let rows = ["Yes, and use auto mode", "Yes, manually approve edits", "No, refine with Ultraplan in a cloud session",
+                    "Tell Claude what to change"]
+        try Data(AgentWindowInteractionTests.planScreen(caret: 1, rows: rows).utf8).write(to: fake.screen)
+        let plan = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertEqual(plan.options.count, rows.count)
+        XCTAssertTrue(plan.options.contains("No, refine with Ultraplan in a cloud session"))
+        let beforePlan = calls(fake.log).count
+        for option in 1...rows.count { XCTAssertFalse(reader.answer(plan, option: option), "plan option \(option)") }
+        XCTAssertEqual(calls(fake.log).count, beforePlan, "a plan prompt runs no dch, its No rows included")
+
+        // Refused before the re-read: an option numbered 10 and a preview form (a digit there only moves the focus).
+        try Data(Self.bashScreen().utf8).write(to: fake.screen)
+        let bash = try XCTUnwrap(AgentPrompt.parse(Self.bashScreen()))
+        let ten = AgentPrompt(question: bash.question, context: bash.context,
+                              options: bash.options + [AgentPromptOption(digit: 10, label: "Yes, ten", hint: nil)])
+        let preview = AgentPrompt(question: bash.question, context: bash.context, options: bash.options,
+                                  preview: ["The preview's line"])
+        let beforeRefused = calls(fake.log).count
+        XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: ten), option: 10), "option 10")
+        XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: preview), option: 1), "a preview form")
+        XCTAssertEqual(calls(fake.log).count, beforeRefused, "refused before the re-read: no dch run")
+
+        // Codex: the letter, not the digit; "(esc)" has none.
+        try Data(Self.codexScreen.utf8).write(to: fake.screen)
+        let codex = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertEqual(codex.options.count, 2)
+        XCTAssertFalse(reader.answer(codex, option: 2), "a Codex option without a letter")
+        XCTAssertEqual(sends().count, 0)
+        XCTAssertTrue(reader.answer(codex, option: 1))
+        XCTAssertTrue((sends().last ?? "").hasPrefix("--send api -- y|"), sends().last ?? "")
+        XCTAssertEqual(sends().count, 1)
+        await engine.stop()
     }
 
     /// The prompt id ignores the auto-block countdown (as sameDialog does) and changes with an option's detail.

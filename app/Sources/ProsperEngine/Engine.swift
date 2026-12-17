@@ -168,6 +168,11 @@ public actor Engine {
     private var savedSeams: EngineDCHDefaults.Saved?
     /// #2704: bumped by every stop(), so a start() whose feed was still starting on main when stop() ran knows it.
     private var stops = 0
+    /// #2710: the feed start() is starting on main, until start() is back from main; stop() cancels it.
+    private var feedStart: FeedStart?
+    /// #2710: the stop() still stopping the feed, putting the seams back and freeing the slot; a start() or another
+    /// stop() waits for it, so neither runs while the seams are half put back.
+    private var stopping: Task<Void, Never>?
 
     /// #2704: how often the feed's poller ticks (the island's period).
     package static let pollEvery: TimeInterval = 1
@@ -203,6 +208,11 @@ public actor Engine {
     /// before anything starts, so a throw leaves nothing started and no seam changed.
     /// #2704: a `.library` engine fails with `anotherEngineRunning` while another one runs in this process.
     public func start() async throws {
+        // #2710: a stop() still draining its feed finishes first: its restore and release never land on this start's.
+        while let s = stopping {
+            await s.value
+            if stopping == s { stopping = nil }
+        }
         guard started.isEmpty else { return }
         let listed = Set(components)
         for c in components {
@@ -231,28 +241,75 @@ public actor Engine {
         started = listed
         guard backend != nil else { return }
         // #2704: DCH's session feed, started on main (SessionFeed is main-actor).
-        let make = makePoller, stopsBefore = stops
+        let make = makePoller, stopsBefore = stops, token = FeedStart()
+        feedStart = token
         let feed = await MainActor.run { () -> SessionFeed in
-            let feed = SessionFeed()
-            feed.start(make(), hidden: false, every: Self.pollEvery, onTick: { _ in })
+            let feed = SessionFeed(), poller = make()
+            // #2710: started under the token's lock, so a stop() that cancelled it first leaves it never started.
+            token.start(feed) { feed.start(poller, hidden: false, every: Self.pollEvery, onTick: { _ in }) }
             return feed
         }
-        // A stop() that ran while the feed started found no feed to stop: this one is stopped here, never published.
-        guard stops == stopsBefore else { await MainActor.run { feed.stop() }; return }
+        if feedStart === token { feedStart = nil }
+        // A stop() that ran while the feed started cancelled it (#2710): it never started, or that stop() stopped and
+        // drained it. Either way it is never published.
+        guard stops == stopsBefore else { return }
         sessionFeed = feed
     }
 
     /// Stops what start() started and puts back the seams it replaced, once (a second stop() puts nothing back).
     /// #2704: frees the process's `.library` slot and stops the session feed.
+    /// #2710 (QA q1786 n1): in that order: the feed stops and its poll queue drains (no tick in flight) BEFORE the seams
+    /// go back and the slot is freed, so the feed never runs the host's restored list or prune seams after stop().
     public func stop() async {
         stops += 1
-        if let saved = savedSeams { EngineDCHDefaults.restore(saved) }
+        let feed = sessionFeed ?? feedStart?.cancel()
+        let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping
         savedSeams = nil
-        EngineDCHDefaults.release(ObjectIdentifier(self))
-        let feed = sessionFeed
+        feedStart = nil
         sessionFeed = nil
         dch = nil
         started = []
-        if let feed { await MainActor.run { feed.stop() } }
+        let finishing = Task {
+            await prior?.value
+            if let feed { await Self.stopAndDrain(feed) }
+            if let saved { EngineDCHDefaults.restore(saved) }
+            EngineDCHDefaults.release(me)
+        }
+        stopping = finishing
+        await finishing.value
+        if stopping == finishing { stopping = nil }
+    }
+
+    /// #2710: stops `feed` on main (its timer cancelled: no tick starts after that), then waits for its serial poll
+    /// queue to run what is already on it: a tick in flight, a refresh, the follow children's stop.
+    private static func stopAndDrain(_ feed: SessionFeed) async {
+        await MainActor.run { feed.stop() }
+        let queue = feed.queue
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in queue.async { done.resume() } }
+    }
+}
+
+/// #2710: start()'s feed while start() is on main starting it. Started and cancelled under one lock: a stop() in that
+/// window either cancels it before it starts (none ever starts) or gets the started feed to stop and drain itself.
+private final class FeedStart: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false   // under `lock` only
+    private var feed: SessionFeed?   // under `lock` only
+
+    /// Runs `start` and keeps `feed`, unless cancelled first.
+    func start(_ feed: SessionFeed, _ start: () -> Void) {
+        lock.withLock {
+            guard !cancelled else { return }
+            start()
+            self.feed = feed
+        }
+    }
+
+    /// Cancels the start; the feed when it had started.
+    func cancel() -> SessionFeed? {
+        lock.withLock {
+            cancelled = true
+            return feed
+        }
     }
 }
