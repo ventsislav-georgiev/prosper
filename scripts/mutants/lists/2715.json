@@ -1,0 +1,13 @@
+{
+ "entry": 2715,
+ "filter": "PtyChildTests",
+ "mutants": [
+  {
+   "name": "C1",
+   "file": "app/Sources/ProsperTerminal/PtyChild.swift",
+   "old": "            while fd < fdLimit { close(fd); fd += 1 }\n",
+   "new": "            while fd < 3 { close(fd); fd += 1 }\n",
+   "expect": "killed"
+  }
+ ]
+}

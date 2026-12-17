@@ -70,12 +70,16 @@ package final class PtyChild: @unchecked Sendable {
         // forkpty minus its parent-side close of the slave (#1804).
         if openpty(&amaster, &aslave, nil, nil, &ws) != 0 { throw PtyError.forkFailed }
         _ = fcntl(aslave, F_SETFD, FD_CLOEXEC)   // no other child's exec keeps this copy
+        let fdLimit = getdtablesize()
         let child = ptyFork()
         if child < 0 { close(amaster); close(aslave); throw PtyError.forkFailed }
         if child == 0 {
             // What forkpty's child does: drop the master, make the slave the controlling tty and fds 0-2.
             close(amaster)
             if login_tty(aslave) != 0 { _exit(1) }   // like forkpty; else the held slave means no EOF ever
+            // Close every inherited fd above 2: a Pipe() is not close-on-exec, so a caller's write end would leak (q1793 n2).
+            var fd: Int32 = 3
+            while fd < fdLimit { close(fd); fd += 1 }
             // Child: replace image. execve only touches the prebuilt C arrays.
             // Clear the signal mask first — it survives fork AND exec, and the Swift
             // runtime thread we fork from has SIGWINCH blocked. dch's client installs a

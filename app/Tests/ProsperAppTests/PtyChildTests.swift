@@ -86,6 +86,36 @@ final class PtyChildTests: XCTestCase {
         XCTAssertEqual(out.text.trimmingCharacters(in: .whitespacesAndNewlines), "/", "reader ended: \(child.endReason)")
     }
 
+    /// #2715 (q1793 n2): an fd the parent holds without close-on-exec (as a Foundation Pipe() is) is not open
+    /// in the client. The fake child stats /dev/fd/N for fds 0-2 and the leaked one, and prints the open ones (no
+    /// redirect: bash saves fds at 10 and up for one, which made a leaked fd 10 look open).
+    func testChildInheritsNoFdAboveTwo() throws {
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&fds), 0)
+        defer { fds.forEach { if $0 >= 0 { close($0) } } }
+        for fd in fds { XCTAssertEqual(fcntl(fd, F_SETFD, 0), 0) }   // no FD_CLOEXEC, like Pipe()
+        // A second copy of the write end at 10 or above: bash keeps its own saved fds from 10 up, so the probe below
+        // must not depend on the number; F_DUPFD leaves FD_CLOEXEC clear.
+        let leaked = fcntl(fds[1], F_DUPFD, 10)
+        defer { if leaked >= 0 { close(leaked) } }
+        XCTAssertTrue(leaked >= 10)
+        let script = tempDir().appendingPathComponent("listfds.sh")
+        try "#!/bin/sh\nfor fd in 0 1 2 $1; do if [ -e /dev/fd/$fd ]; then echo \"open $fd\"; fi; done\necho listed\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        XCTAssertEqual(chmod(script.path, 0o755), 0)
+        let out = Output()
+        let exited = expectation(description: "lister exited")
+        let child = try PtyChild(exe: script.path, args: [String(leaked)], env: ["PATH": "/usr/bin:/bin"],
+                                 cols: 80, rows: 24, cwd: "/",
+                                 onOutput: { out.append($0) }, onExit: { _ in exited.fulfill() })
+        child.run()
+        wait(for: [exited], timeout: 15)
+        let lines = Set(out.text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) })
+        XCTAssertTrue(lines.contains("listed"), "lister did not finish: \(out.text) (reader ended: \(child.endReason))")
+        for fd in 0...2 { XCTAssertTrue(lines.contains("open \(fd)"), "fd \(fd) missing: \(out.text)") }
+        XCTAssertFalse(lines.contains("open \(leaked)"), "fd \(leaked) leaked into the child: \(out.text)")
+    }
+
     /// #522, a scan by necessity: a Swift String bridged to a C string in the forked
     /// child behaves the same when it happens not to deadlock, so no run can catch it.
     /// The child block's code (comments stripped) holds no string literal, and every
@@ -112,6 +142,7 @@ final class PtyChildTests: XCTestCase {
         let allowed: Set = ["none", "sigset_t", "sigemptyset", "sigprocmask", "SIG_SETMASK",
                             "dir", "chdir", "root", "argv", "envp", "execve",
                             "close", "amaster", "login_tty", "aslave", "_exit",
+                            "fd", "Int32", "while", "fdLimit",
                             "if", "let", "var", "nil", "_"]
         for line in code {
             XCTAssertFalse(line.contains("\""), "string literal in the forked child: \(line)")
