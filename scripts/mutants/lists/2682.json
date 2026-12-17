@@ -27,12 +27,12 @@
    "note": "TerminalTargetTests.testTheWriterHoldsAndReleasesThroughTheChildSeam: the held [1, 2] never reach the child"
   },
   {
-   "name": "T4-pty-imports-appkit",
+   "name": "T4-pty-imports-swiftui",
    "file": "app/Sources/ProsperTerminal/PtyChild.swift",
    "old": "import Darwin\nimport Foundation\n",
-   "new": "import AppKit\nimport Darwin\nimport Foundation\n",
-   "expect": "survives",
-   "note": "Equivalent since #2697 (phase 6c): ProsperTerminal links AppKit, so the import alone is allowed; testProsperTerminalImportsNoUIAndNamesNoAppKitType guards real use by its type-name scan. Survived wave 3 (run 50024537283, 2026-12-17)."
+   "new": "import SwiftUI\nimport Darwin\nimport Foundation\n",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testProsperTerminalImportsNoUIAndNamesNoAppKitType: SwiftUI is not an allowed import and hits the UI scan. Was AppKit, equivalent since #2697 (survived wave 3, run 50024537283); retargeted per QA q1798."
   },
   {
    "name": "T5-writer-public",
