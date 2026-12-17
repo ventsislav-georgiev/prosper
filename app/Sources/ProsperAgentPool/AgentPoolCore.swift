@@ -325,6 +325,9 @@ package enum AgentPoolCore {
     /// #2556: the week weighs in through `usage` (weekPace): the score is multiplied by the pace, an account under
     /// `weekPaceFloor` ranks with the over-share ones (tier 1), one whose week is spent with the full ones. No sample:
     /// pace 1, the order above unchanged.
+    /// #2716: a pace above 1 (a week with more free share than week left, up to `weekPaceCeiling`) lifts the score, so an
+    /// account whose week would reset with its allowance unused takes new sessions from a larger account with a long week
+    /// ahead (a standard seat at its reset over a premium seat at 50% of its five-hour window).
     /// #2647: a five-hour window at or above `nearFullFiveHour` ranks tier 1 too, whatever the share (in effect the bound
     /// is min(share, nearFullFiveHour), NaN share included), so the score (times 1 - util and times the pace) decides
     /// between a nearly full window and an account under the week floor: a 99% window no longer beats an empty account.
@@ -367,24 +370,33 @@ package enum AgentPoolCore {
     /// #2556: below this pace an account ranks after every account on pace (it ran its week down faster than the clock).
     package static let weekPaceFloor = 0.5
 
-    /// #2556: how well `account`'s weekly windows will last, at most 1: for each claim of `model` other than five_hour with
-    /// a fresh sample (AgentPlanUsage.fresh: before its reset, or with no reset inside the window after the sample), the
-    /// free share of the week (1 - used) over the share of the week still to run (reset - now over seven days, at most 1;
-    /// no reset: 1); the lowest of them and 1. 1 = on or under pace, or nothing known; 0 or below = the week is spent. A
-    /// week that resets soon has little left to run, so its free share goes far: 94% used 50.7 h before the reset is 0.2,
-    /// 65% used 47.7 h before it is 1. Outside data: utils keeps each sample in 0...100 and fresh needs a finite clock
-    /// and a reset after it, so `left` is above 0 and every quotient finite.
+    /// #2716: the most a week's pace lifts a score. A premium seat's capacity row learns about 5 times the dollars per
+    /// point of a standard seat's (the published allowances: 6.25x and 1.25x the individual plan), so at 4 a standard
+    /// seat whose week would expire unused takes a new session from a premium seat on pace once that seat's five-hour
+    /// window is past 20% (1 - 4/5), and never before: an idle premium window is spare capacity too.
+    package static let weekPaceCeiling = 4.0
+
+    /// #2556: how well `account`'s weekly windows will last, at most `weekPaceCeiling` (#2716; 1 before it): for each
+    /// claim of `model` other than five_hour with a fresh sample (AgentPlanUsage.fresh: before its reset, or with no reset
+    /// inside the window after the sample), the free share of the week (1 - used) over the share of the week still to run
+    /// (reset - now over seven days, at most 1; no reset: 1); the lowest of them and the ceiling. No fresh claim, or no
+    /// sample: 1 (nothing known). 1 = on pace; above 1 = under it, the allowance would expire unused; 0 or below = the
+    /// week is spent. A week that resets soon has little left to run, so its free share goes far: 94% used 50.7 h before
+    /// the reset is 0.2, 65% used 47.7 h before it is 1.23, an empty week 24 h before it is 7, held at 4. Outside data:
+    /// utils keeps each sample in 0...100 and fresh needs a finite clock and a reset after it, so `left` is above 0 and
+    /// every quotient finite.
     package static func weekPace(_ account: AgentPoolState.Account?, _ sample: AgentPoolUsageSample?, model: String?, now: Double,
                          harness: any PoolHarness = ClaudeHarness()) -> Double {
         guard let sample else { return 1 }
         let reset = account?.reset ?? [:]
-        var pace = 1.0
+        var pace = weekPaceCeiling, fresh = false
         for claim in harness.claims(for: model) where claim != fiveHour {
             guard let used = PoolPlanWindow.fresh(claim, util: sample.util, at: sample.at, reset: reset, now: now)?.value else { continue }
             let left = reset[claim].map { min(1, (Double($0) - now) / PoolPlanWindow.weekWindow) } ?? 1
             pace = min(pace, (1 - used) / left)
+            fresh = true
         }
-        return pace
+        return fresh ? pace : 1
     }
 
     /// #1855: how long `place` ranks an account last after it refused a placement with a 429 that spent nothing: the

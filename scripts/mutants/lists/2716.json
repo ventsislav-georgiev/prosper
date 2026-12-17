@@ -1,0 +1,54 @@
+{
+ "entry": 2716,
+ "filter": "AgentPoolPlacementTests",
+ "mutants": [
+  {
+   "name": "pace-ceiling-one",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "package static let weekPaceCeiling = 4.0",
+   "new": "package static let weekPaceCeiling = 1.0",
+   "expect": "killed",
+   "note": "testExpiringStandardWeekWinsOverAHalfUsedPremiumWindow, testWeekPaceRisesAboveOneUpToTheCeiling"
+  },
+  {
+   "name": "pace-ceiling-gone",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "var pace = weekPaceCeiling, fresh = false",
+   "new": "var pace = Double.infinity, fresh = false",
+   "expect": "killed",
+   "note": "testStandardSeatAtItsResetNeverBeatsAPremiumWindowUnder20Percent, testWeekPaceRisesAboveOneUpToTheCeiling"
+  },
+  {
+   "name": "pace-no-lowest-claim",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "pace = min(pace, (1 - used) / left)",
+   "new": "pace = Swift.min(weekPaceCeiling, (1 - used) / left)",
+   "expect": "killed",
+   "note": "testWeekPaceRisesAboveOneUpToTheCeiling (the lowest-claim row)"
+  },
+  {
+   "name": "pace-left-multiplies",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "pace = min(pace, (1 - used) / left)",
+   "new": "pace = min(pace, (1 - used) * left)",
+   "expect": "killed",
+   "note": "testExpiringStandardWeekWinsOverAHalfUsedPremiumWindow, testWeekPaceOnTheReportedNumbers"
+  },
+  {
+   "name": "pace-stale-is-ceiling",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "return fresh ? pace : 1",
+   "new": "return pace",
+   "expect": "killed",
+   "note": "testWeekPaceRisesAboveOneUpToTheCeiling and testWeekPaceReadsTheFreshWeeklyClaimsOfTheModelOnly (stale rows)"
+  },
+  {
+   "name": "pace-never-fresh",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "            fresh = true\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testWeekPaceOnTheReportedNumbers (0.2 becomes 1)"
+  }
+ ]
+}
