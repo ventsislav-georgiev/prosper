@@ -515,13 +515,23 @@ DCH:
 
 Terminal:
 
-- `TerminalView` (an `NSView`): `init(look: TerminalLook)`, `attach(_ spawn: BackendSpawn, mode: .active|.passive)`,
-  `detach()`, `find(_:)`, `screenText() -> String`, `onExit`, `onTitle`. It owns the libghostty surface, the pty, the
-  back-pressured drain and the kept-session swap.
-- `TerminalLook` (struct): font, size, colours, cursor and scrollback budget. The host maps its own theme into it,
-  through a `TerminalLookProvider` (protocol: `look`, `onChange`) when the theme can change while views are open.
-- `TerminalKeep` (class): keeps the recent attaches alive while hidden (Prosper's kept sessions, Atrium's
-  `TerminalPool`), with a size limit the host sets.
+- `TerminalView` (an `NSView`, #2705): `init(look: TerminalLook)` or `init(lookProvider:)`, `attach(_ spawn:
+  BackendSpawn)` (the spawn as `SessionActions.attach` returns it, run unchanged on the view's own pty), `detach()`,
+  `screenText() -> String`, `onExit` (nil: the session ended, else the reason), `onTitle`, `fontSize` (points). It owns
+  the libghostty surface, the pty and the back-pressured drain (Prosper's `AgentTerminalCore`, one attach at a time);
+  the client starts once the view is in a window. Not shipped: the `mode: .active|.passive` argument (a passive client
+  is flipped through the session's backend with its key and the client's pid, and a `BackendSpawn` carries neither),
+  `find(_:)` (Prosper's find lives in the app's pane controller with its counts) and a deinit detach (call `detach()`).
+- `TerminalLook` (struct, #2705): `background`, `foreground`, `palette`, `colourSpace`, `lines` (config lines that
+  replace the colours), `fontFamily`, `cursorStyle`, all optional, and a public init. No size (the view's `fontSize`)
+  and no scrollback budget (libghostty's default). The host maps its own theme into it, through a
+  `TerminalLookProvider` (protocol: `look`, `onChange`) when the theme can change while views are open; a view follows
+  it with `follow(_:)` or `init(lookProvider:)`, keeping any `onChange` set before.
+- `TerminalKeep` (class, #2705): `init(limit:)`, `keep(_ view:, for key:)`, `take(_ key:)`, `keys`, `removeAll()`. It
+  keeps up to `limit` whole `TerminalView`s alive by the host's session key while hidden (Atrium's `TerminalPool`), the
+  most recent kept and the oldest detached past the limit; one view per key. Each kept view keeps its own client, so
+  showing it again needs no new client and no replay. Prosper's own kept sessions (one cap across a window's panes,
+  dch's passive flip) stay inside its pane core.
 
 Shortcuts:
 
@@ -893,8 +903,8 @@ execve(spawn.path, spawn.args, spawn.env)                   // from here on the 
 @MainActor func focus(_ topic: Topic, look: TerminalLookProvider) -> TerminalView {
     let view = TerminalView(look: look.look)
     view.attach(BackendSpawn(path: pluginFolder + "/prosper-attach", args: [],
-                             env: ["ATRIUM_SESSION_PROVIDER": "prosper", "ATRIUM_SESSION_KEY": topic.key]),
-                mode: .active)
+                             env: ["ATRIUM_SESSION_PROVIDER": "prosper", "ATRIUM_SESSION_KEY": topic.key]))
+    // (#2705: no mode argument shipped; a BackendSpawn's init is not public yet, so a host takes it from SessionActions.)
     return view
 }
 

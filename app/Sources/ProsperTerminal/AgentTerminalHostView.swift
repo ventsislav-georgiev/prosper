@@ -111,7 +111,7 @@ extension TerminalClipboardConfirmationRequest: AgentClipboardRequest {}
 /// through the owner's open, find, focus and live resize to the owner.
 package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDelegate,
     TerminalSurfaceClipboardConfirmationDelegate, TerminalSurfaceOpenURLDelegate, TerminalSurfaceSearchDelegate,
-    TerminalSurfaceGridResizeDelegate, TerminalSurfaceFocusDelegate {
+    TerminalSurfaceGridResizeDelegate, TerminalSurfaceFocusDelegate, TerminalSurfaceTitleDelegate {
     /// The pane's controller (the app reads and sets it as `owner`).
     package weak var hostOwner: (any AgentTerminalHostOwner)?
     /// Public only through the lifecycle delegate.
@@ -630,6 +630,11 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
     }
 
     package func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) { hostOwner?.open(url) }
+
+    /// #2705: the program set the window title (OSC 0/2; libghostty's set_title). Default: nothing (Prosper shows the
+    /// session's own name); TerminalView hands it to its host's onTitle.
+    package var titleChanged: @MainActor (String) -> Void = { _ in }
+    package func terminalDidChangeTitle(_ title: String) { titleChanged(title) }
 
     package func terminalDidStartSearch(needle: String?) {}
     package func terminalDidEndSearch() {}

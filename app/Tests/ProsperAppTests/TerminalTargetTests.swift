@@ -18,6 +18,8 @@ import ProsperTerminal
 /// fills) and TerminalLanguage. ProsperTerminal now links GhosttyTerminal and AppKit; never SwiftUI or ProsperApp. What
 /// the view needs of the app reaches it through the owner, overlay and row-drop protocols and instance hooks, inert by
 /// default and filled by the app's AgentTerminalHostView.make; TerminalLook.backing is the one static (its row restores it).
+/// #2705 (step 9c): the public API (TerminalView, TerminalKeep, TerminalLookProvider and TerminalLook's host fields) is
+/// the one `public` part; testProsperTerminalDeclaresOnlyTheHostAPIPublic pins it, TerminalViewTests drives it.
 final class TerminalTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -29,14 +31,15 @@ final class TerminalTargetTests: XCTestCase {
     /// Everything ProsperTerminal holds: PtyChild and the Foundation-only top of AgentTerminal.swift.
     /// #2697: and the host view (with the screen and the slot) and the look.
     static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "AgentTerminalHostView.swift",
-                                "PtyChild.swift", "TerminalLook.swift"]
+                                "PtyChild.swift", "TerminalKeep.swift", "TerminalLook.swift", "TerminalView.swift"]
     /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only. #2697: the
     /// view's protocols and its link token are new; AgentTerminalFileLink.Token names the token.
     static let movedTypes = ["AgentClipboardRequest", "AgentGhosttyScreen", "AgentTerminalChild", "AgentTerminalCore",
                              "AgentTerminalHostOverlay", "AgentTerminalHostOwner", "AgentTerminalHostSlot",
                              "AgentTerminalHostView", "AgentTerminalIO", "AgentTerminalInbox", "AgentTerminalLinkToken",
                              "AgentTerminalRowDrop", "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
-                             "AgentTerminalWriter", "PtyChild", "TerminalLanguage", "TerminalLook"]
+                             "AgentTerminalWriter", "PtyChild", "TerminalKeep", "TerminalLanguage", "TerminalLook",
+                             "TerminalLookProvider", "TerminalView"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.terminalDir, includingPropertiesForKeys: nil)
@@ -74,7 +77,7 @@ final class TerminalTargetTests: XCTestCase {
         var declared: Set<String> = []
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /(?m)^(?:@\w+\s+)*package\s+(?:final\s+)?(?:protocol|struct|enum|class)\s+(\w+)/) { declared.insert(String(m.1)) }   // top level: nested types are their owner's
+            for m in text.matches(of: /(?m)^(?:@\w+\s+)*(?:package|public)\s+(?:final\s+)?(?:protocol|struct|enum|class)\s+(\w+)/) { declared.insert(String(m.1)) }   // top level: nested types are their owner's
         }
         XCTAssertEqual(declared.sorted(), Self.movedTypes, "every moved type is ProsperTerminal's")
         // #2698 (6b): the controller stays in the app and owns a core. #2697 (6c): the libghostty screen, the host view, the
@@ -141,18 +144,36 @@ final class TerminalTargetTests: XCTestCase {
         XCTAssertTrue(app.1.contains(#".product(name: "GhosttyTerminal", package: "libghostty-spm")"#), "the app's look fill")
     }
 
-    /// `package` access at most, never `public` or `open` (public API is a later step).
-    func testProsperTerminalDeclaresNothingPublic() throws {
+    /// #2705 (step 9c): docs 2.2's Terminal API, exactly: TerminalView, TerminalLook's host fields and init, the
+    /// TerminalLookProvider protocol and TerminalKeep. Everything else stays `package`; nothing is `open`.
+    static let publicAPI = [
+        "TerminalKeep.swift: class TerminalKeep", "TerminalKeep.swift: let limit", "TerminalKeep.swift: init",
+        "TerminalKeep.swift: var keys", "TerminalKeep.swift: func keep", "TerminalKeep.swift: func take",
+        "TerminalKeep.swift: func removeAll",
+        "TerminalLook.swift: struct TerminalLook", "TerminalLook.swift: var background", "TerminalLook.swift: var foreground",
+        "TerminalLook.swift: var palette", "TerminalLook.swift: var colourSpace", "TerminalLook.swift: var lines",
+        "TerminalLook.swift: var fontFamily", "TerminalLook.swift: var cursorStyle", "TerminalLook.swift: init",
+        "TerminalView.swift: protocol TerminalLookProvider", "TerminalView.swift: class TerminalView",
+        "TerminalView.swift: var onExit", "TerminalView.swift: var onTitle", "TerminalView.swift: var look",
+        "TerminalView.swift: var fontSize", "TerminalView.swift: init", "TerminalView.swift: init", "TerminalView.swift: init",
+        "TerminalView.swift: func follow", "TerminalView.swift: func attach", "TerminalView.swift: func detach",
+        "TerminalView.swift: func screenText",
+    ]
+
+    /// `public` only on the host API above (EngineTargetTests.publicDeclarations' rule, plus `convenience` and `required`
+    /// inits), nothing `open`.
+    func testProsperTerminalDeclaresOnlyTheHostAPIPublic() throws {
         var hits: [String] = [], packaged = 0
-        for f in try files() {
+        for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|required|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/) {
+                let decl = "\(m.2) \(m.3)".trimmingCharacters(in: .whitespaces)
+                hits.append("\(f.lastPathComponent): \(m.1 == "open" ? "open " : "")\(decl)")
             }
         }
         XCTAssertTrue(packaged > 20, "the guard read the declarations")
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(hits, Self.publicAPI, "public: the host API only")
     }
 
     // MARK: The attach argv through the target's API (no dch runs: values only)

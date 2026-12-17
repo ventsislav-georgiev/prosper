@@ -8,23 +8,23 @@ import GhosttyTerminal
 
 /// The colours, fonts and cursor a host hands the terminal. The default is libghostty's own look: no colour, font or
 /// cursor line of the host's, so a host that fills nothing gets Ghostty's defaults.
-package struct TerminalLook: Sendable {
+public struct TerminalLook: Sendable {
     /// The theme's background and text colours and its 16-colour palette (index 0-15), drawn in `colourSpace`.
-    package var background: String?
-    package var foreground: String?
-    package var palette: [String]
+    public var background: String?
+    public var foreground: String?
+    public var palette: [String]
     /// Ghostty's window-colorspace ("display-p3", "srgb"); nil: libghostty's default.
-    package var colourSpace: String?
+    public var colourSpace: String?
     /// Config lines that replace the theme (Prosper: the colour lines of the user's own Ghostty config, #1456). Non-empty:
     /// no theme colours at all, so the host's colours never cover them.
-    package var lines: [(key: String, value: String)]
+    public var lines: [(key: String, value: String)]
     /// Ghostty's font-family; nil: libghostty's own font (what Ghostty draws). The size is the view's (`fontPoints`): a
     /// user's zoom changes it on the open surface.
-    package var fontFamily: String?
+    public var fontFamily: String?
     /// Ghostty's cursor-style ("block", "bar", "underline"); nil: libghostty's default.
-    package var cursorStyle: String?
+    public var cursorStyle: String?
 
-    package init(background: String? = nil, foreground: String? = nil, palette: [String] = [], colourSpace: String? = nil,
+    public init(background: String? = nil, foreground: String? = nil, palette: [String] = [], colourSpace: String? = nil,
                  lines: [(key: String, value: String)] = [], fontFamily: String? = nil, cursorStyle: String? = nil) {
         self.background = background
         self.foreground = foreground

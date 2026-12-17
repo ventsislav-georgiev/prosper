@@ -4,13 +4,18 @@
 // id, no model or effort: those stay Prosper.app's).
 // #2709: then, per session, its open X-ray question count, X-ray ref count and open PR labels, read-only.
 //
-// Usage: engine-host [path to dch]   (default: /usr/local/bin/dch)
+// #2705: with `--terminal <session>` (and only then) it also opens that session's terminal in a TerminalView, in a
+// window it never shows, prints the screen after 3 s and detaches. Without the flag the run stays read-only.
+//
+// Usage: engine-host [path to dch] [--terminal <session name>]   (default dch: /usr/local/bin/dch)
 
+import AppKit
 import Foundation
 import os
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
+import ProsperTerminal
 
 /// The host's own log subsystem (EngineLog: the engine names a category, the host picks the subsystem).
 struct HostLog: EngineLog {
@@ -19,8 +24,31 @@ struct HostLog: EngineLog {
     }
 }
 
-let dch = CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) }
-    ?? URL(fileURLWithPath: "/usr/local/bin/dch")
+/// #2705: one session's terminal: the attach SessionActions builds for it, run by a TerminalView in a window that is
+/// never shown (the client starts once the view is in a window). Prints the screen after 3 s, then detaches.
+@MainActor func openTerminal(_ row: SessionRow, actions: SessionActions) {
+    _ = NSApplication.shared
+    let view = TerminalView(look: TerminalLook(fontFamily: "Menlo", cursorStyle: "block"))
+    view.onExit = { reason in print("terminal: \(reason ?? "the session ended")") }
+    view.onTitle = { title in print("terminal title: \(title)") }
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 480), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    view.attach(actions.attach(session: row))
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    print(view.screenText())
+    view.detach()
+    window.contentView = nil
+}
+
+var args = Array(CommandLine.arguments.dropFirst())
+var terminalSession: String?
+if let i = args.firstIndex(of: "--terminal"), i + 1 < args.count {
+    terminalSession = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+}
+let dch = args.first.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: "/usr/local/bin/dch")
 let support = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     ?? URL(fileURLWithPath: NSTemporaryDirectory()))
     .appendingPathComponent("EngineHost", isDirectory: true)
@@ -78,6 +106,11 @@ if let feed = await engine.sessionFeed {
         let open = prs?.prs(session: row)?.map(\.label) ?? []
         print(["  x-ray", "\(row.questions.map(String.init) ?? "?") questions", "\(refs.map(String.init) ?? "?") refs",
                open.joined(separator: " ")].joined(separator: "\t"))
+    }
+    // #2705: only with --terminal <session>: that session's terminal (a dch client, which joins the session).
+    if let name = terminalSession, let row = rows.first(where: { $0.name == name }),
+       let actions = await engine.sessionActions {
+        openTerminal(row, actions: actions)
     }
 }
 await engine.stop()

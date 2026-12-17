@@ -1,0 +1,153 @@
+{
+ "entry": 2705,
+ "filter": "TerminalViewTests|TerminalTargetTests",
+ "mutants": [
+  {
+   "name": "keep-limit-off-by-one",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "        while kept.count > limit { kept.removeFirst().view.detach() }\n",
+   "new": "        while kept.count > limit + 1 { kept.removeFirst().view.detach() }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-drops-the-newest",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "        while kept.count > limit { kept.removeFirst().view.detach() }\n",
+   "new": "        while kept.count > limit { kept.removeLast().view.detach() }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-one-view-under-two-keys",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "        kept.removeAll { $0.view === view }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-replaced-view-stays-attached",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "            if old !== view { old.detach() }\n",
+   "new": "            _ = old\n",
+   "expect": "killed"
+  },
+  {
+   "name": "take-leaves-it-in-the-keep",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "        return kept.remove(at: i).view\n",
+   "new": "        return kept[i].view\n",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-negative-limit-unclamped",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "        self.limit = max(0, limit)\n",
+   "new": "        self.limit = limit\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-args-dropped",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "AgentTerminalSpawn(exe: spawn.path, args: spawn.args, env: spawn.env, cols: cols, rows: rows)",
+   "new": "AgentTerminalSpawn(exe: spawn.path, args: [], env: spawn.env, cols: cols, rows: rows)",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-env-dropped",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "AgentTerminalSpawn(exe: spawn.path, args: spawn.args, env: spawn.env, cols: cols, rows: rows)",
+   "new": "AgentTerminalSpawn(exe: spawn.path, args: spawn.args, env: [:], cols: cols, rows: rows)",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-path-swapped",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "AgentTerminalSpawn(exe: spawn.path, args: spawn.args, env: spawn.env, cols: cols, rows: rows)",
+   "new": "AgentTerminalSpawn(exe: \"/usr/bin/true\", args: spawn.args, env: spawn.env, cols: cols, rows: rows)",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-request-not-wired",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        core.request = Self.request(spawn)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-keeps-the-old-client",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        core.keptCap = 1\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "provider-change-ignored",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "            self?.look = look\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "provider-earlier-handler-dropped",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "            before?(look)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "look-change-not-applied",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        didSet { if core.screen != nil { TerminalLook.refresh(controller, look) } }\n",
+   "new": "        didSet {}\n",
+   "expect": "killed"
+  },
+  {
+   "name": "exit-end-not-reported",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "            case .ended: onExit?(nil)\n",
+   "new": "            case .ended: break\n",
+   "expect": "killed"
+  },
+  {
+   "name": "screen-never-shown",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        case .screen: host.show(core.screen as? AgentGhosttyScreen)\n",
+   "new": "        case .screen: break\n",
+   "expect": "killed"
+  },
+  {
+   "name": "screen-text-empty",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        (core.screen as? AgentGhosttyScreen)?.session.readViewportText() ?? \"\"\n",
+   "new": "        \"\"\n",
+   "expect": "killed"
+  },
+  {
+   "name": "detach-does-nothing",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        core.attach(nil, leave: .end)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "title-not-wired",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        host.titleChanged = { [weak self] in self?.onTitle?($0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "title-callback-inert",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "    package func terminalDidChangeTitle(_ title: String) { titleChanged(title) }\n",
+   "new": "    package func terminalDidChangeTitle(_ title: String) {}\n",
+   "expect": "killed"
+  },
+  {
+   "name": "public-api-narrowed",
+   "file": "app/Sources/ProsperTerminal/TerminalKeep.swift",
+   "old": "    public func removeAll() {\n",
+   "new": "    package func removeAll() {\n",
+   "expect": "killed"
+  }
+ ]
+}
