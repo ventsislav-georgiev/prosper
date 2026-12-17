@@ -19,7 +19,7 @@ public struct SessionActions: Sendable {
     /// The socket dir a new session is started in: the dir the engine's feed lists (DchCommand.defaultSocketDir).
     package let dir: String
     /// The env contributors a new session gets, in order, after the Claude Code identity strip (spec 6.1). A host
-    /// engine has none today: the account pool's routing (the one Prosper.app adds) is not in a host's engine yet.
+    /// engine passes the account pool's routing when it started `.agentPool` (#2714), else none.
     package let contributors: [SessionEnvContributor]
 
     /// #2709: the dch's version for answer's gate (`--version`, probed once per binary and mtime); nil: unknown.
