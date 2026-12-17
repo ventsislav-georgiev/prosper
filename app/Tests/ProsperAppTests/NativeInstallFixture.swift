@@ -55,10 +55,12 @@ final class NativeInstallFixture: @unchecked Sendable {
         (try? PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)) ?? Data()
     }
 
-    /// A good bundle: the app, its framework's inner relative link, and the appex, with the listing's ids.
+    /// A good bundle: the app (declaring `grants`), its framework's inner relative link, and the appex, with the listing's ids.
     static func bundle(appID: String = NativeInstallFixture.appID, appexID: String = NativeInstallFixture.appexID,
-                       appexExtID: String = NativeInstallFixture.id, extra: [Entry] = []) -> [Entry] {
-        let appPlist = plist(["CFBundleIdentifier": appID, "ProsperExtension": ["id": id]])
+                       appexExtID: String = NativeInstallFixture.id, grants: [String] = ["feed.sessions"],
+                       extra: [Entry] = []) -> [Entry] {
+        // #2721 (QA q1810 r2): the app declares the default reply's manifest grants (checkBundle holds the two equal).
+        let appPlist = plist(["CFBundleIdentifier": appID, "ProsperExtension": ["id": id, "grants": grants] as [String: Any]])
         let appexPlist = plist(["CFBundleIdentifier": appexID,
                                 "EXAppExtensionAttributes": ["ProsperExtension": ["id": appexExtID]]])
         let base: [Entry] = [

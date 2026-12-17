@@ -533,4 +533,33 @@ final class NativeInstallTests: XCTestCase {
         XCTAssertThrowsError(try NativeInstall.checkListedBytes("-rw-r--r--  0 0 0 +6 Dec 17 18:59 x\n", cap: 100))
         XCTAssertThrowsError(try NativeInstall.checkListedBytes("-rw-r--r--  0 0 0 7 Dec 17 18:59 x\n", cap: 6))
     }
+
+    // MARK: #2721 (QA q1810 r2): the manifest's grants are the app's own
+
+    /// The signed manifest asks for a grant the app's ProsperExtension dict does not (or the other way round): refused
+    /// at stage, before the code check, and the work folder is gone.
+    func testManifestGrantsThatAreNotTheAppsAreRefused() async throws {
+        for (app, listed) in [(["feed.sessions"], ["feed.sessions", "terminal.read"]),
+                              (["feed.sessions", "terminal.read"], ["feed.sessions"]),
+                              ([String](), ["feed.sessions"])] {
+            let root = tempDir(), rec = Recorder()
+            let archive = Self.zip(NativeInstallFixture.bundle(grants: app))
+            let result = await stage(fixture.reply(for: archive, grants: listed), serve: archive, root: root, recorder: rec)
+            XCTAssertEqual(refusal(result, root: root), .grantsMismatch, "\(app) vs \(listed)")
+            XCTAssertEqual(rec.requirements.count, 0, "\(app) vs \(listed)")
+        }
+        let text = NativeInstall.Refusal.grantsMismatch.errorDescription ?? ""
+        XCTAssertTrue(text.contains("grants"), text)
+    }
+
+    /// The same grants in another order are the same set: staged.
+    func testTheSameGrantsInAnotherOrderAreStaged() async throws {
+        let root = tempDir(), rec = Recorder()
+        let archive = Self.zip(NativeInstallFixture.bundle(grants: ["terminal.read", "feed.sessions"]))
+        let result = await stage(fixture.reply(for: archive, grants: ["feed.sessions", "terminal.read"]), serve: archive,
+                                 root: root, recorder: rec)
+        guard case .success(let staged) = result else { return XCTFail("refused: \(result)") }
+        XCTAssertEqual(staged.manifest.grants, ["feed.sessions", "terminal.read"])
+        RemoteInstaller.removeWorkFolder(staged.work, tempRoot: root)
+    }
 }

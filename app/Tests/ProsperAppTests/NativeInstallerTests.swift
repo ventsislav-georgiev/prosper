@@ -30,6 +30,24 @@ final class NativeInstallerTests: XCTestCase {
         }
         func register(_ url: URL) { lock.withLock { _registered.append(url) } }
         func discard(_ url: URL) { lock.withLock { _discarded.append(url) } }
+        /// #2721 (QA q1810 r1): a move whose destination path holds this text fails (the Seams.move seam).
+        private var _failMoveInto: String?
+        var failMoveInto: String? {
+            get { lock.withLock { _failMoveInto } }
+            set { lock.withLock { _failMoveInto = newValue } }
+        }
+        /// A move whose source path holds this text fails.
+        private var _failMoveFrom: String?
+        var failMoveFrom: String? {
+            get { lock.withLock { _failMoveFrom } }
+            set { lock.withLock { _failMoveFrom = newValue } }
+        }
+        /// The discard seam fails (nothing is moved).
+        private var _failDiscard = false
+        var failDiscard: Bool {
+            get { lock.withLock { _failDiscard } }
+            set { lock.withLock { _failDiscard = newValue } }
+        }
         var handoffs: [NativeInstaller.Handoff] = []
         var closed: [String] = []
         var dropped: [String] = []
@@ -43,7 +61,7 @@ final class NativeInstallerTests: XCTestCase {
 
     /// A version of the listing whose app carries `marker` in Contents/Resources/marker.
     private func release(_ version: String, grants: [String], marker: String) -> Release {
-        let archive = NativeInstallFixture.zip(NativeInstallFixture.bundle(extra: [
+        let archive = NativeInstallFixture.zip(NativeInstallFixture.bundle(grants: grants, extra: [
             .dir("Board.app/Contents/Resources/"),
             Entry(name: "Board.app/Contents/Resources/marker", data: Data(marker.utf8)),
         ]))
@@ -54,6 +72,8 @@ final class NativeInstallerTests: XCTestCase {
         let tempRoot: URL
         let apps: URL
         let recordsFile: URL
+        /// The stand-in Trash the discard seam moves into.
+        let bin: URL
         let installer: NativeInstaller
         let calls: Calls
         let rec: NativeInstallFixture.Recorder
@@ -64,6 +84,7 @@ final class NativeInstallerTests: XCTestCase {
                      dropGrants: (@MainActor (String) -> Void)? = nil) -> Env {
         let tempRoot = tempDir("native-installer-tmp"), apps = tempDir("native-installer-apps")
         let recordsFile = tempDir("native-installer-records").appendingPathComponent("native-installs.json")
+        let bin = tempDir("native-installer-bin")
         let calls = Calls(), rec = NativeInstallFixture.Recorder()
         let byVersion = Dictionary(releases.map { ($0.version, $0) }, uniquingKeysWith: { a, _ in a })
         let first = releases.first ?? release("1.4.0", grants: [], marker: "none")
@@ -84,14 +105,28 @@ final class NativeInstallerTests: XCTestCase {
             stage: stage, tempRoot: tempRoot, applications: apps,
             register: { calls.register($0); return register },
             latestVersion: { _ in latest },
-            discard: { calls.discard($0); try FileManager.default.removeItem(at: $0) },
-            now: { Self.fixed })
+            // A stand-in Trash: the bundle moves into the row's own folder, under a fresh name, and that is returned.
+            discard: { url in
+                calls.discard(url)
+                if calls.failDiscard { throw CocoaError(.fileWriteNoPermission) }
+                let slot = bin.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: true)
+                let went = slot.appendingPathComponent(url.lastPathComponent, isDirectory: true)
+                try FileManager.default.moveItem(at: url, to: went)
+                return went
+            },
+            now: { Self.fixed },
+            move: { from, to in
+                if let text = calls.failMoveInto, to.path.contains(text) { throw CocoaError(.fileWriteNoPermission) }
+                if let text = calls.failMoveFrom, from.path.contains(text) { throw CocoaError(.fileWriteNoPermission) }
+                try FileManager.default.moveItem(at: from, to: to)
+            })
         let hooks = NativeInstaller.Hooks(
             enableSheet: { calls.handoffs.append($0) },
             closeScenes: { calls.closed.append($0) },
             dropGrants: { id in calls.dropped.append(id); dropGrants?(id) })
         let installer = NativeInstaller(seams: seams, records: NativeInstallRecords(file: recordsFile), hooks: hooks)
-        return Env(tempRoot: tempRoot, apps: apps, recordsFile: recordsFile, installer: installer, calls: calls, rec: rec)
+        return Env(tempRoot: tempRoot, apps: apps, recordsFile: recordsFile, bin: bin, installer: installer, calls: calls, rec: rec)
     }
 
     /// Every path below `dir` with its file bytes (folders and links by kind), sorted: the folder "as it was".
@@ -272,6 +307,133 @@ final class NativeInstallerTests: XCTestCase {
         XCTAssertEqual(result, .success(.upToDate(v1)))
         XCTAssertEqual(snapshot(e.apps), before)
         XCTAssertEqual(e.calls.registered.count, 1)
+    }
+
+    // MARK: #2721 (QA q1810)
+
+    /// r1: an update whose moved code fails the re-check, and whose new copy cannot be moved out to work/rejected, so
+    /// the old copy cannot be put back: the refusal is rollbackFailed, names where the old copy is (the Trash), says
+    /// nothing about "Nothing was changed", the old copy is there whole, and the record is the old one.
+    func testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
+                     release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
+        guard case .success(.installed(let v1)) = await e.installer.install(id: id, version: "1.4.0") else { return XCTFail("v1") }
+        e.calls.failInApps = true
+        e.calls.failMoveInto = "/rejected/"
+        let result = await e.installer.update(id: id)
+        guard case .failure(.rollbackFailed(let place?)) = result else { return XCTFail("not rollbackFailed: \(result)") }
+        let text = result.failureText ?? ""
+        XCTAssertTrue(text.contains(place), text)
+        XCTAssertFalse(text.contains("Nothing was changed"), text)
+        XCTAssertTrue(place.hasPrefix(e.bin.path + "/"), place)
+        XCTAssertEqual(marker(URL(fileURLWithPath: place, isDirectory: true)), "one")
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
+        XCTAssertEqual(e.calls.registered.count, 1)
+    }
+
+    /// r1: the new copy moves out to work/rejected, but the old copy cannot be moved back from work/previous: the
+    /// refusal is rollbackFailed and the old copy is in the stand-in Trash, whole; the record is the old one.
+    func testUpdateWhoseRestoreFailsKeepsTheOldCopy() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
+                     release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
+        guard case .success(.installed(let v1)) = await e.installer.install(id: id, version: "1.4.0") else { return XCTFail("v1") }
+        e.calls.failInApps = true
+        e.calls.failMoveFrom = "/previous/"
+        let result = await e.installer.update(id: id)
+        guard case .failure(.rollbackFailed(let place?)) = result else { return XCTFail("not rollbackFailed: \(result)") }
+        XCTAssertTrue(place.hasPrefix(e.bin.path + "/"), place)
+        XCTAssertEqual(marker(URL(fileURLWithPath: place, isDirectory: true)), "one")
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
+    }
+
+    /// r1: the same, and the Trash refuses the old copy too: it stays in the work folder, which is kept, and the text
+    /// names it there.
+    func testRollbackFailureWithNoTrashKeepsTheWorkFolder() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
+                     release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
+        guard case .success(.installed(let v1)) = await e.installer.install(id: id, version: "1.4.0") else { return XCTFail("v1") }
+        e.calls.failInApps = true
+        e.calls.failMoveInto = "/rejected/"
+        e.calls.failDiscard = true
+        let result = await e.installer.update(id: id)
+        guard case .failure(.rollbackFailed(let place?)) = result else { return XCTFail("not rollbackFailed: \(result)") }
+        XCTAssertTrue(place.hasPrefix(e.tempRoot.path + "/"), place)
+        XCTAssertTrue(place.hasSuffix("/previous/Board.app"), place)
+        XCTAssertEqual(marker(URL(fileURLWithPath: place, isDirectory: true)), "one")
+        XCTAssertTrue((result.failureText ?? "").contains(place))
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
+    }
+
+    /// r1: a new install (no old copy) whose new copy cannot be moved back out says so, not "Nothing was changed".
+    func testInstallWhoseRollbackFailsSaysTheAppWasLeft() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one")])
+        e.calls.failInApps = true
+        e.calls.failMoveInto = "/rejected/"
+        let result = await e.installer.install(id: id, version: "1.4.0")
+        XCTAssertEqual(result, .failure(.rollbackFailed(where: nil)))
+        XCTAssertFalse((result.failureText ?? "").contains("Nothing was changed"))
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).all().isEmpty)
+    }
+
+    /// n1: a successful update hands the previous copy (work/previous/Board.app) to the discard seam (the Trash).
+    func testUpdateSendsThePreviousCopyToTheDiscardSeam() async throws {
+        let e = env([release("1.4.0", grants: ["feed.sessions"], marker: "one"),
+                     release("1.5.0", grants: ["feed.sessions"], marker: "two")], latest: "1.5.0")
+        guard case .success(.installed) = await e.installer.install(id: id, version: "1.4.0") else { return XCTFail("v1") }
+        guard case .success(.updated) = await e.installer.update(id: id) else { return XCTFail("not updated") }
+        XCTAssertEqual(e.calls.discarded.count, 1)
+        let sent = e.calls.discarded.last?.path ?? ""
+        XCTAssertTrue(sent.hasPrefix(e.tempRoot.path + "/") && sent.hasSuffix("/previous/Board.app"), sent)
+        let inBin = (try? FileManager.default.contentsOfDirectory(atPath: e.bin.path)) ?? []
+        XCTAssertEqual(inBin.count, 1)
+        XCTAssertEqual(inBin.first.flatMap { marker(e.bin.appendingPathComponent($0).appendingPathComponent("Board.app")) }, "one")
+        XCTAssertEqual(marker(e.board), "two")
+    }
+
+    /// n2: install of a version not newer than the record (older, or the same) is refused before anything is fetched:
+    /// nothing moves and the record stays.
+    func testInstallOfAVersionNotNewerThanTheRecordIsRefused() async throws {
+        let e = env([release("1.2.0", grants: ["feed.sessions"], marker: "one"),
+                     release("1.1.0", grants: ["feed.sessions"], marker: "old")])
+        guard case .success(.installed(let v1)) = await e.installer.install(id: id, version: "1.2.0") else { return XCTFail("v1") }
+        let before = snapshot(e.apps), fetched = e.rec.archiveCalls
+        let older = await e.installer.install(id: id, version: "1.1.0")
+        XCTAssertEqual(older, .failure(.notNewer(installed: "1.2.0", asked: "1.1.0")))
+        let same = await e.installer.install(id: id, version: "1.2.0")
+        XCTAssertEqual(same, .failure(.notNewer(installed: "1.2.0", asked: "1.2.0")))
+        XCTAssertEqual(snapshot(e.apps), before)
+        XCTAssertEqual(marker(e.board), "one")
+        XCTAssertEqual(e.rec.archiveCalls, fetched)
+        XCTAssertEqual(e.calls.registered.count, 1)
+        XCTAssertTrue(NativeInstallRecords(file: e.recordsFile).record(id) == v1)
+    }
+
+    /// n3: a records file that does not decode, or is over the cap, is moved aside to `<name>.bad-<unix time>` and the
+    /// table starts empty; a set afterwards writes a new file and leaves the moved-aside bytes as they were.
+    func testAnUnreadableRecordsFileIsMovedAsideAndKept() throws {
+        let garbage = Data("{not json".utf8), big = Data(count: NativeInstallRecords.maxBytes + 1)
+        for bytes in [garbage, big] {
+            let file = tempDir("native-installer-records").appendingPathComponent("native-installs.json")
+            try bytes.write(to: file)
+            let records = NativeInstallRecords(file: file, now: Self.fixed)
+            XCTAssertTrue(records.all().isEmpty)
+            let aside = file.deletingLastPathComponent().appendingPathComponent("native-installs.json.bad-1800000000")
+            XCTAssertEqual(records.setAside, aside)
+            try records.set(record(path: "/Users/example/Applications/Board.app"), for: id)
+            XCTAssertEqual(FileManager.default.contents(atPath: aside.path), bytes)
+            XCTAssertEqual(NativeInstallRecords(file: file).all().count, 1)
+        }
+    }
+
+    /// n3: when the bad file cannot be moved aside either, set refuses and the file stays byte for byte.
+    func testARecordsFileThatCannotBeMovedAsideIsNeverWrittenOver() throws {
+        let file = tempDir("native-installer-records").appendingPathComponent("native-installs.json")
+        let garbage = Data("{not json".utf8)
+        try garbage.write(to: file)
+        let records = NativeInstallRecords(file: file, now: Self.fixed, moveAside: { _, _ in throw CocoaError(.fileWriteNoPermission) })
+        XCTAssertTrue(records.setAside == nil)
+        XCTAssertThrowsError(try records.set(record(path: "/Users/example/Applications/Board.app"), for: id))
+        XCTAssertEqual(FileManager.default.contents(atPath: file.path), garbage)
     }
 
     // MARK: uninstall

@@ -70,6 +70,9 @@ enum NativeInstall {
         case manifestMismatch
         /// #2718 (q1806 r3): the archive does not start with a zip signature, so `tar` never reads it.
         case notAZip
+        /// #2721 (QA q1810 r2): the signed manifest's grants and the app's own ProsperExtension grants (what the enable
+        /// sheet offers) are not the same set.
+        case grantsMismatch
 
         var errorDescription: String? {
             let why: String
@@ -97,6 +100,7 @@ enum NativeInstall {
             case .badManifestSignature: why = "the Marketplace manifest signature does not verify."
             case .manifestMismatch: why = "the Marketplace manifest does not match its signed text."
             case .notAZip: why = "the archive is not a zip archive."
+            case .grantsMismatch: why = "the grants the app asks for are not the ones its Marketplace listing shows."
             }
             return "Not installed: " + why + " Nothing was changed."
         }
@@ -361,6 +365,11 @@ enum NativeInstall {
             return .idMismatch("the app's ProsperExtension id \"\(OutsideText.shown(appExtID ?? "", max: 128))\" is not "
                 + "\"\(OutsideText.shown(m.id, max: 128))\"")
         }
+        // #2721 (QA q1810 r2): the enable sheet offers the app's own ProsperExtension grants (ModeBAddFlow.candidate,
+        // through ModeBAddFlow.manifest), while the record and the held-grant review use the signed manifest's: the two
+        // must be the same set. An app with no ProsperExtension dict declares none.
+        let declared = (try? ModeBAddFlow.manifest(app).get())?.grants ?? []
+        guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }
         if let refusal = checkCode(app, identifier: m.app_bundle_id, seams: seams) { return refusal }
         guard let appexID = m.appex_bundle_id else { return nil }
 

@@ -1,6 +1,6 @@
 {
  "entry": 2721,
- "filter": "NativeInstallerTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "filter": "NativeInstallTests|NativeInstallerTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
  "mutants": [
   {
    "name": "clash-check-gone",
@@ -21,8 +21,8 @@
   {
    "name": "rollback-restore-gone",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
-   "old": "guard let aside else { return }",
-   "new": "guard let aside, false else { _ = aside; return }",
+   "old": "guard let aside else { return true }",
+   "new": "guard let aside, false else { _ = aside; return true }",
    "expect": "killed",
    "note": "testUpdateWhoseRecheckFailsRestoresTheOldCopy"
   },
@@ -65,6 +65,70 @@
    "new": "if true {",
    "expect": "killed",
    "note": "testUpdateReplacesTheOldCopyAndHoldsNewGrants"
+  },
+  {
+   "name": "rollback-reports-success",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "guard out else { return false }",
+   "new": "guard out else { return true }",
+   "expect": "killed",
+   "note": "r1: testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays, testInstallWhoseRollbackFailsSaysTheAppWasLeft"
+  },
+  {
+   "name": "old-copy-not-sent-to-bin",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if let went = try? seams.discard(aside) { return .rollbackFailed(where: went.path) }",
+   "new": "if let went = Optional<URL>.none { return .rollbackFailed(where: went.path) }",
+   "expect": "killed",
+   "note": "r1: testUpdateWhoseRollbackFailsKeepsTheOldCopyWhereTheTextSays (the named place is not the stand-in bin)"
+  },
+  {
+   "name": "restore-reports-success",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "return (try? seams.move(aside, dest)) != nil",
+   "new": "_ = try? seams.move(aside, dest); return true",
+   "expect": "killed",
+   "note": "r1: testUpdateWhoseRestoreFailsKeepsTheOldCopy"
+  },
+  {
+   "name": "grants-set-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }",
+   "new": "guard true else { return .grantsMismatch }",
+   "expect": "killed",
+   "note": "r2: testManifestGrantsThatAreNotTheAppsAreRefused"
+  },
+  {
+   "name": "grants-compared-in-order",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard Set(declared) == Set(m.grants ?? []) else { return .grantsMismatch }",
+   "new": "guard declared == (m.grants ?? []) else { return .grantsMismatch }",
+   "expect": "killed",
+   "note": "r2: testTheSameGrantsInAnotherOrderAreStaged"
+  },
+  {
+   "name": "not-newer-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if let old = records.record(id), !(SemanticVersion(old.version) < SemanticVersion(version)) {",
+   "new": "if let old = records.record(id), false, !(SemanticVersion(old.version) < SemanticVersion(version)) {",
+   "expect": "killed",
+   "note": "n2: testInstallOfAVersionNotNewerThanTheRecordIsRefused"
+  },
+  {
+   "name": "not-newer-lets-the-same-through",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if let old = records.record(id), !(SemanticVersion(old.version) < SemanticVersion(version)) {",
+   "new": "if let old = records.record(id), SemanticVersion(version) < SemanticVersion(old.version) {",
+   "expect": "killed",
+   "note": "n2: testInstallOfAVersionNotNewerThanTheRecordIsRefused (the same version)"
+  },
+  {
+   "name": "update-previous-not-sent-to-bin",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if let aside { _ = try? seams.discard(aside) }",
+   "new": "if let aside, false { _ = try? seams.discard(aside) }",
+   "expect": "killed",
+   "note": "n1: testUpdateSendsThePreviousCopyToTheDiscardSeam"
   }
  ]
 }

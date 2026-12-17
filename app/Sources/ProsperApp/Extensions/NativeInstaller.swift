@@ -41,16 +41,46 @@ final class NativeInstallRecords: @unchecked Sendable {
     let file: URL
     private let lock = NSLock()
     private var table: [String: NativeInstallRecord]   // guarded by `lock`
+    /// #2721 (QA q1810 n3): a records file that could not be read and could not be moved aside either. `set` then
+    /// refuses, so the unread records are never written over.
+    private let stuck: Bool
+    /// Where an unreadable records file was moved (`<name>.bad-<unix time>`), nil when none was.
+    let setAside: URL?
 
-    init(file: URL = NativeInstallRecords.defaultFile) {
+    /// #2721 (QA q1810 n3): a file that exists but cannot be read, is over `maxBytes`, or does not decode is moved
+    /// aside to `<name>.bad-<unix time>` (`moveAside`; live FileManager.moveItem) and the table starts empty, so the next
+    /// `set` cannot write over records it never read. No file at all is an empty table.
+    init(file: URL = NativeInstallRecords.defaultFile, now: Date = Date(),
+         moveAside: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }) {
         self.file = file
-        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        if size <= Self.maxBytes, let data = try? Data(contentsOf: file),
-           let t = try? JSONDecoder().decode([String: NativeInstallRecord].self, from: data) {
-            table = t
-        } else {
-            table = [:]
+        var st = stat()
+        guard lstat(file.path, &st) == 0 else {
+            table = [:]; stuck = false; setAside = nil
+            return
         }
+        // The size from lstat, not URL resource values (cached on the URL: a caller's URL could carry a stale size).
+        if st.st_mode & S_IFMT == S_IFREG, st.st_size <= off_t(Self.maxBytes), let data = try? Data(contentsOf: file),
+           data.count <= Self.maxBytes,
+           let t = try? JSONDecoder().decode([String: NativeInstallRecord].self, from: data) {
+            table = t; stuck = false; setAside = nil
+            return
+        }
+        table = [:]
+        let stamp = Int(now.timeIntervalSince1970.rounded(.down))
+        let first = file.deletingLastPathComponent().appendingPathComponent("\(file.lastPathComponent).bad-\(stamp)")
+        let second = file.deletingLastPathComponent()
+            .appendingPathComponent("\(file.lastPathComponent).bad-\(stamp)-\(UUID().uuidString.prefix(8))")
+        if (try? moveAside(file, first)) != nil {
+            stuck = false; setAside = first
+        } else if (try? moveAside(file, second)) != nil {
+            stuck = false; setAside = second
+        } else {
+            stuck = true; setAside = nil
+        }
+    }
+
+    struct Unreadable: LocalizedError {
+        var errorDescription: String? { "the install records file cannot be read and was left as it is" }
     }
 
     func record(_ id: String) -> NativeInstallRecord? { lock.withLock { table[id] } }
@@ -59,6 +89,7 @@ final class NativeInstallRecords: @unchecked Sendable {
     /// Writes the whole table (atomically); on a throw the table in memory is left as it was.
     func set(_ record: NativeInstallRecord?, for id: String) throws {
         try lock.withLock {
+            if stuck { throw Unreadable() }
             var next = table
             next[id] = record
             let encoder = JSONEncoder()
@@ -83,9 +114,13 @@ final class NativeInstaller {
         var register: @Sendable (URL) -> Bool
         /// The newest Marketplace version of a listing; nil: none (never published, yanked, or not reachable).
         var latestVersion: @Sendable (String) async -> String?
-        /// Takes the recorded bundle away (live: FileManager.trashItem, so it can be put back from the Trash).
-        var discard: @Sendable (URL) throws -> Void
+        /// Takes a bundle away (live: FileManager.trashItem, so it can be put back from the Trash): the recorded bundle on
+        /// uninstall, the previous copy after an update (#2721 QA q1810 n1), and the old copy a failed rollback could not
+        /// put back (r1). Returns where it went.
+        var discard: @Sendable (URL) throws -> URL
         var now: @Sendable () -> Date = { Date() }
+        /// #2721 (QA q1810 r1): every move of `place` and its rollback (live: FileManager.moveItem); a row fails one.
+        var move: @Sendable (_ from: URL, _ to: URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
 
         static var live: Seams {
             Seams(stage: .live, tempRoot: FileManager.default.temporaryDirectory,
@@ -93,7 +128,11 @@ final class NativeInstaller {
                   applications: E2EConfig.home.appendingPathComponent("Applications", isDirectory: true),
                   register: { LSRegisterURL($0 as CFURL, true) == 0 },
                   latestVersion: { await MarketClient.publishedVersion(id: $0) },
-                  discard: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
+                  discard: { url in
+                      var went: NSURL?
+                      try FileManager.default.trashItem(at: url, resultingItemURL: &went)
+                      return (went as URL?) ?? url
+                  })
         }
     }
 
@@ -134,11 +173,27 @@ final class NativeInstaller {
         case recordFailed(String)
         case notInstalled(String)
         case noListing(String)
+        /// #2721 (QA q1810 n2): `install` of a version not newer than the recorded one (a downgrade or a reinstall).
+        case notNewer(installed: String, asked: String)
+        /// #2721 (QA q1810 r1): a refusal after the move whose rollback did not work. `where`: the old copy, which could
+        /// not be put back (in the Trash, or in the kept work folder); nil when there was no old copy and the new one
+        /// could not be taken out of the Applications folder.
+        case rollbackFailed(where: String?)
 
         var errorDescription: String? {
             let why: String
             switch self {
             case .stage(let r): return r.errorDescription
+            case .rollbackFailed(let place):
+                guard let place else {
+                    return "Not installed: the install failed and the new app could not be taken out of the Applications "
+                        + "folder. Prosper has not recorded it."
+                }
+                return "Not updated: the update failed and the previous version could not be put back in the Applications "
+                    + "folder. It is at \(OutsideText.shown(place, max: 400)); move it back to the Applications folder to use it."
+            case .notNewer(let installed, let asked):
+                why = "version \(OutsideText.shown(asked, max: 32)) is not newer than the installed "
+                    + "\(OutsideText.shown(installed, max: 32))."
             case .nameTaken(let n):
                 why = "another app named \"\(OutsideText.shown(n, max: 128))\" is already in the Applications folder."
             case .nameChanged(let old, let new):
@@ -197,15 +252,22 @@ final class NativeInstaller {
 
     // MARK: - install and update
 
-    /// Stages `id`@`version` (NativeInstall.stage), then places it (`place`). The work folder goes in every case: on a
-    /// success it holds only the old copy an update moved aside.
+    /// Stages `id`@`version` (NativeInstall.stage), then places it (`place`). The work folder goes afterwards, except when
+    /// a failed rollback left the old copy in it (`rollbackFailed` naming a path inside it). #2721 (QA q1810 n2): a
+    /// recorded id is installed only at a version newer than the record (SemanticVersion), never a downgrade.
     func install(id: String, version: String) async -> Result<Outcome, Refusal> {
+        if let old = records.record(id), !(SemanticVersion(old.version) < SemanticVersion(version)) {
+            return .failure(.notNewer(installed: old.version, asked: version))
+        }
         let staged: NativeInstall.Staged
         switch await NativeInstall.stage(id: id, version: version, tempRoot: seams.tempRoot, seams: seams.stage) {
         case .failure(let r): return .failure(.stage(r))
         case .success(let s): staged = s
         }
         let result = place(staged)
+        if case .failure(.rollbackFailed(let place?)) = result, NativeInstall.isUnder(place, root: staged.work.path) {
+            return result   // the old copy is only in the work folder: it stays
+        }
         RemoteInstaller.removeWorkFolder(staged.work, tempRoot: seams.tempRoot)
         return result
     }
@@ -247,25 +309,25 @@ final class NativeInstaller {
                 let folder = staged.work.appendingPathComponent("previous", isDirectory: true)
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
                 let target = folder.appendingPathComponent(name, isDirectory: true)
-                try fm.moveItem(at: dest, to: target)
+                try seams.move(dest, target)
                 aside = target
             }
         } catch {
             return .failure(.moveFailed(Self.describe(error)))
         }
         do {
-            try fm.moveItem(at: staged.app, to: dest)
+            try seams.move(staged.app, dest)
         } catch {
-            Self.restore(aside, to: dest)
+            if !restore(aside, to: dest) { return .failure(keptOld(aside)) }
             return .failure(.moveFailed(Self.describe(error)))
         }
         // The code is checked again where it now lives: a move is not where a swap may happen.
         if let refusal = NativeInstall.checkBundle(dest, manifest: m, seams: seams.stage) {
-            Self.rollBack(dest, aside: aside, work: staged.work)
+            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
             return .failure(.stage(refusal))
         }
         guard seams.register(dest) else {
-            Self.rollBack(dest, aside: aside, work: staged.work)
+            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
             return .failure(.registerFailed)
         }
         let wanted = m.grants ?? []
@@ -276,29 +338,41 @@ final class NativeInstaller {
         do {
             try records.set(record, for: m.id)
         } catch {
-            Self.rollBack(dest, aside: aside, work: staged.work)
+            guard rollBack(dest, aside: aside, work: staged.work) else { return .failure(keptOld(aside)) }
             return .failure(.recordFailed(Self.describe(error)))
         }
         if old == nil {
             hooks.enableSheet(Handoff(id: m.id, app: dest, grants: wanted))
             return .success(.installed(record))
         }
+        // #2721 (QA q1810 n1): the previous copy goes to the Trash, as uninstall's does, not out with the work folder.
+        if let aside { _ = try? seams.discard(aside) }
         return .success(.updated(record, held: held))
     }
 
     /// The new copy at `dest` goes back into the work folder (removed with it), and the old copy, if one was moved
-    /// aside, returns to `dest`.
-    private static func rollBack(_ dest: URL, aside: URL?, work: URL) {
-        let fm = FileManager.default
+    /// aside, returns to `dest`. #2721 (QA q1810 r1): true only when both moves worked (with no old copy, the first).
+    private func rollBack(_ dest: URL, aside: URL?, work: URL) -> Bool {
         let rejected = work.appendingPathComponent("rejected", isDirectory: true)
-        try? fm.createDirectory(at: rejected, withIntermediateDirectories: true)
-        try? fm.moveItem(at: dest, to: rejected.appendingPathComponent(dest.lastPathComponent, isDirectory: true))
-        restore(aside, to: dest)
+        try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
+        let out = (try? seams.move(dest, rejected.appendingPathComponent(dest.lastPathComponent, isDirectory: true))) != nil
+        guard out else { return false }
+        return restore(aside, to: dest)
     }
 
-    private static func restore(_ aside: URL?, to dest: URL) {
-        guard let aside else { return }
-        try? FileManager.default.moveItem(at: aside, to: dest)
+    /// The old copy back at `dest`; true when there is none or the move worked.
+    private func restore(_ aside: URL?, to dest: URL) -> Bool {
+        guard let aside else { return true }
+        return (try? seams.move(aside, dest)) != nil
+    }
+
+    /// #2721 (QA q1810 r1): a rollback did not work. The old copy (when there is one) goes to the Trash (Seams.discard),
+    /// where the person can find it and the system's clearing of the temp folder does not reach it; if that fails too
+    /// it stays in the work folder, which `install` then keeps. The refusal names where it is.
+    private func keptOld(_ aside: URL?) -> Refusal {
+        guard let aside else { return .rollbackFailed(where: nil) }
+        if let went = try? seams.discard(aside) { return .rollbackFailed(where: went.path) }
+        return .rollbackFailed(where: aside.path)
     }
 
     // MARK: - uninstall
@@ -312,7 +386,7 @@ final class NativeInstaller {
         guard Self.inside(record.path, folder: seams.applications) else { return .failure(.outsideApplications(record.path)) }
         if Self.exists(url) {
             guard Self.isRecordedBundle(url, record) else { return .failure(.notTheRecordedBundle(record.path)) }
-            do { try seams.discard(url) } catch { return .failure(.discardFailed(Self.describe(error))) }
+            do { _ = try seams.discard(url) } catch { return .failure(.discardFailed(Self.describe(error))) }
         }
         hooks.closeScenes(id)
         hooks.dropGrants(id)
