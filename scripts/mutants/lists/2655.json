@@ -45,10 +45,10 @@
   {
    "name": "link-escape-allowed",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
-   "old": "if linkLeaves(from: rel, target: target) {",
-   "new": "if linkLeaves(from: rel, target: target) && rel.isEmpty && rel.count > 0 {",
+   "old": "if linkLeaves(from: rel, target: target) || !landsInside {",
+   "new": "if linkLeaves(from: rel, target: target) && rel.isEmpty && rel.count > 0 || !landsInside {",
    "expect": "killed",
-   "note": "caught by NativeInstallTests/testSymlinkThatClimbsOutOfTheBundleIsRefused"
+   "note": "caught by NativeInstallTests/testLinkWhoseTextClimbsOutButLandsInsideIsRefused (realpath alone accepts it)"
   },
   {
    "name": "link-climb-past-root",
@@ -85,10 +85,82 @@
   {
    "name": "entitlement-value-ignored",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
-   "old": "return value == true",
-   "new": "return value == true || value == false",
+   "old": "return (value as? Bool) == true",
+   "new": "return (value as? Bool) == true || (value as? Bool) == false",
    "expect": "killed",
    "note": "caught by NativeInstallTests/testAppexWithoutTheRequiredEntitlementIsRefused"
+  },
+  {
+   "name": "link-resolved-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "let landsInside = resolved(url.path).map { isUnder($0, root: root) } ?? false",
+   "new": "let landsInside = true",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testLinkChainThatClimbsOutOfTheBundleIsRefused (also testDanglingLinkIsRefused)"
+  },
+  {
+   "name": "dangling-link-counted-inside",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "isUnder($0, root: root) } ?? false",
+   "new": "isUnder($0, root: root) } ?? true",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testDanglingLinkIsRefused"
+  },
+  {
+   "name": "plist-through-link-read",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "plainPath(url, app: app, root: root), let data",
+   "new": "true, let data",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testAppexPlistReachedThroughALinkIsNotRead"
+  },
+  {
+   "name": "entitlement-type-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else",
+   "new": "guard true else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testIntegerOneIsNotTheBooleanEntitlement"
+  },
+  {
+   "name": "stream-cap-mapping-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "case .unsafeArchive = e {",
+   "new": "case .unsafeArchive = e, Bool(\"false\") == true {",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testStreamPastTheListedSizeIsRefusedAsLonger"
+  },
+  {
+   "name": "unpacked-entries-cap-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard names.count <= limits.entries else",
+   "new": "guard names.count <= Int.max else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testEntriesOverTheCapAreRefused"
+  },
+  {
+   "name": "unpacked-entries-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard names.count <= limits.entries else",
+   "new": "guard names.count < limits.entries else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testEntriesOverTheCapAreRefused"
+  },
+  {
+   "name": "unpacked-bytes-cap-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard size <= cap - total else",
+   "new": "guard size <= Int.max else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testUnpackedBytesOverTheCapAreRefused"
+  },
+  {
+   "name": "unpacked-bytes-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard size <= cap - total else",
+   "new": "guard size < cap - total else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testUnpackedBytesOverTheCapAreRefused"
   }
  ]
 }

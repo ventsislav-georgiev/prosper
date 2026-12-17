@@ -135,13 +135,15 @@ final class NativeInstallTests: XCTestCase {
 
     private func run(_ entries: [Entry], root: URL, appexID: String? = NativeInstallTests.appexID, recorder: Recorder = Recorder(),
                      code: @escaping @Sendable (URL, String) -> NativeInstall.CodeCheck = { _, _ in .pass },
-                     entitlements: Data? = NativeInstallTests.plist(["com.apple.security.app-sandbox": true]))
+                     entitlements: Data? = NativeInstallTests.plist(["com.apple.security.app-sandbox": true]),
+                     limits: NativeInstall.Limits = .native)
         async -> Result<NativeInstall.Staged, NativeInstall.Refusal> {
         let archive = Self.zip(entries)
         let dl = reply(for: archive, appexID: appexID)
         return await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
                                          seams: seams(dl, serve: archive, recorder: recorder, code: code,
-                                                      entitlements: entitlements))
+                                                      entitlements: entitlements),
+                                         limits: limits)
     }
 
     /// The refusal of `result`, after checking the temp root holds no work folder (every refusal removes it).
@@ -270,6 +272,15 @@ final class NativeInstallTests: XCTestCase {
         XCTAssertTrue(why.contains("Contents/escape"), why)
     }
 
+    /// A link whose text climbs above the bundle is refused even when it lands back inside on disk (the text
+    /// check, not only realpath): renamed or moved, the bundle would resolve it elsewhere.
+    func testLinkWhoseTextClimbsOutButLandsInsideIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [.link("Board.app/Contents/back", to: "../../Board.app/Contents")]), root: root)
+        guard case .linkLeavesBundle(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("Contents/back"), why)
+    }
+
     /// A link with an absolute target is refused.
     func testSymlinkWithAnAbsoluteTargetIsRefused() async throws {
         let root = tempDir()
@@ -348,5 +359,98 @@ final class NativeInstallTests: XCTestCase {
                        "Not installed: the archive is 70 MB, over the 64 MB limit. Nothing was changed.")
         XCTAssertEqual(NativeInstall.Refusal.badSignature.errorDescription,
                        "Not installed: the Marketplace signature does not verify. Nothing was changed.")
+    }
+
+    // MARK: q1804
+
+    /// Two links that each pass the text rule: `short` lands on the bundle root, and `b` steps `..` from there, so
+    /// the kernel puts it above the bundle. The on-disk resolution refuses it.
+    func testLinkChainThatClimbsOutOfTheBundleIsRefused() async throws {
+        XCTAssertFalse(NativeInstall.linkLeaves(from: ["Contents", "Frameworks"], target: "../.."))
+        XCTAssertFalse(NativeInstall.linkLeaves(from: ["Contents"], target: "Frameworks/short/.."))
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [.link("Board.app/Contents/Frameworks/short", to: "../.."),
+                                                   .link("Board.app/Contents/b", to: "Frameworks/short/..")]), root: root)
+        guard case .linkLeavesBundle(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("Contents/b"), why)
+    }
+
+    /// A link to nothing counts as leaving the bundle.
+    func testDanglingLinkIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [.link("Board.app/Contents/gone", to: "Missing/Thing")]), root: root)
+        guard case .linkLeavesBundle(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("Contents/gone"), why)
+    }
+
+    /// An appex whose Contents folder is a link (one that stays inside the app) is not read through: no appex is found.
+    func testAppexPlistReachedThroughALinkIsNotRead() async throws {
+        let root = tempDir()
+        let appexPlist = Self.plist(["CFBundleIdentifier": Self.appexID,
+                                     "EXAppExtensionAttributes": ["ProsperExtension": ["id": Self.id]]])
+        let entries = Self.bundle().filter { !$0.name.hasPrefix("Board.app/Contents/Extensions/BoardUI.appex/Contents") }
+            + [.dir("Board.app/Contents/Shared/"), Entry(name: "Board.app/Contents/Shared/Info.plist", data: appexPlist),
+               .link("Board.app/Contents/Extensions/BoardUI.appex/Contents", to: "../../Shared")]
+        let result = await run(entries, root: root)
+        guard case .idMismatch(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("no app extension"), why)
+    }
+
+    /// <integer>1</integer> is not the boolean true.
+    func testIntegerOneIsNotTheBooleanEntitlement() async throws {
+        let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><integer>1</integer></dict></plist>
+            """
+        XCTAssertFalse(NativeInstall.hasEntitlement(Data(xml.utf8)))
+        XCTAssertTrue(NativeInstall.hasEntitlement(Self.plist(["com.apple.security.app-sandbox": true])))
+        let root = tempDir()
+        let result = await run(Self.bundle(), root: root, entitlements: Data(xml.utf8))
+        guard case .entitlementMissing = refusal(result, root: root) else { return XCTFail("\(result)") }
+    }
+
+    /// The archive download stopping at the listed size (RemoteInstaller.capped's unsafeArchive) is refused as longer
+    /// than listed, with a lower bound, not an exact count.
+    func testStreamPastTheListedSizeIsRefusedAsLonger() async throws {
+        let root = tempDir(), archive = Self.zip(Self.bundle())
+        var s = seams(reply(for: archive), serve: archive, recorder: Recorder())
+        s.archive = { _, _, max in throw RemoteInstaller.InstallError.unsafeArchive("download over \(max) bytes") }
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root, seams: s)
+        let r = refusal(result, root: root)
+        XCTAssertEqual(r, .longerThanListed(bytes: archive.count))
+        XCTAssertEqual(r?.errorDescription, "Not installed: the archive is more than \(archive.count) bytes, but the "
+                       + "Marketplace lists \(archive.count) bytes. Nothing was changed.")
+    }
+
+    /// The listing's summed file sizes (tar lists links and folders as 0) over the byte cap refuse the archive before
+    /// it is unpacked; at the sum it passes.
+    func testUnpackedBytesOverTheCapAreRefused() async throws {
+        let root = tempDir(), entries = Self.bundle()
+        let sum = entries.reduce(0) { $0 + ($1.mode & 0o170000 == 0o100000 ? $1.data.count : 0) }
+        let over = await run(entries, root: root, limits: .init(bytes: sum - 1, entries: 1000))
+        guard case .unpackedTooLarge(let why) = refusal(over, root: root) else { return XCTFail("\(over)") }
+        XCTAssertEqual(why, "more than \(sum - 1) bytes")
+        let at = await run(entries, root: root, limits: .init(bytes: sum, entries: 1000))
+        guard case .success = at else { return XCTFail("refused at the cap: \(at)") }
+    }
+
+    /// More entries than the cap refuse the archive; exactly the cap passes. The live caps are native-sized.
+    func testEntriesOverTheCapAreRefused() async throws {
+        XCTAssertEqual(NativeInstall.Limits.native, .init(bytes: 512 * 1_048_576, entries: 20_000))
+        let root = tempDir(), entries = Self.bundle()
+        let over = await run(entries, root: root, limits: .init(bytes: 1 << 30, entries: entries.count - 1))
+        guard case .unpackedTooLarge(let why) = refusal(over, root: root) else { return XCTFail("\(over)") }
+        XCTAssertEqual(why, "more than \(entries.count - 1) entries")
+        let at = await run(entries, root: root, limits: .init(bytes: 1 << 30, entries: entries.count))
+        guard case .success = at else { return XCTFail("refused at the cap: \(at)") }
+    }
+
+    /// A tar -tvf line whose size field is not a plain number refuses the archive.
+    func testListingSizeThatCannotBeReadIsRefused() {
+        XCTAssertNoThrow(try NativeInstall.checkListedBytes("-rw-r--r--  0 0      0          6 Dec 17 18:59 a b/x y.txt\n",
+                                                            cap: 6))
+        XCTAssertThrowsError(try NativeInstall.checkListedBytes("-rw-r--r--  0 0 0 +6 Dec 17 18:59 x\n", cap: 100))
+        XCTAssertThrowsError(try NativeInstall.checkListedBytes("-rw-r--r--  0 0 0 7 Dec 17 18:59 x\n", cap: 6))
     }
 }

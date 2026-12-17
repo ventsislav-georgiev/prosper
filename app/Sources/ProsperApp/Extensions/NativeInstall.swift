@@ -22,6 +22,17 @@ enum NativeInstall {
     static let requiredEntitlement = "com.apple.security.app-sandbox"
     /// Every staging work folder starts with this (a RemoteInstaller.workPrefixes prefix, so its cleanup takes it).
     static let workPrefix = "prosper-market-native-"
+    /// The unpacked tree caps, judged from the archive listing before `tar -xf` writes a byte (native-sized: an app
+    /// bundle with frameworks, not a kit).
+    static let maxUnpackedBytes = 512 * 1_048_576
+    static let maxUnpackedEntries = 20_000
+
+    /// The caps `unpack` holds the listing to; a row lowers them instead of building a huge fixture.
+    struct Limits: Equatable, Sendable {
+        var bytes: Int
+        var entries: Int
+        static let native = Limits(bytes: NativeInstall.maxUnpackedBytes, entries: NativeInstall.maxUnpackedEntries)
+    }
 
     enum Refusal: Error, LocalizedError, Equatable {
         case downloadFailed(String)
@@ -29,6 +40,10 @@ enum NativeInstall {
         case listingMismatch(String)
         case tooLarge(bytes: Int)
         case sizeMismatch(expected: Int, got: Int)
+        /// The archive stream ran past the listed size (the download stopped at the cap; how much more is unknown).
+        case longerThanListed(bytes: Int)
+        /// The listing says the archive unpacks past `Limits` (bytes or entries).
+        case unpackedTooLarge(String)
         case sha256Mismatch
         case badSignature
         /// An absolute path, a `..` component, or an entry that is not a file, folder or link.
@@ -49,6 +64,9 @@ enum NativeInstall {
                 why = "the archive is \(bytes / 1_048_576) MB, over the \(NativeInstall.maxArchiveBytes / 1_048_576) MB limit."
             case .sizeMismatch(let expected, let got):
                 why = "the archive is \(got) bytes, but the Marketplace lists \(expected) bytes."
+            case .longerThanListed(let bytes):
+                why = "the archive is more than \(bytes) bytes, but the Marketplace lists \(bytes) bytes."
+            case .unpackedTooLarge(let m): why = "the archive is too large once unpacked: \(m)."
             case .sha256Mismatch: why = "the archive's checksum does not match the Marketplace's."
             case .badSignature: why = "the Marketplace signature does not verify."
             case .unsafeArchive(let m): why = "the archive holds an unsafe entry: \(m)."
@@ -96,7 +114,7 @@ enum NativeInstall {
     // MARK: - the path
 
     static func stage(id: String, version: String, tempRoot: URL = FileManager.default.temporaryDirectory,
-                      seams: Seams = .live) async -> Result<Staged, Refusal> {
+                      seams: Seams = .live, limits: Limits = .native) async -> Result<Staged, Refusal> {
         // Step 1: the signed claim and the manifest, then the bytes.
         let dl: MarketClient.NativeDownload
         do { dl = try await seams.download(id, version) } catch { return .failure(.downloadFailed(describe(error))) }
@@ -104,7 +122,7 @@ enum NativeInstall {
         let bytes = dl.manifest.archive.bytes
         let data: Data
         do { data = try await seams.archive(id, version, bytes) } catch {
-            if let e = error as? RemoteInstaller.InstallError, case .unsafeArchive = e { return .failure(.sizeMismatch(expected: bytes, got: bytes + 1)) }
+            if let e = error as? RemoteInstaller.InstallError, case .unsafeArchive = e { return .failure(.longerThanListed(bytes: bytes)) }
             return .failure(.downloadFailed(describe(error)))
         }
         guard data.count == bytes else { return .failure(.sizeMismatch(expected: bytes, got: data.count)) }
@@ -114,7 +132,7 @@ enum NativeInstall {
         let work = tempRoot.appendingPathComponent(workPrefix + UUID().uuidString, isDirectory: true)
         let staged: Result<Staged, Refusal>
         do {
-            let app = try unpack(data, into: work)
+            let app = try unpack(data, into: work, limits: limits)
             // Steps 3 and 4.
             if let refusal = checkBundle(app, manifest: dl.manifest, seams: seams) {
                 staged = .failure(refusal)
@@ -154,19 +172,27 @@ enum NativeInstall {
 
     /// Writes the zip into `work`, refuses an absolute or `..` entry from its listing, unpacks it into `work/staging`,
     /// then holds the tree to exactly one top-level `.app` whose links all stay inside it. The `.app` URL, or a throw.
-    static func unpack(_ data: Data, into work: URL) throws -> URL {
+    static func unpack(_ data: Data, into work: URL, limits: Limits = .native) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         let zip = work.appendingPathComponent("archive.zip")
         try data.write(to: zip)
         let listing = try RemoteInstaller.runDraining(["-tf", zip.path], captureOut: true)
         guard listing.status == 0 else { throw Refusal.unpackFailed(OutsideText.shown(listing.err, max: 160)) }
-        for raw in String(decoding: listing.out, as: UTF8.self).split(whereSeparator: \.isNewline) {
+        let names = String(decoding: listing.out, as: UTF8.self).split(whereSeparator: \.isNewline)
+        guard names.count <= limits.entries else {
+            throw Refusal.unpackedTooLarge("more than \(limits.entries) entries")
+        }
+        for raw in names {
             let entry = String(raw)
             if let why = RemoteInstaller.unsafeEntryReason(entry) {
                 throw Refusal.unsafeArchive("\(why): \(RemoteInstaller.shownName(entry))")
             }
         }
+        // The sizes the archive declares, summed before anything is written (a zip bomb is refused by its listing).
+        let verbose = try RemoteInstaller.runDraining(["-tvf", zip.path], captureOut: true)
+        guard verbose.status == 0 else { throw Refusal.unpackFailed(OutsideText.shown(verbose.err, max: 160)) }
+        try checkListedBytes(String(decoding: verbose.out, as: UTF8.self), cap: limits.bytes)
         let staging = work.appendingPathComponent("staging", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         let run = try RemoteInstaller.runDraining(["-xf", zip.path, "-C", staging.path], captureOut: false)
@@ -177,23 +203,42 @@ enum NativeInstall {
             throw Refusal.notOneApp(names.isEmpty ? "it is empty" : names)
         }
         let app = staging.appendingPathComponent(only.name, isDirectory: true)
-        try checkTree(app, rel: [])
+        guard let root = resolved(app.path) else { throw Refusal.unpackFailed("the app folder cannot be resolved") }
+        try checkTree(app, rel: [], root: root)
         return app
     }
 
-    /// Every entry below the bundle: a link must stay inside it (`linkLeaves`), and anything that is not a file, a
-    /// folder or a link is refused. Folders are entered, links never followed.
-    static func checkTree(_ dir: URL, rel: [String]) throws {
+    /// The sum of the sizes in a `tar -tvf` listing (mode, links, owner, group, size, date, name: the size is the fifth
+    /// field) held to `cap`. A line whose size cannot be read refuses the archive rather than counting it as nothing.
+    static func checkListedBytes(_ listing: String, cap: Int) throws {
+        var total = 0
+        for line in listing.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard fields.count >= 6, fields[4].count <= 18, fields[4].allSatisfy({ $0 >= "0" && $0 <= "9" }), let size = Int(fields[4]),
+                  size >= 0 else {
+                throw Refusal.unpackFailed("the archive listing cannot be read")
+            }
+            guard size <= cap - total else { throw Refusal.unpackedTooLarge("more than \(cap) bytes") }
+            total += size
+        }
+    }
+
+    /// Every entry below the bundle: a link must stay inside it, first by its text (`linkLeaves`), then resolved on
+    /// disk (realpath, through every link it meets) to a path under `root`, the bundle's own realpath; a dangling
+    /// link counts as leaving. Anything that is not a file, a folder or a link is refused. Folders are entered,
+    /// links never walked as folders.
+    static func checkTree(_ dir: URL, rel: [String], root: String) throws {
         for (name, type) in try RemoteInstaller.entries(dir) {
             let url = dir.appendingPathComponent(name)
             if type == S_IFLNK {
                 let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) ?? "/"
-                if linkLeaves(from: rel, target: target) {
+                let landsInside = resolved(url.path).map { isUnder($0, root: root) } ?? false
+                if linkLeaves(from: rel, target: target) || !landsInside {
                     throw Refusal.linkLeavesBundle("\(RemoteInstaller.shownName((rel + [name]).joined(separator: "/"))) -> "
                         + RemoteInstaller.shownName(target))
                 }
             } else if type == S_IFDIR {
-                try checkTree(url, rel: rel + [name])
+                try checkTree(url, rel: rel + [name], root: root)
             } else if let why = RemoteInstaller.notFileReason(name, type: type) {
                 throw Refusal.unsafeArchive(why)
             }
@@ -201,8 +246,9 @@ enum NativeInstall {
     }
 
     /// True when a link in the folder `rel` (components below the bundle root) with `target` resolves outside the bundle:
-    /// an absolute or empty target, or more `..` than the folders above it. Every link is checked, so a chain of links
-    /// stays inside too.
+    /// an absolute or empty target, or more `..` than the folders above it. This reads the target as text only, so it
+    /// misses a `..` that follows another link (the kernel takes that `..` from where the link lands, not from its
+    /// text); `checkTree` therefore also resolves every link on disk.
     static func linkLeaves(from rel: [String], target: String) -> Bool {
         guard !target.isEmpty, !target.hasPrefix("/") else { return true }
         var stack = rel
@@ -230,6 +276,8 @@ enum NativeInstall {
     /// The staged bundle against the manifest: the app's id and code, then (with an appex id) the appex's id, code,
     /// entitlement and the `ProsperExtension.id` of its plist. nil: every check passed.
     static func checkBundle(_ app: URL, manifest m: MarketClient.NativeManifest, seams: Seams) -> Refusal? {
+        guard let root = resolved(app.path) else { return .unpackFailed("the app folder cannot be resolved") }
+        let plist = { (bundle: URL) in NativeInstall.plist(bundle, app: app, root: root) }
         guard let appPlist = plist(app) else { return .idMismatch("the app has no readable Info.plist") }
         let appID = appPlist["CFBundleIdentifier"] as? String
         guard appID == m.app_bundle_id else {
@@ -245,7 +293,7 @@ enum NativeInstall {
         if let refusal = checkCode(app, identifier: m.app_bundle_id, seams: seams) { return refusal }
         guard let appexID = m.appex_bundle_id else { return nil }
 
-        guard let appex = findAppex(in: app, bundleID: appexID) else {
+        guard let appex = findAppex(in: app, bundleID: appexID, root: root) else {
             return .idMismatch("no app extension in the app has the listed bundle id \"\(OutsideText.shown(appexID, max: 128))\"")
         }
         if let refusal = checkCode(appex, identifier: appexID, seams: seams) { return refusal }
@@ -272,30 +320,33 @@ enum NativeInstall {
     /// True only when the signed entitlements hold `requiredEntitlement` as the boolean true.
     static func hasEntitlement(_ data: Data?) -> Bool {
         guard let data, let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
-              let value = dict[requiredEntitlement] as? Bool else { return false }
-        return value == true
+              let value = dict[requiredEntitlement] else { return false }
+        // A real boolean only: `as? Bool` would also take <integer>1</integer>.
+        guard CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return false }
+        return (value as? Bool) == true
     }
 
-    /// The appex in `Contents/Extensions` or `Contents/PlugIns` whose Info.plist names `bundleID`; links are not entered.
-    static func findAppex(in app: URL, bundleID: String) -> URL? {
+    /// The appex in `Contents/Extensions` or `Contents/PlugIns` whose Info.plist names `bundleID`. A folder reached
+    /// through a link anywhere below the app is not listed (`plainPath`), and no appex is a link (lstat).
+    static func findAppex(in app: URL, bundleID: String, root: String) -> URL? {
         for folder in ["Contents/Extensions", "Contents/PlugIns"] {
             let dir = app.appendingPathComponent(folder, isDirectory: true)
-            guard let list = try? RemoteInstaller.entries(dir) else { continue }
+            guard plainPath(dir, app: app, root: root), let list = try? RemoteInstaller.entries(dir) else { continue }
             for (name, type) in list.sorted(by: { $0.name < $1.name }) where type == S_IFDIR && name.hasSuffix(".appex") {
                 let appex = dir.appendingPathComponent(name, isDirectory: true)
-                if plist(appex)?["CFBundleIdentifier"] as? String == bundleID { return appex }
+                if plist(appex, app: app, root: root)?["CFBundleIdentifier"] as? String == bundleID { return appex }
             }
         }
         return nil
     }
 
     /// `<bundle>/Contents/Info.plist` as a dictionary, read only when it is a plain file of at most
-    /// ModeBAddFlow.plistMaxBytes (lstat: a link is not read).
-    static func plist(_ bundle: URL) -> [String: Any]? {
+    /// ModeBAddFlow.plistMaxBytes, and reached through no link at all below `app` (`plainPath`; lstat for the file).
+    static func plist(_ bundle: URL, app: URL, root: String) -> [String: Any]? {
         let url = bundle.appendingPathComponent("Contents/Info.plist")
         var st = stat()
         guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= off_t(ModeBAddFlow.plistMaxBytes),
-              let data = try? Data(contentsOf: url) else { return nil }
+              plainPath(url, app: app, root: root), let data = try? Data(contentsOf: url) else { return nil }
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
     }
 
@@ -331,6 +382,26 @@ enum NativeInstall {
     }
 
     // MARK: - helpers
+
+    /// realpath(3) of `path`: every link on the way resolved; nil when it cannot be (dangling, a loop, missing).
+    static func resolved(_ path: String) -> String? {
+        guard let p = realpath(path, nil) else { return nil }
+        defer { free(p) }
+        return String(cString: p)
+    }
+
+    /// True when `path` is `root` or below it, by whole components.
+    static func isUnder(_ path: String, root: String) -> Bool {
+        path == root || path.hasPrefix(root + "/")
+    }
+
+    /// True when `url`, below `app`, resolves to exactly the same components below `root` (the app's realpath): no
+    /// component between the app and `url` is a link, even one that lands inside the app.
+    static func plainPath(_ url: URL, app: URL, root: String) -> Bool {
+        let base = app.path, p = url.path
+        guard p.hasPrefix(base + "/"), let real = resolved(p) else { return false }
+        return real == root + p.dropFirst(base.count)
+    }
 
     static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
         digest.map { String(format: "%02x", $0) }.joined()
