@@ -209,6 +209,14 @@
    "new": "(m == dl.manifest || true) else { return .failure(.manifestMismatch) }",
    "expect": "killed",
    "note": "#2718: caught by NativeInstallTests/testSignedTextThatDiffersFromTheParsedManifestIsRefused (the two decodable texts)"
+  },
+  {
+   "name": "numeric-owner-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "runDraining([\"--numeric-owner\", \"-tvf\", zip.path]",
+   "new": "runDraining([\"-tvf\", zip.path]",
+   "expect": "killed",
+   "note": "QA q1808: caught by NativeInstallTests/testTarNamedLikeAZipStillHasItsBytesCounted (owner \"x 0\" shifts the size column)"
   }
  ]
 }

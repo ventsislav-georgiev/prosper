@@ -250,7 +250,9 @@ enum NativeInstall {
             }
         }
         // The sizes the archive declares, summed before anything is written (a zip bomb is refused by its listing).
-        let verbose = try RemoteInstaller.runDraining(["-tvf", zip.path], captureOut: true)
+        // --numeric-owner: owner and group print as numbers, so a name with a space cannot shift the size column
+        // (a tar whose first member is named "PK\3\4..." passes isZip, and bsdtar still reads it as tar; QA q1808).
+        let verbose = try RemoteInstaller.runDraining(["--numeric-owner", "-tvf", zip.path], captureOut: true)
         guard verbose.status == 0 else { throw Refusal.unpackFailed(OutsideText.shown(verbose.err, max: 160)) }
         try checkListedBytes(String(decoding: verbose.out, as: UTF8.self), cap: limits.bytes)
         let staging = work.appendingPathComponent("staging", isDirectory: true)

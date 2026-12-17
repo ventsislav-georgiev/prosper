@@ -519,6 +519,24 @@ final class NativeInstallTests: XCTestCase {
         XCTAssertEqual(rec.archiveCalls, 1)
     }
 
+    /// QA q1808: a tar whose first member is named "PK\3\4/x" starts with the zip magic, and bsdtar still lists it as
+    /// tar. Its owner name "x 0" would shift the size column to "0"; with --numeric-owner the 5000 bytes are counted.
+    func testTarNamedLikeAZipStillHasItsBytesCounted() throws {
+        let src = tempDir(), root = tempDir(), out = tempDir().appendingPathComponent("pk.tar")
+        let dir = src.appendingPathComponent("PK\u{03}\u{04}", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: 5000).write(to: dir.appendingPathComponent("x"))
+        let made = try RemoteInstaller.runDraining(["-c", "--format", "ustar", "--uname", "x 0", "--gname", "0",
+                                                    "-f", out.path, "-C", src.path, "PK\u{03}\u{04}/x"], captureOut: false)
+        XCTAssertEqual(made.status, 0, made.err)
+        let tar = try Data(contentsOf: out)
+        XCTAssertTrue(NativeInstall.isZip(tar), "premise: the member name makes it start with the zip magic")
+        let work = root.appendingPathComponent(NativeInstall.workPrefix + "pk")
+        XCTAssertThrowsError(try NativeInstall.unpack(tar, into: work, limits: .init(bytes: 4999, entries: 1000))) {
+            XCTAssertEqual($0 as? NativeInstall.Refusal, .unpackedTooLarge("more than 4999 bytes"))
+        }
+    }
+
     /// An empty zip (only the end record) passes the magic and is refused by the one-.app rule.
     func testEmptyZipPassesTheMagicAndIsRefusedAsEmpty() async throws {
         let root = tempDir()
