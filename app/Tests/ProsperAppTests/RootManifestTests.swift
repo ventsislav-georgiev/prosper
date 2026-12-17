@@ -1,0 +1,144 @@
+import Foundation
+import XCTest
+
+/// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
+/// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
+/// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
+/// frameworks, exactly the six library products, none of the app's heavy dependencies, and the app's libghostty pin.
+final class RootManifestTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let repoRoot = appDir.deletingLastPathComponent()
+
+    /// The engine targets both manifests declare.
+    private static let engineTargets: Set<String> = [
+        "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool",
+        "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine",
+    ]
+    /// The app's other Prosper* targets, which are not engine targets.
+    private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]
+
+    private static let rootProducts: Set<String> = [
+        "ProsperEngineKernel", "ProsperDCH", "ProsperTerminal", "ProsperShortcuts", "ProsperAgentPool", "ProsperEngine",
+    ]
+
+    private func text(_ url: URL) throws -> String {
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(text.isEmpty, "\(url.path) is empty")
+        return text
+    }
+    private func appManifest() throws -> String { try text(Self.appDir.appendingPathComponent("Package.swift")) }
+    private func rootManifest() throws -> String { try text(Self.repoRoot.appendingPathComponent("Package.swift")) }
+
+    /// Line comments out (a `//` after `:` is a URL, not a comment), so a note naming a package is not a dependency.
+    private static func code(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> Substring in
+            var from = line.startIndex
+            while let slashes = line[from...].firstRange(of: "//") {
+                if slashes.lowerBound > line.startIndex, line[line.index(before: slashes.lowerBound)] == ":" {
+                    from = slashes.upperBound
+                    continue
+                }
+                return line[..<slashes.lowerBound]
+            }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    /// Every `.target(name: "...")` the manifest declares (plain targets only: no executable, test or binary target).
+    private static func targetNames(_ manifest: String) -> Set<String> {
+        Set(code(manifest).matches(of: #/\.target\(\s*name:\s*"(\w+)"/#).map { String($0.output.1) })
+    }
+
+    /// The declaration of target `name`: from its `name:` to the next target of any kind (or the end).
+    private static func block(_ name: String, in manifest: String) -> String? {
+        let code = code(manifest)
+        guard let pattern = try? Regex("\\.target\\(\\s*name:\\s*\"\(name)\""),
+              let start = code.firstMatch(of: pattern)?.range else { return nil }
+        let rest = code[start.upperBound...]
+        let end = rest.firstMatch(of: #/\.(?:target|executableTarget|testTarget|binaryTarget)\(/#)?.range.lowerBound
+        return String(rest[..<(end ?? rest.endIndex)])
+    }
+
+    /// The target's dependency names: a `.product(name: "X", package: ...)` counts as X, so the app's
+    /// `.product(name: "ProsperCore", package: "Core")` and the root's target "ProsperCore" are the same dependency.
+    private static func dependencies(_ name: String, in manifest: String) -> [String]? {
+        guard let block = block(name, in: manifest) else { return nil }
+        guard let list = block.firstMatch(of: #/dependencies:\s*\[([^\]]*)\]/#)?.output.1 else { return [] }
+        let names = String(list).replacing(#/package:\s*"[^"]*"/#, with: "")
+        return names.matches(of: #/"([^"]+)"/#).map { String($0.output.1) }.sorted()
+    }
+
+    private static func linkedFrameworks(_ name: String, in manifest: String) -> [String]? {
+        guard let block = block(name, in: manifest) else { return nil }
+        return block.matches(of: #/linkedFramework\("(\w+)"\)/#).map { String($0.output.1) }.sorted()
+    }
+
+    func testEveryEngineTargetOfTheAppIsInTheRootWithTheSameDependencies() throws {
+        let app = try appManifest(), root = try rootManifest()
+        let appEngine = Self.targetNames(app).filter { $0.hasPrefix("Prosper") }.subtracting(Self.appOnlyProsperTargets)
+        XCTAssertEqual(appEngine, Self.engineTargets,
+                       "app/Package.swift's engine targets changed: declare the new one in the root Package.swift too")
+        for name in Self.engineTargets.sorted() {
+            let appDeps = try XCTUnwrap(Self.dependencies(name, in: app), "\(name) missing in app/Package.swift")
+            let rootDeps = try XCTUnwrap(Self.dependencies(name, in: root), "\(name) missing in the root Package.swift")
+            XCTAssertFalse(appDeps.isEmpty, "\(name): no dependencies read from app/Package.swift")
+            XCTAssertEqual(rootDeps, appDeps, "\(name)'s dependencies differ between the two manifests")
+            XCTAssertEqual(Self.linkedFrameworks(name, in: root), Self.linkedFrameworks(name, in: app),
+                           "\(name)'s linked frameworks differ between the two manifests")
+            XCTAssertTrue(root.contains("path: \"app/Sources/\(name)\""), "\(name) has no path into app/Sources")
+        }
+        // The two outside targets the engine links come from the app's sources, not a path package.
+        XCTAssertTrue(root.contains("path: \"app/Core/Sources/ProsperCore\""))
+        XCTAssertTrue(root.contains("path: \"app/Sources/CCPoolKeeperCore\""))
+        XCTAssertEqual(Self.linkedFrameworks("CCPoolKeeperCore", in: root), ["Security"])
+        XCTAssertFalse(Self.code(root).contains(".package(path:"), "a package resolved by URL cannot carry a path dependency")
+    }
+
+    func testTheRootProductsAreExactlyTheSix() throws {
+        let root = Self.code(try rootManifest())
+        let products = root.matches(of: #/\.library\(\s*name:\s*"(\w+)"/#).map { String($0.output.1) }
+        XCTAssertEqual(products.count, Self.rootProducts.count, "a product is declared twice or one is missing")
+        XCTAssertEqual(Set(products), Self.rootProducts)
+    }
+
+    func testTheRootManifestNamesNoHeavyDependency() throws {
+        let root = Self.code(try rootManifest()).lowercased()
+        XCTAssertTrue(root.contains("libghostty-spm"), "the root manifest was not read")
+        for heavy in ["mlx", "transformers", "grdb", "sparkle", "tomldecoder", "llama", "binarytarget", "extensionkit"] {
+            XCTAssertFalse(root.contains(heavy), "the root manifest names \(heavy): a host would fetch it")
+        }
+    }
+
+    func testTheLibghosttyPinIsTheSameInBothManifestsAndBothResolvedFiles() throws {
+        let exact = #/libghostty-spm",\s*exact:\s*"([^"]+)"/#
+        let appPin = try XCTUnwrap(try appManifest().firstMatch(of: exact)?.output.1, "no libghostty pin in app/Package.swift")
+        let rootPin = try XCTUnwrap(try rootManifest().firstMatch(of: exact)?.output.1, "no libghostty pin at the root")
+        XCTAssertFalse(appPin.isEmpty)
+        XCTAssertEqual(rootPin, appPin)
+
+        let appPins = try pins(Self.appDir.appendingPathComponent("Package.resolved"))
+        let rootPins = try pins(Self.repoRoot.appendingPathComponent("Package.resolved"))
+        let appGhostty = try XCTUnwrap(appPins["libghostty-spm"], "no libghostty-spm pin in app/Package.resolved")
+        XCTAssertEqual(appGhostty["version"], String(appPin))
+        XCTAssertEqual(rootPins["libghostty-spm"], appGhostty)
+        // Every root pin is the app's own pin of that package: the root resolves nothing new.
+        XCTAssertFalse(rootPins.isEmpty)
+        for (identity, state) in rootPins {
+            XCTAssertEqual(appPins[identity], state, "\(identity) is pinned differently at the root")
+        }
+    }
+
+    /// identity -> state ("revision", "version") of a Package.resolved.
+    private func pins(_ url: URL) throws -> [String: [String: String]] {
+        let data = try Data(contentsOf: url)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any], url.path)
+        let list = try XCTUnwrap(json["pins"] as? [[String: Any]], "\(url.path) has no pins")
+        var out: [String: [String: String]] = [:]
+        for pin in list {
+            guard let identity = pin["identity"] as? String, let state = pin["state"] as? [String: String] else { continue }
+            out[identity] = state
+        }
+        return out
+    }
+}

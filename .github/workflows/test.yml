@@ -176,6 +176,15 @@ jobs:
         timeout-minutes: 5
         run: swift build --build-system native
 
+      - name: Engine package builds alone
+        # #2703 (OQ-252): the repo-root Package.swift is the engine package a host depends on by URL; it re-declares the
+        # engine targets from app/Sources with none of the app's heavy dependencies. Building it alone proves a host can.
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 15
+        run: |
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
+          swift build --disable-keychain --build-system native --force-resolved-versions --scratch-path .build-engine
+
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py
