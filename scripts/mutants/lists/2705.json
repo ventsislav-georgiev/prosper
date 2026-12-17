@@ -129,6 +129,13 @@
    "expect": "killed"
   },
   {
+   "name": "deinit-detach-does-nothing",
+   "file": "app/Sources/ProsperTerminal/TerminalView.swift",
+   "old": "        Task { @MainActor in core.attach(nil, leave: .end) }\n",
+   "new": "        Task { @MainActor in _ = core }\n",
+   "expect": "killed"
+  },
+  {
    "name": "title-not-wired",
    "file": "app/Sources/ProsperTerminal/TerminalView.swift",
    "old": "        host.titleChanged = { [weak self] in self?.onTitle?($0) }\n",

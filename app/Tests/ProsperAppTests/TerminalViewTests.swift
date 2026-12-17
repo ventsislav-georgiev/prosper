@@ -202,6 +202,63 @@ final class TerminalViewTests: XCTestCase {
         XCTAssertEqual(rig.exits.count, 0, "a switch of ours is no exit")
     }
 
+    /// What a dropped view leaves behind: its client (held weakly, so the test keeps nothing alive) and its onExit calls.
+    @MainActor private final class DropBox {
+        weak var child: PtyChild?
+        var exits: [String?] = []
+    }
+
+    /// QA q1793 r1: a view ARC drops while attached (taken out of its window, the last reference gone) ends its client
+    /// as detach() does: the fake client traps SIGHUP and writes a file, and the client is reaped; onExit stays silent.
+    @MainActor func testDroppingAnAttachedViewEndsItsClient() throws {
+        let backing = TerminalLook.backing
+        defer { TerminalLook.backing = backing }
+        let hup = tempDir().appendingPathComponent("hup")
+        // Bounded (60 s at most), so a client nothing ends still goes on its own.
+        let script = try fakeAttach(then: #"""
+            trap 'echo hup > "$HUPFILE"; exit 0' HUP
+            i=0; while [ $i -lt 600 ]; do /bin/sleep 0.1; i=$((i+1)); done
+            """#)
+        let box = DropBox()
+        let window = OffscreenWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        _ = NSApplication.shared
+        weak var gone: TerminalView?
+        var pid: pid_t?
+        defer {
+            // Only if the row failed: the pid this row recorded, while its PtyChild has not reaped it.
+            if let pid, box.child?.clientPid == pid { _ = Darwin.kill(pid, SIGKILL) }
+        }
+        autoreleasepool {
+            let v = TerminalView(look: TerminalLook())
+            v.core.drainFrame = 0
+            v.core.spawn = { [box] r, io in
+                let c = try PtyChild(exe: r.exe, args: r.args, env: r.env, cols: r.cols, rows: r.rows,
+                                     onOutput: io.output, onExit: io.exit)
+                box.child = c
+                return c
+            }
+            v.onExit = { [box] in box.exits.append($0) }
+            window.contentView = v
+            v.attach(BackendSpawn(path: script.path, args: ["drop"],
+                                  env: ["MARK": "live", "HUPFILE": hup.path, "PATH": "/usr/bin:/bin"]))
+            XCTAssertTrue(spin(until: 10) { v.screenText().contains("hello-drop-live") }, "the client is live")
+            pid = box.child?.clientPid
+            gone = v
+            window.contentView = nil
+        }
+        XCTAssertTrue(pid != nil, "the client ran")
+        XCTAssertTrue(spin(until: 2) { gone == nil }, "nothing keeps a dropped view alive")
+        let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            FileManager.default.fileExists(atPath: hup.path)
+        }, object: nil)
+        wait(for: [ended], timeout: 10)
+        XCTAssertTrue(spin(until: 5) { box.child?.clientPid == nil }, "the client was reaped")
+        _ = spin(until: 0.3) { false }
+        XCTAssertEqual(box.exits.count, 0, "a dropped view's detach is no exit")
+    }
+
     /// The program's window title reaches onTitle (libghostty's set_title through the host view).
     @MainActor func testTheTitleReachesOnTitle() {
         let v = TerminalView(look: TerminalLook())

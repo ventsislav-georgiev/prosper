@@ -72,7 +72,18 @@ import ProsperEngineKernel
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Takes `provider`'s look now and each time it changes; a handler set before keeps running first.
+    /// A view ARC drops while attached detaches as `detach()` does (QA q1793 r1): without it the client, its pty and its
+    /// read loop (which holds itself) would outlive the view until the session ended. The deinit is nonisolated, so the
+    /// detach hops to the main actor; `onExit` stays silent (its handler went with the view, and `published` holds the
+    /// view weakly). Nothing keeps a dropped view alive: the core, host and owner hold it weakly or not at all.
+    deinit {
+        let core = core
+        Task { @MainActor in core.attach(nil, leave: .end) }
+    }
+
+    /// Takes `provider`'s look now and each time it changes; a handler set before keeps running first. Each call adds
+    /// one link to the provider's `onChange` that stays after this view is gone (a no-op then, forwarding to the handler
+    /// before it): follow a provider from a long-lived view, or set `look` from the host's own handler where views churn.
     public func follow(_ provider: TerminalLookProvider) {
         look = provider.look
         let before = provider.onChange

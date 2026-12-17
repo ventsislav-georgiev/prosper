@@ -37,4 +37,7 @@ Only with `--terminal <session name>` (#2705) it also opens that session's termi
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,
 prints the screen after 3 s and detaches. That attach is a dch client of the session, so it is off by default.
 A host whose file also imports GhosttyTerminal (which has its own `TerminalView`) writes
-`ProsperTerminal.TerminalView` there. Call `detach()` before dropping a view: releasing it does not end its client.
+`ProsperTerminal.TerminalView` there. Dropping a view detaches it (its client gets SIGHUP once the main actor runs);
+`detach()` still ends it at once.
+`follow(_:)` adds one link to the provider's `onChange` per call that outlives its view: follow a provider from a
+long-lived view.

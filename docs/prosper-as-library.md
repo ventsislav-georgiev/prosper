@@ -521,12 +521,14 @@ Terminal:
   the libghostty surface, the pty and the back-pressured drain (Prosper's `AgentTerminalCore`, one attach at a time);
   the client starts once the view is in a window. Not shipped: the `mode: .active|.passive` argument (a passive client
   is flipped through the session's backend with its key and the client's pid, and a `BackendSpawn` carries neither),
-  `find(_:)` (Prosper's find lives in the app's pane controller with its counts) and a deinit detach (call `detach()`).
+  `find(_:)` (Prosper's find lives in the app's pane controller with its counts). Dropping a view detaches it (a deinit
+  that hops to the main actor, QA q1793); `detach()` still ends the client at once.
 - `TerminalLook` (struct, #2705): `background`, `foreground`, `palette`, `colourSpace`, `lines` (config lines that
   replace the colours), `fontFamily`, `cursorStyle`, all optional, and a public init. No size (the view's `fontSize`)
   and no scrollback budget (libghostty's default). The host maps its own theme into it, through a
   `TerminalLookProvider` (protocol: `look`, `onChange`) when the theme can change while views are open; a view follows
-  it with `follow(_:)` or `init(lookProvider:)`, keeping any `onChange` set before.
+  it with `follow(_:)` or `init(lookProvider:)`, keeping any `onChange` set before. Each `follow` adds one link to
+  `onChange` that stays (a no-op) after its view is gone: follow a provider from long-lived views.
 - `TerminalKeep` (class, #2705): `init(limit:)`, `keep(_ view:, for key:)`, `take(_ key:)`, `keys`, `removeAll()`. It
   keeps up to `limit` whole `TerminalView`s alive by the host's session key while hidden (Atrium's `TerminalPool`), the
   most recent kept and the oldest detached past the limit; one view per key. Each kept view keeps its own client, so
