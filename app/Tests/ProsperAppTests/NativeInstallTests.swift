@@ -1,0 +1,352 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import ProsperApp
+
+/// #2655 (Ext v2 8b1): the Marketplace native install path, steps 1-4 (NativeInstall). Every archive is a zip built in
+/// memory here; the download, the claim key, the code check and the entitlement read are fakes. No network, no real code
+/// signature, no ~/Applications: the only files are under the row's own tempDir().
+final class NativeInstallTests: XCTestCase {
+
+    // MARK: fixtures
+
+    private static let id = "io.github.example.board"
+    private static let version = "1.4.0"
+    private static let appID = "io.github.example.Board"
+    private static let appexID = "io.github.example.Board.ProsperUI"
+
+    /// A zip entry: a file, a folder (name ends in "/") or a link (its data is the target).
+    private struct Entry {
+        var name: String
+        var data: Data = Data()
+        var mode: UInt32 = 0o100644
+        static func dir(_ name: String) -> Entry { Entry(name: name, mode: 0o40755) }
+        static func link(_ name: String, to target: String) -> Entry { Entry(name: name, data: Data(target.utf8), mode: 0o120755) }
+    }
+
+    /// A stored (uncompressed) zip with Unix modes in the external attributes, as ditto writes them.
+    private static func zip(_ entries: [Entry]) -> Data {
+        var out = Data(), central = Data()
+        func u16(_ v: Int, _ d: inout Data) { d.append(contentsOf: [UInt8(v & 0xff), UInt8((v >> 8) & 0xff)]) }
+        func u32(_ v: UInt32, _ d: inout Data) { for s in [0, 8, 16, 24] { d.append(UInt8((v >> UInt32(s)) & 0xff)) } }
+        for e in entries {
+            let name = Data(e.name.utf8), crc = crc32(e.data), offset = UInt32(out.count)
+            u32(0x0403_4b50, &out); u16(10, &out); u16(0, &out); u16(0, &out); u16(0, &out); u16(0x21, &out)
+            u32(crc, &out); u32(UInt32(e.data.count), &out); u32(UInt32(e.data.count), &out)
+            u16(name.count, &out); u16(0, &out); out.append(name); out.append(e.data)
+            u32(0x0201_4b50, &central); u16(0x031e, &central); u16(10, &central); u16(0, &central); u16(0, &central)
+            u16(0, &central); u16(0x21, &central); u32(crc, &central); u32(UInt32(e.data.count), &central)
+            u32(UInt32(e.data.count), &central); u16(name.count, &central); u16(0, &central); u16(0, &central)
+            u16(0, &central); u16(0, &central); u32(e.mode << 16, &central); u32(offset, &central); central.append(name)
+        }
+        let cdOffset = UInt32(out.count)
+        out.append(central)
+        u32(0x0605_4b50, &out); u16(0, &out); u16(0, &out); u16(entries.count, &out); u16(entries.count, &out)
+        u32(UInt32(central.count), &out); u32(cdOffset, &out); u16(0, &out)
+        return out
+    }
+
+    private static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xffff_ffff
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = (crc >> 1) ^ (0xedb8_8320 & (0 &- (crc & 1))) }
+        }
+        return ~crc
+    }
+
+    private static func plist(_ dict: [String: Any]) -> Data {
+        (try? PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)) ?? Data()
+    }
+
+    /// A good bundle: the app, its framework's inner relative link, and the appex, with the listing's ids.
+    private static func bundle(appID: String = NativeInstallTests.appID, appexID: String = NativeInstallTests.appexID,
+                               appexExtID: String = NativeInstallTests.id,
+                               extra: [Entry] = []) -> [Entry] {
+        let appPlist = plist(["CFBundleIdentifier": appID, "ProsperExtension": ["id": id]])
+        let appexPlist = plist(["CFBundleIdentifier": appexID,
+                                "EXAppExtensionAttributes": ["ProsperExtension": ["id": appexExtID]]])
+        let base: [Entry] = [
+            .dir("Board.app/"), .dir("Board.app/Contents/"), .dir("Board.app/Contents/MacOS/"),
+            Entry(name: "Board.app/Contents/Info.plist", data: appPlist),
+            Entry(name: "Board.app/Contents/MacOS/Board", data: Data("app".utf8), mode: 0o100755),
+            .dir("Board.app/Contents/Frameworks/"), .dir("Board.app/Contents/Frameworks/Kit.framework/"),
+            .dir("Board.app/Contents/Frameworks/Kit.framework/Versions/"),
+            .dir("Board.app/Contents/Frameworks/Kit.framework/Versions/A/"),
+            .link("Board.app/Contents/Frameworks/Kit.framework/Versions/Current", to: "A"),
+            .link("Board.app/Contents/Frameworks/Kit.framework/Resources", to: "Versions/Current/../A/./"),
+            .dir("Board.app/Contents/Extensions/"), .dir("Board.app/Contents/Extensions/BoardUI.appex/"),
+            .dir("Board.app/Contents/Extensions/BoardUI.appex/Contents/"),
+            Entry(name: "Board.app/Contents/Extensions/BoardUI.appex/Contents/Info.plist", data: appexPlist),
+        ]
+        return base + extra
+    }
+
+    /// Records what the seams were asked; thread-safe (the seams are @Sendable).
+    private final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _archiveCalls = 0
+        private var _requirements: [String] = []
+        var archiveCalls: Int { lock.withLock { _archiveCalls } }
+        var requirements: [String] { lock.withLock { _requirements } }
+        func archived() { lock.withLock { _archiveCalls += 1 } }
+        func required(_ r: String) { lock.withLock { _requirements.append(r) } }
+    }
+
+    private let key = Curve25519.Signing.PrivateKey()
+
+    private func sign(_ message: String, with key: Curve25519.Signing.PrivateKey) -> String {
+        let sig = (try? key.signature(for: Data(message.utf8))) ?? Data()
+        return sig.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// The reply for `archive`: its manifest declares `declared` bytes and `sha` (default: the archive's own), and the
+    /// claim is signed by `signer` (default: the key the seams verify with).
+    private func reply(for archive: Data, declared: Int? = nil, sha: String? = nil, appexID: String? = NativeInstallTests.appexID,
+                       signer: Curve25519.Signing.PrivateKey? = nil) -> MarketClient.NativeDownload {
+        let hash = sha ?? NativeInstall.hex(SHA256.hash(data: archive))
+        let bytes = declared ?? archive.count
+        let manifest = MarketClient.NativeManifest(
+            kind: "native", id: Self.id, title: "Board", version: Self.version, app_bundle_id: Self.appID,
+            appex_bundle_id: appexID, archive: .init(sha256: hash, bytes: bytes))
+        let claim = RemoteInstaller.marketClaimMessage(id: Self.id, version: Self.version, sha256: hash,
+                                                       publisherEmail: "pub_0123456789abcdef", publishedAt: 1_765_000_000)
+        return MarketClient.NativeDownload(
+            id: Self.id, version: Self.version, kind: "native", sha256: hash, signature: sign(claim, with: signer ?? key),
+            publisher_email: "pub_0123456789abcdef", published_at: 1_765_000_000, size: bytes, manifest: manifest,
+            manifest_signature: nil, archive: "/market/archive/\(Self.id)/\(Self.version)")
+    }
+
+    private func seams(_ dl: MarketClient.NativeDownload, serve archive: Data, recorder: Recorder,
+                       code: @escaping @Sendable (URL, String) -> NativeInstall.CodeCheck = { _, _ in .pass },
+                       entitlements: Data? = NativeInstallTests.plist(["com.apple.security.app-sandbox": true])) -> NativeInstall.Seams {
+        let pub = key.publicKey
+        return NativeInstall.Seams(
+            download: { _, _ in dl },
+            archive: { _, _, _ in recorder.archived(); return archive },
+            verifyClaim: { sig, message in
+                guard let s = SupporterToken.b64urlDecode(sig) else { return false }
+                return pub.isValidSignature(s, for: Data(message.utf8))
+            },
+            checkCode: { url, requirement in recorder.required(requirement); return code(url, requirement) },
+            entitlements: { _ in entitlements })
+    }
+
+    private func run(_ entries: [Entry], root: URL, appexID: String? = NativeInstallTests.appexID, recorder: Recorder = Recorder(),
+                     code: @escaping @Sendable (URL, String) -> NativeInstall.CodeCheck = { _, _ in .pass },
+                     entitlements: Data? = NativeInstallTests.plist(["com.apple.security.app-sandbox": true]))
+        async -> Result<NativeInstall.Staged, NativeInstall.Refusal> {
+        let archive = Self.zip(entries)
+        let dl = reply(for: archive, appexID: appexID)
+        return await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
+                                         seams: seams(dl, serve: archive, recorder: recorder, code: code,
+                                                      entitlements: entitlements))
+    }
+
+    /// The refusal of `result`, after checking the temp root holds no work folder (every refusal removes it).
+    private func refusal(_ result: Result<NativeInstall.Staged, NativeInstall.Refusal>, root: URL,
+                         file: StaticString = #filePath, line: UInt = #line) -> NativeInstall.Refusal? {
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        XCTAssertTrue(left.isEmpty, "work folder left: \(left)", file: file, line: line)
+        guard case .failure(let r) = result else { XCTFail("staged, expected a refusal", file: file, line: line); return nil }
+        XCTAssertTrue(r.errorDescription?.hasPrefix("Not installed: ") == true, file: file, line: line)
+        return r
+    }
+
+    // MARK: pass
+
+    /// A good archive stages one .app under the temp root, and both the app and the appex are checked against the route 1
+    /// requirement: Prosper's team, their own identifier, notarized.
+    func testGoodArchiveIsStagedAndEachCodeMeetsTheRoute1Requirement() async throws {
+        let root = tempDir(), rec = Recorder()
+        let result = await run(Self.bundle(), root: root, recorder: rec)
+        guard case .success(let staged) = result else { return XCTFail("refused: \(result)") }
+        XCTAssertEqual(staged.app.lastPathComponent, "Board.app")
+        XCTAssertEqual(staged.manifest.app_bundle_id, Self.appID)
+        XCTAssertTrue(staged.app.path.hasPrefix(root.path + "/" + NativeInstall.workPrefix))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.app.appendingPathComponent("Contents/MacOS/Board").path))
+        let team = "V5XV3994L8"
+        XCTAssertEqual(rec.requirements, [
+            "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(Self.appID)\" and notarized",
+            "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(Self.appexID)\" and notarized",
+        ])
+        XCTAssertEqual(rec.archiveCalls, 1)
+    }
+
+    /// Without an appex id the app alone is checked: one requirement, no appex needed.
+    func testListingWithoutAnAppexChecksTheAppAlone() async throws {
+        let root = tempDir(), rec = Recorder()
+        let result = await run(Self.bundle(), root: root, appexID: nil, recorder: rec)
+        guard case .success = result else { return XCTFail("refused: \(result)") }
+        XCTAssertEqual(rec.requirements.count, 1)
+        XCTAssertTrue(rec.requirements.first?.contains("identifier \"\(Self.appID)\" and notarized") == true)
+    }
+
+    // MARK: step 1
+
+    /// A manifest over 64 MiB is refused from the manifest alone: the archive is never asked for.
+    func testArchiveOverTheCapIsRefusedBeforeItIsRead() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive, declared: NativeInstall.maxArchiveBytes + 1)
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
+                                               seams: seams(dl, serve: archive, recorder: rec))
+        XCTAssertEqual(refusal(result, root: root), .tooLarge(bytes: NativeInstall.maxArchiveBytes + 1))
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// Served bytes one longer than the manifest declares are refused by their count.
+    func testByteCountThatDiffersFromTheManifestIsRefused() async throws {
+        let root = tempDir(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive)
+        let longer = archive + Data([0])
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
+                                               seams: seams(dl, serve: longer, recorder: Recorder()))
+        XCTAssertEqual(refusal(result, root: root), .sizeMismatch(expected: archive.count, got: archive.count + 1))
+    }
+
+    /// Bytes of the declared length whose sha256 is not the manifest's (and the claim's) are refused.
+    func testSha256ThatDiffersFromTheManifestIsRefused() async throws {
+        let root = tempDir(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive, sha: String(repeating: "ab", count: 32))
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
+                                               seams: seams(dl, serve: archive, recorder: Recorder()))
+        XCTAssertEqual(refusal(result, root: root), .sha256Mismatch)
+    }
+
+    /// A claim signed by another key is refused before the archive is read.
+    func testClaimSignedByAnotherKeyIsRefused() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive, signer: Curve25519.Signing.PrivateKey())
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root,
+                                               seams: seams(dl, serve: archive, recorder: rec))
+        XCTAssertEqual(refusal(result, root: root), .badSignature)
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// A reply for another id than the one asked for is refused.
+    func testReplyForAnotherListingIsRefused() async throws {
+        let root = tempDir(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive)
+        let result = await NativeInstall.stage(id: "io.github.example.other", version: Self.version, tempRoot: root,
+                                               seams: seams(dl, serve: archive, recorder: Recorder()))
+        guard case .listingMismatch = refusal(result, root: root) else { return XCTFail("\(result)") }
+    }
+
+    /// The download failing is a refusal with the reason, and nothing is staged.
+    func testDownloadFailureIsRefused() async throws {
+        let root = tempDir()
+        var s = seams(reply(for: Data([1])), serve: Data(), recorder: Recorder())
+        s.download = { _, _ in throw MarketClient.MarketError.http(410, "yanked") }
+        let result = await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root, seams: s)
+        guard case .downloadFailed(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("withdrawn"), why)
+    }
+
+    // MARK: step 2
+
+    /// An entry with a `..` component is refused from the listing, before anything is unpacked.
+    func testDotDotEntryIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [Entry(name: "Board.app/../escaped.txt", data: Data("x".utf8))]), root: root)
+        guard case .unsafeArchive(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.hasPrefix("path traversal"), why)
+    }
+
+    /// An absolute entry is refused from the listing.
+    func testAbsoluteEntryIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [Entry(name: "/tmp/prosper-tests-absolute.txt", data: Data("x".utf8))]),
+                               root: root)
+        guard case .unsafeArchive(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.hasPrefix("absolute path"), why)
+    }
+
+    /// A link whose relative target climbs out of the bundle is refused.
+    func testSymlinkThatClimbsOutOfTheBundleIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [.link("Board.app/Contents/escape", to: "../../outside")]), root: root)
+        guard case .linkLeavesBundle(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("Contents/escape"), why)
+    }
+
+    /// A link with an absolute target is refused.
+    func testSymlinkWithAnAbsoluteTargetIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(extra: [.link("Board.app/Contents/etc", to: "/etc")]), root: root)
+        guard case .linkLeavesBundle = refusal(result, root: root) else { return XCTFail("\(result)") }
+    }
+
+    /// Anything beside the one .app at the top level is refused, as is a top level with no .app.
+    func testTopLevelOtherThanOneAppIsRefused() async throws {
+        let root = tempDir()
+        let two = await run(Self.bundle(extra: [Entry(name: "README.txt", data: Data("x".utf8))]), root: root)
+        guard case .notOneApp(let names) = refusal(two, root: root) else { return XCTFail("\(two)") }
+        XCTAssertEqual(names, "Board.app, README.txt")
+        let none = await run([.dir("Board/"), Entry(name: "Board/x", data: Data("x".utf8))], root: root)
+        guard case .notOneApp = refusal(none, root: root) else { return XCTFail("\(none)") }
+    }
+
+    /// The pure link rule: inside targets pass, absolute, empty and climbing ones do not.
+    func testLinkRuleKeepsTargetsInsideTheBundle() {
+        XCTAssertFalse(NativeInstall.linkLeaves(from: ["Contents", "Frameworks"], target: "../MacOS/Board"))
+        XCTAssertFalse(NativeInstall.linkLeaves(from: ["Contents"], target: "./Resources/../Info.plist"))
+        XCTAssertTrue(NativeInstall.linkLeaves(from: ["Contents"], target: "../../x"))
+        XCTAssertTrue(NativeInstall.linkLeaves(from: [], target: ".."))
+        XCTAssertTrue(NativeInstall.linkLeaves(from: ["Contents"], target: "/Applications"))
+        XCTAssertTrue(NativeInstall.linkLeaves(from: ["Contents"], target: ""))
+    }
+
+    // MARK: steps 3 and 4
+
+    /// The code check failing (ad-hoc, other team or not notarized) refuses with its reason.
+    func testCodeThatFailsTheRequirementIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(), root: root, code: { url, _ in
+            url.pathExtension == "appex" ? .fail("BoardUI.appex: not notarized") : .pass
+        })
+        XCTAssertEqual(refusal(result, root: root), .codeRequirement("BoardUI.appex: not notarized"))
+    }
+
+    /// An appex whose signed entitlements do not hold the sandbox entitlement as true is refused; so is one with none.
+    func testAppexWithoutTheRequiredEntitlementIsRefused() async throws {
+        let root = tempDir()
+        let off = await run(Self.bundle(), root: root, entitlements: Self.plist(["com.apple.security.app-sandbox": false]))
+        guard case .entitlementMissing = refusal(off, root: root) else { return XCTFail("\(off)") }
+        let none = await run(Self.bundle(), root: root, entitlements: nil)
+        guard case .entitlementMissing = refusal(none, root: root) else { return XCTFail("\(none)") }
+    }
+
+    /// An appex whose CFBundleIdentifier is not the listed appex id is not found, and refused.
+    func testAppexBundleIDThatDiffersIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(appexID: "io.github.example.Board.Other"), root: root)
+        guard case .idMismatch(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains(Self.appexID), why)
+    }
+
+    /// An appex whose ProsperExtension.id is not the listing's id is refused.
+    func testAppexProsperExtensionIDThatDiffersIsRefused() async throws {
+        let root = tempDir()
+        let result = await run(Self.bundle(appexExtID: "io.github.example.other"), root: root)
+        guard case .idMismatch(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("ProsperExtension"), why)
+    }
+
+    /// An app whose CFBundleIdentifier is not the listed app id is refused before its code is checked.
+    func testAppBundleIDThatDiffersIsRefused() async throws {
+        let root = tempDir(), rec = Recorder()
+        let result = await run(Self.bundle(appID: "io.github.example.Other"), root: root, recorder: rec)
+        guard case .idMismatch(let why) = refusal(result, root: root) else { return XCTFail("\(result)") }
+        XCTAssertTrue(why.contains("io.github.example.Other"), why)
+        XCTAssertTrue(rec.requirements.isEmpty)
+    }
+
+    /// Every refusal reads as a sentence the user can follow, ending that nothing was changed.
+    func testRefusalTextIsPlain() {
+        XCTAssertEqual(NativeInstall.Refusal.tooLarge(bytes: 70 * 1_048_576).errorDescription,
+                       "Not installed: the archive is 70 MB, over the 64 MB limit. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.badSignature.errorDescription,
+                       "Not installed: the Marketplace signature does not verify. Nothing was changed.")
+    }
+}

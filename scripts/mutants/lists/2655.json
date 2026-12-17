@@ -1,0 +1,94 @@
+{
+ "entry": 2655,
+ "filter": "NativeInstallTests",
+ "mutants": [
+  {
+   "name": "size-cap-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard m.archive.bytes <= maxArchiveBytes else",
+   "new": "guard m.archive.bytes <= Int.max else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testArchiveOverTheCapIsRefusedBeforeItIsRead"
+  },
+  {
+   "name": "size-count-loose",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard data.count == bytes else",
+   "new": "guard data.count >= bytes else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testByteCountThatDiffersFromTheManifestIsRefused"
+  },
+  {
+   "name": "sha256-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard hex(SHA256.hash(data: data)) == dl.manifest.archive.sha256.lowercased() else",
+   "new": "guard hex(SHA256.hash(data: data)) != \"\" else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testSha256ThatDiffersFromTheManifestIsRefused"
+  },
+  {
+   "name": "claim-signature-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard verifyClaim(dl.signature, message) else",
+   "new": "guard verifyClaim(dl.signature, message) || true else",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testClaimSignedByAnotherKeyIsRefused"
+  },
+  {
+   "name": "dotdot-entry-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "if let why = RemoteInstaller.unsafeEntryReason(entry) {",
+   "new": "if let why = RemoteInstaller.unsafeEntryReason(entry), why.isEmpty {",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testDotDotEntryIsRefused"
+  },
+  {
+   "name": "link-escape-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "if linkLeaves(from: rel, target: target) {",
+   "new": "if linkLeaves(from: rel, target: target) && rel.isEmpty && rel.count > 0 {",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testSymlinkThatClimbsOutOfTheBundleIsRefused"
+  },
+  {
+   "name": "link-climb-past-root",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard !stack.isEmpty else { return true }",
+   "new": "guard !stack.isEmpty else { continue }",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testLinkRuleKeepsTargetsInsideTheBundle"
+  },
+  {
+   "name": "requirement-identifier-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": " and identifier \\\"\\(identifier)\\\"",
+   "new": "",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testGoodArchiveIsStagedAndEachCodeMeetsTheRoute1Requirement"
+  },
+  {
+   "name": "requirement-notarized-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": " and notarized\"",
+   "new": "\"",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testGoodArchiveIsStagedAndEachCodeMeetsTheRoute1Requirement"
+  },
+  {
+   "name": "entitlement-key-renamed",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "\"com.apple.security.app-",
+   "new": "\"com.apple.security.app-x-",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testGoodArchiveIsStagedAndEachCodeMeetsTheRoute1Requirement"
+  },
+  {
+   "name": "entitlement-value-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "return value == true",
+   "new": "return value == true || value == false",
+   "expect": "killed",
+   "note": "caught by NativeInstallTests/testAppexWithoutTheRequiredEntitlementIsRefused"
+  }
+ ]
+}

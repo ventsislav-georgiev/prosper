@@ -1,0 +1,342 @@
+import CryptoKit
+import Foundation
+import ProsperEngineKernel
+import ProsperExtensionKit
+import Security
+
+/// #2655 (Ext v2 8b1): the first four steps of the Marketplace native install path (docs/extension-api-v2.md section 7,
+/// "Install path (checks before the first launch)"): download and verify, unpack into a staging folder, the route 1 code
+/// requirement, then the appex's entitlement and the ids. The output is a verified staged bundle in a work folder under
+/// `tempRoot`, or a refusal with its reason (the work folder removed). Nothing is moved into ~/Applications, registered
+/// with LaunchServices or shown: that is #2718.
+///
+/// What is signed: the Marketplace's Ed25519 claim (`RemoteInstaller.marketClaimMessage`: id, version, archive sha256,
+/// publisher, published_at), verified with the key that verifies every Marketplace download. The manifest's own
+/// `archive.sha256`, `archive.bytes`, `id` and `version` must equal what the claim and the reply carry, so the archive
+/// bytes are bound to the signature through the sha256. The manifest's bundle ids are not in the claim; they are what
+/// the code requirement pins, under Prosper's team and notarized. `manifest_signature` is opaque until 8c defines it.
+enum NativeInstall {
+    /// The native archive cap (server/src/market.ts NATIVE_MAX_BYTES).
+    static let maxArchiveBytes = 64 * 1_048_576
+    /// The entitlement the appex must hold as true (section 3, item (b)).
+    static let requiredEntitlement = "com.apple.security.app-sandbox"
+    /// Every staging work folder starts with this (a RemoteInstaller.workPrefixes prefix, so its cleanup takes it).
+    static let workPrefix = "prosper-market-native-"
+
+    enum Refusal: Error, LocalizedError, Equatable {
+        case downloadFailed(String)
+        /// The reply is not the native version asked for (kind, id, version, or a claim that disagrees with the manifest).
+        case listingMismatch(String)
+        case tooLarge(bytes: Int)
+        case sizeMismatch(expected: Int, got: Int)
+        case sha256Mismatch
+        case badSignature
+        /// An absolute path, a `..` component, or an entry that is not a file, folder or link.
+        case unsafeArchive(String)
+        case linkLeavesBundle(String)
+        case notOneApp(String)
+        case unpackFailed(String)
+        case codeRequirement(String)
+        case entitlementMissing(String)
+        case idMismatch(String)
+
+        var errorDescription: String? {
+            let why: String
+            switch self {
+            case .downloadFailed(let m): why = "the download failed: \(m)."
+            case .listingMismatch(let m): why = "the Marketplace reply does not match the listing: \(m)."
+            case .tooLarge(let bytes):
+                why = "the archive is \(bytes / 1_048_576) MB, over the \(NativeInstall.maxArchiveBytes / 1_048_576) MB limit."
+            case .sizeMismatch(let expected, let got):
+                why = "the archive is \(got) bytes, but the Marketplace lists \(expected) bytes."
+            case .sha256Mismatch: why = "the archive's checksum does not match the Marketplace's."
+            case .badSignature: why = "the Marketplace signature does not verify."
+            case .unsafeArchive(let m): why = "the archive holds an unsafe entry: \(m)."
+            case .linkLeavesBundle(let m): why = "the archive holds a link that leads outside the app: \(m)."
+            case .notOneApp(let m): why = "the archive must hold exactly one app at its top level: \(m)."
+            case .unpackFailed(let m): why = "the archive could not be unpacked: \(m)."
+            case .codeRequirement(let m): why = "the code signature is not the Marketplace's: \(m)."
+            case .entitlementMissing(let m): why = "the app extension is not sandboxed: \(m)."
+            case .idMismatch(let m): why = "\(m)."
+            }
+            return "Not installed: " + why + " Nothing was changed."
+        }
+    }
+
+    /// A code requirement check: pass, or fail with a reason the user can read.
+    enum CodeCheck: Equatable, Sendable {
+        case pass
+        case fail(String)
+    }
+
+    /// The I/O of the install path, each replaceable by a row (no network, no real signature in a test).
+    struct Seams: Sendable {
+        var download: @Sendable (_ id: String, _ version: String) async throws -> MarketClient.NativeDownload
+        var archive: @Sendable (_ id: String, _ version: String, _ maxBytes: Int) async throws -> Data
+        var verifyClaim: @Sendable (_ signatureB64URL: String, _ message: String) -> Bool
+        var checkCode: @Sendable (_ code: URL, _ requirement: String) -> CodeCheck
+        /// The signed entitlements of the code at the URL, as a property list; nil when they cannot be read.
+        var entitlements: @Sendable (_ code: URL) -> Data?
+
+        static let live = Seams(
+            download: { try await MarketClient.nativeDownload(id: $0, version: $1) },
+            archive: { try await MarketClient.nativeArchive(id: $0, version: $1, maxBytes: $2) },
+            verifyClaim: { SupporterToken.verifyDetached(signatureB64URL: $0, message: $1) },
+            checkCode: { NativeInstall.liveCheckCode($0, requirement: $1) },
+            entitlements: { NativeInstall.liveEntitlements($0) })
+    }
+
+    /// A verified staged bundle: the `.app` inside `work` (a direct child of the temp root), and the checked manifest.
+    struct Staged: Equatable, Sendable {
+        let app: URL
+        let work: URL
+        let manifest: MarketClient.NativeManifest
+    }
+
+    // MARK: - the path
+
+    static func stage(id: String, version: String, tempRoot: URL = FileManager.default.temporaryDirectory,
+                      seams: Seams = .live) async -> Result<Staged, Refusal> {
+        // Step 1: the signed claim and the manifest, then the bytes.
+        let dl: MarketClient.NativeDownload
+        do { dl = try await seams.download(id, version) } catch { return .failure(.downloadFailed(describe(error))) }
+        if let refusal = checkReply(dl, id: id, version: version, verifyClaim: seams.verifyClaim) { return .failure(refusal) }
+        let bytes = dl.manifest.archive.bytes
+        let data: Data
+        do { data = try await seams.archive(id, version, bytes) } catch {
+            if let e = error as? RemoteInstaller.InstallError, case .unsafeArchive = e { return .failure(.sizeMismatch(expected: bytes, got: bytes + 1)) }
+            return .failure(.downloadFailed(describe(error)))
+        }
+        guard data.count == bytes else { return .failure(.sizeMismatch(expected: bytes, got: data.count)) }
+        guard hex(SHA256.hash(data: data)) == dl.manifest.archive.sha256.lowercased() else { return .failure(.sha256Mismatch) }
+
+        // Step 2: unpack into a fresh work folder.
+        let work = tempRoot.appendingPathComponent(workPrefix + UUID().uuidString, isDirectory: true)
+        let staged: Result<Staged, Refusal>
+        do {
+            let app = try unpack(data, into: work)
+            // Steps 3 and 4.
+            if let refusal = checkBundle(app, manifest: dl.manifest, seams: seams) {
+                staged = .failure(refusal)
+            } else {
+                staged = .success(Staged(app: app, work: work, manifest: dl.manifest))
+            }
+        } catch let refusal as Refusal {
+            staged = .failure(refusal)
+        } catch {
+            staged = .failure(.unpackFailed(describe(error)))
+        }
+        if case .failure = staged { RemoteInstaller.removeWorkFolder(work, tempRoot: tempRoot) }
+        return staged
+    }
+
+    /// Step 1 before any byte of the archive is read: the reply is the native version asked for, its claim agrees with
+    /// its manifest, the manifest's size is within the cap, and the claim's signature verifies.
+    static func checkReply(_ dl: MarketClient.NativeDownload, id: String, version: String,
+                           verifyClaim: (String, String) -> Bool) -> Refusal? {
+        let m = dl.manifest
+        guard dl.kind == "native", m.kind == "native" else { return .listingMismatch("not a native app") }
+        guard dl.id == id, dl.version == version, m.id == id, m.version == version else {
+            return .listingMismatch("served \(OutsideText.shown(m.id, max: 128))@\(OutsideText.shown(m.version, max: 32))")
+        }
+        guard m.archive.bytes >= 1 else { return .listingMismatch("no archive size") }
+        guard m.archive.bytes <= maxArchiveBytes else { return .tooLarge(bytes: m.archive.bytes) }
+        guard dl.size == m.archive.bytes, dl.sha256.lowercased() == m.archive.sha256.lowercased() else {
+            return .listingMismatch("the signed archive is not the manifest's")
+        }
+        let message = RemoteInstaller.marketClaimMessage(id: dl.id, version: dl.version, sha256: dl.sha256,
+                                                         publisherEmail: dl.publisher_email, publishedAt: dl.published_at)
+        guard verifyClaim(dl.signature, message) else { return .badSignature }
+        return nil
+    }
+
+    // MARK: - step 2: unpack
+
+    /// Writes the zip into `work`, refuses an absolute or `..` entry from its listing, unpacks it into `work/staging`,
+    /// then holds the tree to exactly one top-level `.app` whose links all stay inside it. The `.app` URL, or a throw.
+    static func unpack(_ data: Data, into work: URL) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let zip = work.appendingPathComponent("archive.zip")
+        try data.write(to: zip)
+        let listing = try RemoteInstaller.runDraining(["-tf", zip.path], captureOut: true)
+        guard listing.status == 0 else { throw Refusal.unpackFailed(OutsideText.shown(listing.err, max: 160)) }
+        for raw in String(decoding: listing.out, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let entry = String(raw)
+            if let why = RemoteInstaller.unsafeEntryReason(entry) {
+                throw Refusal.unsafeArchive("\(why): \(RemoteInstaller.shownName(entry))")
+            }
+        }
+        let staging = work.appendingPathComponent("staging", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let run = try RemoteInstaller.runDraining(["-xf", zip.path, "-C", staging.path], captureOut: false)
+        guard run.status == 0 else { throw Refusal.unpackFailed(OutsideText.shown(run.err, max: 160)) }
+        let top = try RemoteInstaller.entries(staging)
+        guard top.count == 1, let only = top.first, only.type == S_IFDIR, only.name.hasSuffix(".app") else {
+            let names = top.map { RemoteInstaller.shownName($0.name) }.sorted().joined(separator: ", ")
+            throw Refusal.notOneApp(names.isEmpty ? "it is empty" : names)
+        }
+        let app = staging.appendingPathComponent(only.name, isDirectory: true)
+        try checkTree(app, rel: [])
+        return app
+    }
+
+    /// Every entry below the bundle: a link must stay inside it (`linkLeaves`), and anything that is not a file, a
+    /// folder or a link is refused. Folders are entered, links never followed.
+    static func checkTree(_ dir: URL, rel: [String]) throws {
+        for (name, type) in try RemoteInstaller.entries(dir) {
+            let url = dir.appendingPathComponent(name)
+            if type == S_IFLNK {
+                let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) ?? "/"
+                if linkLeaves(from: rel, target: target) {
+                    throw Refusal.linkLeavesBundle("\(RemoteInstaller.shownName((rel + [name]).joined(separator: "/"))) -> "
+                        + RemoteInstaller.shownName(target))
+                }
+            } else if type == S_IFDIR {
+                try checkTree(url, rel: rel + [name])
+            } else if let why = RemoteInstaller.notFileReason(name, type: type) {
+                throw Refusal.unsafeArchive(why)
+            }
+        }
+    }
+
+    /// True when a link in the folder `rel` (components below the bundle root) with `target` resolves outside the bundle:
+    /// an absolute or empty target, or more `..` than the folders above it. Every link is checked, so a chain of links
+    /// stays inside too.
+    static func linkLeaves(from rel: [String], target: String) -> Bool {
+        guard !target.isEmpty, !target.hasPrefix("/") else { return true }
+        var stack = rel
+        for part in target.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                guard !stack.isEmpty else { return true }
+                stack.removeLast()
+            } else {
+                stack.append(String(part))
+            }
+        }
+        return false
+    }
+
+    // MARK: - steps 3 and 4: the code and the ids
+
+    /// The route 1 requirement for `identifier` under Prosper's team; nil when the id is not a bundle id a record may
+    /// carry (ExtensionPeerRequirement.validBundleID) or the team is not a team id.
+    static func requirement(team: String = ProsperExtensionXPC.hostTeamID, identifier: String) -> String? {
+        guard ExtensionPeerRequirement.validTeam(team), ExtensionPeerRequirement.validBundleID(identifier) else { return nil }
+        return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(identifier)\" and notarized"
+    }
+
+    /// The staged bundle against the manifest: the app's id and code, then (with an appex id) the appex's id, code,
+    /// entitlement and the `ProsperExtension.id` of its plist. nil: every check passed.
+    static func checkBundle(_ app: URL, manifest m: MarketClient.NativeManifest, seams: Seams) -> Refusal? {
+        guard let appPlist = plist(app) else { return .idMismatch("the app has no readable Info.plist") }
+        let appID = appPlist["CFBundleIdentifier"] as? String
+        guard appID == m.app_bundle_id else {
+            return .idMismatch("the app's bundle id \"\(OutsideText.shown(appID ?? "", max: 128))\" is not the listed "
+                + "\"\(OutsideText.shown(m.app_bundle_id, max: 128))\"")
+        }
+        // Mode (b): the app's own ProsperExtension dict, when it has one, names the listing's id.
+        let appExtID = (appPlist[ModeBAddFlow.manifestKey] as? [String: Any])?["id"] as? String
+        if appPlist[ModeBAddFlow.manifestKey] != nil || m.appex_bundle_id == nil, appExtID != m.id {
+            return .idMismatch("the app's ProsperExtension id \"\(OutsideText.shown(appExtID ?? "", max: 128))\" is not "
+                + "\"\(OutsideText.shown(m.id, max: 128))\"")
+        }
+        if let refusal = checkCode(app, identifier: m.app_bundle_id, seams: seams) { return refusal }
+        guard let appexID = m.appex_bundle_id else { return nil }
+
+        guard let appex = findAppex(in: app, bundleID: appexID) else {
+            return .idMismatch("no app extension in the app has the listed bundle id \"\(OutsideText.shown(appexID, max: 128))\"")
+        }
+        if let refusal = checkCode(appex, identifier: appexID, seams: seams) { return refusal }
+        guard hasEntitlement(seams.entitlements(appex)) else {
+            return .entitlementMissing("\(requiredEntitlement) is not true in its signature")
+        }
+        let attrs = plist(appex)?["EXAppExtensionAttributes"] as? [String: Any]
+        let appexExtID = (attrs?[ModeBAddFlow.manifestKey] as? [String: Any])?["id"] as? String
+        guard appexExtID == m.id else {
+            return .idMismatch("the app extension's ProsperExtension id \"\(OutsideText.shown(appexExtID ?? "", max: 128))\" "
+                + "is not \"\(OutsideText.shown(m.id, max: 128))\"")
+        }
+        return nil
+    }
+
+    static func checkCode(_ code: URL, identifier: String, seams: Seams) -> Refusal? {
+        guard let text = requirement(identifier: identifier) else {
+            return .codeRequirement("\"\(OutsideText.shown(identifier, max: 128))\" is not a usable bundle id")
+        }
+        if case .fail(let why) = seams.checkCode(code, text) { return .codeRequirement(why) }
+        return nil
+    }
+
+    /// True only when the signed entitlements hold `requiredEntitlement` as the boolean true.
+    static func hasEntitlement(_ data: Data?) -> Bool {
+        guard let data, let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let value = dict[requiredEntitlement] as? Bool else { return false }
+        return value == true
+    }
+
+    /// The appex in `Contents/Extensions` or `Contents/PlugIns` whose Info.plist names `bundleID`; links are not entered.
+    static func findAppex(in app: URL, bundleID: String) -> URL? {
+        for folder in ["Contents/Extensions", "Contents/PlugIns"] {
+            let dir = app.appendingPathComponent(folder, isDirectory: true)
+            guard let list = try? RemoteInstaller.entries(dir) else { continue }
+            for (name, type) in list.sorted(by: { $0.name < $1.name }) where type == S_IFDIR && name.hasSuffix(".appex") {
+                let appex = dir.appendingPathComponent(name, isDirectory: true)
+                if plist(appex)?["CFBundleIdentifier"] as? String == bundleID { return appex }
+            }
+        }
+        return nil
+    }
+
+    /// `<bundle>/Contents/Info.plist` as a dictionary, read only when it is a plain file of at most
+    /// ModeBAddFlow.plistMaxBytes (lstat: a link is not read).
+    static func plist(_ bundle: URL) -> [String: Any]? {
+        let url = bundle.appendingPathComponent("Contents/Info.plist")
+        var st = stat()
+        guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= off_t(ModeBAddFlow.plistMaxBytes),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    }
+
+    // MARK: - the live seams (never run by a row)
+
+    /// SecStaticCodeCheckValidity with the requirement (strict, every architecture, nested code), as
+    /// ModeBAddFlow.readSignature and meetsPin check.
+    nonisolated static func liveCheckCode(_ code: URL, requirement text: String) -> CodeCheck {
+        var sc: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(code as CFURL, [], &sc) == errSecSuccess, let sc else { return .fail("it is not signed code") }
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
+            return .fail("the requirement does not compile")
+        }
+        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        let status = SecStaticCodeCheckValidity(sc, strict, requirement)
+        guard status == errSecSuccess else {
+            let reason = SecCopyErrorMessageString(status, nil).map { $0 as String } ?? "error \(status)"
+            return .fail("\(code.lastPathComponent): \(OutsideText.shown(reason, max: 160))")
+        }
+        return .pass
+    }
+
+    /// The signed entitlements (kSecCodeInfoEntitlementsDict) as a binary property list.
+    nonisolated static func liveEntitlements(_ code: URL) -> Data? {
+        var sc: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(code as CFURL, [], &sc) == errSecSuccess, let sc else { return nil }
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSRequirementInformation)
+        guard SecCodeCopySigningInformation(sc, flags, &info) == errSecSuccess, let d = info as? [String: Any],
+              let ents = d[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else { return nil }
+        return try? PropertyListSerialization.data(fromPropertyList: ents, format: .binary, options: 0)
+    }
+
+    // MARK: - helpers
+
+    static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
+        digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        OutsideText.shown((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, max: 160)
+    }
+}

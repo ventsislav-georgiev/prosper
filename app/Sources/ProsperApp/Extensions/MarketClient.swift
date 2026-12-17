@@ -83,6 +83,41 @@ enum MarketClient {
         let blob: String   // base64 gzipped tarball
     }
 
+    /// #2655: a native version's manifest as the server stores it (docs/extension-api-v2.md section 7). Fields this build
+    /// does not check (source, min_macos and the rest) are not decoded.
+    struct NativeManifest: Codable, Sendable, Equatable {
+        struct Archive: Codable, Sendable, Equatable {
+            let sha256: String
+            let bytes: Int
+        }
+        let kind: String
+        let id: String
+        let title: String
+        let version: String
+        let app_bundle_id: String
+        var appex_bundle_id: String? = nil
+        var min_prosper: String? = nil
+        var grants: [String]? = nil
+        let archive: Archive
+    }
+
+    /// #2655: the download reply of a native version (server/src/market.ts `download`): the signed claim (id, version,
+    /// sha256, publisher_email, published_at, signed as `RemoteInstaller.marketClaimMessage`), the stored size, the
+    /// manifest, the publisher's manifest signature (opaque until 8c) and the archive's path. No bytes.
+    struct NativeDownload: Codable, Sendable, Equatable {
+        let id: String
+        let version: String
+        let kind: String
+        let sha256: String
+        let signature: String
+        let publisher_email: String
+        let published_at: Int
+        let size: Int
+        let manifest: NativeManifest
+        var manifest_signature: String? = nil
+        let archive: String
+    }
+
     enum MarketError: Error, LocalizedError {
         case notSignedIn
         case http(Int, String?)
@@ -180,6 +215,25 @@ enum MarketClient {
         guard code < 300 else { throw MarketError.http(code, errorText(data)) }
         guard let dl = try? JSONDecoder().decode(Download.self, from: data) else { throw MarketError.decode }
         return dl
+    }
+
+    /// #2655: a native version's signed claim and manifest (the same route as `download`; a native row answers no blob).
+    static func nativeDownload(id: String, version: String) async throws -> NativeDownload {
+        let (data, code) = try await get(base("/market/download/\(id)/\(version)"))
+        guard code < 300 else { throw MarketError.http(code, errorText(data)) }
+        guard let dl = try? JSONDecoder().decode(NativeDownload.self, from: data) else { throw MarketError.decode }
+        return dl
+    }
+
+    /// #2655: a native version's archive bytes, read at most `maxBytes` (RemoteInstaller.capped throws at the first byte
+    /// past it). The path is built from the id and version asked for, never from the reply's `archive` field.
+    static func nativeArchive(id: String, version: String, maxBytes: Int) async throws -> Data {
+        var r = URLRequest(url: base("/market/archive/\(id)/\(version)"))
+        r.timeoutInterval = 30
+        let (stream, resp) = try await URLSession.shared.bytes(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code < 300 else { throw MarketError.http(code, nil) }
+        return try await RemoteInstaller.capped(stream, max: maxBytes)
     }
 
     // MARK: - Authenticated writes
