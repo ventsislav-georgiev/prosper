@@ -39,8 +39,8 @@ tag from the now-released section and put it on the new top draft.
   ones you use. Pin the minor version: `.package(url: "https://github.com/ventsislav-georgiev/prosper",
   .upToNextMinor(from: "2.201.0"))`. The engine API may still change in a minor release, and every release names such
   a change here (or says "no changes").
-- Call `engine.stop()` before dropping an `Engine`: a dropped engine leaves its session feed and the pool's proxy
-  running.
+- Call `engine.stop()` before dropping an `Engine`: a dropped engine stops nothing it started (the pool's proxy, the
+  session feed's dch follow processes) and leaves the DCH settings it changed in place.
 - Not in this release: listing a session's X-ray questions (`XrayReader.questions`) and its transcript entries
   (`TranscriptReader.entries`). A host can answer a question by its id, and `SessionRow.questions` gives the count.
 - Sample host: `Examples/EngineHost`.

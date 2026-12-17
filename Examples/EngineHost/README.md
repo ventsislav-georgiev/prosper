@@ -32,7 +32,8 @@ rows are Prosper.app's and never reach a host. The host names no pool keeper: it
 Per session it also prints the pending prompt, if any, and (#2709) the open X-ray question count its row carries, the
 number of X-ray refs (`engine.xrayReader`) and the open pull requests' labels (`engine.transcriptReader`). It never
 answers, starts or stops anything. It calls `engine.stop()` before it exits: a host stops its engine before dropping
-it, since a dropped engine leaves its session feed and the pool's proxy running.
+it, since a dropped engine stops nothing it started (the pool's proxy, the session feed's dch follow processes) and
+leaves the DCH settings it changed in place.
 
 Only with `--terminal <session name>` (#2705) it also opens that session's terminal: a `TerminalView` (ProsperTerminal,
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,

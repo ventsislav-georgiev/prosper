@@ -14,7 +14,8 @@ import PackageDescription
 // dependency. Its swift-crypto dependency is linked on Windows and Linux only (app/Core/Package.swift), so this
 // macOS-only manifest leaves it out.
 //
-// Access stays `package` for now: the products exist, the public API comes with #2645.
+// Hosts reach only each product's `public` API (#2704-#2714); everything else stays `package`. Versioned with the app
+// (v2.x tags); hosts pin .upToNextMinor, and each CHANGELOG section's Engine part names any API change (#2645).
 let package = Package(
     name: "ProsperEngine",
     platforms: [
