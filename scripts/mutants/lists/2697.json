@@ -1,6 +1,6 @@
 {
  "entry": 2697,
- "filter": "AgentStatsTests/testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree|AgentTerminalColoursTests|AgentTerminalFileLinkTests|AgentTerminalTests|AgentWindowD1Tests/testDrawerCloseGivesTheKeysToTheFocusedTerminal|AgentWindowD1Tests/testNewSessionKeys|AgentWindowD1Tests/testPaneDropRouting|AgentWindowD1Tests/testRetheme891|TerminalTargetTests/testTheAppFillsTheViewsHooks|TerminalTargetTests/testTheLookFillsTheConfigAndTheTheme|TerminalTargetTests/testTheViewsHooksAreInertByDefault|XrayGridMarksTests|XrayHoverTests|XrayHoverTests/testEveryRefKindOpensItsCardOnCommandClick|XrayRemoteMarksTests/testKeystrokeDismissesTheRecap|XrayTerminalRefTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "filter": "AgentStatsTests/testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree|AgentTerminalColoursTests|AgentTerminalFileLinkTests|AgentTerminalTests|AgentWindowD1Tests/testDrawerCloseGivesTheKeysToTheFocusedTerminal|AgentWindowD1Tests/testNewSessionKeys|AgentWindowD1Tests/testPaneDropRouting|AgentWindowD1Tests/testRetheme891|TerminalTargetTests/testTheAppFillsTheViewsHooks|TerminalTargetTests/testTheAppsKeysElsewhereIsTheAgentsSidebar|TerminalTargetTests/testTheLookFillsTheConfigAndTheTheme|TerminalTargetTests/testTheViewsHooksAreInertByDefault|XrayGridMarksTests|XrayHoverTests|XrayHoverTests/testEveryRefKindOpensItsCardOnCommandClick|XrayRemoteMarksTests/testKeystrokeDismissesTheRecap|XrayTerminalRefTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
  "mutants": [
   {
    "name": "H1-overlay-not-attached",
@@ -160,7 +160,7 @@
    "old": "v.keysElsewhere = { ($0 as? AgentsNSWindow)?.sidebarFocused == true }",
    "new": "v.keysElsewhere = { _ in false }",
    "expect": "killed",
-   "note": "the sidebar arm of the returning-view gate (#2272); a survivor means no row holds it"
+   "note": "TerminalTargetTests.testTheAppsKeysElsewhereIsTheAgentsSidebar: the Agents window with its sidebar holding the keys reads as keys elsewhere (#2272 sidebar arm, #2720)"
   },
   {
    "name": "A6-fill-chord",

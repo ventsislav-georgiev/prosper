@@ -80,7 +80,7 @@
    "old": "            v?.owner = self\n            if let v { view = v }\n",
    "new": "            v?.owner = self\n",
    "expect": "killed",
-   "note": "AgentTerminalKeepTests (a kept session shown again: its host view is the controller's view; focus and marks follow it)"
+   "note": "AgentTerminalKeepTests.testRestoreHandsTheKeptViewBackBeforeAnyMount: after the switch back the controller's view is nil, not the kept view (#2720)"
   }
  ]
 }

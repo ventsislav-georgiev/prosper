@@ -654,6 +654,29 @@ final class AgentTerminalKeepTests: XCTestCase {
         XCTAssertTrue(win.firstResponder === v, "the keys stay where they were")
     }
 
+    /// #1782 (#2720): a kept session shown again hands its own host view back to the controller in the restore itself,
+    /// before any mount: the controller's view (focus, the X-ray follow, the drain's marks, the refocus) is that view,
+    /// owned by it. Old line that makes it red: the core's restoring hook without `if let v { view = v }`.
+    @MainActor
+    func testRestoreHandsTheKeptViewBackBeforeAnyMount() {
+        let rig = AgentTerminalTests.Rig(keep: AgentTerminalController.keptSessions)
+        let c = rig.c, a = Self.key("api"), b = Self.key("api-qa")
+        defer { c.attach(nil) }
+        c.attach(a)
+        let va = c.hostView()   // what AgentTerminalRepresentable.mount does, minus the slot: no window
+        va.owner = c
+        c.view = va
+        rig.grid(100, 30)
+        XCTAssertEqual(c.phase, .live)
+        c.attach(b)
+        XCTAssertEqual(c.keptKeys, [a])
+        XCTAssertTrue(c.view == nil && va.owner == nil, "kept: the controller lets a's view go")
+        c.attach(a)
+        XCTAssertEqual(rig.requests.count, 2, "a came back kept: no new client")
+        XCTAssertTrue(c.view === va, "a's own view is the controller's again, before any mount")
+        XCTAssertTrue(va.owner === c, "and it calls this controller")
+    }
+
     /// #1889: a keep with no session after it (the window closed: attach(nil, .keep)), then a session that was not kept
     /// (the window back on another one): that attach's detach must not unwire the kept session's writer. Back on the kept
     /// one, a key typed on its surface (the screen's write) reaches its own client, as before the close.

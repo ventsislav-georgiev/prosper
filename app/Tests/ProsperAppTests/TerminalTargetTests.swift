@@ -469,6 +469,24 @@ final class TerminalTargetTests: XCTestCase {
         XCTAssertTrue(v.hostOwner == nil)
     }
 
+    /// #2272 (#2720): the app's keysElsewhere is the Agents window's sidebar: a window whose sidebar holds the keys (one
+    /// with no model counts as the sidebar, AgentsNSWindow.sidebarFocused) keeps them from a returning view; any other
+    /// window does not. Old line that makes it red: make without `v.keysElsewhere = { ... sidebarFocused == true }`.
+    @MainActor func testTheAppsKeysElsewhereIsTheAgentsSidebar() {
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let agents = AgentsNSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+                                    backing: .buffered, defer: true)
+        agents.isReleasedWhenClosed = false
+        let plain = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+                             backing: .buffered, defer: true)
+        plain.isReleasedWhenClosed = false
+        defer { agents.close(); plain.close() }
+        XCTAssertTrue(agents.sidebarFocused, "premise: no model, the sidebar holds the keys")
+        XCTAssertTrue(v.keysElsewhere(agents), "the Agents window's sidebar has the keys: a returning view takes none")
+        XCTAssertFalse(v.keysElsewhere(plain), "another window: nothing holds them on purpose")
+        XCTAssertFalse(agents.isVisible || plain.isVisible, "never shown")
+    }
+
     /// TerminalLook: a look's font, cursor and replacing lines reach the config; the rules are the same for every look;
     /// replacing lines take the theme away; Prosper's fill is its vivid palette in Display P3.
     @MainActor func testTheLookFillsTheConfigAndTheTheme() {
