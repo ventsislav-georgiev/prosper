@@ -17,7 +17,7 @@ final class XrayStdinTests: XCTestCase {
 
     /// #2711: past stdinMax nothing runs (no pid, -1). Red without the cap check (cat runs, status 0).
     func testOverStdinMaxRunsNothing() {
-        XCTAssertEqual(DchCommand.stdinMax, 64 * 1024)
+        XCTAssertEqual(DchCommand.stdinMax, 16 * 1024, "at most one fresh pipe buffer: the writer never blocks")
         var pids = 0
         let r = DchCommand.runCapturingBoth(args: ["-c", "exec /bin/cat"], env: [:], path: "/bin/sh", onPid: { _ in pids += 1 },
                                             stdin: Data(repeating: 0x61, count: DchCommand.stdinMax + 1))
@@ -25,7 +25,7 @@ final class XrayStdinTests: XCTestCase {
         XCTAssertEqual(pids, 0, "nothing spawned")
     }
 
-    /// #2711: over PIPE_BUF up to stdinMax reaches the child whole (513, 4001 and 64 KiB: past one pipe buffer, so the
+    /// #2711: over PIPE_BUF up to stdinMax reaches the child whole (513, 4001 and 16 KiB: past PIPE_BUF, so the
     /// write must not block the reader of stdout). Red with the old PIPE_BUF cap (-1) or without the writer's close (cat
     /// never ends: -1 at the 5 s bound).
     func testStdinOverPipeBufReachesTheChild() {
@@ -57,14 +57,44 @@ final class XrayStdinTests: XCTestCase {
     }
 
     /// #2711: a child that exits without reading its stdin returns its own status at once (the write ends with EPIPE:
-    /// F_SETNOSIGPIPE, no SIGPIPE here; not a -1). 64 KiB, so the write cannot fit the pipe and must see the exit.
-    /// Red without our read end's close (the writer blocks: -1 at the bound) or if EPIPE counted as a failure (-1).
+    /// F_SETNOSIGPIPE, no SIGPIPE here; not a -1). onPid (called before the writer starts) waits until the child is
+    /// gone, so the write meets a pipe with no reader at all: EPIPE every run, given Foundation closed our read end
+    /// (testFoundationClosesThePipesReadEndInTheParent). Red without F_SETNOSIGPIPE (SIGPIPE ends xctest) or if EPIPE
+    /// counted as a failure (-1).
     func testAChildThatNeverReadsReturnsItsStatus() {
         let started = Date()
-        let r = XrayPanels.runBounded(XrayChild(), "/bin/sh", ["-c", "exit 7"], [:], timeout: 5,
-                                      stdin: Data(repeating: 0x61, count: DchCommand.stdinMax))
+        var gone = false
+        let r = DchCommand.runCapturingBoth(args: ["-c", "exit 7"], env: [:], path: "/bin/sh", onPid: { pid in
+            let until = Date().addingTimeInterval(3)
+            while Date() < until { if kill(pid, 0) != 0 { gone = true; break }; usleep(10_000) }
+        }, stdin: Data(repeating: 0x61, count: DchCommand.stdinMax))
+        XCTAssertTrue(gone, "the child exited and was reaped before the write")
         XCTAssertEqual(r.status, 7)
         XCTAssertLessThan(Date().timeIntervalSince(started), 4, "no hang")
+    }
+
+    /// #2711 (q1788 n1): runCapturingBoth hands stdin to Process as a Pipe and never closes an fd by number, which
+    /// relies on Foundation closing the parent's copy of the read end after the spawn. Pinned here: once the child
+    /// exited, a write to the write end sees EPIPE (no reader left). Red if Foundation kept the read end open (the write
+    /// lands in the buffer and returns 1).
+    func testFoundationClosesThePipesReadEndInTheParent() throws {
+        let pipe = Pipe()
+        let w = pipe.fileHandleForWriting
+        XCTAssertEqual(fcntl(w.fileDescriptor, F_SETNOSIGPIPE, 1), 0)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "exit 0"]
+        p.standardInput = pipe
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        p.waitUntilExit()
+        var byte: UInt8 = 0x61
+        let n = Darwin.write(w.fileDescriptor, &byte, 1)
+        let e = errno
+        try? w.close()
+        XCTAssertEqual(n, -1)
+        XCTAssertEqual(e, EPIPE)
     }
 
     /// #2711: writeAll returns true for EPIPE (the child's choice) and false for any other failure (a closed fd: -1).

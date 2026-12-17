@@ -655,7 +655,7 @@ package enum DchCommand {
     /// #2711: written after the spawn by a writer thread (a write past PIPE_BUF can block until the child reads; the
     /// caller never does), so up to `stdinMax` bytes run; over it nothing runs (-1). The write end has F_SETNOSIGPIPE: a
     /// child that exits without reading ends the write with EPIPE (its status comes back), never SIGPIPE in Prosper; any
-    /// other write failure, or a pipe that cannot be made, is -1.
+    /// other write failure, or a write end that cannot take F_SETNOSIGPIPE, is -1 (nothing runs for the latter).
     package static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
                                  cwd: String? = nil, onPid: (pid_t) -> Void = { _ in },
                                  onOutput: (Data) -> Void = { _ in },
@@ -663,15 +663,15 @@ package enum DchCommand {
                                  outputLimit: (max: Int, terminate: @Sendable (pid_t) -> Void)? = nil,
                                  stdin: Data? = nil) -> (out: Data, err: String, status: Int32) {
         let p = Process()
-        var input: (read: Int32, write: Int32)?
+        // #2711 (q1788 n1): Foundation's Pipe owns both ends: Process closes the parent's read end after the spawn (as
+        // for any Pipe given to a child) and the handles close on dealloc; nothing here closes an fd by number.
+        var input: Pipe?
         if let stdin {
             guard stdin.count <= stdinMax else { return (Data(), "", -1) }
-            var fds: [Int32] = [-1, -1]
-            guard Darwin.pipe(&fds) == 0 else { return (Data(), "", -1) }
-            _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC); _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)
-            guard fcntl(fds[1], F_SETNOSIGPIPE, 1) == 0 else { close(fds[0]); close(fds[1]); return (Data(), "", -1) }
-            input = (fds[0], fds[1])
-            p.standardInput = FileHandle(fileDescriptor: fds[0], closeOnDealloc: false)
+            let inPipe = Pipe()
+            guard fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return (Data(), "", -1) }
+            input = inPipe
+            p.standardInput = inPipe
         }
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -689,19 +689,17 @@ package enum DchCommand {
         final class Reaped: @unchecked Sendable { let lock = NSLock(); var done = false }
         let reaped = Reaped()
         p.terminationHandler = { _ in reaped.lock.withLock { reaped.done = true }; onExit(); exited.signal() }
-        do { try p.run() } catch {
-            if let input { close(input.read); close(input.write) }
-            return (Data(), "", -1)
-        }
+        do { try p.run() } catch { return (Data(), "", -1) }
         onPid(p.processIdentifier)
-        // #2711: the child has its copy of the read end; ours is closed so a child that exits makes the write EPIPE.
+        // #2711: the child has its copy of the read end and Foundation closed ours, so a child that exits makes the
+        // write EPIPE. At most stdinMax (one pipe buffer) bytes: the write never blocks, even if no one ever reads.
         final class Wrote: @unchecked Sendable { var failed = false }
         let wrote = Wrote(), writer = DispatchGroup()
         if let input, let stdin {
-            close(input.read)
+            let w = input.fileHandleForWriting
             DispatchQueue.global().async(group: writer) {
-                wrote.failed = !writeAll(input.write, stdin)
-                close(input.write)
+                wrote.failed = !writeAll(w.fileDescriptor, stdin)
+                try? w.close()
             }
         }
         // R988c-1: stderr is read to its end on another thread while this one drains stdout (the screen), so
@@ -741,9 +739,10 @@ package enum DchCommand {
         return over ? (Data(), text, DchCommand.overCap) : (data, text, p.terminationStatus)
     }
 
-    /// #2711: the most stdin runCapturingBoth writes: 64 KiB, past the largest caller (an X-ray answer, answerMax 4000
-    /// bytes plus its newline; a search is 200 at most; LoginPath's is empty).
-    package static let stdinMax = 64 * 1024
+    /// #2711: the most stdin runCapturingBoth writes: 16 KiB, past the largest caller (an X-ray answer, answerMax 4000
+    /// bytes plus its newline; a search is 200 at most; LoginPath's is empty) and at most a fresh pipe's buffer
+    /// (16 KiB on Darwin), so the writer thread never blocks, even when a grandchild holds stdin open unread (q1788 n2).
+    package static let stdinMax = 16 * 1024
 
     /// #2711: writes all of `data` to `fd`, retrying EINTR and short writes. false on any failure but EPIPE (the child
     /// closed its stdin or exited without reading it all: not ours to fail; its status answers).

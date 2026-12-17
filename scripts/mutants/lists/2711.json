@@ -19,15 +19,8 @@
   {
    "name": "writer-never-closes",
    "file": "app/Sources/ProsperDCH/DchCommand.swift",
-   "old": "                wrote.failed = !writeAll(input.write, stdin)\n                close(input.write)\n",
-   "new": "                wrote.failed = !writeAll(input.write, stdin)\n",
-   "expect": "killed"
-  },
-  {
-   "name": "parent-keeps-read-end",
-   "file": "app/Sources/ProsperDCH/DchCommand.swift",
-   "old": "            close(input.read)\n            DispatchQueue",
-   "new": "            DispatchQueue",
+   "old": "                wrote.failed = !writeAll(w.fileDescriptor, stdin)\n                try? w.close()\n",
+   "new": "                wrote.failed = !writeAll(w.fileDescriptor, stdin)\n",
    "expect": "killed"
   },
   {
@@ -55,10 +48,10 @@
   {
    "name": "no-nosigpipe",
    "file": "app/Sources/ProsperDCH/DchCommand.swift",
-   "old": "            guard fcntl(fds[1], F_SETNOSIGPIPE, 1) == 0 else",
+   "old": "            guard fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else",
    "new": "            guard true else",
    "expect": "killed",
-   "note": "testAChildThatNeverReadsReturnsItsStatus: the write to a closed pipe raises SIGPIPE in xctest (it does not ignore SIGPIPE), the run crashes"
+   "note": "testAChildThatNeverReadsReturnsItsStatus: onPid waits until the child is gone, so the write to a pipe with no reader raises SIGPIPE in xctest (it does not ignore SIGPIPE), the run crashes"
   }
  ]
 }
