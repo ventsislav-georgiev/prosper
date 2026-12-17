@@ -11,7 +11,7 @@ This example depends on the repo root by path. A host app depends on it by URL a
 public API may change between minors while it is young:
 
 ```swift
-.package(url: "https://github.com/ventsislav-georgiev/prosper", .upToNextMinor(from: "2.x.0")),
+.package(url: "https://github.com/ventsislav-georgiev/prosper", .upToNextMinor(from: "2.201.0")),
 ```
 
 with `.product(name: "ProsperEngine", package: "prosper")`, plus `ProsperEngineKernel` (EngineHost, ToolLocator,
@@ -31,7 +31,8 @@ rows are Prosper.app's and never reach a host. The host names no pool keeper: it
 `PoolConfig` to `Engine(host:components:pool:)` and reads `engine.agentPool`; the sample prints its status line then).
 Per session it also prints the pending prompt, if any, and (#2709) the open X-ray question count its row carries, the
 number of X-ray refs (`engine.xrayReader`) and the open pull requests' labels (`engine.transcriptReader`). It never
-answers, starts or stops anything.
+answers, starts or stops anything. It calls `engine.stop()` before it exits: a host stops its engine before dropping
+it, since a dropped engine leaves its session feed and the pool's proxy running.
 
 Only with `--terminal <session name>` (#2705) it also opens that session's terminal: a `TerminalView` (ProsperTerminal,
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,

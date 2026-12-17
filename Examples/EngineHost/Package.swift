@@ -3,7 +3,7 @@ import PackageDescription
 
 // #2704: a host outside the engine package, built against its public API only (a `package` symbol does not cross
 // package lines, so this build fails if the API it uses is not public). A real host writes the URL form instead:
-// .package(url: "https://github.com/ventsislav-georgiev/prosper", .upToNextMinor(from: "2.x.0"))
+// .package(url: "https://github.com/ventsislav-georgiev/prosper", .upToNextMinor(from: "2.201.0"))
 let package = Package(
     name: "EngineHost",
     platforms: [

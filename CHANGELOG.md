@@ -31,6 +31,20 @@ tag from the now-released section and put it on the new top draft.
 - Agent Account Pool: when another ccpool proxy stops serving port 8790 without quitting, Prosper notices within about
   10 seconds and starts its own pool, instead of showing the port as held until the next change. (#2700)
 
+### Engine
+
+- First release of ProsperEngine, the library behind Prosper without its UI, for other apps to build on. It is the
+  repo-root `Package.swift`, versioned with the app. Its products are `ProsperEngine` (the umbrella),
+  `ProsperEngineKernel`, `ProsperDCH`, `ProsperTerminal`, `ProsperShortcuts` and `ProsperAgentPool`; link only the
+  ones you use. Pin the minor version: `.package(url: "https://github.com/ventsislav-georgiev/prosper",
+  .upToNextMinor(from: "2.201.0"))`. The engine API may still change in a minor release, and every release names such
+  a change here (or says "no changes").
+- Call `engine.stop()` before dropping an `Engine`: a dropped engine leaves its session feed and the pool's proxy
+  running.
+- Not in this release: listing a session's X-ray questions (`XrayReader.questions`) and its transcript entries
+  (`TranscriptReader.entries`). A host can answer a question by its id, and `SessionRow.questions` gives the count.
+- Sample host: `Examples/EngineHost`.
+
 ## v2.200.0
 
 - Extensions: an extension can open its own live panel, a window per panel that updates as its data changes, with an

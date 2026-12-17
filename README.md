@@ -402,6 +402,8 @@ It **never** sends typed text, completion contents, your name, custom prompts/in
 
 Prosper is free and open source. Extend it without touching the core: write **Lua extensions** (no recompile) — see [extensions.md](extensions.md) — or bring your own **MCP servers**, **agent lifecycle hooks**, and **JS/TS plugins** (see [Coding agent](#coding-agent)). Or build from source — `app/` (Swift) and `server/` (Cloudflare Worker) live in this repo.
 
+To build your own app on what drives Prosper (agent sessions, terminals, global shortcuts, the account pool), depend on **ProsperEngine**, this repo's root Swift package, pinned to a minor version: `.package(url: "https://github.com/ventsislav-georgiev/prosper", .upToNextMinor(from: "2.201.0"))`. [Examples/EngineHost](Examples/EngineHost) is a small host; the CHANGELOG's Engine section lists each release's engine changes.
+
 ---
 
 ## Acknowledgements
