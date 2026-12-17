@@ -964,12 +964,19 @@ final class ProsperEngineTargetTests: XCTestCase {
                                      AgentPromptOption(digit: $0.offset + 1, label: $0.element, hint: nil) })
         XCTAssertTrue(AgentPlanPrompt.isPlan(headed))
         XCTAssertFalse(headed.options.contains { AgentPlanPrompt.row($0) == .no }, "only isPlan refuses this one")
+        // QA q1791 r1: a headed plan whose one row is neither a mode change nor plan-only: only isPlan refuses it, so
+        // without that check it would reach the re-read (a dch --read).
+        let plain = AgentPrompt(question: "Proceed?", context: [AgentPlanPrompt.title],
+                                options: [AgentPromptOption(digit: 1, label: "Yes, go ahead", hint: nil)])
+        XCTAssertTrue(AgentPlanPrompt.isPlan(plain))
+        XCTAssertTrue(PromptReader.allowed(plain.options[0], in: plain), "the per-option rule lets it through")
         try Data(Self.bashScreen().utf8).write(to: fake.screen)
         let before = calls(fake.log).count
         for option in 1...3 {
             XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: headless), option: option), "row \(option)")
             XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: headed), option: option), "plan \(option)")
         }
+        XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: plain), option: 1), "headed plain plan")
         XCTAssertEqual(calls(fake.log).count, before, "refused before the re-read: no dch run")
 
         // An ordinary permission prompt's "No" is no plan-only row and is answered.

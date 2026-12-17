@@ -10,7 +10,7 @@
    "new": "expected.preview.isEmpty,",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlan",
-   "note": "a plan with its head and approve rows but no No row reaches the re-read: a dch --read runs (#2713's plan-only-row check covers the rows of the older plan screen)"
+   "note": "QA q1791 r1: a headed plan whose one row is neither a mode change nor plan-only (testTheReaderRefusesAPlanOnlyRowWithoutThePlansHead's plain prompt) reaches the re-read without isPlan: a dch --read runs"
   },
   {
    "name": "P6-answer-plan-only-row",
