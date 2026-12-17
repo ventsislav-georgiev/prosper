@@ -31,8 +31,8 @@
    "file": "app/Sources/ProsperTerminal/PtyChild.swift",
    "old": "import Darwin\nimport Foundation\n",
    "new": "import AppKit\nimport Darwin\nimport Foundation\n",
-   "expect": "killed",
-   "note": "TerminalTargetTests.testProsperTerminalImportsNoUIAndNamesNoAppKitType: AppKit is not an allowed import"
+   "expect": "survives",
+   "note": "Equivalent since #2697 (phase 6c): ProsperTerminal links AppKit, so the import alone is allowed; testProsperTerminalImportsNoUIAndNamesNoAppKitType guards real use by its type-name scan. Survived wave 3 (run 50024537283, 2026-12-17)."
   },
   {
    "name": "T5-writer-public",
