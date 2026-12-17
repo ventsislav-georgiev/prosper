@@ -682,8 +682,8 @@ per-build click once the entitlement allow-list check passes.
   (403 `not_owner`).
 - A native version's download answers `manifest_text` (the stored text, verbatim) beside the parsed `manifest` and
   `manifest_signature`, so the client verifies the signature over the bytes that were signed, with the market build
-  key's public half pinned in the app. That client check is #2718. The claim signature (the server's, over the
-  archive's sha256 and size) is unchanged.
+  key's public half pinned in the app. That client check is #2718. The claim signature (the server's, over the id,
+  version, archive sha256, publisher and published_at) is unchanged.
 
 **Route 2: a local side-load of the author's own build (not from the Marketplace).** An author testing on their own
 Mac points Settings → Extensions at their own build. It never goes through the Marketplace: there is no Marketplace
