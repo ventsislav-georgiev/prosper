@@ -3,6 +3,7 @@ import XCTest
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
+@testable import ProsperAgentPool
 
 /// #2691 (docs/prosper-as-library.md section 2.2 and section 3 step 5, phase 5d): ProsperEngine is the umbrella, an
 /// internal target over the kernel and the components linked today. Engine(host:components:) starts only what it is
@@ -128,7 +129,7 @@ final class ProsperEngineTargetTests: XCTestCase {
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
     static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
-                            "var sessionActions", "var promptReader", "var xrayReader", "var transcriptReader",   // #2709
+                            "var sessionActions", "var agentPool", "var promptReader", "var xrayReader", "var transcriptReader",   // #2709
                             "init", "var role", "func start", "func stop"]
 
     /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
@@ -183,14 +184,85 @@ final class ProsperEngineTargetTests: XCTestCase {
         let (host, _) = fakeHost()
         let seen = Seen()
         setHostSeams(seen)
-        let engine = Engine(host: host, components: [.dch, .agentPool])
+        // #2714: `.agentPool` is in the engine now; `.launcher` is not yet.
+        let engine = Engine(host: host, components: [.dch, .launcher])
         let error = await startError(engine)
-        XCTAssertEqual(error, .unavailable(.agentPool, reason: "not in this engine yet"))
+        XCTAssertEqual(error, .unavailable(.launcher, reason: "not in this engine yet"))
         let started = await engine.started, dch = await engine.dch
         XCTAssertEqual(started, [])
         XCTAssertTrue(dch == nil)
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "no seam changed")
-        XCTAssertEqual(EngineComponent.allCases.filter(\.isAvailable), [.dch, .terminal, .shortcuts, .ledger])
+        XCTAssertEqual(EngineComponent.allCases.filter(\.isAvailable), [.dch, .terminal, .shortcuts, .agentPool, .ledger])
+    }
+
+    // MARK: #2714: the account pool
+
+    /// A pool on a temp folder, memory secrets, a scratch defaults store and an ephemeral port (no keeper, no Keychain).
+    @MainActor private static func memoryPool(_ dir: URL, defaults: UserDefaults) -> Pool {
+        var cfg = AgentPoolServiceConfig()
+        cfg.port = 0
+        cfg.upstream = URL(string: "http://127.0.0.1:9")!
+        return Pool(runtime: AgentPoolRuntime(directory: dir.appendingPathComponent("agentpool"), secrets: AgentPoolMemorySecrets(),
+                                              config: cfg, vaultURL: dir.appendingPathComponent("vault-file"), defaults: defaults,
+                                              probeBase: cfg.upstream, logger: AgentPoolCapturingLogger(), trash: { _ in },
+                                              baseURLProbe: nil))
+    }
+
+    /// The host's config, never Prosper's: its own folder, port 0 and Keychain service (OQ-251).
+    private func poolConfig(_ dir: URL) -> PoolConfig {
+        PoolConfig(directory: dir.appendingPathComponent("agentpool"), port: 0, keychainService: "example.engine.pool",
+                   keeperPath: dir.appendingPathComponent("keeper").path, launcherPath: nil)
+    }
+
+    /// start() builds the host's pool from its config, starts it, publishes it as `agentPool` and hands its routing to
+    /// the session actions; stop() quits it and drops it.
+    @MainActor
+    func testTheEngineStartsTheHostsPoolAndStopQuitsIt() async throws {
+        let (host, dir) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let pool = Self.memoryPool(dir, defaults: scratchDefaults("engine-pool"))
+        let config = poolConfig(dir)
+        let asked = Seen()
+        let engine = Engine(host: host, components: [.dch, .agentPool], dchSeams: .library,
+                            makePoller: { AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false }) },
+                            pool: config, makePool: { given, _ in
+                                if given == config { asked.prune() }
+                                return pool
+                            })
+        do { try await engine.start() } catch { XCTFail("start() threw \(error)") }
+        XCTAssertEqual(asked.prunes, 1, "built once, from the host's config")
+        let published = await engine.agentPool
+        XCTAssertTrue(published === pool, "engine.agentPool is the pool start() built")
+        XCTAssertTrue(pool.runtime.lifecycle.live, "start() started it")
+        let actions = await engine.sessionActions
+        XCTAssertEqual(actions?.contributors.count, 1, "the pool's routing is the new sessions' env contributor")
+        await engine.stop()
+        let dropped = await engine.agentPool
+        XCTAssertTrue(dropped == nil, "nil after stop()")
+        XCTAssertFalse(pool.runtime.lifecycle.live, "stop() quit it")
+    }
+
+    /// `.agentPool` without the host's PoolConfig refuses to start, before anything starts; DCH alone has no pool and
+    /// no contributor.
+    func testTheAgentPoolNeedsTheHostsConfigAndDCHAloneHasNone() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch, .agentPool])
+        let error = await startError(engine)
+        XCTAssertEqual(error, .unavailable(.agentPool, reason: "the host gave no PoolConfig"))
+        let started = await engine.started, pool = await engine.agentPool
+        XCTAssertEqual(started, [])
+        XCTAssertTrue(pool == nil)
+        assertHostListSeams("no seam changed")
+        let dchOnly = inert(host, [.dch])
+        let dchError = await startError(dchOnly)
+        XCTAssertTrue(dchError == nil)
+        let none = await dchOnly.agentPool, actions = await dchOnly.sessionActions
+        XCTAssertTrue(none == nil, "DCH alone: no pool")
+        XCTAssertEqual(actions?.contributors.count, 0, "DCH alone: no contributor")
+        await dchOnly.stop()
     }
 
     /// DCH needs the host's dch tool: without one start() fails and nothing starts.

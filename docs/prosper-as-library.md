@@ -558,6 +558,15 @@ AgentPool:
   `routing: EnvDelta` (the env a new session gets, also offered to DCH as a `SessionEnvContributor`).
 - `PoolStatus`, `PoolAccount`: labels and states only. This matches `host.ccpool.status()` today
   (AgentPoolRuntime.swift:342-344): never a token, Keychain id or usage figure.
+- Shipped (#2714): `PoolConfig` is public with its five fields and `init` (the keeper peer identity and `clientMode`
+  are init-only; a library host passes `clientMode: true`, OQ-251). `Pool` is a `@MainActor` final class over today's
+  runtime, not an actor, with `init(config:host:)`, `start() async`, `quit()` and `status`. `routing` is a
+  `SessionEnvContributor` itself (`EnvDelta` stays `package`). `PoolStatus` (`running`, `port`, `current`, `accounts`)
+  and `PoolAccount` (`label`, `state`: active, ready, limited, held or refused, `until`) are the status answer typed,
+  from one mapping. A host reaches its pool as `engine.agentPool` once `Engine(host:components:pool:)` started
+  `.agentPool` (nil otherwise; `.agentPool` with no `pool` config fails as `unavailable`), and the engine's
+  `sessionActions` then carry its routing. Not yet: `stop(_:)` per component, the `onRoleChange` hand-over of a
+  client-mode pool after start, and the pane's actions (adding accounts, the take-over).
 
 Launcher, Clipboard, Snippets:
 

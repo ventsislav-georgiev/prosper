@@ -27,14 +27,6 @@
    "note": "ProsperEngineTargetTests.testAMissingDependencyFailsStartAndStartsNothing: no missingDependency(.snippets, needs: .shortcuts)"
   },
   {
-   "name": "M4-pool-available",
-   "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "case .dch, .terminal, .shortcuts, .ledger: return true",
-   "new": "case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true",
-   "expect": "killed",
-   "note": "ProsperEngineTargetTests.testAComponentNotInTheEngineYetFailsStart: [.dch, .agentPool] starts instead of throwing unavailable"
-  },
-  {
    "name": "M5-availability-check-off",
    "file": "app/Sources/ProsperEngine/Engine.swift",
    "old": "if let c = components.first(where: { !$0.isAvailable }) {",
@@ -169,6 +161,12 @@
    "new": "",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: dch?.path is nil"
+  }
+ ],
+ "retired": [
+  {
+   "name": "M4-pool-available",
+   "note": "#2714: .agentPool is available now (started with the host's PoolConfig); 2714.json's engine-pool-unavailable pins the inverse"
   }
  ]
 }

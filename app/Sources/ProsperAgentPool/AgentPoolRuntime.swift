@@ -341,15 +341,7 @@ package final class AgentPoolRuntime {
     /// #2644: `pool` is the host's PoolConfig (Prosper's: PoolConfig.prosper()); nil: nothing is built.
     package static func production(_ pool: PoolConfig?) -> AgentPoolRuntime? {
         guard NSClassFromString("XCTestCase") == nil, let pool else { return nil }
-        var config = AgentPoolServiceConfig()
-        config.port = pool.port
-        config.clientMode = pool.clientMode
-        config.keeper = keeperLink(pool)
-        let made = AgentPoolRuntime(directory: pool.directory, secrets: AgentPoolKeychainSecrets(service: pool.keychainService),
-                                 config: config,
-                                 vaultURL: AgentPoolVaultImport.vaultURL(home: FileManager.default.homeDirectoryForCurrentUser,
-                                                                    environment: ProcessInfo.processInfo.environment),
-                                 launcherPath: pool.launcherPath)
+        let made = build(pool, secrets: AgentPoolKeychainSecrets(service: pool.keychainService))
         // #1676: an update's relaunch keeps the port (the keeper holds it until the new app fetches it). Kept for the
         // process's life, like the instance. @Sendable: Sparkle may post off main.
         if let relaunch = relaunchNotification {
@@ -359,6 +351,21 @@ package final class AgentPoolRuntime {
         // #2700: a client-mode host built while it follows the owner lock binds nothing from its first start.
         made.roleChanged(EngineOwnerGate.shared.role)
         return made
+    }
+
+    /// #2714: the objects of `pool` with `secrets`, unstarted, as production(_:) builds them (it adds Sparkle's relaunch
+    /// notice and the owner lock's role); a library host's Pool(config:host:) builds through here too, with its own
+    /// defaults store. No XCTest guard of its own: the caller picks the secrets (Pool: memory ones under XCTest).
+    package static func build(_ pool: PoolConfig, secrets: AgentPoolSecrets,
+                              defaults: UserDefaults = EngineHost.current.defaults) -> AgentPoolRuntime {
+        var config = AgentPoolServiceConfig()
+        config.port = pool.port
+        config.clientMode = pool.clientMode
+        config.keeper = keeperLink(pool)
+        return AgentPoolRuntime(directory: pool.directory, secrets: secrets, config: config,
+                                vaultURL: AgentPoolVaultImport.vaultURL(home: FileManager.default.homeDirectoryForCurrentUser,
+                                                                   environment: ProcessInfo.processInfo.environment),
+                                defaults: defaults, launcherPath: pool.launcherPath)
     }
 
     /// #2700: the port keeper link of `pool`: only for a host whose peer identity is the one the keeper admits
@@ -418,24 +425,54 @@ extension AgentPoolService {
         var obj: [String: Any] = ["running": running, "port": Int(port)]
         if let current = state?.current { obj["current"] = current }
         // #1838: alphabetical, as the pane lists them; `order` is only the membership list.
-        obj["accounts"] = (state?.order ?? []).sorted(by: AgentPoolCore.labelFirst).compactMap { statusRow(label: $0, state: state, now: now) }
+        obj["accounts"] = accounts(state, now: now).map(row)
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return offJSON }
         return String(decoding: data, as: UTF8.self)
     }
 
     /// One account of the status answer, {label, state, until}; nil for a label the state does not hold.
     /// #1674: the loopback hold / clear answer is this same row.
+    /// #2714: the JSON row is the typed one (Pool.status reads the same PoolAccount), so the two answers cannot drift.
     package static func statusRow(label: String, state: AgentPoolState?, now: Double) -> [String: Any]? {
+        account(label: label, state: state, now: now).map(row)
+    }
+
+    /// #2714: one PoolAccount as the status answer's row: {label, state} plus `until` when it has one.
+    package static func row(_ account: PoolAccount) -> [String: Any] {
+        var row: [String: Any] = ["label": account.label, "state": account.state.rawValue]
+        if let until = account.until { row["until"] = until }
+        return row
+    }
+
+    /// #2714: the status answer's accounts, alphabetical (#1838), each label-level.
+    package static func accounts(_ state: AgentPoolState?, now: Double) -> [PoolAccount] {
+        (state?.order ?? []).sorted(by: AgentPoolCore.labelFirst).compactMap { account(label: $0, state: state, now: now) }
+    }
+
+    /// One account of the status answer (label, state, until); nil for a label the state does not hold.
+    /// #2714: typed; statusRow is this as JSON.
+    package static func account(label: String, state: AgentPoolState?, now: Double) -> PoolAccount? {
         guard let account = state?.accounts[label] else { return nil }
         // The Refresh-only states (rejected, unverified) live in the pane model, not the store: never reached here.
         let row = AgentPoolPaneModel.rowState(label: label, account: account, current: state?.current, now: now,
                                            rejected: [], unverified: [])
         switch row {
-        case .active: return ["label": label, "state": "active"]
-        case .ready, .rejected, .unverified: return ["label": label, "state": "ready"]
-        case .limited(let until, _): return ["label": label, "state": "limited", "until": until]
-        case .held(let until): return ["label": label, "state": "held", "until": until]
-        case .refused, .signedOut: return ["label": label, "state": "refused"]
+        case .active: return PoolAccount(label: label, state: .active, until: nil)
+        case .ready, .rejected, .unverified: return PoolAccount(label: label, state: .ready, until: nil)
+        case .limited(let until, _): return PoolAccount(label: label, state: .limited, until: until)
+        case .held(let until): return PoolAccount(label: label, state: .held, until: until)
+        case .refused, .signedOut: return PoolAccount(label: label, state: .refused, until: nil)
         }
+    }
+
+    /// #2714 (docs 2.2): Pool.status, the same answer as statusJSON(now:) typed: the bound port while running, else the
+    /// configured one.
+    package func poolStatus(now: Double = Date().timeIntervalSince1970) -> PoolStatus {
+        let state = store.snapshot
+        let accounts = Self.accounts(state, now: now)
+        if case .running(let port) = status {
+            return PoolStatus(running: true, port: port, current: state.current, accounts: accounts)
+        }
+        return PoolStatus(running: false, port: config.port, current: state.current, accounts: accounts)
     }
 }

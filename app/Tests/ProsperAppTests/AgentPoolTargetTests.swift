@@ -7,8 +7,8 @@ import XCTest
 /// #2644 (docs/prosper-as-library.md section 3 step 8): ProsperAgentPool is the account pool component's internal target: the
 /// proxy, its store, the Keychain secrets, the keeper link, the usage record, the Codex login and the pane's model, moved
 /// out of ProsperApp's AgentPool/ folder. It depends on the kernel, ProsperDCH and CCPoolKeeperCore, never imports AppKit,
-/// SwiftUI or ProsperApp, and declares nothing `public`. The pane, the usage view, the migration, the control verbs and
-/// Prosper's PoolConfig stay in the app. Text rows only, plus the folder-picker seam (saved and restored); no Keychain,
+/// SwiftUI or ProsperApp, and declares `public` only the host API (#2714: PoolConfig, Pool, PoolStatus, PoolAccount).
+/// The pane, the usage view, the migration, the control verbs and Prosper's PoolConfig stay in the app. Text rows only, plus the folder-picker seam (saved and restored); no Keychain,
 /// no port, no window.
 final class AgentPoolTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -22,7 +22,7 @@ final class AgentPoolTargetTests: XCTestCase {
         "AgentPoolRuntime.swift", "AgentPoolSecrets.swift", "AgentPoolService.swift", "AgentPoolSessionEnv.swift",
         "AgentPoolSocket.swift", "AgentPoolStore.swift", "AgentPoolUpstream.swift", "AgentPoolUsage.swift",
         "AgentPoolUsageReader.swift", "AgentPoolUsageRecord.swift", "AgentPoolUsageStatsModel.swift", "AgentPoolUsageTap.swift",
-        "AgentPoolVaultImport.swift", "CodexCredential.swift", "CodexLogin.swift", "CodexTokenKeeper.swift", "PoolConfig.swift",
+        "AgentPoolVaultImport.swift", "CodexCredential.swift", "CodexLogin.swift", "CodexTokenKeeper.swift", "Pool.swift", "PoolConfig.swift",
     ]
     /// What stays in the app's AgentPool/ folder: the pane and its usage view (SwiftUI), the v1 migration (Preferences,
     /// the extension registry), the control verbs (the app's control registry types), the island's plan reads (island
@@ -105,18 +105,30 @@ final class AgentPoolTargetTests: XCTestCase {
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
     }
 
-    /// `package` access at most, never `public` or `open`.
-    func testProsperAgentPoolDeclaresNothingPublic() throws {
+    /// #2714 (docs 2.2): the host API, by file, in source order. Everything else `package` at most; nothing `open`.
+    static let publicAPI = [
+        "Pool.swift: public struct PoolAccount", "Pool.swift: public enum State", "Pool.swift: public let label",
+        "Pool.swift: public let state", "Pool.swift: public let until", "Pool.swift: public struct PoolStatus",
+        "Pool.swift: public let running", "Pool.swift: public let port", "Pool.swift: public let current",
+        "Pool.swift: public let accounts", "Pool.swift: public class Pool", "Pool.swift: public let routing",
+        "Pool.swift: public init", "Pool.swift: public func start", "Pool.swift: public func quit", "Pool.swift: public var status",
+        "PoolConfig.swift: public struct PoolConfig", "PoolConfig.swift: public var directory", "PoolConfig.swift: public var port",
+        "PoolConfig.swift: public var keychainService", "PoolConfig.swift: public var keeperPath",
+        "PoolConfig.swift: public var launcherPath", "PoolConfig.swift: public init",
+    ]
+
+    /// `package` access at most, except the host API (#2714), never `open`.
+    func testProsperAgentPoolDeclaresOnlyTheHostAPIPublic() throws {
         var hits: [String] = [], packaged = 0
-        for f in try files() {
+        for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|convenience|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/) {
+                hits.append("\(f.lastPathComponent): \("\(m.1) \(m.2) \(m.3)".trimmingCharacters(in: .whitespaces))")
             }
         }
         XCTAssertTrue(packaged > 100, "the guard read the declarations")
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(hits, Self.publicAPI, "package access, except the host API")
     }
 
     // MARK: The seams

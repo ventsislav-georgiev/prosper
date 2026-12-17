@@ -87,8 +87,8 @@
   {
    "name": "M10-engine-dir",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "SessionActions(backend: $0, dir: DchCommand.defaultSocketDir)",
-   "new": "SessionActions(backend: $0, dir: \"/Users/example/elsewhere\")",
+   "old": "SessionActions(backend: $0, dir: DchCommand.defaultSocketDir,",
+   "new": "SessionActions(backend: $0, dir: \"/Users/example/elsewhere\",",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testSessionActionsRunTheHostsDchArgv",
    "note": "a new session starts outside the socket dir the feed lists"

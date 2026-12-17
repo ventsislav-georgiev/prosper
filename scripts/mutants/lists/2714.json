@@ -1,0 +1,104 @@
+{
+ "entry": 2714,
+ "filter": "AgentPoolPublicAPITests|AgentPoolStatusTests|ProsperEngineTargetTests",
+ "mutants": [
+  {
+   "name": "status-ready-reads-active",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .ready, .rejected, .unverified: return PoolAccount(label: label, state: .ready, until: nil)\n",
+   "new": "        case .ready, .rejected, .unverified: return PoolAccount(label: label, state: .active, until: nil)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "status-held-reads-limited",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .held(let until): return PoolAccount(label: label, state: .held, until: until)\n",
+   "new": "        case .held(let until): return PoolAccount(label: label, state: .limited, until: until)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "status-limited-drops-until",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .limited(let until, _): return PoolAccount(label: label, state: .limited, until: until)\n",
+   "new": "        case .limited: return PoolAccount(label: label, state: .limited, until: nil)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "status-refused-reads-ready",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .refused, .signedOut: return PoolAccount(label: label, state: .refused, until: nil)\n",
+   "new": "        case .refused, .signedOut: return PoolAccount(label: label, state: .ready, until: nil)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "pool-status-running-names-the-config-port",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            return PoolStatus(running: true, port: port, current: state.current, accounts: accounts)\n",
+   "new": "            return PoolStatus(running: true, port: config.port, current: state.current, accounts: accounts)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "pool-status-never-running",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            return PoolStatus(running: true, port: port, current: state.current, accounts: accounts)\n",
+   "new": "            return PoolStatus(running: false, port: port, current: state.current, accounts: accounts)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "routing-leaves-the-env-alone",
+   "file": "app/Sources/ProsperAgentPool/Pool.swift",
+   "old": "        routing = runtime.routing.contributor\n",
+   "new": "        routing = { _, env in env }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-pool-unavailable",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true\n",
+   "new": "        case .dch, .terminal, .shortcuts, .ledger: return true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-config-check-dropped",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        if listed.contains(.agentPool), poolConfig == nil {\n",
+   "new": "        if listed.contains(.agentPool), poolConfig == nil, false {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-pool-never-started",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            await pool.start()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-pool-not-published",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            agentPool = pool\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-stop-keeps-the-pool",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        agentPool = nil\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-stop-never-quits-the-pool",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "            if let pool { await pool.quit() }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "engine-actions-without-the-routing",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "contributors: agentPool.map { [$0.routing] } ?? []) }\n",
+   "new": "contributors: []) }\n",
+   "expect": "killed"
+  }
+ ]
+}

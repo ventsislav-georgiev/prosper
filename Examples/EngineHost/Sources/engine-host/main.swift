@@ -3,6 +3,7 @@
 // #2708: the feed lists the sessions of the dch this host names, mapped by the library (no transcript path or session
 // id, no model or effort: those stay Prosper.app's).
 // #2709: then, per session, its open X-ray question count, X-ray ref count and open PR labels, read-only.
+// #2714: and the account pool's status line when the engine has a pool (never here: DCH only), read-only.
 //
 // #2705: with `--terminal <session>` (and only then) it also opens that session's terminal in a TerminalView, in a
 // window it never shows, prints the screen after 3 s and detaches. Without the flag the run stays read-only.
@@ -12,6 +13,7 @@
 import AppKit
 import Foundation
 import os
+import ProsperAgentPool
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
@@ -112,5 +114,13 @@ if let feed = await engine.sessionFeed {
        let actions = await engine.sessionActions {
         openTerminal(row, actions: actions)
     }
+}
+// #2714: read-only: the account pool's status line when the engine started one ("pool<TAB>running|stopped<TAB>port N
+// <TAB>label:state ..."), labels and states only. This host lists DCH alone, so it has none; a host that runs a pool
+// lists `.agentPool`, names a poolKeeper and passes its own PoolConfig (Engine(host:components:pool:)).
+if let pool = await engine.agentPool {
+    let status = await pool.status
+    let accounts = status.accounts.map { "\($0.label):\($0.state.rawValue)" }.joined(separator: " ")
+    print(["pool", status.running ? "running" : "stopped", "port \(status.port)", accounts].joined(separator: "\t"))
 }
 await engine.stop()

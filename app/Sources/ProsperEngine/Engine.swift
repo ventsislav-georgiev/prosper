@@ -1,4 +1,5 @@
 import Foundation
+import ProsperAgentPool
 import ProsperDCH
 import ProsperEngineKernel
 
@@ -24,9 +25,10 @@ public enum EngineComponent: String, CaseIterable, Sendable {
     /// device secret file's key, which only the app's DatabaseKey reads (ClipboardSeams.install() sets it at launch).
     /// #2702: ProsperSnippets is linked, but `.snippets` stays unavailable: its switches, the tap's after-callback queue
     /// and the fill-in panel come from the app (SnippetsSeams.install()); unset, the expander never expands.
+    /// #2714: `.agentPool` too; it starts only with the host's PoolConfig (Engine(host:components:pool:)).
     package var isAvailable: Bool {
         switch self {
-        case .dch, .terminal, .shortcuts, .ledger: return true
+        case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true
         default: return false
         }
     }
@@ -139,6 +141,7 @@ package enum EngineDCHDefaults {
 /// start or stop, no component states and no pause yet (2.6 adds them).
 /// #2704 (step 9b): public: init(host:components:), start(), stop(), role and sessionFeed. The rest stays `package`.
 /// #2707 (step 9b2): sessionActions and promptReader too. #2709 (step 9b3): xrayReader and transcriptReader.
+/// #2714 (step 9d2): agentPool, and init(host:components:pool:).
 public actor Engine {
     package nonisolated let host: EngineHost
     /// The components the host listed, in its order, each once.
@@ -157,7 +160,16 @@ public actor Engine {
     public private(set) var sessionFeed: SessionFeed?
     /// #2707 (docs 2.2): DCH's session actions (start, stop, attach) over the host's dch, nil when DCH was not started
     /// (and after stop()). A new session starts in the socket dir the feed lists (DchCommand.defaultSocketDir).
-    public var sessionActions: SessionActions? { dch.map { SessionActions(backend: $0, dir: DchCommand.defaultSocketDir) } }
+    /// #2714: with the pool's routing as its env contributor when the engine started `.agentPool`.
+    public var sessionActions: SessionActions? {
+        dch.map { SessionActions(backend: $0, dir: DchCommand.defaultSocketDir, contributors: agentPool.map { [$0.routing] } ?? []) }
+    }
+    /// #2714 (docs 2.2): the account pool, started, nil when `.agentPool` was not started (and after stop()).
+    public private(set) var agentPool: Pool?
+    /// #2714: the host's pool config, nil when it gave none (`.agentPool` then refuses to start).
+    private let poolConfig: PoolConfig?
+    /// #2714: builds the pool on main (a test's builds one on a temp folder, memory secrets and an ephemeral port).
+    private let makePool: @MainActor @Sendable (PoolConfig, EngineHost) -> Pool
     /// #2707 (docs 2.2): DCH's prompt reader over the host's dch, nil when DCH was not started (and after stop()).
     public var promptReader: PromptReader? { dch.map { PromptReader(backend: $0) } }
     /// #2709 (docs 2.2): DCH's X-ray reader (refs, search) over the host's dch, nil when DCH was not started.
@@ -179,16 +191,21 @@ public actor Engine {
 
     /// #2704: a host's engine. It always sets the DCH seams itself (`.library`), and only one such engine runs in a
     /// process at a time (EngineError.anotherEngineRunning).
-    public init(host: EngineHost, components: [EngineComponent]) {
-        self.init(host: host, components: components, dchSeams: .library)
+    /// #2714: `pool` is the host's own pool (its folder, port and Keychain service, OQ-251), needed by `.agentPool`.
+    public init(host: EngineHost, components: [EngineComponent], pool: PoolConfig? = nil) {
+        self.init(host: host, components: components, dchSeams: .library, pool: pool)
     }
 
     /// `gate` carries the owner lock's role (EngineOwnerLock sets it); the host starts its lock as today.
     /// #2704: `dchSeams` has no default (a host's init is the public one, always `.library`).
     package init(host: EngineHost, components: [EngineComponent], dchSeams: EngineDCHSeams,
                  gate: EngineOwnerGate = .shared,
-                 makePoller: @escaping @Sendable () -> AgentIslandPoller = { AgentIslandPoller() }) {
+                 makePoller: @escaping @Sendable () -> AgentIslandPoller = { AgentIslandPoller() },
+                 pool: PoolConfig? = nil,
+                 makePool: @escaping @MainActor @Sendable (PoolConfig, EngineHost) -> Pool = { Pool(config: $0, host: $1) }) {
         self.host = host
+        self.poolConfig = pool
+        self.makePool = makePool
         var seen = Set<EngineComponent>()
         self.components = components.filter { seen.insert($0).inserted }
         self.dchSeams = dchSeams
@@ -224,6 +241,10 @@ public actor Engine {
         if listed.contains(.agentPool), host.tools.poolKeeper == nil {
             throw EngineError.unavailable(.agentPool, reason: "the host names no poolKeeper tool")
         }
+        // #2714: the pool's folder, port and Keychain service are the host's own (OQ-251); the engine guesses none.
+        if listed.contains(.agentPool), poolConfig == nil {
+            throw EngineError.unavailable(.agentPool, reason: "the host gave no PoolConfig")
+        }
         if let c = components.first(where: { !$0.isAvailable }) {
             throw EngineError.unavailable(c, reason: "not in this engine yet")
         }
@@ -240,8 +261,21 @@ public actor Engine {
         dch = backend
         started = listed
         guard backend != nil else { return }
+        let stopsBefore = stops
+        // #2714: the pool (it needs DCH, so a backend is here), built and started on main before the feed. A stop() that
+        // ran meanwhile found no pool to quit: this start quits it and publishes nothing.
+        if listed.contains(.agentPool), let config = poolConfig {
+            let build = makePool, host = host
+            let pool = await MainActor.run { build(config, host) }
+            await pool.start()
+            guard stops == stopsBefore else {
+                await pool.quit()
+                return
+            }
+            agentPool = pool
+        }
         // #2704: DCH's session feed, started on main (SessionFeed is main-actor).
-        let make = makePoller, stopsBefore = stops, token = FeedStart()
+        let make = makePoller, token = FeedStart()
         feedStart = token
         let feed = await MainActor.run { () -> SessionFeed in
             let feed = SessionFeed(), poller = make()
@@ -263,7 +297,8 @@ public actor Engine {
     public func stop() async {
         stops += 1
         let feed = sessionFeed ?? feedStart?.cancel()
-        let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping
+        let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping, pool = agentPool
+        agentPool = nil
         savedSeams = nil
         feedStart = nil
         sessionFeed = nil
@@ -271,6 +306,8 @@ public actor Engine {
         started = []
         let finishing = Task {
             await prior?.value
+            // #2714: the pool first (it depends on DCH, 2.1): its proxy stops before the feed and the seams go.
+            if let pool { await pool.quit() }
             if let feed { await Self.stopAndDrain(feed) }
             if let saved { EngineDCHDefaults.restore(saved) }
             EngineDCHDefaults.release(me)
