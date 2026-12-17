@@ -13,9 +13,15 @@ import Security
 /// What is signed: the Marketplace's Ed25519 claim (`RemoteInstaller.marketClaimMessage`: id, version, archive sha256,
 /// publisher, published_at), verified with the key that verifies every Marketplace download. The manifest's own
 /// `archive.sha256`, `archive.bytes`, `id` and `version` must equal what the claim and the reply carry, so the archive
-/// bytes are bound to the signature through the sha256. The manifest's bundle ids are not in the claim; they are what
-/// the code requirement pins, under Prosper's team and notarized. `manifest_signature` is opaque until 8c defines it.
+/// bytes are bound to the signature through the sha256. The manifest itself is signed too (#2656, #2718): the reply's
+/// `manifest_signature` is the market build key's Ed25519 signature over the UTF-8 bytes of `manifest_text`, verified
+/// with `marketBuildPublicKey`; the manifest every later check uses is the one decoded from that signed text, and it
+/// must equal the reply's parsed `manifest`. While the pinned key is empty every native install is refused.
 enum NativeInstall {
+    /// #2718: the market build key's raw 32-byte Ed25519 public key, base64url (43 characters), the public half of the
+    /// key that signs every native manifest (docs/extension-api-v2.md section 7, #2656). The operator sets it once the
+    /// key pair exists; until then it is empty and every native install is refused ("not configured yet").
+    static let marketBuildPublicKey = ""
     /// The native archive cap (server/src/market.ts NATIVE_MAX_BYTES).
     static let maxArchiveBytes = 64 * 1_048_576
     /// The entitlement the appex must hold as true (section 3, item (b)).
@@ -54,6 +60,16 @@ enum NativeInstall {
         case codeRequirement(String)
         case entitlementMissing(String)
         case idMismatch(String)
+        /// #2718: the pinned market build key is empty (fail closed until the operator sets it).
+        case notConfigured
+        /// #2718: the reply has no `manifest_text` or no `manifest_signature`.
+        case unsignedManifest
+        /// #2718: `manifest_signature` does not verify over `manifest_text` with the pinned market build key.
+        case badManifestSignature
+        /// #2718: the signed `manifest_text` does not decode, or decodes to a manifest other than the reply's.
+        case manifestMismatch
+        /// #2718 (q1806 r3): the archive does not start with a zip signature, so `tar` never reads it.
+        case notAZip
 
         var errorDescription: String? {
             let why: String
@@ -76,6 +92,11 @@ enum NativeInstall {
             case .codeRequirement(let m): why = "the code signature is not the Marketplace's: \(m)."
             case .entitlementMissing(let m): why = "the app extension is not sandboxed: \(m)."
             case .idMismatch(let m): why = "\(m)."
+            case .notConfigured: why = "native installs are not configured yet."
+            case .unsignedManifest: why = "the Marketplace manifest is not signed."
+            case .badManifestSignature: why = "the Marketplace manifest signature does not verify."
+            case .manifestMismatch: why = "the Marketplace manifest does not match its signed text."
+            case .notAZip: why = "the archive is not a zip archive."
             }
             return "Not installed: " + why + " Nothing was changed."
         }
@@ -95,13 +116,17 @@ enum NativeInstall {
         var checkCode: @Sendable (_ code: URL, _ requirement: String) -> CodeCheck
         /// The signed entitlements of the code at the URL, as a property list; nil when they cannot be read.
         var entitlements: @Sendable (_ code: URL) -> Data?
+        /// The market build public key (base64url, raw 32 bytes) `manifest_signature` is verified with; a row uses a key
+        /// it made itself.
+        var manifestKey: String = NativeInstall.marketBuildPublicKey
 
         static let live = Seams(
             download: { try await MarketClient.nativeDownload(id: $0, version: $1) },
             archive: { try await MarketClient.nativeArchive(id: $0, version: $1, maxBytes: $2) },
             verifyClaim: { SupporterToken.verifyDetached(signatureB64URL: $0, message: $1) },
             checkCode: { NativeInstall.liveCheckCode($0, requirement: $1) },
-            entitlements: { NativeInstall.liveEntitlements($0) })
+            entitlements: { NativeInstall.liveEntitlements($0) },
+            manifestKey: NativeInstall.marketBuildPublicKey)
     }
 
     /// A verified staged bundle: the `.app` inside `work` (a direct child of the temp root), and the checked manifest.
@@ -118,15 +143,20 @@ enum NativeInstall {
         // Step 1: the signed claim and the manifest, then the bytes.
         let dl: MarketClient.NativeDownload
         do { dl = try await seams.download(id, version) } catch { return .failure(.downloadFailed(describe(error))) }
-        if let refusal = checkReply(dl, id: id, version: version, verifyClaim: seams.verifyClaim) { return .failure(refusal) }
-        let bytes = dl.manifest.archive.bytes
+        // From here on only the manifest decoded from the signed text is used.
+        let manifest: MarketClient.NativeManifest
+        switch checkReply(dl, id: id, version: version, verifyClaim: seams.verifyClaim, manifestKey: seams.manifestKey) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let signed): manifest = signed
+        }
+        let bytes = manifest.archive.bytes
         let data: Data
         do { data = try await seams.archive(id, version, bytes) } catch {
             if let e = error as? RemoteInstaller.InstallError, case .unsafeArchive = e { return .failure(.longerThanListed(bytes: bytes)) }
             return .failure(.downloadFailed(describe(error)))
         }
         guard data.count == bytes else { return .failure(.sizeMismatch(expected: bytes, got: data.count)) }
-        guard hex(SHA256.hash(data: data)) == dl.manifest.archive.sha256.lowercased() else { return .failure(.sha256Mismatch) }
+        guard hex(SHA256.hash(data: data)) == manifest.archive.sha256.lowercased() else { return .failure(.sha256Mismatch) }
 
         // Step 2: unpack into a fresh work folder.
         let work = tempRoot.appendingPathComponent(workPrefix + UUID().uuidString, isDirectory: true)
@@ -134,10 +164,10 @@ enum NativeInstall {
         do {
             let app = try unpack(data, into: work, limits: limits)
             // Steps 3 and 4.
-            if let refusal = checkBundle(app, manifest: dl.manifest, seams: seams) {
+            if let refusal = checkBundle(app, manifest: manifest, seams: seams) {
                 staged = .failure(refusal)
             } else {
-                staged = .success(Staged(app: app, work: work, manifest: dl.manifest))
+                staged = .success(Staged(app: app, work: work, manifest: manifest))
             }
         } catch let refusal as Refusal {
             staged = .failure(refusal)
@@ -148,11 +178,38 @@ enum NativeInstall {
         return staged
     }
 
-    /// Step 1 before any byte of the archive is read: the reply is the native version asked for, its claim agrees with
-    /// its manifest, the manifest's size is within the cap, and the claim's signature verifies.
+    /// Step 1 before any byte of the archive is read: the manifest is signed by the market build key (`manifestKey`) and
+    /// its signed text decodes to the reply's manifest, the reply is the native version asked for, its claim agrees with
+    /// that manifest, the manifest's size is within the cap, and the claim's signature verifies. The manifest decoded
+    /// from the signed text, or the refusal.
     static func checkReply(_ dl: MarketClient.NativeDownload, id: String, version: String,
-                           verifyClaim: (String, String) -> Bool) -> Refusal? {
-        let m = dl.manifest
+                           verifyClaim: (String, String) -> Bool,
+                           manifestKey: String) -> Result<MarketClient.NativeManifest, Refusal> {
+        guard !manifestKey.isEmpty else { return .failure(.notConfigured) }
+        guard let text = dl.manifest_text, let signature = dl.manifest_signature else { return .failure(.unsignedManifest) }
+        guard verifyManifest(signatureB64URL: signature, text: text, publicKeyB64URL: manifestKey) else {
+            return .failure(.badManifestSignature)
+        }
+        guard let m = try? JSONDecoder().decode(MarketClient.NativeManifest.self, from: Data(text.utf8)),
+              m == dl.manifest else { return .failure(.manifestMismatch) }
+        if let refusal = checkSigned(dl, manifest: m, id: id, version: version, verifyClaim: verifyClaim) {
+            return .failure(refusal)
+        }
+        return .success(m)
+    }
+
+    /// Ed25519: `signatureB64URL` (base64url, 64 bytes) over the UTF-8 bytes of `text`, by the raw 32-byte public key
+    /// `publicKeyB64URL` (base64url). False when either does not decode or the key is not a key.
+    static func verifyManifest(signatureB64URL: String, text: String, publicKeyB64URL: String) -> Bool {
+        guard let sig = SupporterToken.b64urlDecode(signatureB64URL), let raw = SupporterToken.b64urlDecode(publicKeyB64URL),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw) else { return false }
+        return key.isValidSignature(sig, for: Data(text.utf8))
+    }
+
+    /// The reply against the signed manifest `m`: the native version asked for, the claim agreeing with `m`, the size
+    /// within the cap, and the claim's signature.
+    private static func checkSigned(_ dl: MarketClient.NativeDownload, manifest m: MarketClient.NativeManifest, id: String,
+                                    version: String, verifyClaim: (String, String) -> Bool) -> Refusal? {
         guard dl.kind == "native", m.kind == "native" else { return .listingMismatch("not a native app") }
         guard dl.id == id, dl.version == version, m.id == id, m.version == version else {
             return .listingMismatch("served \(OutsideText.shown(m.id, max: 128))@\(OutsideText.shown(m.version, max: 32))")
@@ -173,6 +230,9 @@ enum NativeInstall {
     /// Writes the zip into `work`, refuses an absolute or `..` entry from its listing, unpacks it into `work/staging`,
     /// then holds the tree to exactly one top-level `.app` whose links all stay inside it. The `.app` URL, or a throw.
     static func unpack(_ data: Data, into work: URL, limits: Limits = .native) throws -> URL {
+        // q1806 r3: /usr/bin/tar also reads pax, tar, cpio, xar and iso, whose `-tvf` columns can shift (a pax uname
+        // with a space) so checkListedBytes reads the wrong field. Only a zip reaches tar, refused before any write.
+        guard isZip(data) else { throw Refusal.notAZip }
         let fm = FileManager.default
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         let zip = work.appendingPathComponent("archive.zip")
@@ -206,6 +266,13 @@ enum NativeInstall {
         guard let root = resolved(app.path) else { throw Refusal.unpackFailed("the app folder cannot be resolved") }
         try checkTree(app, rel: [], root: root)
         return app
+    }
+
+    /// True when `data` starts with a zip local file header (PK\3\4) or, for an empty zip, the end of central
+    /// directory record (PK\5\6; the one-.app rule refuses it later).
+    static func isZip(_ data: Data) -> Bool {
+        let head = Array(data.prefix(4))
+        return head == [0x50, 0x4b, 0x03, 0x04] || head == [0x50, 0x4b, 0x05, 0x06]
     }
 
     /// The sum of the sizes in a `tar -tvf` listing (mode, links, owner, group, size, date, name: the size is the fifth

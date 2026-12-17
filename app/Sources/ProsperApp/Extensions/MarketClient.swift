@@ -103,7 +103,9 @@ enum MarketClient {
 
     /// #2655: the download reply of a native version (server/src/market.ts `download`): the signed claim (id, version,
     /// sha256, publisher_email, published_at, signed as `RemoteInstaller.marketClaimMessage`), the stored size, the
-    /// manifest, the publisher's manifest signature (opaque until 8c) and the archive's path. No bytes.
+    /// manifest, `manifest_text` (the stored manifest text verbatim, the exact bytes the market build key signed, #2656),
+    /// `manifest_signature` (base64url Ed25519 over those bytes; NativeInstall.checkReply verifies it, #2718) and the
+    /// archive's path. No bytes.
     struct NativeDownload: Codable, Sendable, Equatable {
         let id: String
         let version: String
@@ -114,6 +116,7 @@ enum MarketClient {
         let published_at: Int
         let size: Int
         let manifest: NativeManifest
+        var manifest_text: String? = nil
         var manifest_signature: String? = nil
         let archive: String
     }

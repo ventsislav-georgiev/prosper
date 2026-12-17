@@ -21,7 +21,7 @@
   {
    "name": "sha256-ignored",
    "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
-   "old": "guard hex(SHA256.hash(data: data)) == dl.manifest.archive.sha256.lowercased() else",
+   "old": "guard hex(SHA256.hash(data: data)) == manifest.archive.sha256.lowercased() else",
    "new": "guard hex(SHA256.hash(data: data)) != \"\" else",
    "expect": "killed",
    "note": "caught by NativeInstallTests/testSha256ThatDiffersFromTheManifestIsRefused"
@@ -161,6 +161,54 @@
    "new": "guard size < cap - total else",
    "expect": "killed",
    "note": "caught by NativeInstallTests/testUnpackedBytesOverTheCapAreRefused"
+  },
+  {
+   "name": "zip-magic-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard isZip(data) else { throw Refusal.notAZip }",
+   "new": "guard isZip(data) || true else { throw Refusal.notAZip }",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testArchiveThatIsNotAZipIsRefusedBeforeItIsListed (a pax archive reaches tar)"
+  },
+  {
+   "name": "empty-zip-magic-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": " || head == [0x50, 0x4b, 0x05, 0x06]",
+   "new": "",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testEmptyZipPassesTheMagicAndIsRefusedAsEmpty"
+  },
+  {
+   "name": "manifest-key-empty-close-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard !manifestKey.isEmpty else { return .failure(.notConfigured) }",
+   "new": "guard !manifestKey.isEmpty || true else { return .failure(.notConfigured) }",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testEmptyPinnedKeyRefusesEveryNativeInstall (badManifestSignature, not notConfigured)"
+  },
+  {
+   "name": "manifest-text-absent-tolerated",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard let text = dl.manifest_text, let signature",
+   "new": "let text = dl.manifest_text ?? \"\"\n        guard let signature",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testManifestWithoutTextOrSignatureIsRefused (badManifestSignature, not unsignedManifest)"
+  },
+  {
+   "name": "manifest-signature-verify-skipped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "guard verifyManifest(signatureB64URL: signature, text: text, publicKeyB64URL: manifestKey) else {",
+   "new": "guard verifyManifest(signatureB64URL: signature, text: text, publicKeyB64URL: manifestKey) || true else {",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testManifestSignedByAnotherKeyIsRefused and testValidSignatureOverOtherTextIsRefused"
+  },
+  {
+   "name": "manifest-text-equality-skipped",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstall.swift",
+   "old": "m == dl.manifest else { return .failure(.manifestMismatch) }",
+   "new": "(m == dl.manifest || true) else { return .failure(.manifestMismatch) }",
+   "expect": "killed",
+   "note": "#2718: caught by NativeInstallTests/testSignedTextThatDiffersFromTheParsedManifestIsRefused (the two decodable texts)"
   }
  ]
 }

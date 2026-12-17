@@ -94,28 +94,43 @@ final class NativeInstallTests: XCTestCase {
     }
 
     private let key = Curve25519.Signing.PrivateKey()
+    /// The test's own market build key (#2718): the seams verify `manifest_signature` with its public half.
+    private let buildKey = Curve25519.Signing.PrivateKey()
 
-    private func sign(_ message: String, with key: Curve25519.Signing.PrivateKey) -> String {
-        let sig = (try? key.signature(for: Data(message.utf8))) ?? Data()
-        return sig.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+    private static func b64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 
+    private func sign(_ message: String, with key: Curve25519.Signing.PrivateKey) -> String {
+        Self.b64url((try? key.signature(for: Data(message.utf8))) ?? Data())
+    }
+
+    /// The manifest as the pipeline would write it: JSON text, signed byte for byte by the market build key.
+    private static func text(_ manifest: MarketClient.NativeManifest) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: (try? encoder.encode(manifest)) ?? Data(), as: UTF8.self)
+    }
+
     /// The reply for `archive`: its manifest declares `declared` bytes and `sha` (default: the archive's own), and the
-    /// claim is signed by `signer` (default: the key the seams verify with).
+    /// claim is signed by `signer` (default: the key the seams verify with). Every reply carries its manifest's text,
+    /// signed by the test's market build key (#2718).
     private func reply(for archive: Data, declared: Int? = nil, sha: String? = nil, appexID: String? = NativeInstallTests.appexID,
                        signer: Curve25519.Signing.PrivateKey? = nil) -> MarketClient.NativeDownload {
         let hash = sha ?? NativeInstall.hex(SHA256.hash(data: archive))
         let bytes = declared ?? archive.count
         let manifest = MarketClient.NativeManifest(
             kind: "native", id: Self.id, title: "Board", version: Self.version, app_bundle_id: Self.appID,
-            appex_bundle_id: appexID, archive: .init(sha256: hash, bytes: bytes))
+            appex_bundle_id: appexID, grants: ["feed.sessions"], archive: .init(sha256: hash, bytes: bytes))
+        let text = Self.text(manifest)
         let claim = RemoteInstaller.marketClaimMessage(id: Self.id, version: Self.version, sha256: hash,
                                                        publisherEmail: "pub_0123456789abcdef", publishedAt: 1_765_000_000)
         return MarketClient.NativeDownload(
             id: Self.id, version: Self.version, kind: "native", sha256: hash, signature: sign(claim, with: signer ?? key),
             publisher_email: "pub_0123456789abcdef", published_at: 1_765_000_000, size: bytes, manifest: manifest,
-            manifest_signature: nil, archive: "/market/archive/\(Self.id)/\(Self.version)")
+            manifest_text: text, manifest_signature: sign(text, with: buildKey),
+            archive: "/market/archive/\(Self.id)/\(Self.version)")
     }
 
     private func seams(_ dl: MarketClient.NativeDownload, serve archive: Data, recorder: Recorder,
@@ -130,7 +145,8 @@ final class NativeInstallTests: XCTestCase {
                 return pub.isValidSignature(s, for: Data(message.utf8))
             },
             checkCode: { url, requirement in recorder.required(requirement); return code(url, requirement) },
-            entitlements: { _ in entitlements })
+            entitlements: { _ in entitlements },
+            manifestKey: Self.b64url(buildKey.publicKey.rawRepresentation))
     }
 
     private func run(_ entries: [Entry], root: URL, appexID: String? = NativeInstallTests.appexID, recorder: Recorder = Recorder(),
@@ -359,6 +375,157 @@ final class NativeInstallTests: XCTestCase {
                        "Not installed: the archive is 70 MB, over the 64 MB limit. Nothing was changed.")
         XCTAssertEqual(NativeInstall.Refusal.badSignature.errorDescription,
                        "Not installed: the Marketplace signature does not verify. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.notConfigured.errorDescription,
+                       "Not installed: native installs are not configured yet. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.unsignedManifest.errorDescription,
+                       "Not installed: the Marketplace manifest is not signed. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.badManifestSignature.errorDescription,
+                       "Not installed: the Marketplace manifest signature does not verify. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.manifestMismatch.errorDescription,
+                       "Not installed: the Marketplace manifest does not match its signed text. Nothing was changed.")
+        XCTAssertEqual(NativeInstall.Refusal.notAZip.errorDescription,
+                       "Not installed: the archive is not a zip archive. Nothing was changed.")
+    }
+
+    // MARK: #2718: the manifest signature
+
+    private func stage(_ dl: MarketClient.NativeDownload, serve archive: Data, root: URL, recorder: Recorder,
+                       manifestKey: String? = nil) async -> Result<NativeInstall.Staged, NativeInstall.Refusal> {
+        var s = seams(dl, serve: archive, recorder: recorder)
+        if let manifestKey { s.manifestKey = manifestKey }
+        return await NativeInstall.stage(id: Self.id, version: Self.version, tempRoot: root, seams: s)
+    }
+
+    /// The staged manifest is the one decoded from the signed text, every field of it.
+    func testStagedManifestIsTheSignedOne() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        let dl = reply(for: archive)
+        let result = await stage(dl, serve: archive, root: root, recorder: rec)
+        guard case .success(let staged) = result else { return XCTFail("refused: \(result)") }
+        let signed = try JSONDecoder().decode(MarketClient.NativeManifest.self, from: Data((dl.manifest_text ?? "").utf8))
+        XCTAssertEqual(staged.manifest, signed)
+        XCTAssertEqual(staged.manifest.grants, ["feed.sessions"])
+        XCTAssertEqual(rec.archiveCalls, 1)
+    }
+
+    /// While the pinned market build key is empty every native install is refused, before the archive is asked for.
+    /// The live seam carries the pinned key, which is empty or a raw 32-byte key in base64url.
+    func testEmptyPinnedKeyRefusesEveryNativeInstall() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        let result = await stage(reply(for: archive), serve: archive, root: root, recorder: rec, manifestKey: "")
+        XCTAssertEqual(refusal(result, root: root), .notConfigured)
+        XCTAssertEqual(rec.archiveCalls, 0)
+        let pinned = NativeInstall.marketBuildPublicKey
+        XCTAssertEqual(NativeInstall.Seams.live.manifestKey, pinned)
+        XCTAssertTrue(pinned.isEmpty || (pinned.count == 43 && SupporterToken.b64urlDecode(pinned)?.count == 32), pinned)
+    }
+
+    /// A reply with no manifest text, or no manifest signature, is refused before the archive is asked for.
+    func testManifestWithoutTextOrSignatureIsRefused() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        var noText = reply(for: archive)
+        noText.manifest_text = nil
+        let a = await stage(noText, serve: archive, root: root, recorder: rec)
+        XCTAssertEqual(refusal(a, root: root), .unsignedManifest)
+        var noSignature = reply(for: archive)
+        noSignature.manifest_signature = nil
+        let b = await stage(noSignature, serve: archive, root: root, recorder: rec)
+        XCTAssertEqual(refusal(b, root: root), .unsignedManifest)
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// A manifest signature by another key than the pinned one is refused.
+    func testManifestSignedByAnotherKeyIsRefused() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        var dl = reply(for: archive)
+        dl.manifest_signature = sign(dl.manifest_text ?? "", with: Curve25519.Signing.PrivateKey())
+        let result = await stage(dl, serve: archive, root: root, recorder: rec)
+        XCTAssertEqual(refusal(result, root: root), .badManifestSignature)
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// A signature by the pinned key, but over other text than the reply's manifest_text, is refused.
+    func testValidSignatureOverOtherTextIsRefused() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        var dl = reply(for: archive)
+        dl.manifest_signature = sign((dl.manifest_text ?? "") + " ", with: buildKey)
+        let result = await stage(dl, serve: archive, root: root, recorder: rec)
+        XCTAssertEqual(refusal(result, root: root), .badManifestSignature)
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// Signed text that decodes to another manifest than the reply's parsed one (another appex id, more grants), or
+    /// that is not a manifest at all, is refused.
+    func testSignedTextThatDiffersFromTheParsedManifestIsRefused() async throws {
+        let root = tempDir(), rec = Recorder(), archive = Self.zip(Self.bundle())
+        let good = reply(for: archive).manifest
+        let others = [
+            Self.text(MarketClient.NativeManifest(kind: good.kind, id: good.id, title: good.title, version: good.version,
+                                                  app_bundle_id: good.app_bundle_id, appex_bundle_id: "io.github.example.Other",
+                                                  grants: good.grants, archive: good.archive)),
+            Self.text(MarketClient.NativeManifest(kind: good.kind, id: good.id, title: good.title, version: good.version,
+                                                  app_bundle_id: good.app_bundle_id, appex_bundle_id: good.appex_bundle_id,
+                                                  grants: ["feed.sessions", "sessions.send"], archive: good.archive)),
+            "not a manifest",
+        ]
+        for text in others {
+            var dl = reply(for: archive)
+            dl.manifest_text = text
+            dl.manifest_signature = sign(text, with: buildKey)
+            let result = await stage(dl, serve: archive, root: root, recorder: rec)
+            XCTAssertEqual(refusal(result, root: root), .manifestMismatch, text)
+        }
+        XCTAssertEqual(rec.archiveCalls, 0)
+    }
+
+    /// The pure verify: the right key over the right text only.
+    func testVerifyManifestTakesTheRightKeyAndTextOnly() {
+        let pub = Self.b64url(buildKey.publicKey.rawRepresentation)
+        let sig = sign("{\"id\":\"x\"}", with: buildKey)
+        XCTAssertEqual(sig.count, 86)
+        XCTAssertTrue(NativeInstall.verifyManifest(signatureB64URL: sig, text: "{\"id\":\"x\"}", publicKeyB64URL: pub))
+        XCTAssertFalse(NativeInstall.verifyManifest(signatureB64URL: sig, text: "{\"id\":\"y\"}", publicKeyB64URL: pub))
+        XCTAssertFalse(NativeInstall.verifyManifest(signatureB64URL: sig, text: "{\"id\":\"x\"}",
+                                                    publicKeyB64URL: Self.b64url(key.publicKey.rawRepresentation)))
+        XCTAssertFalse(NativeInstall.verifyManifest(signatureB64URL: sig, text: "{\"id\":\"x\"}", publicKeyB64URL: "short"))
+    }
+
+    // MARK: #2718: zip only (q1806 r3)
+
+    /// A pax archive of a good bundle (its owner name holding a space, which shifts the `tar -tvf` columns) is refused
+    /// by its first bytes: the work folder is never made, so tar never lists it.
+    func testArchiveThatIsNotAZipIsRefusedBeforeItIsListed() async throws {
+        let src = tempDir(), root = tempDir(), out = tempDir().appendingPathComponent("board.pax")
+        let fm = FileManager.default
+        for e in Self.bundle() {
+            let url = src.appendingPathComponent(e.name)
+            switch e.mode & 0o170000 {
+            case 0o040000: try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            case 0o120000: try fm.createSymbolicLink(atPath: url.path, withDestinationPath: String(decoding: e.data, as: UTF8.self))
+            default: try e.data.write(to: url)
+            }
+        }
+        let made = try RemoteInstaller.runDraining(["-c", "--format", "pax", "--uname", "x 0", "-f", out.path,
+                                                    "-C", src.path, "Board.app"], captureOut: false)
+        XCTAssertEqual(made.status, 0, made.err)
+        let pax = try Data(contentsOf: out)
+        XCTAssertFalse(NativeInstall.isZip(pax))
+        let work = root.appendingPathComponent(NativeInstall.workPrefix + "direct")
+        XCTAssertThrowsError(try NativeInstall.unpack(pax, into: work)) { XCTAssertEqual($0 as? NativeInstall.Refusal, .notAZip) }
+        XCTAssertFalse(fm.fileExists(atPath: work.path))
+        let rec = Recorder()
+        let result = await stage(reply(for: pax), serve: pax, root: root, recorder: rec)
+        XCTAssertEqual(refusal(result, root: root), .notAZip)
+        XCTAssertEqual(rec.archiveCalls, 1)
+    }
+
+    /// An empty zip (only the end record) passes the magic and is refused by the one-.app rule.
+    func testEmptyZipPassesTheMagicAndIsRefusedAsEmpty() async throws {
+        let root = tempDir()
+        XCTAssertTrue(NativeInstall.isZip(Self.zip([])))
+        XCTAssertTrue(NativeInstall.isZip(Self.zip(Self.bundle())))
+        let result = await run([], root: root)
+        XCTAssertEqual(refusal(result, root: root), .notOneApp("it is empty"))
     }
 
     // MARK: q1804
