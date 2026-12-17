@@ -937,6 +937,51 @@ final class ProsperEngineTargetTests: XCTestCase {
         await engine.stop()
     }
 
+    /// #2713 (QA q1789 n1): a plan whose head scrolled off and whose approve rows were renamed is no plan to isPlan,
+    /// yet any prompt carrying a plan-only row (AgentPlanPrompt.row == .no, e.g. Ultraplan) is refused whole with no
+    /// dch run. A plan with its head and approve rows but no "No" row is still refused (isPlan). An ordinary
+    /// permission prompt's "No" is no plan-only row and is still answered.
+    func testTheReaderRefusesAPlanOnlyRowWithoutThePlansHead() async throws {
+        let (host, dir) = fakeHost()
+        let fake = try writeActionDch(in: dir)
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.promptReader
+        let reader = try XCTUnwrap(started)
+        let api = row("api", dir: dir.appendingPathComponent("sockets").path)
+        let sends = { self.calls(fake.log).filter { $0.hasPrefix("--send ") } }
+
+        let ultra = AgentPromptOption(digit: 3, label: "No, refine with Ultraplan in a cloud session", hint: nil)
+        let headless = AgentPrompt(question: "Proceed?", context: ["Some plan step"],
+                                   options: [AgentPromptOption(digit: 1, label: "Yes, go ahead", hint: nil),
+                                             AgentPromptOption(digit: 2, label: "Yes, edit by hand", hint: nil), ultra])
+        XCTAssertFalse(AgentPlanPrompt.isPlan(headless), "no head, renamed approve rows: isPlan misses it")
+        XCTAssertEqual(AgentPlanPrompt.row(ultra), .no)
+        let headed = AgentPrompt(question: "Proceed?", context: [AgentPlanPrompt.title],
+                                 options: AgentPlanPrompt.approve.enumerated().map {
+                                     AgentPromptOption(digit: $0.offset + 1, label: $0.element, hint: nil) })
+        XCTAssertTrue(AgentPlanPrompt.isPlan(headed))
+        XCTAssertFalse(headed.options.contains { AgentPlanPrompt.row($0) == .no }, "only isPlan refuses this one")
+        try Data(Self.bashScreen().utf8).write(to: fake.screen)
+        let before = calls(fake.log).count
+        for option in 1...3 {
+            XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: headless), option: option), "row \(option)")
+            XCTAssertFalse(reader.answer(SessionPrompt(session: api, prompt: headed), option: option), "plan \(option)")
+        }
+        XCTAssertEqual(calls(fake.log).count, before, "refused before the re-read: no dch run")
+
+        // An ordinary permission prompt's "No" is no plan-only row and is answered.
+        let bash = try XCTUnwrap(reader.pending(session: api))
+        XCTAssertTrue(bash.prompt.options.allSatisfy { AgentPlanPrompt.row($0) != .no })
+        XCTAssertNotEqual(AgentPlanPrompt.row(AgentPromptOption(digit: 1, label: "No", hint: "esc")), .no)
+        XCTAssertTrue(reader.answer(bash, option: 3), "No, and tell Claude what to do differently")
+        XCTAssertTrue((sends().last ?? "").hasPrefix("--send api -- 3|"), sends().last ?? "")
+        XCTAssertEqual(sends().count, 1)
+        await engine.stop()
+    }
+
     /// The prompt id ignores the auto-block countdown (as sameDialog does) and changes with an option's detail.
     func testThePromptIdFollowsTheDialogIdentity() throws {
         let p = try XCTUnwrap(AgentPrompt.parse(Self.bashScreen()))

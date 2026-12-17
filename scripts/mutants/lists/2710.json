@@ -9,8 +9,17 @@
    "old": "expected.preview.isEmpty, !AgentPlanPrompt.isPlan(expected),",
    "new": "expected.preview.isEmpty,",
    "expect": "killed",
-   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanAndTypesACodexLetter",
-   "note": "a plan's No row (Ultraplan) and its feedback row are typed"
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlan",
+   "note": "a plan with its head and approve rows but no No row reaches the re-read: a dch --read runs (#2713's plan-only-row check covers the rows of the older plan screen)"
+  },
+  {
+   "name": "P6-answer-plan-only-row",
+   "file": "app/Sources/ProsperDCH/PromptReader.swift",
+   "old": "              !expected.options.contains(where: { AgentPlanPrompt.row($0) == .no }),\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTheReaderRefusesAPlanOnlyRowWithoutThePlansHead",
+   "note": "#2713: a headless plan with renamed approve rows and the Ultraplan row reaches the re-read: a dch --read runs"
   },
   {
    "name": "P2-answer-range",

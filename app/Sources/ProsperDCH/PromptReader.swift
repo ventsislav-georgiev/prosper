@@ -62,12 +62,16 @@ public struct PromptReader: Sendable {
     /// re-read is the same dialog, its caret is not on a row that takes typed text, and dch says the session is blocked.
     /// Refused as well, as the island's card refuses them: a preview form (a digit there only moves the focus), a plan
     /// approval ("Ready to code?": every option, its "No…" ones included, as the card answers none; the human answers it
-    /// in Claude Code), "Chat about this", a Codex option without a letter, and, unless it is a "No…" option, a mode
+    /// in Claude Code), any prompt with a plan-only row (AgentPlanPrompt.row == .no: "No, keep planning", "Tell Claude
+    /// what to change", "No, refine with Ultraplan…"), so a plan whose head scrolled off and whose approve rows were
+    /// renamed is refused too (#2713; an ordinary "No" / "No, and tell Claude what to do differently" is not such a
+    /// row), "Chat about this", a Codex option without a letter, and, unless it is a "No…" option, a mode
     /// change or a prompt with hidden characters or a head scrolled off the screen. A refusal before the re-read runs no
     /// dch at all. False: nothing was typed (or dch said the input was dropped).
     public func answer(_ prompt: SessionPrompt, option: Int) -> Bool {
         let expected = prompt.prompt
         guard (1...9).contains(option), expected.preview.isEmpty, !AgentPlanPrompt.isPlan(expected),
+              !expected.options.contains(where: { AgentPlanPrompt.row($0) == .no }),
               let o = expected.options.first(where: { $0.digit == option }), Self.allowed(o, in: expected),
               let typed = expected.codex ? o.codexKey : String(option),
               let screen = read(prompt.session),
