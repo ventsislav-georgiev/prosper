@@ -461,7 +461,8 @@ Kernel:
 - `SessionBackend`, `BackendInfo`, `BackendSpawn`, `BackendScreen`: the types that exist today
   (SessionBackend.swift:9-80), made public.
 - `EngineHost` (struct): `init(storageRoot:tools:defaults:log:)` (defaults: the process's standard store and
-  Prosper's subsystems), and `ToolLocator` (struct): `init(dch:poolKeeper:poolLauncher:)`.
+  Prosper's subsystems), and `ToolLocator` (struct): `init(dch:poolKeeper:poolLauncher:)`. `poolKeeper` is optional
+  (#2708): a DCH-only host names none, and `.agentPool` then refuses to start (`unavailable`).
 - `EngineLog` (protocol): `logger(category:) -> os.Logger`. The engine names a category, the host picks the subsystem.
   (This study sketched `note(category:message:)` and `error(category:message:)`; the shipped shape hands out loggers.)
 - `Notifier` (protocol): `post(title:body:id:)`. The host implements it.
@@ -476,7 +477,12 @@ DCH:
 
 - `SessionRow` (struct, Sendable): today's `AgentSession` minus UI fields. It uses the same strip rule as the v2
   feed: no `transcript_path` and no `*_session_id`.
-- `SessionFeed`: `rows: AsyncStream<[SessionRow]>` and `current: [SessionRow]`.
+- `SessionFeed`: `rows: AsyncStream<[SessionRow]>` and `current: [SessionRow]`. A host's feed (#2708) lists the
+  sessions of dch's default socket dir through the host's own dch (`ToolLocator.dch`), mapped by the library from
+  dch's `--ls-json` rows (name, dir, alias, state, activity, agents, cwd, harness, agent, group, the questions count a
+  row carries, the master's version). Prosper-only, never in a host's rows: the model and effort, the transcript
+  mapping (path, session id, foreground, pty size), the known-count carry, the extension feeds' rows and the Text
+  Viewer edit-session rule.
 - `SessionActions`: `start(name:cwd:harness:group:)`, `stop(name:)`, `answer(session:qid:text:)`, and
   `attach(session:mode:) -> BackendSpawn` for a terminal the host renders itself.
 - `XrayReader`: `questions(session:)`, `refs(session:)`, `search(session:text:scope:)`.

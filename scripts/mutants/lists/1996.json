@@ -26,8 +26,8 @@
   {
    "name": "list-handover",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "row.shells ?? [], agent: row.agent,",
-   "new": "row.shells ?? [],",
+   "old": "p.shells, agent: p.agent,",
+   "new": "p.shells,",
    "expect": "killed"
   },
   {

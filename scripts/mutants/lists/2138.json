@@ -77,8 +77,8 @@
   {
    "name": "q-list-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "groupManual: row.groupManual, questions: edit ? nil : counts[row.name]?.questions,",
-   "new": "groupManual: row.groupManual,",
+   "old": "groupManual: p.groupManual, questions: edit ? nil : counts[row.name]?.questions,",
+   "new": "groupManual: p.groupManual,",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: api reads nil (re-anchored past #2199)"
   },

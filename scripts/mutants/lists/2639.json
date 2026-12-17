@@ -68,7 +68,7 @@
   {
    "name": "runtime-keeper-bundle",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
-   "old": "let keeperExe = tools.poolKeeper.path",
+   "old": "let keeperExe = tools.poolKeeper?.path ?? \"\"",
    "new": "let keeperExe = Bundle.main.bundleURL.appending(path: \"Contents/MacOS/CCPoolKeeper\").path",
    "expect": "killed"
   },

@@ -61,16 +61,16 @@
   {
    "name": "M8-seams-without-dch",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "if backend != nil, dchSeams == .library {",
-   "new": "if dchSeams == .library {",
+   "old": "if let backend, dchSeams == .library {",
+   "new": "if let backend = Optional(backend ?? DchBackend(path: \"\")), dchSeams == .library {",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: a ledger-only start replaces liveDirs"
   },
   {
    "name": "M9-host-mode-ignored",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "if backend != nil, dchSeams == .library {",
-   "new": "if backend != nil {",
+   "old": "if let backend, dchSeams == .library {",
+   "new": "if let backend {",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testAHostThatSetsTheSeamsKeepsThem: liveDirs is the library's in .host mode"
   },
@@ -85,8 +85,8 @@
   {
    "name": "M11-no-library-prune",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "        AgentIslandPoller.pruneFeeds = { _ in }\n        return saved",
-   "new": "        return saved",
+   "old": "        AgentIslandPoller.pruneFeeds = { _ in }\n",
+   "new": "",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: the host's prune counts 1 while started"
   },

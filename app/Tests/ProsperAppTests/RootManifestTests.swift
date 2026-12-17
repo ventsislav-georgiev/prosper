@@ -127,6 +127,9 @@ final class RootManifestTests: XCTestCase {
         for (identity, state) in rootPins {
             XCTAssertEqual(appPins[identity], state, "\(identity) is pinned differently at the root")
         }
+        // QA q1782 n1: the sample host's resolved file (CI builds it with --force-resolved-versions) pins the root's.
+        let samplePins = try pins(Self.repoRoot.appendingPathComponent("Examples/EngineHost/Package.resolved"))
+        XCTAssertEqual(samplePins, rootPins, "Examples/EngineHost/Package.resolved differs from the root's pins")
     }
 
     /// identity -> state ("revision", "version") of a Package.resolved.

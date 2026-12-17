@@ -46,7 +46,7 @@ final class EngineHostTests: XCTestCase {
     func testTheDefaultToolsAreTheBundlesCopies() {
         let tools = EngineHost.current.tools
         XCTAssertEqual(tools.dch?.path, Bundle.main.resourceURL?.appendingPathComponent("dch").path)
-        XCTAssertEqual(tools.poolKeeper.path, Bundle.main.bundleURL.appending(path: "Contents/MacOS/CCPoolKeeper").path)
+        XCTAssertEqual(tools.poolKeeper?.path, Bundle.main.bundleURL.appending(path: "Contents/MacOS/CCPoolKeeper").path)
         XCTAssertEqual(tools.poolLauncher?.path, AgentPoolRuntime.launcherPath(extensionsDir: ExtensionRegistry.bundledSystemDir))
         XCTAssertEqual(EngineHost.standard.tools.dch, tools.dch)
         XCTAssertEqual(EngineHost.standard.tools.poolKeeper, tools.poolKeeper)
@@ -61,7 +61,7 @@ final class EngineHostTests: XCTestCase {
         let extensions = resources.appendingPathComponent("extensions", isDirectory: true)
         let t = ToolLocator.located(resources: resources, bundle: app, extensions: extensions)
         XCTAssertEqual(t.dch?.path, "/Users/example/Applications/Example.app/Contents/Resources/dch")
-        XCTAssertEqual(t.poolKeeper.path, "/Users/example/Applications/Example.app/Contents/MacOS/CCPoolKeeper")
+        XCTAssertEqual(t.poolKeeper?.path, "/Users/example/Applications/Example.app/Contents/MacOS/CCPoolKeeper")
         XCTAssertEqual(t.poolLauncher?.path, "/Users/example/Applications/Example.app/Contents/Resources/extensions/ccpool/bin/ccpool-launch")
         XCTAssertEqual(t.poolLauncher?.path, AgentPoolRuntime.launcherPath(extensionsDir: extensions))
         let bare = ToolLocator.located(resources: nil, bundle: app, extensions: nil)
@@ -1016,7 +1016,7 @@ final class EngineHostTests: XCTestCase {
         XCTAssertFalse(runtime.contains("EngineHost.current.tools"), "the pool reads no tool path itself")
         let prosper = try XCTUnwrap(sources["AgentPool/AgentPoolProsperHost.swift"])
         XCTAssertTrue(prosper.contains("static func prosper(host: EngineHost = .current) -> PoolConfig"))
-        XCTAssertTrue(prosper.contains("let keeperExe = tools.poolKeeper.path"))
+        XCTAssertTrue(prosper.contains(#"let keeperExe = tools.poolKeeper?.path ?? """#))
         XCTAssertTrue(prosper.contains("launcherPath: tools.poolLauncher?.path, keeperPeerIdentity: PoolConfig.keeperAppIdentifier)"))
         let island = try XCTUnwrap(sources["AgentIsland/AgentIslandController.swift"])
         XCTAssertTrue(island.contains(#"guard NSClassFromString("XCTestCase") == nil, let p = EngineHost.current.tools.dch?.path,"#))

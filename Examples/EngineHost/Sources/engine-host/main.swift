@@ -1,5 +1,7 @@
-// engine-host (#2704): the smallest host of ProsperEngine. It builds an EngineHost, starts an Engine with DCH, prints
-// the session feed's current list once (one "name<TAB>state" line per session) and stops.
+// engine-host (#2704): the smallest host of ProsperEngine. It builds an EngineHost, starts an Engine with DCH, waits
+// for the session feed's first landed list (at most 10 s), prints it (one "title<TAB>state" line per session) and stops.
+// #2708: the feed lists the sessions of the dch this host names, mapped by the library (no transcript path or session
+// id, no model or effort: those stay Prosper.app's).
 //
 // Usage: engine-host [path to dch]   (default: /usr/local/bin/dch)
 
@@ -23,8 +25,8 @@ let support = (FileManager.default.urls(for: .applicationSupportDirectory, in: .
     .appendingPathComponent("EngineHost", isDirectory: true)
 let host = EngineHost(
     storageRoot: support,
-    // Only `.agentPool` runs the keeper; this host does not list it.
-    tools: ToolLocator(dch: dch, poolKeeper: support.appendingPathComponent("CCPoolKeeper")),
+    // DCH only: no pool keeper (`.agentPool` would refuse to start without one).
+    tools: ToolLocator(dch: dch),
     defaults: UserDefaults(suiteName: "com.example.engine-host") ?? .standard,
     log: HostLog()
 )
@@ -37,7 +39,22 @@ do {
     exit(1)
 }
 if let feed = await engine.sessionFeed {
-    let rows: [SessionRow] = feed.current
+    // `rows` gives `current` at once (empty before the first list lands), then every landed list.
+    let stream = feed.rows
+    let reader = Task { () -> [SessionRow] in
+        var initial: [SessionRow]?
+        for await rows in stream {
+            if initial == nil, rows.isEmpty { initial = rows; continue }
+            return rows   // the first landed list (or `current`, when one had landed already)
+        }
+        return initial ?? []   // the deadline cancelled the wait: no list landed
+    }
+    let deadline = Task {
+        try? await Task.sleep(for: .seconds(10))
+        reader.cancel()
+    }
+    let rows = await reader.value
+    deadline.cancel()
     for row in rows {
         print("\(row.title)\t\(row.state)")
     }

@@ -1,7 +1,7 @@
 # engine-host
 
 The smallest host of the Prosper engine (#2704): a command-line tool in its own package that builds an
-`EngineHost`, starts an `Engine` with the DCH component, prints the session feed's current list once (one
+`EngineHost`, starts an `Engine` with the DCH component, waits for the session feed's first list, prints it (one
 `title<TAB>state` line per session) and stops. It uses only the engine's public API, so building it proves that API
 is public: a `package` symbol does not cross package lines.
 
@@ -24,5 +24,7 @@ cd Examples/EngineHost
 swift build
 ```
 
-Running it (`.build/debug/engine-host /path/to/dch`) talks to that dch's sessions, read-only. Today it prints no
-lines: the mapping from dch's list to sessions is still set by Prosper.app itself, so a host's feed lists none yet.
+Running it (`.build/debug/engine-host /path/to/dch`) talks to that dch's sessions, read-only: it waits up to 10 s for
+the feed's first list and prints one line per session of dch's default socket dir. The rows are the library's mapping
+of dch's list (name, alias, state, counts, group, cwd); the model and effort, the transcript mapping and the extension
+rows are Prosper.app's and never reach a host. The host names no pool keeper: it does not start `.agentPool`.

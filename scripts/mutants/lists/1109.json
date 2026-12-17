@@ -75,8 +75,8 @@
   {
    "name": "M11-r9-state-kept",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "state: edit ? .idle : AgentState(dch: row.state)",
-   "new": "state: AgentState(dch: row.state)",
+   "old": "state: edit ? .idle : p.state,",
+   "new": "state: p.state,",
    "expect": "killed"
   },
   {

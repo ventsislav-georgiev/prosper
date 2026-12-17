@@ -727,17 +727,10 @@ enum AgentIsland {
                      modelIO: AgentModelEffort.IO = .live, known: AgentKnownCounts = .shared) -> [AgentSession] {
         // #1198: runs on the caller's queue (the poller's), like the dch fork; `previous` is the cache.
         let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        // #2708: the read and the `-lj` fallback are the library's (DchListMapping.fetch), unchanged.
         return dirs.flatMap { dir -> [AgentSession] in
-            let env = listEnv(dir: dir)
-            let json = run(["--ls-json"], env) ?? Data()
-            var rows = DchCommand.parseListJSON(json)
-            if rows.isEmpty {
-                guard let tsv = run(["-lj"], env) else {
-                    return previous.filter { $0.key.dir == dir }.map { var s = $0; s.fresh = false; return s }
-                }
-                rows = DchCommand.parseListTSV(String(decoding: tsv, as: UTF8.self))
-            }
-            return sessions(rows, json: json, dir: dir, before: before, modelIO: modelIO, known: known)
+            guard let got = DchListMapping.fetch(dir: dir, run: run) else { return DchListMapping.kept(previous, dir: dir) }
+            return sessions(got.rows, json: got.json, dir: dir, before: before, modelIO: modelIO, known: known)
         }
     }
 
@@ -748,9 +741,7 @@ enum AgentIsland {
         guard let shim else { return list(dirs: dirs, keeping: previous) }
         let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         return dirs.flatMap { dir -> [AgentSession] in
-            guard let json = shim.listJSON(dir: dir) else {
-                return previous.filter { $0.key.dir == dir }.map { var s = $0; s.fresh = false; return s }
-            }
+            guard let json = shim.listJSON(dir: dir) else { return DchListMapping.kept(previous, dir: dir) }
             return sessions(DchCommand.parseListJSON(json), json: json, dir: dir, before: before, modelIO: .live, known: .shared)
         }
     }
@@ -760,9 +751,8 @@ enum AgentIsland {
     /// fallback, the stream is `--ls-json` only.
     static func followed(_ line: Data, dir: String, keeping previous: [AgentSession],
                          modelIO: AgentModelEffort.IO = .live, known: AgentKnownCounts = .shared) -> [AgentSession]? {
-        let rows = DchCommand.parseListJSON(line)
-        // Only an empty parse is checked again (no rows, or not an array): a full list is parsed once, as a poll's is.
-        if rows.isEmpty, !((try? JSONSerialization.jsonObject(with: line)) is [Any]) { return nil }
+        // #2708: the library's parse (DchListMapping.followRows): only an empty parse is checked again.
+        guard let rows = DchListMapping.followRows(line) else { return nil }
         let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         return sessions(rows, json: line, dir: dir, before: before, modelIO: modelIO, known: known)
     }
@@ -782,17 +772,19 @@ enum AgentIsland {
                 // #2259 (R3): a listing with no `prs` object (unknown) keeps the PR list the last one showed
                 let kept = before[AgentSessionKey(dir: dir, name: row.name)]?.meta
                 let meta = row.meta?.hasPRs != true && kept?.hasPRs == true ? kept : row.meta
-                let s = AgentSession(key: AgentSessionKey(dir: dir, name: row.name), alias: row.alias,
-                             activity: TimeInterval(row.activityEpoch), state: edit ? .idle : AgentState(dch: row.state),
-                             agents: row.agents, meta: meta, version: row.version, metaEpoch: row.metaEpoch,
-                             autoAllowed: row.autoAllowed,
+                // #2708: the plain fields are the library's (DchListMapping.session); the rest are the app's decorations.
+                let p = DchListMapping.session(row, dir: dir)
+                let s = AgentSession(key: p.key, alias: p.alias,
+                             activity: p.activity, state: edit ? .idle : p.state,
+                             agents: p.agents, meta: meta, version: p.version, metaEpoch: p.metaEpoch,
+                             autoAllowed: p.autoAllowed,
                              claudeSessionID: edit ? nil : mapping[row.name]?.sessionID,
                              transcriptPath: edit ? nil : mapping[row.name]?.path,
-                             claudeForeground: foreground[row.name], cwd: row.cwd, harness: row.harness,
-                             wireState: edit ? "idle" : row.state, pty: ptys[row.name],
-                             subagents: edit ? nil : row.subagents, viewing: edit ? nil : row.viewing,
-                             shells: edit ? [] : row.shells ?? [], agent: row.agent,
-                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : counts[row.name]?.questions,
+                             claudeForeground: foreground[row.name], cwd: p.cwd, harness: p.harness,
+                             wireState: edit ? "idle" : p.wireState, pty: ptys[row.name],
+                             subagents: edit ? nil : p.subagents, viewing: edit ? nil : p.viewing,
+                             shells: edit ? [] : p.shells, agent: p.agent,
+                             group: p.group, groupManual: p.groupManual, questions: edit ? nil : counts[row.name]?.questions,
                              schedules: edit ? nil : counts[row.name]?.schedules)
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),
                                               previous: before[s.key])

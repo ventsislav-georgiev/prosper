@@ -75,13 +75,16 @@ public struct ToolLocator: Sendable {
     /// The dch Prosper ships: Contents/Resources/dch. nil when the bundle has no resource folder.
     public var dch: URL?
     /// The account pool's port keeper: Contents/MacOS/CCPoolKeeper. Only `.agentPool` runs it.
-    public var poolKeeper: URL
+    /// #2708: optional: a host that never runs the pool (DCH only) names none, and `.agentPool` then refuses to start
+    /// (EngineError.unavailable). Prosper's own (`bundled`) always names its bundled keeper.
+    public var poolKeeper: URL?
     /// The bundled ccpool extension's launcher: Contents/Resources/extensions/ccpool/bin/ccpool-launch. nil when the
     /// app has no bundled extensions folder (a bare `swift run`).
     public var poolLauncher: URL?
 
     /// #2704: the memberwise init, spelled out for `public` access (same labels and order).
-    public init(dch: URL?, poolKeeper: URL, poolLauncher: URL? = nil) {
+    /// #2708: `poolKeeper` defaults to nil (no pool).
+    public init(dch: URL?, poolKeeper: URL? = nil, poolLauncher: URL? = nil) {
         (self.dch, self.poolKeeper, self.poolLauncher) = (dch, poolKeeper, poolLauncher)
     }
 

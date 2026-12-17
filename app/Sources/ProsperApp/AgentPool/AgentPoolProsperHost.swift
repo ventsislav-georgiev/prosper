@@ -10,7 +10,9 @@ extension PoolConfig {
     static func prosper(host: EngineHost = .current) -> PoolConfig {
         // #2639: the keeper and the launcher come from the engine host's tools (the app bundle's copies).
         let tools = host.tools
-        let keeperExe = tools.poolKeeper.path
+        // #2708: poolKeeper is optional for a host; Prosper's (ToolLocator.located) always names it, so "" (a keeper
+        // that never spawns) is reached only by a host that replaced EngineHost.current with none.
+        let keeperExe = tools.poolKeeper?.path ?? ""
         return PoolConfig(directory: AgentPoolStore.directory(storageRoot: host.storageRoot), port: Self.prosperPort,
                           keychainService: Self.prosperKeychainService, keeperPath: keeperExe,
                           launcherPath: tools.poolLauncher?.path, keeperPeerIdentity: PoolConfig.keeperAppIdentifier)

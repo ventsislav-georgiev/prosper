@@ -7,8 +7,9 @@ import ProsperEngineKernel
 /// #2691 (docs/prosper-as-library.md section 2.2 and section 3 step 5, phase 5d): ProsperEngine is the umbrella, an
 /// internal target over the kernel and the components linked today. Engine(host:components:) starts only what it is
 /// given. The rows build their host in a temp folder with a scratch defaults store; never Application Support, never the
-/// app's defaults, never a real dch (the dch path is a file name in the temp folder that nothing runs). Every row puts
-/// ProsperDCH's six seams back as it found them (setUp and tearDown).
+/// app's defaults, never a real dch (the dch path is a file name in the temp folder that nothing runs, or, #2708, a fake
+/// dch script there that prints a fixed list). Every row puts ProsperDCH's seven seams (#2708: dchPathOverride too)
+/// back as it found them (setUp and tearDown).
 final class ProsperEngineTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -26,6 +27,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let liveDirs = AgentIslandPoller.liveDirs, listSessions = AgentIslandPoller.listSessions
         let parseFollowLine = AgentIslandPoller.parseFollowLine, pruneFeeds = AgentIslandPoller.pruneFeeds
         let transportCheck = DchCommand.transportCheck, naming = DchBackend.naming
+        let dchPathOverride = DchCommand.dchPathOverride   // #2708: a `.library` engine sets it to the host's dch
         func restore() {
             AgentIslandPoller.liveDirs = liveDirs
             AgentIslandPoller.listSessions = listSessions
@@ -33,6 +35,7 @@ final class ProsperEngineTargetTests: XCTestCase {
             AgentIslandPoller.pruneFeeds = pruneFeeds
             DchCommand.transportCheck = transportCheck
             DchBackend.naming = naming
+            DchCommand.dchPathOverride = dchPathOverride
         }
     }
     private var saved: Seams?
@@ -58,22 +61,33 @@ final class ProsperEngineTargetTests: XCTestCase {
 
     private static let sentinelDir = "/Users/example/host-dir"
 
-    /// A host's own seams: liveDirs answers the sentinel dir and pruneFeeds counts into `seen`; the four host-set seams
-    /// answer values the library would never give.
+    /// #2708: the dch path a host had set before the engine (a test seam in Prosper.app).
+    private static let hostDchPath = "/Users/example/host-dch"
+
+    /// A host's own seams: liveDirs answers the sentinel dir and pruneFeeds counts into `seen`; the list seams, the dch
+    /// path and the two host-set seams answer values the library would never give.
     private func setHostSeams(_ seen: Seen) {
         AgentIslandPoller.liveDirs = { [Self.sentinelDir] }
         AgentIslandPoller.pruneFeeds = { _ in seen.prune() }
-        AgentIslandPoller.listSessions = { _, _ in [] }
+        AgentIslandPoller.listSessions = { _, _ in [AgentSession(key: AgentSessionKey(dir: Self.sentinelDir, name: "host"),
+                                                                 alias: "", activity: 0, state: .idle, agents: 0)] }
         AgentIslandPoller.parseFollowLine = { _, _, previous in previous }
         DchCommand.transportCheck = { true }
         DchBackend.naming = { argv, name in argv + ["--host-named", name] }
+        DchCommand.dchPathOverride = Self.hostDchPath
     }
 
-    /// The four host-set seams still answer as setHostSeams set them.
+    /// The two host-set seams still answer as setHostSeams set them (#2708: the list seams are the library's now).
     private func assertHostSetSeamsUntouched(_ why: String) {
         XCTAssertTrue(DchCommand.transportCheck(), why)
         XCTAssertEqual(DchBackend.naming(["claude"], "api"), ["claude", "--host-named", "api"], why)
+    }
+
+    /// #2708: the list seams and the dch path answer as setHostSeams set them.
+    private func assertHostListSeams(_ why: String) {
+        XCTAssertEqual(AgentIslandPoller.listSessions([], []).map(\.name), ["host"], why)
         XCTAssertEqual(AgentIslandPoller.parseFollowLine(Data(), "/Users/example/d", [])?.count, 0, why)
+        XCTAssertEqual(DchCommand.dchPathOverride, Self.hostDchPath, why)
     }
 
     /// A fake host in this row's temp folder: storage there, a scratch defaults store, and `dch` named in it (or none).
@@ -238,10 +252,18 @@ final class ProsperEngineTargetTests: XCTestCase {
         AgentIslandPoller.pruneFeeds(["/Users/example/kept"])
         XCTAssertEqual(seen.prunes, 0, "the library prune does nothing")
         assertHostSetSeamsUntouched("the engine never writes a host-set seam")
+        // #2708: the library list and follow parse, and the host's dch as the binary every dch call runs.
+        XCTAssertEqual(DchCommand.dchPathOverride, host.tools.dch?.path, "the host's dch")
+        XCTAssertEqual(DchCommand.dchPath, host.tools.dch?.path)
+        XCTAssertTrue(AgentIslandPoller.parseFollowLine(Data(), "/Users/example/d", []) == nil, "the library's: a bad line")
+        let line = Data(#"[{"name":"api","alias":"","activity_epoch":1,"state":"working","agents":0}]"#.utf8)
+        XCTAssertEqual(AgentIslandPoller.parseFollowLine(line, "/Users/example/d", [])?.map(\.name), ["api"])
+        XCTAssertEqual(AgentIslandPoller.listSessions([], []).count, 0, "the library's: no dir, no rows and no dch run")
         await engine.stop()
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "stop puts liveDirs back")
         AgentIslandPoller.pruneFeeds(["/Users/example/kept"])
         XCTAssertEqual(seen.prunes, 1, "stop puts pruneFeeds back")
+        assertHostListSeams("stop puts the list seams and the dch path back")
         AgentIslandPoller.liveDirs = { ["/Users/example/later"] }
         await engine.stop()
         XCTAssertEqual(AgentIslandPoller.liveDirs(), ["/Users/example/later"], "a second stop puts nothing back")
@@ -260,7 +282,9 @@ final class ProsperEngineTargetTests: XCTestCase {
         AgentIslandPoller.pruneFeeds([])
         XCTAssertEqual(seen.prunes, 1)
         assertHostSetSeamsUntouched("host mode")
+        assertHostListSeams("host mode: the list seams and the dch path are the host's")
         await engine.stop()
+        assertHostListSeams("host mode: stop changes nothing")
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir])
     }
 
@@ -274,6 +298,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         try await engine.start()
         await engine.stop()
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "the host's own dirs, not the library's")
+        assertHostListSeams("the host's list seams and dch path, not the library's")
     }
 
     /// The role is the owner gate's, which the owner lock sets; nil before the lock has started.
@@ -422,5 +447,105 @@ final class ProsperEngineTargetTests: XCTestCase {
     /// The engine the poller seam reaches back to.
     private final class EngineBox: @unchecked Sendable {
         var engine: Engine?
+    }
+
+    // MARK: #2708 a host engine lists real sessions
+
+    /// The fake dch's list: dch's `--ls-json` shape, a transcript path and session id included (the library drops them).
+    private static let fakeList = """
+    [{"name":"api","alias":"","harness":"Fix the login flow","activity_epoch":1700000000,"state":"working","agents":1,
+      "version":"1.240.0","cwd":"/Users/example/api","agent":"claude","group":"backend","questions":2,
+      "claude_session_id":"0123abcd-0123-4abc-8def-0123456789ab",
+      "transcript_path":"/Users/example/.claude/projects/-Users-example-api/0123abcd-0123-4abc-8def-0123456789ab.jsonl",
+      "cols":120,"rows":40,"clients":1},
+     {"name":"api-qa","alias":"QA","activity_epoch":1700000200,"state":"blocked","agents":0,"version":"1.240.0"}]
+    """
+
+    /// A fake dch at the host's dch path (`dir/dch`): `--ls-json` with DCH_SOCKET_DIR set to `socketDir` prints
+    /// fakeList, anything else prints nothing and exits 2. Never a real dch.
+    private func writeFakeDch(in dir: URL, socketDir: String) throws {
+        let list = dir.appendingPathComponent("list.json")
+        try Data(Self.fakeList.utf8).write(to: list)
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "--ls-json" ] && [ "$DCH_SOCKET_DIR" = '\(socketDir)' ]; then exec /bin/cat '\(list.path)'; fi
+        exit 2
+        """
+        let dch = dir.appendingPathComponent("dch")
+        try Data(script.utf8).write(to: dch)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dch.path)
+    }
+
+    /// The first non-empty list `stream` yields within `seconds`, nil when none came. The reading task is cancelled by
+    /// the deadline itself (an AsyncStream iteration ends on cancellation).
+    private func firstNonEmpty(_ stream: AsyncStream<[SessionRow]>, within seconds: Double) async -> [SessionRow]? {
+        let reader = Task { () -> [SessionRow]? in
+            for await rows in stream where !rows.isEmpty { return rows }
+            return nil
+        }
+        let deadline = Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            reader.cancel()
+        }
+        let got = await reader.value
+        deadline.cancel()
+        return got
+    }
+
+    /// A `.library` engine over a fake dch (host.tools.dch): its feed lists the fake's sessions through the library
+    /// mapping, in `current` and on `rows`; no transcript path or session id reaches them; stop() puts the list seams
+    /// and the dch path back.
+    func testALibraryEngineListsTheHostsDchSessions() async throws {
+        let (host, dir) = fakeHost()
+        let socketDir = dir.appendingPathComponent("sockets", isDirectory: true).path
+        try writeFakeDch(in: dir, socketDir: socketDir)
+        let seen = Seen()
+        setHostSeams(seen)
+        // The library's own list (the default `list`, AgentIslandPoller.listSessions); only the dirs and the list-only
+        // tick are pinned (no socket file to stat, no follow child).
+        let engine = inert(host, [.dch], makePoller: { AgentIslandPoller(dirs: { [socketDir] }, listOnly: { true }) })
+        try await engine.start()
+        let started = await engine.sessionFeed
+        let feed = try XCTUnwrap(started)
+        let stream = await MainActor.run { feed.rows }
+        let rows = await firstNonEmpty(stream, within: 20)
+        XCTAssertEqual(rows?.map(\.name), ["api-qa", "api"], "the fake dch's sessions, sorted by state")
+        XCTAssertEqual(rows?.map(\.dir), [socketDir, socketDir])
+        XCTAssertEqual(rows?.last?.title, "Fix the login flow")
+        XCTAssertEqual(rows?.last?.questions, 2)
+        XCTAssertEqual(rows?.last?.group, "backend")
+        XCTAssertTrue(rows?.last?.model == nil, "model and effort stay Prosper's")
+        let current = await MainActor.run { feed.current }
+        XCTAssertEqual(current, rows, "current holds the landed list")
+        let sessions = await MainActor.run { feed.sessions }
+        XCTAssertEqual(sessions.count, 2)
+        XCTAssertTrue(sessions.allSatisfy { $0.transcriptPath == nil && $0.claudeSessionID == nil },
+                      "no transcript path or session id behind a host's rows")
+        XCTAssertTrue(sessions.allSatisfy { $0.pty == nil }, "no pty read in the library")
+        await engine.stop()
+        assertHostListSeams("stop puts the list seams and the dch path back")
+    }
+
+    /// #2708: ToolLocator.poolKeeper is optional; `.agentPool` refuses to start without one, before anything starts.
+    func testTheAgentPoolRefusesAHostWithNoPoolKeeper() async throws {
+        let (located, dir) = fakeHost()
+        XCTAssertTrue(located.tools.poolKeeper != nil, "Prosper's layout names its keeper")
+        let tools = ToolLocator(dch: located.tools.dch)
+        XCTAssertTrue(tools.poolKeeper == nil, "a DCH-only host names none")
+        let host = EngineHost(storageRoot: dir, tools: tools, defaults: scratchDefaults("engine-nokeeper"), log: ProsperEngineLog())
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = Engine(host: host, components: [.dch, .agentPool])
+        let error = await startError(engine)
+        XCTAssertEqual(error, .unavailable(.agentPool, reason: "the host names no poolKeeper tool"))
+        let started = await engine.started, dch = await engine.dch
+        XCTAssertEqual(started, [])
+        XCTAssertTrue(dch == nil)
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "no seam changed")
+        assertHostListSeams("no seam changed")
+        let dchOnly = inert(host, [.dch])
+        let dchError = await startError(dchOnly)
+        XCTAssertTrue(dchError == nil, "DCH alone needs no keeper")
+        await dchOnly.stop()
     }
 }

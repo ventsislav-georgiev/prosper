@@ -67,32 +67,47 @@ package enum EngineDCHSeams: Sendable {
 /// - `AgentIslandPoller.liveDirs`: installed, dch's default socket dir (DchCommand.defaultSocketDir: DCH_SOCKET_DIR, else
 ///   dch's own default). Prosper.app lists the "Show sessions" pick instead (AgentIsland.liveSocketDirs).
 /// - `AgentIslandPoller.pruneFeeds`: installed, nothing to prune (the extension feeds are ProsperApp's).
-/// - `AgentIslandPoller.listSessions` and `parseFollowLine`: HOST-SET. The row-to-session mapping is ProsperApp's
-///   (AgentIsland.listed, AgentIsland.followed: the model and effort, transcript, count and feed readers). Unset, the
-///   poller lists no sessions and a follow line keeps the dir's rows.
+/// - `AgentIslandPoller.listSessions` and `parseFollowLine`: #2708: installed, the library mapping (DchListMapping:
+///   dch's rows, the plain fields only). Prosper.app's (AgentIsland.listed, AgentIsland.followed) adds the model and
+///   effort, transcript, count and feed readers, which stay ProsperApp's.
+/// - `DchCommand.dchPathOverride`: #2708: installed, the host's dch (`host.tools.dch`), so the poller's list, its follow
+///   children and their binary check all run the host's binary. One process-wide value, not a narrower seam: those
+///   three sites read `DchCommand.dchPath` and must agree, and only one `.library` engine runs in a process.
 /// - `DchCommand.transportCheck`: HOST-SET. The route and Tailscale reads are ProsperApp's. Unset: no remote transport,
 ///   so no remote sessions.
 /// - `DchBackend.naming`: HOST-SET. AgentIsland.naming (a Claude program gets `--name NAME`) is ProsperApp's. Unset: a
 ///   spawn's argv is left as it is.
 package enum EngineDCHDefaults {
-    /// The two seams install() replaces, as they were. The four host-set seams are never written by the engine.
+    /// The seams install() replaces, as they were. The two host-set seams are never written by the engine.
     package struct Saved: Sendable {
         let liveDirs: @Sendable () -> [String]
         let pruneFeeds: @Sendable ([String]) -> Void
+        let listSessions: @Sendable ([String], [AgentSession]) -> [AgentSession]
+        let parseFollowLine: @Sendable (Data, String, [AgentSession]) -> [AgentSession]?
+        let dchPathOverride: String?
     }
 
-    /// Installs the library defaults; returns what the seams held before.
-    package static func install() -> Saved {
-        let saved = Saved(liveDirs: AgentIslandPoller.liveDirs, pruneFeeds: AgentIslandPoller.pruneFeeds)
+    /// Installs the library defaults, with `dchPath` (the host's dch) as the binary every dch call runs; returns what
+    /// the seams held before.
+    package static func install(dchPath: String) -> Saved {
+        let saved = Saved(liveDirs: AgentIslandPoller.liveDirs, pruneFeeds: AgentIslandPoller.pruneFeeds,
+                          listSessions: AgentIslandPoller.listSessions, parseFollowLine: AgentIslandPoller.parseFollowLine,
+                          dchPathOverride: DchCommand.dchPathOverride)
         AgentIslandPoller.liveDirs = { [DchCommand.defaultSocketDir] }
         AgentIslandPoller.pruneFeeds = { _ in }
+        AgentIslandPoller.listSessions = { dirs, previous in DchListMapping.listed(dirs: dirs, keeping: previous) }
+        AgentIslandPoller.parseFollowLine = { line, dir, _ in DchListMapping.followed(line, dir: dir) }
+        DchCommand.dchPathOverride = dchPath
         return saved
     }
 
-    /// Puts the two seams back as `saved` holds them.
+    /// Puts the seams back as `saved` holds them.
     package static func restore(_ saved: Saved) {
         AgentIslandPoller.liveDirs = saved.liveDirs
         AgentIslandPoller.pruneFeeds = saved.pruneFeeds
+        AgentIslandPoller.listSessions = saved.listSessions
+        AgentIslandPoller.parseFollowLine = saved.parseFollowLine
+        DchCommand.dchPathOverride = saved.dchPathOverride
     }
 
     /// #2704 (QA q1761 n2): the one `.library` engine running in this process, nil when none. Two such engines stopped
@@ -185,6 +200,10 @@ public actor Engine {
                 throw EngineError.missingDependency(c, needs: need)
             }
         }
+        // #2708: the pool runs the host's keeper; a host that names none (a DCH-only host) cannot start it.
+        if listed.contains(.agentPool), host.tools.poolKeeper == nil {
+            throw EngineError.unavailable(.agentPool, reason: "the host names no poolKeeper tool")
+        }
         if let c = components.first(where: { !$0.isAvailable }) {
             throw EngineError.unavailable(c, reason: "not in this engine yet")
         }
@@ -196,7 +215,8 @@ public actor Engine {
         // #2704 (QA q1761 n2): one `.library` engine per process, taken after every check (a refused start holds nothing).
         if dchSeams == .library, !EngineDCHDefaults.claim(ObjectIdentifier(self)) { throw EngineError.anotherEngineRunning }
         // Started from here on: nothing below throws.
-        if backend != nil, dchSeams == .library { savedSeams = EngineDCHDefaults.install() }
+        // #2708: the library list runs the host's dch (the backend's path, host.tools.dch).
+        if let backend, dchSeams == .library { savedSeams = EngineDCHDefaults.install(dchPath: backend.path) }
         dch = backend
         started = listed
         guard backend != nil else { return }
