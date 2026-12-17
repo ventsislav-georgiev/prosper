@@ -1,0 +1,70 @@
+{
+ "entry": 2721,
+ "filter": "NativeInstallerTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "clash-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if occupied, !Self.isRecordedBundle(dest, old) { return .failure(.nameTaken(name)) }",
+   "new": "if occupied, false { return .failure(.nameTaken(name)) }",
+   "expect": "killed",
+   "note": "testNameClashWithAForeignBundleIsRefusedAndNothingChanges"
+  },
+  {
+   "name": "recheck-after-move-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if let refusal = NativeInstall.checkBundle(dest, manifest: m, seams: seams.stage) {",
+   "new": "if let refusal = Optional<NativeInstall.Refusal>.none {",
+   "expect": "killed",
+   "note": "testUpdateWhoseRecheckFailsRestoresTheOldCopy, testInstallWhoseRecheckFailsLeavesTheFolderAsItWas, testHappyInstallMovesRechecksRegistersRecordsAndHandsTheGrantsOn"
+  },
+  {
+   "name": "rollback-restore-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "guard let aside else { return }",
+   "new": "guard let aside, false else { _ = aside; return }",
+   "expect": "killed",
+   "note": "testUpdateWhoseRecheckFailsRestoresTheOldCopy"
+  },
+  {
+   "name": "uninstall-inside-check-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "guard Self.inside(record.path, folder: seams.applications) else { return .failure(.outsideApplications(record.path)) }",
+   "new": "guard true else { return .failure(.outsideApplications(record.path)) }",
+   "expect": "killed",
+   "note": "testUninstallRefusesARecordWhosePathPointsOutsideTheSeamFolder"
+  },
+  {
+   "name": "inside-parent-text-gone",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "guard parent == folder.path,",
+   "new": "guard true,",
+   "expect": "killed",
+   "note": "testInsideIsADirectAppChildOfTheFolderOnly (the path through a link)"
+  },
+  {
+   "name": "held-grants-diff-empty",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "manifest.filter { !recorded.contains($0) }",
+   "new": "manifest.filter { _ in false }",
+   "expect": "killed",
+   "note": "testUpdateReplacesTheOldCopyAndHoldsNewGrants, testHeldGrantsAreTheOnesNotRecorded"
+  },
+  {
+   "name": "register-result-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "guard seams.register(dest) else {",
+   "new": "guard true else {",
+   "expect": "killed",
+   "note": "testRegisterFailureRollsTheMoveBack"
+  },
+  {
+   "name": "sheet-on-every-install",
+   "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+   "old": "if old == nil {",
+   "new": "if true {",
+   "expect": "killed",
+   "note": "testUpdateReplacesTheOldCopyAndHoldsNewGrants"
+  }
+ ]
+}

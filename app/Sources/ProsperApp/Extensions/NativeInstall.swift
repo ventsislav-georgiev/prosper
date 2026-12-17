@@ -8,7 +8,7 @@ import Security
 /// "Install path (checks before the first launch)"): download and verify, unpack into a staging folder, the route 1 code
 /// requirement, then the appex's entitlement and the ids. The output is a verified staged bundle in a work folder under
 /// `tempRoot`, or a refusal with its reason (the work folder removed). Nothing is moved into ~/Applications, registered
-/// with LaunchServices or shown: that is #2718.
+/// with LaunchServices or shown here: NativeInstaller (#2721) does that with the staged bundle.
 ///
 /// What is signed: the Marketplace's Ed25519 claim (`RemoteInstaller.marketClaimMessage`: id, version, archive sha256,
 /// publisher, published_at), verified with the key that verifies every Marketplace download. The manifest's own
@@ -134,6 +134,8 @@ enum NativeInstall {
         let app: URL
         let work: URL
         let manifest: MarketClient.NativeManifest
+        /// #2721: the reply's `manifest_text`, the exact bytes the market build key signed (the install record keeps it).
+        var signedText: String? = nil
     }
 
     // MARK: - the path
@@ -167,7 +169,7 @@ enum NativeInstall {
             if let refusal = checkBundle(app, manifest: manifest, seams: seams) {
                 staged = .failure(refusal)
             } else {
-                staged = .success(Staged(app: app, work: work, manifest: manifest))
+                staged = .success(Staged(app: app, work: work, manifest: manifest, signedText: dl.manifest_text))
             }
         } catch let refusal as Refusal {
             staged = .failure(refusal)
