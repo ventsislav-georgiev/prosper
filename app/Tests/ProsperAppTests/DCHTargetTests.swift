@@ -26,7 +26,8 @@ final class DCHTargetTests: XCTestCase {
                            "PromptReader.swift", "SessionActions.swift",   // #2707: a host's prompt reader and session actions
                            "SessionEnvContributor.swift",   // #2644: DCH's env port, out of AgentIslandController.swift
                            "SessionFeed.swift",
-                           "SessionRow.swift"]   // #2704: the host's session row
+                           "SessionRow.swift",   // #2704: the host's session row
+                           "TranscriptReader.swift", "XrayReader.swift"]   // #2709: a host's PR and X-ray readers
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.dchDir, includingPropertiesForKeys: nil)
@@ -91,19 +92,26 @@ final class DCHTargetTests: XCTestCase {
 
     /// #2704: ProsperDCH's public declarations, by file (docs 2.2's SessionRow, SessionFeed's face, SessionEnvContributor,
     /// and AgentState, which SessionRow.state names).
-    static let publicAPI = ["AgentSession.swift: enum AgentState", "AgentSession.swift: func",
+    static let publicAPI: [String] = ["AgentSession.swift: enum AgentState", "AgentSession.swift: func",
                             // #2707: SessionActions (start, stop, attach) and PromptReader with its SessionPrompt.
                             "PromptReader.swift: struct SessionPrompt", "PromptReader.swift: let session",
                             "PromptReader.swift: let question", "PromptReader.swift: let options", "PromptReader.swift: let id",
                             "PromptReader.swift: struct PromptReader", "PromptReader.swift: func pending",
                             "PromptReader.swift: func answer", "SessionActions.swift: struct SessionActions",
-                            "SessionActions.swift: func start", "SessionActions.swift: func stop", "SessionActions.swift: enum AttachMode",
-                            "SessionActions.swift: func attach",
+                            "SessionActions.swift: func start", "SessionActions.swift: func stop",
+                            "SessionActions.swift: func answer",   // #2709
+                            "SessionActions.swift: enum AttachMode", "SessionActions.swift: func attach",
                             "SessionEnvContributor.swift: typealias SessionEnvContributor",
                             "SessionFeed.swift: class SessionFeed", "SessionFeed.swift: var current", "SessionFeed.swift: var rows",
                             "SessionRow.swift: struct SessionRow"]
         + ["name", "dir", "alias", "title", "state", "activity", "agents", "cwd", "harness", "agent", "group", "questions",
            "model", "effort", "clients", "version"].map { "SessionRow.swift: let \($0)" }
+        // #2709: TranscriptReader (prs) with SessionPR; XrayReader (refs, search) with its result types.
+        + ["struct SessionPR", "let label", "let url", "struct TranscriptReader", "func prs"].map { "TranscriptReader.swift: \($0)" }
+        + ["struct XrayRef", "let text", "let kind", "let title", "let count", "enum XraySearchScope", "struct XraySearchHit",
+           "let who", "let tool", "let at", "let snippet", "struct XraySearchGroup", "let session", "let hits", "let more",
+           "struct XraySearchResult", "let hits", "let more", "let partial", "let others", "struct XrayReader", "func refs",
+           "func search"].map { "XrayReader.swift: \($0)" }
 
     /// `package` access at most, never `open`. #2704 (step 9b): `public` only on the host API.
     func testProsperDCHDeclaresOnlyTheHostAPIPublic() throws {
@@ -115,6 +123,19 @@ final class DCHTargetTests: XCTestCase {
         }
         XCTAssertTrue(packaged > 20, "the guard read the declarations")
         XCTAssertEqual(hits, Self.publicAPI, "public: the host API only")
+    }
+
+    /// #2709: a host's X-ray reads and answer keep the app's gates and checks: the readers' dch floors are X-ray's
+    /// (XrayTabs 1.78.0, the stdin form 1.84.0), the answer's 1.189.0 and 4000 bytes are what XrayPanelModel forwards,
+    /// and DchCtl.searchOK is the moved query rule.
+    @MainActor
+    func testTheHostReadersGatesAreTheApps() {
+        XCTAssertEqual(XrayReader.minimumDch, XrayTabs.minimumDch)
+        XCTAssertEqual(XrayReader.searchMinimumDch, XrayTarget.stdinMinimum)
+        XCTAssertEqual(XrayAnswerRules.minimumDch, [1, 189, 0])
+        XCTAssertEqual(XrayPanelModel.answerDch, XrayAnswerRules.minimumDch)
+        XCTAssertEqual(XrayPanelModel.answerMax, 4000)
+        XCTAssertEqual(["login", "x", "log\u{202E}in"].map(DchCtl.searchOK), [true, false, false])
     }
 
     // MARK: The constants split out of ProsperApp

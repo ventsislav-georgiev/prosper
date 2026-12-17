@@ -11,8 +11,8 @@ import ProsperEngineKernel
 // answering a prompt by itself (an automatic answer) is the session owner's only (`engine.role == .owner`). Both are
 // the host's policy: nothing here checks a role.
 
-/// Start, stop and attach (docs 2.2 `SessionActions`). `answer(session:qid:text:)` (an X-ray question's answer, dch's
-/// `--xray NAME --answer QID -`) comes with the X-ray reader that lists the questions (#2709).
+/// Start, stop, attach and answer (docs 2.2 `SessionActions`). #2709: `answer(session:qid:text:)`, an X-ray question's
+/// answer (dch's `--xray NAME --answer QID -`).
 public struct SessionActions: Sendable {
     /// The host's dch.
     package let backend: DchBackend
@@ -22,8 +22,14 @@ public struct SessionActions: Sendable {
     /// engine has none today: the account pool's routing (the one Prosper.app adds) is not in a host's engine yet.
     package let contributors: [SessionEnvContributor]
 
-    package init(backend: DchBackend, dir: String, contributors: [SessionEnvContributor] = []) {
-        (self.backend, self.dir, self.contributors) = (backend, dir, contributors)
+    /// #2709: the dch's version for answer's gate (`--version`, probed once per binary and mtime); nil: unknown.
+    package let version: @Sendable () -> [Int]?
+
+    package init(backend: DchBackend, dir: String, contributors: [SessionEnvContributor] = [],
+                 version: (@Sendable () -> [Int]?)? = nil) {
+        let path = backend.path
+        let probe: @Sendable () -> [Int]? = { DchCommand.probedVersion(path) }
+        (self.backend, self.dir, self.contributors, self.version) = (backend, dir, contributors, version ?? probe)
     }
 
     /// How long a `--spawn` may take before its dch is ended (it returns once the session runs).
@@ -46,6 +52,21 @@ public struct SessionActions: Sendable {
     /// Ends `session`: `dch -k NAME` in its socket dir. True: ended; false: no such session; nil: dch did not answer.
     public func stop(session: SessionRow) -> Bool? {
         backend.kill(AgentSessionKey(dir: session.dir, name: session.name))
+    }
+
+    /// #2709: answers the X-ray question `qid` of `session` with `text`: `dch --xray NAME --answer QID - --json` in the
+    /// row's socket dir, the trimmed text on stdin (never in ps), as the Questions tab's Send runs it (XrayAnswer.swift)
+    /// but with no `--notify`: whom dch tells is the app's choice (a live asker next to the drawer), so dch tells no
+    /// session here and the asker reads the ledger on its next heartbeat. True when dch says it answered (exit 0).
+    /// False, nothing run: a qid dch does not take or a text it would refuse (XrayAnswerRules: empty, over 4000 bytes, a
+    /// hidden character), a name dch would read as a flag, or a dch below 1.189.0 or of unknown version. False after the
+    /// run: no such question or already answered (5), no answer_command (1), the command failed (3), a refusal (2), no
+    /// answer in time, or a text over the pipe's one write (PIPE_BUF, runCapturingBoth: nothing runs, as in the tab).
+    public func answer(session: SessionRow, qid: String, text: String) -> Bool {
+        guard XrayAnswerRules.qidOK(qid), XrayAnswerRules.answerCheck(text) == nil, let name = XrayReader.target(session),
+              version().map({ DchCommand.isAtLeast($0, XrayAnswerRules.minimumDch) }) == true else { return false }
+        let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        return XrayReader.run(backend.path, ["--xray", name, "--answer", qid, "-", "--json"], dir: session.dir, stdin: input).status == 0
     }
 
     /// What `attach` gives a host's own terminal.

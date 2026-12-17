@@ -81,7 +81,7 @@
   },
   {
    "name": "field-nul-allowed",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
    "old": "if t.unicodeScalars.contains(where: { $0 != \"\\n\" && $0 != \"\\t\" && OutsideText.isUnseen($0) })",
    "new": "if t.unicodeScalars.contains(where: { _ in false })",
    "expect": "killed"

@@ -347,14 +347,9 @@ enum DchCtl {
     static let searchShape = "bad search: 2 to 200 bytes, no control character"   // :694-695
 
     /// dch's xray_search_ok (rframe.c:591-604): 2 to 200 bytes of UTF-8, no cp_ctl code point (cp_ctl, rframe.c:75-81:
-    /// C0, DEL, C1, U+202A-E, U+2066-9, U+200E/F, U+061C, U+2028/9). A Swift String is valid UTF-8 already.
-    static func searchOK(_ t: String) -> Bool {
-        (2...200).contains(t.utf8.count) && !t.unicodeScalars.contains { c in
-            let v = c.value
-            return v < 0x20 || (0x7f..<0xa0).contains(v) || (0x202a...0x202e).contains(v) || (0x2066...0x2069).contains(v)
-                || v == 0x200e || v == 0x200f || v == 0x061c || v == 0x2028 || v == 0x2029
-        }
-    }
+    /// C0, DEL, C1, U+202A-E, U+2066-9, U+200E/F, U+061C, U+2028/9). #2709: XrayReader.queryOK (ProsperDCH's, a host's
+    /// search checks it too).
+    static func searchOK(_ t: String) -> Bool { XrayReader.queryOK(t) }
 
     /// dch's xray_budget (rframe.c:607-617): a run of ASCII digits of any length, clamped at 1000 as it is read, then 50 to 300.
     static func budgetOK(_ s: String) -> Bool {

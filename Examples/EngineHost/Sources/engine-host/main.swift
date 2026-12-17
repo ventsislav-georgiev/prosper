@@ -2,6 +2,7 @@
 // for the session feed's first landed list (at most 10 s), prints it (one "title<TAB>state" line per session) and stops.
 // #2708: the feed lists the sessions of the dch this host names, mapped by the library (no transcript path or session
 // id, no model or effort: those stay Prosper.app's).
+// #2709: then, per session, its open X-ray question count, X-ray ref count and open PR labels, read-only.
 //
 // Usage: engine-host [path to dch]   (default: /usr/local/bin/dch)
 
@@ -67,6 +68,16 @@ if let feed = await engine.sessionFeed {
             let options = prompt.options.enumerated().map { "\($0.offset + 1). \($0.element)" }
             print((["  ? \(prompt.question)"] + options).joined(separator: "\t"))
         }
+    }
+    // #2709: read-only: each session's open X-ray questions (the count its row carries), its X-ray refs and its open
+    // pull requests ("  x-ray<TAB>N questions<TAB>N refs<TAB>repo#12 ..."). A host answers a question with
+    // `engine.sessionActions?.answer(session:qid:text:)`; this sample never does.
+    let xray = await engine.xrayReader, prs = await engine.transcriptReader
+    for row in rows {
+        let refs = xray?.refs(session: row)?.count
+        let open = prs?.prs(session: row)?.map(\.label) ?? []
+        print(["  x-ray", "\(row.questions.map(String.init) ?? "?") questions", "\(refs.map(String.init) ?? "?") refs",
+               open.joined(separator: " ")].joined(separator: "\t"))
     }
 }
 await engine.stop()

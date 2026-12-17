@@ -1,0 +1,241 @@
+{
+ "entry": 2709,
+ "filter": "ProsperEngineTargetTests|DCHTargetTests/testTheHostReadersGatesAreTheApps",
+ "note": "#2709: a host's XrayReader (refs, search), TranscriptReader (prs) and SessionActions.answer over the host's dch (a fake script in the row's temp folder). Not mutated: the moved bodies of XrayAnswerRules.qidOK, answerCheck and XrayReader.queryOK beyond the rows below (their own rows are 2024 and 2296's, re-anchored to XrayReader.swift; the forwards are covered by XrayAnswerTests), the run helper's timeout and output cap (no fake hangs or floods), and the probe default (every row with no injected version runs through it: the fake answers --version).",
+ "mutants": [
+  {
+   "name": "R1-refs-keep-file-refs",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "refs.ordered.filter { $0.shape != .file }.map(XrayRef.init)",
+   "new": "refs.ordered.map(XrayRef.init)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "a file ref (a path) reaches a host"
+  },
+  {
+   "name": "R2-refs-unordered",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "refs.ordered.filter {",
+   "new": "refs.entries.filter {",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "dch's list order instead of the Refs order (terms last, latest first)"
+  },
+  {
+   "name": "R3-refs-no-version-gate",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "guard let name = Self.target(session), atLeast(Self.minimumDch) else { return nil }",
+   "new": "guard let name = Self.target(session) else { return nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "an unknown or 1.77 dch is read"
+  },
+  {
+   "name": "R4-refs-failed-read-parsed",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "guard r.status == 0, let refs = XrayRefs.parse(r.out) else { return nil }",
+   "new": "guard let refs = XrayRefs.parse(r.out) else { return nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "exit 1 with a refs object on stdout is an answer"
+  },
+  {
+   "name": "S1-search-no-query-check",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "guard Self.queryOK(text), let name = Self.target(session),",
+   "new": "guard let name = Self.target(session),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "a one-byte or control-character query runs"
+  },
+  {
+   "name": "S2-search-project-gate-is-the-plain-one",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "atLeast(scope == .project ? XraySearch.scopeMinimum : Self.searchMinimumDch)",
+   "new": "atLeast(Self.searchMinimumDch)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "a project search runs on a 1.109 dch"
+  },
+  {
+   "name": "S3-search-no-version-gate",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "atLeast(scope == .project ? XraySearch.scopeMinimum : Self.searchMinimumDch) else { return nil }",
+   "new": "true else { return nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "an unknown or 1.83 dch is searched (it would search for \"-\")"
+  },
+  {
+   "name": "S4-search-scope-dropped",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "+ (scope == .project ? [\"--scope\", \"project\"] : []) +",
+   "new": "+ [] +",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "a project search runs unscoped"
+  },
+  {
+   "name": "S5-search-text-in-argv",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "let args = [\"--xray\", name, \"--search\", \"-\"]",
+   "new": "let args = [\"--xray\", name, \"--search\", text]",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "the query shows in ps"
+  },
+  {
+   "name": "S6-search-no-line-end",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "stdin: Data((text + \"\\n\").utf8)",
+   "new": "stdin: Data(text.utf8)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "the stdin form's one line (XrayTarget.viaStdin) loses its newline"
+  },
+  {
+   "name": "S7-search-failed-read-parsed",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "guard r.status == 0, let s = XraySearch.parse(r.out) else { return nil }",
+   "new": "guard let s = XraySearch.parse(r.out) else { return nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "exit 1 with a search object on stdout is an answer"
+  },
+  {
+   "name": "S8-snippet-keeps-the-cut-mark",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "OutsideText.shown(XraySearch.withoutLeadingEllipsis(h.snippet), max: XraySearch.snippetCap)",
+   "new": "OutsideText.shown(h.snippet, max: XraySearch.snippetCap)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "dch's leading ellipsis stays in the snippet text"
+  },
+  {
+   "name": "T1-flag-like-name-read",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "session.name.isEmpty || session.name.hasPrefix(\"-\") ? nil : session.name",
+   "new": "session.name.isEmpty ? nil : session.name",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch|ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "a session named -k is read and answered"
+  },
+  {
+   "name": "A1-answer-no-qid-check",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "guard XrayAnswerRules.qidOK(qid), XrayAnswerRules.answerCheck(text) == nil,",
+   "new": "guard XrayAnswerRules.answerCheck(text) == nil,",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "a flag-like, spaced or empty qid runs"
+  },
+  {
+   "name": "A2-answer-no-text-check",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "guard XrayAnswerRules.qidOK(qid), XrayAnswerRules.answerCheck(text) == nil,",
+   "new": "guard XrayAnswerRules.qidOK(qid),",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "an empty or hidden-character answer runs"
+  },
+  {
+   "name": "A3-answer-no-version-gate",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "version().map({ DchCommand.isAtLeast($0, XrayAnswerRules.minimumDch) }) == true else { return false }",
+   "new": "true else { return false }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "a 1.188.9 or unknown dch is asked to answer"
+  },
+  {
+   "name": "A4-answer-unknown-version-allowed",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "XrayAnswerRules.minimumDch) }) == true else",
+   "new": "XrayAnswerRules.minimumDch) }) != false else",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "a dch of unknown version is asked to answer"
+  },
+  {
+   "name": "A5-answer-untrimmed",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)",
+   "new": "let input = Data(text.utf8)",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "the answer reaches dch with its outer spaces and newlines"
+  },
+  {
+   "name": "A6-answer-text-in-argv",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "[\"--xray\", name, \"--answer\", qid, \"-\", \"--json\"]",
+   "new": "[\"--xray\", name, \"--answer\", qid, text, \"--json\"]",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "the answer shows in ps"
+  },
+  {
+   "name": "A7-answer-exit-5-is-answered",
+   "file": "app/Sources/ProsperDCH/SessionActions.swift",
+   "old": "stdin: input).status == 0",
+   "new": "stdin: input).status != -1",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses",
+   "note": "dch's 'no such question' reads as answered"
+  },
+  {
+   "name": "P1-prs-no-record-is-none",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "let meta = row.meta, meta.hasPRs else { return nil }",
+   "new": "let meta = row.meta else { return nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTranscriptReaderListsTheSessionsPRsFromDch",
+   "note": "no PR record reads as no PRs instead of unknown"
+  },
+  {
+   "name": "P2-prs-any-row",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "?.first(where: { $0.name == session.name })",
+   "new": "?.first",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTranscriptReaderListsTheSessionsPRsFromDch",
+   "note": "another session's PRs are given"
+  },
+  {
+   "name": "P3-prs-any-url",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "SessionPR(label: $0, url: pr.pullURL)",
+   "new": "SessionPR(label: $0, url: URL(string: pr.url))",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTranscriptReaderListsTheSessionsPRsFromDch",
+   "note": "a link that is not a GitHub pull URL is given as a URL"
+  },
+  {
+   "name": "E1-no-xray-reader",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "public var xrayReader: XrayReader? { dch.map { XrayReader(backend: $0) } }",
+   "new": "public var xrayReader: XrayReader? { nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testXrayReaderReadsRefsAndSearchesThroughTheHostsDch",
+   "note": "a started engine has no X-ray reader"
+  },
+  {
+   "name": "E2-no-transcript-reader",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "public var transcriptReader: TranscriptReader? { dch.map { TranscriptReader(backend: $0) } }",
+   "new": "public var transcriptReader: TranscriptReader? { nil }",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests/testTranscriptReaderListsTheSessionsPRsFromDch",
+   "note": "a started engine has no PR reader"
+  },
+  {
+   "name": "F1-search-check-not-forwarded",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static func searchOK(_ t: String) -> Bool { XrayReader.queryOK(t) }",
+   "new": "static func searchOK(_ t: String) -> Bool { !t.isEmpty }",
+   "expect": "killed",
+   "filter": "DCHTargetTests/testTheHostReadersGatesAreTheApps",
+   "note": "the app's query rule drifts from the moved one"
+  }
+ ]
+}

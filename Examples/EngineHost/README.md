@@ -28,3 +28,6 @@ Running it (`.build/debug/engine-host /path/to/dch`) talks to that dch's session
 the feed's first list and prints one line per session of dch's default socket dir. The rows are the library's mapping
 of dch's list (name, alias, state, counts, group, cwd); the model and effort, the transcript mapping and the extension
 rows are Prosper.app's and never reach a host. The host names no pool keeper: it does not start `.agentPool`.
+Per session it also prints the pending prompt, if any, and (#2709) the open X-ray question count its row carries, the
+number of X-ray refs (`engine.xrayReader`) and the open pull requests' labels (`engine.transcriptReader`). It never
+answers, starts or stops anything.

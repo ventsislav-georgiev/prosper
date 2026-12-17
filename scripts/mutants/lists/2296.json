@@ -332,21 +332,21 @@
   },
   {
    "name": "check-empty-ok",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
    "old": "if t.isEmpty { return \"\" }",
    "new": "if t.isEmpty { return nil }",
    "expect": "killed"
   },
   {
    "name": "check-untrimmed",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
    "old": "let t = text.trimmingCharacters(in: .whitespacesAndNewlines)\n        if t.isEmpty",
    "new": "let t = text\n        if t.isEmpty",
    "expect": "killed"
   },
   {
    "name": "check-trims-spaces-only",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
    "old": "let t = text.trimmingCharacters(in: .whitespacesAndNewlines)\n        if t.isEmpty",
    "new": "let t = text.trimmingCharacters(in: .whitespaces)\n        if t.isEmpty",
    "expect": "killed"

@@ -128,7 +128,8 @@ final class ProsperEngineTargetTests: XCTestCase {
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
     static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
-                            "var sessionActions", "var promptReader", "init", "var role", "func start", "func stop"]
+                            "var sessionActions", "var promptReader", "var xrayReader", "var transcriptReader",   // #2709
+                            "init", "var role", "func start", "func stop"]
 
     /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
     /// only the host API (#2704; nothing `open`).
@@ -808,5 +809,199 @@ final class ProsperEngineTargetTests: XCTestCase {
         if let last = detailed.popLast() { detailed.append(AgentPromptOption(digit: last.digit, label: last.label, hint: last.hint, detail: ["more"])) }
         XCTAssertNotEqual(SessionPrompt.id(AgentPrompt(question: p.question, context: p.context, options: detailed)), id,
                           "an option's detail is part of the identity")
+    }
+
+    // MARK: #2709: the X-ray reader, the PR reader and answer
+
+    /// dch's chapters object with five refs: a pull, a file (a path), a term, a ticket and a shape Prosper does not know.
+    private static let refsJSON = """
+    {"schema":1,"chapters":[],"session_id":"00000000-0000-0000-0000-000000000000","refs":[
+    {"key":"pull:o/r#41","shape":"pull","text":"o/r#41","count":2,"last_offset":900,"title":"Fix login"},
+    {"key":"file:/Users/example/api/main.swift","shape":"file","text":"main.swift","count":5,"last_offset":950},
+    {"key":"term:MAX_ROWS","shape":"term","text":"MAX_ROWS","count":9,"last_offset":990},
+    {"key":"ticket:PROJ-7","shape":"ticket","text":"PROJ-7","count":1,"last_offset":100},
+    {"key":"x:thing","shape":"widget","text":"thing","count":1,"last_offset":50}]}
+    """
+
+    /// dch's scoped search object: this session's group (a cut snippet, a tool hit), then another session's.
+    private static let searchJSON = """
+    {"schema":1,"partial":true,"why":"time","sessions":[
+    {"session":"api","session_id":"aaaa","hits":[{"who":"user","at":1795046400,"snippet":"\\u2026 the login test fails"},
+    {"who":"tool","tool":"Bash","snippet":"swift test"}],"more":false},
+    {"session":"api-qa","session_id":"bbbb","hits":[{"who":"assistant","snippet":"login fixed"}],"more":true}]}
+    """
+
+    /// dch's `--ls-json` rows: `api` with a PR record (a GitHub pull, another host's link, a row with no label), `api-qa`
+    /// with a meta but no PR record, `api-empty` with an empty record, `api-none` with no meta.
+    private static let listJSON = """
+    [{"name":"api","state":"idle","meta":{"prs":{"open":[
+    {"url":"https://github.com/o/r/pull/41","repo":"o/r","num":41,"title":"Fix login"},
+    {"url":"https://example.com/o/other/7","repo":"o/other","num":7,"title":"Elsewhere"},
+    {"url":"","repo":"","title":"No number"}]}}},
+    {"name":"api-qa","state":"idle","meta":{"note":"x"}},
+    {"name":"api-empty","state":"idle","meta":{"prs":{"open":[]}}},
+    {"name":"api-none","state":"idle"}]
+    """
+
+    /// A fake dch for the readers: `--version` says `version` (never logged); every other call logs its argv, socket dir
+    /// and stdin (newlines as "~", read only when an argument is "-"), then answers: `--ls-json` the list, `--search` the
+    /// search object, `--answer` exit 5 for OQ-9 (no such question) and 0 otherwise, any other `--xray` the refs object;
+    /// a session named api-fail prints the same answer and exits 1.
+    private func writeReaderDch(in dir: URL, version: String = "1.300.0") throws -> URL {
+        let log = dir.appendingPathComponent("calls.log")
+        let refs = dir.appendingPathComponent("refs.json"), search = dir.appendingPathComponent("search.json")
+        let list = dir.appendingPathComponent("list.json")
+        try Data().write(to: log)
+        try Data(Self.refsJSON.utf8).write(to: refs)
+        try Data(Self.searchJSON.utf8).write(to: search)
+        try Data(Self.listJSON.utf8).write(to: list)
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "dch \(version)"; exit 0; fi
+        in=""
+        case " $* " in *" - "*) in=$(/bin/cat | /usr/bin/tr '\\n' '~') ;; esac
+        echo "$*|sock=$DCH_SOCKET_DIR|stdin=$in" >> '\(log.path)'
+        code=0
+        if [ "$2" = "api-fail" ]; then code=1; fi
+        if [ "$1" = "--ls-json" ]; then /bin/cat '\(list.path)'; exit 0; fi
+        if [ "$3" = "--search" ]; then /bin/cat '\(search.path)'; exit $code; fi
+        if [ "$3" = "--answer" ]; then if [ "$4" = "OQ-9" ]; then exit 5; fi; echo '{"answered":true}'; exit $code; fi
+        if [ "$1" = "--xray" ]; then /bin/cat '\(refs.path)'; exit $code; fi
+        exit 0
+        """
+        let dch = dir.appendingPathComponent("dch")
+        try Data(script.utf8).write(to: dch)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dch.path)
+        return log
+    }
+
+    /// refs() and search() run the host's dch in the row's socket dir (`--xray NAME --json`; `--xray NAME --search -
+    /// [--scope project] --json` with the text on stdin) and give dch's refs (file refs left out, dch's order) and hits
+    /// (cleaned, no session id). Refused with nothing run: a query dch refuses, a flag-like name, a dch below the form's
+    /// version (1.78.0 refs, 1.84.0 search, 1.110.0 a project search) or of unknown version. A failed read is nil.
+    func testXrayReaderReadsRefsAndSearchesThroughTheHostsDch() async throws {
+        let (host, dir) = fakeHost()
+        let log = try writeReaderDch(in: dir)
+        setHostSeams(Seen())
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.xrayReader
+        let reader = try XCTUnwrap(started)
+        XCTAssertEqual(reader.backend.path, dir.appendingPathComponent("dch").path, "the host's dch")
+        let sockets = dir.appendingPathComponent("sockets").path
+        let api = row("api", dir: sockets)
+
+        // Refs: dch's order (latest mention first, terms last), the file ref out, an unknown shape kept with no kind.
+        let refs = try XCTUnwrap(reader.refs(session: api))
+        XCTAssertEqual(refs.map(\.text), ["o/r#41", "PROJ-7", "thing", "MAX_ROWS"])
+        XCTAssertEqual(refs.map(\.kind), ["pull", "ticket", "", "term"])
+        XCTAssertEqual(refs.first?.title, "Fix login")
+        XCTAssertEqual(refs.map(\.count), [2, 1, 1, 9])
+        XCTAssertEqual(calls(log).last, "--xray api --json|sock=\(sockets)|stdin=", "one read in the row's dir, no stdin")
+
+        // Search: the text on stdin, never in argv; the scope only when asked.
+        let found = try XCTUnwrap(reader.search(session: api, text: "login test"))
+        XCTAssertEqual(calls(log).last, "--xray api --search - --json|sock=\(sockets)|stdin=login test~")
+        XCTAssertEqual(found.hits.count, 2)
+        XCTAssertEqual(found.hits.first?.snippet, "the login test fails", "the leading cut mark is not text")
+        XCTAssertEqual(found.hits.first?.who, "user")
+        XCTAssertEqual(found.hits.first?.at, Date(timeIntervalSince1970: 1795046400))
+        XCTAssertEqual(found.hits.last?.tool, "Bash")
+        XCTAssertTrue(found.partial)
+        let project = try XCTUnwrap(reader.search(session: api, text: "login test", scope: .project))
+        XCTAssertEqual(calls(log).last, "--xray api --search - --scope project --json|sock=\(sockets)|stdin=login test~")
+        XCTAssertEqual(project.others.map(\.session), ["api-qa"])
+        XCTAssertEqual(project.others.first?.hits.first?.snippet, "login fixed")
+        XCTAssertEqual(project.others.first?.more, true)
+
+        // A failed read (exit 1, whatever it printed) is nil.
+        XCTAssertTrue(reader.refs(session: row("api-fail", dir: sockets)) == nil, "refs: exit 1")
+        XCTAssertTrue(reader.search(session: row("api-fail", dir: sockets), text: "login") == nil, "search: exit 1")
+
+        // Refused before dch: nothing runs.
+        let before = calls(log).count
+        XCTAssertTrue(reader.search(session: api, text: "x") == nil, "a one-byte query")
+        XCTAssertTrue(reader.search(session: api, text: "log\u{7}in") == nil, "a control character")
+        XCTAssertTrue(reader.refs(session: row("-k", dir: sockets)) == nil, "a flag-like name")
+        XCTAssertTrue(reader.search(session: row("-k", dir: sockets), text: "login") == nil, "a flag-like name")
+        let unknown = XrayReader(backend: reader.backend, version: { nil })
+        XCTAssertTrue(unknown.refs(session: api) == nil, "an unknown dch")
+        XCTAssertTrue(unknown.search(session: api, text: "login") == nil, "an unknown dch")
+        let old = XrayReader(backend: reader.backend, version: { [1, 77, 9] })
+        XCTAssertTrue(old.refs(session: api) == nil, "below 1.78.0")
+        let noStdin = XrayReader(backend: reader.backend, version: { [1, 83, 0] })
+        XCTAssertTrue(noStdin.search(session: api, text: "login") == nil, "below 1.84.0 dch would search for \"-\"")
+        XCTAssertEqual(calls(log).count, before, "a refused read runs nothing")
+        let unscoped = XrayReader(backend: reader.backend, version: { [1, 109, 0] })
+        XCTAssertTrue(unscoped.search(session: api, text: "login", scope: .project) == nil, "below 1.110.0: no project scope")
+        XCTAssertEqual(calls(log).count, before, "a refused project search runs nothing")
+        XCTAssertTrue(unscoped.search(session: api, text: "login") != nil, "a session search runs there")
+        XCTAssertTrue(noStdin.refs(session: api) != nil, "refs run from 1.78.0")
+
+        await engine.stop()
+        let after = await engine.xrayReader, prs = await engine.transcriptReader
+        XCTAssertTrue(after == nil && prs == nil, "stopped: no readers")
+    }
+
+    /// prs() lists the session's open PRs from dch's record on its `--ls-json` row (in the row's dir): the label and,
+    /// only for a GitHub pull link, the URL; a record row with no label is left out. [] for an empty record; nil when
+    /// dch keeps no record for it (no `prs`, no meta) or does not list it.
+    func testTranscriptReaderListsTheSessionsPRsFromDch() async throws {
+        let (host, dir) = fakeHost()
+        let log = try writeReaderDch(in: dir)
+        setHostSeams(Seen())
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.transcriptReader
+        let reader = try XCTUnwrap(started)
+        let sockets = dir.appendingPathComponent("sockets").path
+
+        let prs = try XCTUnwrap(reader.prs(session: row("api", dir: sockets)))
+        XCTAssertEqual(prs.map(\.label), ["r#41", "other#7"])
+        XCTAssertEqual(prs.map { $0.url?.absoluteString }, ["https://github.com/o/r/pull/41", nil], "only a GitHub pull is a URL")
+        XCTAssertEqual(calls(log).last, "--ls-json|sock=\(sockets)|stdin=", "dch's list in the row's dir")
+        XCTAssertEqual(reader.prs(session: row("api-empty", dir: sockets))?.count, 0, "an empty record: none")
+        XCTAssertTrue(reader.prs(session: row("api-qa", dir: sockets)) == nil, "a meta with no PR record: unknown")
+        XCTAssertTrue(reader.prs(session: row("api-none", dir: sockets)) == nil, "no meta: unknown")
+        XCTAssertTrue(reader.prs(session: row("ghost", dir: sockets)) == nil, "not listed: unknown")
+        await engine.stop()
+    }
+
+    /// answer() runs `--xray NAME --answer QID - --json` (no --notify) in the row's dir with the trimmed text on stdin
+    /// and says whether dch answered (exit 0; 5 is not). Refused with nothing run: a qid dch does not take, an empty or
+    /// hidden-character or over-long text, a flag-like name, a dch below 1.189.0 or of unknown version.
+    func testAnswerRunsTheAnswerArgvAndRefusesWhatXrayRefuses() async throws {
+        let (host, dir) = fakeHost()
+        let log = try writeReaderDch(in: dir)
+        setHostSeams(Seen())
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.sessionActions
+        let actions = try XCTUnwrap(started)
+        let sockets = dir.appendingPathComponent("sockets").path
+        let api = row("api", dir: sockets)
+
+        XCTAssertTrue(actions.answer(session: api, qid: "OQ-7", text: "  Ship it\nthen tag  \n"))
+        XCTAssertEqual(calls(log).last, "--xray api --answer OQ-7 - --json|sock=\(sockets)|stdin=Ship it~then tag",
+                       "the answer argv, no --notify, the trimmed text on stdin")
+        XCTAssertFalse(actions.answer(session: api, qid: "OQ-9", text: "Ship it"), "dch exit 5: not answered")
+        XCTAssertEqual(calls(log).last, "--xray api --answer OQ-9 - --json|sock=\(sockets)|stdin=Ship it")
+
+        let before = calls(log).count
+        XCTAssertFalse(actions.answer(session: api, qid: "-k", text: "Ship it"), "a flag-like qid")
+        XCTAssertFalse(actions.answer(session: api, qid: "OQ 7", text: "Ship it"), "a space in the qid")
+        XCTAssertFalse(actions.answer(session: api, qid: "", text: "Ship it"), "no qid")
+        XCTAssertFalse(actions.answer(session: api, qid: "OQ-7", text: " \n\t "), "an empty answer")
+        XCTAssertFalse(actions.answer(session: api, qid: "OQ-7", text: "Ship\u{0}it"), "a hidden character")
+        XCTAssertFalse(actions.answer(session: api, qid: "OQ-7", text: String(repeating: "z", count: 4001)), "over 4000 bytes")
+        XCTAssertFalse(actions.answer(session: row("-k", dir: sockets), qid: "OQ-7", text: "Ship it"), "a flag-like name")
+        let old = SessionActions(backend: actions.backend, dir: actions.dir, version: { [1, 188, 9] })
+        XCTAssertFalse(old.answer(session: api, qid: "OQ-7", text: "Ship it"), "below 1.189.0")
+        let unknown = SessionActions(backend: actions.backend, dir: actions.dir, version: { nil })
+        XCTAssertFalse(unknown.answer(session: api, qid: "OQ-7", text: "Ship it"), "an unknown dch")
+        XCTAssertEqual(calls(log).count, before, "a refused answer runs nothing")
+        let gate = SessionActions(backend: actions.backend, dir: actions.dir, version: { [1, 189, 0] })
+        XCTAssertTrue(gate.answer(session: api, qid: "OQ-7", text: "Ship it"), "1.189.0 answers")
+        await engine.stop()
     }
 }

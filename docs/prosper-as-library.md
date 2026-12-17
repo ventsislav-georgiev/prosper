@@ -490,10 +490,18 @@ DCH:
   shape takes the `SessionRow`, so a session is named by its name and socket dir), and
   `attach(session:mode:) -> BackendSpawn` (`.attach`, or `.scrollback(lines:)`) for a terminal the host renders itself.
   Synchronous, bounded dch calls: call them off main. Starting and stopping only the sessions the host started,
-  unless the user acts (2.5), is the host's policy. `answer(session:qid:text:)` (an X-ray question's answer, dch's
-  `--xray NAME --answer QID -`) is not shipped yet: it comes with `XrayReader`, which lists the questions (#2709).
-- `XrayReader`: `questions(session:)`, `refs(session:)`, `search(session:text:scope:)`.
-- `TranscriptReader`: `entries(session:tail:)` and `prs(session:)`, labels and URLs only.
+  unless the user acts (2.5), is the host's policy. `answer(session:qid:text:) -> Bool` (#2709: an X-ray question's
+  answer, `dch --xray NAME --answer QID - --json` with the trimmed text on stdin) makes the Questions tab's checks (the
+  qid's shape, the text: not empty, at most 4000 bytes, no hidden character) and refuses below dch 1.189.0. It passes no
+  `--notify` (whom dch tells is the app's choice), so the asker reads the ledger on its next heartbeat.
+- `XrayReader` (#2709, `engine.xrayReader`): `refs(session:) -> [XrayRef]?` (`text`, `kind`, `title`, `count`, in
+  dch's order; a file ref, a path, is left out) and `search(session:text:scope:) -> XraySearchResult?` (`.session` or
+  `.project`; hits with `who`, `tool`, `at`, `snippet`, and for `.project` the other sessions' groups by name). One
+  cold `dch --xray` read per call (dch 1.78.0; search 1.84.0, `.project` 1.110.0). `questions(session:)` is not
+  shipped: its parse (XrayTasks) is still the app's; a row carries the open count (`SessionRow.questions`).
+- `TranscriptReader` (#2709, `engine.transcriptReader`): `prs(session:) -> [SessionPR]?`, labels and URLs only, from
+  the PR record dch keeps on the session's `--ls-json` row (nil when it keeps none). `entries(session:tail:)` is not
+  shipped: dch has no transcript read, and a transcript path never reaches a host.
 - `PromptReader` (#2707, `engine.promptReader`): `pending(session:) -> SessionPrompt?` (`question`, the option labels
   `options`, an `id` that changes when the dialog does, the countdown aside) and `answer(_:option:) -> Bool` (`option`
   1 is the first label), which re-reads and types the option's key only when the dialog is unchanged, its caret is on

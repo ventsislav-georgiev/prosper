@@ -61,8 +61,8 @@ struct XrayAnswerChip: Identifiable, Equatable {
 
 extension XrayPanelModel {
     /// The answer verb's dch (1.189.0); the header's "answer":true says the reading machine has an answer_command.
-    static let answerDch = [1, 189, 0]
-    static let answerMax = 4000
+    static let answerDch = XrayAnswerRules.minimumDch   // #2709: ProsperDCH's (1.189.0)
+    static let answerMax = XrayAnswerRules.answerMax
     static let answerLineLife: TimeInterval = 6
 
     /// The Answer button shows only when both say so: this Mac's dch knows the verb and the header offers it.
@@ -86,22 +86,12 @@ extension XrayPanelModel {
         return host(of: drawer).map { String(drawer.name.dropFirst($0.count + 1)) } ?? drawer.name
     }
 
-    /// Design 4: a qid dch takes: 1 to 32 of [A-Za-z0-9._-], not starting with "-".
-    static func qidOK(_ q: String) -> Bool {
-        (1...32).contains(q.utf8.count) && !q.hasPrefix("-")
-            && q.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
-    }
+    /// Design 4: a qid dch takes (#2709: XrayAnswerRules.qidOK, ProsperDCH's, which a host's answer checks too).
+    static func qidOK(_ q: String) -> Bool { XrayAnswerRules.qidOK(q) }
 
-    /// Design 4's field check on the trimmed text: nil sendable; "" empty (Send off, no line); else the line.
-    static func answerCheck(_ text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return "" }
-        let n = t.utf8.count
-        if n > answerMax { return "The answer is \(n) bytes: at most \(answerMax)" }
-        // LF and tab stay (a pasted ruling keeps its lines); any other unseen scalar, NUL included, is refused, never cleaned
-        if t.unicodeScalars.contains(where: { $0 != "\n" && $0 != "\t" && OutsideText.isUnseen($0) }) { return "The answer has a hidden character" }
-        return nil
-    }
+    /// Design 4's field check on the trimmed text: nil sendable; "" empty (Send off, no line); else the line (#2709:
+    /// XrayAnswerRules.answerCheck, ProsperDCH's).
+    static func answerCheck(_ text: String) -> String? { XrayAnswerRules.answerCheck(text) }
 
     /// The editor's row as it is now (it may have moved to Answered, or gone).
     var answerRow: XrayTasks.Task? { answerQuestion.flatMap { q in questions?.tasks.first { $0.id == q.id } } }
