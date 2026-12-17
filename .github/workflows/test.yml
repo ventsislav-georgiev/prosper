@@ -185,6 +185,16 @@ jobs:
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
           swift build --disable-keychain --build-system native --force-resolved-versions --scratch-path .build-engine
 
+      - name: Sample host builds against the public API
+        # #2704: Examples/EngineHost depends on the root package by path; a `package` symbol does not cross package lines,
+        # so this fails when the API it uses is not public.
+        if: ${{ matrix.shard == 1 }}
+        working-directory: Examples/EngineHost
+        timeout-minutes: 15
+        run: |
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
+          swift build --disable-keychain --build-system native --scratch-path "$RUNNER_TEMP/engine-host-build"
+
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py

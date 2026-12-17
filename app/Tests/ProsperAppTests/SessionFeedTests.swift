@@ -177,4 +177,71 @@ final class SessionFeedTests: XCTestCase {
         XCTAssertTrue(SessionFeed.rowData().contains(json))
         XCTAssertEqual(LiveExtensionFeedSources().sessionRows().count, SessionFeed.rowData().count, "one row per dir here")
     }
+
+    // MARK: #2704 the host's face: current, rows and SessionRow
+
+    /// What a `rows` reader got, on main.
+    @MainActor final class Got {
+        var lists: [[String]] = []
+        var ended = false
+    }
+
+    /// Reads `stream` on main into `got` until it ends.
+    func read(_ stream: AsyncStream<[SessionRow]>, into got: Got) -> Task<Void, Never> {
+        Task { @MainActor in
+            for await rows in stream { got.lists.append(rows.map(\.name)) }
+            got.ended = true
+        }
+    }
+
+    /// `current` is the landed list as rows; `rows` gives it first, then each landed list, and ends with stop().
+    func testCurrentAndRowsCarryEachLandedListUntilStop() {
+        let r = rig(["api"])
+        XCTAssertEqual(r.feed.current.map(\.name), ["api"])
+        let got = Got()
+        let reader = read(r.feed.rows, into: got)
+        defer { reader.cancel() }
+        waitUntil("the stream gave current") { got.lists.count == 1 }
+        XCTAssertEqual(got.lists.last, ["api"])
+        r.feed.land([session("api-qa", dir: r.dir)], dirs: [r.dir.path])
+        waitUntil("the landed list reached the stream") { got.lists.count == 2 }
+        XCTAssertEqual(got.lists.last, ["api-qa"])
+        XCTAssertEqual(r.feed.current.map(\.name), ["api-qa"])
+        r.feed.stop()
+        waitUntil("stop ended the stream") { got.ended }
+        XCTAssertEqual(r.feed.current, [])
+    }
+
+    /// `rows` of a feed that is not running gives `current` (empty) and ends.
+    func testRowsOfAStoppedFeedGiveNothingAndEnd() {
+        let feed = SessionFeed()
+        let got = Got()
+        let reader = read(feed.rows, into: got)
+        defer { reader.cancel() }
+        waitUntil("the stream ended") { got.ended }
+        XCTAssertEqual(got.lists, [[]])
+    }
+
+    /// SessionRow, the v2 feed's strip rule: no transcript path and no session id reach a host, by name or by value; the
+    /// fields it names carry the session's values.
+    func testSessionRowCarriesNoTranscriptPathOrSessionID() {
+        let path = "/Users/example/.claude/projects/api/0f2c9a.jsonl", id = "0f2c9a-1b2c"
+        let s = AgentSession(key: AgentSessionKey(dir: "/Users/example/dch", name: "api"), alias: "API", activity: 7,
+                             state: .blocked, agents: 2, version: "1.2.3", claudeSessionID: id, transcriptPath: path,
+                             cwd: "/Users/example/api", model: "opus", effort: "high", harness: "h",
+                             pty: AgentSessionPty(cols: 80, rows: 24, clients: 3), agent: "claude", group: "g", questions: 1)
+        let row = SessionRow(s)
+        XCTAssertEqual([row.name, row.dir, row.alias, row.title, row.cwd, row.harness, row.version],
+                       ["api", "/Users/example/dch", "API", "API", "/Users/example/api", "h", "1.2.3"])
+        XCTAssertEqual([row.agent, row.group, row.model, row.effort], ["claude", "g", "opus", "high"])
+        XCTAssertTrue(row.state == .blocked && row.activity == 7 && row.agents == 2 && row.clients == 3 && row.questions == 1)
+        let fields = Mirror(reflecting: row).children
+        XCTAssertEqual(fields.count, 16, "the guard read every field")
+        for f in fields {
+            let label = f.label ?? ""
+            XCTAssertFalse(label.contains(/(?i)transcript|session_?id/), "no such field: \(label)")
+            let text = String(describing: f.value)
+            XCTAssertFalse(text.contains("0f2c9a") || text.contains(".claude"), "\(label) carries a transcript path or a session id")
+        }
+    }
 }

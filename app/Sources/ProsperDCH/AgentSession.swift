@@ -6,7 +6,8 @@ import Foundation
 
 /// dch's agent state, declared in urgency order: the collapsed island shows the
 /// first one present, the list sorts by it.
-package enum AgentState: Int, Comparable, CaseIterable, Sendable {
+/// #2704: public (SessionRow.state); `init(dch:)`, `glyph` and `label` stay `package`.
+public enum AgentState: Int, Comparable, CaseIterable, Sendable {
     case blocked, working, done, idle
 
     /// `--ls-json` state. Empty (dch before 1.4, the `-lj` fallback) or anything
@@ -20,7 +21,7 @@ package enum AgentState: Int, Comparable, CaseIterable, Sendable {
         }
     }
 
-    package static func < (a: AgentState, b: AgentState) -> Bool { a.rawValue < b.rawValue }
+    public static func < (a: AgentState, b: AgentState) -> Bool { a.rawValue < b.rawValue }
 
     /// Static glyphs: the standing rule is no animation, so working never cycles.
     package var glyph: String {

@@ -701,7 +701,7 @@ extension ExtensionFeedsTests {
         let out = f.sessionsHistory(h)
         XCTAssertEqual(names(out), ["api-old", "api-codex", "api-shell"])
         let (keys, strings) = keysAndStrings(out)
-        XCTAssertFalse(keys.contains(where: SessionRow.isNeverExposed), "no transcript_path, no *_session_id")
+        XCTAssertFalse(keys.contains(where: ProsperExtensionKit.SessionRow.isNeverExposed), "no transcript_path, no *_session_id")
         for secret in ["sid-0000-1111", "/Users/example/.claude-alt", "th-2222", "/Users/example/.codex"] {
             XCTAssertFalse(strings.contains { $0.contains(secret) }, secret)
         }

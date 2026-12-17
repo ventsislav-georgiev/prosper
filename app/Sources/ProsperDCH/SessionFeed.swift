@@ -43,8 +43,9 @@ package final class AgentIslandListHop: @unchecked Sendable {
 /// The live session list (#2642): started and stopped by its owner (AgentIslandController.reload and teardown), on
 /// main. Each list the poller (a tick, a `--ls-json --follow` line, a forced refresh) hands the hop lands here once,
 /// gets the overlays, becomes `sessions` and goes to `onList`, in that order, before the next list lands.
+/// #2704 (step 9b): public for a host: `current` and `rows`; everything else stays `package`.
 @MainActor
-package final class SessionFeed {
+public final class SessionFeed {
     /// One landed list: the sessions after the overlays and the dirs the tick read.
     package typealias Observer = @MainActor (_ sessions: [AgentSession], _ dirs: [String]) -> Void
 
@@ -64,8 +65,29 @@ package final class SessionFeed {
     package var movedGroups: [AgentSessionKey: SessionOverlays.MovedGroup] = [:]
     /// QA #693 INFO-3: the aliases renames set, until the poller lists them (AgentIsland.overlaySent).
     package var sentAliases: [AgentSessionKey: SessionOverlays.SentAlias] = [:]
+    /// #2704: every open `rows` stream, until it ends or stop() finishes it.
+    private var rowStreams: [UUID: AsyncStream<[SessionRow]>.Continuation] = [:]
 
     package init() {}
+
+    /// #2704: the last landed list as a host shows it (SessionRow: no transcript path, no session id). Empty before the
+    /// first list and after stop().
+    public var current: [SessionRow] { sessions.map(SessionRow.init) }
+
+    /// #2704: `current` now, then every landed list, until stop(). A slow reader gets the newest whole list (the stream
+    /// keeps one). On a feed that is not running: `current` (empty) and the end.
+    public var rows: AsyncStream<[SessionRow]> {
+        let (stream, continuation) = AsyncStream.makeStream(of: [SessionRow].self, bufferingPolicy: .bufferingNewest(1))
+        continuation.yield(current)
+        guard timer != nil else { continuation.finish(); return stream }
+        let id = UUID()
+        rowStreams[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            let feed = self
+            Task { @MainActor in feed?.rowStreams[id] = nil }
+        }
+        return stream
+    }
 
     /// Builds the hop, hands the poller its stream and `hidden`, and starts its timer (the first tick at once).
     /// `onTick` gets every tick's listed dirs, a list change or not (#1185, the seed scan). A second start while
@@ -95,6 +117,8 @@ package final class SessionFeed {
         hop = nil
         sessions = []
         sentAliases = [:]
+        for c in rowStreams.values { c.finish() }   // #2704: a host's `rows` ends with the feed
+        rowStreams = [:]
     }
 
     /// #768: the poller backs off to the hidden backstop (display asleep or locked).
@@ -123,6 +147,10 @@ package final class SessionFeed {
         self.sessions = sessions
         Perf.end("island.apply.overlay", overlayOp)
         onList?(sessions, dirs)
+        if !rowStreams.isEmpty {   // #2704: Prosper.app reads no stream, so it builds no rows
+            let rows = sessions.map(SessionRow.init)
+            for c in rowStreams.values { c.yield(rows) }
+        }
     }
 
     /// #2105: a list read before dch wrote the move keeps it shown.

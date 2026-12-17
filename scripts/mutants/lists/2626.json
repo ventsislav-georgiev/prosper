@@ -3,7 +3,7 @@
  "filter": "ExtensionFeedsTests|ExtensionXPCModeBTests",
  "mutants": [
   {"name": "F1-strip-keeps-never-exposed", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
-   "old": "for (k, x) in o where !SessionRow.isNeverExposed(k) { out[k] = strip(x) }", "new": "for (k, x) in o { out[k] = strip(x) }", "expect": "killed"},
+   "old": "for (k, x) in o where !ProsperExtensionKit.SessionRow.isNeverExposed(k) { out[k] = strip(x) }", "new": "for (k, x) in o { out[k] = strip(x) }", "expect": "killed"},
   {"name": "F2-strip-skips-arrays", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
    "old": "case .array(let a): return .array(a.map(strip))", "new": "case .array(let a): return .array(a)", "expect": "killed"},
   {"name": "F3-strings-never-cut", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",

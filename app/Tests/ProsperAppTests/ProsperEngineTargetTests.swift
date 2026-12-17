@@ -83,6 +83,14 @@ final class ProsperEngineTargetTests: XCTestCase {
         return (EngineHost(storageRoot: dir, tools: tools, defaults: scratchDefaults("engine"), log: ProsperEngineLog()), dir)
     }
 
+    /// #2704: an engine whose DCH feed polls no socket dir and lists nothing (no real dch dir is read; the poller starts
+    /// no follow child under XCTest).
+    private func inert(_ host: EngineHost, _ components: [EngineComponent], dchSeams: EngineDCHSeams = .library,
+                       makePoller: (@Sendable () -> AgentIslandPoller)? = nil) -> Engine {
+        Engine(host: host, components: components, dchSeams: dchSeams,
+               makePoller: makePoller ?? { AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false }) })
+    }
+
     /// start()'s error, nil when it started.
     private func startError(_ engine: Engine) async -> EngineError? {
         do { try await engine.start(); return nil } catch let e as EngineError { return e } catch { XCTFail("\(error)"); return nil }
@@ -104,9 +112,13 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir), ["Engine.swift"])
     }
 
-    /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares nothing
-    /// `public` or `open`.
-    func testTheUmbrellaImportsNoUIAndDeclaresNothingPublic() throws {
+    /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
+    static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
+                            "init", "var role", "func start", "func stop"]
+
+    /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
+    /// only the host API (#2704; nothing `open`).
+    func testTheUmbrellaImportsNoUIAndDeclaresOnlyTheHostAPIPublic() throws {
         let allowed: Set<String> = ["Foundation", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger",
                                     "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets"]
         let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/
@@ -121,8 +133,8 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertEqual(text.matches(of: ui).map { String($0.1) }, [], "no UI or app type in the umbrella")
         XCTAssertTrue(text.matches(of: /\bpackage\s+(?:static\s+|private\(set\)\s+|nonisolated\s+)?(?:let|var|func|init|struct|enum|actor)\b/).count > 10,
                       "the guard read the declarations")
-        let open = text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/)
-        XCTAssertEqual(open.map { String($0.1) }, [], "package access, not public")
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(text), Self.publicAPI, "public: the host API only")
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(text).filter { $0.hasPrefix("open ") }, [], "nothing open")
     }
 
     /// The comment strip drops `//` line comments too, not only `///` doc lines (#2691: it was #////…/#).
@@ -187,13 +199,14 @@ final class ProsperEngineTargetTests: XCTestCase {
         setHostSeams(seen)
         let ledger = Engine(host: host, components: [.ledger])
         try await ledger.start()
-        let ledgerStarted = await ledger.started, ledgerDCH = await ledger.dch
+        let ledgerStarted = await ledger.started, ledgerDCH = await ledger.dch, ledgerFeed = await ledger.sessionFeed
         XCTAssertEqual(ledgerStarted, [.ledger])
         XCTAssertTrue(ledgerDCH == nil, "DCH was not listed")
+        XCTAssertTrue(ledgerFeed == nil, "#2704: no DCH, no session feed")
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "no DCH: no seam changed")
         await ledger.stop()
 
-        let engine = Engine(host: host, components: [.dch, .terminal])
+        let engine = inert(host, [.dch, .terminal])
         try await engine.start()
         let started = await engine.started, dch = await engine.dch
         XCTAssertEqual(started, [.dch, .terminal])
@@ -219,7 +232,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let (host, _) = fakeHost()
         let seen = Seen()
         setHostSeams(seen)
-        let engine = Engine(host: host, components: [.dch])
+        let engine = inert(host, [.dch])
         try await engine.start()
         XCTAssertEqual(AgentIslandPoller.liveDirs(), [DchCommand.defaultSocketDir])
         AgentIslandPoller.pruneFeeds(["/Users/example/kept"])
@@ -239,7 +252,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let (host, _) = fakeHost()
         let seen = Seen()
         setHostSeams(seen)
-        let engine = Engine(host: host, components: [.dch], dchSeams: .host)
+        let engine = inert(host, [.dch], dchSeams: .host)
         try await engine.start()
         let dch = await engine.dch
         XCTAssertTrue(dch != nil)
@@ -256,7 +269,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         let (host, _) = fakeHost()
         let seen = Seen()
         setHostSeams(seen)
-        let engine = Engine(host: host, components: [.dch])
+        let engine = inert(host, [.dch])
         try await engine.start()
         try await engine.start()
         await engine.stop()
@@ -267,11 +280,147 @@ final class ProsperEngineTargetTests: XCTestCase {
     func testTheRoleIsTheOwnerGates() {
         let (host, _) = fakeHost()
         let gate = EngineOwnerGate(skipped: { _, _ in })
-        let engine = Engine(host: host, components: [], gate: gate)
+        let engine = Engine(host: host, components: [], dchSeams: .library, gate: gate)
         XCTAssertTrue(engine.role == nil)
         gate.set(.follower(ownerPID: 4242))
         XCTAssertEqual(engine.role, .follower(ownerPID: 4242))
         gate.set(.owner)
         XCTAssertEqual(engine.role, .owner)
+    }
+
+    // MARK: #2704 one engine per process (QA q1761 n2)
+
+    /// A host's engine (the public init, always `.library`) cannot start while another `.library` engine runs: start()
+    /// throws anotherEngineRunning and changes nothing. Stopped out of order, the seams are put back once, to the
+    /// host's own values; after the first one stopped, the second starts.
+    func testASecondLibraryEngineFailsWhileOneRunsAndTheSeamsComeBackOnce() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let first = inert(host, [.dch])
+        try await first.start()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [DchCommand.defaultSocketDir])
+        let second = Engine(host: host, components: [.ledger])
+        let refused = await startError(second)
+        XCTAssertEqual(refused, .anotherEngineRunning)
+        let secondStarted = await second.started
+        XCTAssertEqual(secondStarted, [], "a refused start starts nothing")
+        XCTAssertEqual(EngineError.anotherEngineRunning.description, "another engine is running in this process; stop it first")
+        await second.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [DchCommand.defaultSocketDir], "the refused engine puts nothing back")
+        let stillHeld = await startError(Engine(host: host, components: [.ledger]))
+        XCTAssertEqual(stillHeld, .anotherEngineRunning, "the refused engine's stop frees nothing: the first still runs")
+        await first.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "the first stop puts the host's seams back")
+        await second.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "stopped out of order, nothing more is put back")
+        await first.stop()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "exactly once")
+        let again = await startError(second)
+        XCTAssertTrue(again == nil, "the slot is free once the first stopped")
+        await second.stop()
+        let third = Engine(host: host, components: [.ledger])
+        let thirdError = await startError(third)
+        XCTAssertTrue(thirdError == nil, "stop() freed the slot")
+        await third.stop()
+    }
+
+    /// Prosper.app's engine (`.host`) never takes the slot: it starts beside a `.library` one, and one starts beside it.
+    func testAHostEngineNeverCountsAsTheLibraryEngine() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let app = inert(host, [.dch], dchSeams: .host)
+        try await app.start()
+        let library = Engine(host: host, components: [.ledger])
+        let libraryError = await startError(library)
+        XCTAssertTrue(libraryError == nil, "a .host engine holds no slot")
+        let app2 = inert(host, [.ledger], dchSeams: .host)
+        let app2Error = await startError(app2)
+        XCTAssertTrue(app2Error == nil, "a .host engine needs no slot")
+        await library.stop()
+        await app2.stop()
+        await app.stop()
+    }
+
+    /// An engine with nothing listed stays unstarted after start(), so a second start() claims again: its own slot.
+    func testAnEngineStartsAgainOverItsOwnSlot() async throws {
+        let (host, _) = fakeHost()
+        let engine = Engine(host: host, components: [])
+        let first = await startError(engine), second = await startError(engine)
+        XCTAssertTrue(first == nil && second == nil, "its own slot is not another engine's")
+        await engine.stop()
+        let other = Engine(host: host, components: [])
+        let otherError = await startError(other)
+        XCTAssertTrue(otherError == nil)
+        await other.stop()
+    }
+
+    /// An engine the host dropped without stop() frees the slot (its deinit). The probe is an object of another size, so
+    /// it cannot reuse the dropped engine's address (an engine claims its own slot again).
+    func testADroppedEngineFreesTheSlot() async throws {
+        let (host, _) = fakeHost()
+        let probe = NSObject()
+        do {
+            let dropped = Engine(host: host, components: [.ledger])
+            try await dropped.start()
+            XCTAssertFalse(EngineDCHDefaults.claim(ObjectIdentifier(probe)), "the running engine holds the slot")
+        }
+        let freed = EngineDCHDefaults.claim(ObjectIdentifier(probe))
+        EngineDCHDefaults.release(ObjectIdentifier(probe))
+        XCTAssertTrue(freed, "the dropped engine's slot was freed")
+    }
+
+    // MARK: #2704 the session feed
+
+    /// DCH starts the session feed (running, empty until a list lands); stop() ends it and drops it.
+    func testDCHStartsTheSessionFeedAndStopEndsIt() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.sessionFeed
+        let feed = try XCTUnwrap(started)
+        let running = await MainActor.run { feed.timer != nil }
+        XCTAssertTrue(running, "the feed's poller runs")
+        let current = await MainActor.run { feed.current }
+        XCTAssertEqual(current, [])
+        await engine.stop()
+        let after = await engine.sessionFeed
+        XCTAssertTrue(after == nil, "stop drops the feed")
+        let stopped = await MainActor.run { feed.timer == nil }
+        XCTAssertTrue(stopped, "stop stops the feed")
+    }
+
+    /// A stop() that runs while start() is still starting the feed on main leaves no feed running or published.
+    func testAStopWhileTheFeedStartsLeavesNoFeed() async throws {
+        let (host, _) = fakeHost()
+        let seen = Seen()
+        setHostSeams(seen)
+        let box = EngineBox()
+        let stopped = DispatchSemaphore(value: 0)
+        let engine = inert(host, [.dch], makePoller: {
+            // On main, inside start(): stop() runs now on the engine (start() is suspended there) and needs no main.
+            let engine = box.engine
+            Task.detached { await engine?.stop(); stopped.signal() }
+            _ = stopped.wait(timeout: .now() + 10)
+            return AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false })
+        })
+        box.engine = engine
+        try await engine.start()
+        let feed = await engine.sessionFeed, started = await engine.started
+        XCTAssertTrue(feed == nil, "the feed a stop() overtook is never published")
+        XCTAssertEqual(started, [])
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), [Self.sentinelDir], "the stop put the seams back")
+        let other = Engine(host: host, components: [.ledger])
+        let otherError = await startError(other)
+        XCTAssertTrue(otherError == nil, "the stop freed the slot")
+        await other.stop()
+    }
+
+    /// The engine the poller seam reaches back to.
+    private final class EngineBox: @unchecked Sendable {
+        var engine: Engine?
     }
 }

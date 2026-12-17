@@ -237,7 +237,7 @@ struct ExtensionFeeds: Sendable {
         case .array(let a): return .array(a.map(strip))
         case .object(let o):
             var out: [String: JSONValue] = [:]
-            for (k, x) in o where !SessionRow.isNeverExposed(k) { out[k] = strip(x) }
+            for (k, x) in o where !ProsperExtensionKit.SessionRow.isNeverExposed(k) { out[k] = strip(x) }   // #2704: ProsperDCH has a SessionRow too
             return .object(out)
         default: return v
         }

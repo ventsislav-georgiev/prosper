@@ -23,7 +23,8 @@ final class DCHTargetTests: XCTestCase {
     static let dchFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchBackends.swift",
                            "DchCommand.swift", "DchListRow.swift", "DchNames.swift", "LoginPath.swift",
                            "SessionEnvContributor.swift",   // #2644: DCH's env port, out of AgentIslandController.swift
-                           "SessionFeed.swift"]
+                           "SessionFeed.swift",
+                           "SessionRow.swift"]   // #2704: the host's session row
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.dchDir, includingPropertiesForKeys: nil)
@@ -86,18 +87,25 @@ final class DCHTargetTests: XCTestCase {
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
     }
 
-    /// `package` access at most, never `public` or `open` (public API is a later step).
-    func testProsperDCHDeclaresNothingPublic() throws {
+    /// #2704: ProsperDCH's public declarations, by file (docs 2.2's SessionRow, SessionFeed's face, SessionEnvContributor,
+    /// and AgentState, which SessionRow.state names).
+    static let publicAPI = ["AgentSession.swift: enum AgentState", "AgentSession.swift: func",
+                            "SessionEnvContributor.swift: typealias SessionEnvContributor",
+                            "SessionFeed.swift: class SessionFeed", "SessionFeed.swift: var current", "SessionFeed.swift: var rows",
+                            "SessionRow.swift: struct SessionRow"]
+        + ["name", "dir", "alias", "title", "state", "activity", "agents", "cwd", "harness", "agent", "group", "questions",
+           "model", "effort", "clients", "version"].map { "SessionRow.swift: let \($0)" }
+
+    /// `package` access at most, never `open`. #2704 (step 9b): `public` only on the host API.
+    func testProsperDCHDeclaresOnlyTheHostAPIPublic() throws {
         var hits: [String] = [], packaged = 0
-        for f in try files() {
+        for f in try files().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             packaged += text.matches(of: /\bpackage\s+(?:static\s+)?(?:let|var|func|init|struct|enum)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
-            }
+            hits += EngineTargetTests.publicDeclarations(text).map { "\(f.lastPathComponent): \($0)" }
         }
         XCTAssertTrue(packaged > 20, "the guard read the declarations")
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(hits, Self.publicAPI, "public: the host API only")
     }
 
     // MARK: The constants split out of ProsperApp

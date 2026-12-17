@@ -444,9 +444,11 @@ Ledger (section 3). It keeps its domain, board, views, plugin model and `atrium.
 Kernel:
 
 - `EngineHost` (struct): what the host app supplies. See 2.4.
-- `Engine` (actor): `init(host:components:)`, `start() async throws`, `stop() async`, `role: OwnerRole`,
-  `setPaused(_:)`, and a typed accessor per started component (`engine.dch`, `engine.terminal`, ...), nil when that
-  component was not started. For a host whose set changes while it runs (2.6), it also has `start(_ component:) async
+- `Engine` (actor): `init(host:components:)`, `start() async throws`, `stop() async`, `role: EngineRole?` (nil until
+  the host's owner lock has started), `setPaused(_:)`, and a typed accessor per started component, nil when that
+  component was not started. DCH's is `engine.sessionFeed` (a `SessionFeed`, #2704); the others come with their
+  phases. One engine a host builds runs per process at a time: its seams are process-wide (QA q1761 n2), so a second
+  one's `start()` throws `anotherEngineRunning` until the first has stopped. For a host whose set changes while it runs (2.6), it also has `start(_ component:) async
   throws` and `stop(_ component:) async` (stopping a component first stops the components that depend on it),
   `componentStates` (each listed component with `running`, `off`, `unavailable` or `deferred` and a reason), and
   `onRoleChange`.
@@ -454,15 +456,21 @@ Kernel:
   `unavailable(_:reason:)`. A host shows its description as one line.
 - `EngineComponent` (enum): `.dch`, `.terminal`, `.shortcuts`, `.agentPool`, `.launcher`, `.clipboard`, `.snippets`,
   `.ledger`, `.control`, `.extensions`, `.stats`.
-- `OwnerRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.5.
+- `EngineRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.5. (This study called it `OwnerRole`; the shipped
+  name is `EngineRole`.)
 - `SessionBackend`, `BackendInfo`, `BackendSpawn`, `BackendScreen`: the types that exist today
   (SessionBackend.swift:9-80), made public.
-- `EngineLog` (protocol): `note(category:message:)` and `error(category:message:)`.
+- `EngineHost` (struct): `init(storageRoot:tools:defaults:log:)` (defaults: the process's standard store and
+  Prosper's subsystems), and `ToolLocator` (struct): `init(dch:poolKeeper:poolLauncher:)`.
+- `EngineLog` (protocol): `logger(category:) -> os.Logger`. The engine names a category, the host picks the subsystem.
+  (This study sketched `note(category:message:)` and `error(category:message:)`; the shipped shape hands out loggers.)
 - `Notifier` (protocol): `post(title:body:id:)`. The host implements it.
 - `ProcessIdentity` (protocol): `bundleID(of:)`, the owner lock's yield check (2.6). The host implements it.
 - `GrantChecker` (protocol): `allows(_ component:) -> EngineGrant`, what a host lets this run start (2.6). Without one,
   every listed component is allowed.
 - `PermissionState` (enum): `.granted`, `.denied`, `.notAsked`, for the TCC checks in 2.4.
+- Not in code yet (#2704): `Notifier`, `ProcessIdentity`, `GrantChecker` and `PermissionState`, and on `Engine`
+  `setPaused(_:)`, `start(_:)`, `stop(_:)`, `componentStates` and `onRoleChange`.
 
 DCH:
 
@@ -476,7 +484,8 @@ DCH:
 - `PromptReader`: `pending(session:) -> SessionPrompt?` (question, options, an id) and `answer(_:option:)`, which
   re-reads and answers only when the prompt is unchanged, as the island does today (AgentIslandPrompt.swift:1-12).
   Owner only for automatic answers (2.5).
-- `SessionEnvContributor` (protocol): `env(forNew:) -> EnvDelta`. AgentPool registers one.
+- `SessionEnvContributor`: AgentPool registers one. Shipped as a function type, `@Sendable (argv, env) -> env`, not
+  the protocol `env(forNew:) -> EnvDelta` this study sketched (#2704).
 
 Terminal:
 
@@ -891,7 +900,7 @@ execve(spawn.path, spawn.args, spawn.env)                   // from here on the 
         }
         pipe.state("eu.illegible.prosper.components.v1", engine.componentStates)
     } }
-    if let feed = engine.dch?.feed {
+    if let feed = await engine.sessionFeed {
         Task { for await rows in feed.rows { pipe.topics(rows.map(Topic.init(row:))) } }
     }
 }

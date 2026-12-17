@@ -9,7 +9,8 @@ import os
 // release build that finds another bundle id holding the lock asks it to yield.
 
 /// The process's part in the single-owner rule. `ownerPID` is the holder's pid from the lock file (nil: unreadable).
-package enum EngineRole: Equatable, Sendable {
+/// #2704: public (docs 2.2 named it OwnerRole).
+public enum EngineRole: Equatable, Sendable {
     case owner
     case follower(ownerPID: pid_t?)
 }

@@ -157,8 +157,8 @@
   {
    "name": "M20-role-nil",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "package nonisolated var role: EngineRole? { gate.role }",
-   "new": "package nonisolated var role: EngineRole? { nil }",
+   "old": "public nonisolated var role: EngineRole? { gate.role }",
+   "new": "public nonisolated var role: EngineRole? { nil }",
    "expect": "killed",
    "note": "ProsperEngineTargetTests.testTheRoleIsTheOwnerGates: role stays nil after gate.set"
   },

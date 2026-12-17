@@ -4,7 +4,8 @@ import ProsperEngineKernel
 
 /// #2691 (docs/prosper-as-library.md section 2.2 and section 3 step 5, phase 5d): what a host can ask the engine to
 /// start. Every component of 2.1 has a case; only the ones the umbrella links today are available (`isAvailable`).
-package enum EngineComponent: String, CaseIterable, Sendable {
+/// #2704: public (its cases); `dependencies` and `isAvailable` stay `package`.
+public enum EngineComponent: String, CaseIterable, Sendable {
     case dch, terminal, shortcuts, agentPool, launcher, clipboard, snippets, ledger, control, extensions, stats
 
     /// The components this one needs started beside it (2.1's graph): AgentPool adds its routing env to DCH's new
@@ -33,16 +34,21 @@ package enum EngineComponent: String, CaseIterable, Sendable {
 
 /// #2691 (2.2): why start() refused. Nothing is started when it throws. The grant and per-component cases of 2.2
 /// (`notGranted`, `notStarted`) come with the grant checker and `start(_:)` (2.6).
-package enum EngineError: Error, Equatable, Sendable, CustomStringConvertible {
+public enum EngineError: Error, Equatable, Sendable, CustomStringConvertible {
     /// A listed component needs another that was not listed.
     case missingDependency(EngineComponent, needs: EngineComponent)
     /// A listed component this engine cannot start (not in it yet, or the host gave it no tool).
     case unavailable(EngineComponent, reason: String)
+    /// #2704 (QA q1761 n2): another engine a host built (`.library`) is running in this process. The DCH seams are
+    /// process-wide, so one such engine at a time: stop the running one first. Prosper.app's own engine (`.host`) never
+    /// counts and never fails this way.
+    case anotherEngineRunning
 
-    package var description: String {
+    public var description: String {
         switch self {
         case .missingDependency(let c, let needs): return "\(c.rawValue) needs \(needs.rawValue), which was not listed"
         case .unavailable(let c, let reason): return "\(c.rawValue) is unavailable: \(reason)"
+        case .anotherEngineRunning: return "another engine is running in this process; stop it first"
         }
     }
 }
@@ -88,41 +94,90 @@ package enum EngineDCHDefaults {
         AgentIslandPoller.liveDirs = saved.liveDirs
         AgentIslandPoller.pruneFeeds = saved.pruneFeeds
     }
+
+    /// #2704 (QA q1761 n2): the one `.library` engine running in this process, nil when none. Two such engines stopped
+    /// out of order would each put back what it found, the second one the first one's library values, so a second one
+    /// is refused at start() instead.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var running: ObjectIdentifier?   // under `lock` only
+
+    /// Takes the process's one `.library` slot for `engine` (again, when it holds it already: a second start() of an
+    /// engine with nothing listed); false when another engine holds it.
+    package static func claim(_ engine: ObjectIdentifier) -> Bool {
+        lock.withLock {
+            guard running == nil || running == engine else { return false }
+            running = engine
+            return true
+        }
+    }
+
+    /// Frees the slot when `engine` holds it (an engine that never claimed frees nothing).
+    package static func release(_ engine: ObjectIdentifier) {
+        lock.withLock {
+            if running == engine { running = nil }
+        }
+    }
 }
 
 /// #2691 (2.2): the engine a host builds with its context and the components it wants. start() checks the list and
 /// starts only those; a component that is linked but not listed builds nothing. Minimal on purpose: no per-component
 /// start or stop, no component states and no pause yet (2.6 adds them).
-package actor Engine {
+/// #2704 (step 9b): public: init(host:components:), start(), stop(), role and sessionFeed. The rest stays `package`.
+public actor Engine {
     package nonisolated let host: EngineHost
     /// The components the host listed, in its order, each once.
     package nonisolated let components: [EngineComponent]
     private let dchSeams: EngineDCHSeams
     private let gate: EngineOwnerGate
+    /// #2704: the poller the DCH feed runs (a test's lists no real socket dir).
+    private let makePoller: @Sendable () -> AgentIslandPoller
 
     /// The components start() started; empty before it and after stop().
     package private(set) var started: Set<EngineComponent> = []
     /// The dch session backend (the SessionBackend port over the host's dch), nil when DCH was not started.
     package private(set) var dch: DchBackend?
+    /// #2704: DCH's typed accessor for a host (docs 2.2 `engine.dch`): the live session list, nil when DCH was not
+    /// started (and after stop()).
+    public private(set) var sessionFeed: SessionFeed?
     /// The seams start() replaced (`.library` only), put back by stop().
     private var savedSeams: EngineDCHDefaults.Saved?
+    /// #2704: bumped by every stop(), so a start() whose feed was still starting on main when stop() ran knows it.
+    private var stops = 0
+
+    /// #2704: how often the feed's poller ticks (the island's period).
+    package static let pollEvery: TimeInterval = 1
+
+    /// #2704: a host's engine. It always sets the DCH seams itself (`.library`), and only one such engine runs in a
+    /// process at a time (EngineError.anotherEngineRunning).
+    public init(host: EngineHost, components: [EngineComponent]) {
+        self.init(host: host, components: components, dchSeams: .library)
+    }
 
     /// `gate` carries the owner lock's role (EngineOwnerLock sets it); the host starts its lock as today.
-    package init(host: EngineHost, components: [EngineComponent], dchSeams: EngineDCHSeams = .library,
-                 gate: EngineOwnerGate = .shared) {
+    /// #2704: `dchSeams` has no default (a host's init is the public one, always `.library`).
+    package init(host: EngineHost, components: [EngineComponent], dchSeams: EngineDCHSeams,
+                 gate: EngineOwnerGate = .shared,
+                 makePoller: @escaping @Sendable () -> AgentIslandPoller = { AgentIslandPoller() }) {
         self.host = host
         var seen = Set<EngineComponent>()
         self.components = components.filter { seen.insert($0).inserted }
         self.dchSeams = dchSeams
         self.gate = gate
+        self.makePoller = makePoller
+    }
+
+    /// #2704: an engine dropped without stop() frees the process's `.library` slot (its seams stay as they are).
+    deinit {
+        EngineDCHDefaults.release(ObjectIdentifier(self))
     }
 
     /// The owner lock's role (2.5); nil until the host's lock has started.
-    package nonisolated var role: EngineRole? { gate.role }
+    public nonisolated var role: EngineRole? { gate.role }
 
     /// Starts the listed components, once (a second call while started does nothing; stop() first). Every check runs
     /// before anything starts, so a throw leaves nothing started and no seam changed.
-    package func start() async throws {
+    /// #2704: a `.library` engine fails with `anotherEngineRunning` while another one runs in this process.
+    public func start() async throws {
         guard started.isEmpty else { return }
         let listed = Set(components)
         for c in components {
@@ -138,17 +193,36 @@ package actor Engine {
             guard let tool = host.tools.dch else { throw EngineError.unavailable(.dch, reason: "the host names no dch tool") }
             backend = DchBackend(path: tool.path)
         }
+        // #2704 (QA q1761 n2): one `.library` engine per process, taken after every check (a refused start holds nothing).
+        if dchSeams == .library, !EngineDCHDefaults.claim(ObjectIdentifier(self)) { throw EngineError.anotherEngineRunning }
         // Started from here on: nothing below throws.
         if backend != nil, dchSeams == .library { savedSeams = EngineDCHDefaults.install() }
         dch = backend
         started = listed
+        guard backend != nil else { return }
+        // #2704: DCH's session feed, started on main (SessionFeed is main-actor).
+        let make = makePoller, stopsBefore = stops
+        let feed = await MainActor.run { () -> SessionFeed in
+            let feed = SessionFeed()
+            feed.start(make(), hidden: false, every: Self.pollEvery, onTick: { _ in })
+            return feed
+        }
+        // A stop() that ran while the feed started found no feed to stop: this one is stopped here, never published.
+        guard stops == stopsBefore else { await MainActor.run { feed.stop() }; return }
+        sessionFeed = feed
     }
 
-    /// Stops what start() started and puts back the seams it replaced.
-    package func stop() async {
+    /// Stops what start() started and puts back the seams it replaced, once (a second stop() puts nothing back).
+    /// #2704: frees the process's `.library` slot and stops the session feed.
+    public func stop() async {
+        stops += 1
         if let saved = savedSeams { EngineDCHDefaults.restore(saved) }
         savedSeams = nil
+        EngineDCHDefaults.release(ObjectIdentifier(self))
+        let feed = sessionFeed
+        sessionFeed = nil
         dch = nil
         started = []
+        if let feed { await MainActor.run { feed.stop() } }
     }
 }

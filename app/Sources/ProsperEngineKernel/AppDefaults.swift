@@ -62,12 +62,15 @@ package final class XCTestDefaults: UserDefaults, @unchecked Sendable {
 }
 
 /// The app's one UserDefaults store (Preferences.defaults returns it).
+/// #2704: `@usableFromInline` (with `store`), not public: EngineHost's public init names `store` as its default.
+@usableFromInline
 package enum AppDefaults {
     /// Every ProsperApp `.standard` reader goes through it (as Preferences.defaults).
     /// Under XCTest it is an in-memory per-process store named `scratchSuitePath` instead of the
     /// real `com.apple.dt.xctest.tool` domain, so a test run never writes the user's real
     /// defaults, two concurrent `swift test` runs never share state, and no write goes through
     /// CFPreferences (#535, see `XCTestDefaults`).
+    @usableFromInline
     package nonisolated(unsafe) static let store: UserDefaults = {
         guard NSClassFromString("XCTestCase") != nil else { return .standard }
         return XCTestDefaults(suiteName: scratchSuitePath)!

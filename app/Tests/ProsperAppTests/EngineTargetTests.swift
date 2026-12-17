@@ -106,16 +106,40 @@ final class EngineTargetTests: XCTestCase {
         XCTAssertEqual(Self.swiftFiles(under: dir), ["Left.swift"], "a source left behind is found")
     }
 
-    /// #2681: kernel declarations are `package` at most, never `public` (public API is step 9).
-    func testTheKernelDeclaresNothingPublic() throws {
-        var hits: [String] = []
-        for f in try engineFiles() {
-            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
+    /// #2704: every `public` or `open` declaration of `code` (comments and strings already out), in order, as
+    /// "<kind> <name>" ("init" alone; "open " in front of an open one). The target rows compare it to their exact list.
+    static func publicDeclarations(_ code: String) -> [String] {
+        code.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b[ \t]*(\w*)/)
+            .map { m in
+                let decl = "\(m.2) \(m.3)".trimmingCharacters(in: .whitespaces)
+                return m.1 == "open" ? "open \(decl)" : decl
             }
+    }
+
+    /// #2704: the kernel's public declarations, by file (docs 2.2's EngineHost, ToolLocator, EngineLog and the role).
+    static let publicAPI = [
+        "EngineHost.swift: struct EngineHost", "EngineHost.swift: var storageRoot", "EngineHost.swift: var tools",
+        "EngineHost.swift: var defaults", "EngineHost.swift: var log", "EngineHost.swift: init",
+        "EngineHost.swift: struct ToolLocator", "EngineHost.swift: var dch", "EngineHost.swift: var poolKeeper",
+        "EngineHost.swift: var poolLauncher", "EngineHost.swift: init", "EngineHost.swift: protocol EngineLog",
+        "EngineOwnerLock.swift: enum EngineRole",
+    ]
+
+    /// #2681: kernel declarations are `package` at most. #2704 (step 9b): `public` only on the host API, nothing `open`.
+    func testTheKernelDeclaresOnlyTheHostAPIPublic() throws {
+        var hits: [String] = []
+        for f in try engineFiles().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            hits += Self.publicDeclarations(text).map { "\(f.lastPathComponent): \($0)" }
         }
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(hits, Self.publicAPI, "public: the host API only")
+    }
+
+    /// #2704: the declaration reader names kind and name, `init` alone, and marks `open`.
+    func testThePublicDeclarationReader() {
+        let code = "public struct A {\n public private(set) var b: Int\n public init() {}\n public static func < (x: A, y: A)\n}\n"
+            + "open class C {}\npublic nonisolated var d: Int\npackage var e = 1\nprivate let f = 2\n"
+        XCTAssertEqual(Self.publicDeclarations(code), ["struct A", "var b", "init", "func", "open class C", "var d"])
     }
 
     /// #2681: the settings store is the kernel's (EngineSettingsStore.swift: the struct, `current` and the key names), and
