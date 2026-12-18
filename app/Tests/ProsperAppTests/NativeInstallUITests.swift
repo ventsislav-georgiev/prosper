@@ -32,6 +32,8 @@ final class NativeInstallUITests: XCTestCase {
         var updates: [String] = []
         var uninstalls: [String] = []
         var applied: [NativeInstallRecord] = []
+        var appliedOnly: [[String]] = []
+        var refreshed: [String] = []
     }
 
     private func record(version: String, manifestGrants: [String], grants: [String]) -> NativeInstallRecord {
@@ -64,7 +66,15 @@ final class NativeInstallUITests: XCTestCase {
                 return .failure(.notInstalled(id))
             },
             latestVersion: { _ in nil },
-            applyGrants: { calls.applied.append($0) }))
+            applyGrants: { record, only in
+                calls.applied.append(record)
+                calls.appliedOnly.append(only)
+                return nil
+            },
+            refreshGrants: { record in
+                calls.refreshed.append(record.version)
+                return nil
+            }))
     }
 
     private func records() -> NativeInstallRecords {
@@ -154,7 +164,9 @@ final class NativeInstallUITests: XCTestCase {
         XCTAssertEqual(NativeInstallRecords(file: store.file).record(id)?.grants, ["feed.sessions", "terminal.read"],
                        "written to the file")
         XCTAssertEqual(calls.applied.count, 1)
-        XCTAssertEqual(calls.applied.last?.grants, ["feed.sessions", "terminal.read"])
+        XCTAssertEqual(calls.appliedOnly.last, ["terminal.read"], "Accept applies exactly the reviewed grants")
+        XCTAssertEqual(calls.applied.last?.grants, ["feed.sessions"], "applied before the record is rewritten")
+        XCTAssertEqual(calls.refreshed, ["1.5.0"], "the update step ran once, before the review")
         XCTAssertTrue(m.reviews[id] == nil)
     }
 

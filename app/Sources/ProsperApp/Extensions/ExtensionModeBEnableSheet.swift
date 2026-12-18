@@ -80,9 +80,14 @@ struct ModeBEnableSheetModel: Equatable {
     static func isWrite(_ g: Grant) -> Bool { g.kind == .action || g.kind == .system }
 
     /// Enable: the requested feeds in one click. Returns the grants turned on.
+    /// #2722 (QA q1813 r1): `only` narrows it to those of the requested feeds (an update's review: exactly the grants
+    /// it listed), so a requested feed the person switched off in Grants stays off; nil: every requested feed.
     @discardableResult
-    static func enable(_ record: ModeBRecord, grants: ExtensionGrantStore) -> [Grant] {
-        grants.grantFeeds(record.holder)
+    static func enable(_ record: ModeBRecord, grants: ExtensionGrantStore, only: [Grant]? = nil) -> [Grant] {
+        let h = record.holder
+        guard let only else { return grants.grantFeeds(h) }
+        return grants.grantFeeds(GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
+                                             requested: h.requested.filter { only.contains($0) }))
     }
 }
 
@@ -338,6 +343,30 @@ final class ModeBAddFlow: ObservableObject {
 
     /// Cancel: nothing is written.
     func cancel() { pending = nil }
+
+    /// #2722 (QA q1813 r1, r2): the Settings review's Accept and an update's own step, with no sheet: `pending` and
+    /// `status` are not touched, so an enable sheet open for another app stays as it is. The app is read and checked as
+    /// `prepare` does; a refusal writes nothing and returns its text. Otherwise the identity is set (its manifest
+    /// refreshed), the grants the app no longer asks for go (resetGrants, one revoke line each), a changed helper is
+    /// revoked, and of `only` exactly the feeds are turned on (one grant line each): a requested feed outside `only`
+    /// is left as the person set it. `ifEnabled`: an app with no identity yet (its enable sheet was cancelled) is left
+    /// alone (nil).
+    func apply(_ app: URL, only: [Grant], ifEnabled: Bool = false) -> String? {
+        let record: ModeBRecord
+        switch Self.candidate(app, signature: signature, lookup: lookup, nativeHalf: nativeHalf, hostVersion: hostVersion) {
+        case .failure(let refusal): return refusal.text
+        case .success(let r): record = r
+        }
+        let old = identities.identity(record.id)
+        if ifEnabled, old == nil { return nil }
+        identities.set(record.identity, for: record.id)
+        if let old { resetGrants(record, over: old) }
+        if let old { revokeHelperIfChanged(record, over: old) }
+        for g in ModeBEnableSheetModel.enable(record, grants: grants, only: only) {
+            log?.append(ext: record.id, grant: g.rawValue, op: "grant", outcome: "ok", detail: .reason(Self.updateReason))
+        }
+        return nil
+    }
 
     static let replaceReason = "app replaced"
     static let updateReason = "app updated"

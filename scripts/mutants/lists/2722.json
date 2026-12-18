@@ -1,6 +1,6 @@
 {
   "entry": 2722,
-  "filter": "NativeInstallUITests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "filter": "NativeInstallUITests|NativeInstallGrantsTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
   "mutants": [
     {
       "name": "inflight-install-guard-gone",
@@ -41,6 +41,86 @@
       "new": "    func notNow(_ id: String) {\n        accept(id)\n    }",
       "expect": "killed",
       "note": "testNotNowLeavesTheRecordUnchanged (the record and file change, the live path runs)"
+    },
+    {
+      "name": "r1-accept-turns-on-every-feed",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+      "old": "for g in ModeBEnableSheetModel.enable(record, grants: grants, only: only) {",
+      "new": "for g in ModeBEnableSheetModel.enable(record, grants: grants, only: nil) {",
+      "expect": "killed",
+      "note": "testAFeedSwitchedOffBeforeAnUpdateStaysOffAfterAccept (the feed switched off in Grants comes back on)"
+    },
+    {
+      "name": "r2-accept-records-before-it-applies",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "        if let why = actions.applyGrants(current, review.added) {",
+      "new": "        _ = try? records.acceptGrants(id, held: review.added)\n        if let why = actions.applyGrants(current, review.added) {",
+      "expect": "killed",
+      "note": "testARefusedAcceptLeavesTheRecordAndShowsWhy (a refused apply leaves the record rewritten)"
+    },
+    {
+      "name": "r2-accept-through-the-sheet",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) })",
+      "new": "            _ = only\n            flow?.prepare(URL(fileURLWithPath: record.path, isDirectory: true))\n            flow?.enable()\n            return nil",
+      "expect": "killed",
+      "note": "testAcceptLeavesAnotherAppsOpenSheetAlone (the other app's open sheet is replaced and closed)"
+    },
+    {
+      "name": "r3-handoff-refusal-silent",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "if case .success(.installed) = result, let flow = addFlow, flow.pending == nil, let status = flow.status {",
+      "new": "if false, case .success(.installed) = result, let flow = addFlow, flow.pending == nil, let status = flow.status {",
+      "expect": "killed",
+      "note": "testAHandOffRefusalAfterInstallShowsItsText (no error line, no note)"
+    },
+    {
+      "name": "update-keeps-dropped-grants",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "if let why = actions.refreshGrants(rec) {",
+      "new": "if let why = Optional<String>.none {",
+      "expect": "killed",
+      "note": "testADroppedGrantIsRevokedAtUpdateWithoutAReview (the dropped grant is still held, the identity is not refreshed)"
+    },
+    {
+      "name": "update-reviews-dropped-only",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "if !held.isEmpty { reviews[id] = Review(id: id, added: held, dropped: dropped) }",
+      "new": "if !held.isEmpty || !dropped.isEmpty { reviews[id] = Review(id: id, added: held, dropped: dropped) }",
+      "expect": "killed",
+      "note": "testADroppedGrantIsRevokedAtUpdateWithoutAReview (a review opens with nothing to accept)"
+    },
+    {
+      "name": "update-identity-not-refreshed",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+      "old": "        identities.set(record.identity, for: record.id)\n        if let old { resetGrants(record, over: old) }",
+      "new": "        if let old { resetGrants(record, over: old) }",
+      "expect": "killed",
+      "note": "testAnUpdateWithNoGrantChangeRefreshesTheIdentity (min_prosper stays the old version's)"
+    },
+    {
+      "name": "update-enables-a-cancelled-app",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+      "old": "if ifEnabled, old == nil { return nil }",
+      "new": "if false, old == nil { return nil }",
+      "expect": "killed",
+      "note": "testAnUpdateLeavesANeverEnabledAppAlone (the update writes an identity the person never enabled)"
+    },
+    {
+      "name": "review-note-missing",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "added.contains { Grant(rawValue: $0)?.kind != .feed } ? othersInGrants : nil",
+      "new": "nil",
+      "expect": "killed",
+      "note": "testReviewSaysOtherGrantsAreTurnedOnInGrants (no line for the grants Accept leaves off)"
+    },
+    {
+      "name": "shared-model-any-registry",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "if let model = sharedModel, sharedRegistry === registry { return model }",
+      "new": "if let model = sharedModel, sharedRegistry != nil { return model }",
+      "expect": "killed",
+      "note": "testLiveModelIsOnePerRegistry (a second registry gets the first one's model)"
     }
   ]
 }

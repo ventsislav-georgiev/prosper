@@ -32,8 +32,14 @@ struct NativeInstallRecord: Codable, Sendable, Equatable {
 /// The install records as one JSON file (`[id: record]`), beside the extensions folder (~/.config/prosper). A row passes
 /// a file in its own tempDir(). Thread-safe.
 final class NativeInstallRecords: @unchecked Sendable {
+    /// #2722 (QA q1813 n1): under XCTest a scratch home in the temp folder (as SecretPaths.home), so a test that hosts
+    /// Settings > Extensions never opens the person's own records.
     static var defaultFile: URL {
-        E2EConfig.home.appending(path: ".config/prosper/native-installs.json")
+        let home = NSClassFromString("XCTestCase") != nil
+            ? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+                .appendingPathComponent("prosper-xctest-native-home", isDirectory: true)
+            : E2EConfig.home
+        return home.appending(path: ".config/prosper/native-installs.json")
     }
     /// A file larger than this is not read (it is ours, but a stray one is not decoded whole).
     static let maxBytes = 4 << 20

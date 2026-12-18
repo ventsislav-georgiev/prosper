@@ -13,7 +13,7 @@ import SwiftUI
 /// ids with an install or update running (`running`) and starting no second one for them.
 ///
 /// Every live effect is an injected closure (`Actions`): the installer's install, update, uninstall and latest version,
-/// and `applyGrants`, the enable sheet's own Enable over the updated app (ModeBAddFlow.prepare then enable). A row
+/// and `applyGrants` and `refreshGrants`, the add flow's non-sheet path over the updated app (ModeBAddFlow.apply). A row
 /// passes recorders and a records file in its own tempDir().
 @MainActor
 final class NativeInstallModel: ObservableObject {
@@ -24,8 +24,26 @@ final class NativeInstallModel: ObservableObject {
         var uninstall: @MainActor (_ id: String) -> Result<NativeInstallRecord, NativeInstaller.RemoveRefusal>
         /// The newest Marketplace version of a listing; nil: none or not reachable.
         var latestVersion: @Sendable (String) async -> String?
-        /// Makes the record's grants live the way the enable sheet's Enable does (live: ModeBAddFlow.prepare + enable).
-        var applyGrants: @MainActor (NativeInstallRecord) -> Void
+        /// #2722 (QA q1813 r1, r2): Accept. Turns on exactly `only`'s feeds of the installed app, drops the grants it
+        /// no longer asks for and sets its identity, with no sheet (live: ModeBAddFlow.apply). nil: done; else the
+        /// refusal's text, and nothing was written.
+        var applyGrants: @MainActor (_ record: NativeInstallRecord, _ only: [String]) -> String?
+        /// #2722 (QA q1813 (3), n2): an update's own step, before any review. Drops the grants the new version no
+        /// longer asks for and refreshes the identity's manifest, for an app already enabled (live: ModeBAddFlow.apply
+        /// with no grants and ifEnabled). nil: done or nothing to do; else the refusal's text.
+        var refreshGrants: @MainActor (NativeInstallRecord) -> String? = { _ in nil }
+    }
+
+    /// The live `applyGrants` and `refreshGrants` over a flow's non-sheet path (ModeBAddFlow.apply).
+    static func grantPaths(_ flow: ModeBAddFlow) -> (apply: @MainActor (NativeInstallRecord, [String]) -> String?,
+                                                     refresh: @MainActor (NativeInstallRecord) -> String?) {
+        let apply: @MainActor (NativeInstallRecord, [String]) -> String? = { [weak flow] record, only in
+            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) })
+        }
+        let refresh: @MainActor (NativeInstallRecord) -> String? = { [weak flow] record in
+            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: [], ifEnabled: true)
+        }
+        return (apply, refresh)
     }
 
     /// A line under a row: a refusal's errorDescription (shown in full, as Lua install errors are) or an outcome.
@@ -45,6 +63,13 @@ final class NativeInstallModel: ObservableObject {
     static let upToDate = "Up to date"
     static let addedHeading = "The new version also asks for"
     static let droppedHeading = "No longer asked for"
+    /// #2722 (QA q1813 r1): Accept turns on only the new feeds, as the enable sheet does; the rest are switched on in Grants.
+    nonisolated static let othersInGrants = "Accept turns on the new feeds. Turn the others on in Grants."
+
+    /// The review's line for `added` grants Accept leaves off (anything but a feed); nil when every one is a feed.
+    nonisolated static func reviewNote(_ added: [String]) -> String? {
+        added.contains { Grant(rawValue: $0)?.kind != .feed } ? othersInGrants : nil
+    }
 
     let records: NativeInstallRecords
     private let actions: Actions
@@ -71,26 +96,28 @@ final class NativeInstallModel: ObservableObject {
         reload()
     }
 
-    private static var shared: (registry: ObjectIdentifier, model: NativeInstallModel)?
+    /// #2722 (QA q1813 (2)): the registry is held weakly and compared by identity (===), so a freed registry's address
+    /// reused by a new one never hands back the old model.
+    private static weak var sharedRegistry: ExtensionRegistry?
+    private static var sharedModel: NativeInstallModel?
 
-    /// The app's model (one per registry): the live installer, its records, and an add flow of its own whose Enable
-    /// makes the grants live (the enable sheet's path).
+    /// The app's model (one per registry): the live installer, its records, and an add flow of its own (the new
+    /// install's enable sheet); Accept and the update step use that flow's non-sheet path (grantPaths).
     static func live(registry: ExtensionRegistry) -> NativeInstallModel {
-        if let s = shared, s.registry == ObjectIdentifier(registry) { return s.model }
+        if let model = sharedModel, sharedRegistry === registry { return model }
         let flow = ModeBAddFlow.live(registry: registry)
         let installer = NativeInstaller.live(registry: registry, addFlow: flow)
         let latest = installer.seams.latestVersion
+        let paths = grantPaths(flow)
         let model = NativeInstallModel(records: installer.records, actions: Actions(
             install: { [installer] in await installer.install(id: $0, version: $1) },
             update: { [installer] in await installer.update(id: $0) },
             uninstall: { [installer] in installer.uninstall(id: $0) },
             latestVersion: latest,
-            applyGrants: { [weak flow] record in
-                guard let flow else { return }
-                flow.prepare(URL(fileURLWithPath: record.path, isDirectory: true))
-                flow.enable()
-            }), addFlow: flow)
-        shared = (ObjectIdentifier(registry), model)
+            applyGrants: paths.apply,
+            refreshGrants: paths.refresh), addFlow: flow)
+        sharedRegistry = registry
+        sharedModel = model
         return model
     }
 
@@ -140,6 +167,12 @@ final class NativeInstallModel: ObservableObject {
             installError = text
             notes[id] = Note(text: text, isError: true)
         }
+        // #2722 (QA q1813 r3): the hand-off's prepare refused (no sheet, a status line): the app is installed, but the
+        // person must see why it is not enabled.
+        if case .success(.installed) = result, let flow = addFlow, flow.pending == nil, let status = flow.status {
+            installError = status
+            notes[id] = Note(text: status, isError: true)
+        }
     }
 
     /// Settings' Update: NativeInstaller.update. Nil (nothing started) while an install or update of `id` runs.
@@ -170,8 +203,16 @@ final class NativeInstallModel: ObservableObject {
         case .success(.updated(let rec, let held)):
             let dropped = before.map { old in old.grants.filter { !(rec.manifest.grants ?? []).contains($0) } } ?? []
             latest[id] = nil
-            notes[id] = Note(text: "Updated to " + ExtensionRowText.version(rec.version), isError: false)
-            if !held.isEmpty || !dropped.isEmpty { reviews[id] = Review(id: id, added: held, dropped: dropped) }
+            let updated = "Updated to " + ExtensionRowText.version(rec.version)
+            // #2722 (QA q1813 (3), n2): taking access away needs no consent, so the grants the new version no longer
+            // asks for go now and the identity's manifest follows the new version, on every update.
+            if let why = actions.refreshGrants(rec) {
+                notes[id] = Note(text: updated + ". " + why, isError: true)
+            } else {
+                notes[id] = Note(text: updated, isError: false)
+            }
+            // Only new grants wait for consent; the dropped ones are listed with them.
+            if !held.isEmpty { reviews[id] = Review(id: id, added: held, dropped: dropped) }
         case .success(.installed):
             notes[id] = nil
         case .failure(let refusal):
@@ -191,15 +232,19 @@ final class NativeInstallModel: ObservableObject {
 
     // MARK: - held grants
 
-    /// Accept: the held grants join the record's (NativeInstallRecords.acceptGrants, which also leaves out the ones no
-    /// longer asked for), then the grants go live through the enable sheet's own Enable (`applyGrants`).
+    /// #2722 (QA q1813 r1, r2): Accept. The review's grants go live first (`applyGrants`: exactly `added`'s feeds, no
+    /// sheet). Only then do they join the record's (NativeInstallRecords.acceptGrants, which also leaves out the ones no
+    /// longer asked for). A refusal shows its text under the row, leaves the record as it was and keeps the review.
     func accept(_ id: String) {
-        guard let review = reviews[id] else { return }
+        guard let review = reviews[id], let current = records.record(id) else { return }
+        if let why = actions.applyGrants(current, review.added) {
+            notes[id] = Note(text: why, isError: true)
+            return
+        }
         reviews[id] = nil
         do {
-            guard let rec = try records.acceptGrants(id, held: review.added) else { return }
+            try records.acceptGrants(id, held: review.added)
             reload()
-            actions.applyGrants(rec)
         } catch {
             notes[id] = Note(text: "The grants could not be recorded: "
                 + OutsideText.shown((error as? LocalizedError)?.errorDescription ?? "\(error)", max: 160), isError: true)
@@ -270,6 +315,9 @@ struct NativeInstallRow: View {
                         Text(NativeInstallModel.addedHeading).font(Neon.font(.caption)).bold()
                         ForEach(review.added, id: \.self) { g in
                             Text(verbatim: Self.grantLine(g)).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                        }
+                        if let note = NativeInstallModel.reviewNote(review.added) {
+                            Text(note).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                         }
                     }
                     if !review.dropped.isEmpty {
