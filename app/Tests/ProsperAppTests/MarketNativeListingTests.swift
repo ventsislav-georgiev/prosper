@@ -74,7 +74,11 @@ final class MarketNativeListingTests: XCTestCase {
         XCTAssertEqual(MarketplaceNativeText.detail(native(nil, bytes: nil)), "")
         // publisher data: a control character in the id is not drawn
         XCTAssertFalse(MarketplaceNativeText.detail(native("io.example.\u{202E}Board")).unicodeScalars.contains("\u{202E}"))
-        XCTAssertEqual(MarketplaceNativeText.footnote, "Native installs arrive in a later version")
+        XCTAssertEqual(MarketplaceNativeText.footnote, "A native app installs through its own Install button")
+        XCTAssertEqual(MarketplaceNativeText.rowLine, "Installs into your Applications folder; signed and checked before it runs")
+        // #2722 (review): no market build key yet (#2656): the Install stays off and the row says so
+        XCTAssertEqual(MarketplaceNativeText.installsOpen, !NativeInstall.marketBuildPublicKey.isEmpty)
+        XCTAssertEqual(MarketplaceNativeText.notYet, "Native installs arrive in a later version")
         XCTAssertEqual(MarketplaceNativeText.badge, "APP")
     }
 
@@ -102,7 +106,7 @@ final class MarketNativeListingTests: XCTestCase {
     }
 
     /// The installer itself refuses a native listing: no seam runs, no sheet opens, nothing shows as installing, and
-    /// the footnote is the error line.
+    /// #2722: its refusal (a native listing installs through its own Install) is the error line.
     func testInstallerRefusesANativeListingWithoutCallingASeam() {
         @MainActor final class Calls { var n: [String] = [] }
         let calls = Calls()

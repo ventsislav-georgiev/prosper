@@ -1,0 +1,46 @@
+{
+  "entry": 2722,
+  "filter": "NativeInstallUITests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "inflight-install-guard-gone",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "guard !running.contains(id) else { return nil }\n        running.insert(id)\n        installError = nil",
+      "new": "running.insert(id)\n        installError = nil",
+      "expect": "killed",
+      "note": "testInstallDisablesTheButtonsWhileInFlight (a second install of the id starts)"
+    },
+    {
+      "name": "inflight-update-guard-gone",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "guard !running.contains(id) else { return nil }\n        running.insert(id)\n        notes[id] = nil\n        reviews[id] = nil",
+      "new": "running.insert(id)\n        notes[id] = nil\n        reviews[id] = nil",
+      "expect": "killed",
+      "note": "testInstallDisablesTheButtonsWhileInFlight (an update starts while the install runs)"
+    },
+    {
+      "name": "notnewer-not-up-to-date",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "case .failure(.notNewer):",
+      "new": "case .failure(.notNewer) where false:",
+      "expect": "killed",
+      "note": "testNotNewerFromUpdateReadsAsUpToDate (the refusal reads as an error)"
+    },
+    {
+      "name": "accept-writes-no-grants",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstaller.swift",
+      "old": "        try set(next, for: id)\n        return next",
+      "new": "        return next",
+      "expect": "killed",
+      "note": "testHeldGrantAcceptWritesTheRecordGrantsAndCallsTheLivePath (the record keeps its old grants)"
+    },
+    {
+      "name": "not-now-accepts",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "    func notNow(_ id: String) {\n        reviews[id] = nil\n    }",
+      "new": "    func notNow(_ id: String) {\n        accept(id)\n    }",
+      "expect": "killed",
+      "note": "testNotNowLeavesTheRecordUnchanged (the record and file change, the live path runs)"
+    }
+  ]
+}

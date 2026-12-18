@@ -28,10 +28,14 @@ struct ExtensionsPane: View {
     @State private var identityGeneration = 0
     /// #2653: "Add an app…" (mode (b)): the app panel, the checks, the enable sheet and the identity write.
     @StateObject private var addApp: ModeBAddFlow
+    /// #2722: the native apps installed from the Marketplace (Update, Uninstall, held grants); the Marketplace window
+    /// shares this model, so an install running there disables the same id here.
+    @ObservedObject private var native: NativeInstallModel
 
     init(registry: ExtensionRegistry) {
         self.registry = registry
         _addApp = StateObject(wrappedValue: ModeBAddFlow.live(registry: registry))
+        native = NativeInstallModel.live(registry: registry)
     }
 
     // Per-section collapse state, persisted across opens (user > system > themes).
@@ -114,6 +118,11 @@ struct ExtensionsPane: View {
                 ForEach(nativeApps(identityGeneration), id: \.id) { n in
                     NeonDivider()
                     NativeAppRow(registry: registry, record: n)
+                }
+                // #2722: a native app installed from the Marketplace: Update, Uninstall and an update's held grants
+                ForEach(native.installed, id: \.id) { r in
+                    NeonDivider()
+                    NativeInstallRow(model: native, record: r)
                 }
                 // #984: a folder discover() refused, as a disabled row with its plain reason; Reveal is the only action.
                 ForEach(Array(registry.refused.enumerated()), id: \.offset) { _, refused in

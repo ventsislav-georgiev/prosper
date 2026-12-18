@@ -99,6 +99,20 @@ final class NativeInstallRecords: @unchecked Sendable {
             table = next
         }
     }
+
+    /// #2722: an update's held grants, accepted in Settings > Extensions: the record's grants become the manifest's
+    /// grants that were already recorded or are in `held`, in the manifest's order. A grant the manifest no longer
+    /// declares ("no longer asked for") is not kept. Written through `set`; nil when `id` has no record.
+    @discardableResult
+    func acceptGrants(_ id: String, held: [String]) throws -> NativeInstallRecord? {
+        guard let old = record(id) else { return nil }
+        let wanted = (old.manifest.grants ?? []).filter { old.grants.contains($0) || held.contains($0) }
+        let next = NativeInstallRecord(id: old.id, path: old.path, appBundleID: old.appBundleID, appexBundleID: old.appexBundleID,
+                                       version: old.version, manifest: old.manifest, manifestText: old.manifestText,
+                                       grants: wanted, installedAt: old.installedAt)
+        try set(next, for: id)
+        return next
+    }
 }
 
 @MainActor

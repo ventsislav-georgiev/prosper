@@ -24,7 +24,10 @@ final class MarketplaceWindow {
         guard let registry = SettingsHooks.shared.extensionRegistry else { return }
 
         let installer = MarketInstaller(seams: .live(registry))
-        let hosting = NSHostingController(rootView: Themed { MarketplaceRootView(registry: registry, installer: installer) })
+        let native = NativeInstallModel.live(registry: registry)   // #2722: shared with Settings > Extensions
+        let hosting = NSHostingController(rootView: Themed {
+            MarketplaceRootView(registry: registry, installer: installer, native: native)
+        })
         hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI
         let win = MarketplaceClosableWindow(contentViewController: hosting)
         win.title = "Extension Marketplace"
@@ -209,6 +212,8 @@ struct MarketplaceSearchSpinner: View {
 struct MarketplaceRootView: View {
     @ObservedObject var registry: ExtensionRegistry
     @ObservedObject var installer: MarketInstaller
+    /// #2722: a native listing's Install (NativeInstaller), its in-flight state, its refusal line and the enable sheet.
+    @ObservedObject var native: NativeInstallModel
     @StateObject private var model = MarketplaceBrowseModel()
 
     private var installedIDs: Set<String> { Set(registry.records.map(\.id)) }
@@ -233,6 +238,8 @@ struct MarketplaceRootView: View {
         .sheet(item: Binding(get: { installer.kitSheet }, set: { if $0 == nil { installer.closeSheet() } })) { sheet in
             MarketKitSheetView(model: sheet, onInstall: { installer.installFromSheet() }, onCancel: { installer.closeSheet() })
         }
+        // #2722: a new native install hands its grants to the enable sheet (NativeInstaller.Hooks.enableSheet)
+        .background { if let flow = native.addFlow { NativeEnableSheetHost(flow: flow) } }
     }
 
     // MARK: Header
@@ -273,6 +280,7 @@ struct MarketplaceRootView: View {
         // post-Enter debounce a no-op.
         .task(id: model.query) {
             installer.installError = nil   // drop a stale per-package install error when the query changes
+            native.installError = nil
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
             model.reload()
@@ -284,7 +292,7 @@ struct MarketplaceRootView: View {
     private func content(installed: Set<String>) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if let err = model.error ?? installer.installError {
+                if let err = model.error ?? installer.installError ?? native.installError {
                     VStack(alignment: .leading, spacing: sz(2)) {
                         Text(err).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
                         // A network error is retryable in place; reload() refetches
@@ -335,10 +343,19 @@ struct MarketplaceRootView: View {
                     .foregroundColor(.accentColor).frame(width: sz(22))
                 MarketplacePackageTexts(pkg: pkg)
                 Spacer()
-                if !MarketplaceNativeText.installEnabled(pkg) {
-                    // #2634: listed, not installable yet (8b wires it); the footnote under the texts says why.
-                    Button("Install") {}.buttonStyle(.neon).disabled(true)
-                        .help(MarketplaceNativeText.footnote)
+                if pkg.isNative {
+                    // #2722: NativeInstaller at the listing's latest version; off (a spinner) while one of this id runs
+                    if native.isRunning(pkg.id) {
+                        ProgressView().controlSize(.small)
+                    } else if native.installed.contains(where: { $0.id == pkg.id }) {
+                        Text("Installed").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                    } else if !MarketplaceNativeText.installsOpen {
+                        // #2722 (review): no market build key in this build (#2656), so every install would be refused
+                        Button("Install") {}.buttonStyle(.neon).disabled(true).help(MarketplaceNativeText.notYet)
+                    } else {
+                        Button("Install") { native.install(id: pkg.id, version: pkg.latestVersion) }.buttonStyle(.neon)
+                            .help(MarketplaceNativeText.rowLine)
+                    }
                 } else if installer.installingID == pkg.id {
                     ProgressView().controlSize(.small)
                 } else if installed.contains(pkg.id) {
@@ -394,7 +411,8 @@ struct MarketplacePackageTexts: View {
             if pkg.isNative {
                 Text(verbatim: MarketplaceNativeText.detail(pkg)).font(Neon.font(.caption2)).foregroundColor(.secondary)
                     .lineLimit(1).clipped()
-                Text(MarketplaceNativeText.footnote).font(Neon.font(.caption2)).foregroundStyle(Neon.textSecondary)
+                Text(MarketplaceNativeText.installsOpen ? MarketplaceNativeText.rowLine : MarketplaceNativeText.notYet)
+                    .font(Neon.font(.caption2)).foregroundStyle(Neon.textSecondary)
             }
             if pkg.isKit {
                 MarketKitStatusLine(id: pkg.id, font: Neon.font(.caption2)).lineLimit(1)
@@ -411,11 +429,20 @@ struct MarketplacePackageTexts: View {
 /// through OutsideText, as the other row texts are.
 enum MarketplaceNativeText {
     static let badge = "APP"
-    static let footnote = "Native installs arrive in a later version"
+    /// #2722: the one-click (Lua) installer's refusal of a native listing, which installs through NativeInstaller.
+    static let footnote = "A native app installs through its own Install button"
+    /// #2722: the line under a native listing and its Install's help.
+    static let rowLine = "Installs into your Applications folder; signed and checked before it runs"
+    /// #2722 (review): the line and Install help while this build carries no market build key (#2656).
+    static let notYet = "Native installs arrive in a later version"
+    /// #2722 (review): native installs are offered only once the market build key is set; with none, NativeInstall
+    /// refuses every install (notConfigured).
+    static var installsOpen: Bool { !NativeInstall.marketBuildPublicKey.isEmpty }
     /// Longest bundle id shown; the server refuses one past 128.
     static let bundleIDMax = 128
 
-    /// Install is offered for every kind but native in this build.
+    /// The one-click installer (MarketInstaller) takes every kind but native; #2722: a native listing's Install is
+    /// NativeInstallModel's.
     static func installEnabled(_ pkg: MarketClient.Package) -> Bool { !pkg.isNative }
 
     /// "<app bundle id> · <size>", either part left out when the listing does not carry it.
