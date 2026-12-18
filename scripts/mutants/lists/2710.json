@@ -91,7 +91,7 @@
    "new": "",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testAStopWhileTheFeedStartsLeavesNoFeed",
-   "note": "the overtaken feed starts, is never stopped and ticks into the host's prune"
+   "note": "the overtaken feed starts its poller (#2725: the row reads the poller's stream, set at once by a started feed)"
   },
   {
    "name": "E4-stop-no-cancel",
@@ -100,7 +100,7 @@
    "new": "let feed = sessionFeed",
    "expect": "killed",
    "filter": "ProsperEngineTargetTests/testAStopWhileTheFeedStartsLeavesNoFeed",
-   "note": "the stop never cancels the feed start: it starts and ticks into the host's prune"
+   "note": "the stop never cancels the feed start: it starts its poller (#2725: the row reads the poller's stream)"
   },
   {
    "name": "E5-start-no-wait",

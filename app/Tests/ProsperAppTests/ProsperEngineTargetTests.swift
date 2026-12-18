@@ -601,18 +601,26 @@ final class ProsperEngineTargetTests: XCTestCase {
     }
 
     /// A stop() that runs while start() is still starting the feed on main leaves no feed running or published.
+    /// #2725: the feed a stop() overtook is never started at all. SessionFeed.start hands the poller its stream at once
+    /// (on the feed's poll queue, timer or not), so the poller this row built keeps a nil stream only when the feed never
+    /// started. The prune count alone missed it: the overtaken feed is dropped when start() returns, and its timer goes
+    /// with it before its first tick.
+    /// The stream is read off its queue: unmutated nothing ever writes it; under a mutant the write is two intervals old
+    /// (formally unsynchronized, a TSan run would flag it), and the dropped feed's queue is gone, so there is no cleaner read.
     func testAStopWhileTheFeedStartsLeavesNoFeed() async throws {
         let (host, _) = fakeHost()
         let seen = Seen()
         setHostSeams(seen)
-        let box = EngineBox()
+        let box = EngineBox(), made = PollerBox()
         let stopped = DispatchSemaphore(value: 0)
         let engine = inert(host, [.dch], makePoller: {
             // On main, inside start(): stop() runs now on the engine (start() is suspended there) and needs no main.
             let engine = box.engine
             Task.detached { await engine?.stop(); stopped.signal() }
             _ = stopped.wait(timeout: .now() + 10)
-            return AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false })
+            let poller = AgentIslandPoller(dirs: { [] }, list: { _, _ in [] }, listOnly: { false })
+            made.set(poller)
+            return poller
         })
         box.engine = engine
         try await engine.start()
@@ -627,6 +635,20 @@ final class ProsperEngineTargetTests: XCTestCase {
         // #2710: the overtaken feed never started, so no tick of it reaches the host's prune the stop put back.
         try await Task.sleep(nanoseconds: UInt64(Engine.pollEvery * 2 * 1_000_000_000))
         XCTAssertEqual(seen.prunes, 0, "no feed tick after the stop")
+        // #2725: the stop ran before the start (the poller seam waited for it), so the poller was built and never handed
+        // to a feed. A started feed sets its stream on the poll queue at once; two intervals later it would be set.
+        XCTAssertEqual(made.count, 1, "start() built one poller")
+        XCTAssertTrue(made.poller.map { $0.stream == nil } ?? false, "the overtaken feed never started its poller")
+    }
+
+    /// #2725: the poller a makePoller seam built, kept for the row to read after start() dropped its feed.
+    private final class PollerBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _poller: AgentIslandPoller?
+        private var _count = 0
+        var poller: AgentIslandPoller? { lock.withLock { _poller } }
+        var count: Int { lock.withLock { _count } }
+        func set(_ poller: AgentIslandPoller) { lock.withLock { _poller = poller; _count += 1 } }
     }
 
     /// #2710 (QA q1786 n1): stop() stops the feed and drains its poll queue BEFORE it puts the host's seams back. A tick
