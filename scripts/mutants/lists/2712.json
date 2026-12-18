@@ -1,0 +1,14 @@
+{
+ "entry": "2712",
+ "filter": "ProsperEngineTargetTests/testXrayReaderListsTheSessionsOpenQuestions",
+ "mutants": [
+  {
+   "name": "2712-questions-not-only-open",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "return t.questionGroups.first?.tasks.map(XrayQuestion.init) ?? []",
+   "new": "return t.tasks.map(XrayQuestion.init)",
+   "expect": "killed",
+   "note": "questions(session:) maps every row, answered and dropped too, in dch's order: testXrayReaderListsTheSessionsOpenQuestions (ids [OQ-1, OQ-2, OQ-3, OQ-4], not [OQ-2, OQ-1])."
+  }
+ ]
+}

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// One session's memories and instruction files as `dch --xray <n> --memory --json` prints them (NDJSON: a header
@@ -50,7 +51,7 @@ struct XrayMemory: Equatable {
     var skippedLines: Int
     var items: [Item]
 
-    static let maxBody = 16 * 1024
+    static let maxBody = XrayBody.maxBody   // #2712
 
     /// Count = every row (dch's own rule).
     var count: Int { items.count }
@@ -105,27 +106,13 @@ struct XrayMemory: Equatable {
         let warn: String?
     }
 
-    /// OutsideText.shown's rule with the line breaks kept: every other control scalar (a CR, a tab), a bidi or unseen
-    /// scalar goes, each line's marks capped on their own (one walk since #2553, below). Then at most 16 KB of UTF-8, cut on a
-    /// Character (#1381, QA r1297: a flag or a letter with its marks is kept whole or dropped whole).
-    static func cleanBody(_ raw: String) -> (text: String, cut: Bool) {
-        var w = OutsideText.Work()
-        return cleanBody(raw, work: &w)
-    }
+    /// #2712: XrayBody.cleanBody (ProsperDCH, where a task's description is cleaned too): OutsideText.shown's rule with the
+    /// line breaks kept, then at most 16 KB of UTF-8, cut on a Character.
+    static func cleanBody(_ raw: String) -> (text: String, cut: Bool) { XrayBody.cleanBody(raw) }
 
-    /// #2553: cleanBody, its cost added to `work`. One walk of the body (OutsideText.clean, newlines kept), not a shown
-    /// per line: the same text (the old split was on every U+000A, the CR of a CR LF included, each line's marks counted
-    /// on their own) without a string per line, a join or a Character count of each line.
+    /// #2553: cleanBody, its cost added to `work` (XrayBody.cleanBody(_:work:)).
     static func cleanBody(_ raw: String, work: inout OutsideText.Work) -> (text: String, cut: Bool) {
-        let text = OutsideText.clean(raw, newlines: true, work: &work)
-        guard text.utf8.count > maxBody else { return (text, false) }
-        var out = "", bytes = 0
-        for c in text {
-            bytes += c.utf8.count
-            if bytes > maxBody { break }
-            out.append(c)
-        }
-        return (out, true)
+        XrayBody.cleanBody(raw, work: &work)
     }
 
     private static func item(_ m: Row.M, _ w: inout OutsideText.Work) -> Item {

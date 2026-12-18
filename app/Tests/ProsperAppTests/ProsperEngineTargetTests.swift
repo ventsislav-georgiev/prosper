@@ -1336,6 +1336,94 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertTrue(after == nil && prs == nil, "stopped: no readers")
     }
 
+    // MARK: #2712: the X-ray reader's questions
+
+    /// `dch --xray NAME --questions --json` answers by session name: `api` an open pending question with options, an
+    /// active one with a description, an answered and a dropped one; `api-empty` none; `api-none` dch's failure line
+    /// (no rows, source none, a warn); `api-stale` and `api-refresh` that line on a kept (stale, refreshing) answer;
+    /// `api-stale1` a "stale" that is not a boolean; `api-v2` another schema; `api-junk` no header.
+    private static let questionsByName: [String: String] = [
+        "api": """
+        {"schema":1,"source":"command","answer":true,"partial":false}
+        {"question":{"id":"OQ-1","title":"Ship it?","status":"pending","label":"OPEN","options":["yes","no"],"recommended":"yes","asker":"api-qa"}}
+        {"question":{"id":"OQ-2","title":"Short","description":"The whole\\nquestion","status":"active","label":"OPEN"}}
+        {"question":{"id":"OQ-3","title":"Answered one","status":"done","label":"ANSWERED"}}
+        {"question":{"id":"OQ-4","title":"Dropped one","status":"dropped","label":"DROPPED"}}
+        {"done":true,"count":4}
+        """,
+        "api-empty": "{\"schema\":1,\"source\":\"command\"}\n{\"done\":true,\"count\":0}",
+        "api-none": "{\"schema\":1,\"source\":\"none\",\"warn\":\"questions_command: exit 1\"}\n{\"done\":true,\"count\":0}",
+        "api-stale": "{\"schema\":1,\"source\":\"none\",\"warn\":\"questions_command: exit 1\",\"stale\":true,\"age\":30}\n{\"done\":true}",
+        "api-refresh": "{\"schema\":1,\"source\":\"none\",\"warn\":\"questions_command: exit 1\",\"refreshing\":true}\n{\"done\":true}",
+        "api-stale1": "{\"schema\":1,\"source\":\"none\",\"warn\":\"questions_command: exit 1\",\"stale\":1}\n{\"done\":true}",
+        "api-v2": "{\"schema\":2,\"source\":\"command\"}\n{\"done\":true}",
+        "api-junk": "not json\n",
+    ]
+
+    /// A fake dch for questions(): `--version` says `version`; every other call logs its argv and socket dir, then prints
+    /// the session's questions file (`api-fail` prints api's and exits 1).
+    private func writeQuestionsDch(in dir: URL, version: String = "1.300.0") throws -> URL {
+        let log = dir.appendingPathComponent("calls.log")
+        try Data().write(to: log)
+        for (name, text) in Self.questionsByName {
+            try Data(text.utf8).write(to: dir.appendingPathComponent("q-\(name).json"))
+        }
+        try Data((Self.questionsByName["api"] ?? "").utf8).write(to: dir.appendingPathComponent("q-api-fail.json"))
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "dch \(version)"; exit 0; fi
+        echo "$*|sock=$DCH_SOCKET_DIR" >> '\(log.path)'
+        code=0
+        if [ "$2" = "api-fail" ]; then code=1; fi
+        if [ "$1" = "--xray" ] && [ "$3" = "--questions" ]; then /bin/cat '\(dir.path)/q-'"$2"'.json'; exit $code; fi
+        exit 0
+        """
+        let dch = dir.appendingPathComponent("dch")
+        try Data(script.utf8).write(to: dch)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dch.path)
+        return log
+    }
+
+    /// questions() runs `--xray NAME --questions --json` in the row's socket dir and gives the open questions (active
+    /// first, then pending), each with dch's qid, its description or else its title, its options and recommendation;
+    /// [] when none is open. nil: exit non-zero, no header, another schema, dch's failure line on a fresh answer (a
+    /// stale or refreshing one is an empty answer). Refused with nothing run: a flag-like name, a dch below 1.171.0 or
+    /// of unknown version.
+    func testXrayReaderListsTheSessionsOpenQuestions() async throws {
+        let (host, dir) = fakeHost()
+        let log = try writeQuestionsDch(in: dir)
+        setHostSeams(Seen())
+        let engine = inert(host, [.dch])
+        try await engine.start()
+        let started = await engine.xrayReader
+        let reader = try XCTUnwrap(started)
+        let sockets = dir.appendingPathComponent("sockets").path
+        let api = row("api", dir: sockets)
+
+        let open = try XCTUnwrap(reader.questions(session: api))
+        XCTAssertEqual(calls(log).last, "--xray api --questions --json|sock=\(sockets)", "one read in the row's dir")
+        XCTAssertEqual(open.map(\.id), ["OQ-2", "OQ-1"], "open only: active, then pending; answered and dropped left out")
+        XCTAssertEqual(open.first, XrayQuestion(id: "OQ-2", text: "The whole\nquestion", options: [], recommended: nil))
+        XCTAssertEqual(open.last, XrayQuestion(id: "OQ-1", text: "Ship it?", options: ["yes", "no"], recommended: "yes"))
+
+        XCTAssertEqual(reader.questions(session: row("api-empty", dir: sockets))?.count, 0, "none open: []")
+        XCTAssertEqual(reader.questions(session: row("api-stale", dir: sockets))?.count, 0, "a stale kept answer")
+        XCTAssertEqual(reader.questions(session: row("api-refresh", dir: sockets))?.count, 0, "a refreshing kept answer")
+        XCTAssertTrue(reader.questions(session: row("api-none", dir: sockets)) == nil, "dch's failure line")
+        XCTAssertTrue(reader.questions(session: row("api-stale1", dir: sockets)) == nil, "a stale that is not a boolean")
+        XCTAssertTrue(reader.questions(session: row("api-v2", dir: sockets)) == nil, "another schema")
+        XCTAssertTrue(reader.questions(session: row("api-junk", dir: sockets)) == nil, "no header")
+        XCTAssertTrue(reader.questions(session: row("api-fail", dir: sockets)) == nil, "exit 1")
+
+        let before = calls(log).count
+        XCTAssertTrue(reader.questions(session: row("-k", dir: sockets)) == nil, "a flag-like name")
+        XCTAssertTrue(XrayReader(backend: reader.backend, version: { nil }).questions(session: api) == nil, "an unknown dch")
+        XCTAssertTrue(XrayReader(backend: reader.backend, version: { [1, 170, 9] }).questions(session: api) == nil, "below 1.171.0")
+        XCTAssertEqual(calls(log).count, before, "a refused read runs nothing")
+        XCTAssertTrue(XrayReader(backend: reader.backend, version: { [1, 171, 0] }).questions(session: api) != nil, "from 1.171.0")
+        await engine.stop()
+    }
+
     /// prs() lists the session's open PRs from dch's record on its `--ls-json` row (in the row's dir): the label and,
     /// only for a GitHub pull link, the URL; a record row with no label is left out. [] for an empty record; nil when
     /// dch keeps no record for it (no `prs`, no meta) or does not list it.

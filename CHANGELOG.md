@@ -28,6 +28,8 @@ tag from the now-released section and put it on the new top draft.
 - ProsperAgentPool: the placement fix above; no API change.
 - ProsperTerminal pins libghostty-spm to an exact version, so a host that depends on another libghostty-spm version
   cannot resolve both; use the engine's version.
+- ProsperDCH: `XrayReader.questions(session:)` lists a session's open X-ray questions (id, text, options, recommended
+  answer); an addition, no API change. (#2712)
 
 ## v2.201.0
 

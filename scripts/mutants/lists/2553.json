@@ -52,7 +52,7 @@
   },
   {
    "name": "body-per-line",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayMemory.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "let text = OutsideText.clean(raw, newlines: true, work: &work)",
    "new": "let text = raw.components(separatedBy: \"\\n\").map { OutsideText.shown($0, max: Int.max, work: &work) }.joined(separator: \"\\n\")",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "tasks-work-unwired",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "let t = task(row, &cache.work)",
    "new": "var x = OutsideText.Work(); let t = task(row, &x)",
    "expect": "killed",

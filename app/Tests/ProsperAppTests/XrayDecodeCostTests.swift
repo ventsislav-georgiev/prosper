@@ -2,6 +2,7 @@ import Foundation
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2553: the Memory and Tasks first fill's decode (xray.decode.memory p95 565 ms, xray.decode.tasks p95 166 ms) spent
 /// its time cleaning text: OutsideText.shown took four Unicode property lookups, two appends and a Character count per

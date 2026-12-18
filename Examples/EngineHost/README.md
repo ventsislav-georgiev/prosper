@@ -30,7 +30,8 @@ of dch's list (name, alias, state, counts, group, cwd); the model and effort, th
 rows are Prosper.app's and never reach a host. The host names no pool keeper: it does not start `.agentPool` (#2714: a host that does names one, passes its own
 `PoolConfig` to `Engine(host:components:pool:)` and reads `engine.agentPool`; the sample prints its status line then).
 Per session it also prints the pending prompt, if any, and (#2709) the open X-ray question count its row carries, the
-number of X-ray refs (`engine.xrayReader`) and the open pull requests' labels (`engine.transcriptReader`). It never
+number of X-ray refs (`engine.xrayReader`) and the open pull requests' labels (`engine.transcriptReader`). (#2712: the
+reader's `questions(session:)` lists the open questions themselves, each with the qid `SessionActions.answer` takes.) It never
 answers, starts or stops anything. It calls `engine.stop()` before it exits: a host stops its engine before dropping
 it, since a dropped engine stops nothing it started (the pool's proxy, the session feed's dch follow processes) and
 leaves the DCH settings it changed in place.

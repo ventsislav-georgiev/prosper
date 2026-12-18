@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2268 (operator 2026-12-01, beta.13: a remote session's ~1 MB, 127-task Tasks answer flipped rows -> "Reading…" ->
 /// rows -> "Tasks unavailable" -> rows; beta.14 then froze the list under "Updated … ago" after one failed read). dch

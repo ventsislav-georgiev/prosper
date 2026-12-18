@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2240-pending-default-open",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFold.swift",
    "old": "XrayFold(.tasks, \"Pending\"): false",
    "new": "XrayFold(.tasks, \"Pending\"): true",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2240-done-default-open",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFold.swift",
    "old": "XrayFold(.tasks, \"Done\"): false,",
    "new": "XrayFold(.tasks, \"Done\"): true,",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2240-dropped-default-open",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFold.swift",
    "old": "XrayFold(.tasks, \"Dropped\"): false]",
    "new": "XrayFold(.tasks, \"Dropped\"): true]",
    "expect": "killed",

@@ -18,7 +18,7 @@
   },
   {
    "name": "header-flag-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "r.answerable = h.answer == true",
    "new": "r.answerable = true",
    "expect": "killed"
@@ -95,7 +95,7 @@
   },
   {
    "name": "options-uncapped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "(t.options ?? []).prefix(8)",
    "new": "(t.options ?? [])",
    "expect": "killed"

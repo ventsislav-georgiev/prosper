@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "no-cache-hit",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "if let t = kept[line] ?? cache.rows[line] {",
    "new": "if let t = kept[line] ?? nil {",
    "expect": "killed"
   },
   {
    "name": "cache-keeps-all",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "defer { cache.rows = kept }",
    "new": "defer { cache.rows.merge(kept) { $1 } }",
    "expect": "killed"
@@ -32,7 +32,7 @@
   },
   {
    "name": "date-plain-only",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "(s.contains(\".\") ? fractionalISO : plainISO)",
    "new": "plainISO",
    "expect": "killed"

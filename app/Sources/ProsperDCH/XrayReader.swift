@@ -7,9 +7,28 @@ import ProsperEngineKernel
 // XraySearch). The window's warm `--requests` child stays the app's. A session is named by its SessionRow; a result
 // carries the text and ids dch gives, never a file path, a session id or a token. Synchronous: call it off main.
 //
-// Not shipped: `questions(session:)`. Its parse (XrayTasks, with XrayMemory.cleanBody) is ProsperApp's; moving it is a
-// move of a 275-line type that a dozen mutant lists anchor in, not a thin wrapper (#2709 report). A host has the open
-// count on each row (SessionRow.questions) meanwhile.
+// #2712 (step 9b4): `questions(session:)`, over XrayTasks (moved here from ProsperApp with XrayMemory.cleanBody, as
+// XrayBody): a session's open questions, each with the qid SessionActions.answer takes.
+
+/// One open question of a session's X-ray (dch's `--questions` row, active or pending), as a host sees it.
+public struct XrayQuestion: Equatable, Sendable {
+    /// dch's question id: what `SessionActions.answer(session:qid:text:)` takes. Opaque; never a path or a session id.
+    public let id: String
+    /// The question: its whole description when dch gave one (cleaned, newlines kept, at most 16 KB), else its title.
+    public let text: String
+    /// The suggested answers (at most 8, each cleaned and capped); [] when none.
+    public let options: [String]
+    /// The answer the asker recommends, nil when none.
+    public let recommended: String?
+
+    package init(_ t: XrayTasks.Task) {
+        self.init(id: t.id, text: t.description ?? t.title, options: t.options, recommended: t.recommended)
+    }
+
+    package init(id: String, text: String, options: [String], recommended: String?) {
+        (self.id, self.text, self.options, self.recommended) = (id, text, options, recommended)
+    }
+}
 
 /// One ref of a session's X-ray (dch's `refs`), as a host sees it. A `file` ref (a path) is never one.
 public struct XrayRef: Equatable, Sendable {
@@ -119,6 +138,41 @@ public struct XrayReader: Sendable {
         let r = Self.run(backend.path, args, dir: session.dir, stdin: Data((text + "\n").utf8))
         guard r.status == 0, let s = XraySearch.parse(r.out) else { return nil }
         return XraySearchResult(s)
+    }
+
+    /// The session's open questions (active, then pending, in dch's order within each): `dch --xray NAME --questions
+    /// --json` (NDJSON, XrayTasks.parse); [] when none is open. nil: a dch below 1.171.0 or of unknown version, a name dch
+    /// would read as a flag, a failed or over-cap read, no header or another schema, or dch's own failure line (no rows,
+    /// source "none" and a warn on a header that is neither stale nor refreshing: XrayPanelModel.parse's rule, #2215).
+    public func questions(session: SessionRow) -> [XrayQuestion]? {
+        guard let name = Self.target(session), atLeast(Self.questionsMinimumDch) else { return nil }
+        let r = Self.run(backend.path, ["--xray", name, "--questions", "--json"], dir: session.dir)
+        guard r.status == 0 else { return nil }
+        let t = XrayTasks.parse(r.out)
+        guard t.schema == 1 else { return nil }
+        if t.tasks.isEmpty, t.source == "none", t.headerWarn?.isEmpty == false, !Self.keptAnswer(r.out) { return nil }
+        return t.questionGroups.first?.tasks.map(XrayQuestion.init) ?? []
+    }
+
+    /// `--questions` needs dch 1.171.0 (DchCtl.xrayQuestionsMinDch, the app's gate).
+    package static let questionsMinimumDch = [1, 171, 0]
+
+    /// The `--questions` header says "stale":true or "refreshing":true (dch 1.231.0, #2380): a kept answer, rows or none,
+    /// is an answer (XrayPanelModel.staleHeader's test; a header over XrayTasks.maxLine or not an object: false).
+    package static func keptAnswer(_ out: Data) -> Bool {
+        struct Head: Decodable {
+            let stale: Bool?, refreshing: Bool?
+            enum K: String, CodingKey { case stale, refreshing }
+            init(from d: Decoder) throws {   // each key on its own: a wrong type (a number, a string) reads as absent
+                let c = try d.container(keyedBy: K.self)
+                stale = try? c.decodeIfPresent(Bool.self, forKey: .stale)
+                refreshing = try? c.decodeIfPresent(Bool.self, forKey: .refreshing)
+            }
+        }
+        let end = out.firstIndex(of: 0x0A) ?? out.endIndex
+        guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
+              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]) else { return false }
+        return h.stale == true || h.refreshing == true
     }
 
     private func atLeast(_ minimum: [Int]) -> Bool { version().map { DchCommand.isAtLeast($0, minimum) } ?? false }

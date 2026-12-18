@@ -13,7 +13,8 @@ final class XrayReadersTargetTests: XCTestCase {
     private static let xrayDir = appDir.appendingPathComponent("Sources/ProsperDCH/Xray", isDirectory: true)
 
     /// The files under ProsperDCH/Xray (a subfolder: DCHTargetTests pins the top level's own list).
-    static let readerFiles = ["XrayRefsParse.swift", "XrayRequestReaders.swift", "XraySearchParse.swift"]
+    static let readerFiles = ["XrayRefsParse.swift", "XrayRequestReaders.swift", "XraySearchParse.swift",
+                              "XrayTasks.swift"]   // #2712: the task and question parse, out of ProsperApp
     /// The app halves, which kept their names.
     static let appHalves = ["Sources/ProsperApp/AgentWindow/XraySearch.swift", "Sources/ProsperApp/AgentWindow/XrayRefs.swift",
                             "Sources/ProsperApp/AgentWindow/XrayRequests.swift"]
@@ -62,7 +63,7 @@ final class XrayReadersTargetTests: XCTestCase {
         var decls: [String] = []
         for f in all {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn)\b/
+            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn|XrayTabs|XrayTasks|XrayTaskLine|XrayBody)\b/
             for m in text.matches(of: moved) { decls.append("\(f.lastPathComponent): \(m.1)") }
         }
         XCTAssertEqual(decls, [], "declared once, in ProsperDCH")

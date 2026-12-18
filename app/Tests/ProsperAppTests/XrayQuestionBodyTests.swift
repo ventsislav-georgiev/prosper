@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2350 (operator 2026-12-03): a question's body as structured blocks in the answer box and the card. Pure values
 /// only (the parse, the styled runs, the badges, the chip fit, the backdrop colour): no window, no event, no pasteboard.

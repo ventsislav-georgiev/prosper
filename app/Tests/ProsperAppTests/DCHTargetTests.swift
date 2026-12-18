@@ -108,10 +108,12 @@ final class DCHTargetTests: XCTestCase {
            "model", "effort", "clients", "version"].map { "SessionRow.swift: let \($0)" }
         // #2709: TranscriptReader (prs) with SessionPR; XrayReader (refs, search) with its result types.
         + ["struct SessionPR", "let label", "let url", "struct TranscriptReader", "func prs"].map { "TranscriptReader.swift: \($0)" }
+        // #2712: XrayQuestion, what XrayReader.questions gives (declared above XrayRef)
+        + ["struct XrayQuestion", "let id", "let text", "let options", "let recommended"].map { "XrayReader.swift: \($0)" }
         + ["struct XrayRef", "let text", "let kind", "let title", "let count", "enum XraySearchScope", "struct XraySearchHit",
            "let who", "let tool", "let at", "let snippet", "struct XraySearchGroup", "let session", "let hits", "let more",
            "struct XraySearchResult", "let hits", "let more", "let partial", "let others", "struct XrayReader", "func refs",
-           "func search"].map { "XrayReader.swift: \($0)" }
+           "func search", "func questions"].map { "XrayReader.swift: \($0)" }
 
     /// `package` access at most, never `open`. #2704 (step 9b): `public` only on the host API.
     func testProsperDCHDeclaresOnlyTheHostAPIPublic() throws {
@@ -132,6 +134,7 @@ final class DCHTargetTests: XCTestCase {
     func testTheHostReadersGatesAreTheApps() {
         XCTAssertEqual(XrayReader.minimumDch, XrayTabs.minimumDch)
         XCTAssertEqual(XrayReader.searchMinimumDch, XrayTarget.stdinMinimum)
+        XCTAssertEqual(XrayReader.questionsMinimumDch, DchCtl.xrayQuestionsMinDch)   // #2712
         XCTAssertEqual(XrayAnswerRules.minimumDch, [1, 189, 0])
         XCTAssertEqual(XrayPanelModel.answerDch, XrayAnswerRules.minimumDch)
         XCTAssertEqual(XrayPanelModel.answerMax, 4000)

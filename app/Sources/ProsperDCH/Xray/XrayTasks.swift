@@ -1,13 +1,17 @@
 import Foundation
-import ProsperDCH
 import ProsperEngineKernel
 
+// #2712 (docs/prosper-as-library.md section 3 step 9b4): X-ray's task and question parse, moved whole from ProsperApp
+// (AgentWindow/XrayTasks.swift) so XrayReader.questions(session:) reads with it; package access, the app's uses and
+// memberwise inits unchanged. XrayFold (a drawer fold of an app tab) stayed in ProsperApp (XrayFold.swift); XrayBody is
+// XrayMemory.cleanBody's rule, which XrayMemory forwards to.
+
 /// X-ray's version gate: the tabs read `dch --xray <n> --tasks --json`, which dch 1.78.0 added.
-enum XrayTabs {
-    static let minimumDch = [1, 78, 0]
+package enum XrayTabs {
+    package static let minimumDch = [1, 78, 0]
 
     /// The one compare the tree uses (DchCommand.gate); no master is consulted, the host's answer decides for a remote.
-    static func gate(_ dch: DchCommand.Binary?) -> DchCommand.Gate {
+    package static func gate(_ dch: DchCommand.Binary?) -> DchCommand.Gate {
         DchCommand.gate(dch, masters: [], minimum: minimumDch)
     }
 
@@ -15,83 +19,133 @@ enum XrayTabs {
     /// panel, its bands, keys, recap and ref cards are off and no process runs (never dch, never the shim). The forms'
     /// version gates stay the bundled dch's (`probed`). No shim: XrayTabs.gate, as before.
     /// #2642 2c: moved here from XrayPanels (an AppKit file), which forwards.
-    static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? {
+    package static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? {
         if let shim { return shim.offers("xray") ? shim.path : nil }
         if case .ok(let path) = XrayTabs.gate(probed) { return path }
         return nil
     }
 }
 
-/// One session's task list as dch prints it (NDJSON: a header, task rows, a done line). Every string is outside data.
-struct XrayTasks: Equatable {
-    enum Status: String, Equatable { case active, pending, done, dropped }
+/// #2712: a body's cleaning (XrayMemory.cleanBody, which forwards; a task's description uses it too).
+package enum XrayBody {
+    package static let maxBody = 16 * 1024
 
-    struct Task: Equatable {
-        var id: String
-        var title: String
-        var status: Status
-        /// The source's own word (in_progress, PARKED ...), kept when the status was one Prosper does not know.
-        var label: String
-        var active: String?
-        var note: String?
-        /// #2129 (dch 1.211.0): the whole description (cleaned, newlines kept, 16 KB); nil: null or no key (older dch).
-        var description: String?
-        /// dch cut the description (its text ends with an ellipsis), or the 16 KB cap here did.
-        var descriptionCut = false
-        var created: Date?
-        var updated: Date?
-        var chapter: String?          // an anchor: checked by DchCtl.anchorOK before any use, never shown
-        var createdChapter: String?
-        var blockedBy: [String]
-        var url: String?              // display form (cleaned, capped): shown, never opened
-        /// #1351 (QA R1349-i1): the url as dch sent it, the one Open checks (http/https only) and opens.
-        var rawURL: String?
-        var group: String?
-        /// #2024 (dch 1.189.0): an OPEN question's suggested answers (at most 8) and recommendation, shown (60 visible
-        /// characters on a chip, the whole in the field); the asker is a session name, compared only, never shown or run.
-        var options: [String] = []
-        var recommended: String? = nil
-        var asker: String? = nil
+    /// OutsideText.shown's rule with the line breaks kept: every other control scalar (a CR, a tab), a bidi or unseen
+    /// scalar goes, each line's marks capped on their own (one walk since #2553, below). Then at most 16 KB of UTF-8, cut on a
+    /// Character (#1381, QA r1297: a flag or a letter with its marks is kept whole or dropped whole).
+    package static func cleanBody(_ raw: String) -> (text: String, cut: Bool) {
+        var w = OutsideText.Work()
+        return cleanBody(raw, work: &w)
     }
 
-    struct Group: Equatable {
-        var title: String
-        var tasks: [Task]
+    /// #2553: cleanBody, its cost added to `work`. One walk of the body (OutsideText.clean, newlines kept), not a shown
+    /// per line: the same text (the old split was on every U+000A, the CR of a CR LF included, each line's marks counted
+    /// on their own) without a string per line, a join or a Character count of each line.
+    package static func cleanBody(_ raw: String, work: inout OutsideText.Work) -> (text: String, cut: Bool) {
+        let text = OutsideText.clean(raw, newlines: true, work: &work)
+        guard text.utf8.count > maxBody else { return (text, false) }
+        var out = "", bytes = 0
+        for c in text {
+            bytes += c.utf8.count
+            if bytes > maxBody { break }
+            out.append(c)
+        }
+        return (out, true)
+    }
+}
+
+/// One session's task list as dch prints it (NDJSON: a header, task rows, a done line). Every string is outside data.
+package struct XrayTasks: Equatable {
+    package enum Status: String, Equatable { case active, pending, done, dropped }
+
+    package struct Task: Equatable {
+        package var id: String
+        package var title: String
+        package var status: Status
+        /// The source's own word (in_progress, PARKED ...), kept when the status was one Prosper does not know.
+        package var label: String
+        package var active: String?
+        package var note: String?
+        /// #2129 (dch 1.211.0): the whole description (cleaned, newlines kept, 16 KB); nil: null or no key (older dch).
+        package var description: String?
+        /// dch cut the description (its text ends with an ellipsis), or the 16 KB cap here did.
+        package var descriptionCut = false
+        package var created: Date?
+        package var updated: Date?
+        package var chapter: String?          // an anchor: checked by DchCtl.anchorOK before any use, never shown
+        package var createdChapter: String?
+        package var blockedBy: [String]
+        package var url: String?              // display form (cleaned, capped): shown, never opened
+        /// #1351 (QA R1349-i1): the url as dch sent it, the one Open checks (http/https only) and opens.
+        package var rawURL: String?
+        package var group: String?
+        /// #2024 (dch 1.189.0): an OPEN question's suggested answers (at most 8) and recommendation, shown (60 visible
+        /// characters on a chip, the whole in the field); the asker is a session name, compared only, never shown or run.
+        package var options: [String] = []
+        package var recommended: String? = nil
+        package var asker: String? = nil
+
+        /// #2712: the memberwise init at package access (app code and tests build tasks), its defaults as before.
+        package init(id: String, title: String, status: Status, label: String, active: String? = nil, note: String? = nil,
+                     description: String? = nil, descriptionCut: Bool = false, created: Date? = nil, updated: Date? = nil,
+                     chapter: String? = nil, createdChapter: String? = nil, blockedBy: [String], url: String? = nil,
+                     rawURL: String? = nil, group: String? = nil, options: [String] = [], recommended: String? = nil,
+                     asker: String? = nil) {
+            (self.id, self.title, self.status, self.label, self.active, self.note) = (id, title, status, label, active, note)
+            (self.description, self.descriptionCut, self.created, self.updated) = (description, descriptionCut, created, updated)
+            (self.chapter, self.createdChapter, self.blockedBy, self.url) = (chapter, createdChapter, blockedBy, url)
+            (self.rawURL, self.group, self.options, self.recommended, self.asker) = (rawURL, group, options, recommended, asker)
+        }
+    }
+
+    package struct Group: Equatable {
+        package var title: String
+        package var tasks: [Task]
+
+        package init(title: String, tasks: [Task]) { (self.title, self.tasks) = (title, tasks) }
     }
 
     /// #1351 (QA R1349-i2): the header's schema; the panel has a Tasks tab only for 1. nil: no header.
-    var schema: Int?
-    var source: String?
-    var sessionTitle: String?
+    package var schema: Int?
+    package var source: String?
+    package var sessionTitle: String?
     /// The header's partial flag, or no done line (the output was cut).
-    var partial: Bool
-    var headerWarn: String?
-    var doneWarn: String?
+    package var partial: Bool
+    package var headerWarn: String?
+    package var doneWarn: String?
     /// dch's own dropped count from the done line.
-    var droppedCount: Int
+    package var droppedCount: Int
     /// #2183 (dch #783, README "Complete or not"): the whole list as dch knows it, an empty one included: the header's
     /// partial false and a done line. The done line's dropped (lines dch skipped, rows past its cap) and its warn (a
     /// command's 5 s or 32 MB stop) are stable per run and never make a list not final. A header with no "partial" key
     /// (an older dch) reads false, as before: final.
-    var final: Bool { !partial }
+    package var final: Bool { !partial }
     /// #2268 (dch 1.243.0): dch's warn that the session's tasks_command failed (its exit, a signal, the 5 s wall, a cap,
     /// no valid row), on the header (no command row: dch's built-in list or none) or the done line (the command's rows,
     /// cut short); nil: none. dch exits 0 then, so this warn is the only sign the list is not the command's.
-    var commandWarn: String? { [headerWarn, doneWarn].lazy.compactMap { $0 }.first { $0.hasPrefix("tasks_command:") } }
+    package var commandWarn: String? { [headerWarn, doneWarn].lazy.compactMap { $0 }.first { $0.hasPrefix("tasks_command:") } }
     /// Lines left out here: over 64 KB, past 50000 rows, or not valid JSON for any line kind.
-    var skippedLines: Int
-    var tasks: [Task]
+    package var skippedLines: Int
+    package var tasks: [Task]
     /// #2024: the --questions header's "answer":true (an answer_command is set where the read ran); absent: false.
-    var answerable = false
+    package var answerable = false
 
-    static let maxLine = 64 * 1024
-    static let maxRows = 50_000
+    /// #2712: the memberwise init at package access (tests build lists), its default as before.
+    package init(schema: Int?, source: String?, sessionTitle: String?, partial: Bool, headerWarn: String?, doneWarn: String?,
+                 droppedCount: Int, skippedLines: Int, tasks: [Task], answerable: Bool = false) {
+        (self.schema, self.source, self.sessionTitle, self.partial) = (schema, source, sessionTitle, partial)
+        (self.headerWarn, self.doneWarn, self.droppedCount) = (headerWarn, doneWarn, droppedCount)
+        (self.skippedLines, self.tasks, self.answerable) = (skippedLines, tasks, answerable)
+    }
+
+    package static let maxLine = 64 * 1024
+    package static let maxRows = 50_000
 
     /// Count = open tasks, active + pending (dch's own rule).
-    var open: Int { tasks.filter { $0.status == .active || $0.status == .pending }.count }
+    package var open: Int { tasks.filter { $0.status == .active || $0.status == .pending }.count }
 
     /// In progress, Pending, Done (newest first), Dropped only when any.
-    var groups: [Group] {
+    package var groups: [Group] {
         func of(_ s: Status) -> [Task] { tasks.filter { $0.status == s } }
         let done = of(.done).enumerated().sorted { a, b in
             switch (a.element.updated ?? a.element.created, b.element.updated ?? b.element.created) {
@@ -109,7 +163,7 @@ struct XrayTasks: Equatable {
 
     /// #1974: a questions list (dch --questions): Open (active and pending) first, then Answered (done, newest first),
     /// Dropped only when any.
-    var questionGroups: [Group] {
+    package var questionGroups: [Group] {
         let g = groups   // always In progress, Pending, Done, then Dropped when any
         return [Group(title: "Open", tasks: g[0].tasks + g[1].tasks), Group(title: "Answered", tasks: g[2].tasks)] + g.dropFirst(3)
     }
@@ -161,9 +215,9 @@ struct XrayTasks: Equatable {
     // Built once and shared: parse runs per poll and a row has two dates. A Sendable value, not an
     // ISO8601DateFormatter (not documented thread-safe; Tasks and Questions now parse at once, off main). "+02:00" needs .colon.
     private static let plainISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon)
-    static let fractionalISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true)
+    package static let fractionalISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true)
 
-    static func date(_ s: String?) -> Date? {   // a non-ISO value reads as null
+    package static func date(_ s: String?) -> Date? {   // a non-ISO value reads as null
         guard let s else { return nil }
         // #1787: both styles stay: a '.' routes to the fractional style, the one that formats and accepts the fraction on
         // every Foundation. The plain style also parses one on the current Foundation; macOS 15 is unverified.
@@ -172,21 +226,23 @@ struct XrayTasks: Equatable {
 
     /// #1787: a follow's parsed rows by their line bytes, from its last parse (rows no longer sent drop out), so a build
     /// decodes and dates only the rows that changed. `parses`: rows decoded so far (each one task's date parse).
-    struct Cache {
-        var rows: [Data: Task] = [:]
-        var parses = 0
+    package struct Cache {
+        package var rows: [Data: Task] = [:]
+        package var parses = 0
         /// #2553: the rows' cleaning cost so far (OutsideText.Work), for the rows that prove the cut.
-        var work = OutsideText.Work()
+        package var work = OutsideText.Work()
+
+        package init() {}
     }
 
     /// #2296: a question's title shows whole in the answer box (rows draw one line and cut it themselves).
-    static let titleMax = 500
+    package static let titleMax = 500
 
     private static func task(_ t: Row.T, _ w: inout OutsideText.Work) -> Task {
         func shown(_ s: String, _ max: Int) -> String { OutsideText.shown(s, max: max, work: &w) }   // #2553: its cost counted
         let label = shown(t.label ?? "", 40)
         // a blank description (spaces, newlines only) is none: the card shows the note
-        let desc = t.description.map { XrayMemory.cleanBody($0, work: &w) }.flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
+        let desc = t.description.map { XrayBody.cleanBody($0, work: &w) }.flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
         return Task(id: shown(t.id ?? "", 32), title: shown(t.title ?? "", titleMax),
                     status: Status(rawValue: t.status ?? "") ?? .pending, label: label,
                     active: t.active.map { shown($0, 120) }, note: t.note.map { shown($0, 120) },
@@ -201,13 +257,13 @@ struct XrayTasks: Equatable {
     }
 
     /// The parse: bytes in, never throws; a bad line is counted and skipped.
-    static func parse(_ data: Data) -> XrayTasks {
+    package static func parse(_ data: Data) -> XrayTasks {
         var cache = Cache()
         return parse(data.split(separator: 0x0A, omittingEmptySubsequences: true), reusing: &cache)
     }
 
     /// #1787: the same parse over the lines in hand; a row line byte-equal to one in `cache` is not decoded again.
-    static func parse(_ lines: [Data], reusing cache: inout Cache) -> XrayTasks {
+    package static func parse(_ lines: [Data], reusing cache: inout Cache) -> XrayTasks {
         var kept: [Data: Task] = [:]
         defer { cache.rows = kept }
         var r = XrayTasks(schema: nil, source: nil, sessionTitle: nil, partial: true, headerWarn: nil, doneWarn: nil, droppedCount: 0,
@@ -251,25 +307,16 @@ struct XrayTasks: Equatable {
 
 /// #1815: one line of the Tasks list as drawn: a group's header ("Pending 30") or one of its tasks, under an id unique in
 /// the whole list (XrayPanelModel.taskLines).
-struct XrayTaskLine: Identifiable, Equatable {
-    let id: String
-    let header: String?
-    let task: XrayTasks.Task?
+package struct XrayTaskLine: Identifiable, Equatable {
+    package let id: String
+    package let header: String?
+    package let task: XrayTasks.Task?
     /// #2232: a header drawn as a disclosure: true expanded, false collapsed; nil a plain header or a row.
-    var fold: Bool? = nil
+    package var fold: Bool? = nil
     /// #2240: a disclosure header's group title (its click's XrayFold); nil otherwise.
-    var group: String? = nil
-}
+    package var group: String? = nil
 
-/// #2240: a list group that folds behind its header (#2232's Answered, generalised): its tab's list and its title.
-struct XrayFold: Hashable {
-    let tab: XrayTab
-    let title: String
-    init(_ tab: XrayTab, _ title: String) { (self.tab, self.title) = (tab, title) }
-
-    /// The groups that fold, open by default or not (operator 2026-11-30: "make pending and done collapsed by default,
-    /// only inprogress to be expanded by default": Dropped too; #2232: Answered collapsed). Kept for the drawer's run, never in defaults.
-    static let groups: [XrayFold: Bool] = [XrayFold(.questions, "Answered"): false, XrayFold(.tasks, "In progress"): true,
-                                           XrayFold(.tasks, "Pending"): false, XrayFold(.tasks, "Done"): false,
-                                           XrayFold(.tasks, "Dropped"): false]
+    package init(id: String, header: String?, task: XrayTasks.Task?, fold: Bool? = nil, group: String? = nil) {
+        (self.id, self.header, self.task, self.fold, self.group) = (id, header, task, fold, group)
+    }
 }

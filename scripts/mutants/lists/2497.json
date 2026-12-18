@@ -39,7 +39,7 @@
   },
   {
    "name": "2497-tasks-row-key",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "let t = row.task ?? row.question",
    "new": "let t = row.question",
    "expect": "killed"

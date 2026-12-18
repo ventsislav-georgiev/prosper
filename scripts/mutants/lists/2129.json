@@ -18,22 +18,22 @@
   },
   {
    "name": "cut-flag-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "descriptionCut: (t.cut ?? false) || (desc?.cut ?? false)",
    "new": "descriptionCut: (desc?.cut ?? false)",
    "expect": "killed"
   },
   {
    "name": "local-cap-unflagged",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "descriptionCut: (t.cut ?? false) || (desc?.cut ?? false)",
    "new": "descriptionCut: (t.cut ?? false)",
    "expect": "killed"
   },
   {
    "name": "description-uncleaned",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
-   "old": "t.description.map { XrayMemory.cleanBody($0, work: &w) }",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
+   "old": "t.description.map { XrayBody.cleanBody($0, work: &w) }",
    "new": "t.description.map { (text: $0, cut: false) }",
    "expect": "killed"
   },

@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2232-answered-open-default",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFold.swift",
    "old": "XrayFold(.questions, \"Answered\"): false",
    "new": "XrayFold(.questions, \"Answered\"): true",
    "expect": "killed",

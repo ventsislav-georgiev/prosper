@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1974 (operator 2026-11-26: "can we have another tab for open questions"): the X-ray drawer's Questions tab, from
 /// dch 1.171.0's `dch --xray <n> --questions --json` (rows as Tasks', under "question" or bare). Shown only for exit 0,

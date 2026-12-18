@@ -269,35 +269,35 @@
   },
   {
    "name": "title-cap-120",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "static let titleMax = 500",
    "new": "static let titleMax = 120",
    "expect": "killed"
   },
   {
    "name": "title-cap-499",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "static let titleMax = 500",
    "new": "static let titleMax = 499",
    "expect": "killed"
   },
   {
    "name": "title-cap-501",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "static let titleMax = 500",
    "new": "static let titleMax = 501",
    "expect": "killed"
   },
   {
    "name": "title-cap-1000",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "static let titleMax = 500",
    "new": "static let titleMax = 1000",
    "expect": "killed"
   },
   {
    "name": "title-parse-uses-120",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "title: shown(t.title ?? \"\", titleMax)",
    "new": "title: shown(t.title ?? \"\", 120)",
    "expect": "killed"
