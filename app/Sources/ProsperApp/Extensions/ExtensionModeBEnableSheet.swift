@@ -359,6 +359,8 @@ final class ModeBAddFlow: ObservableObject {
         }
         let old = identities.identity(record.id)
         if ifEnabled, old == nil { return nil }
+        // #2722 (QA q1814 n1): another app (team, bundle id or ad-hoc code) is trusted only through its own sheet.
+        if let old, !Self.sameApp(old, record.identity) { return Self.differentApp }
         identities.set(record.identity, for: record.id)
         if let old { resetGrants(record, over: old) }
         if let old { revokeHelperIfChanged(record, over: old) }
@@ -370,6 +372,7 @@ final class ModeBAddFlow: ObservableObject {
 
     static let replaceReason = "app replaced"
     static let updateReason = "app updated"
+    static let differentApp = "This is a different app than the one you enabled; use Add an App… to enable it."
 
     /// #2665 (QA q1699 r3): the same app (sameApp) keeps only the grants its new manifest asks for (the record's, the
     /// union with a Lua half); another app starts as a fresh add: every grant goes, or with a Lua half installed every

@@ -5,8 +5,8 @@
     {
       "name": "inflight-install-guard-gone",
       "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
-      "old": "guard !running.contains(id) else { return nil }\n        running.insert(id)\n        installError = nil",
-      "new": "running.insert(id)\n        installError = nil",
+      "old": "guard !running.contains(id) else { return nil }\n        // #2722 (QA q1814 n2): a second hand-off",
+      "new": "// #2722 (QA q1814 n2): a second hand-off",
       "expect": "killed",
       "note": "testInstallDisablesTheButtonsWhileInFlight (a second install of the id starts)"
     },
@@ -61,7 +61,7 @@
     {
       "name": "r2-accept-through-the-sheet",
       "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
-      "old": "            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) })",
+      "old": "            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) },\n                        ifEnabled: true)",
       "new": "            _ = only\n            flow?.prepare(URL(fileURLWithPath: record.path, isDirectory: true))\n            flow?.enable()\n            return nil",
       "expect": "killed",
       "note": "testAcceptLeavesAnotherAppsOpenSheetAlone (the other app's open sheet is replaced and closed)"
@@ -121,6 +121,30 @@
       "new": "if let model = sharedModel, sharedRegistry != nil { return model }",
       "expect": "killed",
       "note": "testLiveModelIsOnePerRegistry (a second registry gets the first one's model)"
+    },
+    {
+      "name": "accept-enables-a-cancelled-app",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "only: only.compactMap { Grant(rawValue: $0) },\n                        ifEnabled: true)",
+      "new": "only: only.compactMap { Grant(rawValue: $0) },\n                        ifEnabled: false)",
+      "expect": "killed",
+      "note": "testAcceptOnACancelledAppRecordsOnly (Accept sets an identity and turns the feed on)"
+    },
+    {
+      "name": "apply-trusts-a-different-app",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+      "old": "if let old, !Self.sameApp(old, record.identity) { return Self.differentApp }",
+      "new": "if let old, false, !Self.sameApp(old, record.identity) { return Self.differentApp }",
+      "expect": "killed",
+      "note": "testApplyRefusesADifferentApp (the identity is replaced and the grants are taken)"
+    },
+    {
+      "name": "install-while-a-sheet-is-open",
+      "file": "app/Sources/ProsperApp/Extensions/NativeInstallModel.swift",
+      "old": "guard !sheetOpen else { return nil }",
+      "new": "guard true else { return nil }",
+      "expect": "killed",
+      "note": "testNoInstallStartsWhileAnEnableSheetIsOpen (a second install starts over the open sheet)"
     }
   ]
 }

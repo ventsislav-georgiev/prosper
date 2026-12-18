@@ -349,6 +349,9 @@ struct MarketplaceRootView: View {
                         ProgressView().controlSize(.small)
                     } else if native.installed.contains(where: { $0.id == pkg.id }) {
                         Text("Installed").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                    } else if native.sheetOpen, MarketplaceNativeText.installsOpen {
+                        // #2722 (QA q1814 n2): one enable sheet at a time
+                        Button("Install") {}.buttonStyle(.neon).disabled(true).help(NativeInstallModel.finishSheetFirst)
                     } else if !MarketplaceNativeText.installsOpen {
                         // #2722 (review): no market build key in this build (#2656), so every install would be refused
                         Button("Install") {}.buttonStyle(.neon).disabled(true).help(MarketplaceNativeText.notYet)

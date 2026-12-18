@@ -292,6 +292,57 @@ final class NativeInstallGrantsTests: XCTestCase {
         XCTAssertTrue(path.contains("prosper-xctest-native-home"), path)
     }
 
+    // MARK: QA q1814
+
+    /// r1: an app whose enable sheet was cancelled (no identity) is not enabled by Accept: nothing goes live and no
+    /// identity is set, and the acceptance is still recorded.
+    func testAcceptOnACancelledAppRecordsOnly() async throws {
+        let reg = try registry(), fl = flow(reg), store = records()
+        let app = try newApp(grants: ["feed.sessions"])
+        let m = try await update(store, fl, app: app, old: ["feed.sessions"], new: ["feed.sessions", "feed.questions"])
+        XCTAssertEqual(m.reviews[ext]?.added, ["feed.questions"])
+        m.accept(ext)
+        XCTAssertTrue(reg.modeBIdentities.identity(ext) == nil, "Accept enabled an app whose sheet was cancelled")
+        XCTAssertFalse(held(reg, .feedQuestions))
+        XCTAssertFalse(held(reg, .feedSessions))
+        XCTAssertEqual(store.record(ext)?.grants, ["feed.sessions", "feed.questions"])
+        XCTAssertTrue(m.reviews[ext] == nil)
+    }
+
+    /// n1: apply over a different app (another team, or another ad-hoc build) is refused and writes nothing.
+    func testApplyRefusesADifferentApp() throws {
+        for (first, second) in [
+            (ModeBAppSignature(identifier: appID, teamID: "TEAMAAAAAA", cdhashes: [cdhash], teamVerified: true),
+             ModeBAppSignature(identifier: appID, teamID: "TEAMBBBBBB", cdhashes: [cdhash], teamVerified: true)),
+            (ModeBAppSignature(identifier: appID, teamID: nil, cdhashes: [cdhash]),
+             ModeBAppSignature(identifier: appID, teamID: nil, cdhashes: [String(repeating: "cd", count: 20)])),
+        ] {
+            let reg = try registry()
+            let app = try newApp(grants: ["feed.sessions", "feed.prs"])
+            try enable(ModeBAddFlow.live(registry: reg, pick: { nil }, signature: { _ in first }), app)
+            let before = reg.modeBIdentities.identity(ext)
+            XCTAssertTrue(before != nil)
+            let other = ModeBAddFlow.live(registry: reg, pick: { nil }, signature: { _ in second })
+            XCTAssertEqual(other.apply(app, only: [.feedSessions]), ModeBAddFlow.differentApp)
+            XCTAssertTrue(reg.modeBIdentities.identity(ext) == before, "the identity changed")
+            XCTAssertTrue(held(reg, .feedPRs), "a grant was taken")
+        }
+    }
+
+    /// n2: while an enable sheet is open, an install of another id starts nothing.
+    func testNoInstallStartsWhileAnEnableSheetIsOpen() async throws {
+        let reg = try registry(), fl = flow(reg), store = records()
+        fl.prepare(try newApp(grants: ["feed.sessions"]))
+        XCTAssertEqual(fl.pending?.id, ext)
+        var started = 0
+        let m = model(store, fl, install: { started += 1; return .failure(.noListing($0)) })
+        XCTAssertTrue(m.sheetOpen)
+        XCTAssertTrue(m.install(id: "io.github.example.other", version: "1.0.0") == nil)
+        XCTAssertEqual(started, 0)
+        XCTAssertFalse(m.isRunning("io.github.example.other"))
+        XCTAssertEqual(fl.pending?.id, ext, "the open sheet was replaced")
+    }
+
     // MARK: the shared model
 
     /// One model per registry, by identity: another registry gets its own.

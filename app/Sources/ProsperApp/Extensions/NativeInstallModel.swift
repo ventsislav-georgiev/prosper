@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import ProsperEngineKernel
 import ProsperExtensionKit
@@ -38,7 +39,10 @@ final class NativeInstallModel: ObservableObject {
     static func grantPaths(_ flow: ModeBAddFlow) -> (apply: @MainActor (NativeInstallRecord, [String]) -> String?,
                                                      refresh: @MainActor (NativeInstallRecord) -> String?) {
         let apply: @MainActor (NativeInstallRecord, [String]) -> String? = { [weak flow] record, only in
-            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) })
+            // #2722 (QA q1814 r1): ifEnabled: an app whose enable sheet was cancelled is not enabled by Accept; the
+            // acceptance is only recorded, and a later Add an App… sheet shows the whole set.
+            flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: only.compactMap { Grant(rawValue: $0) },
+                        ifEnabled: true)
         }
         let refresh: @MainActor (NativeInstallRecord) -> String? = { [weak flow] record in
             flow?.apply(URL(fileURLWithPath: record.path, isDirectory: true), only: [], ifEnabled: true)
@@ -75,6 +79,7 @@ final class NativeInstallModel: ObservableObject {
     private let actions: Actions
     /// The live flow (its pending enable sheet is shown by the Marketplace window); nil in a row.
     let addFlow: ModeBAddFlow?
+    private var flowChanges: AnyCancellable?
 
     /// Ids with an install or update in flight: their Install and Update are off, and a second start is refused.
     @Published private(set) var running: Set<String> = []
@@ -93,6 +98,8 @@ final class NativeInstallModel: ObservableObject {
         self.records = records
         self.actions = actions
         self.addFlow = addFlow
+        // #2722 (QA q1814 n2): Install follows the flow's open sheet
+        flowChanges = addFlow?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         reload()
     }
 
@@ -129,6 +136,10 @@ final class NativeInstallModel: ObservableObject {
 
     func isRunning(_ id: String) -> Bool { running.contains(id) }
 
+    /// #2722 (QA q1814 n2): the add flow shows an enable sheet; no new install starts until it is finished.
+    var sheetOpen: Bool { addFlow?.pending != nil }
+    static let finishSheetFirst = "Finish the open enable sheet first"
+
     /// Update is offered when the Marketplace version read for `id` is newer than the record's.
     func updateOffered(_ id: String) -> Bool {
         guard let rec = records.record(id), let newest = latest[id] else { return false }
@@ -149,6 +160,8 @@ final class NativeInstallModel: ObservableObject {
     @discardableResult
     func install(id: String, version: String) -> Task<Void, Never>? {
         guard !running.contains(id) else { return nil }
+        // #2722 (QA q1814 n2): a second hand-off would replace the open enable sheet, leaving that app not enabled.
+        guard !sheetOpen else { return nil }
         running.insert(id)
         installError = nil
         notes[id] = nil
