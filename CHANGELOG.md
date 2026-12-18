@@ -18,7 +18,14 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.202.0 *(unreleased)*
+## v2.203.0 *(unreleased)*
+
+### Engine
+
+- ProsperDCH: `XrayReader.questions(session:)` lists a session's open X-ray questions (id, text, options, recommended
+  answer); an addition, nothing existing changes. (#2712)
+
+## v2.202.0
 
 - Agent Account Pool: an account whose weekly limit has reset is used again for new sessions, instead of being skipped
   until it happens to get a fresh usage reading. (#2723)
@@ -28,8 +35,6 @@ tag from the now-released section and put it on the new top draft.
 - ProsperAgentPool: the placement fix above; no API change.
 - ProsperTerminal pins libghostty-spm to an exact version, so a host that depends on another libghostty-spm version
   cannot resolve both; use the engine's version.
-- ProsperDCH: `XrayReader.questions(session:)` lists a session's open X-ray questions (id, text, options, recommended
-  answer); an addition, no API change. (#2712)
 
 ## v2.201.0
 

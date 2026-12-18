@@ -498,7 +498,7 @@ DCH:
   dch's order; a file ref, a path, is left out) and `search(session:text:scope:) -> XraySearchResult?` (`.session` or
   `.project`; hits with `who`, `tool`, `at`, `snippet`, and for `.project` the other sessions' groups by name). One
   cold `dch --xray` read per call (dch 1.78.0; search 1.84.0, `.project` 1.110.0). `questions(session:) -> [XrayQuestion]?`
-  (#2712, 2.202; dch 1.171.0): the open questions, active then pending, each with `id` (the qid `SessionActions.answer`
+  (#2712, 2.203; dch 1.171.0): the open questions, active then pending, each with `id` (the qid `SessionActions.answer`
   takes), `text`, `options` and `recommended`.
 - `TranscriptReader` (#2709, `engine.transcriptReader`): `prs(session:) -> [SessionPR]?`, labels and URLs only, from
   the PR record dch keeps on the session's `--ls-json` row (nil when it keeps none). `entries(session:tail:)` is not
