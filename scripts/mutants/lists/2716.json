@@ -49,6 +49,33 @@
    "new": "",
    "expect": "killed",
    "note": "testWeekPaceOnTheReportedNumbers (0.2 becomes 1)"
+  },
+  {
+   "name": "pace-rollover-skipped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "if let rolled = rolledOverLeft(claim, sample, reset: reset, now: now) {",
+   "new": "if let rolled = Optional<Double>.none {",
+   "expect": "killed",
+   "filter": "AgentPoolPlacementTests",
+   "note": "#2723: testPassedResetWithAnOlderSampleIsAnEmptyNewWeek (1.4 becomes 1), testRolledOverStandardWeekBeatsAPremiumWindowOnlyAbove20Percent"
+  },
+  {
+   "name": "pace-rollover-one-week-only",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "(now - r).truncatingRemainder(dividingBy: week)",
+   "new": "(now - r)",
+   "expect": "killed",
+   "filter": "AgentPoolPlacementTests",
+   "note": "#2723: k fixed at 1; testPassedResetWithAnOlderSampleIsAnEmptyNewWeek (eight days ago: 7/6 becomes -7)"
+  },
+  {
+   "name": "pace-rollover-any-sample-age",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": ", sample.at < r else",
+   "new": " else",
+   "expect": "killed",
+   "filter": "AgentPoolPlacementTests",
+   "note": "#2723: testPassedResetWithoutAnOlderUsableSampleStaysUnknown (a sample after the reset: 1 becomes 1.4), testRolledOverStandardWeekBeatsAPremiumWindowOnlyAbove20Percent"
   }
  ]
 }

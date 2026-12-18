@@ -18,7 +18,18 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.201.0 *(unreleased)*
+## v2.202.0 *(unreleased)*
+
+- Agent Account Pool: an account whose weekly limit has reset is used again for new sessions, instead of being skipped
+  until it happens to get a fresh usage reading. (#2723)
+
+### Engine
+
+- ProsperAgentPool: the placement fix above; no API change.
+- ProsperTerminal pins libghostty-spm to an exact version, so a host that depends on another libghostty-spm version
+  cannot resolve both; use the engine's version.
+
+## v2.201.0
 
 - Agent Sessions: an X-ray Questions tab answer longer than 512 bytes (up to the 4000-byte limit) now reaches the
   session instead of failing. (#2711)

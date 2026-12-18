@@ -482,7 +482,7 @@ final class AgentPoolPlacementTests: XCTestCase {
     /// Only a fresh sample of the model's weekly claims counts; the five-hour claim never does; a reset further out than a
     /// week counts as a whole week; the lowest claim decides.
     func testWeekPaceReadsTheFreshWeeklyClaimsOfTheModelOnly() {
-        XCTAssertEqual(pace(0.94, reset: Int(t0)), 1, "the week rolled over at t0: the sample is the old week's")
+        XCTAssertEqual(pace(0.94, reset: Int(t0), at: t0), 1, "a sample at the reset t0: nothing known of the new week")
         XCTAssertEqual(pace(0.94, reset: nil), 0.06, accuracy: 1e-9, "no reset, a sample inside the window: a whole week left")
         XCTAssertEqual(pace(0.94, reset: nil, at: t0 - 604_800), 1, "no reset, a sample a week old: stale")
         XCTAssertEqual(pace(0, reset: Int(t0) + 302_400, util: ["five_hour": 0.99]), 1, "the five-hour claim is not the week")
@@ -714,7 +714,9 @@ final class AgentPoolPlacementTests: XCTestCase {
         XCTAssertEqual(pace(0.5, reset: Int(t0) + 302_400), 1, "on pace")
         XCTAssertEqual(pace(0, reset: Int(t0) + 302_400, util: ["seven_day": 0.9, "seven_day_opus": 0.1]), 0.2, accuracy: 1e-9,
                        "the lowest claim: seven_day 0.1 / 0.5, not opus 0.9 / 0.5")
-        XCTAssertEqual(pace(0, reset: Int(t0)), 1, "stale (rolled over at t0): nothing known, 1 not the ceiling")
+        // #2723: a reset that passed after the sample is a new, empty week (before: stale, 1), so a seat whose week rolled
+        // over can win a placement again. A day ago: six days of it left, 7/6.
+        XCTAssertEqual(pace(0, reset: Int(t0) - 86_400, at: t0 - 2 * 86_400), 604_800.0 / 518_400, accuracy: 1e-9, "rolled over a day ago: 7/6")
         XCTAssertEqual(pace(0, reset: nil, at: t0 - 604_800), 1, "stale (a week old): 1")
         XCTAssertEqual(pace(0, reset: Int(t0) + 86_400, util: ["five_hour": 0]), 1, "only the five-hour claim: 1")
     }
@@ -758,5 +760,57 @@ final class AgentPoolPlacementTests: XCTestCase {
     func testPremiumSeatNearItsOwnResetWithFreeShareWins() {
         XCTAssertEqual(placeSeats(seats(premium: (0.5, 0.5, 86_400), standard: (0, 2.0 / 7, 432_000))), orgA, "B on pace")
         XCTAssertEqual(placeSeats(seats(premium: (0.5, 0.5, 86_400), standard: (0, 0, 86_400))), orgA, "B expiring too")
+    }
+
+    // MARK: #2723: a week whose reset passed after its last sample rolled over: an empty week, not "nothing known"
+
+    /// The reset passed two days ago and the sample (90% used) is from before it: the new week is empty with five of its
+    /// seven days left, 1 / (5/7) = 1.4. More than a week ago it rolls on by whole weeks: eight days ago, k = 2, six days
+    /// left, 7/6; sixteen days ago, k = 3, 1.4 again. Exactly at now: a whole new week, 1. Finite, at most the ceiling: an
+    /// hour of the new week left is 168, held at 4.
+    func testPassedResetWithAnOlderSampleIsAnEmptyNewWeek() {
+        let day = 86_400
+        XCTAssertEqual(pace(0.9, reset: Int(t0) - 2 * day, at: t0 - 3 * 86_400), 1.4, accuracy: 1e-9, "two days into the new week")
+        XCTAssertEqual(pace(0.9, reset: Int(t0) - 8 * day, at: t0 - 9 * 86_400), 604_800.0 / 518_400, accuracy: 1e-9, "k = 2: 7/6")
+        XCTAssertEqual(pace(0.9, reset: Int(t0) - 16 * day, at: t0 - 17 * 86_400), 1.4, accuracy: 1e-9, "k = 3")
+        XCTAssertEqual(pace(0.9, reset: Int(t0), at: t0 - 60), 1, accuracy: 1e-9, "rolled over at now: a whole week, 1")
+        let late = pace(0.9, reset: Int(t0) - 7 * day + 3_600, at: t0 - 8 * 86_400)
+        XCTAssertTrue(late.isFinite)
+        XCTAssertEqual(late, AgentPoolCore.weekPaceCeiling, "168, held at the ceiling")
+    }
+
+    /// Every other case keeps the parent's 1 (nothing known): a sample taken after (or at) the passed reset, no util for
+    /// the claim, a util outside 0...100, a non-finite sample clock.
+    func testPassedResetWithoutAnOlderUsableSampleStaysUnknown() {
+        let r = Int(t0) - 2 * 86_400
+        XCTAssertEqual(pace(0.9, reset: r, at: t0 - 60), 1, "sampled in the new week: nothing known of it")
+        XCTAssertEqual(pace(0.9, reset: r, at: Double(r)), 1, "sampled at the reset")
+        XCTAssertEqual(pace(0, reset: r, util: ["five_hour": 0.5], at: t0 - 3 * 86_400), 1, "no weekly util")
+        XCTAssertEqual(pace(0, reset: r, util: ["seven_day": 101], at: t0 - 3 * 86_400), 1, "a util out of range")
+        XCTAssertEqual(pace(0.9, reset: r, at: -.infinity), 1, "a non-finite sample clock")
+    }
+
+    /// The reported fault: B (standard) last sampled 90% used a day before its week reset, which passed 6 days 23 h ago, so
+    /// an hour of its new week is left (168, held at 4: score 4). Before, B was stale (pace 1, score 1) and never won, so it
+    /// was never sampled again. A (premium, on pace, five days left) takes the new session up to 20% of its five-hour
+    /// window (19%: 4.05) and B above it (21%: 3.95; 25%: 3.75), as a standard seat about to lose its week does (#2716).
+    func testRolledOverStandardWeekBeatsAPremiumWindowOnlyAbove20Percent() {
+        func rolled(_ util: Double) -> (state: AgentPoolState, usage: [String: AgentPoolUsageSample]) {
+            var s = seats(premium: (util, 2.0 / 7, 432_000), standard: (0, 0.9, -(7 * 86_400 - 3_600)))
+            s.usage[orgB] = AgentPoolUsageSample(util: ["five_hour": 0, "seven_day": 0.9], at: t0 - 8 * 86_400)
+            return s
+        }
+        let s = rolled(0.25)
+        XCTAssertEqual(AgentPoolCore.weekPace(s.state.accounts[orgB], s.usage[orgB], model: opus, now: t0), 4, "rolled over")
+        XCTAssertEqual(placeSeats(s), orgB, "25%: B")
+        let r = AgentPoolCore.route(s.state, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: s.usage)
+        XCTAssertEqual(r.account, orgB)
+        XCTAssertFalse(r.followed)
+        XCTAssertEqual(placeSeats(rolled(0.21)), orgB, "21%: B")
+        XCTAssertEqual(placeSeats(rolled(0.19)), orgA, "19%: A")
+        XCTAssertEqual(placeSeats(rolled(0)), orgA, "idle: A")
+        var fresh = rolled(0.25)
+        fresh.usage[orgB] = AgentPoolUsageSample(util: ["five_hour": 0, "seven_day": 0.9], at: t0 - 60)
+        XCTAssertEqual(placeSeats(fresh), orgA, "sampled after the reset: nothing known, pace 1, A as before")
     }
 }
