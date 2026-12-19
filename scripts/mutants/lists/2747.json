@@ -36,6 +36,20 @@
       "old": "import Foundation\n",
       "new": "import Foundation\nimport AppKit\n",
       "expect": "killed"
+    },
+    {
+      "name": "m6_process_refusal_inert",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "        KillProcessSupport.refusal(pid: pid)\n    }\n\n    package func processKill(",
+      "new": "        nil\n    }\n\n    package func processKill(",
+      "expect": "killed"
+    },
+    {
+      "name": "m7_process_stop_skips_refusal",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "        KillProcessSupport.kill(pid: pid, force: force)",
+      "new": "        nil",
+      "expect": "killed"
     }
   ]
 }
