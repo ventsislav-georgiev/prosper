@@ -16,10 +16,10 @@ final class EngineTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
-    static let movedFiles = ["AppDefaults.swift", "E2EConfig.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift",
+    static let movedFiles = ["AppDefaults.swift", "BoundedFileRead.swift", "E2EConfig.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift",
                               "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
                               "SessionBackend.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it);
-                                                        // #2702: E2EConfig (snippets and LaunchAtLogin read it)
+                                                        // #2702: E2EConfig (snippets and LaunchAtLogin read it); #2687: BoundedFileRead
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)

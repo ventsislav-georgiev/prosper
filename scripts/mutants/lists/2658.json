@@ -34,7 +34,7 @@
    "new": "let title = \"\"", "expect": "killed"},
   {"name": "N12-enable-not-trusted", "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
    "old": "minProsper: minProsper, trusted: true)", "new": "minProsper: minProsper, trusted: false)", "expect": "killed"},
-  {"name": "P1-team-not-parsed", "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+  {"name": "P1-team-not-parsed", "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "team_id = (try? c.decodeIfPresent(String.self, forKey: .team_id)) ?? nil", "new": "team_id = nil",
    "expect": "killed"},
   {"name": "R1-native-only-not-listed", "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",

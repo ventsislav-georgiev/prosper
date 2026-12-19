@@ -1,5 +1,4 @@
 import Foundation
-import ProsperControl
 import ProsperEngineKernel
 
 /// #2624: the extensions' audit trail (docs/extension-api-v2.md section 6): an append-only JSONL file in Application
@@ -14,29 +13,29 @@ import ProsperEngineKernel
 /// refused line carries that count as `dropped`. A user's own answer (op "grant", the first-use strip's Don't Allow) is
 /// never coalesced, nor is any line whose outcome is not "refused". #2661 (QA q1677 r2): the count is kept in memory
 /// only, so a dropped count still pending when the extension stops or Prosper quits is never written.
-final class ExtensionAuditLog: @unchecked Sendable {
-    static let shared = ExtensionAuditLog()
+package final class ExtensionAuditLog: @unchecked Sendable {
+    package static let shared = ExtensionAuditLog()
 
-    static let fileName = "extension-audit.jsonl"
-    static let rotatedName = "extension-audit.jsonl.1"
-    static let defaultMaxLines = 10_000
+    package static let fileName = "extension-audit.jsonl"
+    package static let rotatedName = "extension-audit.jsonl.1"
+    package static let defaultMaxLines = 10_000
     /// The cut applied to every outside text field (an id, a session name, a reason).
-    static let fieldMax = 200
+    package static let fieldMax = 200
     /// #2660: one refused line per key per this many seconds.
-    static let refusedWindow: TimeInterval = 60
+    package static let refusedWindow: TimeInterval = 60
     /// #2660: the most keys the coalescing map holds; past it the oldest window is forgotten (its count unwritten).
-    static let refusedKeysMax = 256
+    package static let refusedKeysMax = 256
     /// #2660: the refused lines of this op are a person's answers, never coalesced.
-    static let uncoalescedOp = "grant"
+    package static let uncoalescedOp = "grant"
 
     /// What `detail` carries.
-    enum Detail: Sendable, Equatable {
+    package enum Detail: Sendable, Equatable {
         /// A short host-made reason, cut to `fieldMax`.
         case reason(String)
         /// Message text (an answer, typed input): only its length is written, as "length N".
         case text(String)
 
-        var written: String {
+        package var written: String {
             switch self {
             case .reason(let r): return ExtensionAuditLog.cut(r)
             case .text(let t): return "length \(t.count)"
@@ -45,33 +44,33 @@ final class ExtensionAuditLog: @unchecked Sendable {
     }
 
     /// One line of the file.
-    struct Entry: Codable, Sendable, Equatable {
-        var ts: String
-        var ext: String
-        var grant: String
-        var op: String
-        var session: String?
-        var outcome: String
-        var detail: String?
+    package struct Entry: Codable, Sendable, Equatable {
+        package var ts: String
+        package var ext: String
+        package var grant: String
+        package var op: String
+        package var session: String?
+        package var outcome: String
+        package var detail: String?
         /// #2660: on a refused line, how many refused lines of the same key were dropped since the last one written;
         /// absent when none were (and on every other line).
-        var dropped: Int? = nil
+        package var dropped: Int? = nil
     }
 
     /// #2660: what refused lines coalesce on.
     private struct RefusedKey: Hashable {
-        let ext: String, grant: String, op: String, reason: String
+        package let ext: String, grant: String, op: String, reason: String
     }
 
     /// #2660: one key's window: when its last refused line was written, and how many were dropped since.
     private struct RefusedWindow {
-        var start: Date
-        var dropped: Int
+        package var start: Date
+        package var dropped: Int
     }
 
-    let directory: URL
+    package let directory: URL
     /// Lines the live file holds before it rotates (`defaultMaxLines`; rows pass a small one). At least 1.
-    let maxLines: Int
+    package let maxLines: Int
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     /// Lines in the live file; nil until the first append counts them.
@@ -80,9 +79,9 @@ final class ExtensionAuditLog: @unchecked Sendable {
     private var refused: [RefusedKey: RefusedWindow] = [:]   // guarded by `lock`
 
     /// #2660: the keys the coalescing map holds now (rows check it stays bounded).
-    var refusedKeyCount: Int { lock.withLock { refused.count } }
+    package var refusedKeyCount: Int { lock.withLock { refused.count } }
 
-    init(directory: URL = ExtensionAuditLog.defaultDirectory, maxLines: Int = ExtensionAuditLog.defaultMaxLines,
+    package init(directory: URL = ExtensionAuditLog.defaultDirectory, maxLines: Int = ExtensionAuditLog.defaultMaxLines,
          now: @escaping @Sendable () -> Date = { Date() }) {
         self.directory = directory
         self.maxLines = max(1, maxLines)
@@ -90,21 +89,18 @@ final class ExtensionAuditLog: @unchecked Sendable {
     }
 
     /// Application Support/Prosper (ControlServer.defaultPath's folder).
-    static var defaultDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Prosper", isDirectory: true)
-    }
+    /// #2687: the kernel's `EngineHost.standardStorageRoot`, the same expression this held.
+    package static var defaultDirectory: URL { EngineHost.standardStorageRoot }
 
-    var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
-    var rotatedURL: URL { directory.appendingPathComponent(Self.rotatedName) }
+    package var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
+    package var rotatedURL: URL { directory.appendingPathComponent(Self.rotatedName) }
 
-    static func cut(_ s: String) -> String { OutsideText.shown(s, max: fieldMax) }
+    package static func cut(_ s: String) -> String { OutsideText.shown(s, max: fieldMax) }
 
     /// Appends one line. False when the file could not be written (the event itself is not refused for it). #2660: a
     /// refused line inside its key's window is counted, not written, and returns true.
     @discardableResult
-    func append(ext: String, grant: String, op: String, session: String? = nil, outcome: String,
+    package func append(ext: String, grant: String, op: String, session: String? = nil, outcome: String,
                 detail: Detail? = nil) -> Bool {
         let t = now()
         let f = ISO8601DateFormatter()
@@ -133,7 +129,7 @@ final class ExtensionAuditLog: @unchecked Sendable {
 
     /// The last `limit` lines (oldest first), of `ext` only when given, read from the rotated file then the live one.
     /// A line that does not decode is skipped. `limit` below 1 reads nothing.
-    func read(ext: String? = nil, limit: Int) -> [Entry] {
+    package func read(ext: String? = nil, limit: Int) -> [Entry] {
         guard limit > 0 else { return [] }
         let all: [Entry] = lock.withLock {
             [rotatedURL, fileURL].flatMap { url -> [Entry] in

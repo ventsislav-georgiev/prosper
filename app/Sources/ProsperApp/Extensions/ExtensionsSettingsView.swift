@@ -1,3 +1,4 @@
+import ProsperExtensions
 import AppKit
 import ProsperControl
 import ProsperEngineKernel

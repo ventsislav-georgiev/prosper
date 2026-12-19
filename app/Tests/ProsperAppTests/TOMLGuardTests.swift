@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import CryptoKit
 import TOMLDecoder
 import XCTest
@@ -273,24 +274,25 @@ final class TOMLGuardTests: XCTestCase {
 
     /// Scans every Swift file under Sources/ (any target) that imports the decoder: files
     /// calling the raw decoder, and the count of guarded calls.
-    private func decodeSites() throws -> (raw: [String], guarded: Int, kernel: Int, dch: Int, shortcuts: Int, terminal: Int) {
+    private func decodeSites() throws -> (raw: [String], guarded: Int, kernel: Int, dch: Int, shortcuts: Int, terminal: Int, extensions: Int) {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
         let enumerator = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
-        var raw: [String] = [], guarded = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0
+        var raw: [String] = [], guarded = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0, extensions = 0
         while let url = enumerator?.nextObject() as? URL {
             guard url.pathExtension == "swift", url.lastPathComponent != "TOMLGuard.swift" else { continue }
             if url.path.contains("/Sources/ProsperEngineKernel/") { kernel += 1 }   // #2681: the kernel is scanned too
             if url.path.contains("/Sources/ProsperDCH/") { dch += 1 }   // #2690: and ProsperDCH
             if url.path.contains("/Sources/ProsperShortcuts/") { shortcuts += 1 }   // #2694: and ProsperShortcuts
             if url.path.contains("/Sources/ProsperTerminal/") { terminal += 1 }   // #2682: and ProsperTerminal
+            if url.path.contains("/Sources/ProsperExtensions/") { extensions += 1 }   // #2687: and ProsperExtensions (the loader)
             let text = try String(contentsOf: url, encoding: .utf8)
             guard text.range(of: #"import\s+TOMLDecoder\b"#, options: .regularExpression) != nil else { continue }
             if Self.hasRawDecode(text) { raw.append(url.path.replacingOccurrences(of: sources.path + "/", with: "")) }
             guarded += text.components(separatedBy: "TOMLDecoder().decodeGuarded(").count - 1
         }
-        return (raw, guarded, kernel, dch, shortcuts, terminal)
+        return (raw, guarded, kernel, dch, shortcuts, terminal, extensions)
     }
 
     /// Precondition of every routing test: the guard rejects the text AND no site calls
@@ -319,6 +321,7 @@ final class TOMLGuardTests: XCTestCase {
         XCTAssertGreaterThan(sites.dch, 0, "#2690: the scan read ProsperDCH's sources")
         XCTAssertGreaterThan(sites.shortcuts, 0, "#2694: the scan read ProsperShortcuts' sources")
         XCTAssertGreaterThan(sites.terminal, 0, "#2682: the scan read ProsperTerminal's sources")
+        XCTAssertGreaterThan(sites.extensions, 0, "#2687: the scan read ProsperExtensions' sources")
     }
 
     // MARK: Routing — each site takes its malformed-TOML path

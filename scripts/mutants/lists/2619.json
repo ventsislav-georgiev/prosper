@@ -158,14 +158,14 @@
   },
   {
    "name": "sidebar-no-warning",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
    "old": "case .sidebar, .overlay: return [\"view \\(v.id): kind",
    "new": "case .sidebar, .overlay: return []; _ = [\"view \\(v.id): kind",
    "expect": "killed"
   },
   {
    "name": "unreadable-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": ".filter { c.contains($0) && lenient($0) == nil }",
    "new": ".filter { _ in false }",
    "expect": "killed"

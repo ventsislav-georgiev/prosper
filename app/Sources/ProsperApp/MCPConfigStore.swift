@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperLauncher
 import Foundation
 import ProsperEngineKernel

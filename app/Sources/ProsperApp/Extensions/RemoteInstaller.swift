@@ -1,3 +1,4 @@
+import ProsperExtensions
 import CryptoKit
 import ProsperEngineKernel
 import Foundation

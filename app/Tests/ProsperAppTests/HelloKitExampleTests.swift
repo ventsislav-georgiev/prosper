@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import Foundation
 import TOMLDecoder
 import XCTest

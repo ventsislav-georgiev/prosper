@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Foundation
 
 /// Lenient keyed decoding helpers. The in-VM Lua encoder serialises an *empty*

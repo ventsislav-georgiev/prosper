@@ -1,3 +1,4 @@
+import ProsperExtensions
 import AppKit
 import ProsperDCH
 import Darwin

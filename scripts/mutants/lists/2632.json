@@ -244,7 +244,7 @@
   },
   {
    "name": "no-did-grant",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if !was && on { center.post(name: Self.didGrant,",
    "new": "        if false && on { center.post(name: Self.didGrant,",
    "expect": "killed",

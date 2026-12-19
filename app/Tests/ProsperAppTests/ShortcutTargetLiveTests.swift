@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import ProsperLauncher
 import Carbon
 import TOMLDecoder

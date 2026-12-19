@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperExtensionKit
 import ProsperEngineKernel
 import SwiftUI

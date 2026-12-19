@@ -7,9 +7,11 @@ import PackageDescription
 // file only re-declares the engine targets from app/Sources by explicit `path:`. The two manifests must declare the
 // same engine targets with the same dependencies (RootManifestTests pins that); add an engine target to both.
 //
-// No MLX, swift-transformers, GRDB, Sparkle, TOMLDecoder, Lua, ExtensionKit or llama: a host never fetches them. The
-// one remote dependency is libghostty-spm, reached only through ProsperTerminal (and the umbrella that links it), so a
-// host on the kernel, DCH, Shortcuts or AgentPool products never fetches its xcframework (SwiftPM resolves by target).
+// No MLX, swift-transformers, GRDB, Sparkle, Lua or llama: a host never fetches them. The remote dependencies are
+// libghostty-spm, reached only through ProsperTerminal (and the umbrella that links it), and TOMLDecoder (OQ-257, #2687:
+// a small pure-Swift parser), reached only through ProsperExtensions; a host on the kernel, DCH, Shortcuts or AgentPool
+// products never fetches either (SwiftPM resolves by target). ProsperExtensionKit is the in-repo SDK (app/ExtensionKit),
+// re-declared here as a target by path like ProsperCore; never a separate ExtensionKit package.
 // ProsperCore is a TARGET here, not the app/Core path package: a package resolved by URL cannot carry a local path
 // dependency. Its swift-crypto dependency is linked on Windows and Linux only (app/Core/Package.swift), so this
 // macOS-only manifest leaves it out.
@@ -36,6 +38,11 @@ let package = Package(
         .package(
             url: "https://github.com/ventsislav-georgiev/libghostty-spm",
             exact: "2.2.2026110702-prosper.2"
+        ),
+        // #2687 (OQ-257): the same URL and floor as app/Package.swift; ProsperExtensions parses extension.toml with it.
+        .package(
+            url: "https://github.com/dduan/TOMLDecoder",
+            from: "0.4.0"
         ),
     ],
     targets: [
@@ -112,6 +119,18 @@ let package = Package(
             name: "ProsperControl",
             dependencies: ["ProsperEngineKernel"],
             path: "app/Sources/ProsperControl"
+        ),
+        // #2687: app/ExtensionKit's ProsperExtensionKit (Foundation and os only), as a target of this package, as
+        // ProsperCore is: a package resolved by URL cannot carry the app's path dependency.
+        .target(
+            name: "ProsperExtensionKit",
+            path: "app/ExtensionKit/Sources/ProsperExtensionKit"
+        ),
+        .target(
+            name: "ProsperExtensions",
+            dependencies: ["ProsperEngineKernel", "ProsperExtensionKit",
+                           .product(name: "TOMLDecoder", package: "TOMLDecoder")],
+            path: "app/Sources/ProsperExtensions"
         ),
         .target(
             name: "ProsperEngine",

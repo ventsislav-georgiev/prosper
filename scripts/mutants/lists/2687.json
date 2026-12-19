@@ -1,0 +1,41 @@
+{
+ "entry": "2687",
+ "filter": "ProsperExtensionsTargetTests|EngineHostTests/testNoEngineFolderLooksUpSupportOrBundledTools",
+ "mutants": [
+  {
+   "name": "extensions-imports-appkit",
+   "file": "app/Sources/ProsperExtensions/ExtensionLoader.swift",
+   "old": "import TOMLDecoder\n",
+   "new": "import TOMLDecoder\nimport AppKit\n",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-made-public",
+   "file": "app/Sources/ProsperExtensions/ExtensionLoader.swift",
+   "old": "package enum ExtensionLoader {",
+   "new": "public enum ExtensionLoader {",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-host-floor-ignored",
+   "file": "app/Sources/ProsperExtensions/ExtensionLoader.swift",
+   "old": "if !hostMeets(host.min_version, hostVersion: hostVersion) {",
+   "new": "if false && !hostMeets(host.min_version, hostVersion: hostVersion) {",
+   "expect": "killed"
+  },
+  {
+   "name": "grant-feeds-takes-actions",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
+   "old": "let feeds = holder.requested.filter { $0.kind == .feed }",
+   "new": "let feeds = holder.requested",
+   "expect": "killed"
+  },
+  {
+   "name": "audit-folder-own-lookup",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
+   "old": "package static var defaultDirectory: URL { EngineHost.standardStorageRoot }",
+   "new": "package static var defaultDirectory: URL { (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent(\"Prosper\", isDirectory: true) }",
+   "expect": "killed"
+  }
+ ]
+}

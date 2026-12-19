@@ -4,210 +4,210 @@
  "mutants": [
   {
    "name": "M01-no-dedupe",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "names.compactMap { Grant(rawValue: $0) }.filter { seen.insert($0).inserted }",
    "new": "names.compactMap { Grant(rawValue: $0) }.filter { _ in seen.isEmpty || true }",
    "expect": "killed"
   },
   {
    "name": "M02-no-unknown-warning",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "var out = names.filter { Grant(rawValue: $0) == nil }",
    "new": "var out = names.filter { _ in false }",
    "expect": "killed"
   },
   {
    "name": "M03-not-a-list-silent",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "else { notAList = true; return }\n        while !u.isAtEnd {\n            // Entry's",
    "new": "else { return }\n        while !u.isAtEnd {\n            // Entry's",
    "expect": "killed"
   },
   {
    "name": "M04-unreadable-uncounted",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "if let s = e.name { names.append(s) } else { unreadable += 1 }",
    "new": "if let s = e.name { names.append(s) } else { }",
    "expect": "killed"
   },
   {
    "name": "M05-untrusted-holds",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        guard holder.trusted else { return false }\n        if holder.isSystem { return true }",
    "new": "        if holder.isSystem { return true }",
    "expect": "killed"
   },
   {
    "name": "M06-system-not-implicit",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        guard holder.trusted else { return false }\n        if holder.isSystem { return true }",
    "new": "        guard holder.trusted else { return false }",
    "expect": "killed"
   },
   {
    "name": "M07-unrequested-held",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "guard holder.requested.contains(grant), let e = entry(holder.id, grant), e.granted else { return false }",
    "new": "guard let e = entry(holder.id, grant), e.granted else { return false }",
    "expect": "killed"
   },
   {
    "name": "M08-scope-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        return scope(holder.id, grant).covers(session)",
    "new": "        _ = session\n        return true",
    "expect": "killed"
   },
   {
    "name": "M09-groups-by-name",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "case .groups(let gs): return session.groups.contains { gs.contains($0) }",
    "new": "case .groups(let gs): return gs.contains(session.name)",
    "expect": "killed"
   },
   {
    "name": "M10-names-any",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "case .names(let ns): return ns.contains(session.name)",
    "new": "case .names: return true",
    "expect": "killed"
   },
   {
    "name": "M11-feeds-all-kinds",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "let feeds = holder.requested.filter { $0.kind == .feed }",
    "new": "let feeds = holder.requested",
    "expect": "killed"
   },
   {
    "name": "M12-feeds-untrusted",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "guard holder.trusted, !holder.isSystem else { return [] }",
    "new": "guard true else { return [] }",
    "expect": "killed"
   },
   {
    "name": "M13-setgrant-unguarded",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "guard holder.trusted, !holder.isSystem, holder.requested.contains(grant) else { return false }\n        let was = mutate",
    "new": "let was = mutate",
    "expect": "killed"
   },
   {
    "name": "M14-setgrant-no-answer",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            if grant.isAction { e.answer = on }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M15-setgrant-off-silent",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if was && !on { postRevoke(holder.id, [grant.rawValue]) }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M16-answer-twice",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        guard needsFirstUse(holder, grant) else { return false }\n        return setGrant(holder, grant, allow)",
    "new": "        guard grant.isAction, holder.trusted, !holder.isSystem else { return false }\n        return setGrant(holder, grant, allow)",
    "expect": "killed"
   },
   {
    "name": "M17-feed-first-use",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "grant.isAction && holder.trusted && !holder.isSystem",
    "new": "holder.trusted && !holder.isSystem",
    "expect": "killed"
   },
   {
    "name": "M18-empty-scope-taken",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if scope != .all, scope.values.isEmpty { return false }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M19-revoke-keeps-answer",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            e.granted = false\n            e.answer = nil\n",
    "new": "            e.granted = false\n",
    "expect": "killed"
   },
   {
    "name": "M20-revoke-posts-always",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if was { postRevoke(id, [grant.rawValue]) }",
    "new": "        postRevoke(id, [grant.rawValue])",
    "expect": "killed"
   },
   {
    "name": "M21-revokeall-silent",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            return row.filter { $0.value.granted }.keys.sorted()\n        }\n        if !held.isEmpty { postRevoke(id, held) }\n",
    "new": "            return row.filter { $0.value.granted }.keys.sorted()\n        }\n",
    "expect": "killed"
   },
   {
    "name": "M22-revokeall-lists-unheld",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "return row.filter { $0.value.granted }.keys.sorted()",
    "new": "return row.keys.sorted()",
    "expect": "killed"
   },
   {
    "name": "M23-empty-table-kept",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if table.isEmpty {",
    "new": "        if false {",
    "expect": "killed"
   },
   {
    "name": "M24-not-loaded",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            table = t\n",
    "new": "            _ = t\n            table = [:]\n",
    "expect": "killed"
   },
   {
    "name": "M25-rotate-late",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "            if count >= maxLines {",
    "new": "            if count > maxLines {",
    "expect": "killed"
   },
   {
    "name": "M26-old-generation-kept",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "if fm.fileExists(atPath: rotatedURL.path) {",
    "new": "if false && fm.fileExists(atPath: rotatedURL.path) {",
    "expect": "killed"
   },
   {
    "name": "M27-no-recount",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "var count = lineCount ?? Self.countLines(fileURL)",
    "new": "var count = lineCount ?? 0",
    "expect": "killed"
   },
   {
    "name": "M28-text-logged",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "case .text(let t): return \"length \\(t.count)\"",
    "new": "case .text(let t): return ExtensionAuditLog.cut(t)",
    "expect": "killed"
   },
   {
    "name": "M29-read-unfiltered",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "let wanted = ext.map { e in all.filter { $0.ext == Self.cut(e) } } ?? all",
    "new": "let wanted = all",
    "expect": "killed"
   },
   {
    "name": "M31-file-mode-default",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionAuditLog.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionAuditLog.swift",
    "old": "attributes: [.posixPermissions: 0o600]",
    "new": "attributes: nil",
    "expect": "killed"
@@ -319,28 +319,28 @@
   },
   {
    "name": "M47-scope-change-silent",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "        if changed {\n            center.post(name: Self.didChangeScope",
    "new": "        if false {\n            center.post(name: Self.didChangeScope",
    "expect": "killed"
   },
   {
    "name": "M48-scope-posts-always",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "let changed = e.scope != scope",
    "new": "let changed = e.scope == e.scope",
    "expect": "killed"
   },
   {
    "name": "M50-mixed-stops-at-nonstring",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionManifest.swift",
    "old": "if let s = e.name { names.append(s) } else { unreadable += 1 }",
    "new": "if let s = e.name { names.append(s) } else { unreadable += 1; break }",
    "expect": "killed"
   },
   {
    "name": "M51-passive-as-action",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "case .terminalRead: return .passive",
    "new": "case .terminalRead: return .action",
    "expect": "killed"
@@ -354,70 +354,70 @@
   },
   {
    "name": "M53-drop-unknown-names",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "Grant(rawValue: name).map { !requested.contains($0) } ?? false",
    "new": "Grant(rawValue: name).map { !requested.contains($0) } ?? true",
    "expect": "killed"
   },
   {
    "name": "M54-drop-requested-too",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "Grant(rawValue: name).map { !requested.contains($0) } ?? false",
    "new": "Grant(rawValue: name).map { _ in true } ?? false",
    "expect": "killed"
   },
   {
    "name": "M55-drop-lists-unheld",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "return gone.filter { row[$0]?.granted == true }.sorted()",
    "new": "return gone.sorted()",
    "expect": "killed"
   },
   {
    "name": "M56-drop-silent",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            return gone.filter { row[$0]?.granted == true }.sorted()\n        }\n        if !held.isEmpty { postRevoke(id, held) }\n",
    "new": "            return gone.filter { row[$0]?.granted == true }.sorted()\n        }\n",
    "expect": "killed"
   },
   {
    "name": "M57-drop-not-saved",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            persistLocked()\n            generations[id, default: 0] &+= 1\n            return gone",
    "new": "            generations[id, default: 0] &+= 1\n            return gone",
    "expect": "killed"
   },
   {
    "name": "M58-drop-keeps-generation",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            generations[id, default: 0] &+= 1\n            return gone",
    "new": "            return gone",
    "expect": "killed"
   },
   {
    "name": "M59-empty-drop-moves-generation",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            guard !gone.isEmpty else { return [] }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M60-drop-keeps-empty-row",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "table[id] = kept.isEmpty ? nil : kept",
    "new": "table[id] = kept",
    "expect": "killed"
   },
   {
    "name": "M61-restore-ignores-generation",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            guard (generations[id] ?? 0) == generation else { return false }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M62-revokeall-keeps-generation",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
    "old": "            generations[id, default: 0] &+= 1   // #2649: an Undo from before this never puts an entry back\n",
    "new": "",
    "expect": "killed"

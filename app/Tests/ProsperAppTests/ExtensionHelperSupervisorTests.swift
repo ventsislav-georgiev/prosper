@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import Darwin
 import Foundation
 import MachO

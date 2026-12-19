@@ -1,3 +1,4 @@
+import ProsperExtensions
 import AppKit
 import Foundation
 import os
@@ -79,6 +80,21 @@ extension ViewContribution {
             out.append("view \(id): hotkey \"\(hotkey)\" is not a key combination with a modifier; no hotkey")
         }
         return out
+    }
+}
+
+extension Contributes {
+    /// #2619: one load-log line per view that is not wired yet (sidebar, overlay) and per panel field that was
+    /// ignored or corrected. menu-bar views are left as they were (no line). #2687: here, beside `panelWarnings`,
+    /// since the manifest moved to ProsperExtensions and a panel's warnings read its hotkey.
+    var viewWarnings: [String] {
+        allViews.flatMap { v -> [String] in
+            switch v.kind {
+            case .sidebar, .overlay: return ["view \(v.id): kind \"\(v.kind.rawValue)\" is not supported yet; the view does nothing"]
+            case .panel: return v.panelWarnings
+            case .menuBar: return []
+            }
+        }
     }
 }
 

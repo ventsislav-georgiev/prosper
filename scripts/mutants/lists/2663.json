@@ -271,35 +271,35 @@
     },
     {
       "name": "G1-ledger-has-scope",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+      "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
       "old": "case .feedLedger, .feedCCPool: return false",
       "new": "case .feedCCPool: return false",
       "expect": "killed"
     },
     {
       "name": "G2-ccpool-has-scope",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+      "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
       "old": "case .feedLedger, .feedCCPool: return false",
       "new": "case .feedLedger: return false",
       "expect": "killed"
     },
     {
       "name": "G3-stored-scope-read-raw",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+      "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
       "old": "guard grant.hasSessionScope else { return .all }",
       "new": "guard true else { return .all }",
       "expect": "killed"
     },
     {
       "name": "G4-isGranted-raw-scope",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+      "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
       "old": "return scope(holder.id, grant).covers(session)",
       "new": "return e.scope.covers(session)",
       "expect": "killed"
     },
     {
       "name": "G5-store-setScope-accepts",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+      "file": "app/Sources/ProsperExtensions/ExtensionGrants.swift",
       "old": "holder.requested.contains(grant), grant.hasSessionScope else { return false }",
       "new": "holder.requested.contains(grant) else { return false }",
       "expect": "killed"

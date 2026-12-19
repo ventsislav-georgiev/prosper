@@ -1,3 +1,4 @@
+import ProsperExtensions
 import AppKit
 import ProsperEngineKernel
 import CryptoKit
@@ -41,6 +42,14 @@ final class ExtensionRecord {
 
     /// Eligible to route / activate: enabled AND trusted.
     var isLive: Bool { enabled && trusted }
+}
+
+/// #2687: the grants store's view of a record (from ExtensionGrants.swift, which moved to ProsperExtensions; the
+/// record stays in the app until the registry moves).
+extension ExtensionRecord {
+    var grantHolder: GrantHolder {
+        GrantHolder(id: id, trusted: trusted, isSystem: isSystem, requested: manifest.requestedGrants)
+    }
 }
 
 enum ExtensionError: Error, Equatable {

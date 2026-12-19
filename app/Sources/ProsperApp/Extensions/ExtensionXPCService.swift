@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Combine
 import Foundation
 import os

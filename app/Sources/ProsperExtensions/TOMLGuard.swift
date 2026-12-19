@@ -1,20 +1,23 @@
 import Foundation
 import TOMLDecoder
 
+// #2687 (docs/prosper-as-library.md section 3 step 14, phase 1): moved from ProsperApp with the loader, its one
+// extension caller. The app's other decode sites (MCP, hooks) import ProsperExtensions for it.
+
 /// Pre-scan every TOML text runs before `TOMLDecoder` sees it. dduan/TOMLDecoder
 /// recurses without a depth limit, so ~3000 nested inline tables or ~5000 nested
 /// arrays / dotted-key segments overflow the stack and SIGSEGV Prosper (QA #107, #125).
 /// One pass over the bytes, no TOML parsing: a rejected text takes each call
 /// site's existing malformed-TOML path.
-enum TOMLGuard {
-    static let maxBytes = 1 << 20
-    static let maxDepth = 64
+package enum TOMLGuard {
+    package static let maxBytes = 1 << 20
+    package static let maxDepth = 64
 
     /// #1082 (QA 787 INFO-1): the reason names the one limit the text passed.
-    struct Rejected: Error, CustomStringConvertible, Equatable {
-        enum Limit: Equatable, Sendable { case size, depth, unterminatedString }
-        let limit: Limit
-        var description: String {
+    package struct Rejected: Error, CustomStringConvertible, Equatable {
+        package enum Limit: Equatable, Sendable { case size, depth, unterminatedString }
+        package let limit: Limit
+        package var description: String {
             switch limit {
             case .size: "TOML rejected: over the \(TOMLGuard.maxBytes)-byte size limit"
             case .depth: "TOML rejected: nested deeper than the depth limit of \(TOMLGuard.maxDepth)"
@@ -35,10 +38,10 @@ enum TOMLGuard {
     /// counts. Dots after `=` and inside arrays are values (floats, dates) and cost nothing.
     /// Strings and comments end exactly where TOMLDecoder's lexer ends them, so the two
     /// never disagree about which brackets are code (QA #125).
-    static func accepts(_ text: String) -> Bool { refusal(text) == nil }
+    package static func accepts(_ text: String) -> Bool { refusal(text) == nil }
 
     /// What `accepts` decides, with the limit that refused the text; nil when it is accepted.
-    static func refusal(_ text: String) -> Rejected? {
+    package static func refusal(_ text: String) -> Rejected? {
         let bytes = text.utf8
         guard bytes.count <= maxBytes else { return Rejected(limit: .size) }
         let b = Array(bytes)
@@ -123,7 +126,7 @@ enum TOMLGuard {
 
 extension TOMLDecoder {
     /// `decode(_:from:)` behind `TOMLGuard`: a rejected text throws like a parse error.
-    func decodeGuarded<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
+    package func decodeGuarded<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
         if let refused = TOMLGuard.refusal(text) { throw refused }
         return try decode(type, from: text)
     }

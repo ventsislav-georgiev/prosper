@@ -14,6 +14,7 @@ final class RootManifestTests: XCTestCase {
     private static let engineTargets: Set<String> = [
         "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool",
         "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine", "ProsperControl",   // #2646
+        "ProsperExtensions",   // #2687 (OQ-257): in both manifests, no product yet
     ]
     /// The app's other Prosper* targets, which are not engine targets.
     private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]
@@ -106,9 +107,33 @@ final class RootManifestTests: XCTestCase {
     func testTheRootManifestNamesNoHeavyDependency() throws {
         let root = Self.code(try rootManifest()).lowercased()
         XCTAssertTrue(root.contains("libghostty-spm"), "the root manifest was not read")
-        for heavy in ["mlx", "transformers", "grdb", "sparkle", "tomldecoder", "llama", "binarytarget", "extensionkit"] {
+        // #2687 (OQ-257): "tomldecoder" left this list; TOMLDecoder is a root dependency now, reached only through
+        // ProsperExtensions (the row below pins that).
+        for heavy in ["mlx", "transformers", "grdb", "sparkle", "llama", "binarytarget"] {
             XCTAssertFalse(root.contains(heavy), "the root manifest names \(heavy): a host would fetch it")
         }
+        // #2687: the root names ProsperExtensionKit now, as a target over the in-repo app/ExtensionKit sources, so
+        // "extensionkit" can no longer be banned as a word. The intent stays: a host never fetches a separate ExtensionKit
+        // package. No `.package(` declaration names it, and every mention is the target's name or its in-repo path.
+        let packages = root.matches(of: #/\.package\([^)]*\)/#).map { String($0.output) }
+        XCTAssertEqual(packages.count, 2, "the root declares libghostty-spm and tomldecoder only: \(packages)")
+        XCTAssertEqual(packages.filter { $0.contains("extensionkit") }, [], "no remote ExtensionKit package")
+        let leftover = root.replacing(#/path:\s*"app\/extensionkit\/sources\/prosperextensionkit"/#, with: "")
+            .replacing(#/"prosperextensionkit"/#, with: "")
+        XCTAssertFalse(leftover.contains("extensionkit"), "extensionkit named other than as the in-repo target")
+    }
+
+    /// #2687 (OQ-257): TOMLDecoder is in the root at the app's URL and floor, and only ProsperExtensions depends on it.
+    func testTOMLDecoderIsTheAppsAndOnlyProsperExtensionsLinksIt() throws {
+        let app = try appManifest(), root = try rootManifest()
+        let decl = #/\.package\(\s*url:\s*"https:\/\/github\.com\/dduan\/TOMLDecoder",\s*from:\s*"([^"]+)"\s*\)/#
+        let appFloor = try XCTUnwrap(app.firstMatch(of: decl)?.output.1, "no TOMLDecoder in app/Package.swift")
+        let rootFloor = try XCTUnwrap(root.firstMatch(of: decl)?.output.1, "no TOMLDecoder in the root Package.swift")
+        XCTAssertEqual(rootFloor, appFloor)
+        let users = Self.targetNames(root).filter { Self.dependencies($0, in: root)?.contains("TOMLDecoder") == true }
+        XCTAssertEqual(users, ["ProsperExtensions"])
+        XCTAssertTrue(root.contains(#"path: "app/ExtensionKit/Sources/ProsperExtensionKit""#), "the in-repo kit, by path")
+        XCTAssertEqual(Self.dependencies("ProsperExtensionKit", in: root), [], "the kit links nothing")
     }
 
     func testTheLibghosttyPinIsTheSameInBothManifestsAndBothResolvedFiles() throws {
@@ -129,8 +154,12 @@ final class RootManifestTests: XCTestCase {
             XCTAssertEqual(appPins[identity], state, "\(identity) is pinned differently at the root")
         }
         // QA q1782 n1: the sample host's resolved file (CI builds it with --force-resolved-versions) pins the root's.
+        // #2687: except tomldecoder. SwiftPM resolves by target, and the sample links no ProsperExtensions (the only
+        // target over TOMLDecoder), so `swift package resolve` there drops that pin; the rest stay the root's.
+        XCTAssertNotNil(rootPins["tomldecoder"], "the root pins TOMLDecoder for ProsperExtensions")
         let samplePins = try pins(Self.repoRoot.appendingPathComponent("Examples/EngineHost/Package.resolved"))
-        XCTAssertEqual(samplePins, rootPins, "Examples/EngineHost/Package.resolved differs from the root's pins")
+        XCTAssertEqual(samplePins, rootPins.filter { $0.key != "tomldecoder" },
+                       "Examples/EngineHost/Package.resolved differs from the root's pins")
     }
 
     /// identity -> state ("revision", "version") of a Package.resolved.

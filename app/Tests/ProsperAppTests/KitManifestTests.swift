@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import Foundation
 @testable import ProsperEngineKernel
 import TOMLDecoder

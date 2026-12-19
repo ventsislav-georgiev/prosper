@@ -33,6 +33,9 @@ tag from the now-released section and put it on the new top draft.
   `ControlChangeLog.record`, a command names its caller through `registry.sender`, and the reply while agent control is
   off is the registry's `offMessage` ("agent control is off" by default; Prosper's own text is unchanged). With no
   change log a change runs and replies, and nothing is recorded or undoable. An addition, nothing public changes. (#2728)
+- The repo-root package now declares TOMLDecoder (a small pure-Swift parser), reached only through the internal
+  ProsperExtensions target (extension manifests, loader, grants and audit log; public later). A host that links only
+  the other products never fetches it. (#2687)
 
 ## v2.202.0
 

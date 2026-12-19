@@ -5,37 +5,37 @@ import ProsperExtensionKit
 /// Parsed `extension.toml` — the static contract an extension declares before any
 /// of its Lua code runs. Everything the host needs to populate the palette,
 /// settings UI, and keybindings lives here. See docs/ADR-002-extensibility.md.
-struct ExtensionManifest: Codable, Sendable, Equatable {
-    let `extension`: ExtensionMeta
-    let contributes: Contributes?
+package struct ExtensionManifest: Codable, Sendable, Equatable {
+    package let `extension`: ExtensionMeta
+    package let contributes: Contributes?
 
-    enum CodingKeys: String, CodingKey {
+    package enum CodingKeys: String, CodingKey {
         case `extension`
         case contributes
     }
 
     /// #2624: the known grants `[extension] grants` asks for, in manifest order, each once ([] when none).
-    var requestedGrants: [Grant] { `extension`.grants?.requested ?? [] }
+    package var requestedGrants: [Grant] { `extension`.grants?.requested ?? [] }
     /// #2624: one load-log line per ignored grants value (an unknown name, a non-string, a value that is not a list).
-    var grantWarnings: [String] { `extension`.grants?.warnings ?? [] }
+    package var grantWarnings: [String] { `extension`.grants?.warnings ?? [] }
 }
 
 /// #2624: `[extension] grants`, the extension API v2 grants an extension asks for (docs/extension-api-v2.md section 6),
 /// an array of grant names beside `[extension] permissions` (macOS privacy names). Decoding never fails: a value that
 /// is not a list, a non-string entry and an unknown name are each a warning and are ignored, and the rest loads.
-struct ManifestGrants: Codable, Sendable, Equatable {
+package struct ManifestGrants: Codable, Sendable, Equatable {
     /// The string entries as the manifest gives them (outside data).
-    var names: [String] = []
+    package var names: [String] = []
     /// `grants` is present but not an array.
-    var notAList = false
+    package var notAList = false
     /// The count of entries that are not strings.
-    var unreadable = 0
+    package var unreadable = 0
 
-    init(names: [String]) { self.names = names }
+    package init(names: [String]) { self.names = names }
 
     /// The decoder is at the `grants` value. A string or a table there is not a list (TOMLDecoder hands a string to
     /// this init on the parent table's decoder, a table on its own keyed one: neither has an unkeyed container).
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         guard var u = try? decoder.unkeyedContainer() else { notAList = true; return }
         while !u.isAtEnd {
             // Entry's init never throws, so each decode steps past one entry whatever its type.
@@ -46,22 +46,22 @@ struct ManifestGrants: Codable, Sendable, Equatable {
 
     /// One `grants` entry: its string, or nil for any other value.
     private struct Entry: Decodable {
-        let name: String?
-        init(from decoder: Decoder) throws { name = try? decoder.singleValueContainer().decode(String.self) }
+        package let name: String?
+        package init(from decoder: Decoder) throws { name = try? decoder.singleValueContainer().decode(String.self) }
     }
 
-    func encode(to encoder: Encoder) throws {
+    package func encode(to encoder: Encoder) throws {
         var c = encoder.unkeyedContainer()
         try c.encode(contentsOf: names)
     }
 
     /// The known names in manifest order, each once.
-    var requested: [Grant] {
+    package var requested: [Grant] {
         var seen = Set<Grant>()
         return names.compactMap { Grant(rawValue: $0) }.filter { seen.insert($0).inserted }
     }
 
-    var warnings: [String] {
+    package var warnings: [String] {
         if notAList { return ["[extension] grants is not a list of grant names; no grants requested"] }
         var out = names.filter { Grant(rawValue: $0) == nil }
             .map { "grant \"\(OutsideText.shown($0, max: 64))\" is unknown; ignored" }
@@ -71,64 +71,64 @@ struct ManifestGrants: Codable, Sendable, Equatable {
 }
 
 /// `[extension]` table — identity + lifecycle.
-struct ExtensionMeta: Codable, Sendable, Equatable {
-    let id: String            // reverse-DNS unique id, e.g. "com.prosper.calc"
-    let name: String          // short slug
-    let title: String         // display name
-    let description: String
-    let version: String       // semver
-    let author: String
-    let icon: String?
-    let license: String?
+package struct ExtensionMeta: Codable, Sendable, Equatable {
+    package let id: String            // reverse-DNS unique id, e.g. "com.prosper.calc"
+    package let name: String          // short slug
+    package let title: String         // display name
+    package let description: String
+    package let version: String       // semver
+    package let author: String
+    package let icon: String?
+    package let license: String?
     /// System extension: bundled, editable + resettable, disable-not-uninstall.
-    let system: Bool?
+    package let system: Bool?
     /// Opt-in extension: ships disabled, the user must explicitly enable it. Unlike
     /// a normal extension (default-enabled, the disable set tracks turn-offs), an
     /// opt-in one is live ONLY if the user turned it on (the enabled set tracks
     /// turn-ons). Used by extensions whose mere activation shows menu-bar chrome or
     /// changes system behaviour, so the default install footprint stays zero.
-    let default_disabled: Bool?
+    package let default_disabled: Bool?
     /// macOS privacy grants this extension can make use of, surfaced in
     /// Settings › Extensions so the user can grant them (see PermissionsManager).
     /// Currently only `"full-disk-access"` is recognized — required by the
     /// bookmarks extension's Safari source and optional for everything else.
-    let permissions: [String]?
+    package let permissions: [String]?
     /// #2624: the extension API v2 grants it asks for (`ManifestGrants`; read through `ExtensionManifest.requestedGrants`).
-    let grants: ManifestGrants?
+    package let grants: ManifestGrants?
     /// Where auto-update polls for a newer version. An author can declare it; if
     /// absent and the extension was installed from GitHub, the host writes the
     /// origin URL here on install so update checks know where to look. A pinned
     /// ref (e.g. `/tree/v1.2.3`) never updates; a branch/root install tracks it.
-    let update_url: String?
-    let host: HostRequirement
-    let entry: EntryPoint
-    let activation: Activation?
+    package let update_url: String?
+    package let host: HostRequirement
+    package let entry: EntryPoint
+    package let activation: Activation?
     /// #2658: `[extension.native]`, the native half this Lua extension names (docs/extension-api-v2.md section 2).
-    let native: NativeHalf?
+    package let native: NativeHalf?
 
-    var isSystem: Bool { system ?? false }
-    var defaultDisabled: Bool { default_disabled ?? false }
-    var updateURL: String? { update_url }
+    package var isSystem: Bool { system ?? false }
+    package var defaultDisabled: Bool { default_disabled ?? false }
+    package var updateURL: String? { update_url }
 
     /// macOS privacy grants this extension declares it can use ([] when none).
-    var declaredPermissions: [String] { permissions ?? [] }
+    package var declaredPermissions: [String] { permissions ?? [] }
 
     /// True when this extension can make use of Full Disk Access (e.g. to read
     /// Safari's TCC-protected bookmarks). The grant stays optional — the
     /// extension degrades gracefully without it.
-    var requiresFullDiskAccess: Bool { declaredPermissions.contains("full-disk-access") }
+    package var requiresFullDiskAccess: Bool { declaredPermissions.contains("full-disk-access") }
 }
 
 /// `[extension.host]` — version gating.
-struct HostRequirement: Codable, Sendable, Equatable {
-    let min_version: String   // semver floor; host refuses to load if below
-    let api_level: Int        // integer API level the extension targets
+package struct HostRequirement: Codable, Sendable, Equatable {
+    package let min_version: String   // semver floor; host refuses to load if below
+    package let api_level: Int        // integer API level the extension targets
     /// Opt-in: this extension needs a RESIDENT VM on the keystroke path to run
     /// synchronous `hs.eventtap`-style per-event callbacks (see EventTapHost).
     /// Absent/false (the default) = no resident VM, zero hot-path cost. Only the
     /// hammerspoon-compat shim sets this; the host still builds the VM lazily and
     /// only if the loaded config actually registers a running tap.
-    let event_taps: Bool?     // nil == false
+    package let event_taps: Bool?     // nil == false
 }
 
 /// #2658: `[extension.native]` (docs/extension-api-v2.md section 2, "One extension in both tiers"): the bundle ids of
@@ -136,25 +136,25 @@ struct HostRequirement: Codable, Sendable, Equatable {
 /// is optional; Add an App… checks only the ones given (ModeBAddFlow.candidate).
 /// Lenient as ManifestGrants: a value that is not a table, or a field that is not a string, reads as absent and never
 /// fails the manifest.
-struct NativeHalf: Codable, Sendable, Equatable {
-    var appex: String?
-    var app: String?
-    var team_id: String?
+package struct NativeHalf: Codable, Sendable, Equatable {
+    package var appex: String?
+    package var app: String?
+    package var team_id: String?
     /// #2632: the resident helper, a path relative to the app bundle (`helper = "Contents/Helpers/BoardHelper"`). The
     /// app's own manifest wins when it names one too (ExtensionRegistry.helperSpecs); checked at every start
     /// (ExtensionHelperPath).
-    var helper: String?
+    package var helper: String?
 
-    enum CodingKeys: String, CodingKey { case appex, app, team_id, helper }
+    package enum CodingKeys: String, CodingKey { case appex, app, team_id, helper }
 
-    init(appex: String? = nil, app: String? = nil, team_id: String? = nil, helper: String? = nil) {
+    package init(appex: String? = nil, app: String? = nil, team_id: String? = nil, helper: String? = nil) {
         self.appex = appex
         self.app = app
         self.team_id = team_id
         self.helper = helper
     }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return }
         appex = (try? c.decodeIfPresent(String.self, forKey: .appex)) ?? nil
         app = (try? c.decodeIfPresent(String.self, forKey: .app)) ?? nil
@@ -163,86 +163,76 @@ struct NativeHalf: Codable, Sendable, Equatable {
     }
 
     /// The bundle ids an app may carry to be this half: `app` and `appex`, those given.
-    var bundleIDs: [String] { [app, appex].compactMap { $0 } }
+    package var bundleIDs: [String] { [app, appex].compactMap { $0 } }
 }
 
 /// `[extension.entry]` — Lua entry point, loaded lazily on first activation.
-struct EntryPoint: Codable, Sendable, Equatable {
-    let main: String          // e.g. "init.lua"
+package struct EntryPoint: Codable, Sendable, Equatable {
+    package let main: String          // e.g. "init.lua"
 }
 
 /// `[extension.activation]` — lazy-load triggers.
-struct Activation: Codable, Sendable, Equatable {
+package struct Activation: Codable, Sendable, Equatable {
     /// Non-command triggers (commands/settings auto-generate implicit triggers).
-    let on_event: [String]?
+    package let on_event: [String]?
     /// Eager load at startup (reserved for core; discouraged).
-    let eager: Bool?
+    package let eager: Bool?
 
-    var events: [String] { on_event ?? [] }
-    var isEager: Bool { eager ?? false }
+    package var events: [String] { on_event ?? [] }
+    package var isEager: Bool { eager ?? false }
 }
 
 /// `[contributes]` — declarative contribution points.
-struct Contributes: Codable, Sendable, Equatable {
-    let commands: [CommandContribution]?
-    let keybindings: [KeybindingContribution]?
-    let views: [ViewContribution]?
+package struct Contributes: Codable, Sendable, Equatable {
+    package let commands: [CommandContribution]?
+    package let keybindings: [KeybindingContribution]?
+    package let views: [ViewContribution]?
     /// Pluggable Settings sections (own sidebar entry or inline), rendered natively
     /// from a declarative spec — static manifest `controls` and/or a dynamic render
     /// hook. See EXTENSION_SETTINGS_SPEC.md.
-    let settings_sections: [SettingsSection]?
+    package let settings_sections: [SettingsSection]?
     /// Dynamic-placeholder names this extension supplies to the snippet engine.
-    let placeholders: [PlaceholderContribution]?
+    package let placeholders: [PlaceholderContribution]?
     /// Native events this extension wants delivered to a named Lua handler. The
     /// host owns the watcher; the handler is invoked (off-main, serialized) with a
     /// JSON payload string. See `EventSubscription` and the stateless event model
     /// in .omc/plans/hammerspoon-parity-host-api.md.
-    let events: [EventSubscription]?
+    package let events: [EventSubscription]?
     /// Color themes this extension contributes. Each points at a theme.json file
     /// (relative to the extension dir) with a flat color-token map. Declarative
     /// data only — selecting a theme never spawns the extension's Lua VM.
-    let themes: [ThemeContribution]?
+    package let themes: [ThemeContribution]?
     /// #872: `[contributes.kit]`, an Agent Kit (spec 4.2), kept as the raw TOML table. Decoding it
     /// never fails; `KitManifest.parse` and `KitValidator` refuse a bad kit with a reason.
-    let kit: KitTOML?
+    package let kit: KitTOML?
     /// #1564 (X7): `[[contributes.xrefs]]`, X-ray ref rules. Decoding never fails; XrayExtensionRefs.compile refuses a
     /// bad rule with one load-log line and the rest of the extension loads.
-    let xrefs: XrefList?
+    package let xrefs: XrefList?
 
-    var allCommands: [CommandContribution] { commands ?? [] }
-    var allKeybindings: [KeybindingContribution] { keybindings ?? [] }
-    var allViews: [ViewContribution] { views ?? [] }
+    package var allCommands: [CommandContribution] { commands ?? [] }
+    package var allKeybindings: [KeybindingContribution] { keybindings ?? [] }
+    package var allViews: [ViewContribution] { views ?? [] }
     /// #2619: the extension's panel views (the only kind wired), in manifest order.
-    var panelViews: [ViewContribution] { allViews.filter { $0.kind == .panel } }
-    /// #2619: one load-log line per view that is not wired yet (sidebar, overlay) and per panel field that was
-    /// ignored or corrected. menu-bar views are left as they were (no line).
-    var viewWarnings: [String] {
-        allViews.flatMap { v -> [String] in
-            switch v.kind {
-            case .sidebar, .overlay: return ["view \(v.id): kind \"\(v.kind.rawValue)\" is not supported yet; the view does nothing"]
-            case .panel: return v.panelWarnings
-            case .menuBar: return []
-            }
-        }
-    }
+    package var panelViews: [ViewContribution] { allViews.filter { $0.kind == .panel } }
+    // #2687: `viewWarnings` stays in ProsperApp (ExtensionPanels.swift): a panel's warnings read its hotkey (KeyCombo).
     /// #1440: the id "kit" is the kit pane's own tab ("ext:<id>|kit", settingsKitTabID), compared exactly as that tab id
     /// is formed (no case folding or trimming). A section with it is dropped, the rest of the extension loads.
-    static let kitSectionID = "kit"
-    var allSettingsSections: [SettingsSection] { (settings_sections ?? []).filter { $0.id != Self.kitSectionID } }
-    var settingsSectionWarnings: [String] {
+    package static let kitSectionID = "kit"
+    package var allSettingsSections: [SettingsSection] { (settings_sections ?? []).filter { $0.id != Self.kitSectionID } }
+    package var settingsSectionWarnings: [String] {
         (settings_sections ?? []).contains { $0.id == Self.kitSectionID }
             ? ["settings section \"kit\" ignored (that id is the kit pane's own tab)"] : []
     }
-    var allPlaceholders: [PlaceholderContribution] { placeholders ?? [] }
-    var allEvents: [EventSubscription] { events ?? [] }
-    var allThemes: [ThemeContribution] { themes ?? [] }
+    package var allPlaceholders: [PlaceholderContribution] { placeholders ?? [] }
+    package var allEvents: [EventSubscription] { events ?? [] }
+    package var allThemes: [ThemeContribution] { themes ?? [] }
 
     /// #726: the commands this manifest offers to the phone, in manifest order.
-    var phoneCommands: [CommandContribution] { allCommands.filter(\.isPhoneCommand) }
+    package var phoneCommands: [CommandContribution] { allCommands.filter(\.isPhoneCommand) }
 
     /// #726: one line per ignored phone key, for the load log. A refused command still loads
     /// for the palette; it just never reaches the phone.
-    var phoneWarnings: [String] {
+    package var phoneWarnings: [String] {
         allCommands.compactMap { c in
             if c.phone == true, let why = c.phoneRefusal {
                 return "command \(c.id): phone = true ignored (\(why))"
@@ -257,16 +247,16 @@ struct Contributes: Codable, Sendable, Equatable {
 
 /// #1564: the `[[contributes.xrefs]]` array as TOML gave it. A value that is not an array decodes as no rows with
 /// `notAList` set, so the extension still loads.
-struct XrefList: Codable, Sendable, Equatable {
-    var rows: [XrefContribution] = []
-    var notAList = false
+package struct XrefList: Codable, Sendable, Equatable {
+    package var rows: [XrefContribution] = []
+    package var notAList = false
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         guard var u = try? decoder.unkeyedContainer() else { notAList = true; return }
         while !u.isAtEnd { rows.append(try u.decode(XrefContribution.self)) }   // XrefContribution's init never throws
     }
 
-    func encode(to encoder: Encoder) throws {
+    package func encode(to encoder: Encoder) throws {
         var u = encoder.unkeyedContainer()
         try u.encode(contentsOf: rows)
     }
@@ -275,19 +265,19 @@ struct XrefList: Codable, Sendable, Equatable {
 /// #1564: one `[[contributes.xrefs]]` row (spec v2.1 2.6), each field kept as TOML gave it. Decoding never throws: a
 /// field of a type TOMLValue does not take (an array, a table) is named in `unreadable`, a row that is not a table
 /// sets `notATable`. XrayExtensionRefs.compile turns the row into a rule or a refusal.
-struct XrefContribution: Codable, Sendable, Equatable {
-    var id: TOMLValue?
-    var template: TOMLValue?
-    var label: TOMLValue?
-    var in_code: TOMLValue?
-    var handler: TOMLValue?
-    var timeout: TOMLValue?
-    var unreadable: [String] = []
-    var notATable = false
+package struct XrefContribution: Codable, Sendable, Equatable {
+    package var id: TOMLValue?
+    package var template: TOMLValue?
+    package var label: TOMLValue?
+    package var in_code: TOMLValue?
+    package var handler: TOMLValue?
+    package var timeout: TOMLValue?
+    package var unreadable: [String] = []
+    package var notATable = false
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case id, template, label, in_code, handler, timeout }
+    package enum CodingKeys: String, CodingKey, CaseIterable { case id, template, label, in_code, handler, timeout }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { notATable = true; return }
         func value(_ k: CodingKeys) -> TOMLValue? { (try? c.decodeIfPresent(TOMLValue.self, forKey: k)) ?? nil }
         id = value(.id); template = value(.template); label = value(.label)
@@ -299,11 +289,11 @@ struct XrefContribution: Codable, Sendable, Equatable {
 /// One `[[contributes.themes]]` row: a selectable color theme. `path` is a theme
 /// JSON file (relative to the extension directory) holding `{ appearance, colors,
 /// assets }`. See Theme/Theme.swift (`ThemeSpec`) and extensions.md.
-struct ThemeContribution: Codable, Sendable, Equatable {
-    let id: String         // globally unique theme id (reverse-DNS recommended)
-    let title: String
-    let path: String       // theme.json, relative to the extension dir
-    let appearance: String? // "dark" (default) | "light" — selector hint
+package struct ThemeContribution: Codable, Sendable, Equatable {
+    package let id: String         // globally unique theme id (reverse-DNS recommended)
+    package let title: String
+    package let path: String       // theme.json, relative to the extension dir
+    package let appearance: String? // "dark" (default) | "light" — selector hint
 }
 
 /// One `[[contributes.events]]` row: a native event name the host delivers to a
@@ -316,9 +306,9 @@ struct ThemeContribution: Codable, Sendable, Equatable {
 /// (`{locked}`), `clipboard.changed` (`{kind, text}` — `text` only for
 /// `kind == "text"`, capped at 8 KB), plus `timer.fired` delivered by the durable
 /// scheduler.
-struct EventSubscription: Codable, Sendable, Equatable {
-    let event: String
-    let handler: String       // Lua global invoked with the event payload (JSON string)
+package struct EventSubscription: Codable, Sendable, Equatable {
+    package let event: String
+    package let handler: String       // Lua global invoked with the event payload (JSON string)
 }
 
 /// A custom dynamic-placeholder an extension contributes to the snippet engine
@@ -327,59 +317,59 @@ struct EventSubscription: Codable, Sendable, Equatable {
 /// (a Lua global, invoked with the raw token spec) on the async lane; the
 /// returned string replaces the token. Resolved off the keystroke hot path —
 /// only when a snippet actually uses the placeholder.
-struct PlaceholderContribution: Codable, Sendable, Equatable {
-    let name: String          // token name, without braces (e.g. "weather")
-    let title: String?
-    let handler: String       // Lua global invoked with the raw token spec
+package struct PlaceholderContribution: Codable, Sendable, Equatable {
+    package let name: String          // token name, without braces (e.g. "weather")
+    package let title: String?
+    package let handler: String       // Lua global invoked with the raw token spec
 }
 
 /// How a command surfaces and what the host prepares before running it.
-enum CommandMode: String, Codable, Sendable {
+package enum CommandMode: String, Codable, Sendable {
     case view                       // pushes a declarative view
     case noView = "no-view"         // side effect only
     case background                 // scheduled/background job
 }
 
-struct CommandContribution: Codable, Sendable, Equatable {
-    let id: String
-    let title: String
-    let description: String?
-    let mode: CommandMode
-    let icon: String?
-    let keywords: [String]?
+package struct CommandContribution: Codable, Sendable, Equatable {
+    package let id: String
+    package let title: String
+    package let description: String?
+    package let mode: CommandMode
+    package let icon: String?
+    package let keywords: [String]?
     /// Cheap router pre-filter: a regex the query must match before the
     /// extension's Lua handler is invoked (keeps hot dispatch native).
-    let match: String?
+    package let match: String?
     /// Optional runner-mode trigger. When the user types this leading prefix in
     /// the universal launcher (e.g. `"ql "`), the runner locks into this command
     /// as a mode — showing `title`/`icon` as the mode chip and stripping the
     /// prefix from the visible query, exactly like the built-in `l `/`o ` modes.
     /// Manifest-declared so extensions own their trigger without host code edits.
-    let prefix: String?
+    package let prefix: String?
     /// Additional runner-mode prefixes that all lock this same command (aliases of
     /// `prefix`, e.g. Translate's `l ` primary + `t ` alias). Each produces its own
     /// mode trigger; `prefix` remains the canonical one restored before the handler.
-    let prefixes: [String]?
+    package let prefixes: [String]?
     /// Context expression controlling palette visibility (empty = always).
-    let when: String?
+    package let when: String?
     /// Host capabilities this command needs before it can run. Currently only
     /// `"model"` is recognized: a command that declares it is excluded from the
     /// command runner until the local AI model is downloaded AND loaded — without
     /// touching the extension's enabled state. Once the model is ready the command
     /// surfaces automatically.
-    let requires: [String]?
+    package let requires: [String]?
     /// When true this command does not produce an inline result — it OPENS a window
     /// (via `host.window.open`). The runner surfaces it as a selectable launcher row
     /// and only invokes the handler on Enter, instead of auto-running it on every
     /// keystroke. Lets an extension ship a "command that launches a UI" (ADR-002).
-    let launches_window: Bool?
+    package let launches_window: Bool?
 
     /// When true a locked runner mode for this command RUNS on an empty query (so a
     /// `no-view` command that renders a listing — e.g. Bookmarks — lists everything
     /// the moment its mode opens, then filters as the user types). Without it the
     /// runner clears the result for an empty field (the right default for a scalar
     /// no-view command like Translate, which has nothing to show for empty input).
-    let list_on_empty: Bool?
+    package let list_on_empty: Bool?
 
     /// When true, picking this command from the launcher's discovery list (matched
     /// by extension/command name or keyword) RUNS the handler immediately rather
@@ -391,7 +381,7 @@ struct CommandContribution: Codable, Sendable, Equatable {
     /// note the row itself can surface via a fuzzy/subsequence match, so reserve
     /// this flag for non-destructive actions (toggles, status). Window-launching
     /// commands ignore this (they always open their window on select).
-    let runs_on_select: Bool?
+    package let runs_on_select: Bool?
 
     /// When true, the rows this command lists for a bare prefix are STABLE,
     /// individually addressable targets — so Settings › Shortcuts expands the
@@ -404,18 +394,18 @@ struct CommandContribution: Codable, Sendable, Equatable {
     /// come and go, Bookmarks lists thousands of entries, and Snippets' row
     /// titles are the snippet bodies themselves. Binding those would either fill
     /// the picker with noise or hand the user a shortcut that no longer resolves.
-    let bindable_items: Bool?
+    package let bindable_items: Bool?
 
     /// #726: offer this command on the phone's Commands screen (Remote Terminal). Only a
     /// user or marketplace extension's flag counts (system commands reach the phone through
     /// DchCommandOps.allowlist alone), and only after the user allows the extension on iPhone.
-    let phone: Bool?
+    package let phone: Bool?
     /// #726: the phone's argument hint (e.g. "2+2"); absent = tap to run with no argument.
-    let phone_argument: String?
+    package let phone_argument: String?
 
     /// #726: why a `phone = true` command can't run on the phone, or nil. The phone shows one
     /// line of text: no window, no model load, no view tree or listing.
-    var phoneRefusal: String? {
+    package var phoneRefusal: String? {
         if launchesWindow { return "launches_window" }
         if requiresModel { return "requires model" }
         if mode != .noView { return "mode \"\(mode.rawValue)\"" }
@@ -424,62 +414,62 @@ struct CommandContribution: Codable, Sendable, Equatable {
     }
 
     /// #726: declared for the phone and allowed there.
-    var isPhoneCommand: Bool { phone == true && phoneRefusal == nil }
+    package var isPhoneCommand: Bool { phone == true && phoneRefusal == nil }
 
     /// #726: the hint the phone shows; "" counts as none.
-    var phoneArgument: String? { phone_argument.flatMap { $0.isEmpty ? nil : $0 } }
+    package var phoneArgument: String? { phone_argument.flatMap { $0.isEmpty ? nil : $0 } }
 
     /// True when this command depends on the local AI model (`host.llm`).
-    var requiresModel: Bool { (requires ?? []).contains("model") }
+    package var requiresModel: Bool { (requires ?? []).contains("model") }
 
     /// True when discovery-list selection should run the handler immediately
     /// instead of entering the locked input mode (see `runs_on_select`).
-    var runsOnSelect: Bool { runs_on_select ?? false }
+    package var runsOnSelect: Bool { runs_on_select ?? false }
 
     /// True when the locked mode should invoke the handler on an empty query to list
     /// all entries (see `list_on_empty`).
-    var listsOnEmpty: Bool { list_on_empty ?? false }
+    package var listsOnEmpty: Bool { list_on_empty ?? false }
 
     /// True when invoking this command opens its own window rather than returning
     /// an inline result (see `launches_window`).
-    var launchesWindow: Bool { launches_window ?? false }
+    package var launchesWindow: Bool { launches_window ?? false }
 
     /// True when each listed row is its own bindable shortcut target (see
     /// `bindable_items`). Requires `list_on_empty` — without it there is no bare
     /// listing to enumerate.
-    var bindableItems: Bool { (bindable_items ?? false) && listsOnEmpty }
+    package var bindableItems: Bool { (bindable_items ?? false) && listsOnEmpty }
 
     /// All runner-mode prefixes for this command: the canonical `prefix` plus any
     /// `prefixes` aliases. Empty when the command declares no prefix.
-    var allPrefixes: [String] { (prefix.map { [$0] } ?? []) + (prefixes ?? []) }
+    package var allPrefixes: [String] { (prefix.map { [$0] } ?? []) + (prefixes ?? []) }
 }
 
-struct KeybindingContribution: Codable, Sendable, Equatable {
-    let command: String
-    let key: String
-    let when: String?
+package struct KeybindingContribution: Codable, Sendable, Equatable {
+    package let command: String
+    package let key: String
+    package let when: String?
 }
 
 /// A pluggable Settings section an extension contributes. Either a list of static
 /// `controls` (host-rendered + host-persisted to `host.prefs`) and/or `dynamic`
 /// to drive it from the extension's `settings_render`/`settings_action` handlers.
-struct SettingsSection: Codable, Sendable, Equatable {
-    let id: String
-    let title: String
-    let icon: String?
-    let accent: String?
-    let subtitle: String?
-    let placement: String?            // "sidebar" (default) | "inline"
-    let dynamic: Bool?
-    let controls: [SettingsControl]?
+package struct SettingsSection: Codable, Sendable, Equatable {
+    package let id: String
+    package let title: String
+    package let icon: String?
+    package let accent: String?
+    package let subtitle: String?
+    package let placement: String?            // "sidebar" (default) | "inline"
+    package let dynamic: Bool?
+    package let controls: [SettingsControl]?
 
-    var isInline: Bool { (placement ?? "sidebar") == "inline" }
-    var isDynamic: Bool { dynamic ?? false }
-    var allControls: [SettingsControl] { controls ?? [] }
+    package var isInline: Bool { (placement ?? "sidebar") == "inline" }
+    package var isDynamic: Bool { dynamic ?? false }
+    package var allControls: [SettingsControl] { controls ?? [] }
 }
 
 /// One control in a Tier-A (static) settings section.
-enum SettingsControlKind: String, Codable, Sendable {
+package enum SettingsControlKind: String, Codable, Sendable {
     case group, toggle, text, secret, number, stepper
     case enumeration = "enum"
     case path, info, permission, button, link
@@ -491,36 +481,36 @@ enum SettingsControlKind: String, Codable, Sendable {
     case shortcut
 }
 
-struct SettingsControl: Codable, Sendable, Equatable {
-    let kind: SettingsControlKind
-    let key: String?                  // host.prefs key (value controls)
-    let title: String?
-    let subtitle: String?
-    let `default`: TOMLValue?
-    let values: [String]?
-    let value_labels: [String]?
-    let placeholder: String?
-    let footer: String?               // group footer
-    let id: String?                   // button action id (dispatched to Lua)
-    let action: String?               // button native verb: "reveal" | "open-url" | "lua"
-    let url: String?                  // link / open-url target
-    let file: String?                 // reveal target path
-    let name: String?                 // permission name
-    let style: String?                // "neon" | "borderless" | "destructive"
-    let min: Double?
-    let max: Double?
-    let step: Double?
-    let visible_when: String?         // pref key (truthy) gating this control's visibility
+package struct SettingsControl: Codable, Sendable, Equatable {
+    package let kind: SettingsControlKind
+    package let key: String?                  // host.prefs key (value controls)
+    package let title: String?
+    package let subtitle: String?
+    package let `default`: TOMLValue?
+    package let values: [String]?
+    package let value_labels: [String]?
+    package let placeholder: String?
+    package let footer: String?               // group footer
+    package let id: String?                   // button action id (dispatched to Lua)
+    package let action: String?               // button native verb: "reveal" | "open-url" | "lua"
+    package let url: String?                  // link / open-url target
+    package let file: String?                 // reveal target path
+    package let name: String?                 // permission name
+    package let style: String?                // "neon" | "borderless" | "destructive"
+    package let min: Double?
+    package let max: Double?
+    package let step: Double?
+    package let visible_when: String?         // pref key (truthy) gating this control's visibility
 
-    var controlStyle: String { style ?? "neon" }
+    package var controlStyle: String { style ?? "neon" }
 
-    enum CodingKeys: String, CodingKey {
+    package enum CodingKeys: String, CodingKey {
         case kind, key, title, subtitle, `default`, values, value_labels
         case placeholder, footer, id, action, url, file, name, style
         case min, max, step, visible_when
     }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kind = try c.decode(SettingsControlKind.self, forKey: .kind)
         key = try c.decodeIfPresent(String.self, forKey: .key)
@@ -554,7 +544,7 @@ struct SettingsControl: Codable, Sendable, Equatable {
     }
 }
 
-enum ViewKind: String, Codable, Sendable {
+package enum ViewKind: String, Codable, Sendable {
     case sidebar, panel, overlay
     case menuBar = "menu-bar"
 }
@@ -562,24 +552,24 @@ enum ViewKind: String, Codable, Sendable {
 /// One `[[contributes.views]]` row. #2619: only `kind = "panel"` is wired (host.panel.*, ExtensionPanels.swift);
 /// `size`, `hotkey` and `anchor` are read for a panel only. Decoding the three never fails: a value that is not a
 /// string is named in `unreadable` (one load-log line each) and read as absent.
-struct ViewContribution: Codable, Sendable, Equatable {
-    let id: String
-    let title: String
-    let kind: ViewKind
-    let icon: String?
-    let when: String?
+package struct ViewContribution: Codable, Sendable, Equatable {
+    package let id: String
+    package let title: String
+    package let kind: ViewKind
+    package let icon: String?
+    package let when: String?
     /// #2619: "WxH" in points (minimum 320x240); see `panelSize`.
-    var size: String?
+    package var size: String?
     /// #2619: a keybinding string ("ctrl+opt+b") that toggles the panel; listed and rebindable in Settings > Shortcuts.
-    var hotkey: String?
+    package var hotkey: String?
     /// #2619: "top" (a drop-down at the top centre of the active screen) or "center" (the default).
-    var anchor: String?
+    package var anchor: String?
     /// #2619: the new fields present with a value that is not a string.
-    var unreadable: [String] = []
+    package var unreadable: [String] = []
 
-    enum CodingKeys: String, CodingKey { case id, title, kind, icon, when, size, hotkey, anchor }
+    package enum CodingKeys: String, CodingKey { case id, title, kind, icon, when, size, hotkey, anchor }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         title = try c.decode(String.self, forKey: .title)
@@ -595,13 +585,13 @@ struct ViewContribution: Codable, Sendable, Equatable {
 }
 
 /// A heterogeneous default value for a setting (string / number / bool).
-enum TOMLValue: Codable, Sendable, Equatable {
+package enum TOMLValue: Codable, Sendable, Equatable {
     case string(String)
     case int(Int)
     case double(Double)
     case bool(Bool)
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
         if let b = try? c.decode(Bool.self) { self = .bool(b); return }
         if let i = try? c.decode(Int.self) { self = .int(i); return }
@@ -611,7 +601,7 @@ enum TOMLValue: Codable, Sendable, Equatable {
             in: c, debugDescription: "unsupported TOML default value type")
     }
 
-    func encode(to encoder: Encoder) throws {
+    package func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         switch self {
         case .string(let s): try c.encode(s)
@@ -621,7 +611,7 @@ enum TOMLValue: Codable, Sendable, Equatable {
         }
     }
 
-    var stringValue: String {
+    package var stringValue: String {
         switch self {
         case .string(let s): return s
         case .int(let i): return String(i)

@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import XCTest
 import CoreGraphics
 import AppKit

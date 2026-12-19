@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Darwin
 import ProsperEngineKernel
 import Foundation

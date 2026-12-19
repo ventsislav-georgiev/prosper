@@ -1,3 +1,4 @@
+import ProsperEngineKernel
 import ProsperSnippets
 import ProsperClipboard
 import ProsperLauncher

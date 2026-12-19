@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import Combine
 import Darwin
 import XCTest
