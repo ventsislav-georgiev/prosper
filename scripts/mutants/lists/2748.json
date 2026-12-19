@@ -1,0 +1,41 @@
+{
+  "entry": 2748,
+  "filter": "EngineExtensionHostServicesFSTimerTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_base_reset_keeps_watches",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "            ExtensionFSWatch.shared.removeAll(extensionID: extensionID)\n            ExtensionTakeOwners.shared.removeAll(extensionID)",
+      "new": "            ExtensionTakeOwners.shared.removeAll(extensionID)",
+      "expect": "killed"
+    },
+    {
+      "name": "m2_base_reset_keeps_owners",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "            ExtensionTakeOwners.shared.removeAll(extensionID)\n        }",
+      "new": "        }",
+      "expect": "killed"
+    },
+    {
+      "name": "m3_live_skips_base_reset",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "        base.resetResources(extensionID: extensionID)\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "m4_timer_undo_owner_dropped",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "timers.cancel(extID: extensionID, id: id, owner: owner)",
+      "new": "timers.cancel(extID: extensionID, id: id)",
+      "expect": "killed"
+    },
+    {
+      "name": "m5_unwatch_mark_on_main",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "        let key = ExtensionFSWatch.markUnwatch(extensionID: extensionID, path: path)\n        Task { @MainActor in ExtensionFSWatch.shared.finishUnwatch(key: key) }",
+      "new": "        Task { @MainActor in ExtensionFSWatch.shared.finishUnwatch(key: ExtensionFSWatch.markUnwatch(extensionID: extensionID, path: path)) }",
+      "expect": "killed"
+    }
+  ]
+}

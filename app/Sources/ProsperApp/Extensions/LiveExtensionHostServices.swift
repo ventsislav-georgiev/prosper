@@ -22,7 +22,8 @@ import ProsperCore
 /// `@unchecked Sendable`: the only mutable shared state is `UserDefaults`
 /// (thread-safe); all AppKit/MainActor access is funnelled through `mainSync`.
 /// #2746 (OQ-257): the engine's working calls (epoch, prefs, http, the directory listing, the address candidates,
-/// host.log; #2747: host.shell and host.process) come from `base`, EngineExtensionHostServices; this type writes only
+/// host.log; #2747: host.shell and host.process; #2748: host.fs, host.timer, the take owners and the engine's part of
+/// resetResources) come from `base`, EngineExtensionHostServices; this type writes only
 /// what Prosper answers itself.
 final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
 
@@ -541,25 +542,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         }
     }
 
-    // MARK: Durable timers (host.timer → TimerScheduler)
-
-    func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String) {
-        TimerScheduler.shared.schedule(extID: extensionID, id: id, every: every,
-                                       seconds: seconds, handler: handler)
-    }
-
-    func timerCancel(extensionID: String, id: String) {
-        TimerScheduler.shared.cancel(extID: extensionID, id: id)
-    }
-
-    // #1550: the take forms (see ExtensionHostServices): the owner is recorded with the take, the undo checks it.
-    func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int) {
-        TimerScheduler.shared.schedule(extID: extensionID, id: id, every: every, seconds: seconds, handler: handler, owner: owner)
-    }
-
-    func timerCancel(extensionID: String, id: String, owner: Int) {
-        TimerScheduler.shared.cancel(extID: extensionID, id: id, owner: owner)
-    }
+    // Durable timers (#2748): `base` answers host.timer, both take forms and host.timer.scheduled, over
+    // TimerScheduler.shared.
 
     // MARK: Environment (host.log is the base's, with Prosper's logger)
 
@@ -858,7 +842,9 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         }
     }
 
+    /// #2748: `base` first (the fs watches and every take owner under the id), then what Prosper holds itself.
     func resetResources(extensionID: String) {
+        base.resetResources(extensionID: extensionID)
         let hadLid = ExtensionResources.shared.releaseAll(extID: extensionID)
         // Route through the SAME serial chain as set_disable_lid_sleep so this
         // teardown release is ordered against the extension's own applies. On a
@@ -876,8 +862,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
             ExtensionKeyRules.shared.removeRules(extensionID: extensionID)
             // #1242: after the teardown returned (the record is off, or rebuilt by a reset), so the probe sees it.
             EventTapHost.shared.refreshIfDeclares(extensionID: extensionID)
-            ExtensionFSWatch.shared.removeAll(extensionID: extensionID)
-            ExtensionTakeOwners.shared.removeAll(extensionID)
         }
     }
 
@@ -1022,35 +1006,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         return mainSync { FallbackSearchStore.shared.merge(discovered) }
     }
 
-    func fsExists(_ path: String) -> Bool { FSReads.exists(path) }
-    func fsAttributesJSON(_ path: String) -> String { FSReads.attributesJSON(path) }
-    func fsRead(_ path: String) -> String? { FSReads.read(path) }
-    func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) {
-        Task { @MainActor in
-            ExtensionFSWatch.shared.watch(extensionID: extensionID, path: path, handler: handler, hideSecrets: hideSecrets)
-        }
-    }
-    func fsUnwatch(extensionID: String, path: String) {
-        // #983: marked on the caller's lane, so no run of the watch starts once host.fs.unwatch returns.
-        let key = ExtensionFSWatch.markUnwatch(extensionID: extensionID, path: path)
-        Task { @MainActor in ExtensionFSWatch.shared.finishUnwatch(key: key) }
-    }
-
-    func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool, owner: Int) {
-        Task { @MainActor in
-            ExtensionTakeOwners.shared.claim(extensionID, "fs", path, owner: owner)
-            ExtensionFSWatch.shared.watch(extensionID: extensionID, path: path, handler: handler, hideSecrets: hideSecrets)
-        }
-    }
-
-    /// The undo of a retired take: decided on main with the watch itself, so the #983 lane mark is not needed
-    /// (the retired call's later runs are refused by its epoch anyway).
-    func fsUnwatch(extensionID: String, path: String, owner: Int) {
-        Task { @MainActor in
-            guard ExtensionTakeOwners.shared.release(extensionID, "fs", path, owner: owner) else { return }
-            ExtensionFSWatch.shared.unwatch(extensionID: extensionID, path: path)
-        }
-    }
+    // host.fs (#2748): `base` answers the reads, the watch with its #983 lane mark, and both take forms.
 
     // MARK: Notifications
 
@@ -1076,39 +1032,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
             return MainActor.assumeIsolated(body)
         }
         return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
-    }
-}
-
-/// #1550: who took each (id, kind, key) of the main-actor stores (menu bar items, key rule sets, fs watches): the
-/// generation of the call whose take holds it. Read and written in the same main-actor turn as the store change, so
-/// a take and an undo cannot interleave. Explicit removes leave the entry: an undo then finds nothing to release.
-@MainActor
-final class ExtensionTakeOwners {
-    static let shared = ExtensionTakeOwners()
-    private var owners: [String: Int] = [:]
-
-    private static func key(_ id: String, _ kind: String, _ key: String) -> String { "\(id)\u{1}\(kind)\u{1}\(key)" }
-
-    func claim(_ id: String, _ kind: String, _ key: String, owner: Int) { owners[Self.key(id, kind, key)] = owner }
-
-    /// True (and forgotten) only while `owner` still holds the key; false leaves a later generation's take alone.
-    func release(_ id: String, _ kind: String, _ key: String, owner: Int) -> Bool {
-        let k = Self.key(id, kind, key)
-        guard owners[k] == owner else { return false }
-        owners[k] = nil
-        return true
-    }
-
-    /// Teardown: everything under the id, whoever took it.
-    func removeAll(_ id: String) {
-        for k in owners.keys where k.hasPrefix("\(id)\u{1}") { owners[k] = nil }
-    }
-}
-
-/// The live `host.timer.scheduled` (#1165). #2731: moved here from TimerScheduler.swift (now in ProsperExtensions).
-extension LiveExtensionHostServices {
-    func timerIsScheduled(extensionID: String, id: String) -> Bool {
-        TimerScheduler.shared.isScheduled(extID: extensionID, id: id)
     }
 }
 

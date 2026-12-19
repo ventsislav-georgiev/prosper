@@ -21,7 +21,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
     static let extensionsFiles = ["EngineExtensionHostServices.swift", "ExtensionAuditLog.swift", "ExtensionConfigOps.swift", "ExtensionGrants.swift",
                                   "ExtensionHTTP.swift", "ExtensionHostAPI.swift", "ExtensionHostServicesForwarding.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
                                   "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionPrefs.swift", "ExtensionRegistry.swift", "ExtensionSerialChain.swift",
-                                  "ExtensionSettingsModel.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
+                                  "ExtensionSettingsModel.swift", "ExtensionTakeOwners.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
                                   "ManagedConfigOwner.swift", "MarketListingRefusal.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
                              "ExtensionGrantStore", "LoadedExtension", "ExtensionLoadError", "ExtensionLoader",
@@ -44,6 +44,8 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                              "ExtensionLuaFeedReading", "ExtensionLuaFeedEntry", "ExtensionSerialChain", "ShellExit",
                              // #2746: the engine's working services, the forwarding port, prefs names and host.http.
                              "EngineExtensionHostServices", "ExtensionHostServicesForwarding", "ExtensionPrefs", "ExtensionHTTP",
+                             // #2748: the take owners of the main-actor stores (menu bar items, key rules, fs watches).
+                             "ExtensionTakeOwners",
                              // #2733: the registry core and its ports.
                              "ExtensionRecord", "ExtensionError", "ExtensionInstallID", "AsyncExtensionRuntimes", "ExtensionRegistry",
                              "ExtensionNativeIdentities", "NoNativeIdentities", "ExtensionManagedConfig", "ExtensionLedgerPathClearing",

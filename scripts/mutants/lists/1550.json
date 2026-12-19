@@ -39,14 +39,14 @@
   },
   {
    "name": "main-owner-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionTakeOwners.swift",
    "old": "        guard owners[k] == owner else { return false }",
    "new": "        guard owners[k] == owner || true else { return false }",
    "expect": "killed"
   },
   {
    "name": "main-teardown-keeps",
-   "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionTakeOwners.swift",
    "old": "        for k in owners.keys where k.hasPrefix(\"\\(id)\\u{1}\") { owners[k] = nil }",
    "new": "        for k in owners.keys where k.hasPrefix(\"\\(id)\\u{1}\") && false { owners[k] = nil }",
    "expect": "killed"
