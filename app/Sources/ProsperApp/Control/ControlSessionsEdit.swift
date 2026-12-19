@@ -74,18 +74,5 @@ enum ControlSessionsEdit {
     }
 }
 
-extension ControlRegistry {
-    /// #1842: wired in ControlRegistry.standard().
-    static func registerSessionsEdit(_ r: inout ControlRegistry) {
-        let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        r.register(.change(name: "sessions.rename", summary: "Rename a session (its shown title; undo puts the old title back).", args: [
-            "name": name, "to": ControlArg(type: "string", required: true, summary: "the new title"),
-        ]) { _, a in try ControlSessionsEdit.renameSession(a) })
-        r.register(.change(name: "sessions.model", summary: "Switch a Claude session's model (only while idle or done; undo switches back).", args: [
-            "name": name, "model": ControlArg(type: "string", required: true, allowed: AgentModelEffort.aliases),
-        ]) { _, a in try ControlSessionsEdit.switchSession(a, model: true) })
-        r.register(.change(name: "sessions.effort", summary: "Switch a Claude session's effort (only while idle or done; undo switches back).", args: [
-            "name": name, "effort": ControlArg(type: "string", required: true, allowed: AgentModelEffort.levelOrder),
-        ]) { _, a in try ControlSessionsEdit.switchSession(a, model: false) })
-    }
-}
+// #2758: sessions.rename, sessions.model and sessions.effort are registered by DCHControlSessions.registerEdits
+// (ProsperEngine) and served here through AppDCHControlPort (renameSession, switchSession above).

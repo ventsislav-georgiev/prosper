@@ -170,12 +170,7 @@ extension ControlRegistry {
         r.register(.change(name: "island.showGroup", summary: "Show a group tab of the island (by id or name; \"sessions\" for the Sessions tab).", args: [
             "group": ControlArg(type: "string", required: true, summary: "the group's id or name, or sessions"),
         ]) { _, a in try ControlSessionGroups.show(a) })
-        let id = ControlArg(type: "string", required: true, summary: "the History record's id (sessions.history)")
-        r.register(.change(name: "history.pin", summary: "Pin a History record: dch's prune and Clear unpinned keep it.", args: ["id": id]) { _, a in
-            try ControlSessionGroups.pin(a, pinned: true)
-        })
-        r.register(.change(name: "history.unpin", summary: "Unpin a History record.", args: ["id": id]) { _, a in
-            try ControlSessionGroups.pin(a, pinned: false)
-        })
+        // #2758: history.pin and history.unpin are DCHControlSessions.registerEdits' (ProsperEngine), served through
+        // AppDCHControlPort.pin (ControlSessionGroups.pin above).
     }
 }

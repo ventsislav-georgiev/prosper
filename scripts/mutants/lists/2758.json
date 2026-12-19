@@ -1,0 +1,46 @@
+{
+ "entry": "2758",
+ "filter": "EngineControlSessionsTests|ControlSessionsEditTests|ControlSessionGroupsTests|ControlDescribeGoldenTests",
+ "mutants": [
+  {
+   "name": "E1-engine-rename-on-main",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "let failure = await Task.detached(priority: .userInitiated) { backend.rename(key, alias: to) }.value",
+   "new": "let failure = backend.rename(key, alias: to)",
+   "expect": "killed",
+   "note": "testTheEnginePortsStopAndNewRunDchOffMain: dch -m runs on main, the go file waits, the fake writes dch.late (about 3 s)"
+  },
+  {
+   "name": "E2-edit-record-no-sender",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "reg.changeLog?.record(command: name, change: c, sender: reg.sender)",
+   "new": "reg.changeLog?.record(command: name, change: c, sender: name == \"sessions.rename\" ? nil : reg.sender)",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: rename's record has sender nil, not Perf"
+  },
+  {
+   "name": "E3-engine-pin-answers-live",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "        throw DCHControlSessions.notInEngine(pinned ? \"history.pin\" : \"history.unpin\", \"the History records are Prosper's\")",
+   "new": "        return ControlChange(summary: \"r1\", result: .string(\"r1\"))",
+   "expect": "killed",
+   "note": "testTheEnginePortsEditCommands: history.pin answers ok instead of 'history.pin is not in the engine yet'"
+  },
+  {
+   "name": "E4-rename-flag-name-check-dropped",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard !s.name.hasPrefix(\"-\") else { throw ControlError(\"\\(s.title) can't be renamed here: dch would read its name as a flag\") }",
+   "new": "guard true else { throw ControlError(\"\\(s.title) can't be renamed here: dch would read its name as a flag\") }",
+   "expect": "killed",
+   "note": "testTheEnginePortsEditCommands: -x is renamed (dch -m -x Front runs, reply ok) instead of refused before dch"
+  },
+  {
+   "name": "E5-model-runs-effort",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "]) { _, a in try port.switchSession(a, model: true) })",
+   "new": "]) { _, a in try port.switchSession(a, model: false) })",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: port calls show effort twice, no model"
+  }
+ ]
+}

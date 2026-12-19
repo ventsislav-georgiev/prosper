@@ -176,10 +176,10 @@ final class ControlSessionsEditTests: XCTestCase {
 
     @MainActor
     func testTheThreeCommandsAreRegisteredAsChangesWithTheListsAsEnums() throws {
-        var r = ControlRegistry()
-        ControlRegistry.registerSessionsEdit(&r)
-        XCTAssertEqual(r.commands.keys.sorted(), ["sessions.effort", "sessions.model", "sessions.rename"])
-        XCTAssertTrue(r.commands.values.allSatisfy(\.mutates))
+        // #2758: DCHControlSessions.registerEdits registers them (with history.pin/unpin), standard() through the app's port.
+        let r = ControlRegistry.standard()
+        let edits = ["sessions.effort", "sessions.model", "sessions.rename"]
+        XCTAssertTrue(edits.allSatisfy { r.commands[$0]?.mutates == true })
         XCTAssertEqual(r.commands["sessions.model"]?.args["model"]?.allowed, AgentModelEffort.aliases)
         XCTAssertEqual(r.commands["sessions.effort"]?.args["effort"]?.allowed, AgentModelEffort.levelOrder)
         XCTAssertThrowsError(try r.commands["sessions.effort"]?.validate(["name": .string("a"), "effort": .string("huge")]))

@@ -13,7 +13,8 @@ final class EngineControlSessionsTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let dir = "/Users/example/dch"
-    private static let mutating = ["sessions.new", "sessions.stop", "sessions.restart", "sessions.say", "sessions.interrupt"]
+    private static let mutating = ["sessions.new", "sessions.stop", "sessions.restart", "sessions.say", "sessions.interrupt",
+                                         "sessions.rename", "sessions.model", "sessions.effort", "history.pin", "history.unpin"]   // #2758
 
     // MARK: Fakes
 
@@ -55,11 +56,18 @@ final class EngineControlSessionsTests: XCTestCase {
         @MainActor func say(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange { hit("say") }
         @MainActor func interrupt(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange { hit("interrupt") }
         @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON { read("prompt") }
+        @MainActor func rename(_ args: [String: ControlJSON]) async throws -> ControlChange { hit("rename") }
+        @MainActor func switchSession(_ args: [String: ControlJSON], model: Bool) throws -> ControlChange { hit(model ? "model" : "effort") }
+        @MainActor func pin(_ args: [String: ControlJSON], pinned: Bool) throws -> ControlChange { hit(pinned ? "pin" : "unpin") }
     }
 
     private static let args: [String: [String: ControlJSON]] = [
         "sessions.new": ["agent": .string("claude"), "name": .string("web")],
         "sessions.say": ["name": .string("api"), "text": .string("go on")],
+        "sessions.rename": ["name": .string("api"), "to": .string("API two")],   // #2758
+        "sessions.model": ["name": .string("api"), "model": .string("opus")],
+        "sessions.effort": ["name": .string("api"), "effort": .string("high")],
+        "history.pin": ["id": .string("r1")], "history.unpin": ["id": .string("r1")],
     ]
 
     private static func call(_ r: ControlRegistry, _ cmd: String, _ args: [String: ControlJSON]? = nil, from: String? = nil) async -> ControlReply {
@@ -76,13 +84,20 @@ final class EngineControlSessionsTests: XCTestCase {
         var engine = ControlRegistry()
         DCHControl.register(&engine, port: EngineDCHControlPort(state: EngineControlState()))
         let standard = ControlRegistry.standard()
-        XCTAssertEqual(DCHControlSessions.names.count, 7)
+        XCTAssertEqual(DCHControlSessions.names.count, 12)
         for n in DCHControlSessions.names {
             XCTAssertEqual(try engine.describe(command: n), try standard.describe(command: n), n)
             XCTAssertEqual(engine.commands[n]?.mutates, Self.mutating.contains(n), n)
         }
         XCTAssertTrue(engine.commands["sessions.say"]?.runAsync != nil, "#1875: say is awaited for its outcome")
         for n in ["sessions.new", "sessions.stop"] { XCTAssertTrue(engine.commands[n]?.runAsync != nil, "#2738 r2: \(n) is awaited") }
+        // #2758: the edit commands' golden row: rename awaited (the engine's dch -m runs off main), the others as before;
+        // the enums are the one list the app's menus read; the engine's title cap is the Rename field's.
+        XCTAssertTrue(engine.commands["sessions.rename"]?.runAsync != nil, "#2758: rename is awaited")
+        for n in ["sessions.model", "sessions.effort", "history.pin", "history.unpin"] { XCTAssertTrue(engine.commands[n]?.runAsync == nil, n) }
+        XCTAssertEqual(engine.commands["sessions.model"]?.args["model"]?.allowed, AgentModelEffort.aliases)
+        XCTAssertEqual(engine.commands["sessions.effort"]?.args["effort"]?.allowed, AgentModelEffort.levelOrder)
+        XCTAssertEqual(DCHControlSessions.renameMaxBytes, AgentIsland.renameMaxBytes)
         XCTAssertEqual(ControlSessions.agents, DCHControlSessions.agents, "ExtensionActions' list is the engine's")
         XCTAssertEqual(DCHControlSessions.messageCap, AgentIsland.messageCap, "both ports cap a message the same")
     }
@@ -100,12 +115,12 @@ final class EngineControlSessionsTests: XCTestCase {
             let reply = await Self.call(r, n, from: "perf-1")
             XCTAssertTrue(reply.ok, "\(n): \(reply)")
         }
-        XCTAssertEqual(port.calls, ["new", "stop", "restart", "say", "interrupt"])
+        XCTAssertEqual(port.calls, ["new", "stop", "restart", "say", "interrupt", "rename", "model", "effort", "pin", "unpin"])
         XCTAssertEqual(log.records.map(\.command), Self.mutating)
-        XCTAssertEqual(log.records.map(\.sender), Array(repeating: "Perf", count: 5))
-        XCTAssertEqual(log.records.last?.summary, "did interrupt")
+        XCTAssertEqual(log.records.map(\.sender), Array(repeating: "Perf", count: 10))
+        XCTAssertEqual(log.records.last?.summary, "did unpin")
         // #2738 r2: new and stop are awaited (runAsync) and still record once; sessions.new's undo reaches the log.
-        XCTAssertEqual(log.records.map(\.undoable), [true, false, false, false, false])
+        XCTAssertEqual(log.records.map(\.undoable), [true] + Array(repeating: false, count: 9))
         // An unknown sender is recorded as nil; a read records nothing.
         let say = await Self.call(r, "sessions.say", from: "nobody")
         XCTAssertEqual(say, ControlReply(ok: true, result: .string("say"), error: nil))
@@ -114,7 +129,7 @@ final class EngineControlSessionsTests: XCTestCase {
             let reply = await Self.call(r, n, n == "sessions.history" ? [:] : nil, from: "perf-1")
             XCTAssertTrue(reply.ok, "\(n): \(reply)")
         }
-        XCTAssertEqual(log.records.count, 6, "reads record nothing")
+        XCTAssertEqual(log.records.count, 11, "reads record nothing")
     }
 
     /// The off switch refuses each mutating command before its port member runs; the reads still answer.
@@ -141,14 +156,14 @@ final class EngineControlSessionsTests: XCTestCase {
     // MARK: The engine's port
 
     /// A fake dch at `<tmp>/dch`: logs its argv to `<tmp>/dch.argv`; `--say` answers ok, or dch's draft skip for the
-    /// text "draft"; `-k` and `--spawn` exit 0.
-    /// `hold`: `-k` and `--spawn` first wait (up to 3 s, polling) for the file `<tmp>/dch.go<verb>`, which the row
+    /// text "draft"; `-k` and `--spawn` exit 0; `-m` exits 0, or 1 with dch's "no session" line for the alias "fail".
+    /// `hold`: `-k`, `--spawn` and `-m` first wait (up to 3 s, polling) for the file `<tmp>/dch.go<verb>`, which the row
     /// writes from main; when it never comes the fake appends the verb to `<tmp>/dch.late` and goes on.
     private func fakeDch(hold: Bool = false) throws -> URL {
         let d = tempDir()
         let script = d.appendingPathComponent("dch")
         let wait = hold ? """
-        if [ "$1" = -k ] || [ "$1" = --spawn ]; then
+        if [ "$1" = -k ] || [ "$1" = --spawn ] || [ "$1" = -m ]; then
           i=0
           while [ ! -e "$0.go$1" ]; do
             i=$((i+1)); if [ $i -gt 60 ]; then printf '%s\\n' "$1" >> "$0.late"; break; fi; /bin/sleep 0.05
@@ -162,6 +177,7 @@ final class EngineControlSessionsTests: XCTestCase {
         if [ "$1" = --say ]; then
           if [ "$5" = draft ]; then printf '{"result":"skipped","reason":"draft"}\\n'; else printf '{"result":"ok"}\\n'; fi
         fi
+        if [ "$1" = -m ] && [ "$3" = fail ]; then printf 'no session: %s\\n' "$2" >&2; exit 1; fi
         exit 0
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
@@ -261,11 +277,12 @@ final class EngineControlSessionsTests: XCTestCase {
     func testTheEnginePortsStopAndNewRunDchOffMain() async throws {
         Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
         let script = try fakeDch(hold: true)
-        let (e, r0) = try await started([session("api", .idle)], script: script)
+        let (e, r0) = try await started([session("api", .idle, alias: "Old")], script: script)
         var r = r0
         let log = await FakeLog()
         r.changeLog = log
         let runs: [(cmd: String, args: [String: ControlJSON], verb: String, result: String)] = [
+            ("sessions.rename", ["name": .string("api"), "to": .string("API two")], "-m", "api"),   // #2758
             ("sessions.stop", ["name": .string("api")], "-k", "api"),
             ("sessions.new", ["agent": .string("claude"), "name": .string("web"), "cwd": .string(tempDir().path)], "--spawn", "web"),
         ]
@@ -282,11 +299,54 @@ final class EngineControlSessionsTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: script.path + ".late"), "\(run.cmd): dch ran on main")
         }
         let records = await MainActor.run { log.records.map { "\($0.command) \($0.undoable)" } }
-        XCTAssertEqual(records, ["sessions.stop false", "sessions.new true"], "recorded once each; sessions.new's undo reaches the log")
+        XCTAssertEqual(records, ["sessions.rename true", "sessions.stop false", "sessions.new true"],
+                       "recorded once each; rename's and sessions.new's undo reach the log")
+        XCTAssertEqual(Array(argv(script).prefix(3)), ["-m", "api", "API two"])
         await MainActor.run { log.undos.last?() }
         let undone = Date().addingTimeInterval(10)
         while Array(argv(script).suffix(2)) != ["-k", "web"], Date() < undone { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(Array(argv(script).suffix(2)), ["-k", "web"], "undo stops the new session")
+        // #2758: rename's undo puts the alias before back (`dch -m api Old`), off main: the row lets its -m go.
+        try Data().write(to: URL(fileURLWithPath: script.path + ".go-m"))
+        await MainActor.run { log.undos.first?() }
+        while Array(argv(script).suffix(3)) != ["-m", "api", "Old"], Date() < undone { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(Array(argv(script).suffix(3)), ["-m", "api", "Old"], "undo renames back")
+        await e.stop()
+    }
+
+    /// #2758: the engine port's rename runs `dch -m NAME TITLE` over its backend (dch's refusal is the error); a name
+    /// dch would read as a flag, a hidden character, a title over the cap and the title it has already are refused
+    /// before any dch run; model and effort refuse by name once the session is found (ProsperDCH has no call for them);
+    /// history pin and unpin refuse by name (the History store is Prosper's).
+    func testTheEnginePortsEditCommands() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let script = try fakeDch()
+        let (e, r) = try await started([session("api", .idle, alias: "API"), session("-x", .idle)], script: script)
+        let ok = await Self.call(r, "sessions.rename", ["name": .string("api"), "to": .string("  Front  ")])
+        XCTAssertEqual(ok, ControlReply(ok: true, result: .string("api"), error: nil))
+        XCTAssertEqual(argv(script), ["-m", "api", "Front"])
+        let failed = await Self.call(r, "sessions.rename", ["name": .string("api"), "to": .string("fail")])
+        XCTAssertEqual(failed, .failure("Couldn't rename api: no session: api"))
+        let before = argv(script).count
+        let refusals: [(String, String)] = [
+            ("-x", "Front"), ("api", "a\tb"), ("api", String(repeating: "x", count: 600)), ("api", "API"),
+        ]
+        for (name, to) in refusals {
+            let reply = await Self.call(r, "sessions.rename", ["name": .string(name), "to": .string(to)])
+            XCTAssertFalse(reply.ok, "\(name) to \(to.prefix(20))")
+        }
+        let flag = await Self.call(r, "sessions.rename", ["name": .string("-x"), "to": .string("Front")])
+        XCTAssertTrue(flag.error?.contains("dch would read its name as a flag") == true, "\(flag)")
+        XCTAssertEqual(argv(script).count, before, "a refusal runs no dch")
+        for (cmd, args) in [("sessions.model", ["name": ControlJSON.string("api"), "model": .string("opus")]),
+                            ("sessions.effort", ["name": .string("api"), "effort": .string("high")]),
+                            ("history.pin", ["id": .string("r1")]), ("history.unpin", ["id": .string("r1")])] {
+            let reply = await Self.call(r, cmd, args)
+            XCTAssertTrue(reply.error?.hasPrefix("\(cmd) is not in the engine yet") == true, "\(cmd): \(reply)")
+        }
+        let unknown = await Self.call(r, "sessions.model", ["name": .string("nope"), "model": .string("opus")])
+        XCTAssertEqual(unknown, .failure("no live session named nope (sessions.list lists them)"), "the session is checked first")
+        XCTAssertEqual(argv(script).count, before, "model, effort and the pins run no dch")
         await e.stop()
     }
 

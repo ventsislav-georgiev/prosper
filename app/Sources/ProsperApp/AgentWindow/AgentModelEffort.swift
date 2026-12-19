@@ -1,5 +1,6 @@
 import Foundation
 import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 
 /// #1198 (P1a of #1192): the model and effort of a session's last answer, read from the tail of
@@ -20,8 +21,9 @@ struct AgentModelEffort: Equatable, Sendable {
     /// #1469 (spec #1192 c): the ONE list the switch menus and the sent text come from. Source: Claude Code's documented
     /// model aliases and effort levels (model configuration docs, doc facts 5 and 1 of the #1192 spec), read 2026-11-14.
     /// Re-read from the docs at every ClaudeCodeCompat.upper bump. No model id: the menu never goes stale.
-    static let aliases = ["default", "opus", "sonnet", "haiku", "opusplan"]
-    static let levelOrder = ["low", "medium", "high", "xhigh", "max"]
+    /// #2758: the lists are DCHControlSessions' (sessions.model's and sessions.effort's enums, defined once there).
+    static let aliases = DCHControlSessions.modelAliases
+    static let levelOrder = DCHControlSessions.effortLevels
     static let levels = Set(levelOrder)
     static let maxModelLength = DchModelLimits.maxModelLength   // #2689: the ProsperDCH constant
     private static let allowedModelScalars: Set<UInt32> = Set(

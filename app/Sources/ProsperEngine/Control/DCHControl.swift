@@ -44,6 +44,13 @@ package protocol DCHControlPort: Sendable {
     @MainActor func interrupt(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange
     /// sessions.prompt's answer for `args` (name).
     @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON
+    // #2758 (DCHControlSessions.registerEdits): the edit commands.
+    /// sessions.rename's change for `args` (name, to); awaited, so a port runs dch off main.
+    @MainActor func rename(_ args: [String: ControlJSON]) async throws -> ControlChange
+    /// sessions.model's (`model` true) or sessions.effort's change for `args` (name, model or effort).
+    @MainActor func switchSession(_ args: [String: ControlJSON], model: Bool) throws -> ControlChange
+    /// history.pin's (`pinned` true) or history.unpin's change for `args` (id).
+    @MainActor func pin(_ args: [String: ControlJSON], pinned: Bool) throws -> ControlChange
 }
 
 package enum DCHControl {
@@ -64,7 +71,7 @@ package enum DCHControl {
         registerXrayReads(&r, port: port)
         registerSessionsRead(&r, port: port)
         registerXray(&r, port: port)
-        DCHControlSessions.register(&r, port: port)   // #2738: new, stop, restart, history, say, interrupt, prompt
+        DCHControlSessions.register(&r, port: port)   // #2738: new, stop, restart, history, say, interrupt, prompt; #2758: the edits
     }
 
     /// #1860: was ControlRegistry.registerXrayReads (PA:Control/ControlXrayReads.swift).

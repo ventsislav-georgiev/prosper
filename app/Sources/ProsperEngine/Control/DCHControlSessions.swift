@@ -5,18 +5,26 @@ import ProsperEngineKernel
 
 // #2738 (docs/prosper-as-library.md section 3 step 13, the ctl plan's phase 4): DCH's session lifecycle and talk
 // commands, defined once here and served by the two ports (DCHControl.swift): sessions.new, stop, restart, history,
-// say, interrupt and prompt. Prosper's port (AppDCHControlPort) runs each through the app's own path one for one (the
-// New session form, the confirm strip's gate, the island's humanAction and io), so Prosper's replies do not change; the
-// engine's port runs them over the started engine's SessionActions. What the engine cannot do yet it refuses by name
-// ("not in the engine yet"), as phase 3 did for xray.ref. Rename, model, effort and history pin/unpin are #2758.
-// Everything here is `package` until phase 6 (#2740) opens it.
+// say, interrupt and prompt; #2758 (phase 4b): rename, model, effort, history.pin and history.unpin. Prosper's port
+// (AppDCHControlPort) runs each through the app's own path one for one (the New session form, the confirm strip's gate,
+// the island's humanAction and io, the window's Rename and Model/Effort menus, the History row's pin), so Prosper's
+// replies do not change; the engine's port runs them over the started engine's SessionActions. What the engine cannot
+// do yet it refuses by name ("not in the engine yet"), as phase 3 did for xray.ref. Everything here is `package` until phase 6 (#2740) opens it.
 
 package enum DCHControlSessions {
     /// Every name `register` owns (EngineControlSessionsTests and the PA:Control source guard read it).
     package static let names = ["sessions.new", "sessions.stop", "sessions.restart", "sessions.history",
-                                "sessions.say", "sessions.interrupt", "sessions.prompt"]
+                                "sessions.say", "sessions.interrupt", "sessions.prompt",
+                                "sessions.rename", "sessions.model", "sessions.effort", "history.pin", "history.unpin"]   // #2758
     /// What sessions.new runs (was ControlSessions.agents, which forwards here).
     package static let agents = ["claude", "codex", "shell"]
+    /// #2758: sessions.model's and sessions.effort's enums (were AgentModelEffort.aliases and levelOrder, which forward
+    /// here: the ONE list the switch menus and the sent text come from; see there for its source).
+    package static let modelAliases = ["default", "opus", "sonnet", "haiku", "opusplan"]
+    package static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    /// #2758: the engine's cap on a new title in UTF-8 bytes: the window's Rename field's (AgentIsland.renameMaxBytes,
+    /// the same value; a row pins it). The engine refuses a longer title whole; Prosper's port cuts it, as the field does.
+    package static let renameMaxBytes = 599
 
     /// The commands, each once, through `port`. Names, summaries, args and `mutates` moved as text from
     /// ControlRegistry.registerSessions and registerSessionsTalk (PA:Control; Fixtures/ctl-describe.json pins them).
@@ -55,6 +63,29 @@ package enum DCHControlSessions {
         r.register(ControlCommand(name: "sessions.prompt",
                                   summary: "The question a blocked session waits on: question, context, options. Read only: answering stays with the person.",
                                   args: ["name": name], mutates: false) { _, a in try port.prompt(a) })
+        registerEdits(&r, port: port, name: name)
+    }
+
+    /// #2758: was ControlRegistry.registerSessionsEdit (sessions.rename, model, effort; PA:Control/ControlSessionsEdit.swift)
+    /// and registerSessionGroups' history rows (PA:Control/ControlSessionGroups.swift), text unchanged. Rename is awaited
+    /// (the engine's port runs `dch -m` off main); `awaited` records it once with the sender and keeps its undo.
+    package static func registerEdits(_ r: inout ControlRegistry, port: any DCHControlPort, name: ControlArg) {
+        r.register(awaited(name: "sessions.rename", summary: "Rename a session (its shown title; undo puts the old title back).", args: [
+            "name": name, "to": ControlArg(type: "string", required: true, summary: "the new title"),
+        ]) { _, a in try await port.rename(a) })
+        r.register(.change(name: "sessions.model", summary: "Switch a Claude session's model (only while idle or done; undo switches back).", args: [
+            "name": name, "model": ControlArg(type: "string", required: true, allowed: DCHControlSessions.modelAliases),
+        ]) { _, a in try port.switchSession(a, model: true) })
+        r.register(.change(name: "sessions.effort", summary: "Switch a Claude session's effort (only while idle or done; undo switches back).", args: [
+            "name": name, "effort": ControlArg(type: "string", required: true, allowed: DCHControlSessions.effortLevels),
+        ]) { _, a in try port.switchSession(a, model: false) })
+        let id = ControlArg(type: "string", required: true, summary: "the History record's id (sessions.history)")
+        r.register(.change(name: "history.pin", summary: "Pin a History record: dch's prune and Clear unpinned keep it.", args: ["id": id]) { _, a in
+            try port.pin(a, pinned: true)
+        })
+        r.register(.change(name: "history.unpin", summary: "Unpin a History record.", args: ["id": id]) { _, a in
+            try port.pin(a, pinned: false)
+        })
     }
 
     /// A state-changing command reply(to:) awaits (runAsync): `apply`'s change is handed to the registry's change log
@@ -133,9 +164,9 @@ package enum DCHControlSessions {
 
 /// #2738: the engine port's session commands, over the started engine's SessionActions (EngineControlState.actions).
 /// Before start() and after stop() each answers "dch is not started". Each command checks its arguments and the feed
-/// on main; a dch run (new's `--spawn`, stop's `-k`, say's `--say`) then goes to a detached task that the command
-/// awaits (the registry's runAsync), so main is free while dch runs and the reply comes once dch answered or its
-/// SessionActions bound ran out. sessions.new's undo (`-k`) runs in a detached task too.
+/// on main; a dch run (new's `--spawn`, stop's `-k`, say's `--say`, rename's `-m`) then goes to a detached task that
+/// the command awaits (the registry's runAsync), so main is free while dch runs and the reply comes once dch answered
+/// or its SessionActions bound ran out. sessions.new's undo (`-k`) and rename's (`-m`) run in a detached task too.
 extension EngineDCHControlPort {
     @MainActor private func live() throws -> [AgentSession] {
         guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }
@@ -238,5 +269,44 @@ extension EngineDCHControlPort {
             return .object(["name": .string(s.name), "state": .string(s.state.label), "waiting": .bool(false), "reading": .bool(false)])
         }
         throw DCHControlSessions.notInEngine("sessions.prompt for a blocked session", "reading its question is Prosper's")
+    }
+
+    // MARK: #2758: the edit commands
+
+    /// `dch -m NAME ALIAS` through the started backend (DchBackend.rename), off main (a detached task, awaited). Checked
+    /// on main first, before any dch run: the session (DCHControl.session), a name dch would read as a flag, a title
+    /// with a control or unseen scalar (tab and LF too, as Prosper's), an empty title once trimmed or one over
+    /// renameMaxBytes, a title the session has already. dch's failure (or no answer) is the error. Undo puts the alias
+    /// before back (empty: dch's own name again), off main.
+    @MainActor package func rename(_ args: [String: ControlJSON]) async throws -> ControlChange {
+        let s = try target(args)
+        guard !s.name.hasPrefix("-") else { throw ControlError("\(s.title) can't be renamed here: dch would read its name as a flag") }
+        guard let raw = DCHControl.string(args, "to") else { throw ControlError("argument 'to' is empty") }
+        if DCHControlSessions.hasUnseen(raw) { throw ControlError("to has a control or hidden character") }
+        guard raw.utf8.count <= DCHControlSessions.renameMaxBytes else {
+            throw ControlError("to is longer than \(DCHControlSessions.renameMaxBytes) bytes")
+        }
+        let to = raw, old = s.alias, key = s.key
+        guard to != old else { throw ControlError("\(s.title) is already named \(to)") }
+        let backend = try actions().backend
+        let failure = await Task.detached(priority: .userInitiated) { backend.rename(key, alias: to) }.value
+        if let failure { throw ControlError(failure) }
+        return ControlChange(summary: "\(s.title) to \(to)", result: .string(s.name), verb: "renamed to \(to)", object: s.title, undo: {
+            Task.detached(priority: .userInitiated) { _ = backend.rename(key, alias: old) }
+        })
+    }
+
+    /// The window's Model and Effort menus type the switch into Claude Code over Prosper's window driver; ProsperDCH has
+    /// no dch call for it, so both refuse by name once the session is found.
+    @MainActor package func switchSession(_ args: [String: ControlJSON], model isModel: Bool) throws -> ControlChange {
+        _ = try target(args)
+        throw DCHControlSessions.notInEngine(isModel ? "sessions.model" : "sessions.effort",
+                                             "the switch is typed by Prosper's window driver; dch has no call for it")
+    }
+
+    /// The History store (its records, the row's pin gate) is Prosper's.
+    @MainActor package func pin(_ args: [String: ControlJSON], pinned: Bool) throws -> ControlChange {
+        _ = try live()
+        throw DCHControlSessions.notInEngine(pinned ? "history.pin" : "history.unpin", "the History records are Prosper's")
     }
 }

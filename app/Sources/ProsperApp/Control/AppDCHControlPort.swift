@@ -69,4 +69,21 @@ struct AppDCHControlPort: DCHControlPort {
 
     /// The island's card, else a screen read over the island's io (ControlSessionsTalk.prompt).
     @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON { try ControlSessionsTalk.prompt(args) }
+
+    // #2758: the edit commands (DCHControlSessions.registerEdits), each the app's path unchanged.
+
+    /// The window's Rename (the model's renameSession, else the island controller's `dch -m`; the alias it sets is the
+    /// island's sent alias) through ControlSessionsEdit.renameSession, synchronous on main as before (dch answers
+    /// later); awaited only because the engine's port awaits its dch run.
+    @MainActor func rename(_ args: [String: ControlJSON]) async throws -> ControlChange { try ControlSessionsEdit.renameSession(args) }
+
+    /// The window's Model and Effort menu items (ControlSessionsEdit.switchSession).
+    @MainActor func switchSession(_ args: [String: ControlJSON], model: Bool) throws -> ControlChange {
+        try ControlSessionsEdit.switchSession(args, model: model)
+    }
+
+    /// The History row's pin toggle on the History menu's gate (ControlSessionGroups.pin).
+    @MainActor func pin(_ args: [String: ControlJSON], pinned: Bool) throws -> ControlChange {
+        try ControlSessionGroups.pin(args, pinned: pinned)
+    }
 }

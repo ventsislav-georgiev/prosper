@@ -55,6 +55,9 @@ tag from the now-released section and put it on the new top draft.
   `sessions.stop`) and sends `sessions.say`; the other session commands answer "not in the engine yet". (#2738, #2756)
 - ProsperEngine: the engine answers `xray.ref` itself (definitions and mentions, the quick light answer with `fast`,
   and the GitHub lookups setting), with the replies Prosper gives. (#2757)
+- ProsperEngine: the engine renames sessions (`sessions.rename`, with undo, dch run off the main thread; a title over
+  599 bytes is refused, where Prosper cuts it). `sessions.model`, `sessions.effort` and `history.pin`/`unpin` are
+  defined once with Prosper's and answer "not in the engine yet" on a host. (#2758)
 - ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
   sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs

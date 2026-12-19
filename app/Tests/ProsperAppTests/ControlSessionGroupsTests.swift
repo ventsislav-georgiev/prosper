@@ -346,9 +346,12 @@ final class ControlSessionGroupsTests: XCTestCase {
     func testRegistryDeclaresOneReadAndFourChanges() {
         var r = ControlRegistry()
         ControlRegistry.registerSessionGroups(&r)
-        XCTAssertEqual(r.commands.keys.sorted(), ["history.pin", "history.unpin", "island.showGroup", "sessions.groups.list", "sessions.groups.set"])
+        XCTAssertEqual(r.commands.keys.sorted(), ["island.showGroup", "sessions.groups.list", "sessions.groups.set"])
         XCTAssertEqual(r.commands["sessions.groups.list"]?.mutates, false)
-        for n in ["history.pin", "history.unpin", "island.showGroup", "sessions.groups.set"] { XCTAssertEqual(r.commands[n]?.mutates, true, n) }
+        for n in ["island.showGroup", "sessions.groups.set"] { XCTAssertEqual(r.commands[n]?.mutates, true, n) }
+        // #2758: history.pin and history.unpin are DCHControlSessions.registerEdits', served through the app's port.
+        let standard = ControlRegistry.standard()
+        for n in ["history.pin", "history.unpin"] { XCTAssertEqual(standard.commands[n]?.mutates, true, n) }
         XCTAssertEqual(r.commands["sessions.groups.set"]?.args["groups"]?.type, "array")
     }
 }
