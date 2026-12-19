@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the nine library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
+/// frameworks, exactly the ten library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore; #2688: ProsperStats), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -25,6 +25,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperControl",   // #2646
         "ProsperLedger",   // #2742
         "ProsperCore",   // #2741 (OQ-258)
+        "ProsperStats",   // #2688: StatsCore and SMCKit, not in the umbrella
     ]
 
     private func text(_ url: URL) throws -> String {
@@ -135,6 +136,37 @@ final class RootManifestTests: XCTestCase {
         XCTAssertFalse(block.contains("dependencies:"), "ProsperCore links nothing: no remote package, no Prosper target")
         XCTAssertEqual(Self.dependencies("ProsperCore", in: root), [])
         XCTAssertFalse(block.contains(".product("), "ProsperCore reaches a remote package")
+    }
+
+    /// #2688 (section 3 step 16): the ProsperStats product is exactly StatsCore and SMCKit, which the root declares over
+    /// the app's sources by path with the app's dependencies and linked frameworks. They reach no Prosper target and no
+    /// remote package (a host on this product fetches nothing), and the umbrella does not link them (OQ-258: a product is
+    /// an entry point to the same targets, never a copy). Text only: nothing here reads the SMC or calls IOKit.
+    func testTheStatsProductIsStatsCoreAndSMCKitByPathOutsideTheUmbrella() throws {
+        let app = try appManifest(), root = try rootManifest()
+        let product = try XCTUnwrap(Self.code(root).firstMatch(of: #/\.library\(\s*name:\s*"ProsperStats",\s*targets:\s*\[([^\]]*)\]\s*\)/#),
+                                    "no ProsperStats product in the root Package.swift")
+        let targets = String(product.output.1).matches(of: #/"(\w+)"/#).map { String($0.output.1) }
+        XCTAssertEqual(targets.sorted(), ["SMCKit", "StatsCore"], "the product is the two stats targets")
+        for name in ["StatsCore", "SMCKit"] {
+            let rootBlock = try XCTUnwrap(Self.block(name, in: root), "\(name) missing in the root Package.swift")
+            XCTAssertNotNil(Self.block(name, in: app), "\(name) missing in app/Package.swift")
+            XCTAssertTrue(rootBlock.contains("path: \"app/Sources/\(name)\""), "\(name) has no path into app/Sources")
+            XCTAssertEqual(Self.dependencies(name, in: root), Self.dependencies(name, in: app),
+                           "\(name)'s dependencies differ between the two manifests")
+            XCTAssertEqual(Self.linkedFrameworks(name, in: root), Self.linkedFrameworks(name, in: app),
+                           "\(name)'s linked frameworks differ between the two manifests")
+            XCTAssertFalse(rootBlock.contains(".product("), "\(name) reaches a remote package")
+            XCTAssertFalse(rootBlock.contains("\"Prosper"), "\(name) links a Prosper target")
+        }
+        XCTAssertEqual(Self.dependencies("StatsCore", in: root), ["SMCKit"])
+        XCTAssertEqual(Self.dependencies("SMCKit", in: root), [])
+        XCTAssertEqual(Self.linkedFrameworks("SMCKit", in: root), ["IOKit"], "the app's SMCKit frameworks were read")
+        let engine = try XCTUnwrap(Self.dependencies("ProsperEngine", in: root), "no umbrella in the root Package.swift")
+        XCTAssertFalse(engine.contains("StatsCore") || engine.contains("SMCKit"), "the umbrella links the stats targets")
+        // Only StatsCore links SMCKit at the root: the other root targets stay off the system monitor.
+        let smcUsers = Self.targetNames(root).filter { Self.dependencies($0, in: root)?.contains("SMCKit") == true }
+        XCTAssertEqual(smcUsers, ["StatsCore"])
     }
 
     func testTheRootManifestNamesNoHeavyDependency() throws {

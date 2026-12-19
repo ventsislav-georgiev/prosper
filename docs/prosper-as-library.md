@@ -49,7 +49,7 @@ proposed engine library **ProsperEngine**. Section 2.1 says how the two relate.
 | `LuaRuntime`, `CLua` | library targets (:113-125) | the Lua 5.4 VM and its Swift wrapper | engine, already separate |
 | `CCPoolKeeperCore`, `CCPoolKeeper` | library and executable (:199-208) | holds the pool proxy's socket across a relaunch | engine, already separate |
 | `ProsperHelperProtocol`, `ProsperHelper` | library and root daemon (:172-197) | lid sleep and fan control | app-only (system tier) |
-| `StatsCore`, `SMCKit` | library targets (:222-240) | system monitor readers, AppKit-free | engine, already separate (a later optional component) |
+| `StatsCore`, `SMCKit` | library targets (:222-240) | system monitor readers, AppKit-free; also the `ProsperStats` product of the repo-root package (#2688), the same targets by path | engine, already separate (the optional Stats component) |
 | `ProsperCore` | local package with a product (P:app/Core/Package.swift:24-26); also a product of the repo-root package (#2741, OQ-258), the same sources by path | launcher logic and settings keys, cross-platform | shared base, already separate |
 | `ProsperExtensionBrokerCore`, `ProsperExtensionBroker` | library and executable (:92-101) | the v2 mode (b) XPC broker (#2625) | app-only (it serves a running Prosper) |
 | `E2EHost` | executable (:211-219) | test fixture | neither |
@@ -400,7 +400,7 @@ It is Foundation, Darwin and `os` only, with no AppKit.
 | **Ledger** (`ProsperLedger`) | the read-only ledger reader, the watch target and the live FSEvents watcher (moved from `ExtensionLedger`, #2684 and #2729), and the public `Ledger` API (#2742) | SQLite3 from the SDK | no | the extension feed's glue (`ExtensionLedger`, `ExtensionLedgerPaths`) |
 | **Control** (`ProsperControl`) | `ControlJSON`, `ControlCommand`, `ControlRegistry` and `ControlServer` as a framework; each started component registers its own commands | none | no | the commands that reach windows (`ControlXray`, `ControlSessions` window parts) |
 | **Extensions** (`ProsperExtensions`) | the extension host without panels and views: registry, loader, manifests, grants, audit, feeds, timers, the Lua tier | LuaRuntime, TOMLDecoder, ProsperExtensionKit; it reaches DCH, Terminal, Shortcuts and Clipboard only through kernel ports, when they are started | partly | panels, views, settings panes, the Marketplace window, menu bar items |
-| **Stats** (`ProsperStats`), later | `StatsCore` and `SMCKit` (already targets) | IOKit | no | the System Stats panes |
+| **Stats** (`ProsperStats`, #2688) | `StatsCore` and `SMCKit` (already targets; the product is the two of them, outside the umbrella, no `EngineComponent` case yet) | IOKit | no | the System Stats panes |
 
 There is no X-ray product. X-ray is a dch client, not an index (1.2), so its reads are part of DCH. Notifications
 are not a component: the kernel's `Notifier` port is implemented by the host, because a notification is shown under
@@ -1057,7 +1057,7 @@ behaviour change for Prosper users.
 | 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 phase 1 (2.203): the target and product; #2728: the change helper, the host's refusal text and sender; #2736-#2740: each component's commands |
 | 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | #2687 (the target); phase 2: #2729 moved the live ledger watcher out of the app into `ProsperLedger`, and #2742 made the Ledger component public |
 | 15 | **More session backends** (optional). tmux, GNU screen and local shells as `SessionBackend`s, from Atrium's sources if the author offers them under GPLv3-compatible terms (A:ARCHITECTURE.md:1492-1566). | L | Partly: Prosper could show tmux and screen sessions. Only if the operator wants them in Prosper. | new entry |
-| 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | new entry |
+| 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | #2688 (done: the `ProsperStats` product of the repo-root package, outside the umbrella; a `.stats` component in `Engine` is later work) |
 | 17 | **Support load.** API stability across Prosper releases, and bug reports from another app's process. | ongoing | No. | none |
 
 **Why this order.** After #2643, the order follows what Atrium duplicates most and needs first. The terminal and

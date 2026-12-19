@@ -1,0 +1,33 @@
+{
+  "entry": "2688",
+  "filter": "RootManifestTests",
+  "mutants": [
+    {
+      "name": "root-stats-product-gone",
+      "file": "Package.swift",
+      "old": "        .library(name: \"ProsperStats\", targets: [\"StatsCore\", \"SMCKit\"]),\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheRootProductsAreExactlyTheNine|RootManifestTests/testTheStatsProductIsStatsCoreAndSMCKitByPathOutsideTheUmbrella",
+      "note": "the root manifest loses ProsperStats: the products count and set asserts fail, and the stats row finds no ProsperStats product"
+    },
+    {
+      "name": "root-smckit-path-wrong",
+      "file": "Package.swift",
+      "old": "            path: \"app/Sources/SMCKit\",\n",
+      "new": "            path: \"app/Sources/SMC\",\n",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheStatsProductIsStatsCoreAndSMCKitByPathOutsideTheUmbrella",
+      "note": "text-only edit (the root manifest is read as text, never resolved by the test build): SMCKit's block has no path into app/Sources/SMCKit, so the path assert fails"
+    },
+    {
+      "name": "root-statscore-drops-foundation-link",
+      "file": "Package.swift",
+      "old": "                .linkedFramework(\"Foundation\"),\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheStatsProductIsStatsCoreAndSMCKitByPathOutsideTheUmbrella",
+      "note": "text-only edit: the root StatsCore links IOKit only while the app's links Foundation and IOKit, so the linked-frameworks equality fails"
+    }
+  ]
+}

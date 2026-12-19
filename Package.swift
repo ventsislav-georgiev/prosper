@@ -39,6 +39,9 @@ let package = Package(
         .library(name: "ProsperLedger", targets: ["ProsperLedger"]),
         // #2741 (OQ-258): ProsperCore, the cross-platform logic, the same target the components link; not the app/Core package.
         .library(name: "ProsperCore", targets: ["ProsperCore"]),
+        // #2688 (section 3 step 16): the Stats component, the system monitor readers (StatsCore) and the SMC reads they
+        // use (SMCKit), the same two targets the app links. Not in the umbrella; IOKit only, no remote package.
+        .library(name: "ProsperStats", targets: ["StatsCore", "SMCKit"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).
@@ -165,6 +168,24 @@ let package = Package(
                 .linkedFramework("IOKit"),               // #2750: power assertions, battery, the lid read
                 .linkedFramework("Network"),             // #2750: NetworkRoute (NWPathMonitor)
                 .linkedFramework("Carbon"),              // #2750: TIS input sources, Apple Event consent
+            ]
+        ),
+        // #2688: the ProsperStats product's targets; the same declarations as app/Package.swift's. SMCKit reads the SMC
+        // over IOKit (its guarded write side is the root helper's); StatsCore is the AppKit-free readers and poller.
+        .target(
+            name: "SMCKit",
+            path: "app/Sources/SMCKit",
+            linkerSettings: [
+                .linkedFramework("IOKit")
+            ]
+        ),
+        .target(
+            name: "StatsCore",
+            dependencies: ["SMCKit"],
+            path: "app/Sources/StatsCore",
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+                .linkedFramework("Foundation"),
             ]
         ),
         .target(

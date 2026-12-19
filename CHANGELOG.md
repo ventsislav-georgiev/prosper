@@ -55,6 +55,8 @@ tag from the now-released section and put it on the new top draft.
   `sessions.stop`) and sends `sessions.say`; the other session commands answer "not in the engine yet". (#2738, #2756)
 - ProsperEngine: the engine answers `xray.ref` itself (definitions and mentions, the quick light answer with `fast`,
   and the GitHub lookups setting), with the replies Prosper gives. (#2757)
+- ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
+  sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs
   and process control, files and file watches, durable timers, the clipboard, the focused window, notifications,
   the default browser, the app picker, app control, keyboard input-source reads, battery, screens, network
