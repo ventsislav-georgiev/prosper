@@ -11,14 +11,14 @@
   },
   {
    "name": "assert-owner-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "file": "app/Sources/ProsperExtensionsMac/ExtensionResources.swift",
    "old": "        if let owner, owners[k] != owner { return false }",
    "new": "        if let owner, owners[k] != owner, false { return false }",
    "expect": "killed"
   },
   {
    "name": "assert-no-reown",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "file": "app/Sources/ProsperExtensionsMac/ExtensionResources.swift",
    "old": "            owners[k] = owner\n            guard assertions[k] == nil else { return }",
    "new": "            guard assertions[k] == nil else { return }\n            owners[k] = owner",
    "expect": "killed"
@@ -26,8 +26,8 @@
   {
    "name": "lid-owner-ignored",
    "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
-   "old": "        if !on, !ExtensionResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }",
-   "new": "        if !on, false, !ExtensionResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }",
+   "old": "        if !on, !ExtensionLidResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }",
+   "new": "        if !on, false, !ExtensionLidResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }",
    "expect": "killed"
   },
   {

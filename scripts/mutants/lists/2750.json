@@ -1,0 +1,48 @@
+{
+ "entry": 2750,
+ "filter": "MacExtensionHostServicesTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "mac-calendar-granted",
+   "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+   "old": "        case \"full-disk-access\": return permissions.fullDiskAccess()\n        default: return false",
+   "new": "        case \"full-disk-access\": return permissions.fullDiskAccess()\n        case \"calendar\": return true\n        default: return false",
+   "expect": "killed"
+  },
+  {
+   "name": "mac-fda-asks-ax",
+   "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+   "old": "        case \"full-disk-access\": return permissions.fullDiskAccess()",
+   "new": "        case \"full-disk-access\": return permissions.accessibility()",
+   "expect": "killed"
+  },
+  {
+   "name": "picker-filter-dropped",
+   "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+   "old": "        panel.allowedContentTypes = [.application]\n        panel.allowsMultipleSelection = false",
+   "new": "        panel.allowsMultipleSelection = false",
+   "expect": "killed"
+  },
+  {
+   "name": "mac-reset-skips-base",
+   "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+   "old": "        base.resetResources(extensionID: extensionID)\n        resources.releaseAll(extID: extensionID)",
+   "new": "        resources.releaseAll(extID: extensionID)",
+   "expect": "killed"
+  },
+  {
+   "name": "mac-reset-keeps-assertions",
+   "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+   "old": "        base.resetResources(extensionID: extensionID)\n        resources.releaseAll(extID: extensionID)",
+   "new": "        base.resetResources(extensionID: extensionID)",
+   "expect": "killed"
+  },
+  {
+   "name": "pm-fda-not-forwarded",
+   "file": "app/Sources/ProsperApp/PermissionsManager.swift",
+   "old": "        MacPermissions.hasFullDiskAccess(probes: probes)",
+   "new": "        probes.first?() == .readable",
+   "expect": "killed"
+  }
+ ]
+}

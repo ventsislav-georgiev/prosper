@@ -1,16 +1,17 @@
+import ProsperExtensionsMac
 import XCTest
 @testable import ProsperApp
 
 final class FullDiskAccessProbeTests: XCTestCase {
     func testDeniedMeansNoAccess() {
-        XCTAssertFalse(PermissionsManager.fullDiskAccessDecision([.denied, .readable]))
+        XCTAssertFalse(MacPermissions.fullDiskAccessDecision([.denied, .readable]))
     }
 
     func testMissingProbeFallsThroughToReadable() {
-        XCTAssertTrue(PermissionsManager.fullDiskAccessDecision([.missing, .readable]))
+        XCTAssertTrue(MacPermissions.fullDiskAccessDecision([.missing, .readable]))
     }
 
     func testAllMissingMeansNoAccess() {
-        XCTAssertFalse(PermissionsManager.fullDiskAccessDecision([.missing, .missing]))
+        XCTAssertFalse(MacPermissions.fullDiskAccessDecision([.missing, .missing]))
     }
 }

@@ -53,6 +53,11 @@ tag from the now-released section and put it on the new top draft.
 - ProsperEngine: the engine answers `xray.chapters`, `xray.tasks`, `xray.memory` and `xray.recap` itself, with the
   replies Prosper gives (one dch run per call). It also starts and stops sessions (`sessions.new` with a name, and
   `sessions.stop`) and sends `sessions.say`; the other session commands answer "not in the engine yet". (#2738, #2756)
+- ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs
+  and process control, files and file watches, durable timers, the clipboard, the focused window, notifications,
+  the default browser, the app picker, app control, keyboard input-source reads, battery, screens, network
+  reachability and power assertions. A host overrides only what is its own; Prosper's behaviour is unchanged.
+  (#2746, #2747, #2748, #2749, #2750)
 
 ## v2.202.0
 

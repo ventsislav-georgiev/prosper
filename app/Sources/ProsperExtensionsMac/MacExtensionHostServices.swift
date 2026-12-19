@@ -27,14 +27,18 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     package let notifier: @Sendable (_ title: String, _ body: String) -> Void
     /// #2750: host.perms.has for accessibility and full disk access; rows pass fakes.
     package let permissions: MacPermissions
+    /// #2750: the power assertions caffeinate takes and resetResources releases; rows pass one over recorders.
+    package let resources: ExtensionResources
 
-    package init(base: EngineExtensionHostServices = .init(),
+    /// `base` is the engine's by default; any services fit (#2750 5b: a row passes a recorder over the engine's).
+    package init(base: any ExtensionHostServices = EngineExtensionHostServices(),
                  pickers: MacPickers = .live,
                  clipboard: MacClipboard = .live,
                  workspace: MacWorkspace = .live,
                  focusedWindow: @escaping @MainActor @Sendable () -> AXUIElement? = { MacExtensionHostServices.focusedWindowElement() },
                  notifier: @escaping @Sendable (_ title: String, _ body: String) -> Void = { MacExtensionHostServices.postNotification(title: $0, body: $1) },
-                 permissions: MacPermissions = .live) {
+                 permissions: MacPermissions = .live,
+                 resources: ExtensionResources = .shared) {
         self.base = base
         self.pickers = pickers
         self.clipboard = clipboard
@@ -42,6 +46,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         self.focusedWindow = focusedWindow
         self.notifier = notifier
         self.permissions = permissions
+        self.resources = resources
     }
 
     // MARK: Defaults a host installs once
@@ -228,11 +233,11 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     // MARK: Power / caffeinate (#2750, plan rows 85, 89, 90: the calls Prosper made, over the moved types)
 
     package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {
-        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on)
+        resources.setAssertion(extID: extensionID, kind: kind, on: on)
     }
 
     package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
-        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on, owner: owner)
+        resources.setAssertion(extID: extensionID, kind: kind, on: on, owner: owner)
     }
 
     package func caffeinateLockScreen() {
@@ -269,7 +274,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     /// override adds its pmset lid record after this.
     package func resetResources(extensionID: String) {
         base.resetResources(extensionID: extensionID)
-        ExtensionResources.shared.releaseAll(extID: extensionID)
+        resources.releaseAll(extID: extensionID)
     }
 
     // MARK: Battery / network / screen (read-only; plan rows 92-96)
@@ -330,13 +335,29 @@ package struct MacPickers: Sendable {
     /// (settings actions), so main is not already blocked on their lane.
     package static let live = MacPickers(chooseApp: {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        configureAppPanel(panel)
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     })
+
+    /// The app picker's settings, apart from showing it: a row passes a fake panel, so no NSOpenPanel is ever made.
+    @MainActor
+    package static func configureAppPanel(_ panel: some AppPickerPanel) {
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+    }
 }
+
+/// #2750 5b: what configureAppPanel sets on an open panel; NSOpenPanel conforms, rows pass a fake.
+@MainActor
+package protocol AppPickerPanel: AnyObject {
+    var allowedContentTypes: [UTType] { get set }
+    var allowsMultipleSelection: Bool { get set }
+    var directoryURL: URL? { get set }
+}
+
+extension NSOpenPanel: AppPickerPanel {}
 
 /// The clipboard's ties, a seam: rows pass a named scratch board and a recorder.
 package struct MacClipboard: Sendable {
@@ -395,21 +416,50 @@ package struct MacPermissions: Sendable {
         self.fullDiskAccess = fullDiskAccess
     }
 
-    /// AXIsProcessTrusted, and the same full disk access rule as the app's PermissionsManager: there is no preflight
-    /// API, so list `~/Library/Mail`, then `~/Library/Safari`; the first that exists decides (readable means granted,
-    /// any other error means denied); both missing reads as no access.
-    package static let live = MacPermissions(accessibility: { AXIsProcessTrusted() }, fullDiskAccess: {
-        for path in ["Library/Mail", "Library/Safari"] {
+    /// AXIsProcessTrusted, and the one full disk access rule (the app's PermissionsManager forwards here too).
+    package static let live = MacPermissions(accessibility: { AXIsProcessTrusted() },
+                                             fullDiskAccess: { MacPermissions.hasFullDiskAccess() })
+
+    // MARK: Full disk access (#2750 5b: moved from the app's PermissionsManager, one rule for both)
+
+    /// Whether the process holds Full Disk Access. There is no preflight API for FDA, so this attempts a
+    /// TCC-protected read: TCC fails it with EPERM until FDA is granted (`access()`/`isReadableFile` only see POSIX
+    /// bits and lie). macOS 27 no longer exposes the user TCC.db, so it lists `~/Library/Mail` and `~/Library/Safari`
+    /// instead. Read-only and cheap; safe on any thread. Rows pass fake `probes`; the real ones are never run in a test.
+    package static func hasFullDiskAccess(probes: [() -> FDAProbeResult] = realFDAProbes) -> Bool {
+        fullDiskAccessDecision(lazy: probes)
+    }
+
+    /// The two real probes, unevaluated: each reads a TCC-protected directory only
+    /// when called. Tests never use these.
+    package static var realFDAProbes: [() -> FDAProbeResult] { ["Library/Mail", "Library/Safari"].map { path in
+        { () -> FDAProbeResult in
             let dir = (NSHomeDirectory() as NSString).appendingPathComponent(path)
             do {
                 _ = try FileManager.default.contentsOfDirectory(atPath: dir)
-                return true
+                return .readable
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-                continue
+                return .missing
             } catch {
-                return false
+                return .denied
             }
         }
+    } }
+
+    package enum FDAProbeResult: Sendable { case readable, denied, missing }
+
+    /// A missing directory says nothing about the grant, so try the next probe;
+    /// the first probe that exists decides. All probes missing reads as no FDA.
+    package static func fullDiskAccessDecision(_ probes: [FDAProbeResult]) -> Bool {
+        fullDiskAccessDecision(lazy: probes.map { r in { r } })
+    }
+
+    /// Same rule, but a probe runs only when every earlier one was missing.
+    package static func fullDiskAccessDecision(lazy probes: [() -> FDAProbeResult]) -> Bool {
+        for probe in probes {
+            let r = probe()
+            if r != .missing { return r == .readable }
+        }
         return false
-    })
+    }
 }

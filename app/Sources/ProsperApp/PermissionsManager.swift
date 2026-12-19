@@ -13,46 +13,10 @@ enum PermissionsManager {
         return AXIsProcessTrusted()
     }
 
-    /// Whether the app currently holds Full Disk Access. There is no preflight API
-    /// for FDA, so we attempt a TCC-protected read: TCC fails it with EPERM until
-    /// FDA is granted (`access()`/`isReadableFile` only see POSIX bits and lie).
-    /// macOS 27 no longer exposes the user TCC.db, so we list `~/Library/Mail` and
-    /// `~/Library/Safari` instead. Read-only and cheap; safe on any thread.
-    static func hasFullDiskAccess() -> Bool {
-        fullDiskAccessDecision(lazy: realFDAProbes)
-    }
-
-    /// The two real probes, unevaluated: each reads a TCC-protected directory only
-    /// when called. Tests never use these.
-    static var realFDAProbes: [() -> FDAProbeResult] { ["Library/Mail", "Library/Safari"].map { path in
-        { () -> FDAProbeResult in
-            let dir = (NSHomeDirectory() as NSString).appendingPathComponent(path)
-            do {
-                _ = try FileManager.default.contentsOfDirectory(atPath: dir)
-                return .readable
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-                return .missing
-            } catch {
-                return .denied
-            }
-        }
-    } }
-
-    enum FDAProbeResult { case readable, denied, missing }
-
-    /// A missing directory says nothing about the grant, so try the next probe;
-    /// the first probe that exists decides. All probes missing reads as no FDA.
-    static func fullDiskAccessDecision(_ probes: [FDAProbeResult]) -> Bool {
-        fullDiskAccessDecision(lazy: probes.map { r in { r } })
-    }
-
-    /// Same rule, but a probe runs only when every earlier one was missing.
-    static func fullDiskAccessDecision(lazy probes: [() -> FDAProbeResult]) -> Bool {
-        for probe in probes {
-            let r = probe()
-            if r != .missing { return r == .readable }
-        }
-        return false
+    /// Whether the app currently holds Full Disk Access: the one rule, which lives in ProsperExtensionsMac (#2750 5b,
+    /// MacPermissions.hasFullDiskAccess). Rows pass fake `probes`; the default runs the real TCC-protected reads.
+    static func hasFullDiskAccess(probes: [() -> MacPermissions.FDAProbeResult] = MacPermissions.realFDAProbes) -> Bool {
+        MacPermissions.hasFullDiskAccess(probes: probes)
     }
 
     /// Opens the Full Disk Access privacy pane in System Settings.

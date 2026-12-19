@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import XCTest
 @testable import ProsperApp
 
@@ -5,15 +6,15 @@ final class FDAProbeAndAnalyticsTimerTests: XCTestCase {
     /// Counts calls; fakes only, the real probes read TCC-protected directories.
     private final class Probe {
         var calls = 0
-        let result: PermissionsManager.FDAProbeResult
-        init(_ r: PermissionsManager.FDAProbeResult) { result = r }
-        var fn: () -> PermissionsManager.FDAProbeResult { { [self] in calls += 1; return result } }
+        let result: MacPermissions.FDAProbeResult
+        init(_ r: MacPermissions.FDAProbeResult) { result = r }
+        var fn: () -> MacPermissions.FDAProbeResult { { [self] in calls += 1; return result } }
     }
 
     func testFirstProbeDecidesAndSecondIsNeverCalled() {
-        for first in [PermissionsManager.FDAProbeResult.readable, .denied] {
+        for first in [MacPermissions.FDAProbeResult.readable, .denied] {
             let a = Probe(first), b = Probe(.readable)
-            let got = PermissionsManager.fullDiskAccessDecision(lazy: [a.fn, b.fn])
+            let got = MacPermissions.fullDiskAccessDecision(lazy: [a.fn, b.fn])
             XCTAssertEqual(got, first == .readable)
             XCTAssertEqual(a.calls, 1)
             XCTAssertEqual(b.calls, 0)
@@ -21,9 +22,9 @@ final class FDAProbeAndAnalyticsTimerTests: XCTestCase {
     }
 
     func testMissingFirstProbeLetsTheSecondDecide() {
-        for second in [PermissionsManager.FDAProbeResult.readable, .denied, .missing] {
+        for second in [MacPermissions.FDAProbeResult.readable, .denied, .missing] {
             let a = Probe(.missing), b = Probe(second)
-            let got = PermissionsManager.fullDiskAccessDecision(lazy: [a.fn, b.fn])
+            let got = MacPermissions.fullDiskAccessDecision(lazy: [a.fn, b.fn])
             XCTAssertEqual(got, second == .readable)
             XCTAssertEqual(a.calls, 1)
             XCTAssertEqual(b.calls, 1)
