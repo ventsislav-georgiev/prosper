@@ -299,6 +299,11 @@ extension ExtensionHostServices {
 }
 
 extension ExtensionHostServices {
+    /// #2746 default: no local model (test / minimal hosts): "". The app's live host answers MLX.
+    package func llmComplete(_ prompt: String) async -> String { "" }
+    package func llmTranslate(_ text: String, target: String, source: String?) async -> String { "" }
+    package func llmChat(_ prompt: String) async -> String { "" }
+
     /// Default (test fakes): the plain shellRun, never truncated, exit 0.
     package func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
         (await shellRun(command), false, .exit(0))

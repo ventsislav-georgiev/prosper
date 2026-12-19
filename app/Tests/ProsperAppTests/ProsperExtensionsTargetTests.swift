@@ -18,9 +18,9 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let extensionsDir = appDir.appendingPathComponent("Sources/ProsperExtensions", isDirectory: true)
 
-    static let extensionsFiles = ["ExtensionAuditLog.swift", "ExtensionConfigOps.swift", "ExtensionGrants.swift",
-                                  "ExtensionHostAPI.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
-                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionSerialChain.swift",
+    static let extensionsFiles = ["EngineExtensionHostServices.swift", "ExtensionAuditLog.swift", "ExtensionConfigOps.swift", "ExtensionGrants.swift",
+                                  "ExtensionHTTP.swift", "ExtensionHostAPI.swift", "ExtensionHostServicesForwarding.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
+                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionPrefs.swift", "ExtensionSerialChain.swift",
                                   "ExtensionSettingsModel.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
                                   "ManagedConfigOwner.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
@@ -41,7 +41,9 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                              // #2731: the Lua tier, its ports, and ShellRunner.Exit as the kernel's ShellExit.
                              "ExtensionPoolStatus", "ExtensionHostServices", "HTTPResponse", "WindowFrame", "ExtensionHost",
                              "TimerScheduler", "TimerStore", "ManagedConfigOwner", "LaneCall", "ExtensionConfigOps",
-                             "ExtensionLuaFeedReading", "ExtensionLuaFeedEntry", "ExtensionSerialChain", "ShellExit"]
+                             "ExtensionLuaFeedReading", "ExtensionLuaFeedEntry", "ExtensionSerialChain", "ShellExit",
+                             // #2746: the engine's working services, the forwarding port, prefs names and host.http.
+                             "EngineExtensionHostServices", "ExtensionHostServicesForwarding", "ExtensionPrefs", "ExtensionHTTP"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.extensionsDir, includingPropertiesForKeys: nil)
@@ -282,18 +284,21 @@ final class ProsperExtensionsTargetTests: XCTestCase {
 
     // MARK: #2731: the Lua tier
 
-    /// A host runs a two-line Lua extension through ExtensionHost with its own services (a fake that implements only
-    /// the requirements with no default) and no ProsperApp symbol. The engine's defaults answer the rest: host.feed
-    /// is not_granted (no feeds), host.config knows Prosper's op table and answers inert (no managed config), and a
-    /// lid-sleep set reaches the services on the engine's serial chain.
+    /// A host runs a two-line Lua extension through ExtensionHost with its own services and no ProsperApp symbol.
+    /// #2746: the fake forwards to EngineExtensionHostServices and writes only what it records (notify, the lid set);
+    /// the engine answers the rest: a pref round-trips on the host's store (a scratch suite), host.feed is not_granted
+    /// (no feeds), host.config knows Prosper's op table and answers inert (no managed config), and a lid-sleep set
+    /// reaches the services on the engine's serial chain.
     func testAHostRunsALuaExtensionThroughExtensionHostWithNoAppType() throws {
-        let services = MinimalHostServices()
+        let store = scratchDefaults("hostlua")
+        let services = MinimalHostServices(base: EngineExtensionHostServices(defaults: store))
         let lua = try LuaRuntime()
         try ExtensionHost(extensionID: "com.example.host", services: services).install(into: lua)
         try lua.run("""
-        function go() host.notify("hello", "from lua"); local rows, err = host.feed.sessions(); local plan = host.config.plan{}; host.caffeinate.set_disable_lid_sleep(true); return tostring(rows) .. "," .. tostring(err) .. "," .. tostring(plan.message) end
+        function go() host.notify("hello", "from lua"); host.prefs.set("a.b", "kept"); local rows, err = host.feed.sessions(); local plan = host.config.plan{}; host.caffeinate.set_disable_lid_sleep(true); return tostring(rows) .. "," .. tostring(err) .. "," .. tostring(plan.message) .. "," .. tostring(host.prefs.get("a.b")) end
         """)
-        XCTAssertEqual(try lua.callGlobal("go"), "nil,not_granted,managed config is not available in this host")
+        XCTAssertEqual(try lua.callGlobal("go"), "nil,not_granted,managed config is not available in this host,kept")
+        XCTAssertEqual(store.string(forKey: "ext.com.example.host.a%2Eb"), "kept", "the pref went to the host's store")
         // The lid set may already have run on the chain by now; only the order is pinned here.
         XCTAssertEqual(services.recorded.first, "notify hello from lua")
         let drained = expectation(description: "the engine's lid chain ran the set")
@@ -305,7 +310,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
     /// The engine's defaults for the requirements #2731 added: no feeds, Prosper's op table, and a serial chain that
     /// runs ops one at a time in call order (the second waits for the first's gate).
     func testTheNewRequirementsHaveEngineFallbacks() throws {
-        let services = MinimalHostServices()
+        let services = MinimalHostServices(base: EngineExtensionHostServices(defaults: scratchDefaults("hostlua")))
         XCTAssertTrue(services.luaFeeds == nil, "no feeds by default")
         XCTAssertEqual(services.configOps.operations, ["plan", "apply", "status", "remove", "repair"])
         XCTAssertEqual(["plan", "apply", "status", "remove", "repair"].filter { services.configOps.writes($0) },
@@ -346,25 +351,14 @@ private final class Recorder: @unchecked Sendable {
     func add(_ s: String) { lock.withLock { _items.append(s) } }
 }
 
-/// The requirements with no engine default, and nothing else: a host implements these and gets the rest.
-private final class MinimalHostServices: ExtensionHostServices, @unchecked Sendable {
+/// #2746: a host's own services over the engine's: it writes only what it records and forwards the rest to `base`.
+/// The lid set is written in both forms: the host calls the #1550 owner form, which forwards to `base` otherwise.
+private final class MinimalHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
+    let base: any ExtensionHostServices
     private let log = Recorder()
     var recorded: [String] { log.items }
-    func clipboardRead() -> String? { nil }
-    func clipboardWrite(_ text: String) {}
-    func clipboardHistory(limit: Int) -> [String] { [] }
-    func llmComplete(_ prompt: String) async -> String { "" }
-    func llmTranslate(_ text: String, target: String, source: String?) async -> String { "" }
-    func llmChat(_ prompt: String) async -> String { "" }
-    func shellRun(_ command: String) async -> String { "" }
-    func httpRequest(method: String, url: String, headers: [String: String],
-                     body: String?, timeout: TimeInterval) async -> HTTPResponse? { nil }
-    func focusedWindowFrame() -> WindowFrame? { nil }
-    func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
-    func currentEpochSeconds() -> Double { 0 }
-    func prefGet(extensionID: String, key: String) -> String? { nil }
-    func prefSet(extensionID: String, key: String, value: String) {}
+    init(base: any ExtensionHostServices) { self.base = base }
     func notify(title: String, body: String) { log.add("notify \(title) \(body)") }
-    func listDirectories(_ path: String) -> [String] { [] }
     func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async { log.add("lid \(on)") }
+    func caffeinateSetDisableLidSleep(extensionID: String, on: Bool, owner: Int) async { log.add("lid \(on)") }
 }

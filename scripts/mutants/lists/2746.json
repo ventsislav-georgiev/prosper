@@ -1,0 +1,41 @@
+{
+ "entry": 2746,
+ "filter": "EngineExtensionHostServicesTests|ExtensionPrefKeyTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "m1_http_any_scheme",
+   "file": "app/Sources/ProsperExtensions/ExtensionHTTP.swift",
+   "old": "scheme == \"http\" || scheme == \"https\"",
+   "new": "scheme == \"http\" || scheme == \"https\" || scheme == \"file\" || scheme == \"ftp\"",
+   "expect": "killed"
+  },
+  {
+   "name": "m2_http_no_cap",
+   "file": "app/Sources/ProsperExtensions/ExtensionHTTP.swift",
+   "old": "let capped = data.count > maxBytes ? data.prefix(maxBytes) : data[...]",
+   "new": "let capped = data[...]",
+   "expect": "killed"
+  },
+  {
+   "name": "m3_http_no_clamp",
+   "file": "app/Sources/ProsperExtensions/ExtensionHTTP.swift",
+   "old": "req.timeoutInterval = timeout > 0 ? min(timeout, maxTimeout) : defaultTimeout",
+   "new": "req.timeoutInterval = timeout > 0 ? timeout : defaultTimeout",
+   "expect": "killed"
+  },
+  {
+   "name": "m4_prefkey_keeps_dots",
+   "file": "app/Sources/ProsperExtensions/ExtensionPrefs.swift",
+   "old": "key.replacingOccurrences(of: \".\", with: \"%2E\")",
+   "new": "key.replacingOccurrences(of: \".\", with: \".\")",
+   "expect": "killed"
+  },
+  {
+   "name": "m5_forward_drops_prefset",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostServicesForwarding.swift",
+   "old": "{ base.prefSet(extensionID: extensionID, key: key, value: value) }",
+   "new": "{}",
+   "expect": "killed"
+  }
+ ]
+}

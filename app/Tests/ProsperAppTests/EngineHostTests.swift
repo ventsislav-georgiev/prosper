@@ -950,6 +950,7 @@ final class EngineHostTests: XCTestCase {
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
             "../ProsperSnippets/SnippetServices.swift": "snippets eu.illegible.prosper",   // #2702: the expander's log, moved with it
             "../ProsperExtensions/TimerScheduler.swift": "ext-timers com.prosper.app",   // #2731: moved from the app
+            "../ProsperExtensions/EngineExtensionHostServices.swift": "extension com.prosper.app",   // #2746: host.log's default ("extension" is an app-subsystem category since ac1d78ef)
         ]
         let site = try NSRegularExpression(pattern: #"EngineHost\.current\.log\.logger\(category: "([^"]+)"\)"#)
         var found: [String: Set<String>] = [:]
@@ -963,7 +964,7 @@ final class EngineHostTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, before.mapValues { Set([$0]) })
-        XCTAssertEqual(count, 18, "DchOwnerCheck builds three")
+        XCTAssertEqual(count, 19, "DchOwnerCheck builds three")
     }
 
     // MARK: Guards

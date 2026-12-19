@@ -21,13 +21,24 @@ import ProsperCore
 ///
 /// `@unchecked Sendable`: the only mutable shared state is `UserDefaults`
 /// (thread-safe); all AppKit/MainActor access is funnelled through `mainSync`.
-final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendable {
+/// #2746 (OQ-257): the engine's working calls (epoch, prefs, http, the directory listing, the address candidates,
+/// host.log) come from `base`, EngineExtensionHostServices; this type writes only what Prosper answers itself.
+final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
 
     static let shared = LiveExtensionHostServices()
-    private let defaults: UserDefaults
+    let base: any ExtensionHostServices
 
-    /// `defaults`: rows pass a scratch suite (#1542); the app uses `Preferences.defaults`.
-    init(defaults: UserDefaults = Preferences.defaults) { self.defaults = defaults }
+    /// `defaults`: rows pass a scratch suite (#1542); the app uses `Preferences.defaults`. host.log keeps Prosper's
+    /// subsystem and category ("com.prosper.app", "extension").
+    init(defaults: UserDefaults = Preferences.defaults) {
+        base = EngineExtensionHostServices(defaults: defaults,
+                                           logger: Logger(subsystem: "com.prosper.app", category: "extension"))
+    }
+
+    /// #2746: the migration moved to ExtensionPrefs; the registry still calls it here (#2733 repoints it).
+    static func migrateDottedPrefKeys(ids: [String], in defaults: UserDefaults) {
+        ExtensionPrefs.migrateDottedPrefKeys(ids: ids, in: defaults)
+    }
 
     /// Presents a host-rendered window for `host.window.open`. Injected by
     /// `AppDelegate` once the extension registry exists (the presenter wires the
@@ -143,49 +154,6 @@ final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendabl
         KillProcessSupport.kill(pid: pid, force: force)
     }
 
-    // MARK: Outbound HTTP (trusted-extension capability)
-
-    /// Perform an http/https request. Restricted to those two schemes, time-boxed,
-    /// and response-size capped (5 MB) so a sandboxed extension cannot stream
-    /// unbounded data into the VM. Returns nil on bad scheme / transport error.
-    func httpRequest(method: String, url: String, headers: [String: String],
-                     body: String?, timeout: TimeInterval) async -> HTTPResponse? {
-        guard let u = URL(string: url),
-              let scheme = u.scheme?.lowercased(),
-              scheme == "http" || scheme == "https"
-        else { return nil }
-
-        var req = URLRequest(url: u)
-        req.httpMethod = method.uppercased()
-        req.timeoutInterval = timeout > 0 ? min(timeout, 30) : 15
-        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-        if let body, !body.isEmpty { req.httpBody = body.data(using: .utf8) }
-
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = req.timeoutInterval
-        config.timeoutIntervalForResource = req.timeoutInterval
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        let maxBytes = 5 * 1024 * 1024
-        do {
-            let (data, response) = try await session.data(for: req)
-            let capped = data.count > maxBytes ? data.prefix(maxBytes) : data[...]
-            let http = response as? HTTPURLResponse
-            var headerMap: [String: String] = [:]
-            if let fields = http?.allHeaderFields {
-                for (k, v) in fields { headerMap[String(describing: k)] = String(describing: v) }
-            }
-            return HTTPResponse(
-                status: http?.statusCode ?? 0,
-                body: String(data: Data(capped), encoding: .utf8) ?? "",
-                headers: headerMap
-            )
-        } catch {
-            return nil
-        }
-    }
-
     // MARK: Window management (Accessibility — same permission as autocomplete)
 
     func focusedWindowFrame() -> WindowFrame? {
@@ -265,76 +233,10 @@ final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendabl
         return toAX(chosen.visibleFrame)
     }
 
-    // MARK: Wall-clock
-
-    func currentEpochSeconds() -> Double { Date().timeIntervalSince1970 }
-
-    // MARK: Per-extension prefs (namespaced in UserDefaults)
-
-    func prefGet(extensionID: String, key: String) -> String? {
-        defaults.string(forKey: Self.prefKey(extensionID, key))
-    }
-
-    func prefSet(extensionID: String, key: String, value: String) {
-        defaults.set(value, forKey: Self.prefKey(extensionID, key))
-    }
-
-    /// #1542: "ext.<id>.<key>" with each "." of the key written as "%2E". The key part then has no dot, so the id
-    /// is everything before the last "." and no id can name another id's key, though ids hold dots (com.prosper
-    /// vs com.prosper.x: before, ("com.prosper", "x.k") and ("com.prosper.x", "k") were one default). A key
-    /// with no dot keeps its old name byte for byte, so the native stores that read "ext.<id>.items" etc. agree.
-    // shortcut: a key holding a literal "%2E" names the same pref as its dotted form, only ever within one id.
-    static func prefKey(_ id: String, _ key: String) -> String {
-        "ext.\(id).\(key.replacingOccurrences(of: ".", with: "%2E"))"
-    }
-
-    /// #1542: a dotted key saved before the change ("ext.<id>.a.b") is copied to its new name for each loaded id,
-    /// unless that old name is now a loaded id's own key (id "<id>.a", key "b"): then it stays that id's alone.
-    /// Copies only where the new name is unset and removes nothing, so a second run changes nothing.
-    /// shortcut: with ids A and A.x both loaded, an old "ext.A.x.y.k" is copied to both (it was both of theirs
-    /// before the change and nothing tells the owner); A.x's later writes go to its new name, which A cannot reach.
-    /// #1596: runs once per defaults domain (marker below, outside "ext."): a later run would hand a not-loaded
-    /// A.x's keys (uninstalled with prefs kept, or refused), even its undotted post-update writes, to A.
-    static func migrateDottedPrefKeys(ids: [String], in defaults: UserDefaults) {
-        guard !defaults.bool(forKey: dottedPrefsMigratedKey) else { return }
-        let known = Set(ids)
-        let old = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("ext.") }
-        for id in known {
-            let head = "ext.\(id)."
-            for (name, value) in old where name.hasPrefix(head) {
-                let key = String(name.dropFirst(head.count))
-                guard let dot = key.lastIndex(of: "."), !known.contains("\(id).\(key[..<dot])") else { continue }
-                let new = prefKey(id, key)
-                if defaults.object(forKey: new) == nil { defaults.set(value, forKey: new) }
-            }
-        }
-        // An empty scan (no extension found) migrated nothing, so it does not use up the one run.
-        if !known.isEmpty { defaults.set(true, forKey: dottedPrefsMigratedKey) }
-    }
-
-    static let dottedPrefsMigratedKey = "prosper.extPrefsDottedMigrated"
-
     // MARK: Privacy grants (read-only check for host.perms.has)
 
     func permissionGranted(_ name: String) -> Bool {
         PermissionsManager.isGranted(name)
-    }
-
-    // MARK: Filesystem (read-only directory listing)
-
-    func listDirectories(_ path: String) -> [String] {
-        let expanded = (path as NSString).expandingTildeInPath
-        guard !expanded.isEmpty else { return [] }
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: URL(fileURLWithPath: expanded),
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-        return entries.compactMap { url -> String? in
-            guard (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-            else { return nil }
-            return url.lastPathComponent
-        }.sorted()
     }
 
     // MARK: App launcher (ranked AppIndex search)
@@ -680,17 +582,7 @@ final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendabl
         TimerScheduler.shared.cancel(extID: extensionID, id: id, owner: owner)
     }
 
-    // MARK: Logging + environment
-
-    private static let extLog = Logger(subsystem: "com.prosper.app", category: "extension")
-
-    func log(level: String, message: String) {
-        switch level {
-        case "error": Self.extLog.error("\(message, privacy: .public)")
-        case "warn":  Self.extLog.warning("\(message, privacy: .public)")
-        default:      Self.extLog.info("\(message, privacy: .public)")
-        }
-    }
+    // MARK: Environment (host.log is the base's, with Prosper's logger)
 
     func envGet(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
 
@@ -966,43 +858,6 @@ final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendabl
     func batteryPercentage() -> Int { SystemInfo.batteryPercentage() ?? -1 }
 
     func networkIsReachable() -> Bool { SystemInfo.networkReachable() }
-
-    /// Candidate wake handles for this Mac, best first: Tailscale IPs (100.64/10),
-    /// then private LAN IPv4, then the hostname. Tailscale + LAN IPs come free as
-    /// interface addresses via `getifaddrs` — no Tailscale CLI / path guessing. JSON
-    /// array of `{address, kind}`; the UI labels them and the user can also type any
-    /// address by hand.
-    func networkAddressesJSON() -> String {
-        var ts: [String] = [], lan: [String] = []
-        var ifap: UnsafeMutablePointer<ifaddrs>?
-        if getifaddrs(&ifap) == 0 {
-            var p = ifap
-            while let cur = p {
-                let f = cur.pointee
-                let flags = f.ifa_flags  // UInt32 on Darwin — Int32() cast traps if high bit set
-                if let sa = f.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET),
-                   (flags & UInt32(IFF_UP)) != 0, (flags & UInt32(IFF_LOOPBACK)) == 0 {
-                    var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &buf, socklen_t(buf.count),
-                                   nil, 0, NI_NUMERICHOST) == 0 {
-                        let ip = String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                        let o = ip.split(separator: ".")
-                        let isTS = o.count == 4 && o[0] == "100" && (Int(o[1]).map { $0 >= 64 && $0 <= 127 } ?? false)
-                        if isTS { ts.append(ip) }
-                        else if !ip.hasPrefix("169.254") { lan.append(ip) }  // skip link-local
-                    }
-                }
-                p = f.ifa_next
-            }
-            freeifaddrs(ifap)
-        }
-        var out = ts.map { ["address": $0, "kind": "tailscale"] }
-        out += lan.map { ["address": $0, "kind": "lan"] }
-        let hn = ProcessInfo.processInfo.hostName
-        if !hn.isEmpty { out.append(["address": hn, "kind": "hostname"]) }
-        return (try? JSONSerialization.data(withJSONObject: out))
-            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-    }
 
     func screenAllJSON() -> String { mainSync { SystemInfo.screensJSON() } }
 
