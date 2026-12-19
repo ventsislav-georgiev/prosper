@@ -1,6 +1,7 @@
 import Foundation
 import ProsperControl
 import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 
 /// #1839: talk to a running session over the control channel: sessions.say (the window composer's send),
@@ -42,25 +43,16 @@ enum ControlSessionsTalk {
     // MARK: - sessions.say
 
     /// An agent string with a control or unseen scalar (OutsideText.isUnseen) other than `allowing`.
+    /// #2738: DCHControlSessions.hasUnseen's (both ports check text the same way).
     static func hasUnseen(_ raw: String, allowing: Set<Unicode.Scalar> = []) -> Bool {
-        raw.unicodeScalars.contains { !allowing.contains($0) && OutsideText.isUnseen($0) }
+        DCHControlSessions.hasUnseen(raw, allowing: allowing)
     }
 
-    /// Text from an agent is outside text: over the cap, or with a control character other than LF and tab (CR, ESC,
-    /// DEL, C1) or another unseen scalar, or starting with / or !, it is refused whole, never cleaned and sent; then
-    /// the driver's own `message` trims it. `key` names the argument (say's text; sessions.new's prompt; sessions.resume's message).
+    /// Text from an agent is outside text: refused whole over the cap, with a control or hidden character other than LF
+    /// and tab, or starting with / or !; else trimmed. `key` names the argument (say's text; sessions.new's prompt;
+    /// sessions.resume's message). #2738: DCHControlSessions.text's (its cap is AgentIsland.messageCap's value).
     static func text(_ args: [String: ControlJSON], key: String = "text") throws -> String {
-        guard case .string(let raw)? = args[key] else { throw ControlError("argument '\(key)' is empty") }
-        guard raw.utf8.count <= maxBytes else { throw ControlError("\(key) is longer than \(maxBytes) bytes") }
-        if hasUnseen(raw, allowing: ["\n", "\t"]) {
-            throw ControlError("\(key) has a control or hidden character: only line breaks (LF) and tabs are allowed")
-        }
-        // A leading / or ! would run a slash command or shell mode in the target: those stay with the person.
-        if let first = raw.unicodeScalars.first(where: { !$0.properties.isWhitespace }), first == "/" || first == "!" {
-            throw ControlError("a message cannot start with / or !: slash commands and shell mode stay with the person")
-        }
-        guard let t = AgentWindowDriver.message(raw) else { throw ControlError("argument '\(key)' is empty") }
-        return t
+        try DCHControlSessions.text(args, key: key)
     }
 
     /// The window's refusals before an action (AgentWindowModel.act): the row's running text, Claude not in front.
@@ -213,24 +205,5 @@ enum ControlSessionsTalk {
     static func shown(_ lines: [String]) -> ControlJSON { .array(lines.map { .string(OutsideText.shown($0, max: maxLine)) }) }
 }
 
-extension ControlRegistry {
-    /// #1839: wired in ControlRegistry.standard().
-    static func registerSessionsTalk(_ r: inout ControlRegistry) {
-        let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        // #1875: awaited (reply(to:) calls runAsync); the record is ControlCommand.change's, made once delivered or unknown.
-        r.register(ControlCommand(name: "sessions.say", summary: "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo).", args: [
-            "name": name,
-            "text": ControlArg(type: "string", required: true, summary: "the message; line breaks and tabs allowed, no other control characters"),
-        ], mutates: true, run: { _, _ in throw ControlError("sessions.say waits for its outcome: send it through the control channel") },
-           runAsync: { reg, a in
-            let c = try await ControlSessionsTalk.say(a, changes: reg.changes)
-            reg.changes.record(command: "sessions.say", change: c, sender: reg.sender)
-            return c.result
-        }))
-        r.register(.change(name: "sessions.interrupt", summary: "Press Esc in a working session, as its Interrupt does (no undo).",
-                           args: ["name": name]) { reg, a in try ControlSessionsTalk.interrupt(a, changes: reg.changes) })
-        r.register(ControlCommand(name: "sessions.prompt",
-                                  summary: "The question a blocked session waits on: question, context, options. Read only: answering stays with the person.",
-                                  args: ["name": name], mutates: false) { _, a in try ControlSessionsTalk.prompt(a) })
-    }
-}
+// #2738: sessions.say, sessions.interrupt and sessions.prompt are DCHControlSessions' (ProsperEngine), registered by
+// DCHControl.register and served through AppDCHControlPort (say, interrupt, prompt above).

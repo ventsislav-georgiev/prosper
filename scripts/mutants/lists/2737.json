@@ -85,16 +85,16 @@
   {
    "name": "P11-publish-no-dch",
    "file": "app/Sources/ProsperEngine/Engine.swift",
-   "old": "controlState.publish(feed, stops: stopsBefore, dch: backend?.path)",
-   "new": "controlState.publish(feed, stops: stopsBefore)",
+   "old": "controlState.publish(feed, stops: stopsBefore, dch: backend?.path, actions: sessionActions)",
+   "new": "controlState.publish(feed, stops: stopsBefore, actions: sessionActions)",
    "expect": "killed",
    "note": "testSearchRunsOneScopedReadOverTheEnginesRun: the run's path is \"dch\", not the backend's"
   },
   {
    "name": "P12-register-no-xray",
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
-   "old": "        registerXray(&r, port: port)\n    }",
-   "new": "    }",
+   "old": "        registerXray(&r, port: port)\n        DCHControlSessions",
+   "new": "        DCHControlSessions",
    "expect": "killed",
    "note": "testAnEngineListingDCHRegistersExactlyTheDCHReads"
   },

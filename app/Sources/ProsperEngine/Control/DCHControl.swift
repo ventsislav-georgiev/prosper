@@ -28,6 +28,22 @@ package protocol DCHControlPort: Sendable {
     @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON
     /// #2737: xray.ref's answer for `args` (session or cwd, path, line, fast, timeout).
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
+    // #2738 (DCHControlSessions.swift): the session lifecycle and talk commands. `registry` is the calling registry
+    // (Prosper's port reads its change log for a failure notice that lands after the reply).
+    /// sessions.new's change for `args` (agent, name, cwd, prompt, host, images).
+    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange
+    /// sessions.stop's change for `args` (name).
+    @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange
+    /// sessions.restart's change for `args` (name).
+    @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange
+    /// sessions.history's answer.
+    @MainActor func history() throws -> ControlJSON
+    /// sessions.say's change for `args` (name, text), once delivered or unknown.
+    @MainActor func say(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange
+    /// sessions.interrupt's change for `args` (name).
+    @MainActor func interrupt(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange
+    /// sessions.prompt's answer for `args` (name).
+    @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON
 }
 
 package enum DCHControl {
@@ -48,6 +64,7 @@ package enum DCHControl {
         registerXrayReads(&r, port: port)
         registerSessionsRead(&r, port: port)
         registerXray(&r, port: port)
+        DCHControlSessions.register(&r, port: port)   // #2738: new, stop, restart, history, say, interrupt, prompt
     }
 
     /// #1860: was ControlRegistry.registerXrayReads (PA:Control/ControlXrayReads.swift).
@@ -565,6 +582,8 @@ package final class EngineControlState: @unchecked Sendable {
     private var current: SessionFeed?
     /// #2737: the started backend's dch path (host.tools.dch), published with the feed.
     private var path = "dch"
+    /// #2738: the started engine's SessionActions (its dch, socket dir and env contributors), published with the feed.
+    private var acts: SessionActions?
     /// The engine's stop count at the last stop: a start() that began before it never publishes (#2710's rule).
     private var closedAt = 0
 
@@ -572,15 +591,20 @@ package final class EngineControlState: @unchecked Sendable {
 
     package var feed: SessionFeed? { lock.withLock { current } }
 
+    /// #2738: what the session commands run (sessions.new, stop, say); nil before start() and after stop().
+    package var actions: SessionActions? { lock.withLock { acts } }
+
     /// #2737: the dch the engine's X-ray and screen reads run ("dch" until a start() published one).
     package var dchPath: String { lock.withLock { path } }
 
     /// start(): `stops` is the engine's stop count when that start began; `dch` the started backend's path.
-    package func publish(_ feed: SessionFeed, stops: Int, dch: String? = nil) {
+    /// #2738: `actions` the started engine's SessionActions.
+    package func publish(_ feed: SessionFeed, stops: Int, dch: String? = nil, actions: SessionActions? = nil) {
         lock.withLock {
             guard stops >= closedAt else { return }
             current = feed
             if let dch { path = dch }
+            acts = actions
         }
     }
 
@@ -589,6 +613,7 @@ package final class EngineControlState: @unchecked Sendable {
         lock.withLock {
             closedAt = stops
             current = nil
+            acts = nil
         }
     }
 }

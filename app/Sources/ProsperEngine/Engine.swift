@@ -304,7 +304,7 @@ public actor Engine {
         guard stops == stopsBefore else { return }
         sessionFeed = feed
         // #2736: the DCH commands' feed. No await since the guard above, so no stop() ran in between.
-        controlState.publish(feed, stops: stopsBefore, dch: backend?.path)
+        controlState.publish(feed, stops: stopsBefore, dch: backend?.path, actions: sessionActions)   // #2738: and its actions
     }
 
     /// Stops what start() started and puts back the seams it replaced, once (a second stop() puts nothing back).

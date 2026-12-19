@@ -125,7 +125,8 @@ final class ProsperEngineTargetTests: XCTestCase {
         let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(tests.1.contains(#""ProsperEngine","#), "the rows import the umbrella")
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
-        XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir).sorted(), ["DCHControl.swift", "Engine.swift"])   // #2736: Control/
+        XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir).sorted(),
+                       ["DCHControl.swift", "DCHControlSessions.swift", "Engine.swift"])   // #2736: Control/; #2738: DCHControlSessions
     }
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
@@ -149,6 +150,13 @@ final class ProsperEngineTargetTests: XCTestCase {
         let controlImports = ImportScan.modules(in: control)
         XCTAssertEqual(controlImports.count, 4, "DCHControl's imports were read")
         XCTAssertEqual(controlImports.filter { !allowed.contains($0) }, [], "DCHControl imports the kernel, DCH and ProsperControl only")
+        // #2738: Control/DCHControlSessions.swift too.
+        let sessions = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControlSessions.swift"), encoding: .utf8))
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(sessions), [], "DCHControlSessions is package until phase 6")
+        XCTAssertEqual(sessions.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControlSessions")
+        let sessionImports = ImportScan.modules(in: sessions)
+        XCTAssertEqual(sessionImports.count, 4, "DCHControlSessions' imports were read")
+        XCTAssertEqual(sessionImports.filter { !allowed.contains($0) }, [], "DCHControlSessions imports the kernel, DCH and ProsperControl only")
         var imports: [String] = [], seen = 0
         for name in ImportScan.modules(in: text) {
             seen += 1

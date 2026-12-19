@@ -31,10 +31,10 @@ extension ControlRegistry {
         ControlRegistry.registerActions(&r)
         ControlRegistry.registerSettings(&r)
         ControlRegistry.registerExtensions(&r)
-        // #2736: sessions.list/get/transcript, xray.chapters/tasks/memory/recap; #2737: sessions.wait/screen, xray.search/ref
+        // #2736: sessions.list/get/transcript, xray.chapters/tasks/memory/recap; #2737: sessions.wait/screen, xray.search/ref;
+        // #2738: sessions.new/stop/restart/history/say/interrupt/prompt
         DCHControl.register(&r, port: AppDCHControlPort())
         ControlRegistry.registerSessions(&r)
-        ControlRegistry.registerSessionsTalk(&r)
         ControlRegistry.registerSessionsEdit(&r)
         ControlRegistry.registerLayouts(&r)
         ControlRegistry.registerAgentPool(&r)

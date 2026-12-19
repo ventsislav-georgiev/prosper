@@ -4,8 +4,8 @@
  "mutants": [
   {
    "name": "say_no_record",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "            reg.changes.record(command: \"sessions.say\", change: c, sender: reg.sender)\n",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "            reg.changeLog?.record(command: \"sessions.say\", change: c, sender: reg.sender)\n",
    "new": "",
    "expect": "killed"
   },

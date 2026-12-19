@@ -1,5 +1,6 @@
 import Foundation
 import ProsperControl
+import ProsperEngine
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
@@ -417,8 +418,9 @@ final class ControlSessionsTalkTests: XCTestCase {
     @MainActor
     func testRegistryDeclaresTwoChangesAndOneRead() {
         var r = ControlRegistry()
-        ControlRegistry.registerSessionsTalk(&r)
-        XCTAssertEqual(r.commands.keys.sorted(), ["sessions.interrupt", "sessions.prompt", "sessions.say"])
+        DCHControl.register(&r, port: AppDCHControlPort())   // #2738: the talk commands are DCHControlSessions'
+        XCTAssertEqual(r.commands.keys.filter { ["sessions.interrupt", "sessions.prompt", "sessions.say"].contains($0) }.sorted(),
+                       ["sessions.interrupt", "sessions.prompt", "sessions.say"])
         XCTAssertEqual(r.commands["sessions.say"]?.mutates, true)
         XCTAssertEqual(r.commands["sessions.interrupt"]?.mutates, true)
         XCTAssertEqual(r.commands["sessions.prompt"]?.mutates, false)
@@ -433,7 +435,7 @@ final class ControlSessionsTalkTests: XCTestCase {
         await withSeams(st) { changes in
             Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
             var r = ControlRegistry()
-            ControlRegistry.registerSessionsTalk(&r)
+            DCHControl.register(&r, port: AppDCHControlPort())   // #2738: the talk commands are DCHControlSessions'
             r.changes = changes
             let registry = r
             let reply = await registry.reply(to: Data(#"{"cmd":"sessions.say","args":{"name":"api","text":"go on"}}"#.utf8))
@@ -452,7 +454,7 @@ final class ControlSessionsTalkTests: XCTestCase {
         await withSeams(st) { changes in
             Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
             var r = ControlRegistry()
-            ControlRegistry.registerSessionsTalk(&r)
+            DCHControl.register(&r, port: AppDCHControlPort())   // #2738: the talk commands are DCHControlSessions'
             r.changes = changes
             let registry = r
             let message = (0..<30).map { _ in "word word " }.joined().trimmingCharacters(in: .whitespaces)

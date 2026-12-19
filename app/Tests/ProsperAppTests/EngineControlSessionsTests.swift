@@ -1,0 +1,289 @@
+import Foundation
+import XCTest
+import ProsperControl
+import ProsperDCH
+import ProsperEngine
+import ProsperEngineKernel
+@testable import ProsperApp
+
+/// #2738 (the ctl plan's phase 4): DCH's session lifecycle and talk commands are defined once in
+/// ProsperEngine/Control/DCHControlSessions.swift. The rows drive the definitions over a fake port (no app part, no dch),
+/// and the engine's port over a SessionActions whose dch is a fake script in a temp folder (never a real dch).
+final class EngineControlSessionsTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let dir = "/Users/example/dch"
+    private static let mutating = ["sessions.new", "sessions.stop", "sessions.restart", "sessions.say", "sessions.interrupt"]
+
+    // MARK: Fakes
+
+    /// A change log that names "perf-1" as "Perf" and keeps each record with its sender.
+    @MainActor final class FakeLog: ControlChangeLog {
+        var records: [(command: String, sender: String?, summary: String)] = []
+        func sender(for session: String) -> String? { session == "perf-1" ? "Perf" : nil }
+        func record(command: String, change: ControlChange, sender: String?) { records.append((command, sender, change.summary)) }
+    }
+
+    /// A port that answers each session command with a change named after it and logs which member ran.
+    final class FakePort: DCHControlPort, @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [String] = []
+        var calls: [String] { lock.withLock { seen } }
+        private func hit(_ m: String) -> ControlChange {
+            lock.withLock { seen.append(m) }
+            return ControlChange(summary: "did \(m)", result: .string(m))
+        }
+        private func read(_ m: String) -> ControlJSON { lock.withLock { seen.append(m) }; return .string(m) }
+        @MainActor func list() throws -> ControlJSON { read("list") }
+        @MainActor func get(_ args: [String: ControlJSON]) throws -> ControlJSON { read("get") }
+        @MainActor func transcript(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("transcript") }
+        @MainActor func xray(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON { read(command) }
+        @MainActor func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("wait") }
+        @MainActor func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("screen") }
+        @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("search") }
+        @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("ref") }
+        @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange { hit("new") }
+        @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange { hit("stop") }
+        @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange { hit("restart") }
+        @MainActor func history() throws -> ControlJSON { read("history") }
+        @MainActor func say(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange { hit("say") }
+        @MainActor func interrupt(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange { hit("interrupt") }
+        @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON { read("prompt") }
+    }
+
+    private static let args: [String: [String: ControlJSON]] = [
+        "sessions.new": ["agent": .string("claude"), "name": .string("web")],
+        "sessions.say": ["name": .string("api"), "text": .string("go on")],
+    ]
+
+    private static func call(_ r: ControlRegistry, _ cmd: String, _ args: [String: ControlJSON]? = nil, from: String? = nil) async -> ControlReply {
+        let a = args ?? Self.args[cmd] ?? ["name": .string("api")]
+        return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: a, from: from)))
+    }
+
+    // MARK: Definitions
+
+    /// The golden: standard() describes each moved command as before (Fixtures/ctl-describe.json is
+    /// ControlDescribeGoldenTests'), and an engine registry describes it the same, byte for byte.
+    @MainActor
+    func testTheEngineDescribesTheSessionCommandsAsProsperDoes() throws {
+        var engine = ControlRegistry()
+        DCHControl.register(&engine, port: EngineDCHControlPort(state: EngineControlState()))
+        let standard = ControlRegistry.standard()
+        XCTAssertEqual(DCHControlSessions.names.count, 7)
+        for n in DCHControlSessions.names {
+            XCTAssertEqual(try engine.describe(command: n), try standard.describe(command: n), n)
+            XCTAssertEqual(engine.commands[n]?.mutates, Self.mutating.contains(n), n)
+        }
+        XCTAssertTrue(engine.commands["sessions.say"]?.runAsync != nil, "#1875: say is awaited for its outcome")
+        XCTAssertEqual(ControlSessions.agents, DCHControlSessions.agents, "ExtensionActions' list is the engine's")
+        XCTAssertEqual(DCHControlSessions.messageCap, AgentIsland.messageCap, "both ports cap a message the same")
+    }
+
+    /// Each mutating command records once through the registry's change log, with the sender named by the request's
+    /// `from`; each runs its own port member.
+    @MainActor
+    func testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender() async {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let port = FakePort(), log = FakeLog()
+        var r = ControlRegistry()
+        DCHControl.register(&r, port: port)
+        r.changeLog = log
+        for n in Self.mutating {
+            let reply = await Self.call(r, n, from: "perf-1")
+            XCTAssertTrue(reply.ok, "\(n): \(reply)")
+        }
+        XCTAssertEqual(port.calls, ["new", "stop", "restart", "say", "interrupt"])
+        XCTAssertEqual(log.records.map(\.command), Self.mutating)
+        XCTAssertEqual(log.records.map(\.sender), Array(repeating: "Perf", count: 5))
+        XCTAssertEqual(log.records.last?.summary, "did interrupt")
+        // An unknown sender is recorded as nil; a read records nothing.
+        let say = await Self.call(r, "sessions.say", from: "nobody")
+        XCTAssertEqual(say, ControlReply(ok: true, result: .string("say"), error: nil))
+        XCTAssertTrue(log.records.last?.sender == nil)
+        for n in ["sessions.history", "sessions.prompt"] {
+            let reply = await Self.call(r, n, n == "sessions.history" ? [:] : nil, from: "perf-1")
+            XCTAssertTrue(reply.ok, "\(n): \(reply)")
+        }
+        XCTAssertEqual(log.records.count, 6, "reads record nothing")
+    }
+
+    /// The off switch refuses each mutating command before its port member runs; the reads still answer.
+    @MainActor
+    func testTheOffSwitchRefusesEachMutatingCommand() async {
+        Preferences.agentControlEnabled = false
+        defer { Preferences.defaults.removeObject(forKey: Preferences.agentControlKey) }
+        let port = FakePort(), log = FakeLog()
+        var r = ControlRegistry()
+        DCHControl.register(&r, port: port)
+        r.changeLog = log
+        for n in Self.mutating {
+            let reply = await Self.call(r, n)
+            XCTAssertEqual(reply, .failure(r.offMessage), n)
+        }
+        XCTAssertEqual(port.calls, [], "nothing ran")
+        XCTAssertEqual(log.records.count, 0)
+        let history = await Self.call(r, "sessions.history", [:])
+        XCTAssertTrue(history.ok, "a read is not a change")
+        let standard = await ControlRegistry.standard().reply(to: try! JSONEncoder().encode(ControlRequest(cmd: "sessions.stop", args: ["name": .string("api")])))
+        XCTAssertEqual(standard, .failure(ControlChanges.offError), "Prosper's wire text")
+    }
+
+    // MARK: The engine's port
+
+    /// A fake dch at `<tmp>/dch`: logs its argv to `<tmp>/dch.argv`; `--say` answers ok, or dch's draft skip for the
+    /// text "draft"; `-k` and `--spawn` exit 0.
+    private func fakeDch() throws -> URL {
+        let d = tempDir()
+        let script = d.appendingPathComponent("dch")
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$@" >> "$0.argv"
+        if [ "$1" = --say ]; then
+          if [ "$5" = draft ]; then printf '{"result":"skipped","reason":"draft"}\\n'; else printf '{"result":"ok"}\\n'; fi
+        fi
+        exit 0
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script
+    }
+
+    private func argv(_ script: URL) -> [String] {
+        ((try? String(contentsOf: URL(fileURLWithPath: script.path + ".argv"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+
+    private func session(_ name: String, _ state: AgentState, alias: String = "") -> AgentSession {
+        AgentSession(key: AgentSessionKey(dir: Self.dir, name: name), alias: alias, activity: 0, state: state, agents: 0)
+    }
+
+    private func host() -> EngineHost {
+        let d = tempDir()
+        return EngineHost(storageRoot: d, tools: ToolLocator.located(resources: d, bundle: d, extensions: nil),
+                          defaults: scratchDefaults("engine-control-sessions"), log: ProsperEngineLog())
+    }
+
+    /// A started engine listing `sessions` (closures only) and a registry over a state that carries its feed and a
+    /// SessionActions over `script`.
+    private func started(_ sessions: [AgentSession], script: URL) async throws -> (Engine, ControlRegistry) {
+        let e = Engine(host: host(), components: [.dch], dchSeams: .host,
+                       makePoller: { AgentIslandPoller(dirs: { [Self.dir] }, list: { _, _ in sessions }, listOnly: { true }) })
+        try await e.start()
+        let published = await e.sessionFeed
+        let feed = try XCTUnwrap(published)
+        let state = EngineControlState()
+        state.publish(feed, stops: 0, dch: script.path,
+                      actions: SessionActions(backend: DchBackend(path: script.path), dir: Self.dir))
+        var r = ControlRegistry()
+        DCHControl.register(&r, port: EngineDCHControlPort(state: state))
+        let deadline = Date().addingTimeInterval(10)
+        func listed() async -> Int {
+            guard case .object(let o)? = await Self.call(r, "sessions.list", [:]).result, case .array(let rows)? = o["sessions"] else { return 0 }
+            return rows.count
+        }
+        while await listed() < sessions.count, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return (e, r)
+    }
+
+    /// The engine port's say goes over SessionActions' backend: `dch --say NAME --json -- TEXT`, ok is
+    /// {delivered: true}; dch's skip is the error naming its reason; a working session is refused before any run.
+    func testTheEnginePortSaysOverItsSessionActionsBackend() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let script = try fakeDch()
+        let (e, r) = try await started([session("api", .idle, alias: "API"), session("busy", .working)], script: script)
+        let ok = await Self.call(r, "sessions.say", ["name": .string("api"), "text": .string("  go on  ")])
+        XCTAssertEqual(ok, ControlReply(ok: true, result: .object(["delivered": .bool(true)]), error: nil))
+        XCTAssertEqual(argv(script), ["--say", "api", "--json", "--", "go on"])
+        let draft = await Self.call(r, "sessions.say", ["name": .string("api"), "text": .string("draft")])
+        XCTAssertEqual(draft, .failure("API: not delivered: dch didn't send it (draft)"))
+        let before = argv(script).count
+        let busy = await Self.call(r, "sessions.say", ["name": .string("busy"), "text": .string("hi")])
+        XCTAssertFalse(busy.ok)
+        let slash = await Self.call(r, "sessions.say", ["name": .string("api"), "text": .string("/clear")])
+        XCTAssertEqual(slash, .failure("a message cannot start with / or !: slash commands and shell mode stay with the person"))
+        XCTAssertEqual(argv(script).count, before, "a refusal runs no dch")
+        await e.stop()
+    }
+
+    /// stop runs `dch -k NAME` through SessionActions; restart, interrupt and history refuse by name ("not in the engine
+    /// yet"); new refuses the form's extras and starts a named session; prompt answers a session that waits on nothing.
+    func testTheEnginePortsLifecycleCommands() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let script = try fakeDch()
+        let (e, r) = try await started([session("api", .idle), session("run", .working)], script: script)
+        let stop = await Self.call(r, "sessions.stop", ["name": .string("api")])
+        XCTAssertEqual(stop, ControlReply(ok: true, result: .string("api"), error: nil))
+        XCTAssertEqual(argv(script).first, "-k")
+        for (cmd, args) in [("sessions.restart", ["name": ControlJSON.string("api")]), ("sessions.interrupt", ["name": .string("run")]),
+                            ("sessions.history", [:])] {
+            let reply = await Self.call(r, cmd, args)
+            XCTAssertTrue(reply.error?.hasPrefix("\(cmd) is not in the engine yet") == true, "\(cmd): \(reply)")
+        }
+        let prompted = await Self.call(r, "sessions.new", ["agent": .string("claude"), "name": .string("web"), "prompt": .string("hi")])
+        XCTAssertTrue(prompted.error?.contains("is not in the engine yet") == true, "\(prompted)")
+        let taken = await Self.call(r, "sessions.new", ["agent": .string("claude"), "name": .string("api")])
+        XCTAssertEqual(taken, .failure("a live session is named api already"))
+        let made = await Self.call(r, "sessions.new", ["agent": .string("claude"), "name": .string("web"), "cwd": .string(tempDir().path)])
+        XCTAssertEqual(made, ControlReply(ok: true, result: .string("web"), error: nil))
+        XCTAssertTrue(argv(script).contains("--spawn") && argv(script).contains("web"), "\(argv(script))")
+        let prompt = await Self.call(r, "sessions.prompt", ["name": .string("api")])
+        XCTAssertEqual(prompt.result, .object(["name": .string("api"), "state": .string(session("api", .idle).state.label),
+                                               "waiting": .bool(false), "reading": .bool(false)]))
+        await e.stop()
+    }
+
+    /// The engine publishes its SessionActions with the feed and drops them on stop(); before start() the session
+    /// commands answer "dch is not started".
+    func testTheEnginePublishesItsActionsWithTheFeed() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let e = Engine(host: host(), components: [.dch], dchSeams: .host,
+                       makePoller: { AgentIslandPoller(dirs: { [Self.dir] }, list: { _, _ in [] }, listOnly: { true }) })
+        var r = ControlRegistry()
+        e.registerControlCommands(into: &r)
+        for n in DCHControlSessions.names {
+            let reply = await Self.call(r, n, n == "sessions.history" ? [:] : nil)
+            XCTAssertEqual(reply, .failure("dch is not started"), n)
+        }
+        XCTAssertTrue(e.controlState.actions == nil)
+        try await e.start()
+        XCTAssertTrue(e.controlState.actions != nil, "published with the feed")
+        await e.stop()
+        XCTAssertTrue(e.controlState.actions == nil, "dropped on stop()")
+    }
+
+    /// The engine's reading of a `--say` reply: its last JSON line with a result.
+    func testSayAnswerReadsDchsLastResultLine() throws {
+        XCTAssertEqual(try DCHControlSessions.sayAnswer(Data("noise\n{\"result\":\"ok\"}\n".utf8), title: "API"), .object(["delivered": .bool(true)]))
+        XCTAssertThrowsError(try DCHControlSessions.sayAnswer(Data(#"{"result":"failed","reason":"not_submitted"}"#.utf8), title: "API"))
+        XCTAssertEqual(try DCHControlSessions.sayAnswer(nil, title: "API"),
+                       .object(["delivered": .string("unknown"), "note": .string(DCHControlSessions.unknownNote)]))
+        XCTAssertEqual(try DCHControlSessions.sayAnswer(Data("plain\n".utf8), title: "API"),
+                       .object(["delivered": .string("unknown"), "note": .string(DCHControlSessions.unknownNote)]))
+        XCTAssertEqual(DCHControlSessions.harness("shell", shell: "/bin/bash"), ["/bin/bash"])
+        XCTAssertEqual(DCHControlSessions.harness("shell", shell: "bash"), ["/bin/zsh"], "only an absolute shell path")
+        XCTAssertEqual(DCHControlSessions.harness("codex", shell: nil), ["codex"])
+    }
+
+    // MARK: Guards
+
+    /// No file under PA:Control registers a name DCHControlSessions owns, and DCHControlSessions.swift defines each;
+    /// standard() registers each once (the duplicate-name assert passed to get here).
+    @MainActor
+    func testNoAppControlFileRegistersASessionCommandName() throws {
+        let folder = Self.appDir.appendingPathComponent("Sources/ProsperApp/Control", isDirectory: true)
+        let files = EngineTargetTests.swiftFiles(under: folder)
+        XCTAssertTrue(files.count > 10, "the folder was read")
+        var found: [String] = []
+        for f in files {
+            let text = try String(contentsOf: folder.appendingPathComponent(f), encoding: .utf8)
+            for n in DCHControlSessions.names where text.contains("name: \"\(n)\"") { found.append("\(f): \(n)") }
+        }
+        XCTAssertEqual(found, [])
+        let engine = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/ProsperEngine/Control/DCHControlSessions.swift"), encoding: .utf8)
+        for n in DCHControlSessions.names { XCTAssertTrue(engine.contains("name: \"\(n)\""), "DCHControlSessions defines \(n)") }
+        let r = ControlRegistry.standard()
+        for n in DCHControlSessions.names { XCTAssertTrue(r.commands[n] != nil, n) }
+    }
+}

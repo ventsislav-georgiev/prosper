@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "no-slash-guard",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
    "old": "first == \"/\" || first == \"!\"",
    "new": "false",
    "expect": "killed"
   },
   {
    "name": "first-char-only",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
    "old": "raw.unicodeScalars.first(where: { !$0.properties.isWhitespace })",
    "new": "raw.unicodeScalars.first",
    "expect": "killed"
   },
   {
    "name": "no-unseen",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
    "old": "!allowing.contains($0) && OutsideText.isUnseen($0)",
    "new": "!allowing.contains($0) && $0.properties.generalCategory == .control",
    "expect": "killed"
@@ -53,9 +53,9 @@
   },
   {
    "name": "cap",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "guard raw.utf8.count <= maxBytes else",
-   "new": "guard raw.utf8.count <= maxBytes + 1 else",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard raw.utf8.count <= messageCap else",
+   "new": "guard raw.utf8.count <= messageCap + 1 else",
    "expect": "killed"
   },
   {

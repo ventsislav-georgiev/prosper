@@ -1,5 +1,6 @@
 import AppKit
 import ProsperControl
+import ProsperEngine
 import Foundation
 import XCTest
 @testable import ProsperApp
@@ -352,7 +353,7 @@ final class ControlRemoteTests: XCTestCase {
     func testRegisterRemoteDescribesTheCommands() async throws {
         var r = ControlRegistry()
         ControlRegistry.registerRemote(&r)
-        ControlRegistry.registerSessions(&r)
+        DCHControl.register(&r, port: AppDCHControlPort())   // #2738: sessions.new is DCHControlSessions'
         XCTAssertEqual(r.commands["remote.list"]?.mutates, false)
         XCTAssertEqual(r.commands["remote.resume"]?.mutates, true)
         XCTAssertEqual(r.commands["remote.resume"]?.args["host"]?.required, true)

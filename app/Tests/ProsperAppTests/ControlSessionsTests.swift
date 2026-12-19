@@ -593,11 +593,12 @@ final class ControlSessionsTests: XCTestCase {
         var reg = ControlRegistry()
         ControlRegistry.registerSessions(&reg)
         // #2736: sessions.list is DCHControl's now, served through the app's port (standard() registers both).
-        XCTAssertEqual(reg.commands.keys.sorted(),
-                       ["layout.set", "sessions.focus", "sessions.history", "sessions.new", "sessions.restart", "sessions.resume",
-                        "sessions.stop"])
+        // #2738: sessions.new, stop, restart and history are DCHControlSessions' (DCHControl.register adds them).
+        XCTAssertEqual(reg.commands.keys.sorted(), ["layout.set", "sessions.focus", "sessions.resume"])
         DCHControl.register(&reg, port: AppDCHControlPort())
-        XCTAssertEqual(reg.commands.values.filter(\.mutates).count, 6)
+        for n in ["sessions.history", "sessions.new", "sessions.restart", "sessions.stop"] { XCTAssertTrue(reg.commands[n] != nil, n) }
+        // focus, layout.set, resume; new, stop, restart; say, interrupt (#2738: DCHControl.register adds the talk ones too)
+        XCTAssertEqual(reg.commands.values.filter(\.mutates).count, 8)
         XCTAssertEqual(reg.commands["sessions.list"]?.mutates, false)
         // #2001: not Claude only (a Codex session stops too).
         XCTAssertEqual(reg.commands["sessions.stop"]?.summary, "Stop a session (its agent is paused, the session ends; no undo).")

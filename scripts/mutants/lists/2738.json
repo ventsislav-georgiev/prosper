@@ -1,0 +1,150 @@
+{
+ "entry": "2738",
+ "filter": "EngineControlSessionsTests|ControlSessionsTalkTests|ControlSessionsTests|ControlDescribeGoldenTests",
+ "mutants": [
+  {
+   "name": "S1-say-record-no-sender",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "reg.changeLog?.record(command: \"sessions.say\", change: c, sender: reg.sender)",
+   "new": "reg.changeLog?.record(command: \"sessions.say\", change: c, sender: nil)",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: say's sender nil, not Perf"
+  },
+  {
+   "name": "S2-new-runs-stop",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "{ reg, a in try port.new(a, reg) }",
+   "new": "{ reg, a in try port.stop(a) }",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: port calls start stop, stop"
+  },
+  {
+   "name": "S3-interrupt-runs-restart",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "{ reg, a in try port.interrupt(a, reg) }",
+   "new": "{ reg, a in try port.restart(a) }",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: calls end restart"
+  },
+  {
+   "name": "S4-restart-runs-stop",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "{ _, a in try port.restart(a) }",
+   "new": "{ _, a in try port.stop(a) }",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: calls"
+  },
+  {
+   "name": "S5-say-reads-only",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "], mutates: true, run: { _, _ in throw ControlError(\"sessions.say waits",
+   "new": "], mutates: false, run: { _, _ in throw ControlError(\"sessions.say waits",
+   "expect": "killed",
+   "note": "testTheOffSwitchRefusesEachMutatingCommand and the describe golden"
+  },
+  {
+   "name": "S6-sessions-not-registered",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        DCHControlSessions.register(&r, port: port)   // #2738",
+   "new": "        // #2738",
+   "expect": "killed",
+   "note": "testTheEngineDescribesTheSessionCommandsAsProsperDoes, ControlDescribeGoldenTests"
+  },
+  {
+   "name": "S7-publish-drops-actions",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            acts = actions\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheEnginePublishesItsActionsWithTheFeed: published with the feed"
+  },
+  {
+   "name": "S8-close-keeps-actions",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            current = nil\n            acts = nil\n",
+   "new": "            current = nil\n",
+   "expect": "killed",
+   "note": "testTheEnginePublishesItsActionsWithTheFeed: dropped on stop()"
+  },
+  {
+   "name": "S9-engine-publishes-no-actions",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "actions: sessionActions)",
+   "new": "actions: nil)",
+   "expect": "killed",
+   "note": "testTheEnginePublishesItsActionsWithTheFeed"
+  },
+  {
+   "name": "S10-say-any-state",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard s.state == .idle || s.state == .done else {",
+   "new": "guard true || s.state == .done else {",
+   "expect": "killed",
+   "note": "testTheEnginePortSaysOverItsSessionActionsBackend: the working session's say is delivered"
+  },
+  {
+   "name": "S11-say-ok-inverted",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard result != \"ok\" else",
+   "new": "guard result == \"ok\" else",
+   "expect": "killed",
+   "note": "testTheEnginePortSaysOverItsSessionActionsBackend, testSayAnswerReadsDchsLastResultLine"
+  },
+  {
+   "name": "S12-new-name-taken-ignored",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard !all.contains(where: { $0.name == name }) else",
+   "new": "guard true else",
+   "expect": "killed",
+   "note": "testTheEnginePortsLifecycleCommands: taken"
+  },
+  {
+   "name": "S13-new-prompt-ignored",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard DCHControl.string(args, \"prompt\") == nil, args[\"images\"] == nil",
+   "new": "guard args[\"images\"] == nil",
+   "expect": "killed",
+   "note": "testTheEnginePortsLifecycleCommands: prompted"
+  },
+  {
+   "name": "S14-text-untrimmed",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)",
+   "new": "let t = raw",
+   "expect": "killed",
+   "note": "testTheEnginePortSaysOverItsSessionActionsBackend: argv text; ControlSessionsTalkTests"
+  },
+  {
+   "name": "S15-shell-any-path",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "$0.hasPrefix(\"/\") ? $0 : nil",
+   "new": "$0",
+   "expect": "killed",
+   "note": "testSayAnswerReadsDchsLastResultLine: only an absolute shell path"
+  },
+  {
+   "name": "S16-cap-value",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "package static let messageCap = 256 * 1024",
+   "new": "package static let messageCap = 256 * 1000",
+   "expect": "killed",
+   "note": "testTheEngineDescribesTheSessionCommandsAsProsperDoes: cap pin"
+  },
+  {
+   "name": "S17-prompt-idle-refused",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard s.state == .blocked else {",
+   "new": "guard s.state != .blocked else {",
+   "expect": "killed",
+   "note": "testTheEnginePortsLifecycleCommands: prompt"
+  },
+  {
+   "name": "S18-stop-wrong-result",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "case true?: return ControlChange(summary: s.title, result: .string(s.name)",
+   "new": "case true?: return ControlChange(summary: s.title, result: .string(\"\")",
+   "expect": "killed",
+   "note": "testTheEnginePortsLifecycleCommands: stop"
+  }
+ ]
+}

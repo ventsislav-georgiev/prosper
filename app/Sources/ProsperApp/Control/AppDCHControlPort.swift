@@ -36,4 +36,35 @@ struct AppDCHControlPort: DCHControlPort {
 
     /// #2737: the warm runner, the light read and the Agents window's ref cache (ControlXray.ref), unchanged.
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlXray.ref(args) }
+
+    // #2738: the session lifecycle and talk commands (DCHControlSessions), each the app's path unchanged.
+
+    /// The New session form filled and started (ControlSessions.new); a failure after the reply is a notice in the
+    /// registry's change log.
+    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange {
+        try ControlSessions.new(args, changes: registry.changes)
+    }
+
+    /// The confirm strip's gate (AgentWindowControls.notRun), then the model's or the controller's stop (ControlSessions.run).
+    @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange { try ControlSessions.run(.stop, args) }
+
+    /// The confirm strip's gate, then the model's or the controller's restart (ControlSessions.run).
+    @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange { try ControlSessions.run(.restart, args) }
+
+    /// The History rows the window keeps (ControlSessions.history).
+    @MainActor func history() throws -> ControlJSON { try ControlSessions.history() }
+
+    /// The composer's send through the controller's humanAction and the window's driver over the island's io
+    /// (ControlSessionsTalk.say).
+    @MainActor func say(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange {
+        try await ControlSessionsTalk.say(args, changes: registry.changes)
+    }
+
+    /// The window's Esc through humanAction (ControlSessionsTalk.interrupt).
+    @MainActor func interrupt(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange {
+        try ControlSessionsTalk.interrupt(args, changes: registry.changes)
+    }
+
+    /// The island's card, else a screen read over the island's io (ControlSessionsTalk.prompt).
+    @MainActor func prompt(_ args: [String: ControlJSON]) throws -> ControlJSON { try ControlSessionsTalk.prompt(args) }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import ProsperControl
+import ProsperEngine
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
@@ -236,6 +237,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
     func testRegisterSessionsAddsHistoryAndResume() async throws {
         var reg = ControlRegistry()
         ControlRegistry.registerSessions(&reg)
+        DCHControl.register(&reg, port: AppDCHControlPort())   // #2738: sessions.history is DCHControlSessions'
         XCTAssertEqual(reg.commands["sessions.history"]?.mutates, false)
         XCTAssertEqual(reg.commands["sessions.resume"]?.mutates, true)
         XCTAssertTrue(reg.commands["sessions.resume"]?.runAsync != nil, "#1877: resume with a message is awaited for its outcome")

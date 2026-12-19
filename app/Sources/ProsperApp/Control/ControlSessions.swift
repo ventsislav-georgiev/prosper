@@ -33,7 +33,7 @@ enum ControlSessions {
         return AgentsWindow.shared.model
     }
 
-    nonisolated static let agents = ["claude", "codex", "shell"]
+    nonisolated static let agents = DCHControlSessions.agents   // #2738: sessions.new's, defined in the engine
     nonisolated static let layouts = ["side-by-side"]
     static let islandOff = "Agent Island is off: turn it on in Settings > Extensions"
     static let formOpen = "the New session form is open in Agent Sessions: finish or cancel it first"
@@ -417,31 +417,17 @@ enum ControlSessions {
 }
 
 extension ControlRegistry {
-    /// #1809: wired in ControlRegistry.standard(). #2736: sessions.list is DCHControl's.
+    /// #1809: wired in ControlRegistry.standard(). #2736: sessions.list is DCHControl's. #2738: sessions.new, stop,
+    /// restart and history are DCHControlSessions' (ProsperEngine), served through AppDCHControlPort.
     static func registerSessions(_ r: inout ControlRegistry) {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        r.register(.change(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form.", args: [
-            "agent": ControlArg(type: "string", required: true, allowed: ControlSessions.agents, summary: "what runs in it"),
-            "name": ControlArg(type: "string", summary: "its name; a free one from the folder when absent"),
-            "cwd": ControlArg(type: "string", summary: "its folder; the form's default when absent"),
-            "prompt": ControlArg(type: "string", summary: "the first message (claude or codex)"),
-            "host": ControlArg(type: "string", summary: "another Mac from remote.list (canStart) to start it on; this Mac when absent"),
-            "images": ControlArg(type: "array", summary: "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)"),
-        ]) { reg, a in try ControlSessions.new(a, changes: reg.changes) })
-        r.register(.change(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo).",
-                           args: ["name": name]) { _, a in try ControlSessions.run(.stop, a) })
-        r.register(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo).",
-                           args: ["name": name]) { _, a in try ControlSessions.run(.restart, a) })
         r.register(.change(name: "sessions.focus", summary: "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys).",
                            args: ["name": name]) { _, a in try ControlSessions.focus(a) })
         r.register(.change(name: "layout.set", summary: "Arrange Agent Sessions: side-by-side puts two sessions in two panes.", args: [
             "layout": ControlArg(type: "string", required: true, allowed: ControlSessions.layouts),
             "left": name, "right": name,
         ]) { _, a in try ControlSessions.setLayout(a) })
-        // #1833: the History rows and their Resume.
-        r.register(ControlCommand(name: "sessions.history",
-                                  summary: "List History records: id, name, cwd, ended, status, age, pinned, host, codex thread, and whether Resume runs.",
-                                  args: [:], mutates: false) { _, _ in try ControlSessions.history() })
+        // #1833: the History rows' Resume (#2738: sessions.history is DCHControlSessions').
         // #1877: awaited (reply(to:) calls runAsync) when it carries a message; ControlSessionsTalk.resume records the change.
         r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}.", args: [
             "id": ControlArg(type: "string", required: true, summary: "the record's id from sessions.history"),

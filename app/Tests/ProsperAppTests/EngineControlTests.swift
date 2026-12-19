@@ -49,11 +49,13 @@ final class EngineControlTests: XCTestCase {
     func testAnEngineListingDCHRegistersExactlyTheDCHReads() {
         var withDCH = ControlRegistry()
         engine([.dch]).registerControlCommands(into: &withDCH)
-        XCTAssertEqual(withDCH.commands.keys.sorted(), ["sessions.get", "sessions.list", "sessions.screen", "sessions.transcript",
-                                                         "sessions.wait", "xray.chapters", "xray.memory", "xray.recap",
-                                                         "xray.ref", "xray.search", "xray.tasks"])
-        XCTAssertEqual(withDCH.commands.keys.sorted(), DCHControl.names.sorted())
-        XCTAssertTrue(withDCH.commands.values.allSatisfy { !$0.mutates }, "phase 2 moves reads only")
+        // #2738: plus DCHControlSessions' (EngineControlSessionsTests covers those).
+        XCTAssertEqual(withDCH.commands.keys.filter { !DCHControlSessions.names.contains($0) }.sorted(),
+                       ["sessions.get", "sessions.list", "sessions.screen", "sessions.transcript",
+                        "sessions.wait", "xray.chapters", "xray.memory", "xray.recap",
+                        "xray.ref", "xray.search", "xray.tasks"])
+        XCTAssertEqual(withDCH.commands.keys.sorted(), (DCHControl.names + DCHControlSessions.names).sorted())
+        XCTAssertTrue(DCHControl.names.allSatisfy { withDCH.commands[$0]?.mutates == false }, "phase 2 moves reads only")
         var none = ControlRegistry()
         engine([]).registerControlCommands(into: &none)
         XCTAssertEqual(none.commands.count, 0)
