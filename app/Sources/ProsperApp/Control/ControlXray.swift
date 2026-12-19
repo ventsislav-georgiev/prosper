@@ -65,17 +65,24 @@ enum ControlXray {
     /// XrayPanelModel.unreached without a panel: exit 4 or 7, or a remote read's -1 (timed out dialling). #2737: DCHControl's.
     nonisolated static func unreached(_ status: Int32, remote: Bool) -> Bool { DCHControl.unreached(status, remote: remote) }
 
-    /// `work`'s answer, or the timeout's error once `seconds` pass first. Both are children of one group: the loser
-    /// is cancelled there (a read's cancel SIGTERMs its dch, XrayPanels.run).
-    static func within(_ seconds: Double, _ cmd: String,
+    /// `work`'s answer, or the timeout's error once `seconds` pass first; the loser is cancelled (a read's cancel
+    /// SIGTERMs its dch, XrayPanels.run). `settles` (the default): both are children of one group, so the reply waits
+    /// until the cancelled work has returned (kits.install's n190 cleanup relies on it). #2743: a read passes
+    /// `settles: false` (DCHControl.race, the engine's deadline too): the reply never waits for the loser.
+    static func within(_ seconds: Double, _ cmd: String, settles: Bool = true,
                        _ work: @escaping @MainActor @Sendable () async -> Result<ControlJSON, ControlError>) async throws -> ControlJSON {
         let sleep = Self.sleep
-        let first = await withTaskGroup(of: Result<ControlJSON, ControlError>?.self) { g in
-            g.addTask { await work() }
-            g.addTask { await sleep(seconds); return nil }
-            let r = await g.next() ?? nil
-            g.cancelAll()
-            return r
+        let first: Result<ControlJSON, ControlError>?
+        if settles {
+            first = await withTaskGroup(of: Result<ControlJSON, ControlError>?.self) { g in
+                g.addTask { await work() }
+                g.addTask { await sleep(seconds); return nil }
+                let r = await g.next() ?? nil
+                g.cancelAll()
+                return r
+            }
+        } else {
+            first = await DCHControl.race(seconds, sleep: sleep, work)
         }
         guard let first else { throw ControlError(timedOut(cmd, seconds)) }
         return try first.get()
@@ -93,7 +100,7 @@ enum ControlXray {
         let env = t.env, (text, input) = t.viaStdin(query, version: XrayPanels.probed?.version)
         let a = t.searchArgs(text, scope: scoped ? "project" : nil), plain = t.searchArgs(text)
         let remote = t.dir == nil, scope = scoped ? "project" : "session"
-        return try await within(wait, "xray.search") {
+        return try await within(wait, "xray.search", settles: false) {
             var r = await XrayPanels.stdin.withValue(input) { await run(dch, a, env) }
             if scoped, remote, r.status == 1, !Task.isCancelled { r = await run(dch, plain, env) }
             let out = r.out
@@ -139,7 +146,7 @@ enum ControlXray {
             ? t.refCall(t.lightArgs(arg, budget: XrayPanels.budget()), version: version, lookups: lookups) : nil
         let plain = t.refArgs(arg)
         let (a, env, flagged) = t.refCall(plain, version: version, lookups: lookups)
-        return try await within(wait, "xray.ref") {
+        return try await within(wait, "xray.ref", settles: false) {
             func parse(_ out: Data) async -> XrayRefStream {
                 await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value
             }

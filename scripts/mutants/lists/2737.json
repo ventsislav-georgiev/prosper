@@ -61,8 +61,8 @@
   {
    "name": "P8-screen-args",
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
-   "old": "let r = await run(path, [\"--read\", key.name], key.dir, nil)",
-   "new": "let r = await run(path, [\"--read\", key.name], \"\", nil)",
+   "old": "let r = await run(path, [\"--read\", name], key.dir, nil)",
+   "new": "let r = await run(path, [\"--read\", name], \"\", nil)",
    "expect": "killed",
    "note": "testScreenReadsOverTheEnginesRun: dirs"
   },
@@ -72,7 +72,7 @@
    "old": "if let v = DCHControl.verdict(me, want) { return .success(v) }",
    "new": "if let v = DCHControl.verdict(me, \"needs-you\") { return .success(v) }",
    "expect": "killed",
-   "note": "testWaitFollowsTheFeed: idle is never reached (30 s deadline, then the assertion fails)"
+   "note": "testWaitFollowsTheFeed: idle is never reached (#2743: the row asks with a 1 s timeout, so the assertion fails after 1 s)"
   },
   {
    "name": "P10-ref-no-target",

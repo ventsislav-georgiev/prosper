@@ -186,12 +186,23 @@ public struct XrayReader: Sendable {
 
     /// One X-ray dch run in `dir` (DCH_SOCKET_DIR), as XrayPanels.runBounded runs one: bounded at remoteTimeout, stdout
     /// capped at XrayReads.maxBytes (past it: DchCommand.overCap), `stdin` its whole stdin. (-1, no data): it never ran
-    /// or timed out.
-    package static func run(_ path: String, _ args: [String], dir: String, stdin: Data? = nil) -> (status: Int32, out: Data) {
-        let env = DchCommand.listEnv(dir: dir)
-        let r = DchCommand.bounded(DchCommand.remoteTimeout) { onPid, onExit in
-            DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit,
-                                        outputLimit: (XrayReads.maxBytes, DchCommand.sigkill), stdin: stdin)
+    /// or timed out. #2743: `child` gets the run's pid and exit, so a cancel (XrayChild.cancel) SIGTERMs its dch.
+    package static func run(_ path: String, _ args: [String], dir: String, stdin: Data? = nil,
+                            child: XrayChild? = nil) -> (status: Int32, out: Data) {
+        runBounded(child, path, args, DchCommand.listEnv(dir: dir), outputLimit: XrayReads.maxBytes, stdin: stdin)
+    }
+
+    /// One bounded dch run with env `env`: the exit is marked on `child` (#1380) and on `bounded`, so neither a cancel
+    /// nor the timeout signals a reaped dch's pid (R1380-s1). #2743: moved from XrayPanels.runBounded (ProsperApp),
+    /// which forwards; `run` above is this with the socket dir's env and XrayReads' cap.
+    package static func runBounded(_ child: XrayChild?, _ path: String, _ args: [String], _ env: [String: String],
+                                   timeout: TimeInterval = DchCommand.remoteTimeout, outputLimit: Int? = nil,
+                                   terminate: @escaping @Sendable (pid_t) -> Void = DchCommand.sigkill,
+                                   stdin: Data? = nil) -> (status: Int32, out: Data) {
+        let r = DchCommand.bounded(timeout, terminate: terminate) { onPid, onExit in
+            DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: { onPid($0); child?.started($0) },
+                                        onExit: { onExit(); child?.reaped() },
+                                        outputLimit: outputLimit.map { ($0, terminate) }, stdin: stdin)
         }
         return r.map { ($0.status, $0.out) } ?? (-1, Data())
     }
@@ -231,4 +242,22 @@ package enum XrayAnswerRules {
         if t.unicodeScalars.contains(where: { $0 != "\n" && $0 != "\t" && OutsideText.isUnseen($0) }) { return "The answer has a hidden character" }
         return nil
     }
+}
+
+/// One read's dch child, for the SIGTERM a cancel sends (as DchActionRunner.signal). A cancel before the launch
+/// signals at the launch; never once the child is reaped (its pid may be reused). #2743: moved from ProsperApp
+/// (AgentWindow/XrayPoller.swift), so the engine's runs cancel their dch as the app's do.
+package final class XrayChild: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pid: pid_t?
+    private var done = false
+    private var cancelled = false
+    private let signal: @Sendable (pid_t) -> Void
+
+    package init(signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) { self.signal = signal }
+
+    package func started(_ p: pid_t) { lock.withLock { pid = p; if cancelled, !done { signal(p) } } }
+    /// Called from runCapturingBoth's onExit (#1380), the termination handler, not after the call returns.
+    package func reaped() { lock.withLock { done = true } }
+    package func cancel() { lock.withLock { if !cancelled, !done, let p = pid { signal(p) }; cancelled = true } }
 }

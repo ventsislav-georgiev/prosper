@@ -44,7 +44,7 @@ enum ControlXrayReads {
             }
         }
         // the deadline: one line, so a mutant can drop it (M-noDeadline)
-        return try await ControlXray.within(wait, cmd, work)
+        return try await ControlXray.within(wait, cmd, settles: false, work)
     }
 
     nonisolated static func at(_ d: Date?) -> ControlJSON { d.map { .number($0.timeIntervalSince1970) } ?? .null }

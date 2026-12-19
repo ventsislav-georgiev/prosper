@@ -53,10 +53,11 @@
   },
   {
    "name": "M8-noCancel",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
-   "old": "g.cancelAll()",
-   "new": "_ = g.isEmpty",
-   "expect": "killed"
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        task.cancel()\n        timer.cancel()\n        return r",
+   "new": "        _ = task\n        timer.cancel()\n        return r",
+   "expect": "killed",
+   "note": "#2743: within is DCHControl.race; testTimeoutCancelsTheReadAndSaysSo: the losing read is never cancelled (fake.cancelled stays 0 past the 2 s wait)"
   },
   {
    "name": "M9-line",

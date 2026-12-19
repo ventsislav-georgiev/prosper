@@ -277,11 +277,24 @@ final class EngineControlTests: XCTestCase {
         await e.stop()
     }
 
+    /// #2743 (D11): a session whose name dch would read as a flag ("-x") is refused before any run, with the text the
+    /// app's port answers (DCHControl.screenName); red without the check (screen-no-target): `--read -x` runs.
+    func testScreenRefusesAFlagLikeNameWithoutARun() async throws {
+        let fake = FakeRun()
+        fake.answer = (0, Data("one\n".utf8))
+        let (e, r) = try await started([session("-x")], fake)
+        let reply = await call(r, "sessions.screen", ["name": .string("-x")])
+        XCTAssertEqual(reply, .failure("-x has no screen dch can read (dch reads its name as a flag)"))
+        XCTAssertEqual(fake.calls.count, 0)
+        await e.stop()
+    }
+
     /// sessions.wait over the feed: an idle session has reached idle at once; needs-you is not reached and the wait
     /// answers the timeout text.
     func testWaitFollowsTheFeed() async throws {
         let (e, r) = try await started([session("api")], FakeRun())
-        let idle = await call(r, "sessions.wait", ["name": .string("api")])
+        // #2743: a 1 s timeout, so a wrong verdict (2737 P9) fails the assertion after 1 s, not the 30 s default.
+        let idle = await call(r, "sessions.wait", ["name": .string("api"), "timeout": .number(1)])
         XCTAssertEqual(idle.result, .object(["reached": .bool(true), "state": .string("idle")]))
         let blocked = await call(r, "sessions.wait", ["name": .string("api"), "state": .string("needs-you"), "timeout": .number(1)])
         XCTAssertEqual(blocked, .failure(DCHControl.waitLate("needs-you", 1)))
@@ -305,14 +318,6 @@ final class EngineControlTests: XCTestCase {
         XCTAssertEqual(found, [])
         let dch = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/ProsperEngine/Control/DCHControl.swift"), encoding: .utf8)
         for n in DCHControl.names { XCTAssertTrue(dch.contains("name: \"\(n)\"") || dch.contains("add(\"\(n)\""), "DCHControl defines \(n)") }
-    }
-
-    /// DCHControl keeps its own copy of the timeout limit and its message (ProsperEngine cannot see ControlXray); the
-    /// two pairs never drift apart (#2736 supervisor ruling 2).
-    @MainActor
-    func testTheEngineTimeoutLimitsEqualControlXrays() {
-        XCTAssertEqual(DCHControl.maxTimeout, ControlXray.maxTimeout)
-        XCTAssertEqual(DCHControl.badTimeout, ControlXray.badTimeout)
     }
 
     /// standard() registers each DCH name once, through the app's port (the duplicate assert passed to get here).

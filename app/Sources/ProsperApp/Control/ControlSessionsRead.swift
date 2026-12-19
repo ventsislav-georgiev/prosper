@@ -40,6 +40,9 @@ enum ControlSessionsRead {
     /// #2699: sessions.get's PR links from a transcript when dch has none on record (PRLinks.inTranscript: one read of
     /// the last 256 KiB per call, nothing between calls). Rows put a recorder; they save and restore it.
     static var transcriptPRs: (_ path: String) -> [URL] = { PRLinks.inTranscript(path: $0) }
+    /// #2743: sessions.transcript's read (DCHControl.readTranscript, off main). Rows stall it to reach the deadline;
+    /// they save and restore it.
+    static var transcriptRead: DCHControl.TranscriptRead = { DCHControl.readTranscript(path: $0, since: $1, limit: $2) }
 
     // #2737: sessions.wait's and sessions.screen's values are DCHControl's (ProsperEngine/Control); these names read them.
     nonisolated static let states = DCHControl.states
@@ -77,9 +80,9 @@ enum ControlSessionsRead {
     }
 
     /// ControlXray.within with this command's own timeout message (within's names dch).
-    static func within(_ seconds: Double, _ cmd: String, late: String,
+    static func within(_ seconds: Double, _ cmd: String, late: String, settles: Bool = true,
                        _ work: @escaping @MainActor @Sendable () async -> Result<ControlJSON, ControlError>) async throws -> ControlJSON {
-        do { return try await ControlXray.within(seconds, cmd, work) } catch let e as ControlError where e.message == ControlXray.timedOut(cmd, seconds) {
+        do { return try await ControlXray.within(seconds, cmd, settles: settles, work) } catch let e as ControlError where e.message == ControlXray.timedOut(cmd, seconds) {
             throw ControlError(late)
         }
     }
@@ -119,7 +122,7 @@ enum ControlSessionsRead {
         let changed = args["changed"] == .bool(true)
         let limit = try seconds(args, fallback: waitTimeout)
         let late = DCHControl.waitLate(state, limit)
-        return try await within(limit, "sessions.wait", late: late) {
+        return try await within(limit, "sessions.wait", late: late, settles: false) {
             let (found, cont) = AsyncStream.makeStream(of: ControlJSON.self, bufferingPolicy: .bufferingNewest(1))
             // @Published sends on willSet with the new value (as AgentWindowModel's sink): the value is used as given.
             let sub = st.$sessions.sink { list in
@@ -142,10 +145,11 @@ enum ControlSessionsRead {
     /// The session's visible screen as plain text (dch's mirror): the last `lines` non-trailing-blank lines.
     static func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
+        _ = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any read (the engine's check)
         let lines = try whole(args, "lines", 1...maxLines, fallback: defaultLines)
         let limit = try seconds(args, fallback: readTimeout)
         let read = readScreen, key = s.key
-        return try await within(limit, "sessions.screen", late: ControlXray.timedOut("sessions.screen", limit)) {
+        return try await within(limit, "sessions.screen", late: ControlXray.timedOut("sessions.screen", limit), settles: false) {
             screenText(await read(key), name: key.name, lines: lines)
         }
     }
@@ -162,9 +166,9 @@ enum ControlSessionsRead {
     static func transcript(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
         // #2736: the read is DCHControl.transcript (shared with the engine's port), under this file's deadline.
-        return try await DCHControl.transcript(s, args) { wait, late, work in
-            try await within(wait, "sessions.transcript", late: late, work)
-        }
+        return try await DCHControl.transcript(s, args, within: { wait, late, work in
+            try await within(wait, "sessions.transcript", late: late, settles: false, work)
+        }, read: transcriptRead)
     }
 
     /// `read` on a detached task; cancelling the caller cancels it. #2736: DCHControl.offMain.

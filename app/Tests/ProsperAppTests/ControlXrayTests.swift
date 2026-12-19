@@ -286,8 +286,30 @@ final class ControlXrayTests: XCTestCase {
         ControlXray.sleep = { _ in try? await Task.sleep(nanoseconds: 50_000_000) }
         let r = await call("xray.ref", with(["path": .string("src/a.swift"), "timeout": .number(5)]))
         XCTAssertEqual(r.error, ControlXray.timedOut("xray.ref", 5))
+        // #2743: the reply no longer waits for the loser (DCHControl.race); its cancel lands within 2 s, not the fake's 5.
+        let end = Date().addingTimeInterval(2)
+        while fake.cancelled == 0, Date() < end { try? await Task.sleep(nanoseconds: 5_000_000) }
         XCTAssertEqual(fake.cancelled, 1)
         XCTAssertTrue(cache.get(Self.key(light: false)) == nil)
+    }
+
+    /// #2743: a read stuck in one blocking call (the fake's run waits on a semaphore it cannot be cancelled out of)
+    /// answers the timeout at the deadline, without waiting for the read. Red at base and with deadline-waits: the
+    /// reply came only when the read returned (its 1.5 s backstop).
+    func testWithinRepliesWhileTheReadIsStuck() async {
+        let stuck = DCHControlDeadlineTests.Stuck()
+        XrayPanels.run = { _, _, _ in
+            await Task.detached { stuck.block(); return (Int32(0), Data()) }.value
+        }
+        ControlXray.sleep = { _ in try? await Task.sleep(nanoseconds: 50_000_000) }
+        let start = Date()
+        let r = await call("xray.ref", with(["path": .string("src/a.swift"), "timeout": .number(5)]))
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(r.error, ControlXray.timedOut("xray.ref", 5))
+        XCTAssertTrue(elapsed < 1.0, "the reply waited for the stuck read: \(elapsed) s")
+        stuck.release()
+        let drained = await stuck.drained()
+        XCTAssertTrue(drained)
     }
 
     // MARK: the registry

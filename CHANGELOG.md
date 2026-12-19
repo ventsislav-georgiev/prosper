@@ -20,6 +20,9 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.203.0 *(unreleased)*
 
+- Agent control: an X-ray or screen read that hangs no longer holds its reply past the timeout, and `sessions.screen`
+  refuses a session whose name starts with "-" (dch would read it as a flag) instead of running dch. (#2743)
+
 ### Engine
 
 - ProsperDCH: `XrayReader.questions(session:)` lists a session's open X-ray questions (id, text, options, recommended
@@ -45,6 +48,8 @@ tag from the now-released section and put it on the new top draft.
   currency conversion, emoji, unified search ranking, frecency, snippet matching and expansion, the clipboard model).
   The engine's components link the same target, so nothing is built twice. An addition, nothing existing changes.
   (#2741)
+- ProsperEngine: the engine's ctl reads reply at their deadline even when a read is stuck, cancel their dch run,
+  and refuse a flag-like session name for `sessions.screen`, as Prosper does. (#2743)
 
 ## v2.202.0
 

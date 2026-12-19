@@ -1,0 +1,78 @@
+{
+ "entry": "2743",
+ "filter": "DCHControlDeadlineTests|EngineControlTests|ControlSessionsReadTests|ControlXrayTests",
+ "mutants": [
+  {
+   "name": "deadline-waits",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        timer.cancel()\n        return r",
+   "new": "        timer.cancel()\n        _ = await task.value\n        return r",
+   "expect": "killed",
+   "filter": "DCHControlDeadlineTests|ControlXrayTests/testWithinRepliesWhileTheReadIsStuck|ControlSessionsReadTests/testATranscriptReadStuckPastItsTimeoutAnswersLate",
+   "note": "testTheDeadlineRepliesWhileTheWorkIsStuck: the reply waits for the stuck work (elapsed about 1.5 s, not under 1 s)"
+  },
+  {
+   "name": "no-child-cancel",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        } onCancel: { child.cancel() }",
+   "new": "        } onCancel: { _ = child }",
+   "expect": "killed",
+   "filter": "DCHControlDeadlineTests",
+   "note": "testAnEngineRunCancelledByTheDeadlineSignalsItsChild: the recorder child is never signalled (sent stays empty)"
+  },
+  {
+   "name": "screen-no-target",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        let name = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any run",
+   "new": "        let name = s.key.name",
+   "expect": "killed",
+   "filter": "EngineControlTests",
+   "note": "testScreenRefusesAFlagLikeNameWithoutARun: the engine runs --read -x and answers its screen"
+  },
+  {
+   "name": "app-screen-no-target",
+   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "old": "        _ = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any read (the engine's check)\n",
+   "new": "        // no name check\n",
+   "expect": "killed",
+   "filter": "ControlSessionsReadTests",
+   "note": "testScreenRefusesAFlagLikeNameWithoutARead: the read seam is called and the screen answered"
+  },
+  {
+   "name": "screen-name-rule",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        guard let name = XrayReader.target(SessionRow(s)) else { throw ControlError(\"\\(s.name) has no screen dch can read",
+   "new": "        guard let name = Optional(s.key.name) else { throw ControlError(\"\\(s.name) has no screen dch can read",
+   "expect": "killed",
+   "filter": "EngineControlTests|ControlSessionsReadTests",
+   "note": "both ports' -x rows: the shared helper lets the flag-like name through"
+  },
+  {
+   "name": "reader-child-unwired",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
+   "old": "onPid: { onPid($0); child?.started($0) }",
+   "new": "onPid: { onPid($0) }",
+   "expect": "killed",
+   "filter": "DCHControlDeadlineTests",
+   "note": "testAReaderRunSignalsItsCancelledChildAtTheLaunch: the child never learns the pid, so the cancelled run is not signalled"
+  },
+  {
+   "name": "read-settles",
+   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "old": "return try await within(wait, \"xray.ref\", settles: false) {",
+   "new": "return try await within(wait, \"xray.ref\", settles: true) {",
+   "expect": "killed",
+   "filter": "ControlXrayTests/testWithinRepliesWhileTheReadIsStuck",
+   "note": "the ref read waits for the stuck read again: the reply comes at the 1.5 s backstop, not under 1 s"
+  },
+  {
+   "name": "transcript-seam-unwired",
+   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "old": "        }, read: transcriptRead)",
+   "new": "        })",
+   "expect": "killed",
+   "filter": "ControlSessionsReadTests",
+   "note": "testATranscriptReadStuckPastItsTimeoutAnswersLate: the real read answers 'cannot be read' instead of the late text"
+  }
+ ]
+}

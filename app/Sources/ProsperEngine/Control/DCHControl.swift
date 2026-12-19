@@ -267,7 +267,9 @@ package enum DCHControl {
     /// The mapped Claude Code transcript's entries: with no `since` the last `limit` of its last page, else the first
     /// `limit` from byte offset `since` (a `next` from an earlier reply). {"entries": [{at, kind, text}], "next"}.
     @MainActor
-    package static func transcript(_ s: AgentSession, _ args: [String: ControlJSON], within: Within) async throws -> ControlJSON {
+    /// #2743: `read` is the transcript read (readTranscript); the app passes its seam, so a row can stall it.
+    package static func transcript(_ s: AgentSession, _ args: [String: ControlJSON], within: Within,
+                                   read: @escaping TranscriptRead = DCHControl.readTranscript(path:since:limit:)) async throws -> ControlJSON {
         let limit = try whole(args, "limit", 1...maxLimit, fallback: defaultLimit)
         // 2^53: the largest offset a JSON number holds exactly.
         let since = args["since"] == nil ? nil : UInt64(try whole(args, "since", 0...(1 << 53), fallback: 0))
@@ -278,9 +280,12 @@ package enum DCHControl {
             throw ControlError("\(s.title) has no transcript Prosper can read (not a Claude Code session dch mapped)")
         }
         return try await within(wait, "sessions.transcript: the transcript was not read within \(Int(wait.rounded(.up))) s (timeout)") {
-            await offMain { readTranscript(path: path, since: since, limit: limit) }
+            await offMain { read(path, since, limit) }
         }
     }
+
+    /// One transcript read (readTranscript's shape): the file at `path`, from `since` or its tail, at most `limit` entries.
+    package typealias TranscriptRead = @Sendable (_ path: String, _ since: UInt64?, _ limit: Int) -> Result<ControlJSON, ControlError>
 
     /// `read` on a detached task; cancelling the caller cancels it (a group's cancelAll never reaches a detached task).
     package static func offMain(_ read: @escaping @Sendable () -> Result<ControlJSON, ControlError>) async -> Result<ControlJSON, ControlError> {
@@ -361,6 +366,13 @@ package enum DCHControl {
         default: s.state == .idle || s.state == .done
         }
         return reached ? .object(["reached": .bool(true), "state": .string(word(s.state))]) : nil
+    }
+
+    /// #2743: the name sessions.screen reads (`dch --read <name>`), both ports: XrayReader.target's rule, so an empty
+    /// name or one dch would read as a flag ("-x") is refused before any dch run, as the X-ray reads refuse it.
+    package static func screenName(_ s: AgentSession) throws -> String {
+        guard let name = XrayReader.target(SessionRow(s)) else { throw ControlError("\(s.name) has no screen dch can read (dch reads its name as a flag)") }
+        return name
     }
 
     /// The session's screen (`data`: dch's `--read` output; nil: it did not answer) as its last `lines` lines.
@@ -458,12 +470,23 @@ package enum DCHControl {
     package typealias Run = @Sendable (_ path: String, _ args: [String], _ dir: String, _ stdin: Data?) async -> (status: Int32, out: Data)
 
     /// The engine's run: XrayReader.run (ProsperDCH's bounded, capped cold run, as XrayPanels.runBounded runs one) on a
-    /// global queue. Never a real dch under XCTest: (-1, no data); rows put a fake.
+    /// global queue. Never a real dch under XCTest: (-1, no data); rows put a fake. #2743: cancellable (cancellableRun):
+    /// the deadline's cancel SIGTERMs the dch, as XrayPanels.run's does, instead of leaving it to remoteTimeout.
     package static let coldRun: Run = { path, args, dir, stdin in
         guard NSClassFromString("XCTestCase") == nil else { return (-1, Data()) }
-        return await withCheckedContinuation { c in
-            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: XrayReader.run(path, args, dir: dir, stdin: stdin)) }
-        }
+        return await cancellableRun(XrayChild()) { child in XrayReader.run(path, args, dir: dir, stdin: stdin, child: child) }
+    }
+
+    /// #2743: `body`'s blocking run on a global queue with `child` for its dch; cancelling the caller cancels `child`
+    /// (a SIGTERM to the dch once it started, at its start when it had not). Lifted from coldRun so a row drives it
+    /// with a recorder child and a fake body.
+    package static func cancellableRun(_ child: XrayChild,
+                                       _ body: @escaping @Sendable (XrayChild) -> (status: Int32, out: Data)) async -> (status: Int32, out: Data) {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: body(child)) }
+            }
+        } onCancel: { child.cancel() }
     }
 
     /// The engine's dch version: DchCommand.probedVersion (cached per binary and mtime). Under XCTest nil, never a probe.
@@ -473,20 +496,64 @@ package enum DCHControl {
 
     // MARK: - The engine's deadline
 
-    /// The engine port's deadline: `work`'s answer, or `late` once `seconds` pass first. Both are children of one
-    /// group; the loser is cancelled there (the transcript read is a detached task that offMain cancels).
+    /// The engine port's deadline: `work`'s answer, or `late` once `seconds` pass first (race).
     @MainActor
     package static func deadline(_ seconds: Double, _ late: String,
                                  _ work: @escaping @MainActor @Sendable () async -> Result<ControlJSON, ControlError>) async throws -> ControlJSON {
-        let first = await withTaskGroup(of: Result<ControlJSON, ControlError>?.self) { g in
-            g.addTask { await work() }
-            g.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); return nil }
-            let r = await g.next() ?? nil
-            g.cancelAll()
-            return r
-        }
-        guard let first else { throw ControlError(late) }
+        guard let first = await race(seconds, sleep: sleep, work) else { throw ControlError(late) }
         return try first.get()
+    }
+
+    /// The deadline's one-shot wait (no poll).
+    package static let sleep: @Sendable (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+
+    /// #2743: `work`'s answer, or nil once `sleep(seconds)` returns first: both deadlines (this port's and the app's
+    /// ControlXray.within). Each runs in its own task and the first to answer resumes the caller; the loser is
+    /// cancelled and NOT awaited, so a read stuck in one syscall (a blocked read(2), a semaphore) cannot hold the reply
+    /// past its timeout. The cancelled work may run on until that call returns (its dch gets SIGTERM through
+    /// XrayChild; a file read ends at its own pace). Cancelling the caller cancels both.
+    @MainActor
+    package static func race(_ seconds: Double, sleep: @escaping @Sendable (Double) async -> Void,
+                             _ work: @escaping @MainActor @Sendable () async -> Result<ControlJSON, ControlError>) async -> Result<ControlJSON, ControlError>? {
+        let first = FirstAnswer()
+        let task = Task { @MainActor in first.offer(await work()) }
+        let timer = Task { await sleep(seconds); first.offer(nil) }
+        let r = await withTaskCancellationHandler {
+            await withCheckedContinuation { first.wait($0) }
+        } onCancel: { task.cancel(); timer.cancel() }
+        task.cancel()
+        timer.cancel()
+        return r
+    }
+}
+
+/// #2743: race's one answer: the first offer wins and resumes the one waiter (offered before or after it waits); every
+/// later offer is dropped.
+private final class FirstAnswer: @unchecked Sendable {
+    typealias Answer = Result<ControlJSON, ControlError>?
+    private let lock = NSLock()
+    private var taken = false, ready = false
+    private var answer: Answer = nil
+    private var waiter: CheckedContinuation<Answer, Never>?
+
+    func offer(_ a: Answer) {
+        let w: CheckedContinuation<Answer, Never>? = lock.withLock {
+            guard !taken else { return nil }
+            taken = true
+            if let w = waiter { waiter = nil; return w }
+            (ready, answer) = (true, a)
+            return nil
+        }
+        w?.resume(returning: a)
+    }
+
+    func wait(_ c: CheckedContinuation<Answer, Never>) {
+        let (now, a): (Bool, Answer) = lock.withLock {
+            if ready { return (true, answer) }
+            waiter = c
+            return (false, nil)
+        }
+        if now { c.resume(returning: a) }
     }
 }
 
@@ -592,11 +659,12 @@ package struct EngineDCHControlPort: DCHControlPort {
     /// #2737: `dch --read <name>` in the session's socket dir over the port's run, under the deadline.
     @MainActor package func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let s = try DCHControl.session(try Self.name(args), in: try sessions())
+        let name = try DCHControl.screenName(s)   // #2743: a flag-like name is refused before any run
         let lines = try DCHControl.whole(args, "lines", 1...DCHControl.maxLines, fallback: DCHControl.defaultLines)
         let limit = try DCHControl.seconds(args, fallback: DCHControl.readTimeout)
         let run = self.run, path = state.dchPath, key = s.key
         return try await DCHControl.deadline(limit, DCHControl.timedOut("sessions.screen", limit)) {
-            let r = await run(path, ["--read", key.name], key.dir, nil)
+            let r = await run(path, ["--read", name], key.dir, nil)
             return DCHControl.screenText(r.status == -1 || r.status == DchCommand.overCap ? nil : r.out, name: key.name, lines: lines)
         }
     }

@@ -400,19 +400,4 @@ extension XrayPanels {
     }
 }
 
-/// One read's dch child, for the SIGTERM a cancel sends (as DchActionRunner.signal). A cancel before the launch
-/// signals at the launch; never once the child is reaped (its pid may be reused).
-final class XrayChild: @unchecked Sendable {
-    private let lock = NSLock()
-    private var pid: pid_t?
-    private var done = false
-    private var cancelled = false
-    private let signal: @Sendable (pid_t) -> Void
-
-    init(signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) { self.signal = signal }
-
-    func started(_ p: pid_t) { lock.withLock { pid = p; if cancelled, !done { signal(p) } } }
-    /// Called from runCapturingBoth's onExit (#1380), the termination handler, not after the call returns.
-    func reaped() { lock.withLock { done = true } }
-    func cancel() { lock.withLock { if !cancelled, !done, let p = pid { signal(p) }; cancelled = true } }
-}
+// #2743: XrayChild (one read's dch child, cancelled with its read) moved to ProsperDCH (XrayReader.swift).

@@ -89,7 +89,7 @@
   {
    "name": "M-noDeadline",
    "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "return try await ControlXray.within(wait, cmd, work)",
+   "old": "return try await ControlXray.within(wait, cmd, settles: false, work)",
    "new": "return try await work().get()",
    "expect": "killed"
   },

@@ -12,17 +12,20 @@ import XCTest
 final class ControlSessionsReadTests: XCTestCase {
     let base = AgentWindowD1Tests()
     private var saved: (store: @MainActor () -> AgentIslandStore?, model: @MainActor () -> AgentWindowModel?,
-                        screen: @Sendable (AgentSessionKey) async -> Data?, sleep: @Sendable (Double) async -> Void)?
+                        screen: @Sendable (AgentSessionKey) async -> Data?, sleep: @Sendable (Double) async -> Void,
+                        read: DCHControl.TranscriptRead)?
 
     override func setUp() async throws {
-        saved = (ControlSessions.islandStore, ControlSessions.model, ControlSessionsRead.readScreen, ControlXray.sleep)
+        saved = (ControlSessions.islandStore, ControlSessions.model, ControlSessionsRead.readScreen, ControlXray.sleep,
+                 ControlSessionsRead.transcriptRead)
         ControlSessions.model = { nil }
         ControlSessionsRead.resetCounts()
     }
 
     override func tearDown() async throws {
         if let s = saved {
-            (ControlSessions.islandStore, ControlSessions.model, ControlSessionsRead.readScreen, ControlXray.sleep) = s
+            (ControlSessions.islandStore, ControlSessions.model, ControlSessionsRead.readScreen, ControlXray.sleep,
+             ControlSessionsRead.transcriptRead) = s
         }
         Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
     }
@@ -266,7 +269,21 @@ final class ControlSessionsReadTests: XCTestCase {
         ControlXray.sleep = { _ in }
         let r = await Self.call("sessions.screen", ["name": .string("api"), "timeout": .number(3)])
         XCTAssertEqual(r.error, ControlXray.timedOut("sessions.screen", 3))
-        XCTAssertEqual(calls.cancelled, 1, "the losing read was cancelled before the reply")
+        // #2743: the reply no longer waits for the loser (DCHControl.race); its cancel lands within 2 s, not the read's 5.
+        let end = Date().addingTimeInterval(2)
+        while calls.cancelled == 0, Date() < end { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(calls.cancelled, 1, "the losing read was cancelled")
+    }
+
+    /// #2743 (D11): a session whose name dch would read as a flag ("-x") is refused before any read, with the engine
+    /// port's text (DCHControl.screenName); red without the app's check: the read seam is called.
+    func testScreenRefusesAFlagLikeNameWithoutARead() async {
+        use(base.store([base.session("-x", .idle)]))
+        let calls = Calls()
+        ControlSessionsRead.readScreen = { _ in calls.bump(); return Data("x".utf8) }
+        let r = await Self.call("sessions.screen", name("-x"))
+        XCTAssertEqual(r.error, "-x has no screen dch can read (dch reads its name as a flag)")
+        XCTAssertEqual(calls.count, 0)
     }
 
     func testScreenTextNoAnswerNoMirrorAndCap() {
@@ -390,6 +407,24 @@ final class ControlSessionsReadTests: XCTestCase {
         XCTAssertEqual(neg.error, "argument 'since' must be a whole number from 0 to \(1 << 53)")
         let slow = await Self.call("sessions.transcript", ["name": .string("api"), "timeout": .number(61)])
         XCTAssertEqual(slow.error, ControlXray.badTimeout)
+    }
+
+    /// #2743 (2736 N12): a transcript read stuck in one blocking call (the seam waits on a semaphore) answers the late
+    /// text at the deadline, without waiting for the read. Red without the deadline (N12: the read's own answer after
+    /// its 1.5 s backstop) and at base (the group awaited the read: the reply came at the backstop).
+    func testATranscriptReadStuckPastItsTimeoutAnswersLate() async {
+        use(base.store([base.session("api", .idle, path: "/Users/example/t.jsonl")]))
+        let stuck = DCHControlDeadlineTests.Stuck()
+        ControlSessionsRead.transcriptRead = { _, _, _ in stuck.block(); return .success(.object(["entries": .array([])])) }
+        ControlXray.sleep = { _ in try? await Task.sleep(nanoseconds: 50_000_000) }
+        let start = Date()
+        let r = await Self.call("sessions.transcript", ["name": .string("api"), "timeout": .number(1)])
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(r.error, "sessions.transcript: the transcript was not read within 1 s (timeout)")
+        XCTAssertTrue(elapsed < 1.0, "the reply waited for the stuck read: \(elapsed) s")
+        stuck.release()
+        let drained = await stuck.drained()
+        XCTAssertTrue(drained)
     }
 
     /// #2001: a Codex session (dch's `agent` "codex") is pointed at X-ray; a shell (dch's null) and a row from an older
