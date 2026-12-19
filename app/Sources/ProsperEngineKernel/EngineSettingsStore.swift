@@ -168,4 +168,9 @@ extension EngineSettings {
     /// as stored (trimmed by Preferences' setter). "" = unset: the caller runs plain `codex`.
     /// #2644: here (a String read) so the account pool component reads it without the app.
     package var agentIslandCodexCommand: String { store.string(forKey: Key.agentIslandCodexCommand) ?? "" }
+
+    /// #1808: "Let agents control Prosper". Off makes every state-changing `ctl` command refuse; reads still work.
+    /// Absent key → on (operator ruling: allowed by default).
+    /// #2646: here (a Bool read) so ProsperControl's registry checks it without the app.
+    package var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
 }

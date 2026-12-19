@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #1856: session groups and History pins over the control channel: sessions.groups.list/set, island.showGroup,

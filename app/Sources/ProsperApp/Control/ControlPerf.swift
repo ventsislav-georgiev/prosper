@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #2286: perf.report, a read over the #2079 performance store (PerfStore): per-op count and p50/p95/max, the stalls

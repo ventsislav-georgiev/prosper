@@ -1,0 +1,234 @@
+import Foundation
+import ProsperControl
+import ProsperEngineKernel
+import XCTest
+@testable import ProsperApp
+
+/// #2646 (docs/prosper-as-library.md section 3 step 13, phase 1): the ctl framework is the ProsperControl target and
+/// product. The registry's types, the server, the CLI client and the depth check live in Sources/ProsperControl; Prosper's
+/// commands (`standard()` and every handler) and its change log stay in ProsperApp. These rows pin where each part lives,
+/// the boundary (Foundation and the kernel only, no UI word, only the host API public), both manifests, the three ports
+/// (the change log, the sender it names, the off switch) and that a host serves its own command with no app type.
+/// Every socket lives under tempDir(); no row runs dch.
+final class ProsperControlTargetTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let controlDir = appDir.appendingPathComponent("Sources/ProsperControl", isDirectory: true)
+
+    static let controlFiles = ["ControlCLI.swift", "ControlDepth.swift", "ControlRegistry.swift", "ControlServer.swift"]
+    static let movedTypes = ["ControlJSON", "ControlRequest", "ControlReply", "ControlError", "ControlArg", "ControlCommand",
+                             "ControlRegistry", "ControlServer", "ControlCLI", "ControlDepth", "ControlChangeLog"]
+    /// The public declarations, per file in source order: what a host needs to serve its own commands.
+    static let publicAPI = [
+        "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "init",
+                                  "struct ControlArg", "init", "struct ControlCommand", "init", "struct ControlRegistry", "init",
+                                  "func register"],
+        "ControlServer.swift": ["class ControlServer", "init", "func start", "func stop"],
+    ]
+
+    private func files() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: Self.controlDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+    }
+
+    private static func source(_ path: String) throws -> String {
+        try String(contentsOf: appDir.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Comments and string literals out, so a doc line naming AppKit is not an import.
+    private static func code(_ text: String) -> String {
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#///[^\n]*/#, with: "")
+            .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
+    }
+
+    // MARK: Where each part lives
+
+    /// The framework's files are in ProsperControl, and ProsperApp declares none of its types (a copy left in the app
+    /// would compile beside the moved one). The app keeps `standard()` and the change log's conformance.
+    func testTheFrameworkLivesInProsperControlAndTheAppDeclaresNone() throws {
+        XCTAssertEqual(try files().map(\.lastPathComponent).sorted(), Self.controlFiles)
+        let app = Self.appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
+        let all = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(all.count > 100, "the guard walked ProsperApp")
+        var decls: [String] = []
+        let moved = try Regex("\\b(?:struct|enum|class|actor|protocol|typealias)\\s+(\(Self.movedTypes.joined(separator: "|")))\\b")
+        for f in all {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: moved) { decls.append("\(f.lastPathComponent): \(text[m.range])") }
+        }
+        XCTAssertEqual(decls, [], "declared once, in ProsperControl")
+        let half = Self.code(try Self.source("Sources/ProsperApp/Control/ControlRegistry.swift"))
+        for kept in ["extension ControlRegistry {", "static func standard() -> ControlRegistry {", "var changes: ControlChanges {",
+                     "extension ControlChanges: ControlChangeLog {", "extension ControlServer {", "static func startShared() {"] {
+            XCTAssertTrue(half.contains(kept), kept)
+        }
+    }
+
+    // MARK: The boundary
+
+    /// ProsperControl imports Foundation, Darwin, os and the kernel only, names no AppKit, SwiftUI or app type, and
+    /// declares public exactly the host API (nothing `open`).
+    func testTheFrameworkImportsNoUIAndDeclaresOnlyTheHostAPIPublic() throws {
+        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperEngineKernel"]
+        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|ControlChanges|ControlSessions|ControlNotices|AppInfo|Preferences)\b/
+        let files = try files()
+        XCTAssertEqual(files.count, Self.controlFiles.count, "the guard read ProsperControl")
+        var imports: [String] = [], hits: [String] = [], publics: [String: [String]] = [:], seen = 0, packaged = 0
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
+                seen += 1
+                if !allowed.contains(String(m.1)) { imports.append("\(f.lastPathComponent): \(m.1)") }
+            }
+            for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
+            packaged += text.matches(of: /\bpackage\s+(?:static\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|protocol)\b/).count
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience)\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+                publics[f.lastPathComponent, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
+            }
+            XCTAssertFalse(text.contains("open "), "\(f.lastPathComponent): nothing open")
+        }
+        XCTAssertTrue(seen >= files.count, "every file's imports were read")
+        XCTAssertEqual(imports, [], "ProsperControl builds without AppKit, SwiftUI or ProsperApp")
+        XCTAssertEqual(hits, [], "no UI or app type in ProsperControl")
+        XCTAssertTrue(packaged > 40, "the guard read the declarations")
+        XCTAssertEqual(publics, Self.publicAPI, "public: only what a host needs to serve its own commands")
+    }
+
+    /// Both manifests declare the target over the kernel only; the root has its product; ProsperApp and the rows depend
+    /// on it; the umbrella does not (the step is optional).
+    func testBothManifestsDeclareTheTargetAndTheRootItsProduct() throws {
+        let app = try Self.source("Package.swift")
+        let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperControl",\s*dependencies: \[([^\]]*)\]\s*\)/))
+        XCTAssertEqual(String(target.1), #""ProsperEngineKernel""#)
+        let appTarget = try XCTUnwrap(app.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(appTarget.1.contains(#""ProsperControl","#), "ProsperApp depends on ProsperControl")
+        let tests = try XCTUnwrap(app.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(tests.1.contains(#""ProsperControl","#), "the rows import ProsperControl")
+        let umbrella = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertFalse(umbrella.1.contains("ProsperControl"), "not in the umbrella")
+
+        let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
+        XCTAssertTrue(root.contains(#".library(name: "ProsperControl", targets: ["ProsperControl"])"#), "the root product")
+        let rootTarget = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperControl",\s*dependencies: \[([^\]]*)\],\s*path: "app\/Sources\/ProsperControl"\s*\)/))
+        XCTAssertEqual(String(rootTarget.1), #""ProsperEngineKernel""#)
+    }
+
+    // MARK: The host API
+
+    /// A host registers its own command with the public API only and runs a request through the registry's reply
+    /// path: checked arguments reach `run`, a bad one is refused before it. No app type is named.
+    @MainActor
+    func testAHostRegistersACommandAndTheReplyPathRunsIt() async {
+        var r = ControlRegistry()
+        r.register(ControlCommand(name: "echo", summary: "Echo the text back.",
+                                  args: ["text": ControlArg(type: "string", required: true, summary: "what to echo")],
+                                  mutates: false) { _, a in
+            guard case .string(let s)? = a["text"] else { throw ControlError("no text") }
+            return .string("echo: " + s)
+        })
+        let registry = r
+        let ok = await registry.reply(to: Data(#"{"cmd":"echo","args":{"text":"hi"}}"#.utf8))
+        XCTAssertEqual(ok.ok, true)
+        XCTAssertEqual(ok.result, .string("echo: hi"))
+        let bad = await registry.reply(to: Data(#"{"cmd":"echo","args":{"text":1}}"#.utf8))
+        XCTAssertEqual(bad.error, "argument 'text' must be string, got number")
+        let unknown = await registry.reply(to: Data(#"{"cmd":"nope"}"#.utf8))
+        XCTAssertEqual(unknown.ok, false)
+    }
+
+    /// The same host command over the public server on a temp socket: start, one request through the CLI client, stop.
+    @MainActor
+    func testAHostServesItsCommandOnItsOwnSocket() async {
+        var r = ControlRegistry()
+        r.register(ControlCommand(name: "hello", summary: "Say hello.", args: [:], mutates: false) { _, _ in .string("hello") })
+        let path = tempDir("ctlh").appendingPathComponent("c.sock").path
+        let server = ControlServer(path: path, registry: r)
+        XCTAssertTrue(server.start(), "server did not start at \(path)")
+        let out = await Task.detached { ControlCLI.run(["hello"], socketPath: path) }.value
+        server.stop()
+        XCTAssertEqual(out.code, 0, "\(out)")
+        XCTAssertEqual(out.stdout, #"{"ok":true,"result":"hello"}"#)
+    }
+
+    // MARK: The ports
+
+    /// The sender port: a state-changing request that names its session asks the registry's change log once for that
+    /// session's shown title and hands it to the command; a read never asks.
+    @MainActor
+    func testAChangeAsksTheChangeLogForItsSenderAndAReadDoesNot() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        let log = FakeChangeLog()
+        var r = ControlRegistry()
+        r.changeLog = log
+        r.register(ControlCommand(name: "set", summary: "Change.", args: [:], mutates: true) { reg, _ in .string(reg.sender ?? "none") })
+        r.register(ControlCommand(name: "get", summary: "Read.", args: [:], mutates: false) { reg, _ in .string(reg.sender ?? "none") })
+        let registry = r
+        let change = await registry.reply(to: Data(#"{"cmd":"set","from":"api"}"#.utf8))
+        XCTAssertEqual(change.result, .string("API"), "\(change)")
+        XCTAssertEqual(log.asked, ["api"])
+        let read = await registry.reply(to: Data(#"{"cmd":"get","from":"api"}"#.utf8))
+        XCTAssertEqual(read.result, .string("none"))
+        XCTAssertEqual(log.asked, ["api"], "a read never looks the sender up")
+    }
+
+    /// The off switch: the host store's agentControlEnabled off refuses a state-changing command (it never runs) and
+    /// still serves a read; unset is on.
+    @MainActor
+    func testTheOffSwitchRefusesAChangeAndServesARead() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        let ran = ControlRunCount()
+        var r = ControlRegistry()
+        r.register(ControlCommand(name: "set", summary: "Change.", args: [:], mutates: true) { _, _ in ran.n += 1; return .bool(true) })
+        r.register(ControlCommand(name: "get", summary: "Read.", args: [:], mutates: false) { _, _ in .bool(true) })
+        let registry = r
+        EngineHost.current.defaults.set(false, forKey: key)
+        let refused = await registry.reply(to: Data(#"{"cmd":"set"}"#.utf8))
+        XCTAssertEqual(refused.error, "agent control is off in Settings")
+        XCTAssertEqual(ran.n, 0, "a refused change never runs")
+        let read = await registry.reply(to: Data(#"{"cmd":"get"}"#.utf8))
+        XCTAssertEqual(read.ok, true)
+        EngineHost.current.defaults.removeObject(forKey: key)
+        let allowed = await registry.reply(to: Data(#"{"cmd":"set"}"#.utf8))
+        XCTAssertEqual(allowed.ok, true, "unset is on")
+        XCTAssertEqual(ran.n, 1)
+    }
+
+    /// The change log port in the app: `changes` reads and sets the registry's port, so a change made through
+    /// ControlCommand.change is recorded in the log the registry was given, not the shared one; a bare registry reads
+    /// the shared log as before; standard() serves the shared log.
+    @MainActor
+    func testTheAppsChangesReadAndSetTheChangeLogPort() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        XCTAssertTrue(ControlRegistry().changes === ControlChanges.shared, "a bare registry: the shared log")
+        XCTAssertTrue(ControlRegistry.standard().changeLog === ControlChanges.shared, "standard() names the shared log")
+        let changes = ControlChanges()
+        changes.present = { _, _, _ in }
+        var r = ControlRegistry()
+        r.changes = changes
+        XCTAssertTrue(r.changeLog === changes)
+        r.register(.change(name: "color", summary: "Set a color.", args: [:]) { _, _ in ControlChange(summary: "color to blue") })
+        let registry = r
+        let reply = await registry.reply(to: Data(#"{"cmd":"color"}"#.utf8))
+        XCTAssertEqual(reply.ok, true, "\(reply)")
+        XCTAssertEqual(changes.entries.map(\.command), ["color"], "recorded in the registry's log")
+    }
+}
+
+/// A host's change log: answers "API" for the session "api" and records every lookup.
+@MainActor
+private final class FakeChangeLog: ControlChangeLog {
+    var asked: [String] = []
+    func sender(for session: String) -> String? {
+        asked.append(session)
+        return session == "api" ? "API" : nil
+    }
+}
+
+@MainActor
+private final class ControlRunCount { var n = 0 }

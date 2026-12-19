@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #1841: saved layouts over the control channel: layouts.list/switch/new/rename/delete. Every command goes through the

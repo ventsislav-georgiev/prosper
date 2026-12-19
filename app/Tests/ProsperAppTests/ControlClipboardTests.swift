@@ -1,4 +1,5 @@
 import ProsperClipboard
+import ProsperControl
 import AppKit
 import Foundation
 import XCTest

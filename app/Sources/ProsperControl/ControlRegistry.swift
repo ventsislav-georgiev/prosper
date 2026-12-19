@@ -1,0 +1,239 @@
+import Foundation
+import ProsperEngineKernel
+
+// #2646 (docs/prosper-as-library.md section 3 step 13, phase 1): the ctl framework, its own target and product. The
+// registry, the request and reply types, the server and the CLI client; Foundation and the kernel only. Prosper's own
+// commands (`ControlRegistry.standard()` and every handler) stay in ProsperApp. Public: what a host needs to serve its
+// own commands (ControlJSON, ControlError, ControlArg, ControlCommand, ControlRegistry's init and register, and
+// ControlServer's init, start and stop); everything else is `package` (ProsperControlTargetTests pins the list).
+
+/// #1807: a JSON value that crosses threads (Sendable), for control requests, replies and arg schemas.
+public indirect enum ControlJSON: Sendable, Equatable, Codable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([ControlJSON])
+    case object([String: ControlJSON])
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([ControlJSON].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: ControlJSON].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+
+    /// The JSON-schema type name this value matches.
+    package var typeName: String {
+        switch self {
+        case .null: "null"
+        case .bool: "boolean"
+        case .number: "number"
+        case .string: "string"
+        case .array: "array"
+        case .object: "object"
+        }
+    }
+}
+
+/// A wire request: one line `{"cmd": "...", "args": {...}, "from": "..."}`.
+package struct ControlRequest: Codable, Equatable {
+    package var cmd: String
+    package var args: [String: ControlJSON]?
+    /// #2047: the client's DCH_SESSION (the dch session it runs in), absent outside one. Display only: the notice and
+    /// the log name that session; the peer uid check stays the gate.
+    package var from: String? = nil
+
+    package init(cmd: String, args: [String: ControlJSON]?, from: String? = nil) {
+        self.cmd = cmd
+        self.args = args
+        self.from = from
+    }
+}
+
+/// A wire reply: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
+package struct ControlReply: Codable, Equatable {
+    package var ok: Bool
+    package var result: ControlJSON?
+    package var error: String?
+
+    package init(ok: Bool, result: ControlJSON?, error: String?) {
+        self.ok = ok
+        self.result = result
+        self.error = error
+    }
+
+    package static func failure(_ message: String) -> ControlReply { ControlReply(ok: false, result: nil, error: message) }
+
+    /// One JSON line, keys sorted so output is stable.
+    package var line: Data {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
+        return ((try? e.encode(self)) ?? Data(#"{"error":"encode failed","ok":false}"#.utf8)) + Data("\n".utf8)
+    }
+}
+
+/// An error a command throws: its message is the reply's `error`.
+public struct ControlError: Error, Equatable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+}
+
+/// One argument of a command: its JSON type, whether it must be present, the allowed values (strings), a one-liner.
+public struct ControlArg: Sendable, Equatable {
+    package var type: String
+    package var required = false
+    package var allowed: [String]? = nil
+    package var summary = ""
+
+    public init(type: String, required: Bool = false, allowed: [String]? = nil, summary: String = "") {
+        self.type = type
+        self.required = required
+        self.allowed = allowed
+        self.summary = summary
+    }
+}
+
+/// A command the control channel serves. `run` is called on main with arguments already checked against `args`.
+public struct ControlCommand: Sendable {
+    package let name: String
+    package let summary: String
+    package let args: [String: ControlArg]
+    /// True when the command changes the host's state: refused while the Settings switch is off. Prosper builds these
+    /// with `ControlCommand.change` (ControlNotice.swift), which adds the notice, the undo and the log line.
+    package let mutates: Bool
+    package let run: @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON
+    /// #1834: a command that awaits its answer (a dch read): run on main in place of `run`; nil for the rest.
+    package var runAsync: (@MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON)? = nil
+
+    public init(name: String, summary: String, args: [String: ControlArg], mutates: Bool,
+                run: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON,
+                runAsync: (@MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON)? = nil) {
+        self.name = name
+        self.summary = summary
+        self.args = args
+        self.mutates = mutates
+        self.run = run
+        self.runAsync = runAsync
+    }
+
+    /// JSON-schema-like description: {"type":"object","properties":{...},"required":[...]}.
+    package var argsSchema: ControlJSON {
+        var props: [String: ControlJSON] = [:]
+        for (k, a) in args {
+            var p: [String: ControlJSON] = ["type": .string(a.type)]
+            if let allowed = a.allowed { p["enum"] = .array(allowed.map { .string($0) }) }
+            if !a.summary.isEmpty { p["description"] = .string(a.summary) }
+            props[k] = .object(p)
+        }
+        let required = args.filter(\.value.required).keys.sorted().map { ControlJSON.string($0) }
+        return .object(["type": .string("object"), "properties": .object(props), "required": .array(required)])
+    }
+
+    /// Unknown, missing, mistyped or out-of-enum arguments are refused before `run` sees them.
+    package func validate(_ given: [String: ControlJSON]) throws {
+        for key in given.keys.sorted() where args[key] == nil { throw ControlError("unknown argument '\(key)' for \(name)") }
+        for (key, a) in args.sorted(by: { $0.key < $1.key }) {
+            guard let v = given[key] else {
+                if a.required { throw ControlError("missing argument '\(key)' for \(name)") }
+                continue
+            }
+            guard v.typeName == a.type else { throw ControlError("argument '\(key)' must be \(a.type), got \(v.typeName)") }
+            if let allowed = a.allowed, case .string(let s) = v, !allowed.contains(s) {
+                throw ControlError("argument '\(key)' must be one of \(allowed.joined(separator: ", "))")
+            }
+        }
+    }
+}
+
+/// #2646: the host's change log, the port a registry names the calling session through. Prosper's is ControlChanges
+/// (ControlNotice.swift), whose `sender(for:)` is ControlSessions.sender; the app's `ControlRegistry.changes` reads and
+/// sets it. nil (a bare registry): no sender is looked up.
+package protocol ControlChangeLog: AnyObject, Sendable {
+    /// #2047: the shown title of the live session named `session` (the request's `from`), nil when none has it.
+    /// Called once per state-changing request that names one; never for a read.
+    @MainActor func sender(for session: String) -> String?
+}
+
+/// #1807: every command the control channel knows. `describe` returns the whole list, so an agent learns everything
+/// from one call. Prosper's commands are registered by `standard()` (ProsperApp); a host registers its own.
+public struct ControlRegistry: Sendable {
+    package private(set) var commands: [String: ControlCommand] = [:]
+    /// #1808, #2646: where state-changing commands log their changes and undos, and who names the sender; rows swap in
+    /// their own. Prosper sets ControlChanges.shared (ControlRegistry.changes, in the app).
+    package var changeLog: (any ControlChangeLog)?
+    /// #2047: the calling session's shown title for this request (set by reply(to:) for a mutating command); nil = unknown.
+    package var sender: String?
+
+    public init() {}
+
+    public mutating func register(_ c: ControlCommand) { commands[c.name] = c }
+
+    /// #1808: the reply of a state-changing command while "Let agents control Prosper" is off.
+    package static let offError = "agent control is off in Settings"
+
+    /// One command's {name, summary, mutates, args}: the element of `describe` and the whole reply of describe {"command"}.
+    private func entry(_ c: ControlCommand) -> ControlJSON {
+        .object(["name": .string(c.name), "summary": .string(c.summary), "mutates": .bool(c.mutates), "args": c.argsSchema])
+    }
+
+    /// {"commands": [{name, summary, mutates, args}, ...]} sorted by name.
+    package var describe: ControlJSON {
+        .object(["commands": .array(commands.keys.sorted().compactMap { commands[$0] }.map(entry))])
+    }
+
+    /// #2499: nil is the whole list; a name is that one entry; an unknown name (empty too) errors with the valid names.
+    package func describe(command: String?) throws -> ControlJSON {
+        guard let command else { return describe }
+        guard let c = commands[command] else {
+            throw ControlError("unknown command '\(command)'; commands: \(commands.keys.sorted().joined(separator: ", "))")
+        }
+        return entry(c)
+    }
+
+    /// Parse one request line, check it, run its command on main. Never throws: every failure is an error reply.
+    package func reply(to line: Data) async -> ControlReply {
+        guard let req = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
+            return .failure("bad request: expected one JSON line {\"cmd\": \"...\", \"args\": {...}}")
+        }
+        guard let cmd = commands[req.cmd] else { return .failure("unknown command: \(req.cmd) (run describe for the list)") }
+        let args = req.args ?? [:]
+        do {
+            try cmd.validate(args)
+            let registry = self
+            let result = try await Self.run(cmd, registry, args, from: req.from)
+            return ControlReply(ok: true, result: result, error: nil)
+        } catch let e as ControlError {
+            return .failure(e.message)
+        } catch {
+            return .failure(String(describing: error))
+        }
+    }
+
+    /// Checked on main with the run itself, so a flip of the switch cannot land between check and change.
+    @MainActor
+    private static func run(_ cmd: ControlCommand, _ registry: ControlRegistry, _ args: [String: ControlJSON],
+                            from: String?) async throws -> ControlJSON {
+        if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(ControlRegistry.offError) }
+        var registry = registry
+        // #2047: once per change, never for a read; one pass over the live sessions (#2646: through the change log port).
+        if cmd.mutates, let from { registry.sender = registry.changeLog?.sender(for: from) }
+        if let a = cmd.runAsync { return try await a(registry, args) }
+        return try cmd.run(registry, args)
+    }
+}

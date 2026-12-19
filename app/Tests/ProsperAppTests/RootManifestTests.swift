@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the six library products, none of the app's heavy dependencies, and the app's libghostty pin.
+/// frameworks, exactly the seven library products (#2646: ProsperControl), none of the app's heavy dependencies, and the app's libghostty pin.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -13,13 +13,14 @@ final class RootManifestTests: XCTestCase {
     /// The engine targets both manifests declare.
     private static let engineTargets: Set<String> = [
         "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool",
-        "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine",
+        "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine", "ProsperControl",   // #2646
     ]
     /// The app's other Prosper* targets, which are not engine targets.
     private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]
 
     private static let rootProducts: Set<String> = [
         "ProsperEngineKernel", "ProsperDCH", "ProsperTerminal", "ProsperShortcuts", "ProsperAgentPool", "ProsperEngine",
+        "ProsperControl",   // #2646
     ]
 
     private func text(_ url: URL) throws -> String {
@@ -95,7 +96,7 @@ final class RootManifestTests: XCTestCase {
         XCTAssertFalse(Self.code(root).contains(".package(path:"), "a package resolved by URL cannot carry a path dependency")
     }
 
-    func testTheRootProductsAreExactlyTheSix() throws {
+    func testTheRootProductsAreExactlyTheSeven() throws {
         let root = Self.code(try rootManifest())
         let products = root.matches(of: #/\.library\(\s*name:\s*"(\w+)"/#).map { String($0.output.1) }
         XCTAssertEqual(products.count, Self.rootProducts.count, "a product is declared twice or one is missing")

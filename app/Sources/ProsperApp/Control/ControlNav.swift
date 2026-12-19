@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 
 /// #1862: window.nextNeedsYou, the window's own ⌘J (AgentWindowModel.nextNeedsYou) over the control channel: the next
 /// session that needs you (blocked before done, after the focused pane's session, wrapping) is shown and focused, in the

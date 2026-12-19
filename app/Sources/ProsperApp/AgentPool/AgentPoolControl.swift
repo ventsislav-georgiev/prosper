@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperAgentPool
 
 /// #1843: the agent-control reads ccpool.status, ccpool.usage and ccpool.pin (registered by Control/ControlAgentPool.swift).

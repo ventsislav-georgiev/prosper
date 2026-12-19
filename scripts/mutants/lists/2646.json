@@ -1,0 +1,27 @@
+{
+ "entry": "2646",
+ "filter": "ProsperControlTargetTests|ControlNoticeTests|ControlChannelTests",
+ "mutants": [
+  {
+   "name": "sender-port-not-asked",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "registry.sender = registry.changeLog?.sender(for: from) }",
+   "new": "registry.sender = nil; _ = from }",
+   "expect": "killed"
+  },
+  {
+   "name": "change-log-port-ignored",
+   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "old": "get { (changeLog as? ControlChanges) ?? ControlChanges.shared }",
+   "new": "get { ControlChanges.shared }",
+   "expect": "killed"
+  },
+  {
+   "name": "off-switch-read-ignored",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
+   "old": "package var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }",
+   "new": "package var agentControlEnabled: Bool { true }",
+   "expect": "killed"
+  }
+ ]
+}

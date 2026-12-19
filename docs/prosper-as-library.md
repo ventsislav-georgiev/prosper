@@ -164,7 +164,12 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 - **Paths.** `~/Library/Application Support/Prosper/control.sock` (ControlServer.swift:11-15). A stale socket that
   nothing answers is replaced (:57).
 - **Launch wiring.** `ControlServer.startShared()` (AppDelegate.swift:118).
-- **Separate target.** No.
+- **Separate target.** Yes, `ProsperControl` (#2646 phase 1, 2.203): the registry's types, the request and reply, the
+  server, the CLI client and the depth check, Foundation and the kernel only, with a root product (not in the
+  umbrella). The app's ties are ports: the change log (`ControlChangeLog`, which `ControlChanges` conforms to and
+  which names the sender through `ControlSessions.sender`), the off switch (the kernel's
+  `EngineSettings.agentControlEnabled`) and the socket path (`EngineHost.storageRoot`). `standard()` and every
+  handler stay in ProsperApp until #2728 lets each started component register its own.
 
 #### The extension host and Lua
 
@@ -586,6 +591,7 @@ Ledger, Control, Extensions:
 
 - Ledger: `LedgerReader.questions(project:)` and `LedgerWatcher.changes: AsyncStream<Void>`. Read-only.
 - Control: `ControlServer(path:)`, `ControlRegistry.register(_ command:)`, `ControlCommand` with its JSON schema.
+- Shipped (#2646, the `ProsperControl` product): `ControlJSON`, `ControlError(_:)`, `ControlArg`, `ControlCommand(name:summary:args:mutates:run:runAsync:)`, `ControlRegistry()` with `register(_:)`, and `ControlServer(path:registry:)` with `start()` and `stop()`; the rest is `package`.
 - Extensions: `ExtensionHost(services:)`, `discover(in:)`, `enable(_:)`, `disable(_:)`. The panel and view calls are
   a protocol the host implements, or no-ops when it has no panels.
 
@@ -1011,7 +1017,7 @@ behaviour change for Prosper users.
 | 10 | **Ledger component.** `ExtensionLedger`'s reader and watcher move to `ProsperLedger`. The extension host reads through it. | S | Partly: one reader for the extension host and any other caller. | new entry |
 | 11 | **Session reads in DCH.** One recognizer set: dch's questions and `meta.prs` first, the screen (prompts, PR links) and the transcript tail (files, PRs) as fallbacks, as Atrium's `AtriumStream` does today (A:ARCHITECTURE.md:193-252). | M | Partly: sessions whose dch row has no PRs get them from the transcript. | new entry |
 | 12 | **Launcher, Clipboard and Snippets components.** The Mac halves of ProsperCore's seams (#2557, #2559) become three products. The panels stay. Snippets depends on Shortcuts for the tap. | L (three M parts) | **Yes.** The Mac and Windows halves get the same shape, and the services test without panels. | new entry (or three) |
-| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 |
+| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 phase 1 (2.203): the target and product; #2728: each component's commands |
 | 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | new entry |
 | 15 | **More session backends** (optional). tmux, GNU screen and local shells as `SessionBackend`s, from Atrium's sources if the author offers them under GPLv3-compatible terms (A:ARCHITECTURE.md:1492-1566). | L | Partly: Prosper could show tmux and screen sessions. Only if the operator wants them in Prosper. | new entry |
 | 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | new entry |

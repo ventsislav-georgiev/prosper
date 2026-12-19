@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 @testable import ProsperEngineKernel
 import Sparkle
 import StatsCore

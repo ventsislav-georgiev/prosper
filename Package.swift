@@ -28,6 +28,8 @@ let package = Package(
         .library(name: "ProsperShortcuts", targets: ["ProsperShortcuts"]),
         .library(name: "ProsperAgentPool", targets: ["ProsperAgentPool"]),
         .library(name: "ProsperEngine", targets: ["ProsperEngine"]),
+        // #2646: the ctl framework (the command registry and the Unix-socket server), not in the umbrella.
+        .library(name: "ProsperControl", targets: ["ProsperControl"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).
@@ -105,6 +107,11 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", "ProsperShortcuts", "ProsperClipboard", "ProsperCore"],
             path: "app/Sources/ProsperSnippets",
             linkerSettings: [.linkedFramework("AppKit")]   // key events, NSSpellChecker
+        ),
+        .target(
+            name: "ProsperControl",
+            dependencies: ["ProsperEngineKernel"],
+            path: "app/Sources/ProsperControl"
         ),
         .target(
             name: "ProsperEngine",

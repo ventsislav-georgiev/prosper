@@ -257,9 +257,7 @@ extension EngineSettings {
 
     // MARK: The Control folder (#2652 slice 6): ctl's settings table and the settings ctl's commands read
 
-    /// #1808: "Let agents control Prosper". Off makes every state-changing `ctl` command refuse; reads still work.
-    /// Absent key → on (operator ruling: allowed by default).
-    var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
+    /// #1808 agentControlEnabled: #2646 moved to the kernel (EngineSettingsStore.swift), which ProsperControl reads.
 
     /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
     var perfDiagnosticsEnabled: Bool { store.bool(forKey: Key.perfDiagnosticsEnabled) }

@@ -18,7 +18,7 @@
   },
   {
    "name": "control-root-standard",
-   "file": "app/Sources/ProsperApp/Control/ControlServer.swift",
+   "file": "app/Sources/ProsperControl/ControlServer.swift",
    "old": "EngineHost.current.storageRoot.appendingPathComponent(\"control.sock\").path",
    "new": "EngineHost.standard.storageRoot.appendingPathComponent(\"control.sock\").path",
    "expect": "killed"

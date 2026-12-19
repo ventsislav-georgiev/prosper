@@ -26,6 +26,8 @@ tag from the now-released section and put it on the new top draft.
   answer); an addition, nothing existing changes. (#2712)
 - ProsperDCH: `TranscriptReader.entries(session:tail:)` returns a session's last transcript entries (position, kind, text,
   error), as `ctl sessions.transcript` reads them; an addition, nothing existing changes. (#2726)
+- ProsperControl: a new product with the command registry and the Unix-socket server that `ctl` uses, so a host can
+  serve its own commands; not part of the ProsperEngine umbrella. An addition, nothing existing changes. (#2646)
 
 ## v2.202.0
 

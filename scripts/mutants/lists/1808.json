@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "switch-ignored",
-   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
    "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
    "new": "if false, !EngineSettings.current.agentControlEnabled {",
    "expect": "killed"
   },
   {
    "name": "switch-blocks-reads",
-   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
    "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
    "new": "if !EngineSettings.current.agentControlEnabled {",
    "expect": "killed"
   },
   {
    "name": "switch-default-off",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "Key.agentControlEnabled) as? Bool ?? true }",
    "new": "Key.agentControlEnabled) as? Bool ?? false }",
    "expect": "killed",

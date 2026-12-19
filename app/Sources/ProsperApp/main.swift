@@ -1,4 +1,5 @@
 import AppKit
+import ProsperControl
 
 // Migrate settings from the legacy `com.prosper.app` bundle id BEFORE anything
 // reads UserDefaults.standard (the domain is keyed by bundle id).

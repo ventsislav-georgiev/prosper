@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperAgentPool
 import ProsperEngineKernel
 

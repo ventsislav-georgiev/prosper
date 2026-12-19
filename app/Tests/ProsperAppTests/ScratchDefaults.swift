@@ -327,7 +327,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources).
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
@@ -379,7 +379,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources): its stores take their defaults injected.
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }

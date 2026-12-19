@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperDCH
 
 /// #1842: sessions.rename / sessions.model / sessions.effort over the control channel. Rename is the window's Rename

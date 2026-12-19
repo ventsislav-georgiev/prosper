@@ -81,7 +81,7 @@
   },
   {
    "name": "M12-syncRun",
-   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
    "old": "if let a = cmd.runAsync { return try await a(registry, args) }",
    "new": "if let a = cmd.runAsync, false { return try await a(registry, args) }",
    "expect": "killed"

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp

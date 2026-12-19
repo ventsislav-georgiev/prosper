@@ -209,6 +209,14 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", "ProsperShortcuts", "ProsperClipboard", .product(name: "ProsperCore", package: "Core")],
             linkerSettings: [.linkedFramework("AppKit")]   // key events, NSSpellChecker
         ),
+        // #2646 (docs/prosper-as-library.md section 3 step 13, phase 1): the ctl framework, a target with a root product
+        // (ProsperControl): the command registry, the request and reply types, the Unix-socket server and the CLI client.
+        // The kernel only: never AppKit, SwiftUI or ProsperApp (ProsperControlTargetTests pins that). Prosper's commands
+        // (ControlRegistry.standard() and every handler) stay in the app. Not in the umbrella.
+        .target(
+            name: "ProsperControl",
+            dependencies: ["ProsperEngineKernel"]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
@@ -250,6 +258,8 @@ let package = Package(
                 "ProsperClipboard",
                 // #2702: the Snippets component (section 3 step 12, part 12c).
                 "ProsperSnippets",
+                // #2646: the ctl framework (section 3 step 13, phase 1).
+                "ProsperControl",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -355,7 +365,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

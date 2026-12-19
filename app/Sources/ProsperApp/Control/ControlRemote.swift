@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #1863: other machines over the control channel: remote.list (the hosts and their sessions and History records as

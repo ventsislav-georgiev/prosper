@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #1857: textviewer.open {path}: opens a file in Text Viewer's read mode (an already open window for that file is

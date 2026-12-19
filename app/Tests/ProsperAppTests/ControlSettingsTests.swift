@@ -1,4 +1,5 @@
 import ProsperClipboard
+import ProsperControl
 import Foundation
 @testable import ProsperEngineKernel
 import XCTest

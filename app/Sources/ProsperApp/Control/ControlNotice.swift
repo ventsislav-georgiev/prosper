@@ -1,4 +1,5 @@
 import AppKit
+import ProsperControl
 import ProsperEngineKernel
 import Foundation
 
@@ -65,7 +66,7 @@ final class ControlChanges {
     /// #2047: a message in the notice: at most `bodyLines` lines (then "…") and `bodyMax` characters, each line cleaned.
     static let bodyMax = 1000
     static let bodyLines = 8
-    static let offError = "agent control is off in Settings"
+    static let offError = ControlRegistry.offError   // #2646: the framework's refusal, one string
 
     struct Entry: Equatable {
         let id: Int

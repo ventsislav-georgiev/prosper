@@ -3,22 +3,28 @@ import Foundation
 /// #1807: `ProsperApp ctl <cmd> [--json '<args>']` talks to the running app over the control socket.
 /// Prints the reply JSON; exit 0 on ok, 1 on an error reply or bad usage, 2 when Prosper is not running.
 /// It never launches the app.
-enum ControlCLI {
-    static let usage = "usage: ProsperApp ctl <command> [--json '<args object>']   (ProsperApp ctl describe lists the commands)"
+package enum ControlCLI {
+    package static let usage = "usage: ProsperApp ctl <command> [--json '<args object>']   (ProsperApp ctl describe lists the commands)"
     /// How long the CLI waits for a reply (a handler waits for main). QA n139: past ControlXray.maxTimeout (60 s), so an
     /// awaited read's own deadline answers first.
-    static let replyTimeout: TimeInterval = 70
-    static let maxReply = 16 << 20
+    package static let replyTimeout: TimeInterval = 70
+    package static let maxReply = 16 << 20
 
-    struct Outcome: Equatable {
-        var code: Int32
-        var stdout: String?
-        var stderr: String?
+    package struct Outcome: Equatable {
+        package var code: Int32
+        package var stdout: String?
+        package var stderr: String?
+
+        package init(code: Int32, stdout: String?, stderr: String?) {
+            self.code = code
+            self.stdout = stdout
+            self.stderr = stderr
+        }
     }
 
     /// Handle a `ctl` subcommand and exit; returns (no side effects) otherwise. Called from main.swift before the
     /// single-instance guard, like AgentCLI.
-    static func runIfRequested() {
+    package static func runIfRequested() {
         let args = Array(CommandLine.arguments.dropFirst())
         guard args.first == "ctl" else { return }
         let out = run(Array(args.dropFirst()), socketPath: ControlServer.socketPath,
@@ -30,7 +36,7 @@ enum ControlCLI {
 
     /// The request line for `args` (after `ctl`), or the usage error.
     /// #2047: `from` is the client's DCH_SESSION (runIfRequested), sent so the notice names the calling session.
-    static func parse(_ args: [String], from: String? = nil) -> Result<Data, ControlError> {
+    package static func parse(_ args: [String], from: String? = nil) -> Result<Data, ControlError> {
         guard let cmd = args.first, !cmd.hasPrefix("-"), !cmd.isEmpty else { return .failure(ControlError(usage)) }
         var req = ControlRequest(cmd: cmd, args: nil, from: from.flatMap { $0.isEmpty ? nil : $0 })
         let rest = Array(args.dropFirst())
@@ -50,7 +56,7 @@ enum ControlCLI {
     }
 
     /// Function-level seam for the rows: parse, send, map the reply to an exit code. Blocks; call off main.
-    static func run(_ args: [String], socketPath: String, from: String? = nil) -> Outcome {
+    package static func run(_ args: [String], socketPath: String, from: String? = nil) -> Outcome {
         let line: Data
         switch parse(args, from: from) {
         case .failure(let e): return Outcome(code: 1, stdout: nil, stderr: e.message)
@@ -70,7 +76,7 @@ enum ControlCLI {
 
     /// Send `line`, half-close, read the reply until EOF (bounded by size and `replyTimeout`). A failed write still
     /// reads: the server answers a refused or oversized request before it closes.
-    static func exchange(_ fd: Int32, _ line: Data) -> Data {
+    package static func exchange(_ fd: Int32, _ line: Data) -> Data {
         ControlServer.setTimeout(fd, SO_SNDTIMEO, replyTimeout)
         ControlServer.setTimeout(fd, SO_RCVTIMEO, replyTimeout)
         ControlServer.writeAll(fd, line)

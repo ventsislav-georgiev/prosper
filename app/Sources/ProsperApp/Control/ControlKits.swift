@@ -1,4 +1,5 @@
 import Foundation
+import ProsperControl
 import ProsperEngineKernel
 
 /// #1866: the agent kit lifecycle over the control channel: kits.list, kits.install, kits.apply, kits.repair,

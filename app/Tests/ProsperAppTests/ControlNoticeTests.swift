@@ -1,4 +1,5 @@
 import AppKit
+import ProsperControl
 @testable import ProsperEngineKernel
 import Foundation
 import XCTest

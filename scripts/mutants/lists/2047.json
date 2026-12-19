@@ -39,9 +39,9 @@
   },
   {
    "name": "lookup_on_reads",
-   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
-   "old": "if cmd.mutates, let from { registry.sender = ControlSessions.sender(from) }",
-   "new": "if let from { registry.sender = ControlSessions.sender(from) }",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "if cmd.mutates, let from { registry.sender = registry.changeLog?.sender(for: from) }",
+   "new": "if let from { registry.sender = registry.changeLog?.sender(for: from) }",
    "expect": "killed"
   }
  ]

@@ -428,9 +428,9 @@
   },
   {
    "name": "s6-gate-reads-the-app-store",
-   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
    "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
-   "new": "if cmd.mutates, !Preferences.agentControlEnabled {",
+   "new": "if cmd.mutates, !EngineSettings(store: AppDefaults.store).agentControlEnabled {",
    "expect": "killed",
    "note": "EngineHostTests.testControlSettingsGetFollowsASwappedHostStoreAndSetWritesThroughPreferences: the host's store has the switch off, the app's has it on, so settings.set is not refused"
   },

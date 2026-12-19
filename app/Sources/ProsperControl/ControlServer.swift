@@ -5,49 +5,51 @@ import ProsperEngineKernel
 /// `ProsperApp ctl <cmd>` (ControlCLI) sends one newline-terminated JSON request per connection and reads one
 /// JSON reply. Idle cost is one parked accept source: nothing polls, nothing runs until a client connects.
 /// Sockets, reads and JSON run off main; only command handlers hop to main (ControlRegistry.reply).
-final class ControlServer: @unchecked Sendable {
-    static let maxRequest = 64 * 1024
-    static let readTimeout: TimeInterval = 2
+public final class ControlServer: @unchecked Sendable {
+    package static let maxRequest = 64 * 1024
+    package static let readTimeout: TimeInterval = 2
 
     /// Application Support/Prosper/control.sock (#2639: below the engine host's storage root).
-    static var defaultPath: String {
+    package static var defaultPath: String {
         EngineHost.current.storageRoot.appendingPathComponent("control.sock").path
     }
 
     /// Tests point the CLI's default at a temp socket (rows pass paths explicitly; this is the AgentCLI-style override).
-    nonisolated(unsafe) static var socketPathOverride: String?
-    static var socketPath: String { socketPathOverride ?? defaultPath }
+    package nonisolated(unsafe) static var socketPathOverride: String?
+    package static var socketPath: String { socketPathOverride ?? defaultPath }
 
     /// The app's server, set once by startShared().
-    nonisolated(unsafe) private(set) static var shared: ControlServer?
+    package nonisolated(unsafe) private(set) static var shared: ControlServer?
 
-    let path: String
-    let registry: ControlRegistry
+    package let path: String
+    package let registry: ControlRegistry
     /// getpeereid's uid for a connected fd (nil when it fails): a test seam, set before start().
-    var peerUID: @Sendable (Int32) -> uid_t? = ControlServer.systemPeerUID
+    package var peerUID: @Sendable (Int32) -> uid_t? = ControlServer.systemPeerUID
     private let queue = DispatchQueue(label: "prosper.control.accept", qos: .utility)
     private let lock = NSLock()
     private var source: DispatchSourceRead?
     private var _reads = 0, _served = 0
     /// Work counters for the perf row: read() calls on client sockets, and connections handled.
-    var reads: Int { lock.withLock { _reads } }
-    var served: Int { lock.withLock { _served } }
+    package var reads: Int { lock.withLock { _reads } }
+    package var served: Int { lock.withLock { _served } }
 
-    init(path: String, registry: ControlRegistry = .standard()) {
+    /// #2646: a host's server for its own registry on `path` (ProsperApp's `init(path:)` serves `.standard()`).
+    public init(path: String, registry: ControlRegistry) {
         self.path = path
         self.registry = registry
     }
 
-    /// Off main, once, from AppDelegate's launch path. Never under XCTest: rows never touch the real Application Support.
-    static func startShared() {
+    /// Off main, once, from AppDelegate's launch path (ProsperApp's `startShared()` passes `.standard()`). Never under
+    /// XCTest: rows never touch the real Application Support. #2646: the registry is built off main, as before.
+    package static func startShared(_ makeRegistry: @escaping @Sendable () -> ControlRegistry) {
         guard NSClassFromString("XCTestCase") == nil else { return }
         DispatchQueue.global(qos: .utility).async {
-            let s = ControlServer(path: socketPath)
+            let s = ControlServer(path: socketPath, registry: makeRegistry())
             if s.start() { shared = s } else { NSLog("prosper: control socket not started at \(s.path)") }
         }
     }
 
-    static func systemPeerUID(_ fd: Int32) -> uid_t? {
+    package static func systemPeerUID(_ fd: Int32) -> uid_t? {
         var uid = uid_t.max, gid = gid_t.max
         return getpeereid(fd, &uid, &gid) == 0 ? uid : nil
     }
@@ -56,7 +58,7 @@ final class ControlServer: @unchecked Sendable {
     /// or the socket cannot be made. A stale socket file (nothing answers) is replaced.
     /// #1819: the listener is bound, chmodded and listening under a temp name in the same dir first, then renamed over
     /// `path` in one step, so `path` is never a socket with the default mode and never missing between two starters.
-    func start() -> Bool {
+    public func start() -> Bool {
         guard lock.withLock({ source == nil }), Self.fitsUnixAddr(path) else { return false }
         let dir = (path as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -90,7 +92,7 @@ final class ControlServer: @unchecked Sendable {
     }
 
     /// Close the listener and remove the socket file.
-    func stop() {
+    public func stop() {
         let s = lock.withLock { () -> DispatchSourceRead? in defer { source = nil }; return source }
         s?.cancel()
     }
@@ -171,14 +173,14 @@ final class ControlServer: @unchecked Sendable {
     // MARK: - Socket helpers (shared with ControlCLI)
 
     /// SO_NOSIGPIPE and close-on-exec.
-    static func configure(_ fd: Int32) -> Bool {
+    package static func configure(_ fd: Int32) -> Bool {
         var one: Int32 = 1
         let fdf = fcntl(fd, F_GETFD)
         return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0
             && fdf >= 0 && fcntl(fd, F_SETFD, fdf | FD_CLOEXEC) == 0
     }
 
-    static func setTimeout(_ fd: Int32, _ opt: Int32, _ seconds: TimeInterval) {
+    package static func setTimeout(_ fd: Int32, _ opt: Int32, _ seconds: TimeInterval) {
         let s = max(seconds, 0.001)
         var tv = timeval(tv_sec: Int(s), tv_usec: Int32((s - s.rounded(.down)) * 1_000_000))
         _ = setsockopt(fd, SOL_SOCKET, opt, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -186,7 +188,7 @@ final class ControlServer: @unchecked Sendable {
 
     /// Blocking write of every byte; false on error (a peer that went away).
     @discardableResult
-    static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    package static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { raw -> Bool in
             var off = 0
             while off < raw.count {
@@ -199,7 +201,7 @@ final class ControlServer: @unchecked Sendable {
     }
 
     /// A blocking client socket connected to `path`, or nil (no file, nothing listening, path too long).
-    static func connect(_ path: String) -> Int32? {
+    package static func connect(_ path: String) -> Int32? {
         guard fitsUnixAddr(path) else { return nil }
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         guard s >= 0 else { return nil }
@@ -211,10 +213,10 @@ final class ControlServer: @unchecked Sendable {
     }
 
     /// Whether `path` fits sun_path with its NUL.
-    static func fitsUnixAddr(_ path: String) -> Bool { path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) }
+    package static func fitsUnixAddr(_ path: String) -> Bool { path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) }
 
     /// Callers check `fitsUnixAddr` first.
-    static func withUnixAddr<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
+    package static func withUnixAddr<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
         var a = sockaddr_un()
         a.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8.prefix(MemoryLayout.size(ofValue: a.sun_path) - 1))
