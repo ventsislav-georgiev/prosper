@@ -42,6 +42,13 @@ let package = Package(
         // #2688 (section 3 step 16): the Stats component, the system monitor readers (StatsCore) and the SMC reads they
         // use (SMCKit), the same two targets the app links. Not in the umbrella; IOKit only, no remote package.
         .library(name: "ProsperStats", targets: ["StatsCore", "SMCKit"]),
+        // #2761 (plan #2734 phase 3, OQ-257, OQ-258): the extension host, the same targets the app links. Not in the
+        // umbrella (a host on it never compiles Lua or fetches TOMLDecoder); ProsperExtensionsMac links the umbrella.
+        // ProsperExtensionKit is the in-repo SDK: a host that depends on this package links this product, never also
+        // the app/ExtensionKit path package (both declare the module).
+        .library(name: "ProsperExtensions", targets: ["ProsperExtensions"]),
+        .library(name: "ProsperExtensionsMac", targets: ["ProsperExtensionsMac"]),
+        .library(name: "ProsperExtensionKit", targets: ["ProsperExtensionKit"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).

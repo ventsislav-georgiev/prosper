@@ -39,15 +39,17 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
     func testTheTargetHoldsTheMacServicesFile() throws {
         XCTAssertEqual(try files().map(\.lastPathComponent).sorted(), Self.macFiles)
         let text = Self.code(try Self.source("Sources/ProsperExtensionsMac/MacExtensionHostServices.swift"))
-        XCTAssertTrue(text.contains("package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable"))
+        XCTAssertTrue(text.contains("public final class MacExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable"))   // #2761
     }
 
-    /// Imports only from the allowlist; no SwiftUI, ProsperApp, MLX or ProsperHelperProtocol word; nothing public or open.
-    func testTheTargetImportsOnlyTheAllowlistAndDeclaresNothingPublic() throws {
+    /// Imports only from the allowlist; no SwiftUI, ProsperApp, MLX or ProsperHelperProtocol word; nothing open, and
+    /// nothing public past `publicAPI` and the requirement witnesses (#2761: the host surface).
+    func testTheTargetImportsOnlyTheAllowlistAndDeclaresOnlyTheHostAPIPublic() throws {
         let banned = /\b(SwiftUI|ProsperApp|MLX\w*|ProsperHelperProtocol|LiveExtensionHostServices|URLServices|Preferences)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.macFiles.count, "the guard read ProsperExtensionsMac")
-        var imports: [String] = [], hits: [String] = [], publics: [String] = [], seen = 0, packaged = 0
+        var imports: [String] = [], hits: [String] = [], seen = 0, packaged = 0
+        var publics: [String: [String]] = [:], witnesses: [String: Int] = [:], opens: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             for name in ImportScan.modules(in: text) {
@@ -56,20 +58,37 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
             }
             for m in text.matches(of: banned) { hits.append("\(f.lastPathComponent): \(m.1)") }
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience)\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                publics.append("\(f.lastPathComponent): \(m.1)")
+            let name = f.lastPathComponent
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+                if m.1 == "open" { opens.append("\(name): \(m.2) \(m.3)"); continue }
+                // The requirement witnesses (func) are counted, not named: the protocol's own list is pinned by
+                // ProsperExtensionsTargetTests.
+                if Self.publicWitnesses[name] != nil, m.2 == "func" { witnesses[name, default: 0] += 1; continue }
+                publics[name, default: []].append(m.3.isEmpty ? String(m.2) : "\(m.2) \(m.3)")
             }
         }
         XCTAssertTrue(seen >= 5, "the imports were read")
         XCTAssertEqual(imports, [], "ProsperExtensionsMac imports only the allowlist")
         XCTAssertEqual(hits, [], "no SwiftUI, app, MLX or helper word")
         XCTAssertTrue(packaged > 20, "the guard read the declarations")
-        XCTAssertEqual(publics, [], "package access only")
+        XCTAssertEqual(opens, [], "nothing open: composition through ExtensionHostServicesForwarding, no subclassing")
+        XCTAssertEqual(publics, Self.publicAPI, "public: only the host surface (#2761)")
+        XCTAssertEqual(witnesses, Self.publicWitnesses, "public witnesses: the requirements the Mac layer answers (#2761)")
     }
 
-    /// Both manifests declare it over ProsperExtensions and ProsperClipboard; ProsperApp and the rows depend on it; no
-    /// product, not in the umbrella, and RootManifestTests lists it with the targets both manifests declare.
-    func testBothManifestsDeclareTheTargetWithNoProduct() throws {
+    /// #2761 (plan #2734 section 1b): the public declarations, per file in source order: the type, `base` and the
+    /// host's init. Every seam (pickers, clipboard, workspace, calls, componentRuns, installDefaults) stays `package`.
+    static let publicAPI: [String: [String]] = [
+        "MacExtensionHostServices.swift": ["class MacExtensionHostServices", "let base", "init"],
+    ]
+    /// The public func count of MacExtensionHostServices.swift: one per requirement it answers (the two
+    /// caffeinatePreventIdleSleep forms count twice).
+    static let publicWitnesses = ["MacExtensionHostServices.swift": 35]
+
+    /// Both manifests declare it over ProsperExtensions and ProsperClipboard; ProsperApp and the rows depend on it; the
+    /// root has its product (#2761), it is not in the umbrella, and RootManifestTests lists it with the targets both
+    /// manifests declare.
+    func testBothManifestsDeclareTheTargetAndTheRootItsProduct() throws {
         let app = try Self.source("Package.swift")
         let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperExtensionsMac",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertEqual(String(target.1), #""ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH""#)   // #2751
@@ -83,7 +102,10 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         let rootTarget = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperExtensionsMac",\s*dependencies: \[([^\]]*)\],\s*path: "app\/Sources\/ProsperExtensionsMac"/))
         XCTAssertEqual(String(rootTarget.1), #""ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH""#)   // #2751
-        XCTAssertFalse(root.contains(#"targets: ["ProsperExtensionsMac"]"#), "no product")
+        XCTAssertTrue(root.contains(#".library(name: "ProsperExtensionsMac", targets: ["ProsperExtensionsMac"])"#),
+                      "the root product, over the same target (OQ-258)")
+        let rootUmbrella = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertFalse(rootUmbrella.1.contains("ProsperExtensionsMac"), "not in the root umbrella")
 
         let rows = try Self.source("Tests/ProsperAppTests/RootManifestTests.swift")
         let engine = try XCTUnwrap(rows.firstMatch(of: /engineTargets: Set<String> = \[([^\]]*)\]/))

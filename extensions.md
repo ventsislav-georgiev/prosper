@@ -825,6 +825,11 @@ The conversion engines keep a **native fallback**, so a disabled or edited exten
 - **Agent Kits** — a packaged Claude Code setup (instructions, tools, hooks, status line, permissions, agents) installs the same ways but untrusted, is applied only after consent, and is listed under its own **Agent Kits** filter. See [Agent Kits](#12-agent-kits).
 - **Hidden files stay out** — a file or folder whose name starts with a dot (`.DS_Store`, `.git`, a coding tool's state folder, macOS `._` metadata) is never published, and a GitHub or Marketplace install leaves out any that a download still carries. `*.test.lua` files and `tests` folders are not published either. A download that contains a symbolic link is refused.
 
+**Hosting extensions in your app.** Another Mac app can run these extensions too, from a folder of its own, with the
+repo-root package's `ProsperExtensions` and `ProsperExtensionsMac` products. See
+[docs/prosper-as-library.md, section 2.2](docs/prosper-as-library.md) (the Extensions bullet) and the
+`--extensions` mode of [`Examples/EngineHost`](Examples/EngineHost/).
+
 ## 12. Agent Kits
 
 An **Agent Kit** is an ordinary extension that packages a Claude Code setup: instruction text, tools, hooks, a status line, permissions and agents. It carries a `[contributes.kit]` table next to `[extension]`, ships the same stub `init.lua` a theme does (`return {}`), and runs **no Lua**. Prosper's native Kit runtime reads the table and writes the pieces into the person's Claude Code files, after they say yes. A kit never edits `~/.claude` itself: every write goes through Prosper's managed-config layer and is undone by Remove.

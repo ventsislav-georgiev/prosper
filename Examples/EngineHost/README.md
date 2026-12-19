@@ -16,7 +16,10 @@ public API may change between minors while it is young:
 
 with `.product(name: "ProsperEngine", package: "prosper")`, plus `ProsperEngineKernel` (EngineHost, ToolLocator,
 EngineLog) and `ProsperDCH` (SessionFeed, SessionRow) for the types it names, and `ProsperControl` (#2740:
-ControlRegistry, ControlCommand, ControlServer) to serve ctl commands.
+ControlRegistry, ControlCommand, ControlServer) to serve ctl commands. #2761: `ProsperExtensions` (ExtensionRegistry,
+ExtensionRecord) and `ProsperExtensionsMac` (MacExtensionHostServices) to host extensions. A host that also builds a
+native extension links the root's `ProsperExtensionKit` product, never the app/ExtensionKit path package as well: both
+declare the same module.
 
 ## Build
 
@@ -48,6 +51,15 @@ name and returns false for a second one, so a host that registers its own comman
 `registerControlCommands` serves its own. The sample keeps no change log: a state-changing command runs and replies,
 and nothing is recorded or can be undone. The off switch is the host store's `agentControlEnabled` (absent: on), and
 the refusal is the registry's `offMessage`, "agent control is off".
+
+The extension host (#2761): only with `--extensions <folder>` it builds
+`ExtensionRegistry(userDir: folder, services: MacExtensionHostServices(engine: engine))` over the folder it names (a
+host never passes Prosper's own `~/.config/prosper/extensions`), calls `start()`, prints one
+`extension<TAB>id<TAB>title<TAB>enabled|disabled` line per extension found there and calls `stop()`. It writes no
+service member: the engine and the Mac layer answer every requirement, and a panel's link press opens in the default
+browser unless the host passes its own `linkOpener`. It trusts nothing and runs nothing: an extension runs only once the
+host trusts it (`trust(id:)`, after the host's own review) and is enabled, and a command runs through
+`invokeAsync(commandID:query:)`; the sample does neither. One registry per process (`start()` refuses a second).
 
 Only with `--terminal <session name>` (#2705) it also opens that session's terminal: a `TerminalView` (ProsperTerminal,
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,

@@ -19,8 +19,11 @@ import UserNotifications
 ///
 /// `@unchecked Sendable`: the stored properties are `base` (itself Sendable) and Sendable closures; all AppKit and
 /// main-actor access is funnelled through `mainSync`.
-package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
-    package let base: any ExtensionHostServices
+///
+/// #2761 (plan #2734 phase 3): public for a host app: the type, `base`, the host's init below and the requirement
+/// witnesses (a public protocol's witnesses on a public type are public). Every seam stays `package`.
+public final class MacExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
+    public let base: any ExtensionHostServices
     package let pickers: MacPickers
     package let clipboard: MacClipboard
     package let workspace: MacWorkspace
@@ -42,8 +45,11 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     /// passes its own answer, so its services need not repeat these rows.
     package let componentRuns: (@Sendable (EngineComponent) -> Bool)?
 
-    /// `base` is the engine's by default; any services fit (#2750 5b: a row passes a recorder over the engine's).
-    package init(base: any ExtensionHostServices = EngineExtensionHostServices(),
+    /// Any services fit as `base` (#2750 5b: a row passes a recorder over the engine's). #2761: `base` has no default
+    /// here, so `MacExtensionHostServices()` and `MacExtensionHostServices(engine:)` mean the public init alone. This
+    /// init touches neither PanelLink.open nor PanelLink.openSet (Prosper's LiveExtensionHostServices uses it and
+    /// AppDelegate sets its own opener).
+    package init(base: any ExtensionHostServices,
                  pickers: MacPickers = .live,
                  clipboard: MacClipboard = .live,
                  workspace: MacWorkspace = .live,
@@ -67,23 +73,45 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         self.componentRuns = componentRuns
     }
 
+    /// #2761 (plan #2734 section 3, OQ-257): a host's init. `engine`: the host's running Engine (held weakly), which
+    /// the DCH and launcher rows answer through; nil answers them inert. `base`: the Foundation services underneath
+    /// (the engine host's store by default). `chooseApp`: the app picker host.apps.choose shows (nil: an
+    /// application-filtered NSOpenPanel). `linkOpener`: where a panel's link press goes after the http(s) check;
+    /// nil fills PanelLink.open with the workspace opener only when nothing set it, non-nil replaces it (the host's own
+    /// browser hand-off). Either way a host writes nothing for link presses.
+    public convenience init(engine: Engine? = nil,
+                            base: any ExtensionHostServices = EngineExtensionHostServices(),
+                            chooseApp: (@MainActor @Sendable () -> URL?)? = nil,
+                            linkOpener: ((URL) -> Void)? = nil) {
+        self.init(base: base, pickers: chooseApp.map { MacPickers(chooseApp: $0) } ?? .live, engine: engine)
+        if let linkOpener {
+            PanelLink.open = linkOpener
+        } else {
+            Self.installDefaults()
+        }
+    }
+
     // MARK: Defaults a host installs once
+
+    /// #2761: the opener installDefaults() fills PanelLink.open with by default; rows swap in a recorder (and put it
+    /// back), so no row opens a real URL.
+    package nonisolated(unsafe) static var workspaceLinkOpener: (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
 
     /// Sets PanelLink.open to a workspace opener only when nothing set it, so the app's own opener (AppDelegate sets it
     /// after this) is never replaced; a second call does nothing. PanelLinks.allowed still runs before the opener.
-    package static func installDefaults(opener: @escaping (URL) -> Void = { _ = NSWorkspace.shared.open($0) }) {
+    package static func installDefaults(opener: @escaping (URL) -> Void = MacExtensionHostServices.workspaceLinkOpener) {
         guard !PanelLink.openSet else { return }
         PanelLink.open = opener
     }
 
     // MARK: Clipboard (the system pasteboard; a scratch one under XCTest)
 
-    package func clipboardRead() -> String? {
+    public func clipboardRead() -> String? {
         let clip = clipboard
         return mainSync { clip.board().string(forType: .string) }
     }
 
-    package func clipboardWrite(_ text: String) {
+    public func clipboardWrite(_ text: String) {
         let clip = clipboard
         mainSync {
             let pb = clip.board()
@@ -101,7 +129,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: Window management (Accessibility — same permission as autocomplete)
 
-    package func focusedWindowFrame() -> WindowFrame? {
+    public func focusedWindowFrame() -> WindowFrame? {
         let window = focusedWindow
         return mainSync {
             guard let win = window(),
@@ -118,7 +146,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         }
     }
 
-    package func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool {
+    public func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool {
         let window = focusedWindow
         return mainSync {
             guard let win = window() else { return false }
@@ -182,7 +210,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: Notifications
 
-    package func notify(title: String, body: String) {
+    public func notify(title: String, body: String) {
         // UNUserNotificationCenter requires a real bundle; skip in dev/CLI runs and under XCTest.
         guard Self.mayNotify(bundleID: Bundle.main.bundleIdentifier, underXCTest: Self.underXCTest) else { return }
         notifier(title, body)
@@ -208,17 +236,17 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: URLs (plain: no browser hand-off; Prosper keeps its own urlOpen)
 
-    package func urlOpen(_ url: String, bundleID: String?) -> Bool {
+    public func urlOpen(_ url: String, bundleID: String?) -> Bool {
         guard let target = URL(string: url), let scheme = target.scheme, !scheme.isEmpty else { return false }
         return workspace.open(target, bundleID)
     }
 
-    package func urlDefaultBrowser() -> String { workspace.defaultBrowser() }
+    public func urlDefaultBrowser() -> String { workspace.defaultBrowser() }
 
     // MARK: App picker
 
     /// `{bundleID, name}` as a JSON string for the picked app, or "" when cancelled or not an app bundle.
-    package func chooseApp() -> String {
+    public func chooseApp() -> String {
         let pick = pickers.chooseApp
         guard let url = mainSync({ pick() }) else { return "" }
         return Self.appJSON(url)
@@ -240,7 +268,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     /// Accessibility and full disk access only; every other name (lid-helper, calendar, automation, unknown) is
     /// false here: those grants are the app's, and Prosper keeps its own permissionGranted.
-    package func permissionGranted(_ name: String) -> Bool {
+    public func permissionGranted(_ name: String) -> Bool {
         switch name {
         case "accessibility": return permissions.accessibility()
         case "full-disk-access": return permissions.fullDiskAccess()
@@ -250,15 +278,15 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: Power / caffeinate (#2750, plan rows 85, 89, 90: the calls Prosper made, over the moved types)
 
-    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {
+    public func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {
         resources.setAssertion(extID: extensionID, kind: kind, on: on)
     }
 
-    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
+    public func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
         resources.setAssertion(extID: extensionID, kind: kind, on: on, owner: owner)
     }
 
-    package func caffeinateLockScreen() {
+    public func caffeinateLockScreen() {
         // User-space lock (no entitlement): the CGSession menu-extra suspends the
         // session, then the panel is blanked. Blanking must come AFTER the lock —
         // the login window turns the display back on, so the reverse order (what
@@ -284,27 +312,27 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         p.waitUntilExit()
     }
 
-    package func caffeinateStartScreensaver() {
+    public func caffeinateStartScreensaver() {
         Task.detached { _ = await ShellRunner.run("/usr/bin/open -a ScreenSaverEngine") }
     }
 
     /// `base` first (the engine's fs watches and take owners), then the power assertions this layer took. The app's
     /// override adds its pmset lid record after this.
-    package func resetResources(extensionID: String) {
+    public func resetResources(extensionID: String) {
         base.resetResources(extensionID: extensionID)
         resources.releaseAll(extID: extensionID)
     }
 
     // MARK: Battery / network / screen (read-only; plan rows 92-96)
 
-    package func batteryPowerSource() -> String { SystemInfo.powerSource() }
-    package func batteryPercentage() -> Int { SystemInfo.batteryPercentage() ?? -1 }
+    public func batteryPowerSource() -> String { SystemInfo.powerSource() }
+    public func batteryPercentage() -> Int { SystemInfo.batteryPercentage() ?? -1 }
 
-    package func networkIsReachable() -> Bool { SystemInfo.networkReachable() }
+    public func networkIsReachable() -> Bool { SystemInfo.networkReachable() }
 
-    package func screenAllJSON() -> String { mainSync { SystemInfo.screensJSON() } }
+    public func screenAllJSON() -> String { mainSync { SystemInfo.screensJSON() } }
 
-    package func screenLidClosed() -> Int {
+    public func screenLidClosed() -> Int {
         switch SystemInfo.lidClosed() {
         case .some(true): return 1
         case .some(false): return 0
@@ -314,20 +342,20 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: App control / scripting / keyboard (plan rows 25-32)
 
-    package func appLaunchOrFocus(_ nameOrBundleID: String) {
+    public func appLaunchOrFocus(_ nameOrBundleID: String) {
         Task { @MainActor in AppControl.launchOrFocus(nameOrBundleID) }
     }
-    package func appFrontmostJSON() -> String { mainSync { AppControl.frontmostJSON() } }
-    package func appWindowCount(bundleID: String) -> Int { mainSync { AppControl.windowCount(bundleID: bundleID) } }
-    package func appHide(bundleID: String) { Task { @MainActor in AppControl.hide(bundleID: bundleID) } }
-    package func runAppleScript(_ source: String) -> String { Scripting.runAppleScript(source) }
+    public func appFrontmostJSON() -> String { mainSync { AppControl.frontmostJSON() } }
+    public func appWindowCount(bundleID: String) -> Int { mainSync { AppControl.windowCount(bundleID: bundleID) } }
+    public func appHide(bundleID: String) { Task { @MainActor in AppControl.hide(bundleID: bundleID) } }
+    public func runAppleScript(_ source: String) -> String { Scripting.runAppleScript(source) }
     // Carbon TIS must be called on the main thread — these handlers fire on the
     // off-main async event lane (e.g. app.activated → per-app input switching), where
     // TISSelectInputSource silently no-ops. Funnel through mainSync like every other
     // AppKit/system call here.
-    package func keyboardCurrentSource() -> String { mainSync { KeyboardSource.currentSourceID() } }
-    package func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
-    package func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
+    public func keyboardCurrentSource() -> String { mainSync { KeyboardSource.currentSourceID() } }
+    public func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
+    public func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
 
     // MARK: Component rows (#2751, plan #2745 phase 6a: DCH and the launcher)
 
@@ -339,26 +367,26 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         return engine?.running.contains(component) == true
     }
 
-    package func dchSessionsJSON() -> String { runs(.dch) ? calls.dchSessionsJSON() : "[]" }
+    public func dchSessionsJSON() -> String { runs(.dch) ? calls.dchSessionsJSON() : "[]" }
 
-    package func appsSearch(_ query: String) -> String { runs(.launcher) ? calls.appsSearch(query) : "[]" }
+    public func appsSearch(_ query: String) -> String { runs(.launcher) ? calls.appsSearch(query) : "[]" }
 
-    package func menusList() -> String { runs(.launcher) ? calls.menusList() : "[]" }
-    package func menusPress(_ id: String) -> Bool { runs(.launcher) ? calls.menusPress(id) : false }
+    public func menusList() -> String { runs(.launcher) ? calls.menusList() : "[]" }
+    public func menusPress(_ id: String) -> Bool { runs(.launcher) ? calls.menusPress(id) : false }
 
-    package func filesSearch(_ optsJSON: String) async -> String {
+    public func filesSearch(_ optsJSON: String) async -> String {
         guard runs(.launcher) else { return "[]" }
         return await calls.filesSearch(optsJSON)
     }
 
-    package func filesAct(id: String, path: String) {
+    public func filesAct(id: String, path: String) {
         guard runs(.launcher) else { return }
         calls.filesAct(id, path)
     }
 
-    package func quicklinksAll() -> String { runs(.launcher) ? calls.quicklinksAll() : "[]" }
+    public func quicklinksAll() -> String { runs(.launcher) ? calls.quicklinksAll() : "[]" }
 
-    package func quicklinkSave(json: String) {
+    public func quicklinkSave(json: String) {
         guard runs(.launcher) else { return }
         calls.quicklinkSave(json)
     }

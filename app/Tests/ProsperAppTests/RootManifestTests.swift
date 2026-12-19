@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the ten library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore; #2688: ProsperStats), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
+/// frameworks, exactly the thirteen library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore; #2688: ProsperStats; #2761: ProsperExtensions, ProsperExtensionsMac, ProsperExtensionKit), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -14,8 +14,8 @@ final class RootManifestTests: XCTestCase {
     private static let engineTargets: Set<String> = [
         "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool",
         "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine", "ProsperControl",   // #2646
-        "ProsperExtensions",   // #2687 (OQ-257): in both manifests, no product yet
-        "ProsperExtensionsMac",   // #2749: in both manifests, internal, no product
+        "ProsperExtensions",   // #2687 (OQ-257): in both manifests; #2761: a root product
+        "ProsperExtensionsMac",   // #2749: in both manifests; #2761: a root product
     ]
     /// The app's other Prosper* targets, which are not engine targets.
     private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]
@@ -26,6 +26,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperLedger",   // #2742
         "ProsperCore",   // #2741 (OQ-258)
         "ProsperStats",   // #2688: StatsCore and SMCKit, not in the umbrella
+        "ProsperExtensions", "ProsperExtensionsMac", "ProsperExtensionKit",   // #2761 (plan #2734 phase 3)
     ]
 
     private func text(_ url: URL) throws -> String {
@@ -106,6 +107,38 @@ final class RootManifestTests: XCTestCase {
         let products = root.matches(of: #/\.library\(\s*name:\s*"(\w+)"/#).map { String($0.output.1) }
         XCTAssertEqual(products.count, Self.rootProducts.count, "a product is declared twice or one is missing")
         XCTAssertEqual(Set(products), Self.rootProducts)
+    }
+
+    /// #2761 (plan #2734 phase 3, OQ-258): the three extension products are each their own target alone (an entry
+    /// point, never a copy), none is in the umbrella, and the sample host links the two host products from the root
+    /// (never the app/ExtensionKit path package, which declares the same ProsperExtensionKit module). Its
+    /// `--extensions` run lists and stops: it names no trust, enable, privilege or command call.
+    func testTheExtensionProductsAreTheirTargetsAndTheEngineHostSampleLinksThem() throws {
+        let root = Self.code(try rootManifest())
+        for name in ["ProsperExtensions", "ProsperExtensionsMac", "ProsperExtensionKit"] {
+            let product = try XCTUnwrap(root.firstMatch(of: try Regex(#"\.library\(\s*name:\s*""# + name + #"",\s*targets:\s*\[([^\]]*)\]\s*\)"#)),
+                                        "no \(name) product in the root Package.swift")
+            XCTAssertEqual(product.output[1].substring.map(String.init), "\"\(name)\"", "\(name) is its target alone")
+        }
+        let umbrella = try XCTUnwrap(Self.dependencies("ProsperEngine", in: root))
+        XCTAssertFalse(umbrella.contains { $0.hasPrefix("ProsperExtension") }, "not in the umbrella: \(umbrella)")
+
+        let sample = Self.code(try text(Self.repoRoot.appendingPathComponent("Examples/EngineHost/Package.swift")))
+        for name in ["ProsperExtensions", "ProsperExtensionsMac"] {
+            XCTAssertTrue(sample.contains(#".product(name: ""# + name + #"", package: "ProsperEngine")"#), "the sample links \(name)")
+        }
+        XCTAssertFalse(sample.contains("app/ExtensionKit") || sample.contains(#"package: "ExtensionKit""#),
+                       "the sample adds no app/ExtensionKit package")
+
+        let main = try text(Self.repoRoot.appendingPathComponent("Examples/EngineHost/Sources/engine-host/main.swift"))
+            .replacing(#/\/\/[^\n]*/#, with: "")
+        XCTAssertTrue(main.contains(#""--extensions""#), "the flag")
+        XCTAssertTrue(main.contains(/ExtensionRegistry\(\s*userDir:\s*\w+,\s*services:\s*MacExtensionHostServices\(engine:\s*engine\)\s*\)/),
+                      "the registry over the named folder with the Mac services")
+        XCTAssertTrue(main.contains(".start()") && main.contains(".stop()"), "it starts and stops the registry")
+        for call in ["trust(", "untrust(", "setEnabled(", "grantPrivilege(", "invokeAsync(", "invokeSync("] {
+            XCTAssertFalse(main.contains(call), "the sample trusts nothing and runs nothing: \(call)")
+        }
     }
 
     /// #2742: the ProsperLedger product is the ProsperLedger target alone, and that target reaches only the kernel and
@@ -219,12 +252,10 @@ final class RootManifestTests: XCTestCase {
             XCTAssertEqual(appPins[identity], state, "\(identity) is pinned differently at the root")
         }
         // QA q1782 n1: the sample host's resolved file (CI builds it with --force-resolved-versions) pins the root's.
-        // #2687: except tomldecoder. SwiftPM resolves by target, and the sample links no ProsperExtensions (the only
-        // target over TOMLDecoder), so `swift package resolve` there drops that pin; the rest stay the root's.
+        // #2761: tomldecoder included, since the sample links ProsperExtensions (the only target over TOMLDecoder).
         XCTAssertNotNil(rootPins["tomldecoder"], "the root pins TOMLDecoder for ProsperExtensions")
         let samplePins = try pins(Self.repoRoot.appendingPathComponent("Examples/EngineHost/Package.resolved"))
-        XCTAssertEqual(samplePins, rootPins.filter { $0.key != "tomldecoder" },
-                       "Examples/EngineHost/Package.resolved differs from the root's pins")
+        XCTAssertEqual(samplePins, rootPins, "Examples/EngineHost/Package.resolved differs from the root's pins")
     }
 
     /// identity -> state ("revision", "version") of a Package.resolved.

@@ -64,6 +64,14 @@ tag from the now-released section and put it on the new top draft.
   `Engine.registerControlCommands(into:)`, adds `describe` with `ControlRegistry.registerDescribe(_:)`, then registers only
   its own commands; a name registered twice is refused (the first stays, `register` returns false). Examples/EngineHost
   shows it. Public since this release: minor releases may add to it, not break it. (#2740)
+- ProsperExtensions, ProsperExtensionsMac and ProsperExtensionKit: new products, so a Mac app runs Prosper extensions
+  from a folder it names with the engine's and the Mac's services and writes only its own UI:
+  `ExtensionRegistry(userDir:services: MacExtensionHostServices(engine:))`, then `start()`. It can list, enable, trust and
+  run extension commands, and grant or revoke the shell tier (ask the user first). Every `ExtensionHostServices`
+  requirement has a default; a panel's link opens in the default browser unless the host passes its own `linkOpener`.
+  Start the registry once per process (`stop()` does not yet end helpers or menu-bar items). Not in the ProsperEngine
+  umbrella; ProsperExtensionsMac links it. Link the root's ProsperExtensionKit, never also the app/ExtensionKit path
+  package. Public since this release: minor releases may add to it, not break it. (#2759, #2760, #2761)
 - ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
   sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs

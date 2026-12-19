@@ -12,7 +12,12 @@
 // `sample.hello`, and `describe`. With `--ctl <socket path>` (and only then) it serves that registry on the socket for
 // 60 s before it stops; without the flag no socket is opened.
 //
-// Usage: engine-host [path to dch] [--terminal <session name>] [--ctl <socket path>]   (default dch: /usr/local/bin/dch)
+// #2761: with `--extensions <folder>` (and only then) it builds the extension host over that folder (ExtensionRegistry
+// with MacExtensionHostServices over the engine), starts it, prints one "extension<TAB>id<TAB>title<TAB>enabled|disabled"
+// line per extension and stops it. It trusts nothing and runs nothing: an untrusted extension never loads.
+//
+// Usage: engine-host [path to dch] [--terminal <session name>] [--ctl <socket path>] [--extensions <folder>]
+//        (default dch: /usr/local/bin/dch)
 
 import AppKit
 import Foundation
@@ -22,6 +27,8 @@ import ProsperControl
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
+import ProsperExtensions
+import ProsperExtensionsMac
 import ProsperTerminal
 
 /// The host's own log subsystem (EngineLog: the engine names a category, the host picks the subsystem).
@@ -58,6 +65,11 @@ if let i = args.firstIndex(of: "--terminal"), i + 1 < args.count {
 var ctlSocket: String?
 if let i = args.firstIndex(of: "--ctl"), i + 1 < args.count {
     ctlSocket = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+}
+var extensionsFolder: URL?
+if let i = args.firstIndex(of: "--extensions"), i + 1 < args.count {
+    extensionsFolder = URL(fileURLWithPath: args[i + 1], isDirectory: true)
     args.removeSubrange(i...(i + 1))
 }
 let dch = args.first.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: "/usr/local/bin/dch")
@@ -147,6 +159,23 @@ if let pool = await engine.agentPool {
     let status = await pool.status
     let accounts = status.accounts.map { "\($0.label):\($0.state.rawValue)" }.joined(separator: " ")
     print(["pool", status.running ? "running" : "stopped", "port \(status.port)", accounts].joined(separator: "\t"))
+}
+// #2761: only with --extensions <folder>: the extension host over the folder this host names (never Prosper's own
+// ~/.config/prosper/extensions). MacExtensionHostServices answers every requirement from the engine and the Mac; the
+// host writes none. `start()` wires timers and file watches, discovers the folder and sends system.launch to the live
+// extensions; with nothing trusted there are none, so nothing runs. A host trusts an extension (`trust(id:)`) only
+// after its own review UI, then runs a command with `invokeAsync(commandID:query:)`; this sample never does.
+if let folder = extensionsFolder {
+    let extensions = ExtensionRegistry(userDir: folder, services: MacExtensionHostServices(engine: engine))
+    do {
+        try extensions.start()
+        for record in extensions.records {
+            print(["extension", record.id, record.title, record.enabled ? "enabled" : "disabled"].joined(separator: "\t"))
+        }
+        extensions.stop()
+    } catch {
+        FileHandle.standardError.write(Data("engine-host: extensions: \(error)\n".utf8))
+    }
 }
 // #2740: only with --ctl <socket path>: serve the registry there for 60 s (one JSON line per request, for example
 // `echo '{"cmd":"describe"}' | nc -U <socket path>`), then stop the server before the engine.

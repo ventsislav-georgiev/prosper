@@ -167,7 +167,8 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                                   "ExtensionHostServicesForwarding.swift": 111]
 
     /// Both manifests declare the target over the kernel, the kit and TOMLDecoder; ProsperApp and the rows depend on
-    /// it; it has no product yet, is not in the umbrella and is not app-only (OQ-257).
+    /// it; it is not in the umbrella and is not app-only (OQ-257). #2761: the root declares its product and the kit's
+    /// (the row keeps its old name, which mutant list 2731 filters on).
     func testBothManifestsDeclareTheTargetWithNoProduct() throws {
         let app = try Self.source("Package.swift")
         let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperExtensions",\s*dependencies: \[([^\]]*)\]\s*\)/))
@@ -185,7 +186,10 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         XCTAssertFalse(appOnly.1.contains("ProsperExtensions"), "declared in the root too, so not app-only")
 
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
-        XCTAssertFalse(root.contains(#"targets: ["ProsperExtensions"]"#), "no product before #2734")
+        // #2761 (OQ-258): the root products are entry points to the same targets, never copies.
+        XCTAssertTrue(root.contains(#".library(name: "ProsperExtensions", targets: ["ProsperExtensions"])"#), "the root product")
+        XCTAssertTrue(root.contains(#".library(name: "ProsperExtensionKit", targets: ["ProsperExtensionKit"])"#),
+                      "the kit product a host links instead of the app/ExtensionKit path package")
         let rootTarget = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperExtensions",\s*dependencies: \[([^\]]*)\],\s*path: "app\/Sources\/ProsperExtensions"\s*\)/))
         XCTAssertEqual(rootTarget.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) },
                        [#""ProsperEngineKernel""#, #""ProsperExtensionKit""#, ##".product(name: "TOMLDecoder""##,

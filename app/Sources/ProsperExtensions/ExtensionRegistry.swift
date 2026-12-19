@@ -1275,11 +1275,14 @@ public final class ExtensionRegistry: ObservableObject {
         broadcastEvent("system.launch")
     }
 
-    /// Ends what `start()` began, as Prosper's quit does: drops every extension's VMs (both lanes) and releases the
+    /// Ends what `start()` began, close to disabling every extension without saving it (Prosper's quit does not walk
+    /// the records; #2761 corrected this line): drops every extension's VMs (both lanes) and releases the
     /// host resources it holds, clears the two delivery hooks and frees the process slot. Nothing is persisted: the
     /// enabled and trusted state stays, and durable timers stay stored for the next `start()` (they are not
     /// cancelled, as a quit keeps them; a fire while stopped has no hook and is dropped). Does nothing on a registry
-    /// that is not started.
+    /// that is not started. Not yet torn down here: resident helpers (ExtensionHelperSupervisor), menu-bar items and
+    /// event-tap VMs, so a host starts its registry once per process and does not stop and restart it in-process (QA
+    /// on #2760; a follow-up entry fixes this).
     public func stop() {
         guard Self.started === self else { return }
         for record in records {

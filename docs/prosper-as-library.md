@@ -45,7 +45,7 @@ proposed engine library **ProsperEngine**. Section 2.1 says how the two relate.
 | Target | Kind | What it is | Engine or UI |
 | --- | --- | --- | --- |
 | `ProsperApp` | executable (P:app/Package.swift:126-169) | everything else: about 420 Swift files, engine and UI mixed | both |
-| `ProsperExtensionKit` | library product of the path package app/ExtensionKit (#2667) | the v2 wire types and client, Foundation only | engine, already separate |
+| `ProsperExtensionKit` | library product of the path package app/ExtensionKit (#2667); also a product of the repo-root package (#2761), the same sources by path | the v2 wire types and client, Foundation only | engine, already separate |
 | `LuaRuntime`, `CLua` | library targets (:113-125) | the Lua 5.4 VM and its Swift wrapper | engine, already separate |
 | `CCPoolKeeperCore`, `CCPoolKeeper` | library and executable (:199-208) | holds the pool proxy's socket across a relaunch | engine, already separate |
 | `ProsperHelperProtocol`, `ProsperHelper` | library and root daemon (:172-197) | lid sleep and fan control | app-only (system tier) |
@@ -55,7 +55,10 @@ proposed engine library **ProsperEngine**. Section 2.1 says how the two relate.
 | `E2EHost` | executable (:211-219) | test fixture | neither |
 
 `ProsperCore` and `ProsperExtensionKit` are the two SwiftPM **products** today, each in its own path package
-(app/Core, app/ExtensionKit, #2667); the kit gets its own repo later.
+(app/Core, app/ExtensionKit, #2667); the kit gets its own repo later. Both are also products of the repo-root package
+(#2741, #2761). The kit has two entry points: a native extension that depends on nothing else uses the path package; a
+host that depends on the repo root uses the root's `ProsperExtensionKit` product and never adds the path package too
+(both declare the same module, and SwiftPM refuses a graph that has it twice).
 
 ### 1.2 Engine parts inside ProsperApp
 
@@ -412,7 +415,7 @@ It is Foundation, Darwin and `os` only, with no AppKit.
 | **Snippets** (`ProsperSnippets`) | the Mac snippet keyboard, library and expander, rich snippets and the phone snippet store (moved, #2702). What they read from the app (the snippet settings, the extension registry, the tap's after-key queue, the fill-in panel) goes through `MacSnippetHost`, set at launch by `SnippetsSeams.install()`, so `EngineComponent.snippets` stays unavailable. `E2EConfig` went to the kernel and `SecureInput` to Shortcuts (#2702), as the app reads both too | **Shortcuts** (it shares the event tap, SnippetServices.swift:8) | yes | the fill-in panel, the Snippets pane |
 | **Ledger** (`ProsperLedger`) | the read-only ledger reader, the watch target and the live FSEvents watcher (moved from `ExtensionLedger`, #2684 and #2729), and the public `Ledger` API (#2742) | SQLite3 from the SDK | no | the extension feed's glue (`ExtensionLedger`, `ExtensionLedgerPaths`) |
 | **Control** (`ProsperControl`) | `ControlJSON`, `ControlCommand`, `ControlRegistry` and `ControlServer` as a framework; each listed component's commands are the engine's (DCH's sessions.*, history.* and xray.*, the pool's pool.* and ccpool.*), which a host registers with `Engine.registerControlCommands(into:)` (#2740) | none | no | the commands that reach windows (`ControlXray`, `ControlSessions` window parts), the app's ports, and the commands of components not yet in the engine (snippets, clipboard, extensions, settings) |
-| **Extensions** (`ProsperExtensions`) | the extension host without panels and views: registry, loader, manifests, grants, audit, feeds, timers, the Lua tier | LuaRuntime, TOMLDecoder, ProsperExtensionKit; it reaches DCH, Terminal, Shortcuts and Clipboard only through kernel ports, when they are started | partly | panels, views, settings panes, the Marketplace window, menu bar items |
+| **Extensions** (`ProsperExtensions`; the Mac services `ProsperExtensionsMac`; #2761: both root products, not in the umbrella) | the extension host without panels and views: registry, loader, manifests, grants, audit, feeds, timers, the Lua tier | LuaRuntime, TOMLDecoder, ProsperExtensionKit; it reaches DCH, Terminal, Shortcuts and Clipboard only through kernel ports, when they are started (ProsperExtensionsMac links the umbrella) | partly | panels, views, settings panes, the Marketplace window, menu bar items |
 | **Stats** (`ProsperStats`, #2688) | `StatsCore` and `SMCKit` (already targets; the product is the two of them, outside the umbrella, no `EngineComponent` case yet) | IOKit | no | the System Stats panes |
 
 There is no X-ray product. X-ray is a dch client, not an index (1.2), so its reads are part of DCH. Notifications
@@ -642,8 +645,34 @@ Ledger, Control, Extensions:
   `package`: a host never writes a watcher of its own (OQ-257).
 - Control: `ControlServer(path:)`, `ControlRegistry.register(_ command:)`, `ControlCommand` with its JSON schema.
 - Shipped (#2646, the `ProsperControl` product): `ControlJSON`, `ControlError(_:)`, `ControlArg`, `ControlCommand(name:summary:args:mutates:run:runAsync:)`, `ControlRegistry()` with `register(_:)`, and `ControlServer(path:registry:)` with `start()` and `stop()`; the rest is `package`. #2728: `ControlChange`, `ControlCommand.change(name:summary:args:apply:)`, `ControlChangeLog` (`sender(for:)`, `record(command:change:sender:)`), and the registry's `changeLog`, `offMessage` and `sender` (read only). #2740: `Engine.registerControlCommands(into:)` (ProsperEngine), `ControlRegistry.registerDescribe(_:)`, and `register(_:)` returns false for a name already registered (the first stays). The ports (`DCHControlPort`, `AgentPoolControlPort`) stay `package`.
-- Extensions: `ExtensionHost(services:)`, `discover(in:)`, `enable(_:)`, `disable(_:)`. The panel and view calls are
-  a protocol the host implements, or no-ops when it has no panels.
+- Extensions: a registry over a folder the host names, enable, disable, trust, run a command. The panel and view calls
+  are a protocol the host implements, or no-ops when it has no panels.
+- Shipped (#2760 and #2761, the `ProsperExtensions`, `ProsperExtensionsMac` and `ProsperExtensionKit` products; none
+  is in the umbrella, so a host on the umbrella alone never compiles Lua or fetches TOMLDecoder):
+  `ExtensionRegistry(systemDir:userDir:hostVersion:defaults:services:callTimeout:)` (`userDir` has no default: the
+  host names its own folder, never Prosper's `ExtensionRegistry.defaultUserDir`, OQ-260), `start()` and `stop()`,
+  `discover()`, `records` (read only), `record(id:)`, `setEnabled(_:id:)`, `trust(id:)`, `untrust(id:)`,
+  `grantPrivilege(id:)` and `revokePrivilege(id:)` (OQ-259), `invokeAsync(commandID:query:)`; `ExtensionRecord`'s
+  `id`, `title`, `version`, `enabled`, `trusted`, `privileged`, `isSystem`, `isLive`; `ExtensionError`; the
+  `ExtensionHostServices` protocol (every requirement has an inert default) and `ExtensionHostServicesForwarding`
+  (`base` plus a forward per requirement); `EngineExtensionHostServices(defaults:)`, the Foundation services; and
+  `MacExtensionHostServices(engine:base:chooseApp:linkOpener:)` (ProsperExtensionsMac), the Mac services over them.
+  A Mac host with an engine writes no service member:
+  `let registry = ExtensionRegistry(userDir: myFolder, services: MacExtensionHostServices(engine: engine))`, then
+  `try registry.start()`. A host with its own UI writes one `ExtensionHostServicesForwarding` type whose `base` is
+  `MacExtensionHostServices(engine:)` and only the members it answers (menu bar, dialogs, windows, panels, the LLM
+  calls). An extension runs only once the host trusts it (after its own review) and it is enabled. A panel's link
+  press goes, after the http(s) check, to the default browser unless the host passes `linkOpener` (its own browser
+  hand-off); a host writes nothing for it. One registry per process: `start()` throws
+  `ExtensionError.anotherRegistryRunning` while another is started, since the timer and file-watch hooks are
+  process-wide. The lid order (`serialLidSleep`) is one chain per process too, shared by every registry and engine
+  in it, which is right for one machine's lid. `ProsperExtensionsMac` links the umbrella, so a host on it fetches
+  what the umbrella fetches (libghostty-spm through ProsperTerminal); a host that wants extensions with no engine uses
+  `ProsperExtensions` and `EngineExtensionHostServices` alone. `stop()` does not yet tear down resident helpers
+  (`ExtensionHelperSupervisor`), menu-bar items or event-tap VMs, so a host starts the registry once per process and
+  does not stop and restart it in-process; a follow-up entry fixes `stop()`. Examples/EngineHost's
+  `--extensions <folder>` lists a folder this way. The manifest model, the loader, `ExtensionHost`, the ports, install
+  and the Marketplace, and the panel and view calls stay `package`.
 
 Anything not listed stays `internal`.
 
@@ -1068,7 +1097,7 @@ behaviour change for Prosper users.
 | 11 | **Session reads in DCH.** One recognizer set: dch's questions and `meta.prs` first, the screen (prompts, PR links) and the transcript tail (files, PRs) as fallbacks, as Atrium's `AtriumStream` does today (A:ARCHITECTURE.md:193-252). | M | Partly: sessions whose dch row has no PRs get them from the transcript. | new entry |
 | 12 | **Launcher, Clipboard and Snippets components.** The Mac halves of ProsperCore's seams (#2557, #2559) become three products. The panels stay. Snippets depends on Shortcuts for the tap. | L (three M parts) | **Yes.** The Mac and Windows halves get the same shape, and the services test without panels. | new entry (or three) |
 | 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | Done. #2646 phase 1 (2.203): the target and product; #2728: the change helper, the host's refusal text and sender; #2736-#2739: each component's commands; #2740: `Engine.registerControlCommands(into:)` public, the sample host serves them |
-| 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | #2687 (the target); phase 2: #2729 moved the live ledger watcher out of the app into `ProsperLedger`, and #2742 made the Ledger component public |
+| 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | #2687 (the target); phase 2: #2729 moved the live ledger watcher out of the app into `ProsperLedger`, and #2742 made the Ledger component public; #2760 and #2761 (plan #2734) made the host public: the `ProsperExtensions`, `ProsperExtensionsMac` and `ProsperExtensionKit` products, `ExtensionRegistry.start()`, `MacExtensionHostServices(engine:)`, and Examples/EngineHost's `--extensions` |
 | 15 | **More session backends** (optional). tmux, GNU screen and local shells as `SessionBackend`s, from Atrium's sources if the author offers them under GPLv3-compatible terms (A:ARCHITECTURE.md:1492-1566). | L | Partly: Prosper could show tmux and screen sessions. Only if the operator wants them in Prosper. | new entry |
 | 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | #2688 (done: the `ProsperStats` product of the repo-root package, outside the umbrella; a `.stats` component in `Engine` is later work) |
 | 17 | **Support load.** API stability across Prosper releases, and bug reports from another app's process. | ongoing | No. | none |

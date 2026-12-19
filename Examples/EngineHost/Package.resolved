@@ -18,6 +18,15 @@
         "revision" : "6256c8cc49bc5d718c88ffb9987bee3e57cf56bb",
         "version" : "2.2.2026110702-prosper.2"
       }
+    },
+    {
+      "identity" : "tomldecoder",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/dduan/TOMLDecoder",
+      "state" : {
+        "revision" : "a2bbd2796fe3064e107de18cb56031052c4fa899",
+        "version" : "0.4.5"
+      }
     }
   ],
   "version" : 3

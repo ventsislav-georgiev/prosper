@@ -1,0 +1,42 @@
+{
+  "entry": 2761,
+  "filter": "MacExtensionHostServicesPanelLinkTests|MacExtensionHostServicesTests|ProsperExtensionsMacTargetTests|ProsperExtensionsTargetTests|RootManifestTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_public_init_never_fills_the_opener",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "            Self.installDefaults()\n",
+      "new": "            _ = Self.self\n",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesPanelLinkTests/testThePublicInitWithNoLinkOpenerFillsAnUnsetOpener",
+      "note": "the public init with no linkOpener leaves an unset opener unset: openSet stays false and the press reaches the prior recorder"
+    },
+    {
+      "name": "m2_link_opener_ignored",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "            PanelLink.open = linkOpener\n",
+      "new": "            _ = linkOpener\n",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesPanelLinkTests/testThePublicInitWithALinkOpenerReplacesTheOpener",
+      "note": "the host's linkOpener never replaces the set opener: the press reaches the app recorder, not the host recorder"
+    },
+    {
+      "name": "m3_fill_replaces_a_set_opener",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "        guard !PanelLink.openSet else { return }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesPanelLinkTests/testThePublicInitWithNoLinkOpenerLeavesASetOpener",
+      "note": "the fill overwrites a set opener: the press reaches the workspace recorder (the row's seam), not the app recorder. Recorder filter only"
+    },
+    {
+      "name": "m4_mac_product_line_removed",
+      "file": "Package.swift",
+      "old": "        .library(name: \"ProsperExtensionsMac\", targets: [\"ProsperExtensionsMac\"]),\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheExtensionProductsAreTheirTargetsAndTheEngineHostSampleLinksThem|RootManifestTests/testTheRootProductsAreExactlyTheNine|ProsperExtensionsMacTargetTests/testBothManifestsDeclareTheTargetAndTheRootItsProduct",
+      "note": "the root loses the ProsperExtensionsMac product: the product row's XCTUnwrap fails, the product set is short and the Mac manifest row finds no library line"
+    }
+  ]
+}
