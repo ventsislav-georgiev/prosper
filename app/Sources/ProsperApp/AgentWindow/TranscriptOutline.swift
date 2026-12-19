@@ -4,41 +4,8 @@ import ProsperDCH
 // #904 (#832 X1 step A, spec v2.1 8.1): the transcript's chapters, one per turn of
 // `TranscriptVerbosity.turns`, and where a jump to a block lands. Pure: no IO, no state.
 
-enum TranscriptOutline {
-    /// Ruling R3 (spec v3.2.6): a title holds at most this many Unicode scalars.
-    static let titleCap = TranscriptTitle.titleCap   // #2726: the rule lives in ProsperDCH
-
-    struct Chapter: Identifiable, Equatable, Sendable {
-        enum Kind: Equatable, Sendable { case prompt, slash, compaction, partial }
-        /// The turn's first block id: stable across polls and paging (ids never change once given).
-        let id: Int
-        /// 1-based, in transcript order.
-        var ordinal: Int   // #1633: a front drop renumbers the kept chapters
-        let title: String
-        let kind: Kind
-        /// A step of the turn failed: what Focused's summary counts as an error.
-        var hasError: Bool
-        /// #1354 (X-ray P6, dch xview.c xv_hid): an automatic row: a task notification, a subagent's hand-back, a compaction.
-        var auto = false
-        /// #1354: the sender when another agent session wrote it ("" unnamed; a hand-back too); nil: not a peer.
-        var peer: String? = nil
-        /// #1354: the turn's answer (its last reply) and its tools on one line ("Bash 2, Read 1"), for X-ray's Responses.
-        var response: String? = nil
-        var tools: String? = nil
-        /// #1487 (dch 1.93.0): scalars dch left out of the middle of `response` (its "\n\u{2026}\n" line); nil: not cut, or no count.
-        var responseCutChars: Int? = nil
-        /// #2527 (dch #615, 1.152.0): a prompt sent while a turn ran: dch's `response_from`, the anchor of the chapter
-        /// holding that turn's response; nil: the chapter answers for itself.
-        var responseFrom: String? = nil
-        /// #2527: the holding chapter's ordinal (the number the Prompts tab shows) when it is among the chapters read;
-        /// nil: not read (outside the window or cut).
-        var answeredWith: Int? = nil
-
-        enum From: Equatable, Sendable { case own, auto, peer }
-        /// dch's row kinds: auto (hidden until shown), peer (dch xv_xs: a peer that is not auto; shown, can be hidden), own.
-        var from: From { auto ? .auto : peer != nil ? .peer : .own }
-    }
-
+// #2755 (X-ray phase 2): the enum, titleCap and Chapter are ProsperDCH's (Xray/XrayChapters.swift); the walk stays here.
+extension TranscriptOutline {
     /// Every turn is a chapter, and so is every further prompt in a turn's lead (v1 OQ-A, no merge: a compaction and
     /// the prompt right after it are two chapters); `turns()` is unchanged. A subagent thread is a block inside its
     /// turn, never a chapter of its own.

@@ -309,20 +309,12 @@ enum DchCtl {
 
     /// --ref's text (amendment 4): 1-256 bytes of UTF-8, no C0, DEL, C1 or bidi control
     /// (U+200E/F, U+202A-E, U+2066-9), and (#1247, dch's cp_ctl) U+061C, U+2028, U+2029.
-    static func refOK(_ t: String) -> Bool {
-        (1...256).contains(t.utf8.count) && !t.unicodeScalars.contains { c in
-            let v = c.value
-            return v < 0x20 || (0x7f..<0xa0).contains(v) || v == 0x200e || v == 0x200f
-                || (0x202a...0x202e).contains(v) || (0x2066...0x2069).contains(v) || v == 0x061c || v == 0x2028 || v == 0x2029
-        }
-    }
+    /// #2755: XrayReader.refOK (ProsperDCH's).
+    static func refOK(_ t: String) -> Bool { XrayReader.refOK(t) }
 
     /// --chapter's anchor, as --xray --json gives it (amendment 4): [A-Za-z0-9:_.-], 1-128 bytes.
-    static func anchorOK(_ a: String) -> Bool {
-        (1...128).contains(a.utf8.count) && a.utf8.allSatisfy { b in
-            (0x30...0x39).contains(b) || (0x41...0x5a).contains(b) || (0x61...0x7a).contains(b) || [0x3a, 0x5f, 0x2e, 0x2d].contains(b)
-        }
-    }
+    /// #2755: XrayReader.anchorOK (ProsperDCH's; XrayChapters checks `response_from` with it).
+    static func anchorOK(_ a: String) -> Bool { XrayReader.anchorOK(a) }
 
     /// dch serve's ctl_xray flag list (rframe.c:631-692@v1.99.0), and which take a value (k 4...8).
     static let xrayFlags: Set<String> = ["--json", "--follow", "--clear", "--full", "--ref", "--chapter", "--scope", "--budget-ms",

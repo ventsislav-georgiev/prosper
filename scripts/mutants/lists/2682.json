@@ -4,9 +4,9 @@
  "mutants": [
   {
    "name": "T1-remote-host-prefix",
-   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
-   "old": "key.dir.hasPrefix(\"@\") ? String(key.dir.dropFirst()) : nil",
-   "new": "key.dir.hasPrefix(\"#\") ? String(key.dir.dropFirst()) : nil",
+   "file": "app/Sources/ProsperDCH/AgentSession.swift",
+   "old": "dir.hasPrefix(\"@\") ? String(dir.dropFirst()) : nil",
+   "new": "dir.hasPrefix(\"#\") ? String(dir.dropFirst()) : nil",
    "expect": "killed",
    "note": "TerminalTargetTests.testTheAttachArgvIsTheTargetsOwn: remoteHost of the @mini key is nil and the remote attach runs the local argv"
   },

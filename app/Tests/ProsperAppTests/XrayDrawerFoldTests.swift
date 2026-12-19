@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2332: either half of the X-ray drawer folds to its tab strip by the chevron at the strip's end; at most one is folded;
 /// both folds are remembered per Mac (the XCTest scratch defaults); a top tab's click unfolds the top; a folded top reads

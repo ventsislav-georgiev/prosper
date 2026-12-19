@@ -60,7 +60,7 @@
   },
   {
    "name": "memory-work-unwired",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayMemory.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayMemory.swift",
    "old": "r.items.append(item(row.memory, &w))",
    "new": "var x = OutsideText.Work(); r.items.append(item(row.memory, &x))",
    "expect": "killed",

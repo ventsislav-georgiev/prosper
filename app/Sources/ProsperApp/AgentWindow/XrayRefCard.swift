@@ -456,33 +456,6 @@ struct XrayRefContext: Equatable {
     }
 }
 
-extension XrayTarget {
-    /// #1416: dch README "dch --xray <n> --ref <ref> --scope project --full --json"; the text is checked first (runRef).
-    /// #1560: `scope` "all" for the card's Other projects row.
-    func refArgs(_ text: String, scope: String = "project") -> [String] { ["--xray", name, "--ref", text, "--scope", scope, "--full", "--json"] }
-
-    /// #1565 (6.2, dch README v1.99.0 :394, :1704-1742): the hover card's light read: no --full, a budget in 50...300.
-    func lightArgs(_ text: String, budget: Int) -> [String] {
-        ["--xray", name, "--ref", text, "--scope", "project", "--budget-ms", "\(min(max(budget, 50), 300))", "--json"]
-    }
-}
-
-extension XrayTarget {
-    /// #1623: dch 1.113.0 (#518) takes `--no-github` with --ref; DCH_NO_GITHUB=1 turns the lookup off for one local call (1.111.0+).
-    static let noGithubMinimum = [1, 113, 0]
-
-    /// #1623: a ref read's argv and env with the GitHub lookup setting applied; `lookups` on changes nothing. Off: a local
-    /// read (dir set) gets the env var; a remote or --requests read gets `--no-github` before the closing --json, only when
-    /// the local dch (it forwards the flag) is 1.113.0+, and `flagged` says a refusing host may need the plain argv again.
-    func refCall(_ args: [String], version: [Int]?, lookups: Bool) -> (args: [String], env: [String: String], flagged: Bool) {
-        var env = self.env
-        guard !lookups else { return (args, env, false) }
-        guard dir == nil else { env["DCH_NO_GITHUB"] = "1"; return (args, env, false) }
-        guard let version, DchCommand.isAtLeast(version, Self.noGithubMinimum), args.last == "--json" else { return (args, env, false) }
-        return (args.dropLast() + ["--no-github", "--json"], env, true)
-    }
-}
-
 extension XrayPanels {
     /// #1416: one --ref read (`shown`: the text the card names, when it differs from what is sent). A text DchCtl.refOK refuses, or one starting with "-" (dch would read it as a flag), runs
     /// nothing and returns false. A new read cancels the one in flight (the product runner SIGTERMs its dch). #1410: a

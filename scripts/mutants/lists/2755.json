@@ -1,0 +1,38 @@
+{
+ "entry": 2755,
+ "filter": "XrayTargetEngineTests|TerminalTargetTests|XrayRefLinkTests|DchCtlTests|DCHTargetTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "2755-terminal-host-forward-cut",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "-> String? { key.remoteHost }",
+   "new": "-> String? { nil }",
+   "expect": "killed",
+   "note": "#2755 D3: AgentTerminalSpawn.remoteHost no longer forwards: XrayTargetEngineTests.testTheTerminalsRemoteHostIsTheKeysOwn (mini and the empty host read nil)"
+  },
+  {
+   "name": "2755-engine-target-never-remote",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
+   "old": "guard let host = key.remoteHost else",
+   "new": "guard let host = Optional<String>.none else",
+   "expect": "killed",
+   "note": "#2755: XrayTarget.of(key:) reads an @host key as local: XrayTargetEngineTests.testTheEnginesTargetOfAKeyIsTheAppsRefLinkTarget (the remote key is mini:api-qa with no dir)"
+  },
+  {
+   "name": "2755-reflink-not-forwarded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefLink.swift",
+   "old": "static func target(_ key: AgentSessionKey) -> XrayTarget? { XrayTarget.of(key: key) }",
+   "new": "static func target(_ key: AgentSessionKey) -> XrayTarget? { XrayTarget(name: key.name, dir: key.dir) }",
+   "expect": "killed",
+   "note": "#2755: XrayRefLink.target stops forwarding to the engine's rule: XrayTargetEngineTests.testTheEnginesTargetOfAKeyIsTheAppsRefLinkTarget (remote and -x keys differ)"
+  },
+  {
+   "name": "2755-dchctl-anchor-forward-cut",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static func anchorOK(_ a: String) -> Bool { XrayReader.anchorOK(a) }",
+   "new": "static func anchorOK(_ a: String) -> Bool { !a.isEmpty }",
+   "expect": "killed",
+   "note": "#2755: DchCtl.anchorOK no longer forwards to XrayReader.anchorOK: DchCtlTests (a --chapter anchor with a bad byte answers bad anchor)"
+  }
+ ]
+}

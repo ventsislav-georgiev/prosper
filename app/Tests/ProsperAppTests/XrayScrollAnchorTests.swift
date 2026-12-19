@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1972 round 2 (operator 2026-11-26, "Keep scroll anchored"; QA R1972 f2, n1): a drawer update that brings new rows
 /// above the one the person reads keeps that row at the top (stable row ids, XrayScrollAnchor.restore); a quiet ledger's

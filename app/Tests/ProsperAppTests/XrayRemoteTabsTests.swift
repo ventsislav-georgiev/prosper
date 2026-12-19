@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1353 (#1346 P5, design 3.5): X-ray's Tasks and Memory tabs for a session on another machine. The local dch reads
 /// it as "host:name"; each read dials, so Tasks polls every 15 s (Memory 30 s); exit 4/7 (and a remote -1) keep the

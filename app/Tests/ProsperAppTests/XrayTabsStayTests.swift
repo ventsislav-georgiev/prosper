@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2182 (operator 2026-11-29, "all tabs to be always visible, and just show not available or empty label when selected,
 /// never dynamic hiding"): every X-ray drawer tab stays in its strip across a cached replay, a one-shot read, a follow

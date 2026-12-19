@@ -40,14 +40,8 @@ enum XrayPane: Hashable {
 }
 
 /// The session a read names: a local one by name in its socket dir, a remote one as "host:name" (design 3.5).
-struct XrayTarget: Hashable {
-    let name: String
-    /// The local session's socket dir; nil for a remote row (the default dir's dch dials the host).
-    let dir: String?
-
-    /// #2073: an ended History record (`<file>.json`), read only: no answer or other write ever runs for it.
-    var record = false
-
+/// #2755: the struct, its argv and env are ProsperDCH's (Xray/XrayTarget.swift); the sidebar row rules stay here.
+extension XrayTarget {
     /// The selected row's session; nil for the empty pane, or a name dch would read as a flag. #2073: a local History
     /// row's record when this Mac's probed dch reads ended records (recordMinimum); a remote History row: nil.
     @MainActor static func of(_ row: AgentSidebar.Row?) -> XrayTarget? { of(row, version: XrayPanels.probed?.version) }
@@ -79,27 +73,6 @@ struct XrayTarget: Hashable {
         return XrayTarget(name: r.file + ".json", dir: r.key.dir, record: true)
     }
     static let recordMinimum = [1, 174, 0]
-
-    func args(_ form: String) -> [String] { ["--xray", name, "--\(form)", "--json"] }
-    /// #1389: dch README "dch --xray <n> --json  # a session's chapters (prompts / commands) as one JSON object".
-    var chaptersArgs: [String] { ["--xray", name, "--json"] }
-    /// #1355: dch README "dch --xray <n> --search <text> --json"; the text is checked by DchCtl.searchOK first.
-    /// #1611: `scope` "project" (dch 1.110.0, #498) adds the other sessions' hits, grouped; nil: one session, as before.
-    func searchArgs(_ text: String, scope: String? = nil) -> [String] {
-        ["--xray", name, "--search", text] + (scope.map { ["--scope", $0] } ?? []) + ["--json"]
-    }
-    /// #1472 b: dch.1 "dch --xray <n> --chapter <anchor> --json" (host:name for remote); the anchor is checked first.
-    func chapterArgs(_ anchor: String) -> [String] { ["--xray", name, "--chapter", anchor, "--json"] }
-    /// #1410: a local name takes the text on stdin ("-" in argv), so it never shows in ps; a remote one keeps
-    /// it in argv (dch reads "-" there as the text itself; the serve path hides it). #1442: dch 1.84.0 reads stdin for
-    /// every local name, one with ":" included. #1443: older dch (1.78 to 1.83) reads "-" as the text itself, so stdin
-    /// only for a probed `version` at stdinMinimum or later; unknown (nil: no probe yet) goes in argv.
-    func viaStdin(_ text: String, version: [Int]?) -> (arg: String, stdin: Data?) {
-        dir == nil || !(version.map { DchCommand.isAtLeast($0, Self.stdinMinimum) } ?? false)
-            ? (text, nil) : ("-", Data((text + "\n").utf8))
-    }
-    static let stdinMinimum = [1, 84, 0]
-    var env: [String: String] { AgentIsland.listEnv(dir: dir ?? DchCommand.defaultSocketDir) }
 }
 
 /// #2457: where the X-ray drawer sits. #2458 (phase B): the main area's bottom and left too. The case order is the menu's.

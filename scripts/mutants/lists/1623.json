@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "local-no-env",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
    "old": "env[\"DCH_NO_GITHUB\"] = \"1\"; return",
    "new": "return",
    "expect": "killed"
   },
   {
    "name": "remote-no-version-gate",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
    "old": "guard let version, DchCommand.isAtLeast(version, Self.noGithubMinimum), args.last",
    "new": "guard version != nil, args.last",
    "expect": "killed"
   },
   {
    "name": "lookups-on-still-flags",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
    "old": "guard !lookups else { return (args, env, false) }",
    "new": "guard true else { return (args, env, false) }",
    "expect": "killed"

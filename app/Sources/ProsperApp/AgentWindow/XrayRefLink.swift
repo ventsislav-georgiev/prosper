@@ -81,11 +81,8 @@ enum XrayRefLink {
 
     /// #1568 (X-R a): a terminal session's X-ray target: a remote row's "host:name" with no dir (dch dials the host), a
     /// local one's name and socket dir. Nil: no name, or a host or name dch would read as a flag (XrayTarget.of's rule).
-    static func target(_ key: AgentSessionKey) -> XrayTarget? {
-        guard !key.name.isEmpty, !key.name.hasPrefix("-") else { return nil }
-        guard let host = AgentTerminalSpawn.remoteHost(key) else { return XrayTarget(name: key.name, dir: key.dir) }
-        return host.isEmpty || host.hasPrefix("-") ? nil : XrayTarget(name: "\(host):\(key.name)", dir: nil)
-    }
+    /// #2755: the rule is ProsperDCH's XrayTarget.of(key:), which an engine host's reads use too.
+    static func target(_ key: AgentSessionKey) -> XrayTarget? { XrayTarget.of(key: key) }
 
     /// #1357: a Cmd-click on grid column `column` of the viewport line `line`: the ref there opens its card. False: none.
     static func openOnGrid(_ w: AgentsNSWindow?, key: AgentSessionKey, line: String, column: Int) -> Bool {

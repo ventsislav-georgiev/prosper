@@ -46,7 +46,7 @@
   },
   {
    "name": "minimum_low",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "static let minimumDch = [1, 113, 0]",
    "new": "static let minimumDch = [1, 112, 0]",
    "expect": "killed"
@@ -81,28 +81,28 @@
   },
   {
    "name": "chapter_cap",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "chapterRows.prefix(maxChapters)",
    "new": "chapterRows.prefix(1000)",
    "expect": "killed"
   },
   {
    "name": "more_from_cap",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": " || chapterRows.count > maxChapters || refRows.count > maxRefs,",
    "new": ",",
    "expect": "killed"
   },
   {
    "name": "title_raw",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "let t = OutsideText.shown(c.title ?? \"\", max: TranscriptOutline.titleCap)",
    "new": "let t = String((c.title ?? \"\").prefix(TranscriptOutline.titleCap))",
    "expect": "killed"
   },
   {
    "name": "refs_raw",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "OutsideText.shown($0.text, max: 40)",
    "new": "$0.text",
    "expect": "killed"

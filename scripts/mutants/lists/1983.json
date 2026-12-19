@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "codex-label-ignores-flag",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "return mentionsOnly ? \"Codex\\(d)mentions only\" : \"Codex\"",
    "new": "return \"Codex\\(d)mentions only\"",
    "expect": "killed"

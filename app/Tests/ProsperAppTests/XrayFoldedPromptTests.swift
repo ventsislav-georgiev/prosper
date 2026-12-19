@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2527 (dch #615, 1.152.0): a prompt sent while the agent was busy is folded into the running turn. dch gives it a
 /// chapter of its own with `response_from`, the anchor of the chapter holding the turn's response, and repeats that

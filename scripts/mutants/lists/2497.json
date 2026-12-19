@@ -32,7 +32,7 @@
   },
   {
    "name": "2497-recap-refs-key",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "let rs = o[\"refs\"] as? [Any]",
    "new": "let rs = o[\"ref_list\"] as? [Any]",
    "expect": "killed"

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2240 (operator 2026-11-30: "make it also for tasks, and make pending and done collapsed by default, only inprogress
 /// to be expanded by default"): the Tasks list's In progress, Pending and Done groups fold behind their headers as the

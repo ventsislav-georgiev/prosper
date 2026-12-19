@@ -32,14 +32,14 @@
   },
   {
    "name": "target_flag_host",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefLink.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
    "old": "return host.isEmpty || host.hasPrefix(\"-\") ? nil :",
    "new": "return host.isEmpty ? nil :",
    "expect": "killed"
   },
   {
    "name": "target_bare_name",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefLink.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayTarget.swift",
    "old": "XrayTarget(name: \"\\(host):\\(key.name)\", dir: nil)",
    "new": "XrayTarget(name: key.name, dir: nil)",
    "expect": "killed"

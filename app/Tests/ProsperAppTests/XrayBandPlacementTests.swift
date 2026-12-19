@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 import ProsperShortcuts
 
 /// #2483 (phase 1): each drawer band has its own placement. Pure rows on the model (the migration, the fallbacks per

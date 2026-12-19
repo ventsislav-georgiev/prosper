@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1976: the X-ray drawer draws on the press. Each open read (Tasks, Memory, the chapters) is taken as it answers, so the
 /// shown tab draws before the slow chapters read; a second open of the same target draws the last panel's rows on its

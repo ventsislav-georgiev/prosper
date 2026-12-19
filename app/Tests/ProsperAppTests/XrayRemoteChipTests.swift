@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 import ProsperTerminal
 
 /// #1388 (X-ray P5): the Todos chip on a session on another machine opens X-ray on Tasks as the local chip does, and

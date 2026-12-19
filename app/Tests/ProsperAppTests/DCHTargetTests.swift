@@ -217,6 +217,21 @@ final class DCHTargetTests: XCTestCase {
                                     conflict: true, autoMerge: true)
         XCTAssertTrue(set.ci == .pass && set.review == .approved && set.threads == 1 && set.approvals == 2)
         XCTAssertTrue(set.approvers == ["octocat"] && set.comments == 3 && set.threadsTotal == 4 && set.draft && set.conflict && set.autoMerge)
+
+        // #2755: XrayTarget, TranscriptOutline.Chapter and XrayMemory.Group (ProsperDCH/Xray)
+        let target = XrayTarget(name: "api", dir: "/tmp/dch-501")
+        XCTAssertTrue(target.name == "api" && target.dir == "/tmp/dch-501" && !target.record)
+        XCTAssertTrue(XrayTarget(name: "f.json", dir: nil, record: true).record)
+        let ch = TranscriptOutline.Chapter(id: 3, ordinal: 2, title: "t", kind: .slash, hasError: true)
+        XCTAssertTrue(ch.id == 3 && ch.ordinal == 2 && ch.title == "t" && ch.kind == .slash && ch.hasError)
+        XCTAssertTrue(!ch.auto && ch.peer == nil && ch.response == nil && ch.tools == nil && ch.responseCutChars == nil)
+        XCTAssertTrue(ch.responseFrom == nil && ch.answeredWith == nil && ch.from == .own)
+        let all = TranscriptOutline.Chapter(id: 1, ordinal: 1, title: "", kind: .prompt, hasError: false, auto: true, peer: "api-qa",
+                                            response: "r", tools: "Bash 1", responseCutChars: 4, responseFrom: "a:1", answeredWith: 5)
+        XCTAssertTrue(all.auto && all.peer == "api-qa" && all.response == "r" && all.tools == "Bash 1" && all.responseCutChars == 4)
+        XCTAssertTrue(all.responseFrom == "a:1" && all.answeredWith == 5 && all.from == .auto)
+        let group = XrayMemory.Group(title: "Memories", items: [])
+        XCTAssertTrue(group.title == "Memories" && group.items.isEmpty)
     }
 
     // MARK: #2690 (phase 5c1): the port, the backends, DchCommand and their seams

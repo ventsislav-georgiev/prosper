@@ -74,70 +74,70 @@
   },
   {
    "name": "codex-word",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "\"Codex\\(d)mentions only\"",
    "new": "\"Codex\\(d)mentions\"",
    "expect": "killed"
   },
   {
    "name": "no-clear-note",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": " + d + Self.clearNote",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "no-alt",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "why == \"alt\"",
    "new": "why == \"alt-x\"",
    "expect": "killed"
   },
   {
    "name": "lone-claude-label",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "case \"claude\" where claudes < 2: return nil",
    "new": "case \"claude\" where claudes < 1: return nil",
    "expect": "killed"
   },
   {
    "name": "ended-word",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "\"Shell\\(d)ended\\(d)not kept\"",
    "new": "\"Shell\\(d)ended\"",
    "expect": "killed"
   },
   {
    "name": "no-claudes-zero",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if reason.isEmpty && claudes == 0 {",
    "new": "if reason.isEmpty && claudes == 9 {",
    "expect": "killed"
   },
   {
    "name": "lines-negative",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "lines: max(0, int(o[\"lines\"]) ?? 0)",
    "new": "lines: int(o[\"lines\"]) ?? 0",
    "expect": "killed"
   },
   {
    "name": "no-range-note",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if corpus == \"shell\" && why == \"range\" {",
    "new": "if false {",
    "expect": "killed"
   },
   {
    "name": "range-when-complete",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "guard !complete else { return nil }\n            if corpus == \"shell\" && why == \"range\" {",
    "new": "if corpus == \"shell\" && why != \"budget\" {",
    "expect": "killed"
   },
   {
    "name": "sid-unchecked",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "!s.isEmpty && s.utf8.count <= 128 && !s.hasPrefix(\"-\")",
    "new": "true || !s.isEmpty",
    "expect": "killed"

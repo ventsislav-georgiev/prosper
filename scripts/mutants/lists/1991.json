@@ -4,35 +4,35 @@
  "mutants": [
   {
    "name": "compressed-words-gone",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if reason == \"compressed\" { return \"Codex rollout is compressed: X-ray needs a dch built with libzstd\" }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "corrupt-words-gone",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if reason == \"corrupt\" { return \"Codex rollout is corrupt: nothing could be read\" }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "corrupt-note-gone",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "return corpus == \"codex\" && why == \"corrupt\" ?",
    "new": "return false ?",
    "expect": "killed"
   },
   {
    "name": "corrupt-note-any-corpus",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "return corpus == \"codex\" && why == \"corrupt\" ?",
    "new": "return why == \"corrupt\" ?",
    "expect": "killed"
   },
   {
    "name": "rollout-why-any-reason",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "corpus == \"none\" && [\"compressed\", \"corrupt\"].contains(reason) ?",
    "new": "corpus == \"none\" ?",
    "expect": "killed"

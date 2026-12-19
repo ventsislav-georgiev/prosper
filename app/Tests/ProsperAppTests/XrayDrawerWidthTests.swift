@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1473: the X-ray drawer's width: a measured default, a drag on its leading edge clamped between a minimum and a share of
 /// the space offered, remembered per Mac, reset by a double-click. Offscreen only: the drag goes through the model's pure

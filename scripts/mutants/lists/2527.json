@@ -4,23 +4,23 @@
  "mutants": [
   {
    "name": "2527-from-not-decoded",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
-   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { DchCtl.anchorOK($0) ? $0 : nil }",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
+   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { XrayReader.anchorOK($0) ? $0 : nil }",
    "new": "ch.responseFrom = nil",
    "expect": "killed",
    "note": "#2527: response_from never read: XrayFoldedPromptTests.testFoldedPromptsTakeTheHoldersResponseWhenTheCopiesWereDropped, SessionBackendConformanceTests.testEveryXrayGoldenDecodesWithTheProductDecoder"
   },
   {
    "name": "2527-from-any-string",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
-   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { DchCtl.anchorOK($0) ? $0 : nil }",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
+   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { XrayReader.anchorOK($0) ? $0 : nil }",
    "new": "ch.responseFrom = c[\"response_from\"] as? String",
    "expect": "killed",
    "note": "#2527: a value that is no anchor counts as one: XrayFoldedPromptTests.testAnUnresolvedResponseFromSaysALaterPrompt"
   },
   {
    "name": "2527-not-resolved",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "return shared(out, anchors: rows.map { $0[\"anchor\"] as? String })",
    "new": "return out",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2527-holder-text-not-taken",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if ch.response == nil {",
    "new": "if false {",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2527-kept-copy-overwritten",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "if ch.response == nil {",
    "new": "if true {",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2527-self-holder",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": ", h != k else { return c }",
    "new": " else { return c }",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2527-shortcut-gone",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayChapters.swift",
    "old": "guard chapters.contains(where: { $0.responseFrom != nil }) else { return chapters }",
    "new": "",
    "expect": "survives",

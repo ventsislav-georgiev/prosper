@@ -14,7 +14,9 @@ final class XrayReadersTargetTests: XCTestCase {
 
     /// The files under ProsperDCH/Xray (a subfolder: DCHTargetTests pins the top level's own list).
     static let readerFiles = ["XrayRefsParse.swift", "XrayRequestReaders.swift", "XraySearchParse.swift",
-                              "XrayTasks.swift"]   // #2712: the task and question parse, out of ProsperApp
+                              "XrayTasks.swift",   // #2712: the task and question parse, out of ProsperApp
+                              // #2755: the target, the chapters, memory and recap parses, out of ProsperApp
+                              "XrayChapters.swift", "XrayMemory.swift", "XrayRecapParse.swift", "XrayTarget.swift"].sorted()
     /// The app halves, which kept their names.
     static let appHalves = ["Sources/ProsperApp/AgentWindow/XraySearch.swift", "Sources/ProsperApp/AgentWindow/XrayRefs.swift",
                             "Sources/ProsperApp/AgentWindow/XrayRequests.swift"]
@@ -56,6 +58,17 @@ final class XrayReadersTargetTests: XCTestCase {
                      "package enum XrayRequestForms {", "package enum XrayReads {", "package typealias XrayRequestSpawn ="] {
             XCTAssertTrue(readers.contains(decl), decl)
         }
+        // #2755: the target and the three parses, each declared once, in ProsperDCH/Xray
+        for (file, decls) in [("XrayTarget.swift", ["package struct XrayTarget: Hashable, Sendable {",
+                                                    "package static func of(key: AgentSessionKey) -> XrayTarget? {"]),
+                              ("XrayChapters.swift", ["package enum XrayChapters {", "package enum TranscriptOutline {",
+                                                      "package struct Chapter: Identifiable, Equatable, Sendable {"]),
+                              ("XrayMemory.swift", ["package struct XrayMemory: Equatable {"]),
+                              ("XrayRecapParse.swift", ["package struct XrayRecap: Equatable {",
+                                                        "package func sinceArgs(_ since: Date) -> [String] {"])] {
+            let text = Self.code(try Self.source("Sources/ProsperDCH/Xray/\(file)"))
+            for d in decls { XCTAssertTrue(text.contains(d), "\(file): \(d)") }
+        }
         let app = Self.appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
         let all = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
             .filter { $0.pathExtension == "swift" }
@@ -63,7 +76,7 @@ final class XrayReadersTargetTests: XCTestCase {
         var decls: [String] = []
         for f in all {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn|XrayTabs|XrayTasks|XrayTaskLine|XrayBody)\b/
+            let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(XraySearch|XrayRefs|XrayRequestChild|XrayRequestLine|XrayLocalReader|XrayRequestProcess|XrayReads|XrayRequestForms|XrayRequestSpawn|XrayTabs|XrayTasks|XrayTaskLine|XrayBody|XrayChapters|XrayMemory|XrayRecap|XrayTarget|TranscriptOutline)\b/
             for m in text.matches(of: moved) { decls.append("\(f.lastPathComponent): \(m.1)") }
         }
         XCTAssertEqual(decls, [], "declared once, in ProsperDCH")

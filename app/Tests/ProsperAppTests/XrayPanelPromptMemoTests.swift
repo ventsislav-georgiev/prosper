@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2090 (#2077 hotspots 2 and 7): the Prompts list is computed once per change of what it reads (chapters, anchors,
 /// filter, chips), never per body or tab switch; the drawer keeps each visited tab's list built, the hidden ones out of

@@ -49,6 +49,10 @@ package struct AgentSessionKey: Hashable, Sendable {
     package let name: String
 
     package init(dir: String, name: String) { (self.dir, self.name) = (dir, name) }
+
+    /// The host of a remote key (its host behind "@" in the dir slot, never an absolute path); nil for a local one.
+    /// #2755: moved from AgentTerminalSpawn.remoteHost (ProsperTerminal), which forwards.
+    package var remoteHost: String? { dir.hasPrefix("@") ? String(dir.dropFirst()) : nil }
 }
 
 /// #896: a local session's pty size and attached client count, as dch's `--ls-json` gives them.

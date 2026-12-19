@@ -18,7 +18,7 @@
   },
   {
    "name": "M3-refok-no-061c",
-   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "file": "app/Sources/ProsperDCH/XrayReader.swift",
    "old": " || v == 0x061c || v == 0x2028 || v == 0x2029\n        }\n    }\n\n    /// --chapter's",
    "new": "\n        }\n    }\n\n    /// --chapter's",
    "expect": "killed"

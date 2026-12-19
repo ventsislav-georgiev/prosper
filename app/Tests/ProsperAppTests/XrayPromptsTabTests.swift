@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1354 (#1346 P6 step A, design 1.3, 3.8, 3.10; operator ruling Q1 "Match dch"): the X-ray Prompts tab from the
 /// pane's own chapters (#1815: no Responses tab; agent messages hidden by default, the choice saved). A fake transcript

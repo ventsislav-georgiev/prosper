@@ -11,14 +11,14 @@
   },
   {
    "name": "no-refs-cap",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "refRows.prefix(maxRefs).compactMap",
    "new": "refRows.compactMap",
    "expect": "killed"
   },
   {
    "name": "no-maxbytes-gate",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRecapParse.swift",
    "old": "guard data.count <= XrayChapters.maxBytes, let o",
    "new": "guard let o",
    "expect": "killed"

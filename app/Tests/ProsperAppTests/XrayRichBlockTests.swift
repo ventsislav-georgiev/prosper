@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1814: the X-ray drawer's prompt and memory cards draw their text with the ref card's renderer (XrayRich): Markdown
 /// styled, the drawer's filter highlighted, refs linked; parsed off main once per text. Pure values and never-shown

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2457 (drawer docking, phase A): the drawer's placement (right, sidebar), the header menu's dock choices and band
 /// checkboxes (never both bands hidden), the sidebar dock's height (1/3 unless dragged, clamped). Offscreen only: pure

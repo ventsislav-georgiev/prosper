@@ -1,63 +1,67 @@
 import Foundation
-import ProsperDCH
 import ProsperEngineKernel
+
+// #2755 (X-ray phase 2): moved whole from ProsperApp/AgentWindow, `package` added, the text otherwise unchanged.
 
 /// One session's memories and instruction files as `dch --xray <n> --memory --json` prints them (NDJSON: a header
 /// without session keys, memory rows, a done line). Every string is outside data. Dates and line limits are XrayTasks'.
-struct XrayMemory: Equatable {
-    enum Kind: String, Equatable { case user, feedback, project, reference, instructions }
-    enum Scope: String, Equatable { case managed, user, project }
-    enum Session: String, Equatable { case wrote, loaded }
+package struct XrayMemory: Equatable {
+    package enum Kind: String, Equatable { case user, feedback, project, reference, instructions }
+    package enum Scope: String, Equatable { case managed, user, project }
+    package enum Session: String, Equatable { case wrote, loaded }
 
-    struct Item: Equatable {
-        var id: String
-        var title: String
-        var note: String?
+    package struct Item: Equatable {
+        package var id: String
+        package var title: String
+        package var note: String?
         /// nil for null and for a word Prosper does not know; kindWord then holds the cleaned word (nil only for null).
-        var kind: Kind?
-        var kindWord: String?
-        var scope: Scope?
-        var scopeWord: String?
-        var updated: Date?
+        package var kind: Kind?
+        package var kindWord: String?
+        package var scope: Scope?
+        package var scopeWord: String?
+        package var updated: Date?
         /// Kept raw for a later open; never opened here and never shown.
-        var path: String
-        var session: Session?
-        var sessionWord: String?
-        var chapter: String?          // an anchor: checked by DchCtl.anchorOK before any use, never shown
+        package var path: String
+        package var session: Session?
+        package var sessionWord: String?
+        package var chapter: String?          // an anchor: checked by XrayReader.anchorOK before any use, never shown
         /// Cleaned, newlines kept (see cleanBody). nil when dch sent null (over 1 MB, symlink, not a regular file).
-        var body: String?
+        package var body: String?
         /// dch cut the body, or the 16 KB cap here did.
-        var cut: Bool
+        package var cut: Bool
     }
 
-    struct Group: Equatable {
-        var title: String
-        var items: [Item]
+    package struct Group: Equatable {
+        package var title: String
+        package var items: [Item]
+
+        /// #2755: spelled out (a package type's memberwise init is internal); the panel's filter builds one.
+        package init(title: String, items: [Item]) { (self.title, self.items) = (title, items) }
     }
 
-    var source: String?
-    var title: String?
+    package var source: String?
+    package var title: String?
     /// The header's partial flag, or no done line (the output was cut).
-    var partial: Bool
-    var headerWarn: String?
-    var doneWarn: String?
-    var droppedCount: Int
+    package var partial: Bool
+    package var headerWarn: String?
+    package var doneWarn: String?
+    package var droppedCount: Int
     /// #2183 (dch #783, README "Complete or not"): the whole list as dch knows it, an empty one included: the header's
     /// partial false and a done line. The done line's dropped (lines dch skipped, rows past its cap) and its warn (a
     /// command's 5 s or 32 MB stop) are stable per run and never make a list not final. A header with no "partial" key
     /// (an older dch) reads false, as before: final.
-    var final: Bool { !partial }
+    package var final: Bool { !partial }
     /// Lines left out here: over 64 KB, past the row limit, or not valid JSON for any line kind.
-    var skippedLines: Int
-    var items: [Item]
+    package var skippedLines: Int
+    package var items: [Item]
 
-    static let maxBody = XrayBody.maxBody   // #2712
+    package static let maxBody = XrayBody.maxBody   // #2712
 
     /// Count = every row (dch's own rule).
-    var count: Int { items.count }
+    package var count: Int { items.count }
 
     /// This session (any session word, newest first), Memories, Instructions (load order = dch's order); empty groups left out.
-    var groups: [Group] {
+    package var groups: [Group] {
         let mine = items.enumerated().filter { $0.element.sessionWord != nil }.sorted { a, b in
             switch (a.element.updated, b.element.updated) {
             case let (x?, y?) where x != y: return x > y
@@ -108,10 +112,10 @@ struct XrayMemory: Equatable {
 
     /// #2712: XrayBody.cleanBody (ProsperDCH, where a task's description is cleaned too): OutsideText.shown's rule with the
     /// line breaks kept, then at most 16 KB of UTF-8, cut on a Character.
-    static func cleanBody(_ raw: String) -> (text: String, cut: Bool) { XrayBody.cleanBody(raw) }
+    package static func cleanBody(_ raw: String) -> (text: String, cut: Bool) { XrayBody.cleanBody(raw) }
 
     /// #2553: cleanBody, its cost added to `work` (XrayBody.cleanBody(_:work:)).
-    static func cleanBody(_ raw: String, work: inout OutsideText.Work) -> (text: String, cut: Bool) {
+    package static func cleanBody(_ raw: String, work: inout OutsideText.Work) -> (text: String, cut: Bool) {
         XrayBody.cleanBody(raw, work: &work)
     }
 
@@ -128,13 +132,13 @@ struct XrayMemory: Equatable {
     }
 
     /// The parse: bytes in, never throws; a bad line is counted and skipped.
-    static func parse(_ data: Data) -> XrayMemory {
+    package static func parse(_ data: Data) -> XrayMemory {
         var w = OutsideText.Work()
         return parse(data, work: &w)
     }
 
     /// #2553: the parse, its cleaning cost added to `work` (the rows that prove the cut).
-    static func parse(_ data: Data, work w: inout OutsideText.Work) -> XrayMemory {
+    package static func parse(_ data: Data, work w: inout OutsideText.Work) -> XrayMemory {
         var r = XrayMemory(source: nil, title: nil, partial: true, headerWarn: nil, doneWarn: nil, droppedCount: 0,
                            skippedLines: 0, items: [])
         var sawDone = false, headerPartial = false, rows = 0

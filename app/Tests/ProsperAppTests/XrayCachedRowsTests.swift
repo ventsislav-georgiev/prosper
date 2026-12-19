@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2525 (operator 2026-12-10, "yes, do it for all consistently, show cached and updating dynamically"): every X-ray tab
 /// draws its cached or partial rows at once under "Updating…" and the live answer replaces them in place, with no empty

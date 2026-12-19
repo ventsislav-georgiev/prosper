@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1589 (dch 1.104.0 #479, README v1.104.0:1694): another session of this project gets its own block in the ref card,
 /// "also discussed in <session>, <age>", its mentions grouped by turn and keyed by session_id; an older dch keeps the

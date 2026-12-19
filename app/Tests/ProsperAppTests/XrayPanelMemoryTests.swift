@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1352 (#1346 P4): the X-ray panel's Memory tab and its card. Offscreen only: the card goes through a recorder of the
 /// panel's present seam (no popover), the reads through a fake runner (literal NDJSON); no window is shown, no real dch.

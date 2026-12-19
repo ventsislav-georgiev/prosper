@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 final class XrayMemoryParseTests: XCTestCase {
     private let header = #"{"schema":1,"source":"claude","title":"Example Org api","partial":false}"#

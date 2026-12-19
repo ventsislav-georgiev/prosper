@@ -54,7 +54,8 @@ package struct AgentTerminalSpawn: Equatable {
     package static func remoteKey(host: String, name: String) -> AgentSessionKey { AgentSessionKey(dir: "@" + host, name: name) }
 
     /// The host of a remote key; nil for a local one.
-    package static func remoteHost(_ key: AgentSessionKey) -> String? { key.dir.hasPrefix("@") ? String(key.dir.dropFirst()) : nil }
+    /// #2755: AgentSessionKey.remoteHost (ProsperDCH), the one rule X-ray's target reads too.
+    package static func remoteHost(_ key: AgentSessionKey) -> String? { key.remoteHost }
 
     /// #836 (b): `-E --host <host> -a <name>`: attach only, no detach key, on that host (dch's README "Remote hosts" at
     /// v1.74.0: `--host` is the unambiguous form; `-a host:name` would attach a local session of that exact name).

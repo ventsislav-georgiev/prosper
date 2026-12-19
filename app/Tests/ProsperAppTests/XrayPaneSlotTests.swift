@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #2093 (#2077 hotspot 6): opening or closing X-ray on one pane re-evaluates only that pane's X-ray button, drawer and
 /// dock (XrayPanels.Slot); docked and the gate still reach every pane. Counted by XrayPaneProbe's body passes. Offscreen
