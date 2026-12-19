@@ -100,7 +100,7 @@ final class ProsperControlTargetTests: XCTestCase {
     }
 
     /// Both manifests declare the target over the kernel only; the root has its product; ProsperApp and the rows depend
-    /// on it; the umbrella does not (the step is optional).
+    /// on it; since #2736 the umbrella does too (it registers its components' commands).
     func testBothManifestsDeclareTheTargetAndTheRootItsProduct() throws {
         let app = try Self.source("Package.swift")
         let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperControl",\s*dependencies: \[([^\]]*)\]\s*\)/))
@@ -110,7 +110,8 @@ final class ProsperControlTargetTests: XCTestCase {
         let tests = try XCTUnwrap(app.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(tests.1.contains(#""ProsperControl","#), "the rows import ProsperControl")
         let umbrella = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]/))
-        XCTAssertFalse(umbrella.1.contains("ProsperControl"), "not in the umbrella")
+        // #2736: the umbrella registers its components' ctl commands (Engine.registerControlCommands), so it links it.
+        XCTAssertTrue(umbrella.1.contains(#""ProsperControl""#), "in the umbrella since #2736")
 
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains(#".library(name: "ProsperControl", targets: ["ProsperControl"])"#), "the root product")

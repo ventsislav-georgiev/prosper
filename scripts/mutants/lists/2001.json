@@ -4,28 +4,28 @@
  "mutants": [
   {
    "name": "list-ignores-agent",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "let agent: String? = if let a = s.agent { a.isEmpty ? nil : a }",
    "new": "let agent: String? = if let a = s.agent, false { a.isEmpty ? nil : a }",
    "expect": "killed"
   },
   {
    "name": "list-empty-not-null",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "{ a.isEmpty ? nil : a }",
    "new": "{ a }",
    "expect": "killed"
   },
   {
    "name": "transcript-no-codex-branch",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "if s.agent == \"codex\" { throw",
    "new": "if s.agent == \"codex-x\" { throw",
    "expect": "killed"
   },
   {
    "name": "transcript-codex-for-shell",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "if s.agent == \"codex\" { throw",
    "new": "if s.agent != nil { throw",
    "expect": "killed"

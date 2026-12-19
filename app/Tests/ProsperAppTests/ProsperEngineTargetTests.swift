@@ -119,13 +119,13 @@ final class ProsperEngineTargetTests: XCTestCase {
     func testTheUmbrellaDependsOnTheKernelAndTheComponents() throws {
         let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]\s*\)/))
-        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets""#)
+        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl""#)   // #2736: ProsperControl
         let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(app.1.contains(#""ProsperEngine","#), "ProsperApp depends on the umbrella")
         let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(tests.1.contains(#""ProsperEngine","#), "the rows import the umbrella")
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
-        XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir), ["Engine.swift"])
+        XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir).sorted(), ["DCHControl.swift", "Engine.swift"])   // #2736: Control/
     }
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
@@ -138,9 +138,17 @@ final class ProsperEngineTargetTests: XCTestCase {
     /// only the host API (#2704; nothing `open`).
     func testTheUmbrellaImportsNoUIAndDeclaresOnlyTheHostAPIPublic() throws {
         let allowed: Set<String> = ["Foundation", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger",
-                                    "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets"]
+                                    "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets",
+                                    "ProsperControl"]   // #2736
         let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/
         let text = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Engine.swift"), encoding: .utf8))
+        // #2736: Control/DCHControl.swift is held to the same imports, no UI name and nothing public (phase 6 opens it).
+        let control = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl.swift"), encoding: .utf8))
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(control), [], "DCHControl is package until phase 6")
+        XCTAssertEqual(control.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControl")
+        let controlImports = control.matches(of: /(?m)^\s*import\s+([\w.]+)/).map { String($0.1) }
+        XCTAssertEqual(controlImports.count, 4, "DCHControl's imports were read")
+        XCTAssertEqual(controlImports.filter { !allowed.contains($0) }, [], "DCHControl imports the kernel, DCH and ProsperControl only")
         var imports: [String] = [], seen = 0
         for m in text.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
             seen += 1

@@ -2,6 +2,7 @@ import Foundation
 import ProsperControl
 import ProsperTerminal
 import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 import UniformTypeIdentifiers
 
@@ -45,12 +46,9 @@ enum ControlSessions {
     }
 
     /// A live local session by its dch name (exact), else by its shown title (case folded). Two matches: ambiguous.
+    /// #2736: DCHControl.session's lookup (shared with the engine's port).
     static func session(_ name: String, in st: AgentIslandStore) throws -> AgentSession {
-        var hits = st.sessions.filter { $0.name == name }
-        if hits.isEmpty { hits = st.sessions.filter { $0.title.lowercased() == name.lowercased() } }
-        guard hits.count < 2 else { throw ControlError("\(hits.count) sessions are named \(name): rename one first") }
-        guard let s = hits.first else { throw ControlError("no live session named \(name) (sessions.list lists them)") }
-        return s
+        try DCHControl.session(name, in: st.sessions)
     }
 
     /// #2047: the shown title of the one live local session named `name` (a client's DCH_SESSION), nil when none or two.
@@ -83,21 +81,14 @@ enum ControlSessions {
     /// of the window's active layout that shows it (null: none, or no window); `agent` dch's --ls-json `agent` (#1996):
     /// "claude", "codex", or null when neither runs; from an older dch that sends none, "claude" when dch maps a Claude
     /// Code session, else dch's harness title, else null.
+    /// #2736: the rows are DCHControl.listJSON's (shared with the engine's port); the pane and the action are the app's.
     static func list() throws -> ControlJSON {
         let st = try store(), layout = model()?.layout
-        return .object(["sessions": .array(st.sessions.map { s -> ControlJSON in
-            let pane = layout.flatMap { l in
+        return DCHControl.listJSON(st.sessions, pane: { s in
+            layout.flatMap { l in
                 l.pane(showing: .session(dir: s.key.dir, name: s.name)).flatMap { l.order.firstIndex(of: $0) }
             }
-            let agent: String? = if let a = s.agent { a.isEmpty ? nil : a }
-                else { s.claudeSessionID?.isEmpty == false ? "claude" : (s.harness.isEmpty ? nil : s.harness) }
-            return .object([
-                "name": .string(s.name), "title": .string(s.title), "state": .string(s.state.label),
-                "agent": agent.map { .string($0) } ?? .null, "cwd": s.cwd.isEmpty ? .null : .string(s.cwd),
-                "pane": pane.map { .number(Double($0 + 1)) } ?? .null,
-                "action": st.actions[s.key].map { .string($0) } ?? .null,
-            ])
-        })])
+        }, action: { st.actions[$0.key] })
     }
 
     // MARK: - sessions.stop / sessions.restart
@@ -426,12 +417,9 @@ enum ControlSessions {
 }
 
 extension ControlRegistry {
-    /// #1809: wired in ControlRegistry.standard().
+    /// #1809: wired in ControlRegistry.standard(). #2736: sessions.list is DCHControl's.
     static func registerSessions(_ r: inout ControlRegistry) {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        r.register(ControlCommand(name: "sessions.list",
-                                  summary: "List live agent sessions: name, title, state, agent, cwd, pane, action.",
-                                  args: [:], mutates: false) { _, _ in try ControlSessions.list() })
         r.register(.change(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form.", args: [
             "agent": ControlArg(type: "string", required: true, allowed: ControlSessions.agents, summary: "what runs in it"),
             "name": ControlArg(type: "string", summary: "its name; a free one from the folder when absent"),

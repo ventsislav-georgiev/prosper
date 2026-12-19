@@ -1,13 +1,13 @@
 {
-  "entry": "2117",
-  "filter": "ControlSessionsReadTests/testGetReturnsTheFullRow",
-  "mutants": [
-    {
-      "name": "get-monitor-dropped",
-      "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
-      "old": "\"command\": .string($0.command), \"monitor\": .bool($0.monitor)",
-      "new": "\"command\": .string($0.command)",
-      "expect": "killed"
-    }
-  ]
+ "entry": "2117",
+ "filter": "ControlSessionsReadTests/testGetReturnsTheFullRow",
+ "mutants": [
+  {
+   "name": "get-monitor-dropped",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "\"command\": .string($0.command), \"monitor\": .bool($0.monitor)",
+   "new": "\"command\": .string($0.command)",
+   "expect": "killed"
+  }
+ ]
 }

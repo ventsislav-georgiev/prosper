@@ -147,27 +147,3 @@ enum ControlXrayReads {
                         "partial": .bool(r.partial)])
     }
 }
-
-extension ControlRegistry {
-    static func registerXrayReads(_ r: inout ControlRegistry) {
-        let target: [String: ControlArg] = [
-            "session": ControlArg(type: "string", summary: "a live session's dch name or title (or give cwd)"),
-            "cwd": ControlArg(type: "string", summary: "a project folder a live session works in (or give session)"),
-            "timeout": ControlArg(type: "number", summary: "seconds to wait for dch, 1 to 60, default 20"),
-        ]
-        // reply(to:) awaits runAsync; the synchronous run is never called for these (as registerXray's)
-        let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
-            throw ControlError("this command awaits dch: send it through the control channel")
-        }
-        func add(_ name: String, _ summary: String, _ extra: [String: ControlArg] = [:],
-                 _ go: @escaping @MainActor @Sendable ([String: ControlJSON]) async throws -> ControlJSON) {
-            r.register(ControlCommand(name: name, summary: summary, args: target.merging(extra) { $1 },
-                                      mutates: false, run: awaits, runAsync: { _, args in try await go(args) }))
-        }
-        add("xray.chapters", "A session's X-ray chapters (its prompts, newest 20: title, response snippet, tools), as the drawer's Prompts tab.") { try await ControlXrayReads.chapters($0) }
-        add("xray.tasks", "A session's X-ray task list (in progress, pending, done: first 20), as the drawer's Tasks tab.") { try await ControlXrayReads.tasks($0) }
-        add("xray.memory", "A session's memories and instruction files (first 20; a body is a snippet), as the drawer's Memory tab.") { try await ControlXrayReads.memory($0) }
-        add("xray.recap", "What began in a session since a time (its new prompts and ticket/PR refs), as the 'since you were last here' strip. dch 1.113.0+.",
-            ["since": ControlArg(type: "number", summary: "epoch seconds, 0 to 10000000000; default 24 hours ago")]) { try await ControlXrayReads.recap($0) }
-    }
-}

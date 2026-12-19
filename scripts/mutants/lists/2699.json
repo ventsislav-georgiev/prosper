@@ -2,28 +2,189 @@
  "entry": 2699,
  "filter": "PRLinksTests",
  "mutants": [
-  {"name": "R1-pull-word", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "p[3] == \"pull\",", "new": "true,", "expect": "killed", "note": "testThePullURLRuleIsTheSharedOne: issues/12 passes the rule"},
-  {"name": "R2-name-char-after-digits", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "if let next = parts[3].dropFirst(digits.count).first, next != \".\" { return nil }", "new": "if let next = parts[3].dropFirst(digits.count).first, next != \".\", false { return nil }", "expect": "killed", "note": "testTextAcceptsPullLinksAndRejectsTheRest: pull/12abc found"},
-  {"name": "R3-cut-number-path", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "if parts.count > 4, digits.count != parts[3].count { return nil }", "new": "if parts.count > 4, digits.count != parts[3].count, false { return nil }", "expect": "killed", "note": "testTextAcceptsPullLinksAndRejectsTheRest: pull/12./x found"},
-  {"name": "C1-cap", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "while out.count < maxLinks, let r", "new": "while out.count < maxLinks + 1, let r", "expect": "killed", "note": "testNewestFirstDeDuplicatedAndCapped: 51 links"},
-  {"name": "C2-newest-first", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "options: .backwards, in: text.startIndex..<hi", "new": "options: [], in: text.startIndex..<hi", "expect": "killed", "note": "testTextAcceptsPullLinksAndRejectsTheRest: only the first link, oldest"},
-  {"name": "C3-dedup", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "guard let u = link(text[r.upperBound..<end]), seen.insert(u.absoluteString).inserted else { continue }", "new": "guard let u = link(text[r.upperBound..<end]) else { continue }", "expect": "killed", "note": "testNewestFirstDeDuplicatedAndCapped: pull/5 twice"},
-  {"name": "W1-window", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "let text = data.suffix(windowBytes)", "new": "let text = data.suffix(windowBytes + 1)", "expect": "killed", "note": "testOnlyTheLast256KiBAreRead: the cut link found"},
-  {"name": "W2-transcript-window", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "try h.seek(toOffset: size > window ? size - window : 0)", "new": "try h.seek(toOffset: 0)", "expect": "killed", "note": "testOnlyTheLast256KiBAreRead: the file's first 256 KiB give pull/1"},
-  {"name": "M1-merge-cap", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "if out.count == maxLinks { break }", "new": "if out.count == maxLinks + 1 { break }", "expect": "killed", "note": "testNewestFirstDeDuplicatedAndCapped: merged 51"},
-  {"name": "M2-merge-order", "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift", "old": "for u in newer + older where", "new": "for u in older + newer where", "expect": "killed", "note": "testNewestFirstDeDuplicatedAndCapped: pull/1 first"},
-  {"name": "D1-dchlistrow-rule", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "package var pullURL: URL? { PRLinks.pullURL(url) }", "new": "package var pullURL: URL? { URL(string: url) }", "expect": "killed", "note": "testThePullURLRuleIsTheSharedOne: PR.pullURL differs from the rule"},
-  {"name": "G1-get-hasprs-gate", "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift", "old": "if s.meta?.hasPRs != true, let path = s.transcriptPath, !path.isEmpty {", "new": "if let path = s.transcriptPath, !path.isEmpty {", "expect": "killed", "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: hasPRs true with [] gets the transcript's links"},
-  {"name": "G2-get-found-empty", "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift", "old": "            if !found.isEmpty {", "new": "            if true {", "expect": "killed", "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: prs_source on a transcript with no link"},
-  {"name": "G3-get-source", "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift", "old": "o[\"prs_source\"] = .string(\"transcript\")", "new": "o[\"prs_source\"] = nil", "expect": "killed", "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: prs_source missing"},
-  {"name": "G4-get-uses-found", "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift", "old": "open = found.map(PRLinks.pr)", "new": "open = []", "expect": "killed", "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: no prs"},
-  {"name": "X1-tab-hasprs-gate", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "guard let s, s.meta?.hasPRs != true, let transcript, !transcript.isEmpty else { return nil }", "new": "guard let s, let transcript, !transcript.isEmpty else { return nil }", "expect": "killed", "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: dch's none replaced"},
-  {"name": "X2-tab-empty-links", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "guard let s, s.meta?.hasPRs != true, let transcript, !transcript.isEmpty else { return nil }", "new": "guard let s, s.meta?.hasPRs != true, let transcript else { return nil }", "expect": "killed", "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: [] links read as a known empty list"},
-  {"name": "X3-tab-count", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": " ?? XrayBottomPRs.fallback(s, transcript)?.count", "new": "", "expect": "killed", "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: count nil, not 1"},
-  {"name": "X4-tab-lines", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "lines = Self.fallback(s, transcript).map(Self.transcriptLines) ?? s?.meta", "new": "lines = s?.meta", "expect": "killed", "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: no row"},
-  {"name": "T1-model-window", "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift", "old": "|| r.tail.offset - range.upperBound <= UInt64(PRLinks.windowBytes) {", "new": "|| true {", "expect": "killed", "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: pull/1 included"},
-  {"name": "T2-model-note", "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift", "old": "r.assembler.notePRLinks(d)", "new": "_ = d", "expect": "killed", "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: no links"},
-  {"name": "T3-model-publish", "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift", "old": "TranscriptPRLinks.shared.set(self, key: source?.key, links)", "new": "_ = links", "expect": "killed", "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: shared holds none"},
-  {"name": "T4-shared-drops-empty", "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift", "old": "guard let key, !links.isEmpty else {", "new": "guard let key else {", "expect": "killed", "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: a stopped model still listed with []"}
+  {
+   "name": "R1-pull-word",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "p[3] == \"pull\",",
+   "new": "true,",
+   "expect": "killed",
+   "note": "testThePullURLRuleIsTheSharedOne: issues/12 passes the rule"
+  },
+  {
+   "name": "R2-name-char-after-digits",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "if let next = parts[3].dropFirst(digits.count).first, next != \".\" { return nil }",
+   "new": "if let next = parts[3].dropFirst(digits.count).first, next != \".\", false { return nil }",
+   "expect": "killed",
+   "note": "testTextAcceptsPullLinksAndRejectsTheRest: pull/12abc found"
+  },
+  {
+   "name": "R3-cut-number-path",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "if parts.count > 4, digits.count != parts[3].count { return nil }",
+   "new": "if parts.count > 4, digits.count != parts[3].count, false { return nil }",
+   "expect": "killed",
+   "note": "testTextAcceptsPullLinksAndRejectsTheRest: pull/12./x found"
+  },
+  {
+   "name": "C1-cap",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "while out.count < maxLinks, let r",
+   "new": "while out.count < maxLinks + 1, let r",
+   "expect": "killed",
+   "note": "testNewestFirstDeDuplicatedAndCapped: 51 links"
+  },
+  {
+   "name": "C2-newest-first",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "options: .backwards, in: text.startIndex..<hi",
+   "new": "options: [], in: text.startIndex..<hi",
+   "expect": "killed",
+   "note": "testTextAcceptsPullLinksAndRejectsTheRest: only the first link, oldest"
+  },
+  {
+   "name": "C3-dedup",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "guard let u = link(text[r.upperBound..<end]), seen.insert(u.absoluteString).inserted else { continue }",
+   "new": "guard let u = link(text[r.upperBound..<end]) else { continue }",
+   "expect": "killed",
+   "note": "testNewestFirstDeDuplicatedAndCapped: pull/5 twice"
+  },
+  {
+   "name": "W1-window",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "let text = data.suffix(windowBytes)",
+   "new": "let text = data.suffix(windowBytes + 1)",
+   "expect": "killed",
+   "note": "testOnlyTheLast256KiBAreRead: the cut link found"
+  },
+  {
+   "name": "W2-transcript-window",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "try h.seek(toOffset: size > window ? size - window : 0)",
+   "new": "try h.seek(toOffset: 0)",
+   "expect": "killed",
+   "note": "testOnlyTheLast256KiBAreRead: the file's first 256 KiB give pull/1"
+  },
+  {
+   "name": "M1-merge-cap",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "if out.count == maxLinks { break }",
+   "new": "if out.count == maxLinks + 1 { break }",
+   "expect": "killed",
+   "note": "testNewestFirstDeDuplicatedAndCapped: merged 51"
+  },
+  {
+   "name": "M2-merge-order",
+   "file": "app/Sources/ProsperDCH/SessionReads/PRLinks.swift",
+   "old": "for u in newer + older where",
+   "new": "for u in older + newer where",
+   "expect": "killed",
+   "note": "testNewestFirstDeDuplicatedAndCapped: pull/1 first"
+  },
+  {
+   "name": "D1-dchlistrow-rule",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
+   "old": "package var pullURL: URL? { PRLinks.pullURL(url) }",
+   "new": "package var pullURL: URL? { URL(string: url) }",
+   "expect": "killed",
+   "note": "testThePullURLRuleIsTheSharedOne: PR.pullURL differs from the rule"
+  },
+  {
+   "name": "G1-get-hasprs-gate",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if s.meta?.hasPRs != true, let path = s.transcriptPath, !path.isEmpty {",
+   "new": "if let path = s.transcriptPath, !path.isEmpty {",
+   "expect": "killed",
+   "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: hasPRs true with [] gets the transcript's links"
+  },
+  {
+   "name": "G2-get-found-empty",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            if !found.isEmpty {",
+   "new": "            if true {",
+   "expect": "killed",
+   "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: prs_source on a transcript with no link"
+  },
+  {
+   "name": "G3-get-source",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "o[\"prs_source\"] = .string(\"transcript\")",
+   "new": "o[\"prs_source\"] = nil",
+   "expect": "killed",
+   "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: prs_source missing"
+  },
+  {
+   "name": "G4-get-uses-found",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "open = found.map(PRLinks.pr)",
+   "new": "open = []",
+   "expect": "killed",
+   "note": "testSessionsGetFallsBackOnlyWhenDchDoesNotKnow: no prs"
+  },
+  {
+   "name": "X1-tab-hasprs-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let s, s.meta?.hasPRs != true, let transcript, !transcript.isEmpty else { return nil }",
+   "new": "guard let s, let transcript, !transcript.isEmpty else { return nil }",
+   "expect": "killed",
+   "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: dch's none replaced"
+  },
+  {
+   "name": "X2-tab-empty-links",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let s, s.meta?.hasPRs != true, let transcript, !transcript.isEmpty else { return nil }",
+   "new": "guard let s, s.meta?.hasPRs != true, let transcript else { return nil }",
+   "expect": "killed",
+   "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: [] links read as a known empty list"
+  },
+  {
+   "name": "X3-tab-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": " ?? XrayBottomPRs.fallback(s, transcript)?.count",
+   "new": "",
+   "expect": "killed",
+   "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: count nil, not 1"
+  },
+  {
+   "name": "X4-tab-lines",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "lines = Self.fallback(s, transcript).map(Self.transcriptLines) ?? s?.meta",
+   "new": "lines = s?.meta",
+   "expect": "killed",
+   "note": "testThePRsTabFallsBackOnlyWhenDchDoesNotKnow: no row"
+  },
+  {
+   "name": "T1-model-window",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "|| r.tail.offset - range.upperBound <= UInt64(PRLinks.windowBytes) {",
+   "new": "|| true {",
+   "expect": "killed",
+   "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: pull/1 included"
+  },
+  {
+   "name": "T2-model-note",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "r.assembler.notePRLinks(d)",
+   "new": "_ = d",
+   "expect": "killed",
+   "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: no links"
+  },
+  {
+   "name": "T3-model-publish",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "TranscriptPRLinks.shared.set(self, key: source?.key, links)",
+   "new": "_ = links",
+   "expect": "killed",
+   "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: shared holds none"
+  },
+  {
+   "name": "T4-shared-drops-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "guard let key, !links.isEmpty else {",
+   "new": "guard let key else {",
+   "expect": "killed",
+   "note": "testTheOpenSessionsLinksComeFromTheLinesItRead: a stopped model still listed with []"
+  }
  ]
 }

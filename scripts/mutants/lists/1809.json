@@ -25,15 +25,15 @@
   },
   {
    "name": "ambiguous_allowed",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "guard hits.count < 2 else { throw ControlError(\"\\(hits.count) sessions are named",
    "new": "guard hits.count < 3 else { throw ControlError(\"\\(hits.count) sessions are named",
    "expect": "killed"
   },
   {
    "name": "no_title_fallback",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "if hits.isEmpty { hits = st.sessions.filter { $0.title.lowercased() == name.lowercased() } }",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if hits.isEmpty { hits = sessions.filter { $0.title.lowercased() == name.lowercased() } }",
    "new": "",
    "expect": "killed"
   },
@@ -68,7 +68,7 @@
   },
   {
    "name": "pane_zero_based",
-   "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": ".number(Double($0 + 1))",
    "new": ".number(Double($0))",
    "expect": "killed"

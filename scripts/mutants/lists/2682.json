@@ -45,8 +45,8 @@
   {
    "name": "T6-target-depends-on-ghostty",
    "file": "app/Package.swift",
-   "old": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\", \"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\"]",
-   "new": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\", \"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", .product(name: \"GhosttyTerminal\", package: \"libghostty-spm\")]",
+   "old": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\", \"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", \"ProsperControl\"]",
+   "new": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\", \"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", \"ProsperControl\", .product(name: \"GhosttyTerminal\", package: \"libghostty-spm\")]",
    "expect": "killed",
    "note": "TerminalTargetTests.testThePackageWiresProsperTerminalAsAnInternalTarget: #2697: exactly two targets (ProsperTerminal, ProsperApp) name GhosttyTerminal; a third (the umbrella) is counted"
   },

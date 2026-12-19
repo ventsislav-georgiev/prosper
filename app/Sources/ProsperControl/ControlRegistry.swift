@@ -191,7 +191,11 @@ public struct ControlRegistry: Sendable {
 
     public init() {}
 
-    public mutating func register(_ c: ControlCommand) { commands[c.name] = c }
+    public mutating func register(_ c: ControlCommand) {
+        // #2736: a name is registered once (a host's own command of the same name replaces the engine's in release).
+        assert(commands[c.name] == nil, "ctl command \(c.name) is registered twice")
+        commands[c.name] = c
+    }
 
     /// One command's {name, summary, mutates, args}: the element of `describe` and the whole reply of describe {"command"}.
     private func entry(_ c: ControlCommand) -> ControlJSON {

@@ -1,5 +1,6 @@
 import Foundation
 import ProsperAgentPool
+import ProsperControl
 import ProsperDCH
 import ProsperEngineKernel
 import ProsperLedger
@@ -157,6 +158,8 @@ public actor Engine {
     package private(set) var started: Set<EngineComponent> = []
     /// The dch session backend (the SessionBackend port over the host's dch), nil when DCH was not started.
     package private(set) var dch: DchBackend?
+    /// #2736: the feed the DCH commands read (Control/DCHControl.swift), published and closed with sessionFeed.
+    package nonisolated let controlState = EngineControlState()
     /// #2704: DCH's typed accessor for a host (docs 2.2 `engine.dch`): the live session list, nil when DCH was not
     /// started (and after stop()).
     public private(set) var sessionFeed: SessionFeed?
@@ -300,6 +303,8 @@ public actor Engine {
         // drained it. Either way it is never published.
         guard stops == stopsBefore else { return }
         sessionFeed = feed
+        // #2736: the DCH commands' feed. No await since the guard above, so no stop() ran in between.
+        controlState.publish(feed, stops: stopsBefore)
     }
 
     /// Stops what start() started and puts back the seams it replaced, once (a second stop() puts nothing back).
@@ -331,6 +336,8 @@ public actor Engine {
             EngineDCHDefaults.release(me)
         }
         stopping = finishing
+        // #2736: the DCH commands answer "dch is not started" from here (a start() waits for `stopping`, so it publishes after).
+        controlState.close(stops: stops)
         await finishing.value
         if stopping == finishing { stopping = nil }
     }
@@ -366,5 +373,14 @@ private final class FeedStart: @unchecked Sendable {
             cancelled = true
             return feed
         }
+    }
+}
+
+/// #2736 (the ctl plan's phase 2): the ctl commands of the components this engine lists, registered by `components`
+/// (a let), so a host builds its registry before or after start() with no await. A command run before start() or after
+/// stop() answers "<component> is not started". Package until phase 6 (#2740) opens it.
+extension Engine {
+    package nonisolated func registerControlCommands(into r: inout ControlRegistry) {
+        if components.contains(.dch) { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }
     }
 }

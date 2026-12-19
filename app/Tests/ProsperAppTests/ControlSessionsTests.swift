@@ -1,5 +1,6 @@
 import Foundation
 import ProsperControl
+import ProsperEngine
 import ProsperTerminal
 import AppKit
 import XCTest
@@ -591,9 +592,11 @@ final class ControlSessionsTests: XCTestCase {
     func testRegisterSessionsDescribesTheCommandsAndRepliesOnTheWire() async throws {
         var reg = ControlRegistry()
         ControlRegistry.registerSessions(&reg)
+        // #2736: sessions.list is DCHControl's now, served through the app's port (standard() registers both).
         XCTAssertEqual(reg.commands.keys.sorted(),
-                       ["layout.set", "sessions.focus", "sessions.history", "sessions.list", "sessions.new", "sessions.restart", "sessions.resume",
+                       ["layout.set", "sessions.focus", "sessions.history", "sessions.new", "sessions.restart", "sessions.resume",
                         "sessions.stop"])
+        DCHControl.register(&reg, port: AppDCHControlPort())
         XCTAssertEqual(reg.commands.values.filter(\.mutates).count, 6)
         XCTAssertEqual(reg.commands["sessions.list"]?.mutates, false)
         // #2001: not Claude only (a Codex session stops too).

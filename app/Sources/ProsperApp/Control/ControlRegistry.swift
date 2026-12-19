@@ -1,6 +1,7 @@
 import Foundation
 import ProsperEngineKernel
 import ProsperControl
+import ProsperEngine
 
 /// #2646 (docs/prosper-as-library.md section 3 step 13, phase 1): the registry's types, the server and the CLI are the
 /// ProsperControl target. Prosper's half: the commands it serves (`standard()`) and its change log (ControlChanges, the
@@ -30,9 +31,9 @@ extension ControlRegistry {
         ControlRegistry.registerActions(&r)
         ControlRegistry.registerSettings(&r)
         ControlRegistry.registerExtensions(&r)
+        DCHControl.register(&r, port: AppDCHControlPort())   // #2736: sessions.list/get/transcript, xray.chapters/tasks/memory/recap
         ControlRegistry.registerSessions(&r)
         ControlRegistry.registerXray(&r)
-        ControlRegistry.registerXrayReads(&r)
         ControlRegistry.registerSessionsTalk(&r)
         ControlRegistry.registerSessionsEdit(&r)
         ControlRegistry.registerSessionsRead(&r)

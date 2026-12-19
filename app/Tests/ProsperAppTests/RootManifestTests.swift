@@ -191,4 +191,15 @@ final class RootManifestTests: XCTestCase {
         }
         return out
     }
+
+    /// #2736 (the ctl plan's phase 2): the umbrella links ProsperControl in both manifests (DCH's ctl commands live in
+    /// ProsperEngine/Control), and ProsperControl does not link the umbrella back (no cycle).
+    func testTheUmbrellaDependsOnProsperControlInBothManifests() throws {
+        for (label, manifest) in [("app", try appManifest()), ("root", try rootManifest())] {
+            let engine = try XCTUnwrap(Self.dependencies("ProsperEngine", in: manifest), "\(label): ProsperEngine")
+            XCTAssertTrue(engine.contains("ProsperControl"), "\(label): ProsperEngine depends on ProsperControl")
+            let control = try XCTUnwrap(Self.dependencies("ProsperControl", in: manifest), "\(label): ProsperControl")
+            XCTAssertEqual(control, ["ProsperEngineKernel"], "\(label): ProsperControl stays on the kernel only")
+        }
+    }
 }

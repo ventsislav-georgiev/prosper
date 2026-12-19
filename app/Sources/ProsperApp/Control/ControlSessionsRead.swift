@@ -1,6 +1,7 @@
 import Combine
 import ProsperControl
 import ProsperDCH
+import ProsperEngine
 import Foundation
 
 /// #1840: watch a session over the control channel: sessions.get (one full row), sessions.wait (awaits the store's next
@@ -43,26 +44,19 @@ enum ControlSessionsRead {
     nonisolated static let states = ["idle", "needs-you", "ended"]
     nonisolated static let defaultLines = 60, maxLines = 500
     nonisolated static let screenMaxChars = 64 << 10
-    nonisolated static let defaultLimit = 50, maxLimit = 200
+    // #2736: the transcript read is DCHControl's (ProsperEngine/Control); these names read its values.
+    nonisolated static let defaultLimit = DCHControl.defaultLimit, maxLimit = DCHControl.maxLimit
     /// Per entry and per reply: an agent reads a bounded answer whatever the transcript holds.
-    nonisolated static let entryChars = 2_000, transcriptMaxChars = 200_000
+    nonisolated static let entryChars = 2_000, transcriptMaxChars = DCHControl.transcriptMaxChars
     /// The tail opens on this last page; a `since` read reads at most `transcriptChunk` from there.
-    nonisolated static let transcriptPage: UInt64 = 256 << 10
-    nonisolated static let transcriptChunk = 2 << 20
-    nonisolated static let readTimeout = 10.0, waitTimeout = 30.0
-    nonisolated static let cancelled = ControlError("the read was cancelled")
+    nonisolated static let transcriptPage: UInt64 = DCHControl.transcriptPage
+    nonisolated static let transcriptChunk = DCHControl.transcriptChunk
+    nonisolated static let readTimeout = DCHControl.readTimeout, waitTimeout = 30.0
+    nonisolated static let cancelled = DCHControl.cancelled
 
     /// Work counters the rows read: store changes a wait looked at, transcript lines decoded.
     private(set) static var waitChecks = 0
-    nonisolated static let decoded = Count()
-
-    final class Count: @unchecked Sendable {
-        private let lock = NSLock()
-        private var n = 0
-        func add(_ k: Int = 1) { lock.withLock { n += k } }
-        var value: Int { lock.withLock { n } }
-        func reset() { lock.withLock { n = 0 } }
-    }
+    nonisolated static let decoded = DCHControl.decoded
 
     /// Rows: zero the counters.
     static func resetCounts() {
@@ -71,19 +65,14 @@ enum ControlSessionsRead {
     }
 
     /// A whole number in `range` from a JSON number, `fallback` when absent. Checked before Int(): finite, integral, in range.
+    /// #2736: DCHControl.whole (shared with the engine's port).
     nonisolated static func whole(_ args: [String: ControlJSON], _ key: String, _ range: ClosedRange<Int>, fallback: Int) throws -> Int {
-        guard case .number(let n)? = args[key] else { return fallback }
-        guard n.isFinite, n.rounded() == n, n >= Double(range.lowerBound), n <= Double(range.upperBound) else {
-            throw ControlError("argument '\(key)' must be a whole number from \(range.lowerBound) to \(range.upperBound)")
-        }
-        return Int(n)
+        try DCHControl.whole(args, key, range, fallback: fallback)
     }
 
-    /// `timeout` in seconds, 1...60 (ControlXray's range and message), `fallback` when absent.
+    /// `timeout` in seconds, 1...60 (ControlXray's range and message), `fallback` when absent. #2736: DCHControl.seconds.
     static func seconds(_ args: [String: ControlJSON], fallback: Double) throws -> Double {
-        guard case .number(let t)? = args["timeout"] else { return fallback }
-        guard t.isFinite, t >= 1, t <= ControlXray.maxTimeout else { throw ControlError(ControlXray.badTimeout) }
-        return t
+        try DCHControl.seconds(args, fallback: fallback)
     }
 
     /// ControlXray.within with this command's own timeout message (within's names dch).
@@ -97,51 +86,13 @@ enum ControlSessionsRead {
     // MARK: - sessions.get
 
     /// dch's state as one word: "needs-you", "working", "done", "idle".
-    nonisolated static func word(_ s: AgentState) -> String {
-        switch s {
-        case .blocked: "needs-you"
-        case .working: "working"
-        case .done: "done"
-        case .idle: "idle"
-        }
-    }
+    nonisolated static func word(_ s: AgentState) -> String { DCHControl.word(s) }
 
     /// sessions.list's row for `s` plus everything else the row knows: alias, status word, last output, subagents, dch
     /// version, model and effort, pty, open PRs and merged count, running shells, whether a transcript is mapped.
+    /// #2736: DCHControl.getJSON (shared with the engine's port) over the store's sessions and this app's list.
     static func row(_ s: AgentSession, in st: AgentIslandStore) throws -> ControlJSON {
-        var o: [String: ControlJSON] = [:]
-        if case .object(let l) = try ControlSessions.list(), case .array(let rows)? = l["sessions"],
-           let i = st.sessions.firstIndex(where: { $0.key == s.key }), i < rows.count, case .object(let r) = rows[i] { o = r }
-        let iso = ISO8601DateFormatter()
-        o["name"] = .string(s.name)
-        o["title"] = .string(s.title)
-        o["alias"] = .string(s.alias)
-        o["status"] = .string(word(s.state))
-        o["activity"] = s.activity > 0 ? .string(iso.string(from: Date(timeIntervalSince1970: s.activity))) : .null
-        o["subagents"] = .number(Double(s.agents))
-        o["dch_version"] = s.version.isEmpty ? .null : .string(s.version)
-        o["model"] = s.model.map { .string($0) } ?? .null
-        o["effort"] = s.effort.map { .string($0) } ?? .null
-        o["pty"] = s.pty.map { .object(["cols": .number(Double($0.cols)), "rows": .number(Double($0.rows)),
-                                        "clients": .number(Double($0.clients))]) } ?? .null
-        // #2699: dch sent no `prs` object (hasPRs false: it does not know): the links in the transcript's last 256 KiB,
-        // marked prs_source "transcript". A known list, an empty one included, is dch's answer and stays as is.
-        var open = s.meta?.openPRs ?? []
-        if s.meta?.hasPRs != true, let path = s.transcriptPath, !path.isEmpty {
-            let found = transcriptPRs(path)
-            if !found.isEmpty {
-                open = found.map(PRLinks.pr)
-                o["prs_source"] = .string("transcript")
-            }
-        }
-        o["prs"] = .array(open.map { p in
-            .object(["label": p.label.map { .string($0) } ?? .null, "title": .string(String(p.title.prefix(200))),
-                     "url": p.pullURL.map { .string($0.absoluteString) } ?? .null])
-        })
-        o["merged"] = s.meta?.merged.map { .number(Double($0)) } ?? .null
-        o["shells"] = .array(s.shells.map { .object(["pid": .number(Double($0.pid)), "command": .string($0.command), "monitor": .bool($0.monitor)]) })
-        o["transcript"] = .bool(s.transcriptPath?.isEmpty == false)
-        return .object(o)
+        DCHControl.getJSON(s, sessions: st.sessions, listed: try ControlSessions.list(), transcriptPRs: transcriptPRs)
     }
 
     static func get(_ args: [String: ControlJSON]) throws -> ControlJSON {
@@ -225,75 +176,24 @@ enum ControlSessionsRead {
     /// `limit` from byte offset `since` (a `next` from an earlier reply). {"entries": [{at, kind, text}], "next"}.
     static func transcript(_ args: [String: ControlJSON]) async throws -> ControlJSON {
         let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
-        let limit = try whole(args, "limit", 1...maxLimit, fallback: defaultLimit)
-        // 2^53: the largest offset a JSON number holds exactly.
-        let since = args["since"] == nil ? nil : UInt64(try whole(args, "since", 0...(1 << 53), fallback: 0))
-        let wait = try seconds(args, fallback: readTimeout)
-        guard let path = s.transcriptPath, !path.isEmpty else {
-            // #2001: dch's `agent` says Codex (an older dch that sends none keeps the text below).
-            if s.agent == "codex" { throw ControlError("\(s.title) is a Codex session: it has no Claude transcript; use xray.chapters") }
-            throw ControlError("\(s.title) has no transcript Prosper can read (not a Claude Code session dch mapped)")
-        }
-        return try await within(wait, "sessions.transcript",
-                                late: "sessions.transcript: the transcript was not read within \(Int(wait.rounded(.up))) s (timeout)") {
-            await offMain { readTranscript(path: path, since: since, limit: limit) }
+        // #2736: the read is DCHControl.transcript (shared with the engine's port), under this file's deadline.
+        return try await DCHControl.transcript(s, args) { wait, late, work in
+            try await within(wait, "sessions.transcript", late: late, work)
         }
     }
 
-    /// `read` on a detached task; cancelling the caller cancels it (a group's cancelAll never reaches a detached task).
+    /// `read` on a detached task; cancelling the caller cancels it. #2736: DCHControl.offMain.
     nonisolated static func offMain(_ read: @escaping @Sendable () -> Result<ControlJSON, ControlError>) async -> Result<ControlJSON, ControlError> {
-        let t = Task.detached(priority: .userInitiated) { read() }
-        return await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }
+        await DCHControl.offMain(read)
     }
 
-    /// Off main. Bounded: the tail reads one page (plus at most one whole last line), a `since` read one chunk. A
-    /// cancelled task reads nothing and stops decoding at the next line. #2727: the tail is TranscriptReader's (one
-    /// tail loop, shared with the engine's `entries(session:tail:)`); a `since` read is this file's.
+    /// #2736: DCHControl.readTranscript (off main, bounded).
     nonisolated static func readTranscript(path: String, since: UInt64?, limit: Int) -> Result<ControlJSON, ControlError> {
-        guard !Task.isCancelled else { return .failure(cancelled) }
-        let missing = ControlError("the transcript cannot be read")
-        guard let since else {
-            switch TranscriptReader.readPage(path: path, tail: limit, isCancelled: { Task.isCancelled }, onDecode: { decoded.add() }) {
-            case .missing: return .failure(missing)
-            case .cancelled: return .failure(cancelled)
-            case .page(let entries, let next):
-                return .success(.object(["entries": .array(entries.map(entryJSON)), "next": .number(Double(next))]))
-            }
-        }
-        var tail = TranscriptTail(path: path, pageBytes: transcriptPage)
-        tail.chunkBytes = transcriptChunk
-        tail.maxLine = transcriptChunk
-        var sb = stat()
-        guard stat(path, &sb) == 0 else { return .failure(missing) }
-        let size = UInt64(max(0, sb.st_size))
-        guard since <= size else { return .failure(ControlError("since is past the transcript's end (\(size) bytes)")) }
-        var b = LineBuffer(at: since, maxLine: transcriptChunk)
-        guard let d = tail.read(since..<min(size, since + UInt64(transcriptChunk))) else { return .failure(missing) }
-        let lines = b.feed(d, at: since)
-        // shortcut: a line longer than one chunk is stepped over by bytes; its rest decodes as one unreadable entry.
-        var end = lines.isEmpty && d.count == transcriptChunk ? since + UInt64(d.count) : since
-        var picked: [[ControlJSON]] = []
-        var count = 0, chars = 0
-        for l in lines {
-            guard count < limit, chars < transcriptMaxChars else { break }
-            guard !Task.isCancelled else { return .failure(cancelled) }
-            decoded.add()
-            let e = TranscriptReader.entries(l).map(entryJSON)   // #2727: the engine's line decoder, one for tail and since
-            picked.append(e)
-            count += e.count
-            for case .object(let o) in e { if case .string(let t)? = o["text"] { chars += t.count } }
-            end = l.range.upperBound + 1
-        }
-        return .success(.object(["entries": .array(Array(picked.joined())), "next": .number(Double(end))]))
+        DCHControl.readTranscript(path: path, since: since, limit: limit)
     }
 
-    /// One entry as {at, kind, text?, error?}.
-    nonisolated static func entryJSON(_ e: TranscriptEntry) -> ControlJSON {
-        var o: [String: ControlJSON] = ["at": .number(Double(e.at)), "kind": .string(e.kind)]
-        if let text = e.text { o["text"] = .string(text) }
-        if e.error { o["error"] = .bool(true) }
-        return .object(o)
-    }
+    /// One entry as {at, kind, text?, error?}. #2736: DCHControl.entryJSON.
+    nonisolated static func entryJSON(_ e: TranscriptEntry) -> ControlJSON { DCHControl.entryJSON(e) }
 
     nonisolated static func describe(_ item: DecodedEntry.Item) -> (kind: String, text: String?, error: Bool)? {
         TranscriptReader.describe(item)   // #2726: moved to ProsperDCH, shared with TranscriptReader.entries
@@ -309,9 +209,6 @@ extension ControlRegistry {
             throw ControlError("this command awaits its answer: send it through the control channel")
         }
         func timeout(_ d: Double) -> ControlArg { ControlArg(type: "number", summary: "seconds, 1 to 60, default \(Int(d))") }
-        r.register(ControlCommand(name: "sessions.get",
-                                  summary: "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor).",
-                                  args: ["name": name], mutates: false) { _, a in try ControlSessionsRead.get(a) })
         r.register(ControlCommand(
             name: "sessions.wait",
             summary: "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once.",
@@ -326,13 +223,5 @@ extension ControlRegistry {
             args: ["name": name, "lines": ControlArg(type: "number", summary: "last lines, 60 when absent (1-500)"),
                    "timeout": timeout(ControlSessionsRead.readTimeout)],
             mutates: false, run: awaits, runAsync: { _, a in try await ControlSessionsRead.screen(a) }))
-        r.register(ControlCommand(
-            name: "sessions.transcript",
-            summary: "A Claude Code session's transcript entries.",
-            args: ["name": name,
-                   "since": ControlArg(type: "number", summary: "byte offset: an earlier reply's next; the last entries when absent"),
-                   "limit": ControlArg(type: "number", summary: "entries, 50 when absent (1-200)"),
-                   "timeout": timeout(ControlSessionsRead.readTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await ControlSessionsRead.transcript(a) }))
     }
 }

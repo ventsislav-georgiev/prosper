@@ -39,14 +39,14 @@
   },
   {
    "name": "timeout-range",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
-   "old": "guard t.isFinite, t >= 1, t <= ControlXray.maxTimeout else",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "guard t.isFinite, t >= 1, t <= maxTimeout else",
    "new": "guard t.isFinite, t > 0 else",
    "expect": "killed"
   },
   {
    "name": "whole-fraction",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "guard n.isFinite, n.rounded() == n, n >=",
    "new": "guard n.isFinite, n >=",
    "expect": "killed"
@@ -67,7 +67,7 @@
   },
   {
    "name": "offmain-no-cancel",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "return await withTaskCancellationHandler { await t.value } onCancel: { t.cancel() }",
    "new": "return await t.value",
    "expect": "killed"
@@ -81,7 +81,7 @@
   },
   {
    "name": "since-next",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "            end = l.range.upperBound + 1\n",
    "new": "",
    "expect": "killed"
@@ -102,7 +102,7 @@
   },
   {
    "name": "pr-url",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "\"url\": p.pullURL.map { .string($0.absoluteString) } ?? .null",
    "new": "\"url\": .string(p.url)",
    "expect": "killed"

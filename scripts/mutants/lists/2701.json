@@ -2,16 +2,104 @@
  "entry": 2701,
  "filter": "ClipboardTargetTests|PerfSignpostTests|ExtensionReservedIDTests|ProsperEngineTargetTests",
  "mutants": [
-  {"name": "C1-install-not-called", "file": "app/Sources/ProsperApp/AppDelegate.swift", "old": "        ClipboardSeams.install()\n", "new": "        // ClipboardSeams.install()\n", "expect": "killed", "filter": "ClipboardTargetTests/testAppDelegateInstallsTheSeamAtLaunch", "note": "the call is gone from the launch path"},
-  {"name": "C2-key-seam-not-inert", "file": "app/Sources/ProsperClipboard/ClipboardServices.swift", "old": "static var deviceFileKey: KeySource = { throw DeviceSecretUnavailable() }", "new": "static var deviceFileKey: KeySource = { SymmetricKey(size: .bits256) }", "expect": "killed", "filter": "ClipboardTargetTests/testTheKeySeamIsInertUntilTheAppSetsIt", "note": "an unset seam hands out a key instead of throwing"},
-  {"name": "C3-install-sets-inert-key", "file": "app/Sources/ProsperApp/Clipboard/ClipboardSeams.swift", "old": "ClipboardCrypto.deviceFileKey = { try ClipboardCrypto.fileKey(DatabaseKey.keyFileURL) }", "new": "ClipboardCrypto.deviceFileKey = { throw ClipboardCrypto.DeviceSecretUnavailable() }", "expect": "killed", "filter": "ClipboardTargetTests/testInstallHandsTheAppsFileKeyToTheTarget", "note": "install() no longer hands over the app's file key"},
-  {"name": "C4-saved-restore-dropped", "file": "app/Sources/ProsperApp/Clipboard/ClipboardSeams.swift", "old": "            ClipboardCrypto.deviceFileKey = deviceFileKey\n", "new": "", "expect": "killed", "filter": "ClipboardTargetTests/testSavedRestoresTheSeam", "note": "Saved.restore() leaves the installed seam in place"},
-  {"name": "C5-target-gains-dch", "file": "app/Package.swift", "old": "name: \"ProsperClipboard\",\n            dependencies: [\"ProsperEngineKernel\", .product(", "new": "name: \"ProsperClipboard\",\n            dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(", "expect": "killed", "filter": "ClipboardTargetTests/testThePackageWiresProsperClipboardAsAnInternalTarget", "note": "the dependency list is exact"},
-  {"name": "C6-umbrella-drops-clipboard", "file": "app/Package.swift", "old": "\"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\"]\n", "new": "\"ProsperLauncher\", \"ProsperSnippets\"]\n", "expect": "killed", "filter": "ProsperEngineTargetTests|ClipboardTargetTests/testThePackageWiresProsperClipboardAsAnInternalTarget", "note": "the umbrella no longer names it"},
-  {"name": "C7-target-declares-public", "file": "app/Sources/ProsperClipboard/ScreenGate.swift", "old": "package struct ScreenGate: Equatable {", "new": "public struct ScreenGate: Equatable {", "expect": "killed", "filter": "ClipboardTargetTests/testProsperClipboardDeclaresNothingPublic", "note": "package access, not public"},
-  {"name": "C8-target-imports-swiftui", "file": "app/Sources/ProsperClipboard/ScreenGate.swift", "old": "import AppKit\n", "new": "import AppKit\nimport SwiftUI\n", "expect": "killed", "filter": "ClipboardTargetTests/testProsperClipboardImportsNoSwiftUIAndNoApp", "note": "ProsperClipboard builds without SwiftUI"},
-  {"name": "C9-engine-makes-clipboard-available", "file": "app/Sources/ProsperEngine/Engine.swift", "old": "        case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true\n", "new": "        case .dch, .terminal, .shortcuts, .ledger, .agentPool, .clipboard: return true\n", "expect": "killed", "filter": "ClipboardTargetTests/testTheEngineKeepsTheClipboardUnavailable", "note": "the Engine cannot start it without the app's key source"},
-  {"name": "C10-perf-scan-skips-clipboard", "file": "app/Tests/ProsperAppTests/PerfSignpostTests.swift", "old": ".filter { $0.pathExtension == \"swift\" }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")", "new": ".filter { $0.pathExtension == \"swift\" && !$0.path.contains(\"/Sources/ProsperClipboard/\") }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")", "expect": "killed", "filter": "PerfSignpostTests", "note": "#2701 the scan reads ProsperClipboard"},
-  {"name": "C11-reserved-scan-skips-clipboard", "file": "app/Tests/ProsperAppTests/ExtensionReservedIDTests.swift", "old": ".filter { $0.pathExtension == \"swift\" }\n        XCTAssertTrue(clipboard.contains", "new": ".filter { $0.pathExtension == \"swift\" && false }\n        XCTAssertTrue(clipboard.contains", "expect": "killed", "filter": "ExtensionReservedIDTests", "note": "the scan read ProsperClipboard's sources"}
+  {
+   "name": "C1-install-not-called",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ClipboardSeams.install()\n",
+   "new": "        // ClipboardSeams.install()\n",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testAppDelegateInstallsTheSeamAtLaunch",
+   "note": "the call is gone from the launch path"
+  },
+  {
+   "name": "C2-key-seam-not-inert",
+   "file": "app/Sources/ProsperClipboard/ClipboardServices.swift",
+   "old": "static var deviceFileKey: KeySource = { throw DeviceSecretUnavailable() }",
+   "new": "static var deviceFileKey: KeySource = { SymmetricKey(size: .bits256) }",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testTheKeySeamIsInertUntilTheAppSetsIt",
+   "note": "an unset seam hands out a key instead of throwing"
+  },
+  {
+   "name": "C3-install-sets-inert-key",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardSeams.swift",
+   "old": "ClipboardCrypto.deviceFileKey = { try ClipboardCrypto.fileKey(DatabaseKey.keyFileURL) }",
+   "new": "ClipboardCrypto.deviceFileKey = { throw ClipboardCrypto.DeviceSecretUnavailable() }",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testInstallHandsTheAppsFileKeyToTheTarget",
+   "note": "install() no longer hands over the app's file key"
+  },
+  {
+   "name": "C4-saved-restore-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardSeams.swift",
+   "old": "            ClipboardCrypto.deviceFileKey = deviceFileKey\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testSavedRestoresTheSeam",
+   "note": "Saved.restore() leaves the installed seam in place"
+  },
+  {
+   "name": "C5-target-gains-dch",
+   "file": "app/Package.swift",
+   "old": "name: \"ProsperClipboard\",\n            dependencies: [\"ProsperEngineKernel\", .product(",
+   "new": "name: \"ProsperClipboard\",\n            dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testThePackageWiresProsperClipboardAsAnInternalTarget",
+   "note": "the dependency list is exact"
+  },
+  {
+   "name": "C6-umbrella-drops-clipboard",
+   "file": "app/Package.swift",
+   "old": "\"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", \"ProsperControl\"]\n",
+   "new": "\"ProsperLauncher\", \"ProsperSnippets\", \"ProsperControl\"]\n",
+   "expect": "killed",
+   "filter": "ProsperEngineTargetTests|ClipboardTargetTests/testThePackageWiresProsperClipboardAsAnInternalTarget",
+   "note": "the umbrella no longer names it"
+  },
+  {
+   "name": "C7-target-declares-public",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "package struct ScreenGate: Equatable {",
+   "new": "public struct ScreenGate: Equatable {",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testProsperClipboardDeclaresNothingPublic",
+   "note": "package access, not public"
+  },
+  {
+   "name": "C8-target-imports-swiftui",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "import AppKit\n",
+   "new": "import AppKit\nimport SwiftUI\n",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testProsperClipboardImportsNoSwiftUIAndNoApp",
+   "note": "ProsperClipboard builds without SwiftUI"
+  },
+  {
+   "name": "C9-engine-makes-clipboard-available",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true\n",
+   "new": "        case .dch, .terminal, .shortcuts, .ledger, .agentPool, .clipboard: return true\n",
+   "expect": "killed",
+   "filter": "ClipboardTargetTests/testTheEngineKeepsTheClipboardUnavailable",
+   "note": "the Engine cannot start it without the app's key source"
+  },
+  {
+   "name": "C10-perf-scan-skips-clipboard",
+   "file": "app/Tests/ProsperAppTests/PerfSignpostTests.swift",
+   "old": ".filter { $0.pathExtension == \"swift\" }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")",
+   "new": ".filter { $0.pathExtension == \"swift\" && !$0.path.contains(\"/Sources/ProsperClipboard/\") }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")",
+   "expect": "killed",
+   "filter": "PerfSignpostTests",
+   "note": "#2701 the scan reads ProsperClipboard"
+  },
+  {
+   "name": "C11-reserved-scan-skips-clipboard",
+   "file": "app/Tests/ProsperAppTests/ExtensionReservedIDTests.swift",
+   "old": ".filter { $0.pathExtension == \"swift\" }\n        XCTAssertTrue(clipboard.contains",
+   "new": ".filter { $0.pathExtension == \"swift\" && false }\n        XCTAssertTrue(clipboard.contains",
+   "expect": "killed",
+   "filter": "ExtensionReservedIDTests",
+   "note": "the scan read ProsperClipboard's sources"
+  }
  ]
 }
