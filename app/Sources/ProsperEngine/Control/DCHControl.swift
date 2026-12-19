@@ -625,10 +625,16 @@ package struct EngineDCHControlPort: DCHControlPort {
     /// #2737: the engine's dch runs (xray.search, sessions.screen) and its dch version; rows put fakes.
     package let run: DCHControl.Run
     package let version: @Sendable (_ path: String) -> [Int]?
+    /// #2756: the clock xray.recap's default `since` reads (24 h before it); rows fix it.
+    package let now: @Sendable () -> Date
+    /// #2756: an X-ray read's argv, no-answer text and parse (DCHControl.xrayForm); rows wrap the parse.
+    package let form: @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm?
 
     package init(state: EngineControlState, run: @escaping DCHControl.Run = DCHControl.coldRun,
-                 version: @escaping @Sendable (_ path: String) -> [Int]? = DCHControl.probedVersion) {
-        (self.state, self.run, self.version) = (state, run, version)
+                 version: @escaping @Sendable (_ path: String) -> [Int]? = DCHControl.probedVersion,
+                 now: @escaping @Sendable () -> Date = { Date() },
+                 form: @escaping @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm? = { DCHControl.xrayForm($0, $1, since: $2) }) {
+        (self.state, self.run, self.version, self.now, self.form) = (state, run, version, now, form)
     }
 
     @MainActor private func sessions() throws -> [AgentSession] {
@@ -652,11 +658,30 @@ package struct EngineDCHControlPort: DCHControlPort {
         return try await DCHControl.transcript(s, args, within: DCHControl.deadline)
     }
 
-    /// The X-ray parsers (chapters, memory, recap) and the target resolver are still Prosper's (PA:AgentWindow); until
-    /// they move to ProsperDCH an engine refuses these reads by name once DCH is started.
+    /// #2756: the four X-ray reads over the port's run, answered as the app's ControlXrayReads answers them (one form,
+    /// shaper and exit reading: DCHControl+XrayReads.swift). The target (a "-x" name refused before any run), `since`
+    /// and `timeout` are read first; under the deadline the probed version passes recap's 1.113.0 check, then the
+    /// X-ray gate (XrayTabs, the app's refusal text), and one cold dch run (D9: no warm runner) in the target's socket
+    /// dir (the default one for a remote "host:name") is parsed off main.
     @MainActor package func xray(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON {
-        _ = try sessions()
-        throw ControlError("\(command) is not in the engine yet: its reader is still Prosper's")
+        let s = try DCHControl.xrayTarget(args, in: try sessions())
+        guard let t = XrayTarget.of(key: s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
+        let recap = command == "xray.recap"
+        let since = try recap ? DCHControl.sinceDate(args, now: now) : Date(timeIntervalSince1970: 0)
+        let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
+        guard let form = self.form(command, t, since) else { throw ControlError("unknown X-ray read \(command)") }
+        let run = self.run, probe = self.version, path = state.dchPath
+        let dir = t.dir ?? DchCommand.defaultSocketDir, remote = t.dir == nil
+        return try await DCHControl.deadline(wait, DCHControl.timedOut(command, wait)) {
+            let version = await Task.detached(priority: .userInitiated) { probe(path) }.value
+            // the app's order: recap's own minimum first (ControlXrayReads.recap), then the X-ray gate (ControlXray.reader)
+            if recap, !XrayRecap.supported(version) { return .failure(ControlError(DCHControl.recapNeeds)) }
+            if let why = XrayTabs.gate(version.map { DchCommand.Binary(path: path, version: $0) }).refusal { return .failure(ControlError(why)) }
+            let r = await run(path, form.argv, dir, nil)
+            let out = r.out, parse = form.parse
+            let json = r.status == 0 ? await Task.detached(priority: .userInitiated) { parse(out) }.value : nil
+            return DCHControl.readAnswer(r.status, json, failed: form.failed, unreached: DCHControl.unreached(r.status, remote: remote))
+        }
     }
 
     /// #2737: the session found by name once, then followed by its key over the feed's landed lists (`rows`: the

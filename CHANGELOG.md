@@ -50,6 +50,9 @@ tag from the now-released section and put it on the new top draft.
   (#2741)
 - ProsperEngine: the engine's ctl reads reply at their deadline even when a read is stuck, cancel their dch run,
   and refuse a flag-like session name for `sessions.screen`, as Prosper does. (#2743)
+- ProsperEngine: the engine answers `xray.chapters`, `xray.tasks`, `xray.memory` and `xray.recap` itself, with the
+  replies Prosper gives (one dch run per call). It also starts and stops sessions (`sessions.new` with a name, and
+  `sessions.stop`) and sends `sessions.say`; the other session commands answer "not in the engine yet". (#2738, #2756)
 
 ## v2.202.0
 

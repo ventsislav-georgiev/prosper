@@ -1,6 +1,6 @@
 {
  "entry": "1860",
- "filter": "ControlXrayReadsTests",
+ "filter": "ControlXrayReadsTests|EngineControlTests",
  "mutants": [
   {
    "name": "M-argv",
@@ -11,28 +11,28 @@
   },
   {
    "name": "M-bodyCap",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "$0.unicodeScalars.prefix(ControlXray.snippetCap)) }",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "$0.unicodeScalars.prefix(snippetCap)) }",
    "new": "$0.unicodeScalars.prefix(100000)) }",
    "expect": "killed"
   },
   {
    "name": "M-chapterCap",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "list.suffix(ControlXray.maxRows).map",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "list.suffix(maxRows).map",
    "new": "list.map",
    "expect": "killed"
   },
   {
    "name": "M-clean",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
    "old": "s.map { .string(OutsideText.shown($0, max: max)) } ?? .null",
    "new": "s.map { .string($0) } ?? .null",
    "expect": "killed"
   },
   {
    "name": "M-noPath",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
    "old": "\"id\": str(i.id, 64),",
    "new": "\"path\": .string(i.path), \"id\": str(i.id, 64),",
    "expect": "killed"
@@ -46,28 +46,28 @@
   },
   {
    "name": "M-sinceRange",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
    "old": "s.isFinite, s >= 0, s <= 1e10 else",
    "new": "true else",
    "expect": "killed"
   },
   {
    "name": "M-status",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "            case 6: return .failure(ControlError(refused))\n",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "        case 6: return .failure(ControlError(refused))\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M-taskCap",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "all.prefix(ControlXray.maxRows).map { k",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "all.prefix(maxRows).map { k",
    "new": "all.map { k",
    "expect": "killed"
   },
   {
    "name": "M-taskOrder",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
    "old": "t.groups.flatMap(\\.tasks)",
    "new": "t.tasks",
    "expect": "killed"
@@ -95,29 +95,29 @@
   },
   {
    "name": "M-chapterRows",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
    "old": "XrayChapters.parse(data).map(chaptersJSON)",
    "new": "XrayChapters.parse(data).map { chaptersJSON(Array($0.reversed())) }",
    "expect": "killed"
   },
   {
    "name": "M-recapRows",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "let refs = r.refs.prefix(ControlXray.maxRows).map",
-   "new": "let refs = r.refs.reversed().prefix(ControlXray.maxRows).map",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "let refs = r.refs.prefix(maxRows).map",
+   "new": "let refs = r.refs.reversed().prefix(maxRows).map",
    "expect": "killed"
   },
   {
    "name": "M-recapRefCap",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": "let refs = r.refs.prefix(ControlXray.maxRows).map",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "let refs = r.refs.prefix(maxRows).map",
    "new": "let refs = r.refs.map",
    "expect": "killed"
   },
   {
    "name": "M-recapRefMore",
-   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
-   "old": " || r.refs.count > ControlXray.maxRows",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": " || r.refs.count > maxRows",
    "new": "",
    "expect": "killed"
   }

@@ -1,0 +1,54 @@
+{
+ "entry": "2756",
+ "filter": "EngineControlXrayReadsTests",
+ "mutants": [
+  {
+   "name": "G-noGate",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            if let why = XrayTabs.gate(version.map { DchCommand.Binary(path: path, version: $0) }).refusal { return .failure(ControlError(why)) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "the engine reads with a dch below 1.78.0: testADchBelowTheXrayMinimumIsRefusedWithNoRun"
+  },
+  {
+   "name": "G-noFlagCheck",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "guard let t = XrayTarget.of(key: s.key) else { throw ControlError(\"\\(s.name) has no X-ray (dch reads its name as a flag)\") }",
+   "new": "let t = XrayTarget(name: s.key.name, dir: s.key.dir)",
+   "expect": "killed",
+   "note": "a -x session runs dch: testAFlagNamedSessionIsRefusedWithNoRun"
+  },
+  {
+   "name": "G-settles",
+   "file": "app/Sources/ProsperApp/Control/ControlXrayReads.swift",
+   "old": "return try await ControlXray.within(wait, cmd, settles: false, work)",
+   "new": "return try await ControlXray.within(wait, cmd, settles: true, work)",
+   "expect": "killed",
+   "note": "the app reply waits for a stuck run: testAStuckReadAnswersAtItsDeadline"
+  },
+  {
+   "name": "G-parseOnMain",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "await Task.detached(priority: .userInitiated) { parse(out) }.value",
+   "new": "parse(out)",
+   "expect": "killed",
+   "note": "the engine parses on main: testEachParseRunsOffMain"
+  },
+  {
+   "name": "G-noRecapCheck",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            if recap, !XrayRecap.supported(version) { return .failure(ControlError(DCHControl.recapNeeds)) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "recap runs on dch 1.112.0: testRecapBelow1113OrWithNoVersionIsRefusedWithNoRun"
+  },
+  {
+   "name": "G-remoteDir",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let dir = t.dir ?? DchCommand.defaultSocketDir, remote = t.dir == nil",
+   "new": "let dir = s.key.dir, remote = t.dir == nil",
+   "expect": "killed",
+   "note": "a remote read runs in its @host dir: testARemoteReadRunsHostNameInTheDefaultDir"
+  }
+ ]
+}

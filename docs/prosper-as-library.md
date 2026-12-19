@@ -179,6 +179,13 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   `standard()` sets "agent control is off in Settings", Prosper's text since #1808. `describe` is registered by
   ProsperControl's `registerDescribe`, and `Fixtures/ctl-describe.json` pins `standard().describe` for every later
   move.
+- **X-ray reads in the engine (#2756).** An engine answers `xray.chapters`, `xray.tasks`, `xray.memory` and
+  `xray.recap` itself: the reply shapers, texts and exit reading are `DCHControl`'s
+  (ProsperEngine/Control/DCHControl+XrayReads.swift), and Prosper's `ControlXrayReads` forwards to them, so both
+  answer the same bytes. The engine applies the same X-ray gate (dch 1.78.0, recap 1.113.0) to its probed version.
+  It reads with one cold `dch --xray` run per call, a remote session included; Prosper reads a remote one through the
+  drawer's warm `--requests` runner. The replies are the same, only the latency differs; a warm runner for hosts is
+  separate work.
 
 #### The extension host and Lua
 

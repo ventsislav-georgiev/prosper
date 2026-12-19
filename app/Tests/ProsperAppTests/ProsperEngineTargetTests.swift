@@ -126,7 +126,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertTrue(tests.1.contains(#""ProsperEngine","#), "the rows import the umbrella")
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
         XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir).sorted(),
-                       ["DCHControl.swift", "DCHControlSessions.swift", "Engine.swift"])   // #2736: Control/; #2738: DCHControlSessions
+                       ["DCHControl+XrayReads.swift", "DCHControl.swift", "DCHControlSessions.swift", "Engine.swift"])   // #2736: Control/; #2738: DCHControlSessions; #2756: DCHControl+XrayReads
     }
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
@@ -157,6 +157,13 @@ final class ProsperEngineTargetTests: XCTestCase {
         let sessionImports = ImportScan.modules(in: sessions)
         XCTAssertEqual(sessionImports.count, 4, "DCHControlSessions' imports were read")
         XCTAssertEqual(sessionImports.filter { !allowed.contains($0) }, [], "DCHControlSessions imports the kernel, DCH and ProsperControl only")
+        // #2756: Control/DCHControl+XrayReads.swift too.
+        let reads = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl+XrayReads.swift"), encoding: .utf8))
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(reads), [], "DCHControl+XrayReads is package until phase 6")
+        XCTAssertEqual(reads.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControl+XrayReads")
+        let readImports = ImportScan.modules(in: reads)
+        XCTAssertEqual(readImports.count, 4, "DCHControl+XrayReads' imports were read")
+        XCTAssertEqual(readImports.filter { !allowed.contains($0) }, [], "DCHControl+XrayReads imports the kernel, DCH and ProsperControl only")
         var imports: [String] = [], seen = 0
         for name in ImportScan.modules(in: text) {
             seen += 1
