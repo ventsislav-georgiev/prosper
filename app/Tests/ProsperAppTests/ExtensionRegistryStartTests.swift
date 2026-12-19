@@ -23,10 +23,13 @@ final class ExtensionRegistryStartTests: XCTestCase {
         function on_launch() host.notify("launch", "") end
         function on_timer() host.notify("timer", "") end
         function on_watch() host.notify("watch", "") end
+        function clock_ping() return "pong" end
         """
 
     private var savedInvoke: ((String, String, String, FSWatchRun) -> Void)?
     private var started: [ExtensionRegistry] = []
+    /// The folder of the last fixture registry() built (a second registry over the same folders reads its state).
+    private var lastRoot: URL?
 
     override func setUp() async throws {
         savedInvoke = ExtensionFSWatch.shared.invoke
@@ -40,8 +43,10 @@ final class ExtensionRegistryStartTests: XCTestCase {
 
     /// A registry over a tempDir holding one bundled fixture that answers the launch, a timer and a watch with a
     /// notify (LaunchRecordingServices records the titles). Not discovered: `start()` does that.
-    private func registry(_ services: LaunchRecordingServices, id: String = "com.example.clock") throws -> ExtensionRegistry {
+    private func registry(_ services: any ExtensionHostServices, id: String = "com.example.clock", host: String = "",
+                          lua: String = ExtensionRegistryStartTests.lua) throws -> ExtensionRegistry {
         let root = tempDir("registry-start")
+        lastRoot = root
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let dir = root.appendingPathComponent("system/\(id)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -58,6 +63,7 @@ final class ExtensionRegistryStartTests: XCTestCase {
         [extension.host]
         min_version = "2.0.0"
         api_level = 1
+        \(host)
 
         [extension.entry]
         main = "init.lua"
@@ -65,8 +71,14 @@ final class ExtensionRegistryStartTests: XCTestCase {
         [[contributes.events]]
         event = "system.launch"
         handler = "on_launch"
+
+        [[contributes.commands]]
+        id = "clock.ping"
+        title = "Ping"
+        description = "Answers pong"
+        mode = "no-view"
         """.write(to: dir.appendingPathComponent("extension.toml"), atomically: true, encoding: .utf8)
-        try Self.lua.write(to: dir.appendingPathComponent("init.lua"), atomically: true, encoding: .utf8)
+        try lua.write(to: dir.appendingPathComponent("init.lua"), atomically: true, encoding: .utf8)
         return ExtensionRegistry(systemDir: root.appendingPathComponent("system", isDirectory: true),
                                  userDir: root.appendingPathComponent("user", isDirectory: true),
                                  hostVersion: "2.0.0", defaults: scratchDefaults("registry-start"), services: services)
@@ -78,15 +90,15 @@ final class ExtensionRegistryStartTests: XCTestCase {
     }
 
     /// Polls `titles` for `title` (a ceiling, not a wait: it returns on the first sight).
-    private func waitFor(_ title: String, in services: LaunchRecordingServices, seconds: Double = 30,
+    private func waitFor(_ title: String, in services: LaunchRecordingServices, count: Int = 1, seconds: Double = 30,
                          poke: (() -> Void)? = nil) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
-            if services.titles.contains(title) { return true }
+            if services.titles.filter({ $0 == title }).count >= count { return true }
             poke?()
             try? await Task.sleep(nanoseconds: 200_000_000)
         }
-        return services.titles.contains(title)
+        return services.titles.filter { $0 == title }.count >= count
     }
 
     /// start(): discovered, the launch sent, a fired timer reaches the extension's handler through the scheduler's
@@ -155,6 +167,178 @@ final class ExtensionRegistryStartTests: XCTestCase {
         XCTAssertTrue(a.record(id: "com.example.clock")?.isLive == true, "stop() keeps the enabled and trusted state")
         XCTAssertNoThrow(try start(b, later), "the slot is free after stop()")
         XCTAssertTrue(later.deliver != nil, "the second registry wired its scheduler")
+    }
+
+    // MARK: #2762: stop() tears down what the extensions started; a restart brings it back
+
+    /// The menu-bar item store as Prosper's services keep it (LiveExtensionHostServices: menubarSet adds,
+    /// resetResources removes the extension's items through ExtensionMenuBar.removeAll); a recorder, no status item.
+    private final class MenuBarRecordingServices: ExtensionHostServicesForwarding, @unchecked Sendable {
+        let base: any ExtensionHostServices
+        private let lock = NSLock()
+        private var _items: Set<String> = []
+        init(_ base: LaunchRecordingServices) { self.base = base }
+        var items: Set<String> { lock.withLock { _items } }
+        func menubarSet(extensionID: String, id: String, json: String) {
+            lock.withLock { _ = _items.insert("\(extensionID)/\(id)") }
+        }
+        func resetResources(extensionID: String) {
+            lock.withLock { _items = _items.filter { !$0.hasPrefix(extensionID + "/") } }
+            base.resetResources(extensionID: extensionID)
+        }
+    }
+
+    /// stop(): the extension's menu-bar items go, its VM goes and is not built again while stopped, and no event is
+    /// delivered (its handler would notify). The enabled and trusted state stays.
+    func testStopRemovesMenuBarItemsAndBuildsNoVMOrDeliveryWhileStopped() async throws {
+        let recorder = LaunchRecordingServices(), services = MenuBarRecordingServices(recorder)
+        let timers = TimerScheduler(store: MemoryStore())
+        let reg = try registry(services)
+        try start(reg, timers)
+        let launched = await waitFor("launch", in: recorder)
+        XCTAssertTrue(launched)
+        services.menubarSet(extensionID: "com.example.clock", id: "clock", json: "{}")   // as its host.menubar.set does
+        XCTAssertEqual(services.items, ["com.example.clock/clock"])
+        _ = reg.callExtensionString(extensionID: "com.example.clock", function: "on_watch", arg: "")
+        XCTAssertTrue(reg.record(id: "com.example.clock")?.runtime != nil, "a main-lane call built the VM")
+
+        reg.stop()
+        XCTAssertTrue(reg.isStopped)
+        XCTAssertTrue(services.items.isEmpty, "stop() removed the extension's menu-bar items")
+        XCTAssertTrue(reg.record(id: "com.example.clock")?.runtime == nil, "stop() dropped the VM")
+        XCTAssertTrue(reg.callExtensionString(extensionID: "com.example.clock", function: "on_watch", arg: "") == nil)
+        XCTAssertTrue(reg.record(id: "com.example.clock")?.runtime == nil, "no VM is built while stopped")
+        await reg.deliverEvent(extensionID: "com.example.clock", handler: "on_timer", payloadJSON: "{}")
+        XCTAssertFalse(recorder.titles.contains("timer"), "no event is delivered while stopped")
+        XCTAssertTrue(reg.record(id: "com.example.clock")?.isLive == true, "stop() keeps the enabled and trusted state")
+    }
+
+    /// The async lane: a host's invokeAsync and callExtensionStringAsync are refused while stopped (nil, as for a
+    /// disabled extension) and build no lane VM; after start() the command runs again.
+    func testStopRefusesAsyncLaneCallsAndStartRunsThemAgain() async throws {
+        let id = "com.example.clock"
+        let reg = try registry(LaunchRecordingServices()), timers = TimerScheduler(store: MemoryStore())
+        try start(reg, timers)
+        let first = await reg.invokeAsync(commandID: "clock.ping", query: "")
+        XCTAssertEqual(first, "pong", "a started registry runs the command on the lane")
+        XCTAssertTrue(reg.hasLaneVM(id), "the lane VM is built")
+
+        reg.stop()
+        XCTAssertFalse(reg.hasLaneVM(id), "stop() dropped the lane VM")
+        let refused = await reg.invokeAsync(commandID: "clock.ping", query: "")
+        XCTAssertTrue(refused == nil, "invokeAsync is refused while stopped")
+        let refusedCall = await reg.callExtensionStringAsync(extensionID: id, function: "clock_ping", args: [""])
+        XCTAssertTrue(refusedCall == nil, "callExtensionStringAsync is refused while stopped")
+        XCTAssertFalse(reg.hasLaneVM(id), "no lane VM is built while stopped")
+
+        try start(reg, timers)
+        let again = await reg.invokeAsync(commandID: "clock.ping", query: "")
+        XCTAssertEqual(again, "pong", "start() runs the command again")
+    }
+
+    /// The event-tap VM (EventTapHost's resident one): after stop() the re-probe that resetResources runs in Prosper
+    /// (refreshIfDeclares) drops the gates and builds no VM, a keystroke dispatch builds none either, and a start()
+    /// serves the tap again. EventTapHost.shared is pointed at a scratch registry and given back; no CGEventTap exists
+    /// here (onActiveChanged, which reconciles the real tap, is nil for the row).
+    func testStopEndsTheEventTapVMAndStartServesItAgain() async throws {
+        let tap = EventTapHost.shared
+        let savedRegistry = tap.registry, savedActive = tap.onActiveChanged
+        tap.onActiveChanged = nil
+        let emptyRoot = tempDir("registry-start-empty")
+        addTeardownBlock { try? FileManager.default.removeItem(at: emptyRoot) }
+        let empty = ExtensionRegistry(systemDir: emptyRoot.appendingPathComponent("system", isDirectory: true),
+                                      userDir: emptyRoot.appendingPathComponent("user", isDirectory: true),
+                                      hostVersion: "2.0.0", defaults: scratchDefaults("registry-start-empty"))
+        defer {
+            tap.registry = empty; tap.refresh()   // no declaring extension: the gates drop, whatever the row left
+            tap.registry = savedRegistry; tap.onActiveChanged = savedActive
+        }
+        let id = "com.example.taps"
+        let reg = try registry(LaunchRecordingServices(), id: id, host: "event_taps = true", lua: """
+            function on_launch() end
+            function hs_eventtap_probe() return "keyDown" end
+            function hs_eventtap_dispatch() return "false" end
+            """)
+        let timers = TimerScheduler(store: MemoryStore())
+        try start(reg, timers)
+        tap.registry = reg
+        tap.refresh()
+        XCTAssertTrue(tap.wantsKeyDown, "the probe found a running keyDown tap")
+        XCTAssertTrue(reg.record(id: id)?.runtime != nil, "the event-tap VM is resident")
+
+        reg.stop()
+        tap.refreshIfDeclares(extensionID: id)
+        XCTAssertFalse(tap.isActive, "the stopped registry serves no tap")
+        XCTAssertFalse(tap.handleKeyDown(keyCode: 0, cmd: false, alt: false, ctrl: false, shift: false, fn: false))
+        XCTAssertTrue(reg.record(id: id)?.runtime == nil, "no event-tap VM is built while stopped")
+
+        try start(reg, timers)
+        tap.refresh()
+        XCTAssertTrue(tap.wantsKeyDown, "start() serves the tap again")
+        XCTAssertTrue(reg.record(id: id)?.runtime != nil)
+    }
+
+    /// Resident helpers: a stopped registry wants none, so the reconcile Prosper runs on the change stop() sends
+    /// (ExtensionXPCService.refresh) stops the running one with reason quit; a start() wants it again. The supervisor
+    /// is HelperRig's (a fake launcher: no process is started); the grant and identity stay through the stop.
+    func testStopWantsNoHelperAndStartWantsItAgain() async throws {
+        let rig = try HelperRig(self)
+        let reg = try registry(LaunchRecordingServices())
+        let timers = TimerScheduler(store: MemoryStore())
+        try start(reg, timers)
+        let d = scratchDefaults("registry-start-helper")
+        reg.grantStore = ExtensionGrantStore(defaults: d, center: NotificationCenter())
+        let ids = ModeBIdentityStore(store: d, center: NotificationCenter())
+        var identity = HelperRig.pinned
+        identity.native = ModeBNativeManifest(title: "Board", grantNames: ["system.helper"], apiLevel: 2, trusted: true,
+                                              helper: HelperRig.rel, appPath: rig.app.path)
+        ids.set(identity, for: HelperRig.ext)
+        let holder = try XCTUnwrap(reg.nativeOnlyRecords(ids).first?.holder)
+        XCTAssertTrue(reg.grantStore.setGrant(holder, .systemHelper, true))
+        XCTAssertEqual(reg.helperSpecs(ids).count, 1, "a started registry wants the helper")
+        rig.reconcile([rig.spec()]) { _ in .disable }
+        XCTAssertTrue(rig.supervisor.state(HelperRig.ext) != nil && rig.supervisor.state(HelperRig.ext) != .stopped(.quit))
+
+        reg.stop()
+        XCTAssertTrue(reg.helperSpecs(ids).isEmpty, "a stopped registry wants no helper")
+        rig.reconcile(reg.helperSpecs(ids)) { reg.helperStopReason($0, ids) }
+        XCTAssertEqual(rig.supervisor.state(HelperRig.ext), .stopped(.quit), "the helper stopped with the registry")
+        XCTAssertTrue(rig.supervisor.pid(HelperRig.ext) == nil)
+        XCTAssertTrue(reg.grantStore.isGranted(holder, .systemHelper), "stop() keeps the grant")
+
+        try start(reg, timers)
+        XCTAssertEqual(reg.helperSpecs(ids).count, 1, "start() wants the helper again")
+    }
+
+    /// Persisted state survives stop(): enabled and trusted (a fresh registry over the same folders and store reads
+    /// them), and a stored timer stays scheduled. A start() of the same registry wires delivery again: the launch is
+    /// sent a second time and a fired timer reaches the extension.
+    func testStopKeepsPersistedStateAndARestartRestoresDelivery() async throws {
+        let services = LaunchRecordingServices(), timers = TimerScheduler(store: MemoryStore())
+        let reg = try registry(services)
+        try start(reg, timers)
+        let launched = await waitFor("launch", in: services)
+        XCTAssertTrue(launched)
+        timers.schedule(extID: "com.example.clock", id: "later", every: false, seconds: 3_600, handler: "on_timer")
+        defer { timers.cancelAll(extID: "com.example.clock") }
+        XCTAssertTrue(timers.isScheduled(extID: "com.example.clock", id: "later"))
+
+        reg.stop()
+        XCTAssertTrue(timers.isScheduled(extID: "com.example.clock", id: "later"), "stop() keeps the stored timer")
+        let root = try XCTUnwrap(lastRoot)
+        let again = ExtensionRegistry(systemDir: root.appendingPathComponent("system", isDirectory: true),
+                                      userDir: root.appendingPathComponent("user", isDirectory: true), hostVersion: "2.0.0",
+                                      defaults: reg.defaults, services: LaunchRecordingServices())
+        again.discover()
+        XCTAssertTrue(again.record(id: "com.example.clock")?.isLive == true, "the stored enabled and trusted state stays")
+
+        try start(reg, timers)
+        XCTAssertFalse(reg.isStopped)
+        let relaunched = await waitFor("launch", in: services, count: 2)
+        XCTAssertTrue(relaunched, "the restart sent system.launch again")
+        timers.schedule(extID: "com.example.clock", id: "now", every: false, seconds: 0, handler: "on_timer")
+        let fired = await waitFor("timer", in: services)
+        XCTAssertTrue(fired, "a fired timer reaches the restarted registry")
     }
 
     // MARK: Source rows

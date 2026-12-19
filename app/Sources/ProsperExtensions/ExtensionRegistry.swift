@@ -230,6 +230,11 @@ package final class AsyncExtensionRuntimes: @unchecked Sendable {
     private let services: ExtensionHostServices
     private static let log = EngineHost.current.log.logger(category: "async-runtime")   // #2733: com.prosper.extensions, as in the app (ProsperEngineLog.extensionsSubsystemCategories)
 
+    /// #2762: true while the owning registry is stopped (ExtensionRegistry.isStopped sets it): every lane call
+    /// (invokeAsync, callExtensionStringAsync, the view, settings, xref and event calls) is refused, so no lane VM is
+    /// built again. Read and written on main (answer is MainActor).
+    @MainActor package var stopped = false
+
     package init(services: ExtensionHostServices) {
         self.services = services
     }
@@ -292,6 +297,7 @@ package final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// `invoke`, telling a handler that returned nil apart from one that failed (invoke reads both as nil).
     @MainActor
     package func answer(_ spec: Spec, args: [String]) async -> Answer {
+        guard !stopped else { return .failed }   // #2762: a stopped registry runs no lane call (the answer a disabled one gets)
         let queued = epoch(spec.extensionID)
         let q = lane(for: spec.extensionID)
         return await withCheckedContinuation { (cont: CheckedContinuation<Answer, Never>) in
@@ -370,6 +376,8 @@ package final class AsyncExtensionRuntimes: @unchecked Sendable {
 
     package func invalidate(id: String) { lock.lock(); cache[id] = nil; lock.unlock() }
     package func invalidateAll() { lock.lock(); cache.removeAll(); lock.unlock() }
+    /// #2762: rows only: whether `id` has a built lane VM now.
+    package func hasVM(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return cache[id] != nil }
 }
 
 /// Discovers, validates, and routes to extensions. Static-first + lazy: every
@@ -1210,6 +1218,8 @@ public final class ExtensionRegistry: ObservableObject {
         // Single chokepoint: never spawn a VM for an untrusted extension, even if a
         // caller reached here without going through the routing table.
         guard record.trusted else { throw ExtensionError.untrusted(record.id) }
+        // #2762: a stopped registry builds no VM (the event-tap probe and a keystroke dispatch included) until start().
+        guard !isStopped else { throw ExtensionError.notFound(record.id) }
         if let rt = record.runtime { return rt }
         let rt = try LuaRuntime(maxInstructions: MainThreadBudget.load, allowLoad: record.isSystem || record.trusted)
         try ExtensionHost(extensionID: record.id, services: services, callTimeout: callTimeout,
@@ -1236,6 +1246,15 @@ public final class ExtensionRegistry: ObservableObject {
     private static weak var started: ExtensionRegistry?
     /// What this registry's `start` wired, so `stop` clears the same two hooks.
     private var wired: (timers: TimerScheduler, watch: ExtensionFSWatch)?
+    /// #2762: rows only: whether the extension has a built VM on the async lane now.
+    package func hasLaneVM(_ id: String) -> Bool { asyncRuntimes.hasVM(id) }
+    /// #2762: true from `stop()` until the next `start()`. While true no VM is built (`activate`, and every async-lane
+    /// call through `AsyncExtensionRuntimes.stopped`, events included: refused as for a disabled extension) and no
+    /// resident helper is wanted (`helperSpecs`). False for a registry never stopped, so Prosper (which never calls
+    /// `stop()`) never reads it true.
+    package private(set) var isStopped = false {
+        didSet { asyncRuntimes.stopped = isStopped }   // the async lane refuses every call while stopped
+    }
 
     /// Sets the two process-wide delivery hooks to this registry: a fired `host.timer` and a `host.fs.watch` change
     /// re-invoke the extension's named handler on its serialized lane (`deliverEvent`). Prosper calls it at launch
@@ -1268,6 +1287,7 @@ public final class ExtensionRegistry: ObservableObject {
             throw ExtensionError.anotherRegistryRunning
         }
         Self.started = self
+        isStopped = false
         wired = (timers, watch)
         wireDelivery(timers: timers, watch: watch)
         discover()
@@ -1275,16 +1295,19 @@ public final class ExtensionRegistry: ObservableObject {
         broadcastEvent("system.launch")
     }
 
-    /// Ends what `start()` began, close to disabling every extension without saving it (Prosper's quit does not walk
-    /// the records; #2761 corrected this line): drops every extension's VMs (both lanes) and releases the
-    /// host resources it holds, clears the two delivery hooks and frees the process slot. Nothing is persisted: the
-    /// enabled and trusted state stays, and durable timers stay stored for the next `start()` (they are not
-    /// cancelled, as a quit keeps them; a fire while stopped has no hook and is dropped). Does nothing on a registry
-    /// that is not started. Not yet torn down here: resident helpers (ExtensionHelperSupervisor), menu-bar items and
-    /// event-tap VMs, so a host starts its registry once per process and does not stop and restart it in-process (QA
-    /// on #2760; a follow-up entry fixes this).
+    /// Ends what `start()` began and what its extensions started, as disabling every extension would at runtime,
+    /// without saving it (Prosper's quit does not walk the records; #2761 corrected this line): drops every
+    /// extension's VMs (both lanes, the event-tap VM included) and releases the host resources it holds through
+    /// `resetResources` (menu-bar items, file watches, key rules, power assertions), clears the two delivery hooks and
+    /// frees the process slot. #2762: until the next `start()` the registry is stopped (`isStopped`): no VM is built
+    /// again, no event is delivered, and resident helpers are no longer wanted (the helper reconcile stops them on
+    /// the change this sends). Nothing is persisted: the enabled, trusted and grant state stays, and durable timers
+    /// stay stored for the next `start()` (they are not cancelled, as a quit keeps them; a fire while stopped has no
+    /// hook and is dropped). A later `start()` of this registry, or of another one, brings the same set back. Does
+    /// nothing on a registry that is not started.
     public func stop() {
         guard Self.started === self else { return }
+        isStopped = true
         for record in records {
             record.runtime = nil
             asyncRuntimes.retire(id: record.id)
@@ -1296,6 +1319,7 @@ public final class ExtensionRegistry: ObservableObject {
         }
         wired = nil
         Self.started = nil
+        objectWillChange.send()   // #2762: the app's helper reconcile (ExtensionXPCService) reads the stopped state
     }
 
     // MARK: - Resident event-tap VM support (EventTapHost)

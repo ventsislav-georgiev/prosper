@@ -69,9 +69,10 @@ tag from the now-released section and put it on the new top draft.
   `ExtensionRegistry(userDir:services: MacExtensionHostServices(engine:))`, then `start()`. It can list, enable, trust and
   run extension commands, and grant or revoke the shell tier (ask the user first). Every `ExtensionHostServices`
   requirement has a default; a panel's link opens in the default browser unless the host passes its own `linkOpener`.
-  Start the registry once per process (`stop()` does not yet end helpers or menu-bar items). Not in the ProsperEngine
+  `stop()` ends its extensions' VMs, menu-bar items and timers' delivery and keeps every setting, so a host can start it
+  again (calls while stopped are refused). Not in the ProsperEngine
   umbrella; ProsperExtensionsMac links it. Link the root's ProsperExtensionKit, never also the app/ExtensionKit path
-  package. Public since this release: minor releases may add to it, not break it. (#2759, #2760, #2761)
+  package. Public since this release: minor releases may add to it, not break it. (#2759, #2760, #2761, #2762)
 - ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
   sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs

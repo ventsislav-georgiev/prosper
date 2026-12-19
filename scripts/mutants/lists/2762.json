@@ -1,0 +1,51 @@
+{
+  "entry": 2762,
+  "filter": "ExtensionRegistryStartTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_helpers_still_wanted_while_stopped",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+      "old": "        guard !isStopped else { return [] }   // #2762: a stopped registry wants no helper; start() wants them again\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopWantsNoHelperAndStartWantsItAgain",
+      "note": "a stopped registry still wants the helper: helperSpecs is not empty after stop() and the fake supervisor keeps it running"
+    },
+    {
+      "name": "m2_menu_bar_items_left",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "            services.resetResources(extensionID: record.id)\n        }\n        if let wired {\n",
+      "new": "        }\n        if let wired {\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopRemovesMenuBarItemsAndBuildsNoVMOrDeliveryWhileStopped",
+      "note": "stop() no longer releases host resources: the recorder still holds the extension's menu-bar item"
+    },
+    {
+      "name": "m3_stop_clears_enabled_flags",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        isStopped = true\n        for record in records {\n",
+      "new": "        isStopped = true\n        for record in records {\n            record.enabled = false; persistDisabled()\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopKeepsPersistedStateAndARestartRestoresDelivery",
+      "note": "stop() turns every extension off and saves it: a second registry over the same folders and store reads it not live"
+    },
+    {
+      "name": "m4_slot_not_freed",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        wired = nil\n        Self.started = nil\n",
+      "new": "        wired = nil\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopClearsBothHooksAndFreesTheSlot",
+      "note": "stop() keeps the process slot: a second registry's start() throws anotherRegistryRunning"
+    },
+    {
+      "name": "m5_async_lane_runs_while_stopped",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        guard !stopped else { return .failed }   // #2762: a stopped registry runs no lane call (the answer a disabled one gets)\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopRefusesAsyncLaneCallsAndStartRunsThemAgain",
+      "note": "the lane runs a host call while stopped: invokeAsync answers pong and builds the lane VM again"
+    }
+  ]
+}

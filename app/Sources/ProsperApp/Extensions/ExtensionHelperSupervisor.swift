@@ -1109,7 +1109,8 @@ extension ExtensionRegistry {
     /// system.helper and names a helper (its app's manifest first, else its Lua half's `[extension.native] helper`).
     /// QA q1711 r3: a Lua half's helper carries a refusal unless that table names this app (ExtensionHelperPath.declared).
     func helperSpecs(_ identities: ModeBIdentityStore) -> [ExtensionHelperSupervisor.Spec] {
-        modeBRecords(identities).compactMap { r in
+        guard !isStopped else { return [] }   // #2762: a stopped registry wants no helper; start() wants them again
+        return modeBRecords(identities).compactMap { r in
             guard !r.holder.isSystem, r.holder.trusted, grantStore.isGranted(r.holder, .systemHelper) else { return nil }
             guard let d = ExtensionHelperPath.declared(appHelper: r.identity.native?.helper,
                                                        half: record(id: r.id)?.manifest.`extension`.native,
@@ -1136,6 +1137,7 @@ extension ExtensionRegistry {
     /// #2632: why `id` no longer has a helper to run: uninstalled (no record and no added app), untrusted, disabled,
     /// or its system.helper grant revoked (else: disable, e.g. the helper is no longer named).
     func helperStopReason(_ id: String, _ identities: ModeBIdentityStore) -> ExtensionHelperSupervisor.StopReason {
+        if isStopped { return .quit }   // #2762: stopped with the registry, as at quit (the audit line says so)
         let identity = identities.identity(id)
         let holder: GrantHolder
         if let r = record(id: id) {

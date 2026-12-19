@@ -668,9 +668,11 @@ Ledger, Control, Extensions:
   process-wide. The lid order (`serialLidSleep`) is one chain per process too, shared by every registry and engine
   in it, which is right for one machine's lid. `ProsperExtensionsMac` links the umbrella, so a host on it fetches
   what the umbrella fetches (libghostty-spm through ProsperTerminal); a host that wants extensions with no engine uses
-  `ProsperExtensions` and `EngineExtensionHostServices` alone. `stop()` does not yet tear down resident helpers
-  (`ExtensionHelperSupervisor`), menu-bar items or event-tap VMs, so a host starts the registry once per process and
-  does not stop and restart it in-process; a follow-up entry fixes `stop()`. Examples/EngineHost's
+  `ProsperExtensions` and `EngineExtensionHostServices` alone. `stop()` ends what disabling every extension would
+  end at runtime (VMs on both lanes, the event-tap VM, resident helpers, menu-bar items, file watches and the two
+  delivery hooks) and frees the slot, without saving anything: enabled, trusted, grants and stored timers stay. A
+  host may stop and start a registry in-process, the same one again or another one after it (#2762); while stopped
+  it builds no VM and delivers no event. Examples/EngineHost's
   `--extensions <folder>` lists a folder this way. The manifest model, the loader, `ExtensionHost`, the ports, install
   and the Marketplace, and the panel and view calls stay `package`.
 
