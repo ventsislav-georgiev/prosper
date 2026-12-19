@@ -17,10 +17,11 @@ final class EngineTargetTests: XCTestCase {
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
     static let movedFiles = ["AppDefaults.swift", "BoundedFileRead.swift", "E2EConfig.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift",
-                              "ExtensionFSWatch.swift", "FilePaths.swift", "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
-                              "SessionBackend.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it);
+                              "ExtensionFSWatch.swift", "FilePaths.swift", "KillProcessSupport.swift", "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
+                              "SessionBackend.swift", "ShellRunner.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it);
                                                         // #2702: E2EConfig (snippets and LaunchAtLogin read it); #2687: BoundedFileRead;
                                                         // #2729: the FS watcher and FilePaths (ProsperLedger watches through it)
+                                                        // #2747: ShellRunner and KillProcessSupport (host.shell, host.process)
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
@@ -89,6 +90,30 @@ final class EngineTargetTests: XCTestCase {
             .filter { $0.pathExtension == "swift" }
         XCTAssertTrue(files.count > 100, "the guard walked ProsperApp")
         let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ExtensionFSWatch|SecretPaths|FSReads|FSWatchRun|FilePaths)\b/
+        var left: [String] = []
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: moved) { left.append("\(f.lastPathComponent): \(m.1)") }
+        }
+        XCTAssertEqual(left, [], "declared once, in the kernel")
+    }
+
+    /// #2747 (plan #2745 phase 2): the shell runner and the process-stop rules are the kernel's, `package`, on Foundation
+    /// (and Darwin for libproc); no other target declares them again, so Launcher's `> cmd`, the stats popups and the
+    /// engine's host services share one copy.
+    func testTheShellRunnerAndTheProcessRulesLiveInTheKernelOnly() throws {
+        let shell = Self.code(try String(contentsOf: Self.engineDir.appendingPathComponent("ShellRunner.swift"), encoding: .utf8))
+        XCTAssertEqual(ImportScan.modules(in: shell).sorted(), ["Foundation"])
+        XCTAssertTrue(shell.contains("package enum ShellRunner"), "ShellRunner is the kernel's")
+        let rules = Self.code(try String(contentsOf: Self.engineDir.appendingPathComponent("KillProcessSupport.swift"),
+                                         encoding: .utf8))
+        XCTAssertEqual(ImportScan.modules(in: rules).sorted(), ["Darwin", "Foundation"])
+        XCTAssertTrue(rules.contains("package enum KillProcessSupport"), "the rules are the kernel's")
+        let sources = Self.appDir.appendingPathComponent("Sources", isDirectory: true)
+        let files = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" && !$0.path.contains("/ProsperEngineKernel/") }
+        XCTAssertTrue(files.count > 100, "the guard walked Sources")
+        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ShellRunner|KillProcessSupport)\b/
         var left: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))

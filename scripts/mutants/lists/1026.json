@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "M1_reader_waits_for_eof",
-   "file": "app/Sources/ProsperLauncher/SystemCommands.swift",
+   "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
    "old": "if ready == 0 { if exited { break }; continue }",
    "new": "if ready == 0 { continue }",
    "expect": "killed"
   },
   {
    "name": "M2_no_drain_cap",
-   "file": "app/Sources/ProsperLauncher/SystemCommands.swift",
+   "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
    "old": "while seen < ShellRunner.drainCap {",
    "new": "while true {",
    "expect": "killed"
   },
   {
    "name": "M3_production_flag_not_login",
-   "file": "app/Sources/ProsperLauncher/SystemCommands.swift",
+   "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
    "old": "underTest ? \"-c\" : \"-lc\"",
    "new": "underTest ? \"-c\" : \"-c\"",
    "expect": "killed"

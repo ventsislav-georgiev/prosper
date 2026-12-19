@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "status-always-success",
-   "file": "app/Sources/ProsperLauncher/SystemCommands.swift",
+   "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
    "old": "let exit: Exit = process.terminationReason == .uncaughtSignal ? .signal(status) : .exit(status)",
    "new": "let exit: Exit = .exit(0); _ = status",
    "expect": "killed"
   },
   {
    "name": "signal-as-exit",
-   "file": "app/Sources/ProsperLauncher/SystemCommands.swift",
+   "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
    "old": "let exit: Exit = process.terminationReason == .uncaughtSignal ? .signal(status) : .exit(status)",
    "new": "let exit: Exit = .exit(status)",
    "expect": "killed"

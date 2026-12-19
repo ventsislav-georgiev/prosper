@@ -457,8 +457,8 @@ extension ExtensionHostServices {
     package func fallbackSetMode(_ on: Bool) {}
     package func fallbackImport() -> Int { 0 }
 
-    /// Default: no process control (test / minimal hosts). The live host routes
-    /// both to `KillProcessSupport`.
+    /// Default: no process control (test / minimal hosts). The engine's services route
+    /// both to the kernel's `KillProcessSupport` (EngineExtensionHostServices, #2747).
     package func processKillRefusal(pid: Int32) -> String? { "process control unavailable" }
     package func processKill(pid: Int32, force: Bool) -> String? { "process control unavailable" }
     package func fsExists(_ path: String) -> Bool { false }

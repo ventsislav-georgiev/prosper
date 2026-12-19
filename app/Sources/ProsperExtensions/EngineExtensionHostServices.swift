@@ -5,7 +5,8 @@ import ProsperEngineKernel
 /// #2746 (OQ-257, plan #2745 phase 1): the engine's working services, so a host does not write them again. A host
 /// passes it to ExtensionHost as is, or conforms its own type to ExtensionHostServicesForwarding with this as `base`
 /// and writes only what it answers differently. Pure Foundation: wall clock, per-extension prefs on the host's store,
-/// host.http, the directory listing, the address candidates and host.log. Every other requirement keeps the
+/// host.http, the directory listing, the address candidates and host.log; #2747: host.shell over the kernel's
+/// ShellRunner and host.process over the kernel's KillProcessSupport. Every other requirement keeps the
 /// protocol's inert answer (the ones with none get an inert body here), until a later phase gives it a working one.
 ///
 /// `@unchecked Sendable`: the stored properties are a UserDefaults (thread-safe), an os.Logger and constants.
@@ -105,14 +106,34 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
         }
     }
 
+    // MARK: Working: shell and process control (#2747, plan #2745 phase 2, over the kernel's types)
+
+    /// host.shell's plain form: the capped run's text.
+    package func shellRun(_ command: String) async -> String {
+        await shellRunCapped(command).text
+    }
+
+    /// host.shell.run: ShellRunner's zsh (a login shell outside XCTest), the 64 MiB host cap, truncation as a flag,
+    /// and how the command ended (nil: nothing ran, a blank command or a cancel before the spawn).
+    package func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
+        await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)
+    }
+
+    /// host.process: KillProcessSupport's rules (pid <= 1, this process, the name blocklist, a gone pid); the
+    /// signal call re-checks them itself, so no caller reaches a signal past a refusal.
+    package func processKillRefusal(pid: Int32) -> String? {
+        KillProcessSupport.refusal(pid: pid)
+    }
+
+    package func processKill(pid: Int32, force: Bool) -> String? {
+        KillProcessSupport.kill(pid: pid, force: force)
+    }
+
     // MARK: Inert until a later phase (the requirements the protocol gives no answer)
 
     package func clipboardRead() -> String? { nil }
     package func clipboardWrite(_ text: String) {}
     package func clipboardHistory(limit: Int) -> [String] { [] }
-    package func shellRun(_ command: String) async -> String { "" }
-    /// Nothing ran (nil exit), not the protocol's test-fake "exit 0".
-    package func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) { ("", false, nil) }
     package func focusedWindowFrame() -> WindowFrame? { nil }
     package func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
     package func notify(title: String, body: String) {}

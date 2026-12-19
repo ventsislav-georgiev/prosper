@@ -8,19 +8,22 @@
 // blocklist, and a process that no longer exists. The name is resolved HERE from
 // the pid via libproc — a caller never gets to say what a pid is called, so a
 // caller can never talk its way past the blocklist.
+//
+// #2747 (OQ-257, plan #2745 phase 2): moved unchanged from ProsperApp to the kernel, so the engine's
+// EngineExtensionHostServices answers host.process with these rules and the stats popups import them from here.
 
 import Darwin
 import Foundation
 
-enum KillProcessSupport {
+package enum KillProcessSupport {
     /// Processes macOS (or the user) cannot survive losing. Matched on the
     /// executable's base name.
-    static let protectedNames: Set<String> = [
+    package static let protectedNames: Set<String> = [
         "kernel_task", "launchd", "WindowServer", "loginwindow", "Prosper",
     ]
 
     /// Executable name for `pid` per libproc, or nil when the process is gone.
-    static func processName(_ pid: pid_t) -> String? {
+    package static func processName(_ pid: pid_t) -> String? {
         var buf = [UInt8](repeating: 0, count: 256)
         let n = buf.withUnsafeMutableBytes { proc_name(pid, $0.baseAddress, UInt32($0.count)) }
         guard n > 0 else { return nil }
@@ -32,7 +35,7 @@ enum KillProcessSupport {
     /// Why killing `pid` is refused, or nil when it is allowed. The resolver and
     /// own-pid are arguments purely so tests can drive the rules without real
     /// processes; production always takes the defaults.
-    static func refusal(pid: pid_t,
+    package static func refusal(pid: pid_t,
                         name: (pid_t) -> String? = processName,
                         own: pid_t = getpid()) -> String? {
         if pid <= 1 { return "system pid" }
@@ -50,7 +53,7 @@ enum KillProcessSupport {
     /// signal was sent, or the refusal reason when the guards said no — the
     /// guards run here, so no caller can skip them.
     @discardableResult
-    static func kill(pid: pid_t, force: Bool,
+    package static func kill(pid: pid_t, force: Bool,
                      name: (pid_t) -> String? = processName,
                      own: pid_t = getpid(),
                      send: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> String? {

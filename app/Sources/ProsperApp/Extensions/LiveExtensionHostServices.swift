@@ -22,7 +22,8 @@ import ProsperCore
 /// `@unchecked Sendable`: the only mutable shared state is `UserDefaults`
 /// (thread-safe); all AppKit/MainActor access is funnelled through `mainSync`.
 /// #2746 (OQ-257): the engine's working calls (epoch, prefs, http, the directory listing, the address candidates,
-/// host.log) come from `base`, EngineExtensionHostServices; this type writes only what Prosper answers itself.
+/// host.log; #2747: host.shell and host.process) come from `base`, EngineExtensionHostServices; this type writes only
+/// what Prosper answers itself.
 final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
 
     static let shared = LiveExtensionHostServices()
@@ -129,25 +130,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         return json
     }
 
-    // MARK: Shell
-
-    func shellRun(_ command: String) async -> String {
-        await shellRunCapped(command).text
-    }
-
-    func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellRunner.Exit?) {
-        await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)
-    }
-
-    // MARK: Process control — the shared guard seam (see KillProcessSupport)
-
-    func processKillRefusal(pid: Int32) -> String? {
-        KillProcessSupport.refusal(pid: pid)
-    }
-
-    func processKill(pid: Int32, force: Bool) -> String? {
-        KillProcessSupport.kill(pid: pid, force: force)
-    }
+    // Shell and process control (#2747): `base` answers both, over the kernel's ShellRunner (same zsh, environment and
+    // 64 MiB cap) and KillProcessSupport (same refusals), so Prosper writes neither.
 
     // MARK: Window management (Accessibility — same permission as autocomplete)
 

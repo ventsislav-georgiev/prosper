@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperExtensions
+import ProsperEngineKernel
 
 /// #2746 (OQ-257, plan #2745 phase 1): the engine's working services. Prefs go to a scratch suite, host.http to a
 /// URLProtocol stub (no request leaves the process), the listing to a tempDir(). Nothing reads the real home.
@@ -112,11 +113,58 @@ final class EngineExtensionHostServicesTests: XCTestCase {
         let s = services()
         XCTAssertTrue(s.clipboardRead() == nil)
         XCTAssertEqual(s.clipboardHistory(limit: 5), [])
-        let shell = await s.shellRunCapped("true")
-        XCTAssertTrue(shell.text.isEmpty && shell.exit == nil, "a shell call ran")
         let llm = await s.llmComplete("x")
         XCTAssertEqual(llm, "")
         XCTAssertTrue(s.focusedWindowFrame() == nil)
+    }
+
+    // MARK: shell and process control (#2747)
+
+    /// zsh -c under a ZDOTDIR and HOME this test made (ZshTestEnvironment.swift), never the real dotfiles, never a
+    /// login shell; the seam is cleared before the row returns.
+    private func withScratchShell(_ body: () async throws -> Void) async throws {
+        let (_, env) = try zshTestEnvironment()
+        ShellRunner.testEnvironment = env
+        defer { ShellRunner.testEnvironment = nil }
+        XCTAssertEqual(ShellRunner.shellFlag, "-c", "never a login shell under XCTest")
+        try await body()
+    }
+
+    /// QA q1855: the default reports how the command ended (exit 3 here), not "nothing ran"; shellRun is the
+    /// capped run's text, and both read the scratch .zshenv, so the run was the test's own zsh.
+    func testShellRunCappedReportsTheRealExitUnderTheScratchEnvironment() async throws {
+        try await withScratchShell {
+            let s = services()
+            let r = await s.shellRunCapped("exit 3")
+            XCTAssertTrue(r.exit == .exit(3), "exit \(String(describing: r.exit))")
+            XCTAssertEqual(r.text, "")
+            XCTAssertFalse(r.truncated)
+            let text = await s.shellRun("echo $PROSPER_TEST_ZSHENV")
+            XCTAssertEqual(text, "test-zshenv", "shellRun is the scratch zsh's output")
+            let host = ForwardingOnly(base: s)
+            let fwd = await host.shellRunCapped("exit 4")
+            XCTAssertTrue(fwd.exit == .exit(4), "a forwarding host reaches the base's shell")
+        }
+    }
+
+    /// The host cap (64 MiB), not Launcher's 1 MiB `> cmd` cap: 2 MiB comes back whole and untruncated.
+    func testShellRunCappedKeepsTheHostCap() async throws {
+        try await withScratchShell {
+            let r = await services().shellRunCapped("/usr/bin/head -c 2097152 /dev/zero | /usr/bin/tr '\\0' a")
+            XCTAssertEqual(r.text.utf8.count, 2_097_152)
+            XCTAssertFalse(r.truncated, "2 MiB is under the host cap")
+            XCTAssertTrue(r.exit == .exit(0))
+        }
+    }
+
+    /// The default refuses pid 1 and this process (KillProcessSupport's rules), and a forwarding host gets the same
+    /// answer. Only pid 1 goes to the signal call, which refuses it before any signal (no real process is stopped).
+    func testProcessRefusalRefusesPidOneAndThisProcess() {
+        let s = services()
+        XCTAssertEqual(s.processKillRefusal(pid: 1), "system pid")
+        XCTAssertEqual(s.processKillRefusal(pid: getpid()), "that's Prosper")
+        XCTAssertEqual(s.processKill(pid: 1, force: false), "system pid", "the signal call re-checks the rules")
+        XCTAssertEqual(ForwardingOnly(base: s).processKillRefusal(pid: getpid()), "that's Prosper")
     }
 
     // MARK: the forwarding guard

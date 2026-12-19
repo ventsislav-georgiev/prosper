@@ -13,6 +13,7 @@ import SwiftUI
 import AppKit
 import os
 import StatsCore
+import ProsperEngineKernel
 
 /// Load/cluster legend colours, matched to exelban's CPU popup.
 private enum LoadColor {

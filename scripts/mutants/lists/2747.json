@@ -1,0 +1,41 @@
+{
+  "entry": 2747,
+  "filter": "EngineExtensionHostServicesTests|EngineTargetTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_capped_shell_inert",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)",
+      "new": "(\"\", false, nil)",
+      "expect": "killed"
+    },
+    {
+      "name": "m2_capped_shell_launcher_cap",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)",
+      "new": "await ShellRunner.run(command, cap: ShellRunner.outputCap)",
+      "expect": "killed"
+    },
+    {
+      "name": "m3_plain_shell_blank",
+      "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
+      "old": "await shellRunCapped(command).text",
+      "new": "\"\"",
+      "expect": "killed"
+    },
+    {
+      "name": "m4_forward_capped_shell_inert",
+      "file": "app/Sources/ProsperExtensions/ExtensionHostServicesForwarding.swift",
+      "old": "{ await base.shellRunCapped(command) }",
+      "new": "{ (\"\", false, nil) }",
+      "expect": "killed"
+    },
+    {
+      "name": "m5_shell_runner_imports_appkit",
+      "file": "app/Sources/ProsperEngineKernel/ShellRunner.swift",
+      "old": "import Foundation\n",
+      "new": "import Foundation\nimport AppKit\n",
+      "expect": "killed"
+    }
+  ]
+}

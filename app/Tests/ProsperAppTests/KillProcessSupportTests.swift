@@ -5,6 +5,7 @@
 
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 
 final class KillProcessSupportTests: XCTestCase {
     /// Fake process table: everything else "does not exist".
