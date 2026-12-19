@@ -41,8 +41,8 @@
     {
       "name": "engine-config-ops-empty",
       "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
-      "old": "package var configOps: ExtensionConfigOps { .standard }",
-      "new": "package var configOps: ExtensionConfigOps { ExtensionConfigOps(operations: [], writes: { _ in false }) }",
+      "old": "public var configOps: ExtensionConfigOps { .standard }",
+      "new": "public var configOps: ExtensionConfigOps { ExtensionConfigOps(operations: [], writes: { _ in false }) }",
       "expect": "killed",
       "filter": "ProsperExtensionsTargetTests/testAHostRunsALuaExtensionThroughExtensionHostWithNoAppType|ProsperExtensionsTargetTests/testTheNewRequirementsHaveEngineFallbacks",
       "note": "a host's host.config.plan answers unknown call instead of not available"

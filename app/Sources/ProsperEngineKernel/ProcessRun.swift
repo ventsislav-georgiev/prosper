@@ -190,7 +190,8 @@ package enum ProcessRun {
 
 /// How a shell command ended (#1055): its exit status, or the signal that killed it. ShellRunner.Exit (ProsperLauncher)
 /// is this type; #2731 moved it here so ExtensionHostServices.shellRunCapped (ProsperExtensions) can name it.
-package enum ShellExit: Equatable, Sendable {
+/// #2760: public (ExtensionHostServices.shellRunCapped names it): the type and its cases; members stay `package`.
+public enum ShellExit: Equatable, Sendable {
     case exit(Int32)
     case signal(Int32)
 }

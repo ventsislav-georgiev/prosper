@@ -1,0 +1,60 @@
+{
+  "entry": 2760,
+  "filter": "ExtensionRegistryStartTests|ProsperExtensionsTargetTests|EngineExtensionHostServicesTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_one_registry_guard_dropped",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "            throw ExtensionError.anotherRegistryRunning\n",
+      "new": "            _ = other\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testASecondRegistryCannotStartAndTheFirstKeepsDelivery",
+      "note": "a second registry starts over the first: no error is thrown and the hooks move to the second"
+    },
+    {
+      "name": "m2_start_skips_wire_delivery",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        wireDelivery(timers: timers, watch: watch)\n        discover()\n",
+      "new": "        discover()\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStartDeliversTheLaunchATimerAndAWatchChange",
+      "note": "start() leaves the scheduler hook unset: the fired timer never reaches the extension (the launch still does)"
+    },
+    {
+      "name": "m3_stop_keeps_the_slot",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        wired = nil\n        Self.started = nil\n",
+      "new": "        wired = nil\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testStopClearsBothHooksAndFreesTheSlot",
+      "note": "the stopped registry still holds the process slot (it is alive): the next start() throws"
+    },
+    {
+      "name": "m4_stop_not_public",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "    public func stop() {\n",
+      "new": "    package func stop() {\n",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testTheTargetImportsNoUIAndDeclaresOnlyTheHostAPIPublic",
+      "note": "the pinned public list loses func stop (package code still compiles against it)"
+    },
+    {
+      "name": "m5_inert_notify_not_public",
+      "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+      "old": "    public func notify(title: String, body: String) {}\n",
+      "new": "    package func notify(title: String, body: String) {}\n",
+      "expect": "killed",
+      "filter": "EngineExtensionHostServicesTests/testEveryRequirementHasAProtocolDefault",
+      "note": "a host outside the package loses the notify fallback: the row finds a package protocol member and the name drops out"
+    },
+    {
+      "name": "m6_user_dir_gets_a_folder_back",
+      "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+      "old": "        userDir: URL,\n        hostVersion: String = ExtensionRegistry.inertHostVersion,\n",
+      "new": "        userDir: URL = ExtensionRegistry.defaultUserDir,\n        hostVersion: String = ExtensionRegistry.inertHostVersion,\n",
+      "expect": "killed",
+      "filter": "ExtensionRegistryStartTests/testThePublicInitHasNoFolderDefaultAndProsperPassesItsOwn",
+      "note": "OQ-260 undone: a host that leaves userDir out would load the Prosper folder; the source row finds the folder back"
+    }
+  ]
+}

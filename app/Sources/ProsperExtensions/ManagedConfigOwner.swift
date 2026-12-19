@@ -3,7 +3,8 @@ import Foundation
 // #2731 (#2687 phase 4): moved from ManagedConfigModel.swift; ExtensionHost hands it to managedConfigCall.
 
 /// Who owns a set of pieces. The owner id is the extension id, never a caller argument (spec 2.7).
-package struct ManagedConfigOwner: Sendable, Equatable {
+/// #2760: public as a type (ExtensionHostServices.managedConfigCall names it); its members stay `package`.
+public struct ManagedConfigOwner: Sendable, Equatable {
     package var id: String
     package var version: String
     /// `kitconfig:` resolves to `<configHome>/<kitSlug>/`; `[a-z0-9-]+`.
@@ -28,7 +29,7 @@ package struct ManagedConfigOwner: Sendable, Equatable {
     }
 
     /// #1245: one owner is one id; a version, slug, dir or display name never splits it in two.
-    package static func == (l: Self, r: Self) -> Bool { l.id == r.id }
+    public static func == (l: Self, r: Self) -> Bool { l.id == r.id }   // #2760: public, the type is
 }
 
 // #2733: moved from the app's managed-config Lua file; the registry core builds it.

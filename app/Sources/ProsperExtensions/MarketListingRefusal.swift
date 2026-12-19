@@ -3,7 +3,8 @@ import Foundation
 /// #2733: moved from ProsperApp/Kit/KitListing.swift (where it is still named KitListingRefusal) so ExtensionError, in
 /// ProsperExtensions, can carry it. #919 S3: why a downloaded package is not installed against its Marketplace listing. Each is a refusal of what was
 /// downloaded, except `versionMovedOn` (the listing changed during the install: a later try can pass).
-package enum MarketListingRefusal: Equatable, Sendable {
+/// #2760: public as a type only (ExtensionError.marketKitRefused carries it); its members stay `package`.
+public enum MarketListingRefusal: Equatable, Sendable {
     case kitListedAsOther          // the archive is a kit, the listing is not of kind "kit"
     case listedKitNotKit           // the listing is a kit, the archive is not
     case versionMovedOn            // the listing's version is no longer the one downloaded

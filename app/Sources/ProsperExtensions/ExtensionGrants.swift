@@ -36,7 +36,8 @@ extension Grant {
 }
 
 /// What the store needs to know about an extension: its id, its trust, whether it is bundled, and what it requests.
-package struct GrantHolder: Sendable, Equatable {
+/// #2760: public as a type (ExtensionLuaFeedEntry carries it); its members stay `package`.
+public struct GrantHolder: Sendable, Equatable {
     package let id: String
     package let trusted: Bool
     package let isSystem: Bool

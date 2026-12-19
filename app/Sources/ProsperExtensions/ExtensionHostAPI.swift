@@ -28,7 +28,7 @@ package enum ExtensionPoolStatus {
 /// All long-running natives are `async`; the host bridges them to synchronous
 /// Lua calls with a hard timeout (see `ExtensionHost`). Extensions therefore
 /// MUST run off the main thread. See docs/ADR-002-extensibility.md (§D6).
-package protocol ExtensionHostServices: AnyObject, Sendable {
+public protocol ExtensionHostServices: AnyObject, Sendable {
     // Clipboard (native store; the capture loop is never exposed).
     func clipboardRead() -> String?
     func clipboardWrite(_ text: String)
@@ -276,116 +276,136 @@ package protocol ExtensionHostServices: AnyObject, Sendable {
 
 /// #1550 defaults (test fakes and minimal hosts): forward to the plain calls, owner ignored.
 extension ExtensionHostServices {
-    package func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int) {
+    public func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int) {
         timerSchedule(extensionID: extensionID, id: id, every: every, seconds: seconds, handler: handler)
     }
-    package func timerCancel(extensionID: String, id: String, owner: Int) { timerCancel(extensionID: extensionID, id: id) }
-    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
+    public func timerCancel(extensionID: String, id: String, owner: Int) { timerCancel(extensionID: extensionID, id: id) }
+    public func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
         caffeinatePreventIdleSleep(extensionID: extensionID, kind: kind, on: on)
     }
-    package func caffeinateSetDisableLidSleep(extensionID: String, on: Bool, owner: Int) async {
+    public func caffeinateSetDisableLidSleep(extensionID: String, on: Bool, owner: Int) async {
         await caffeinateSetDisableLidSleep(extensionID: extensionID, on: on)
     }
-    package func menubarSet(extensionID: String, id: String, json: String, owner: Int) {
+    public func menubarSet(extensionID: String, id: String, json: String, owner: Int) {
         menubarSet(extensionID: extensionID, id: id, json: json)
     }
-    package func menubarRemove(extensionID: String, id: String, owner: Int) { menubarRemove(extensionID: extensionID, id: id) }
-    package func keysSetRules(extensionID: String, json: String, owner: Int) { keysSetRules(extensionID: extensionID, json: json) }
-    package func keysClearRules(extensionID: String, owner: Int) { keysSetRules(extensionID: extensionID, json: "[]") }
-    package func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool, owner: Int) {
+    public func menubarRemove(extensionID: String, id: String, owner: Int) { menubarRemove(extensionID: extensionID, id: id) }
+    public func keysSetRules(extensionID: String, json: String, owner: Int) { keysSetRules(extensionID: extensionID, json: json) }
+    public func keysClearRules(extensionID: String, owner: Int) { keysSetRules(extensionID: extensionID, json: "[]") }
+    public func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool, owner: Int) {
         fsWatch(extensionID: extensionID, path: path, handler: handler, hideSecrets: hideSecrets)
     }
-    package func fsUnwatch(extensionID: String, path: String, owner: Int) { fsUnwatch(extensionID: extensionID, path: path) }
+    public func fsUnwatch(extensionID: String, path: String, owner: Int) { fsUnwatch(extensionID: extensionID, path: path) }
 }
 
 extension ExtensionHostServices {
+    /// #2760 (OQ-257): the last twelve requirements with no default get inert ones, so every requirement has a
+    /// protocol default (a requirement added in a minor release never breaks a host that conforms directly; the
+    /// guard row EngineExtensionHostServicesTests.testEveryRequirementHasAProtocolDefault pins it). Inert, never
+    /// working: a fake that conforms directly gets no clipboard, network, shell or notification by accident.
+    /// EngineExtensionHostServices answers the working ones, which a host reaches through its `base`.
+    public func clipboardRead() -> String? { nil }
+    public func clipboardWrite(_ text: String) {}
+    public func clipboardHistory(limit: Int) -> [String] { [] }
+    /// The wall clock, as the engine answers it (a clock has no inert value a scheduler could use).
+    public func currentEpochSeconds() -> Double { Date().timeIntervalSince1970 }
+    public func focusedWindowFrame() -> WindowFrame? { nil }
+    public func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
+    public func httpRequest(method: String, url: String, headers: [String: String],
+                            body: String?, timeout: TimeInterval) async -> HTTPResponse? { nil }
+    public func listDirectories(_ path: String) -> [String] { [] }
+    public func notify(title: String, body: String) {}
+    public func prefGet(extensionID: String, key: String) -> String? { nil }
+    public func prefSet(extensionID: String, key: String, value: String) {}
+    public func shellRun(_ command: String) async -> String { "" }
+
     /// #2746 default: no local model (test / minimal hosts): "". The app's live host answers MLX.
-    package func llmComplete(_ prompt: String) async -> String { "" }
-    package func llmTranslate(_ text: String, target: String, source: String?) async -> String { "" }
-    package func llmChat(_ prompt: String) async -> String { "" }
+    public func llmComplete(_ prompt: String) async -> String { "" }
+    public func llmTranslate(_ text: String, target: String, source: String?) async -> String { "" }
+    public func llmChat(_ prompt: String) async -> String { "" }
 
     /// Default (test fakes): the plain shellRun, never truncated, exit 0.
-    package func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
+    public func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
         (await shellRun(command), false, .exit(0))
     }
 
     /// Default: no application index (test / minimal hosts). The live host
     /// (`LiveExtensionHostServices`) overrides this with a real `AppIndex` search.
-    package func appsSearch(_ query: String) -> String { "[]" }
+    public func appsSearch(_ query: String) -> String { "[]" }
 
     /// Default: no menu index (test / minimal hosts). The live host
     /// (`LiveExtensionHostServices`) overrides these with `MenuCommandIndex.shared`.
-    package func menusList() -> String { "[]" }
-    package func menusPress(_ id: String) -> Bool { false }
+    public func menusList() -> String { "[]" }
+    public func menusPress(_ id: String) -> Bool { false }
 
     /// Default: empty snippet store (test / minimal hosts). The live host
     /// (`LiveExtensionHostServices`) overrides these with the real `SnippetStore`.
-    package func snippetsAll() -> String { "[]" }
-    package func snippetGet(name: String) -> String? { nil }
-    package func snippetConfig() -> String { "{}" }
-    package func snippetSetConfig(json: String) {}
-    package func snippetCollections() -> String { "[]" }
-    package func snippetSetCollections(json: String) {}
-    package func snippetIgnored() -> String { "[]" }
-    package func snippetSetIgnored(json: String) {}
-    package func snippetImportFile() -> String { "" }
-    package func snippetSave(json: String) {}
-    package func snippetRemove(name: String) {}
-    package func snippetExpand(keyword: String, argsJSON: String?) -> String { "" }
-    package func snippetsPhone() -> String { "[]" }
-    package func snippetRemovePhone(deviceID: String) {}
-    package func snippetsTextReplacements() -> String { "[]" }
+    public func snippetsAll() -> String { "[]" }
+    public func snippetGet(name: String) -> String? { nil }
+    public func snippetConfig() -> String { "{}" }
+    public func snippetSetConfig(json: String) {}
+    public func snippetCollections() -> String { "[]" }
+    public func snippetSetCollections(json: String) {}
+    public func snippetIgnored() -> String { "[]" }
+    public func snippetSetIgnored(json: String) {}
+    public func snippetImportFile() -> String { "" }
+    public func snippetSave(json: String) {}
+    public func snippetRemove(name: String) {}
+    public func snippetExpand(keyword: String, argsJSON: String?) -> String { "" }
+    public func snippetsPhone() -> String { "[]" }
+    public func snippetRemovePhone(deviceID: String) {}
+    public func snippetsTextReplacements() -> String { "[]" }
 
     /// Default: no quicklink store (test / minimal hosts). The live host
     /// (`LiveExtensionHostServices`) overrides these with the real `QuicklinkStore`.
-    package func quicklinksAll() -> String { "[]" }
-    package func quicklinkSave(json: String) {}
+    public func quicklinksAll() -> String { "[]" }
+    public func quicklinkSave(json: String) {}
 
     /// Default: no Spotlight backend (test / minimal hosts). The live host
     /// overrides this with a real `FileSearchEngine` (`NSMetadataQuery`) query.
-    package func filesSearch(_ optsJSON: String) async -> String { "[]" }
+    public func filesSearch(_ optsJSON: String) async -> String { "[]" }
 
     /// Default: no-op file actions (test / minimal hosts). The live host overrides
     /// this to drive `FileActions`.
-    package func filesAct(id: String, path: String) {}
+    public func filesAct(id: String, path: String) {}
 
 
     /// Default: no windowing (test / minimal hosts). The live host opens a real
     /// `ExtensionViewPanel`.
-    package func openWindow(extensionID: String, nodeJSON: String) {}
+    public func openWindow(extensionID: String, nodeJSON: String) {}
 
     /// Default: no windowing (test / minimal hosts).
-    package func closeWindow() {}
+    public func closeWindow() {}
 
     /// #2619 default: no panels (test / minimal hosts). The live host forwards to ExtensionPanels.
-    package func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String? {
+    public func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String? {
         ExtensionHost.panelsUnavailable
     }
-    package func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String? {
+    public func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String? {
         ExtensionHost.panelsUnavailable
     }
-    package func panelClose(extensionID: String, viewID: String) {}
+    public func panelClose(extensionID: String, viewID: String) {}
 
     /// #2731 default: no feeds (test / minimal hosts): every host.feed call answers not_granted. The app's
     /// LiveExtensionHostServices answers its hub (ExtensionLuaFeeds.app).
-    package var luaFeeds: (any ExtensionLuaFeedReading)? { nil }
+    public var luaFeeds: (any ExtensionLuaFeedReading)? { nil }
 
     /// Default: no settings window (test / minimal hosts). The live host opens the
     /// real Prosper Settings window at the extension's pane.
-    package func openSettings(extensionID: String, sectionID: String?, anchor: String?) {}
+    public func openSettings(extensionID: String, sectionID: String?, anchor: String?) {}
 
     /// Default: no scheduler (test / minimal hosts). The live host overrides these
     /// to drive `TimerScheduler`.
-    package func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String) {}
-    package func timerCancel(extensionID: String, id: String) {}
-    package func timerIsScheduled(extensionID: String, id: String) -> Bool { false }
+    public func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String) {}
+    public func timerCancel(extensionID: String, id: String) {}
+    public func timerIsScheduled(extensionID: String, id: String) -> Bool { false }
 
     /// Default: stderr log + no environment (test / minimal hosts).
-    package func log(level: String, message: String) {}
-    package func envGet(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
+    public func log(level: String, message: String) {}
+    public func envGet(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
 
     /// Default: local calendar breakdown of now (works in any host — pure Foundation).
-    package func currentLocalDateJSON() -> String {
+    public func currentLocalDateJSON() -> String {
         let now = Date()
         let c = Calendar.current.dateComponents(
             [.year, .month, .day, .hour, .minute, .second, .weekday], from: now)
@@ -401,84 +421,84 @@ extension ExtensionHostServices {
     }
 
     /// Default: no power/battery/network/screen backing (test / minimal hosts).
-    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {}
-    package func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async {}
-    package func caffeinateSetRemoteWake(extensionID: String, enabled: Bool, deviceID: String, intervalAC: Double, intervalBatt: Double, batteryFloor: Int) async {}
-    package func caffeinateLockScreen() {}
-    package func caffeinateStartScreensaver() {}
-    package func caffeinateSleepNow() {}
-    package func batteryPowerSource() -> String { "" }
-    package func batteryPercentage() -> Int { -1 }
-    package func networkIsReachable() -> Bool { true }
-    package func networkAddressesJSON() -> String { "[]" }
-    package func screenAllJSON() -> String { "[]" }
-    package func dchSessionsJSON() -> String { "[]" }
-    package func screenLidClosed() -> Int { -1 }
+    public func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {}
+    public func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async {}
+    public func caffeinateSetRemoteWake(extensionID: String, enabled: Bool, deviceID: String, intervalAC: Double, intervalBatt: Double, batteryFloor: Int) async {}
+    public func caffeinateLockScreen() {}
+    public func caffeinateStartScreensaver() {}
+    public func caffeinateSleepNow() {}
+    public func batteryPowerSource() -> String { "" }
+    public func batteryPercentage() -> Int { -1 }
+    public func networkIsReachable() -> Bool { true }
+    public func networkAddressesJSON() -> String { "[]" }
+    public func screenAllJSON() -> String { "[]" }
+    public func dchSessionsJSON() -> String { "[]" }
+    public func screenLidClosed() -> Int { -1 }
 
     /// Default: nothing to release (test / minimal hosts). The live host frees native
     /// resources (lid assertion, menubar items, key rules, fs watches) here.
-    package func resetResources(extensionID: String) {}
+    public func resetResources(extensionID: String) {}
 
     /// Default: no host UI (test / minimal hosts). The live host drives
     /// `ExtensionMenuBar`.
-    package func menubarSet(extensionID: String, id: String, json: String) {}
-    package func menubarRemove(extensionID: String, id: String) {}
-    package func dialogPrompt(json: String) async -> String? { nil }
-    package func dialogConfirm(json: String) async -> Bool { false }
-    package func alertShow(text: String, seconds: Double) {}
-    package func managedConfigCall(_ op: String, owner: ManagedConfigOwner, json: String) async -> String {
+    public func menubarSet(extensionID: String, id: String, json: String) {}
+    public func menubarRemove(extensionID: String, id: String) {}
+    public func dialogPrompt(json: String) async -> String? { nil }
+    public func dialogConfirm(json: String) async -> Bool { false }
+    public func alertShow(text: String, seconds: Double) {}
+    public func managedConfigCall(_ op: String, owner: ManagedConfigOwner, json: String) async -> String {
         ExtensionConfigOps.inert(op, message: "managed config is not available in this host")
     }
     /// #2731 default: Prosper's op table, so a host with its own managedConfigCall needs no table of its own.
-    package var configOps: ExtensionConfigOps { .standard }
+    public var configOps: ExtensionConfigOps { .standard }
     /// #2731 default: the engine's serial chain, so a host keeps set(true)/set(false) in call order with no code.
-    package func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { ExtensionSerialChain.lidSleep.enqueue(op) }
+    public func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { ExtensionSerialChain.lidSleep.enqueue(op) }
 
     /// Default: no app/scripting/keyboard backend (test / minimal hosts). The live
     /// host drives `AppControl` / `Scripting` / `KeyboardSource`.
-    package func appLaunchOrFocus(_ nameOrBundleID: String) {}
-    package func appFrontmostJSON() -> String { "{}" }
-    package func appWindowCount(bundleID: String) -> Int { 0 }
-    package func appHide(bundleID: String) {}
-    package func runAppleScript(_ source: String) -> String { #"{"ok":false,"error":"scripting unavailable"}"# }
-    package func keyboardCurrentSource() -> String { "" }
-    package func keyboardLayoutsJSON() -> String { "[]" }
-    package func keyboardSetSource(_ id: String) -> Bool { false }
-    package func chooseApp() -> String { "" }
-    package func keysSetRules(extensionID: String, json: String) {}
-    package func keysStroke(_ spec: String) {}
-    package func keysSystem(_ name: String) {}
-    package func urlOpen(_ url: String, bundleID: String?) -> Bool { false }
-    package func urlDefaultBrowser() -> String { "" }
-    package func urlSetDefaultBrowser(_ bundleID: String) -> Bool { false }
-    package func fallbackList() -> String { "[]" }
-    package func fallbackSave(_ json: String) {}
-    package func fallbackMode() -> Bool { true }
-    package func fallbackSetMode(_ on: Bool) {}
-    package func fallbackImport() -> Int { 0 }
+    public func appLaunchOrFocus(_ nameOrBundleID: String) {}
+    public func appFrontmostJSON() -> String { "{}" }
+    public func appWindowCount(bundleID: String) -> Int { 0 }
+    public func appHide(bundleID: String) {}
+    public func runAppleScript(_ source: String) -> String { #"{"ok":false,"error":"scripting unavailable"}"# }
+    public func keyboardCurrentSource() -> String { "" }
+    public func keyboardLayoutsJSON() -> String { "[]" }
+    public func keyboardSetSource(_ id: String) -> Bool { false }
+    public func chooseApp() -> String { "" }
+    public func keysSetRules(extensionID: String, json: String) {}
+    public func keysStroke(_ spec: String) {}
+    public func keysSystem(_ name: String) {}
+    public func urlOpen(_ url: String, bundleID: String?) -> Bool { false }
+    public func urlDefaultBrowser() -> String { "" }
+    public func urlSetDefaultBrowser(_ bundleID: String) -> Bool { false }
+    public func fallbackList() -> String { "[]" }
+    public func fallbackSave(_ json: String) {}
+    public func fallbackMode() -> Bool { true }
+    public func fallbackSetMode(_ on: Bool) {}
+    public func fallbackImport() -> Int { 0 }
 
     /// Default: no process control (test / minimal hosts). The engine's services route
     /// both to the kernel's `KillProcessSupport` (EngineExtensionHostServices, #2747).
-    package func processKillRefusal(pid: Int32) -> String? { "process control unavailable" }
-    package func processKill(pid: Int32, force: Bool) -> String? { "process control unavailable" }
-    package func fsExists(_ path: String) -> Bool { false }
-    package func fsAttributesJSON(_ path: String) -> String { #"{"exists":false}"# }
-    package func fsRead(_ path: String) -> String? { nil }
-    package func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) {}
-    package func fsUnwatch(extensionID: String, path: String) {}
+    public func processKillRefusal(pid: Int32) -> String? { "process control unavailable" }
+    public func processKill(pid: Int32, force: Bool) -> String? { "process control unavailable" }
+    public func fsExists(_ path: String) -> Bool { false }
+    public func fsAttributesJSON(_ path: String) -> String { #"{"exists":false}"# }
+    public func fsRead(_ path: String) -> String? { nil }
+    public func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) {}
+    public func fsUnwatch(extensionID: String, path: String) {}
 
     /// Default: no grants (test / minimal hosts). The live host overrides this
     /// with real `PermissionsManager` checks.
-    package func permissionGranted(_ name: String) -> Bool { false }
+    public func permissionGranted(_ name: String) -> Bool { false }
 }
 
 /// A captured HTTP response handed back to a Lua extension via `host.http`.
-package struct HTTPResponse: Sendable, Equatable {
-    package let status: Int
-    package let body: String
-    package let headers: [String: String]
+public struct HTTPResponse: Sendable, Equatable {
+    public let status: Int
+    public let body: String
+    public let headers: [String: String]
 
-    package init(status: Int, body: String, headers: [String: String]) {
+    public init(status: Int, body: String, headers: [String: String]) {
         self.status = status
         self.body = body
         self.headers = headers
@@ -489,11 +509,11 @@ package struct HTTPResponse: Sendable, Equatable {
 /// All values are in a top-left global coordinate space (y grows downward),
 /// matching Accessibility `AXPosition`. `visible*` is the window's screen's
 /// visible frame (menu bar / Dock excluded), in the same space.
-package struct WindowFrame: Sendable, Equatable {
-    package let x, y, w, h: Double
-    package let visibleX, visibleY, visibleW, visibleH: Double
+public struct WindowFrame: Sendable, Equatable {
+    public let x, y, w, h: Double
+    public let visibleX, visibleY, visibleW, visibleH: Double
 
-    package init(x: Double, y: Double, w: Double, h: Double,
+    public init(x: Double, y: Double, w: Double, h: Double,
                  visibleX: Double, visibleY: Double, visibleW: Double, visibleH: Double) {
         self.x = x; self.y = y; self.w = w; self.h = h
         self.visibleX = visibleX; self.visibleY = visibleY; self.visibleW = visibleW; self.visibleH = visibleH

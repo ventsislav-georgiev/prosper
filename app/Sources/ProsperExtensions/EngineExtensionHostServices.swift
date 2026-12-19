@@ -13,7 +13,7 @@ import ProsperEngineKernel
 ///
 /// `@unchecked Sendable`: the stored properties are a UserDefaults (thread-safe), an os.Logger, a TimerScheduler
 /// (its state is confined to its own queue) and constants.
-package final class EngineExtensionHostServices: ExtensionHostServices, @unchecked Sendable {
+public final class EngineExtensionHostServices: ExtensionHostServices, @unchecked Sendable {
     private let defaults: UserDefaults
     private let logger: os.Logger
     private let urlProtocols: [AnyClass]
@@ -23,7 +23,8 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     /// `logger`: host.log's lines; by default the host's EngineLog, category "extension".
     /// `urlProtocols`: tests pass a URLProtocol stub so host.http never reaches the network.
     /// `timers`: host.timer's scheduler (#2748); the shared one by default, rows pass one over an in-memory store.
-    package init(defaults: UserDefaults = EngineHost.current.defaults,
+    /// #2760: `defaults` has no default here, so `EngineExtensionHostServices()` means the public init below alone.
+    package init(defaults: UserDefaults,
                  logger: os.Logger = EngineHost.current.log.logger(category: "extension"),
                  urlProtocols: [AnyClass] = [],
                  timers: TimerScheduler = .shared) {
@@ -33,26 +34,36 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
         self.timers = timers
     }
 
+    /// #2760: a host's init. `defaults` nil: the engine host's store (`EngineHost.current.defaults`). The logger is
+    /// the host's EngineLog, the timers the process's shared scheduler (wired to the started registry by
+    /// `ExtensionRegistry.start()`).
+    ///
+    /// The lid chain (`serialLidSleep`, the protocol default) is `ExtensionSerialChain.lidSleep`, one per process:
+    /// two registries or engines in one host share one lid order, which is right for one machine's lid.
+    public convenience init(defaults: UserDefaults? = nil) {
+        self.init(defaults: defaults ?? EngineHost.current.defaults, urlProtocols: [])   // urlProtocols: the package init, never this one
+    }
+
     // MARK: Working (Foundation)
 
-    package func currentEpochSeconds() -> Double { Date().timeIntervalSince1970 }
+    public func currentEpochSeconds() -> Double { Date().timeIntervalSince1970 }
 
-    package func prefGet(extensionID: String, key: String) -> String? {
+    public func prefGet(extensionID: String, key: String) -> String? {
         defaults.string(forKey: ExtensionPrefs.prefKey(extensionID, key))
     }
 
-    package func prefSet(extensionID: String, key: String, value: String) {
+    public func prefSet(extensionID: String, key: String, value: String) {
         defaults.set(value, forKey: ExtensionPrefs.prefKey(extensionID, key))
     }
 
-    package func httpRequest(method: String, url: String, headers: [String: String],
+    public func httpRequest(method: String, url: String, headers: [String: String],
                              body: String?, timeout: TimeInterval) async -> HTTPResponse? {
         await ExtensionHTTP.request(method: method, url: url, headers: headers, body: body, timeout: timeout,
                                     protocolClasses: urlProtocols)
     }
 
     /// Immediate subdirectory names of a path: tilde-expanded, hidden entries and files skipped, sorted.
-    package func listDirectories(_ path: String) -> [String] {
+    public func listDirectories(_ path: String) -> [String] {
         let expanded = (path as NSString).expandingTildeInPath
         guard !expanded.isEmpty else { return [] }
         guard let entries = try? FileManager.default.contentsOfDirectory(
@@ -72,7 +83,7 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     /// interface addresses via `getifaddrs` — no Tailscale CLI / path guessing. JSON
     /// array of `{address, kind}`; the UI labels them and the user can also type any
     /// address by hand.
-    package func networkAddressesJSON() -> String {
+    public func networkAddressesJSON() -> String {
         var ts: [String] = [], lan: [String] = []
         var ifap: UnsafeMutablePointer<ifaddrs>?
         if getifaddrs(&ifap) == 0 {
@@ -105,7 +116,7 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     }
 
     /// host.log: "error" and "warn" keep their levels; anything else is info.
-    package func log(level: String, message: String) {
+    public func log(level: String, message: String) {
         switch level {
         case "error": logger.error("\(message, privacy: .public)")
         case "warn":  logger.warning("\(message, privacy: .public)")
@@ -116,44 +127,44 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     // MARK: Working: shell and process control (#2747, plan #2745 phase 2, over the kernel's types)
 
     /// host.shell's plain form: the capped run's text.
-    package func shellRun(_ command: String) async -> String {
+    public func shellRun(_ command: String) async -> String {
         await shellRunCapped(command).text
     }
 
     /// host.shell.run: ShellRunner's zsh (a login shell outside XCTest), the 64 MiB host cap, truncation as a flag,
     /// and how the command ended (nil: nothing ran, a blank command or a cancel before the spawn).
-    package func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
+    public func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
         await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)
     }
 
     /// host.process: KillProcessSupport's rules (pid <= 1, this process, the name blocklist, a gone pid); the
     /// signal call re-checks them itself, so no caller reaches a signal past a refusal.
-    package func processKillRefusal(pid: Int32) -> String? {
+    public func processKillRefusal(pid: Int32) -> String? {
         KillProcessSupport.refusal(pid: pid)
     }
 
-    package func processKill(pid: Int32, force: Bool) -> String? {
+    public func processKill(pid: Int32, force: Bool) -> String? {
         KillProcessSupport.kill(pid: pid, force: force)
     }
 
     // MARK: Working: fs, timers, take owners, teardown (#2748, plan #2745 phase 3)
 
     // #2748: moved from LiveExtensionHostServices (the fs rows), verbatim.
-    package func fsExists(_ path: String) -> Bool { FSReads.exists(path) }
-    package func fsAttributesJSON(_ path: String) -> String { FSReads.attributesJSON(path) }
-    package func fsRead(_ path: String) -> String? { FSReads.read(path) }
-    package func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) {
+    public func fsExists(_ path: String) -> Bool { FSReads.exists(path) }
+    public func fsAttributesJSON(_ path: String) -> String { FSReads.attributesJSON(path) }
+    public func fsRead(_ path: String) -> String? { FSReads.read(path) }
+    public func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) {
         Task { @MainActor in
             ExtensionFSWatch.shared.watch(extensionID: extensionID, path: path, handler: handler, hideSecrets: hideSecrets)
         }
     }
-    package func fsUnwatch(extensionID: String, path: String) {
+    public func fsUnwatch(extensionID: String, path: String) {
         // #983: marked on the caller's lane, so no run of the watch starts once host.fs.unwatch returns.
         let key = ExtensionFSWatch.markUnwatch(extensionID: extensionID, path: path)
         Task { @MainActor in ExtensionFSWatch.shared.finishUnwatch(key: key) }
     }
 
-    package func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool, owner: Int) {
+    public func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool, owner: Int) {
         Task { @MainActor in
             ExtensionTakeOwners.shared.claim(extensionID, "fs", path, owner: owner)
             ExtensionFSWatch.shared.watch(extensionID: extensionID, path: path, handler: handler, hideSecrets: hideSecrets)
@@ -162,7 +173,7 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
 
     /// The undo of a retired take: decided on main with the watch itself, so the #983 lane mark is not needed
     /// (the retired call's later runs are refused by its epoch anyway).
-    package func fsUnwatch(extensionID: String, path: String, owner: Int) {
+    public func fsUnwatch(extensionID: String, path: String, owner: Int) {
         Task { @MainActor in
             guard ExtensionTakeOwners.shared.release(extensionID, "fs", path, owner: owner) else { return }
             ExtensionFSWatch.shared.unwatch(extensionID: extensionID, path: path)
@@ -170,26 +181,26 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     }
 
     // #2748: moved from LiveExtensionHostServices (host.timer → TimerScheduler); `timers` replaces TimerScheduler.shared.
-    package func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String) {
+    public func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String) {
         timers.schedule(extID: extensionID, id: id, every: every,
                         seconds: seconds, handler: handler)
     }
 
-    package func timerCancel(extensionID: String, id: String) {
+    public func timerCancel(extensionID: String, id: String) {
         timers.cancel(extID: extensionID, id: id)
     }
 
     // #1550: the take forms (see ExtensionHostServices): the owner is recorded with the take, the undo checks it.
-    package func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int) {
+    public func timerSchedule(extensionID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int) {
         timers.schedule(extID: extensionID, id: id, every: every, seconds: seconds, handler: handler, owner: owner)
     }
 
-    package func timerCancel(extensionID: String, id: String, owner: Int) {
+    public func timerCancel(extensionID: String, id: String, owner: Int) {
         timers.cancel(extID: extensionID, id: id, owner: owner)
     }
 
     /// The live `host.timer.scheduled` (#1165).
-    package func timerIsScheduled(extensionID: String, id: String) -> Bool {
+    public func timerIsScheduled(extensionID: String, id: String) -> Bool {
         timers.isScheduled(extID: extensionID, id: id)
     }
 
@@ -197,7 +208,7 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
     /// owner under its id, in one main-actor turn. Timers are not cancelled here: the registry cancels them on a
     /// teardown, and a quit keeps them persisted for the next launch. A host that answers more (Prosper's menu bar,
     /// key rules, lid hold) calls this first, then releases its own.
-    package func resetResources(extensionID: String) {
+    public func resetResources(extensionID: String) {
         Task { @MainActor in
             ExtensionFSWatch.shared.removeAll(extensionID: extensionID)
             ExtensionTakeOwners.shared.removeAll(extensionID)
@@ -206,10 +217,10 @@ package final class EngineExtensionHostServices: ExtensionHostServices, @uncheck
 
     // MARK: Inert until a later phase (the requirements the protocol gives no answer)
 
-    package func clipboardRead() -> String? { nil }
-    package func clipboardWrite(_ text: String) {}
-    package func clipboardHistory(limit: Int) -> [String] { [] }
-    package func focusedWindowFrame() -> WindowFrame? { nil }
-    package func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
-    package func notify(title: String, body: String) {}
+    public func clipboardRead() -> String? { nil }
+    public func clipboardWrite(_ text: String) {}
+    public func clipboardHistory(limit: Int) -> [String] { [] }
+    public func focusedWindowFrame() -> WindowFrame? { nil }
+    public func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
+    public func notify(title: String, body: String) {}
 }

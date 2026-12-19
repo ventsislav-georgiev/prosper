@@ -7,23 +7,24 @@ import ProsperExtensionKit
 
 /// One installed extension's live state: its validated manifest, its disk
 /// location, whether it is enabled, and a lazily-created Lua runtime.
-package final class ExtensionRecord {
+/// #2760: public for a host (the read-only state a host shows); the setters, the manifest and the runtime stay `package`.
+public final class ExtensionRecord {
     package let loaded: LoadedExtension
-    package var enabled: Bool
+    public package(set) var enabled: Bool
     /// Whether the user has reviewed + trusted this extension. System extensions
     /// (shipped inside the signed bundle) are always trusted. A freshly installed
     /// user/market extension lands UNTRUSTED: its files sit on disk and its manifest
     /// is parsed for the list UI, but no contribution is routed and no Lua VM is ever
     /// spawned until the user inspects it and clicks Trust. The only attack surface
     /// is the download/extract code — see `ExtensionRegistry.trust`.
-    package var trusted: Bool
+    public package(set) var trusted: Bool
     /// Whether the user has granted this extension the SYSTEM tier (host.shell, the
     /// coding-agent, destructive host.files.act) — an explicit, per-extension opt-in
     /// SEPARATE from Trust. System extensions are always privileged. A user/market
     /// extension is privileged ONLY if the user toggles it on (default off), so a
     /// trusted-but-not-privileged extension keeps the automation-only surface (today's
     /// behaviour). See `ExtensionRegistry.grantPrivilege`.
-    package var privileged: Bool
+    public package(set) var privileged: Bool
     /// Created on first activation, torn down on disable/reset/reload.
     package var runtime: LuaRuntime?
 
@@ -34,12 +35,15 @@ package final class ExtensionRecord {
         self.privileged = privileged
     }
 
-    package var id: String { loaded.id }
+    public var id: String { loaded.id }
     package var manifest: ExtensionManifest { loaded.manifest }
-    package var isSystem: Bool { loaded.isSystem }
+    public var isSystem: Bool { loaded.isSystem }
+    /// #2760: the manifest's display name and version, for a host's list (the manifest model stays `package`).
+    public var title: String { manifest.extension.title }
+    public var version: String { manifest.extension.version }
 
     /// Eligible to route / activate: enabled AND trusted.
-    package var isLive: Bool { enabled && trusted }
+    public var isLive: Bool { enabled && trusted }
 }
 
 /// #2687: the grants store's view of a record (from ExtensionGrants.swift, which moved to ProsperExtensions; the
@@ -50,7 +54,8 @@ extension ExtensionRecord {
     }
 }
 
-package enum ExtensionError: Error, Equatable {
+/// #2760: public: setEnabled, trust, untrust, grantPrivilege and start throw it.
+public enum ExtensionError: Error, Equatable {
     case notFound(String)
     case cannotUninstallSystem(String)
     case cannotResetUserExtension(String)
@@ -80,11 +85,14 @@ package enum ExtensionError: Error, Equatable {
     /// #2658: the manifest's `[extension.native]` names another team or app than the added app of the same id (stored
     /// as shown). A refusal of the content: nothing was copied.
     case nativeHalfMismatch(id: String, detail: String)
+    /// #2760: `start()` while another registry in this process is started: the timer and watch delivery hooks are
+    /// one per process, so a second one would take the first's events.
+    case anotherRegistryRunning
 }
 
 extension ExtensionError: LocalizedError {
     /// Plain words for the two market refusals; every other case keeps nil, so it is shown as before.
-    package var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case let .marketVersionMismatch(id, listed, got):
             return "Not installed: the package's files declare version \"\(got)\", but the Marketplace lists version "
@@ -103,6 +111,8 @@ extension ExtensionError: LocalizedError {
             return "Not updated: \(id) asks for new permissions and they were not allowed. The installed version stays."
         case let .nativeHalfMismatch(id, detail):
             return "Not installed: \(id): \(detail) Nothing was changed."
+        case .anotherRegistryRunning:
+            return "another extension registry is running in this process; stop it first"
         default:
             return nil
         }
@@ -366,11 +376,15 @@ package final class AsyncExtensionRuntimes: @unchecked Sendable {
 /// manifest is parsed up front to build a `(trigger → extension id)` table, but
 /// each extension's Lua VM is spawned only when one of its triggers fires.
 /// See docs/ADR-002-extensibility.md.
+///
+/// #2760: public for a host app: init, `discover()`, `records`, `record(id:)`, `setEnabled`, `trust`, `untrust`,
+/// `grantPrivilege`, `invokeAsync(commandID:query:)`, `start()` and `stop()`. Everything else stays `package`.
+/// One started registry per process: the timer and file-watch delivery hooks are process-wide.
 @MainActor
-package final class ExtensionRegistry: ObservableObject {
+public final class ExtensionRegistry: ObservableObject {
 
     /// All discovered extensions, system first, in discovery order.
-    @Published package private(set) var records: [ExtensionRecord] = []
+    @Published public package(set) var records: [ExtensionRecord] = []
 
     /// #984: a folder the last discover() could not load: its name as shown (OutsideText) and the plain reason.
     package struct RefusedFolder: Equatable, Sendable {
@@ -427,25 +441,31 @@ package final class ExtensionRegistry: ObservableObject {
     private var commandByID: [String: (record: ExtensionRecord, command: CommandContribution)] = [:]
     private var matchRoutes: [(regex: NSRegularExpression, command: CommandContribution, record: ExtensionRecord)] = []
 
-    package init(
+    /// #2760 (OQ-260): `userDir` has no default: the host names its own extensions folder (Prosper passes
+    /// `defaultUserDir`), so a host never loads and runs the user's Prosper extensions by leaving it out.
+    /// `defaults` nil: the engine host's store (`EngineHost.current.defaults`; Prosper's AppDefaults.store).
+    /// `callTimeout` nil: ExtensionHost's default. Both are optional because a public default may name only public
+    /// declarations.
+    public init(
         systemDir: URL? = nil,
-        userDir: URL = ExtensionRegistry.defaultUserDir,
+        userDir: URL,
         hostVersion: String = ExtensionRegistry.inertHostVersion,
-        defaults: UserDefaults = AppDefaults.store,
-        services: ExtensionHostServices,   // #2733: no default in the target; the app passes LiveExtensionHostServices.shared
-        callTimeout: TimeInterval = ExtensionHost.defaultCallTimeout
+        defaults: UserDefaults? = nil,
+        services: any ExtensionHostServices,   // #2733: no default in the target; the app passes LiveExtensionHostServices.shared
+        callTimeout: TimeInterval? = nil
     ) {
         self.systemDir = systemDir
         self.systemPristineDir = systemDir
         self.userDir = userDir
         self.hostVersion = hostVersion
-        self.defaults = defaults
+        self.defaults = defaults ?? EngineHost.current.defaults
         self.services = services
-        self.callTimeout = callTimeout
+        self.callTimeout = callTimeout ?? ExtensionHost.defaultCallTimeout
         self.asyncRuntimes = AsyncExtensionRuntimes(services: services)
     }
 
-    package static var defaultUserDir: URL {
+    /// Prosper's own extensions folder, ~/.config/prosper/extensions. A host passes a folder of its own.
+    public static var defaultUserDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/prosper/extensions")
     }
 
@@ -540,7 +560,7 @@ package final class ExtensionRegistry: ObservableObject {
 
     /// (Re)scan the editable userDir (after seeding from pristine), parse +
     /// validate manifests, and rebuild the routing table. Safe to call repeatedly.
-    package func discover() {
+    public func discover() {
         recoverInstallLeftovers()   // before the seed: a built-in's own copy comes back before a refresh is weighed
         seedSystemExtensions()
         let bundledIDs = bundledIDsByFolder()
@@ -870,7 +890,7 @@ package final class ExtensionRegistry: ObservableObject {
     /// (never on the per-keystroke hot path).
     /// #1176, the bound of one lookup: each handler runs on its own call budget (activation first: three load budgets, one each for the
     /// two host bootstraps and the entry chunk, a fixed count), so a lookup costs at most 3 x load + call per live extension that declares `name`, wherever it sits in the order.
-    package func resolvePlaceholder(name: String, raw: String) -> String? {
+    public func resolvePlaceholder(name: String, raw: String) -> String? {   // #2760: public, CommandExtensionHost (ProsperCore) requires it of a public type
         let lower = name.lowercased()
         for record in records where record.isLive {
             for p in record.manifest.contributes?.allPlaceholders ?? []
@@ -895,7 +915,7 @@ package final class ExtensionRegistry: ObservableObject {
     /// SYNCHRONOUS — safe only for commands that do NOT call async host APIs
     /// (calc/unit/base64/emoji/meta). Commands that call `host.llm`/`host.shell`
     /// must use the off-main async lane so the bridge cannot block the caller.
-    package func invokeSync(commandID: String, query: String) -> String? {
+    public func invokeSync(commandID: String, query: String) -> String? {   // #2760: public, as resolvePlaceholder
         guard let (record, command) = command(id: commandID), record.isLive else { return nil }
         do {
             let rt = try activate(record)
@@ -918,7 +938,7 @@ package final class ExtensionRegistry: ObservableObject {
     /// #2619: no person at this Mac started this call (a phone run, an agent's run, a listing): host.panel.open
     /// stays quiet. Also CommandExtensionHost's requirement (ProsperCore PlatformServices), which a defaulted
     /// third parameter would not meet.
-    package func invokeAsync(commandID: String, query: String) async -> String? {
+    public func invokeAsync(commandID: String, query: String) async -> String? {
         await invokeAsync(commandID: commandID, query: query, userAction: false)
     }
 
@@ -1208,7 +1228,72 @@ package final class ExtensionRegistry: ObservableObject {
 
     // MARK: - Management
 
-    package func record(id: String) -> ExtensionRecord? { records.first { $0.id == id } }
+    public func record(id: String) -> ExtensionRecord? { records.first { $0.id == id } }
+
+    // MARK: - Start / stop (#2760)
+
+    /// The started registry of this process, if any. Weak: a registry that goes away frees the slot.
+    private static weak var started: ExtensionRegistry?
+    /// What this registry's `start` wired, so `stop` clears the same two hooks.
+    private var wired: (timers: TimerScheduler, watch: ExtensionFSWatch)?
+
+    /// Sets the two process-wide delivery hooks to this registry: a fired `host.timer` and a `host.fs.watch` change
+    /// re-invoke the extension's named handler on its serialized lane (`deliverEvent`). Prosper calls it at launch
+    /// (AppDelegate; it keeps its own discover and launch event); a host calls `start()`.
+    package func wireDelivery(timers: TimerScheduler = .shared, watch: ExtensionFSWatch = .shared) {
+        timers.deliver = { [weak self] extID, handler, payload in
+            Task { @MainActor in
+                await self?.deliverEvent(extensionID: extID, handler: handler, payloadJSON: payload)
+            }
+        }
+        watch.invoke = { [weak self] extID, handler, payload, run in
+            Task { @MainActor in
+                await self?.deliverEvent(extensionID: extID, handler: handler, payloadJSON: payload, fsWatch: run)
+            }
+        }
+    }
+
+    /// A host's one call to run its extensions: wires timer and file-watch delivery to this registry, discovers the
+    /// extensions folder, re-arms the persisted timers and sends `system.launch` to every live subscriber.
+    /// Throws `ExtensionError.anotherRegistryRunning` while another registry of this process is started (the hooks
+    /// are process-wide); `stop()` it first. Calling it again on the started registry does nothing.
+    public func start() throws {
+        try start(timers: .shared, watch: .shared)
+    }
+
+    /// `start()` over a given scheduler and watch registry (rows pass a scheduler over an in-memory store).
+    package func start(timers: TimerScheduler, watch: ExtensionFSWatch) throws {
+        if let other = Self.started {
+            if other === self { return }
+            throw ExtensionError.anotherRegistryRunning
+        }
+        Self.started = self
+        wired = (timers, watch)
+        wireDelivery(timers: timers, watch: watch)
+        discover()
+        timers.restore()
+        broadcastEvent("system.launch")
+    }
+
+    /// Ends what `start()` began, as Prosper's quit does: drops every extension's VMs (both lanes) and releases the
+    /// host resources it holds, clears the two delivery hooks and frees the process slot. Nothing is persisted: the
+    /// enabled and trusted state stays, and durable timers stay stored for the next `start()` (they are not
+    /// cancelled, as a quit keeps them; a fire while stopped has no hook and is dropped). Does nothing on a registry
+    /// that is not started.
+    public func stop() {
+        guard Self.started === self else { return }
+        for record in records {
+            record.runtime = nil
+            asyncRuntimes.retire(id: record.id)
+            services.resetResources(extensionID: record.id)
+        }
+        if let wired {
+            wired.timers.deliver = nil
+            wired.watch.invoke = nil
+        }
+        wired = nil
+        Self.started = nil
+    }
 
     // MARK: - Resident event-tap VM support (EventTapHost)
 
@@ -1289,7 +1374,7 @@ package final class ExtensionRegistry: ObservableObject {
         services.resetResources(extensionID: record.id)
     }
 
-    package func setEnabled(_ enabled: Bool, id: String) throws {
+    public func setEnabled(_ enabled: Bool, id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         let wasEnabled = record.enabled
         record.enabled = enabled
@@ -1373,7 +1458,7 @@ package final class ExtensionRegistry: ObservableObject {
     // MARK: - #2732: the app ties as ports (inert defaults; AppDelegate sets Prosper's, ExtensionRegistry+App.swift)
 
     /// A registry built without a `hostVersion` (Prosper passes its bundle's, ExtensionRegistry+App.swift).
-    package nonisolated static let inertHostVersion = "2.0.0"
+    public nonisolated static let inertHostVersion = "2.0.0"
     /// The mode (b) identities for a registry's defaults. Inert: no added apps.
     package static var modeBIdentity: (UserDefaults) -> any ExtensionNativeIdentities = { _ in NoNativeIdentities() }
     /// The ledger paths for a registry's defaults. Inert (#2733): none stored, nothing to clear.
@@ -2141,7 +2226,7 @@ package final class ExtensionRegistry: ObservableObject {
 
     /// Mark a reviewed extension as trusted: its contributions are routed and its
     /// Lua VM may now spawn. Idempotent for already-trusted ids.
-    package func trust(id: String) throws {
+    public func trust(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         var ids = trustedIDs()
         ids.insert(id)
@@ -2155,7 +2240,7 @@ package final class ExtensionRegistry: ObservableObject {
 
     /// Revoke trust: tear down any live VM and stop routing to the extension. Its
     /// files stay on disk so the user can re-inspect and re-trust.
-    package func untrust(id: String) throws {
+    public func untrust(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         var ids = trustedIDs()
         ids.remove(id)
@@ -2235,7 +2320,11 @@ package final class ExtensionRegistry: ObservableObject {
     /// live VM so the next call rebuilds with the privileged host table. No-op for
     /// system extensions (always privileged). Takes effect only once the extension is
     /// also trusted — an untrusted extension never spawns a VM.
-    package func grantPrivilege(id: String) throws {
+    ///
+    /// #2760 (OQ-259), for a host: this grants SHELL ACCESS. The extension may then run any command as the user who
+    /// runs the host (`host.shell`, `host.process`, destructive `host.files.act`). Ask your user first, in your own
+    /// words, every time; never call it on the extension's say-so. `untrust(id:)` takes it back with the trust.
+    public func grantPrivilege(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         guard !record.isSystem else { return }
         // Privilege requires trust — enforce the invariant at the API, not just the UI.
@@ -2253,7 +2342,7 @@ package final class ExtensionRegistry: ObservableObject {
 
     /// Revoke the system tier: the extension drops back to the automation tier
     /// (shell/agent/destructive fs refused). Tears down its VM so it rebuilds gated.
-    package func revokePrivilege(id: String) throws {
+    public func revokePrivilege(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         guard !record.isSystem else { return }
         var ids = privilegedIDs()

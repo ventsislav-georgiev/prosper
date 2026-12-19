@@ -9,7 +9,7 @@ import XCTest
 /// ProsperExtensions target: the manifest, the loader, the grants model, the audit log, the TOML guard and KitTOML.
 /// BoundedFileRead is in the kernel; ExtensionRecord.grantHolder stays with the registry in ProsperApp. These rows pin
 /// where each part lives, the boundary (Foundation, os, the kernel, the kit and TOMLDecoder; no UI or app word;
-/// `package` only, nothing public), both manifests, and that a host loads an extension folder and checks a grant with
+/// `package` except the host surface #2760 opened), both manifests, and that a host loads an extension folder and checks a grant with
 /// no app type. #2730 (phase 3) adds the view, panel node and settings models (the renderers stay in the app) and the
 /// PanelLink.open port the app sets at launch. This file imports no ProsperApp. Every folder is a tempDir(), every
 /// store a scratch suite.
@@ -105,15 +105,16 @@ final class ProsperExtensionsTargetTests: XCTestCase {
     // MARK: The boundary
 
     /// ProsperExtensions imports Foundation, os, the kernel, the kit and TOMLDecoder only, names no AppKit, SwiftUI,
-    /// Lua or app type, and declares nothing public or open: everything is `package` until the product lands (#2734).
-    func testTheTargetImportsNoUIAndDeclaresNothingPublic() throws {
+    /// Lua or app type, and declares nothing open and nothing public past `publicAPI` (#2760: the host surface).
+    func testTheTargetImportsNoUIAndDeclaresOnlyTheHostAPIPublic() throws {
         // #2731: LuaRuntime (the Lua tier) and CryptoKit (ExtensionHost hashes a refused path for its notice set) joined.
         let allowed: Set<String> = ["Foundation", "os", "os.log", "ProsperEngineKernel", "ProsperExtensionKit", "TOMLDecoder",
                                     "LuaRuntime", "CryptoKit"]
         let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.extensionsFiles.count, "the guard read ProsperExtensions")
-        var imports: [String] = [], hits: [String] = [], publics: [String] = [], seen = 0, packaged = 0
+        var imports: [String] = [], hits: [String] = [], seen = 0, packaged = 0
+        var publics: [String: [String]] = [:], witnesses: [String: Int] = [:], opens: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             for name in ImportScan.modules(in: text) {
@@ -122,16 +123,48 @@ final class ProsperExtensionsTargetTests: XCTestCase {
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience)\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                publics.append("\(f.lastPathComponent): \(m.1)")
+            let name = f.lastPathComponent
+            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+                if m.1 == "open" { opens.append("\(name): \(m.2) \(m.3)"); continue }
+                // The services' requirement witnesses (func/var) are counted: testEveryRequirementHasAForward and
+                // testEveryRequirementHasAProtocolDefault pin them by name.
+                if Self.publicWitnesses[name] != nil, m.2 == "func" || m.2 == "var" { witnesses[name, default: 0] += 1; continue }
+                publics[name, default: []].append(m.3.isEmpty ? String(m.2) : "\(m.2) \(m.3)")
             }
         }
         XCTAssertTrue(seen >= files.count, "every file's imports were read")
         XCTAssertEqual(imports, [], "ProsperExtensions builds without AppKit, SwiftUI, Lua or ProsperApp")
         XCTAssertEqual(hits, [], "no UI, Lua or app type in ProsperExtensions")
         XCTAssertTrue(packaged > 200, "the guard read the declarations")
-        XCTAssertEqual(publics, [], "nothing public before the product (#2734)")
+        XCTAssertEqual(opens, [], "nothing open: composition through ExtensionHostServicesForwarding, no subclassing")
+        XCTAssertEqual(publics, Self.publicAPI, "public: only the host surface (#2760)")
+        XCTAssertEqual(witnesses, Self.publicWitnesses, "public witnesses: one per requirement (#2760)")
     }
+
+    /// #2760 (plan #2734 section 1a, OQ-259): the public declarations, per file in source order. Members stay
+    /// `package` unless listed; a type named here only because a public signature carries it lists the type alone.
+    static let publicAPI: [String: [String]] = [
+        "EngineExtensionHostServices.swift": ["class EngineExtensionHostServices", "init"],
+        "ExtensionConfigOps.swift": ["struct ExtensionConfigOps", "let standard"],
+        "ExtensionGrants.swift": ["struct GrantHolder"],
+        "ExtensionHostAPI.swift": ["protocol ExtensionHostServices", "struct HTTPResponse", "let status", "let body", "let headers",
+                                   "init", "struct WindowFrame", "let x", "let visibleX", "init"],
+        "ExtensionHostServicesForwarding.swift": ["protocol ExtensionHostServicesForwarding"],
+        "ExtensionLuaFeedReading.swift": ["protocol ExtensionLuaFeedReading", "struct ExtensionLuaFeedEntry"],
+        "ExtensionRegistry.swift": ["class ExtensionRecord", "var enabled", "var trusted", "var privileged", "var id", "var isSystem",
+                                    "var title", "var version", "var isLive", "enum ExtensionError", "var errorDescription",
+                                    "class ExtensionRegistry", "var records", "init", "var defaultUserDir", "func discover",
+                                    // CommandExtensionHost (ProsperCore, public): Prosper's conformance of a public type
+                                    "func resolvePlaceholder", "func invokeSync",
+                                    "func invokeAsync", "func record", "func start", "func stop", "func setEnabled",
+                                    "let inertHostVersion", "func trust", "func untrust", "func grantPrivilege", "func revokePrivilege"],
+        "ManagedConfigOwner.swift": ["struct ManagedConfigOwner", "func"],   // its == (one owner is one id), public with the type
+        "MarketListingRefusal.swift": ["enum MarketListingRefusal"],
+    ]
+    /// The public func/var count of the files that hold requirement witnesses: E's working answers, the protocol's
+    /// defaults (every requirement), the forwards (every requirement).
+    static let publicWitnesses = ["EngineExtensionHostServices.swift": 30, "ExtensionHostAPI.swift": 111,
+                                  "ExtensionHostServicesForwarding.swift": 111]
 
     /// Both manifests declare the target over the kernel, the kit and TOMLDecoder; ProsperApp and the rows depend on
     /// it; it has no product yet, is not in the umbrella and is not app-only (OQ-257).

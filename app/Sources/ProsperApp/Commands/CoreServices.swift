@@ -84,7 +84,7 @@ extension Emoji {
 }
 
 extension ExtensionRegistry: CommandExtensionHost {
-    package func extensionIsLive(_ extensionID: String) -> Bool {
+    public func extensionIsLive(_ extensionID: String) -> Bool {   // #2760: public, the registry is (a public type, a public protocol)
         record(id: extensionID)?.isLive ?? false
     }
 }

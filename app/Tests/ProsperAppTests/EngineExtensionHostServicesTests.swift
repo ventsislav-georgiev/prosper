@@ -176,14 +176,58 @@ final class EngineExtensionHostServicesTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperExtensions")
         let api = try String(contentsOf: app.appendingPathComponent("ExtensionHostAPI.swift"), encoding: .utf8)
         let fwd = try String(contentsOf: app.appendingPathComponent("ExtensionHostServicesForwarding.swift"), encoding: .utf8)
-        let protocolBody = try XCTUnwrap(Self.block(after: "package protocol ExtensionHostServices:", in: api))
+        let protocolBody = try XCTUnwrap(Self.block(after: "public protocol ExtensionHostServices:", in: api))
         let forwardBody = try XCTUnwrap(Self.block(after: "extension ExtensionHostServicesForwarding {", in: fwd))
         let required = Self.members(protocolBody), forwarded = Self.members(forwardBody)
         XCTAssertTrue(required.count > 100, "the guard read the protocol (\(required.count))")
         XCTAssertEqual(required.subtracting(forwarded).sorted(), [], "a requirement has no forward")
         XCTAssertEqual(forwarded.subtracting(required).sorted(), [], "a forward names no requirement")
-        let lines = forwardBody.split(separator: "\n").filter { $0.contains("package func") || $0.contains("package var") }
+        let lines = forwardBody.split(separator: "\n").filter { $0.contains("public func") || $0.contains("public var") }   // #2760: public
+        XCTAssertEqual(lines.count, forwarded.count, "every forward is public (#2760), one line each")
         XCTAssertEqual(lines.filter { !$0.contains("base.") }, [], "a forward does not go to base")
+    }
+
+    /// #2760 (OQ-257): every ExtensionHostServices requirement also has a protocol default, public, in the protocol's
+    /// own extensions, so a requirement added in a minor release never breaks a host type that conforms directly.
+    func testEveryRequirementHasAProtocolDefault() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperExtensions")
+        let api = try String(contentsOf: app.appendingPathComponent("ExtensionHostAPI.swift"), encoding: .utf8)
+        let protocolBody = try XCTUnwrap(Self.block(after: "public protocol ExtensionHostServices:", in: api))
+        var defaults: Set<String> = [], blocks = 0, rest = api[...]
+        while let r = rest.range(of: "\nextension ExtensionHostServices {") {
+            let body = try XCTUnwrap(Self.block(after: "extension ExtensionHostServices {", in: String(rest[r.lowerBound...])))
+            defaults.formUnion(Self.members(body))
+            blocks += 1
+            let privateLines = body.split(separator: "\n").filter { $0.contains("package func") || $0.contains("package var") }
+            XCTAssertEqual(privateLines, [], "a protocol default is public (#2760)")
+            rest = rest[r.upperBound...]
+        }
+        let required = Self.members(protocolBody)
+        XCTAssertTrue(blocks >= 2 && required.count > 100, "the guard read the protocol and its defaults (\(blocks), \(required.count))")
+        XCTAssertEqual(required.subtracting(defaults).sorted(), [], "a requirement has no protocol default")
+        XCTAssertEqual(defaults.subtracting(required).sorted(), [], "a protocol default names no requirement")
+    }
+
+    /// #2760: the twelve defaults OQ-257 added are inert (a fake that conforms directly gets no working clipboard,
+    /// network, shell or notification), and the wall clock reads now.
+    func testTheTwelveNewDefaultsAreInert() async {
+        let s = DefaultsOnly()
+        XCTAssertTrue(s.clipboardRead() == nil)
+        s.clipboardWrite("x")
+        XCTAssertEqual(s.clipboardHistory(limit: 5), [])
+        XCTAssertEqual(s.currentEpochSeconds(), Date().timeIntervalSince1970, accuracy: 60)
+        XCTAssertTrue(s.focusedWindowFrame() == nil)
+        XCTAssertFalse(s.setFocusedWindowFrame(x: 0, y: 0, width: 1, height: 1))
+        let http = await s.httpRequest(method: "GET", url: "https://example.com", headers: [:], body: nil, timeout: 1)
+        XCTAssertTrue(http == nil, "no network by default")
+        XCTAssertEqual(s.listDirectories("/"), [])
+        s.notify(title: "t", body: "b")
+        XCTAssertTrue(s.prefGet(extensionID: "com.example.a", key: "k") == nil)
+        s.prefSet(extensionID: "com.example.a", key: "k", value: "v")
+        XCTAssertTrue(s.prefGet(extensionID: "com.example.a", key: "k") == nil, "prefSet keeps nothing")
+        let shell = await s.shellRun("echo hi")
+        XCTAssertEqual(shell, "", "no shell by default")
     }
 
     /// The text of the brace block that follows `marker` (comments out first).
@@ -221,6 +265,9 @@ final class EngineExtensionHostServicesTests: XCTestCase {
         return out
     }
 }
+
+/// #2760: a type that conforms directly and writes nothing: every requirement is a protocol default.
+private final class DefaultsOnly: ExtensionHostServices, @unchecked Sendable {}
 
 /// A host that writes nothing of its own.
 private final class ForwardingOnly: ExtensionHostServicesForwarding, @unchecked Sendable {

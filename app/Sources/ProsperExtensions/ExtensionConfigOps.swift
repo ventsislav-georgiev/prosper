@@ -4,7 +4,8 @@ import Foundation
 /// `ExtensionHostServices.managedConfigCall`: which ops exist and which wait for the consent sheet, plus the inert
 /// answer Lua gets when a call is refused. Moved from the app's ManagedConfigLua, which forwards here.
 /// A host's services return `.standard` by default (the protocol extension), so no host restates the table.
-package struct ExtensionConfigOps: Sendable {
+/// #2760: public as a type with `standard` (ExtensionHostServices.configOps names it); the rest stays `package`.
+public struct ExtensionConfigOps: Sendable {
     package var operations: Set<String>
     package var writes: @Sendable (String) -> Bool
 
@@ -14,7 +15,7 @@ package struct ExtensionConfigOps: Sendable {
     }
 
     /// Prosper's table (spec 2.7).
-    package static let standard = ExtensionConfigOps(
+    public static let standard = ExtensionConfigOps(
         operations: ["plan", "apply", "status", "remove", "repair"],
         // apply / remove / repair wait for the consent sheet.
         writes: { op in op == "apply" || op == "remove" || op == "repair" })

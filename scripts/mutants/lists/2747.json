@@ -40,8 +40,8 @@
     {
       "name": "m6_process_refusal_inert",
       "file": "app/Sources/ProsperExtensions/EngineExtensionHostServices.swift",
-      "old": "        KillProcessSupport.refusal(pid: pid)\n    }\n\n    package func processKill(",
-      "new": "        nil\n    }\n\n    package func processKill(",
+      "old": "        KillProcessSupport.refusal(pid: pid)\n    }\n\n    public func processKill(",
+      "new": "        nil\n    }\n\n    public func processKill(",
       "expect": "killed"
     },
     {

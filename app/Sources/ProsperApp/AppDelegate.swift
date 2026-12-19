@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// take tens of seconds, and a short timeout would silently drop the result.
     /// #2732: Prosper passes its bundled folder and version (the registry's own defaults are a host's nil and 2.0.0).
     private let extensions = ExtensionRegistry(systemDir: ExtensionRegistry.bundledSystemDir,
+                                               userDir: ExtensionRegistry.defaultUserDir,   // #2760 (OQ-260): no default
                                                hostVersion: ExtensionRegistry.bundleVersion,
                                                services: LiveExtensionHostServices.shared, callTimeout: 60)   // #2733: no default in the core
     /// #1818: read by actions.list / actions.run (Control/ControlActions.swift).
@@ -312,12 +313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Durable timers: deliver a fired timer's "timer.fired" event into the
         // owning extension's serialized invoke lane, then re-arm persisted timers
         // (overdue one-shots fire once — openlid's expiry depends on it).
-        TimerScheduler.shared.deliver = { [weak self] extID, handler, payload in
-            Task { @MainActor in
-                await self?.extensions.deliverEvent(
-                    extensionID: extID, handler: handler, payloadJSON: payload)
-            }
-        }
+        // #2760: the registry wires both hooks (this one and the filesystem watch's, §Q): the same closures that were here.
+        extensions.wireDelivery()
         TimerScheduler.shared.restore()
         // Native system watchers (battery / network / wake / lid) broadcast their
         // events to subscribing extensions. Started once; each watcher is cheap and
@@ -345,13 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await self?.extensions.deliverEvent(
                 extensionID: extID, handler: handler, payloadJSON: payload)
         }
-        // A filesystem watch (§Q) re-invokes its named handler the same way.
-        ExtensionFSWatch.shared.invoke = { [weak self] extID, handler, payload, run in
-            Task { @MainActor in
-                await self?.extensions.deliverEvent(
-                    extensionID: extID, handler: handler, payloadJSON: payload, fsWatch: run)
-            }
-        }
+        // A filesystem watch (§Q) re-invokes its named handler the same way: set by wireDelivery() above (#2760).
         // #870 managed config: host.config, the uninstall hook, and the status refresh. Resolving
         // reads CLAUDE_CONFIG_DIR from the login shell, so it runs off main. The refresh starts on
         // the first resolve that works: this launch attempt, or any later get() (r2, R2-3). The
