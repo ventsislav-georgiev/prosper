@@ -133,7 +133,8 @@ final class ProsperEngineTargetTests: XCTestCase {
     static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
                             "var sessionActions", "var agentPool", "var promptReader", "var xrayReader", "var transcriptReader",   // #2709
                             "var ledger",   // #2742
-                            "init", "var role", "func start", "func stop"]
+                            "init", "var role", "func start", "func stop",
+                            "func registerControlCommands"]   // #2740: a host serves Prosper's ctl commands
 
     /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
     /// only the host API (#2704; nothing `open`).
@@ -143,23 +144,23 @@ final class ProsperEngineTargetTests: XCTestCase {
                                     "ProsperControl"]   // #2736
         let ui = /\b(NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSPasteboard|NSEvent|NSMenu|NSAlert|AgentIsland|ProsperDCHWiring)\b/
         let text = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Engine.swift"), encoding: .utf8))
-        // #2736: Control/DCHControl.swift is held to the same imports, no UI name and nothing public (phase 6 opens it).
+        // #2736: Control/DCHControl.swift is held to the same imports, no UI name and nothing public (#2740: the ports stay package, OQ-257).
         let control = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl.swift"), encoding: .utf8))
-        XCTAssertEqual(EngineTargetTests.publicDeclarations(control), [], "DCHControl is package until phase 6")
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(control), [], "DCHControl stays package (#2740: a host gets it through registerControlCommands)")
         XCTAssertEqual(control.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControl")
         let controlImports = ImportScan.modules(in: control)
         XCTAssertEqual(controlImports.count, 4, "DCHControl's imports were read")
         XCTAssertEqual(controlImports.filter { !allowed.contains($0) }, [], "DCHControl imports the kernel, DCH and ProsperControl only")
         // #2738: Control/DCHControlSessions.swift too.
         let sessions = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControlSessions.swift"), encoding: .utf8))
-        XCTAssertEqual(EngineTargetTests.publicDeclarations(sessions), [], "DCHControlSessions is package until phase 6")
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(sessions), [], "DCHControlSessions stays package (#2740: a host gets it through registerControlCommands)")
         XCTAssertEqual(sessions.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControlSessions")
         let sessionImports = ImportScan.modules(in: sessions)
         XCTAssertEqual(sessionImports.count, 4, "DCHControlSessions' imports were read")
         XCTAssertEqual(sessionImports.filter { !allowed.contains($0) }, [], "DCHControlSessions imports the kernel, DCH and ProsperControl only")
         // #2756: Control/DCHControl+XrayReads.swift too.
         let reads = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl+XrayReads.swift"), encoding: .utf8))
-        XCTAssertEqual(EngineTargetTests.publicDeclarations(reads), [], "DCHControl+XrayReads is package until phase 6")
+        XCTAssertEqual(EngineTargetTests.publicDeclarations(reads), [], "DCHControl+XrayReads stays package (#2740: a host gets it through registerControlCommands)")
         XCTAssertEqual(reads.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControl+XrayReads")
         let readImports = ImportScan.modules(in: reads)
         XCTAssertEqual(readImports.count, 4, "DCHControl+XrayReads' imports were read")
@@ -167,7 +168,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         // #2739: Control/AgentPoolControl.swift and AgentPoolControl+Replies.swift too (the kernel, the pool, ProsperControl).
         for file in ["AgentPoolControl.swift", "AgentPoolControl+Replies.swift"] {
             let pool = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/\(file)"), encoding: .utf8))
-            XCTAssertEqual(EngineTargetTests.publicDeclarations(pool), [], "\(file) is package until phase 6")
+            XCTAssertEqual(EngineTargetTests.publicDeclarations(pool), [], "\(file) stays package (#2740: a host gets it through registerControlCommands)")
             XCTAssertEqual(pool.matches(of: ui).map { String($0.1) }, [], "no UI or app type in \(file)")
             let poolImports = ImportScan.modules(in: pool)
             XCTAssertEqual(poolImports.count, 4, "\(file)'s imports were read")

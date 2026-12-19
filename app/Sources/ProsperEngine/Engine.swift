@@ -403,9 +403,16 @@ private final class FeedStart: @unchecked Sendable {
 
 /// #2736 (the ctl plan's phase 2): the ctl commands of the components this engine lists, registered by `components`
 /// (a let), so a host builds its registry before or after start() with no await. A command run before start() or after
-/// stop() answers "<component> is not started". Package until phase 6 (#2740) opens it.
+/// stop() answers "<component> is not started". #2740 (phase 6): public.
 extension Engine {
-    package nonisolated func registerControlCommands(into r: inout ControlRegistry) {
+    /// Registers into `r` the ctl commands of every component this engine lists, with Prosper's names, summaries,
+    /// arguments and replies: `.dch` the session and X-ray commands (sessions.*, history.pin/unpin, xray.*), `.agentPool`
+    /// the pool commands (pool.*, ccpool.*); a component with no commands adds none. The commands read this engine's
+    /// started components, so a host serves Prosper's commands without writing any of them. It adds no `describe`
+    /// (`ControlRegistry.registerDescribe`) and sets neither `changeLog` nor `offMessage`: with no change log a change
+    /// still runs and replies, and nothing is recorded or undoable. A name already in `r` is kept (register refuses
+    /// the engine's), so a host's own command registered first wins over the engine's of the same name.
+    public nonisolated func registerControlCommands(into r: inout ControlRegistry) {
         if components.contains(.dch) { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }
         // #2739: the pool's commands read `agentPool` (the existing accessor) with one hop in each command's runAsync.
         if components.contains(.agentPool) { AgentPoolControlCommands.register(&r, port: EngineAgentPoolControlPort(engine: self)) }

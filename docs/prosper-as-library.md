@@ -186,6 +186,19 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   It reads with one cold `dch --xray` run per call, a remote session included; Prosper reads a remote one through the
   drawer's warm `--requests` runner. The replies are the same, only the latency differs; a warm runner for hosts is
   separate work.
+- **Open to hosts (#2740, step 13 done).** What moved: DCH's commands (`sessions.*`, `history.pin/unpin`, `xray.*`,
+  ProsperEngine/Control/DCHControl*.swift, #2736-#2738, #2756, #2758) and the pool's (`pool.*`, `ccpool.*`,
+  AgentPoolControl*.swift, #2739) are the engine's, and `Engine.registerControlCommands(into:)` is public: a host
+  registers Prosper's commands for the components its engine lists, then only its own extras, and serves them with
+  `ControlServer`. `ControlRegistry.registerDescribe(_:)` is public so a host's registry answers `describe`. The ports
+  (`DCHControlPort`, `AgentPoolControlPort`) and the engine's implementations stay `package`: a host gets them
+  through `registerControlCommands` and never writes one (OQ-257). `register(_:)` registers a name once: a second
+  command of a name already present is refused (the first stays, the call returns false), so a host that registers
+  its own command of an engine name before `registerControlCommands` serves its own. Prosper's `standard()` traps on
+  a duplicate in a debug build instead. Prosper still builds its registry with `standard()` over its app ports
+  (window opening, the warm X-ray runner, the island hold); `describe` and `Fixtures/ctl-describe.json` are unchanged.
+  Still Prosper's, not the engine's: snippets, clipboard, extensions, settings, layouts, actions and info commands.
+  Examples/EngineHost serves the engine's commands plus `sample.hello`.
 
 #### The extension host and Lua
 
@@ -398,7 +411,7 @@ It is Foundation, Darwin and `os` only, with no AppKit.
 | **Clipboard** (`ProsperClipboard`) | `ClipboardMonitor`, the Mac key source and services for ProsperCore's `ClipboardStore`, `Pasteboard`, with `ClipboardAccess` and `ScreenGate` (moved, #2701). `DatabaseKey` stays in the app (the typing history, the agent sessions and licensing read it): the device file's key reaches the target through `ClipboardCrypto.deviceFileKey`, set at launch, so `EngineComponent.clipboard` stays unavailable | none | yes (`NSPasteboard`) | the clipboard panel, `DatabaseKey` |
 | **Snippets** (`ProsperSnippets`) | the Mac snippet keyboard, library and expander, rich snippets and the phone snippet store (moved, #2702). What they read from the app (the snippet settings, the extension registry, the tap's after-key queue, the fill-in panel) goes through `MacSnippetHost`, set at launch by `SnippetsSeams.install()`, so `EngineComponent.snippets` stays unavailable. `E2EConfig` went to the kernel and `SecureInput` to Shortcuts (#2702), as the app reads both too | **Shortcuts** (it shares the event tap, SnippetServices.swift:8) | yes | the fill-in panel, the Snippets pane |
 | **Ledger** (`ProsperLedger`) | the read-only ledger reader, the watch target and the live FSEvents watcher (moved from `ExtensionLedger`, #2684 and #2729), and the public `Ledger` API (#2742) | SQLite3 from the SDK | no | the extension feed's glue (`ExtensionLedger`, `ExtensionLedgerPaths`) |
-| **Control** (`ProsperControl`) | `ControlJSON`, `ControlCommand`, `ControlRegistry` and `ControlServer` as a framework; each started component registers its own commands | none | no | the commands that reach windows (`ControlXray`, `ControlSessions` window parts) |
+| **Control** (`ProsperControl`) | `ControlJSON`, `ControlCommand`, `ControlRegistry` and `ControlServer` as a framework; each listed component's commands are the engine's (DCH's sessions.*, history.* and xray.*, the pool's pool.* and ccpool.*), which a host registers with `Engine.registerControlCommands(into:)` (#2740) | none | no | the commands that reach windows (`ControlXray`, `ControlSessions` window parts), the app's ports, and the commands of components not yet in the engine (snippets, clipboard, extensions, settings) |
 | **Extensions** (`ProsperExtensions`) | the extension host without panels and views: registry, loader, manifests, grants, audit, feeds, timers, the Lua tier | LuaRuntime, TOMLDecoder, ProsperExtensionKit; it reaches DCH, Terminal, Shortcuts and Clipboard only through kernel ports, when they are started | partly | panels, views, settings panes, the Marketplace window, menu bar items |
 | **Stats** (`ProsperStats`, #2688) | `StatsCore` and `SMCKit` (already targets; the product is the two of them, outside the umbrella, no `EngineComponent` case yet) | IOKit | no | the System Stats panes |
 
@@ -628,7 +641,7 @@ Ledger, Control, Extensions:
   `stop()`), or builds its own `Ledger()`. The watcher port, the live watcher and the reader's internals stay
   `package`: a host never writes a watcher of its own (OQ-257).
 - Control: `ControlServer(path:)`, `ControlRegistry.register(_ command:)`, `ControlCommand` with its JSON schema.
-- Shipped (#2646, the `ProsperControl` product): `ControlJSON`, `ControlError(_:)`, `ControlArg`, `ControlCommand(name:summary:args:mutates:run:runAsync:)`, `ControlRegistry()` with `register(_:)`, and `ControlServer(path:registry:)` with `start()` and `stop()`; the rest is `package`.
+- Shipped (#2646, the `ProsperControl` product): `ControlJSON`, `ControlError(_:)`, `ControlArg`, `ControlCommand(name:summary:args:mutates:run:runAsync:)`, `ControlRegistry()` with `register(_:)`, and `ControlServer(path:registry:)` with `start()` and `stop()`; the rest is `package`. #2728: `ControlChange`, `ControlCommand.change(name:summary:args:apply:)`, `ControlChangeLog` (`sender(for:)`, `record(command:change:sender:)`), and the registry's `changeLog`, `offMessage` and `sender` (read only). #2740: `Engine.registerControlCommands(into:)` (ProsperEngine), `ControlRegistry.registerDescribe(_:)`, and `register(_:)` returns false for a name already registered (the first stays). The ports (`DCHControlPort`, `AgentPoolControlPort`) stay `package`.
 - Extensions: `ExtensionHost(services:)`, `discover(in:)`, `enable(_:)`, `disable(_:)`. The panel and view calls are
   a protocol the host implements, or no-ops when it has no panels.
 
@@ -1054,7 +1067,7 @@ behaviour change for Prosper users.
 | 10 | **Ledger component.** `ExtensionLedger`'s reader and watcher move to `ProsperLedger`. The extension host reads through it. | S | Partly: one reader for the extension host and any other caller. | #2684 (the reader, the watch target and port), #2729 (the live watcher), #2742 (the public `Ledger` API, `engine.ledger` and the `ProsperLedger` product) |
 | 11 | **Session reads in DCH.** One recognizer set: dch's questions and `meta.prs` first, the screen (prompts, PR links) and the transcript tail (files, PRs) as fallbacks, as Atrium's `AtriumStream` does today (A:ARCHITECTURE.md:193-252). | M | Partly: sessions whose dch row has no PRs get them from the transcript. | new entry |
 | 12 | **Launcher, Clipboard and Snippets components.** The Mac halves of ProsperCore's seams (#2557, #2559) become three products. The panels stay. Snippets depends on Shortcuts for the tap. | L (three M parts) | **Yes.** The Mac and Windows halves get the same shape, and the services test without panels. | new entry (or three) |
-| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 phase 1 (2.203): the target and product; #2728: the change helper, the host's refusal text and sender; #2736-#2740: each component's commands |
+| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | Done. #2646 phase 1 (2.203): the target and product; #2728: the change helper, the host's refusal text and sender; #2736-#2739: each component's commands; #2740: `Engine.registerControlCommands(into:)` public, the sample host serves them |
 | 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | #2687 (the target); phase 2: #2729 moved the live ledger watcher out of the app into `ProsperLedger`, and #2742 made the Ledger component public |
 | 15 | **More session backends** (optional). tmux, GNU screen and local shells as `SessionBackend`s, from Atrium's sources if the author offers them under GPLv3-compatible terms (A:ARCHITECTURE.md:1492-1566). | L | Partly: Prosper could show tmux and screen sessions. Only if the operator wants them in Prosper. | new entry |
 | 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | #2688 (done: the `ProsperStats` product of the repo-root package, outside the umbrella; a `.stats` component in `Engine` is later work) |
@@ -1102,6 +1115,12 @@ Control and Extensions (steps 12-14) are what drives Prosper but Atrium does not
   default) the change still runs and replies, and nothing is recorded or can be undone. The summaries keep Prosper's
   wording, so a clause such as "Undo puts the old title back" holds only where the host keeps a change log that calls
   `undo`; `describe` is the same text in every host.
+- **Prosper's commands (#2740, done).** `ControlRegistry.registerDescribe(&r)`, then
+  `engine.registerControlCommands(into: &r)` (the commands of the components the engine lists, reading its started
+  components; "<component> is not started" before `start()` and after `stop()`), then the host's own with
+  `register(_:)`. A name is registered once: `register` returns false for a second command of a name and keeps the
+  first, so a host's command registered before the engine's of that name is the one served. Examples/EngineHost does
+  this with `sample.hello` and serves it with `ControlServer` behind `--ctl <socket path>`.
 
 Steps 1 to 4 are worth doing for Prosper even if no library ships. They are the same seams the v2 host data API
 needs. Steps 5 to 8, 10 to 12 and 14 also pay for themselves in Prosper. Steps 9, 13 and 17 are the real cost of a

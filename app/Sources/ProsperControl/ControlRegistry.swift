@@ -6,7 +6,8 @@ import ProsperEngineKernel
 // commands (`ControlRegistry.standard()` and every handler) stay in ProsperApp. Public: what a host needs to serve its
 // own commands (ControlJSON, ControlError, ControlArg, ControlCommand, ControlRegistry's init and register, and
 // ControlServer's init, start and stop; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
-// changeLog, offMessage and, to read, sender); everything else is `package` (ProsperControlTargetTests pins the list).
+// changeLog, offMessage and, to read, sender; #2740: registerDescribe, and register reports a refused duplicate);
+// everything else is `package` (ProsperControlTargetTests pins the list).
 
 /// #1807: a JSON value that crosses threads (Sendable), for control requests, replies and arg schemas.
 public indirect enum ControlJSON: Sendable, Equatable, Codable {
@@ -189,12 +190,25 @@ public struct ControlRegistry: Sendable {
     /// a host; Prosper's `standard()` sets "agent control is off in Settings", where its switch lives.
     public var offMessage = "agent control is off"
 
+    /// #2740: Prosper's own registry (`standard()`) traps in a debug build on a name registered twice, so a move that
+    /// left a copy behind fails its tests; a host's registry (false) gets the refusal from `register` instead.
+    package var trapsOnDuplicate = false
+
+    /// An empty registry: no commands (not even `describe`), no change log, the neutral `offMessage`.
     public init() {}
 
-    public mutating func register(_ c: ControlCommand) {
-        // #2736: a name is registered once (a host's own command of the same name replaces the engine's in release).
-        assert(commands[c.name] == nil, "ctl command \(c.name) is registered twice")
+    /// Adds `c` under its name. #2740: a name is registered once. A second command of a name already present is
+    /// refused: the first stays and the call returns false (a host checks it, or ignores it with the first kept). To
+    /// serve its own command in place of one of the engine's, a host registers its own first and then calls
+    /// `Engine.registerControlCommands(into:)`, which then keeps the host's.
+    @discardableResult
+    public mutating func register(_ c: ControlCommand) -> Bool {
+        if commands[c.name] != nil {
+            assert(!trapsOnDuplicate, "ctl command \(c.name) is registered twice")
+            return false
+        }
         commands[c.name] = c
+        return true
     }
 
     /// One command's {name, summary, mutates, args}: the element of `describe` and the whole reply of describe {"command"}.
@@ -207,9 +221,11 @@ public struct ControlRegistry: Sendable {
         .object(["commands": .array(commands.keys.sorted().compactMap { commands[$0] }.map(entry))])
     }
 
-    /// #2728: the `describe` command, registered by Prosper's standard() (package until the engine's registration
-    /// opens it to hosts, docs section 3 step 13). Its text is pinned by app/Tests/Fixtures/ctl-describe.json.
-    package static func registerDescribe(_ r: inout ControlRegistry) {
+    /// #2728, #2740: registers the `describe` command, which lists every command in `r` (sorted by name, with its
+    /// summary, whether it changes state and its arguments) or, given `command`, that one entry. A host calls it once
+    /// so an agent learns the host's commands, the engine's and its own, from one call; Prosper's standard() calls it
+    /// too. Its text is pinned by app/Tests/Fixtures/ctl-describe.json.
+    public static func registerDescribe(_ r: inout ControlRegistry) {
         r.register(ControlCommand(name: "describe", summary: "List every command with its summary, arguments and whether it changes state; pass command to get one.",
                                   args: ["command": ControlArg(type: "string", summary: "one command's name: returns just that entry")],
                                   mutates: false) { reg, a in try reg.describe(command: { if case .string(let n)? = a["command"] { return n } else { return nil } }()) })

@@ -15,7 +15,8 @@ public API may change between minors while it is young:
 ```
 
 with `.product(name: "ProsperEngine", package: "prosper")`, plus `ProsperEngineKernel` (EngineHost, ToolLocator,
-EngineLog) and `ProsperDCH` (SessionFeed, SessionRow) for the types it names.
+EngineLog) and `ProsperDCH` (SessionFeed, SessionRow) for the types it names, and `ProsperControl` (#2740:
+ControlRegistry, ControlCommand, ControlServer) to serve ctl commands.
 
 ## Build
 
@@ -36,6 +37,17 @@ reader's `questions(session:)` lists the open questions themselves, each with th
 answers, starts or stops anything. It calls `engine.stop()` before it exits: a host stops its engine before dropping
 it, since a dropped engine stops nothing it started (the pool's proxy, the session feed's dch follow processes) and
 leaves the DCH settings it changed in place.
+
+The ctl commands (#2740): the sample builds a `ControlRegistry` (ProsperControl) with `describe`
+(`ControlRegistry.registerDescribe`), the engine's commands (`engine.registerControlCommands(into:)`: Prosper's
+`sessions.*`, `history.*` and `xray.*` for DCH, `pool.*` and `ccpool.*` when the engine lists the pool) and one command
+of its own, `sample.hello`. It writes none of the engine's commands itself. Only with `--ctl <socket path>` it serves
+that registry on the socket (`ControlServer`) for 60 s, for example
+`echo '{"cmd":"describe"}' | nc -U /Users/example/engine-host.sock`. `register(_:)` keeps the first command of a
+name and returns false for a second one, so a host that registers its own command of an engine name before
+`registerControlCommands` serves its own. The sample keeps no change log: a state-changing command runs and replies,
+and nothing is recorded or can be undone. The off switch is the host store's `agentControlEnabled` (absent: on), and
+the refusal is the registry's `offMessage`, "agent control is off".
 
 Only with `--terminal <session name>` (#2705) it also opens that session's terminal: a `TerminalView` (ProsperTerminal,
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,

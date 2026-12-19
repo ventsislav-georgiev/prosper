@@ -8,12 +8,17 @@
 // #2705: with `--terminal <session>` (and only then) it also opens that session's terminal in a TerminalView, in a
 // window it never shows, prints the screen after 3 s and detaches. Without the flag the run stays read-only.
 //
-// Usage: engine-host [path to dch] [--terminal <session name>]   (default dch: /usr/local/bin/dch)
+// #2740: it builds a ctl registry with the engine's commands (Engine.registerControlCommands) plus one of its own,
+// `sample.hello`, and `describe`. With `--ctl <socket path>` (and only then) it serves that registry on the socket for
+// 60 s before it stops; without the flag no socket is opened.
+//
+// Usage: engine-host [path to dch] [--terminal <session name>] [--ctl <socket path>]   (default dch: /usr/local/bin/dch)
 
 import AppKit
 import Foundation
 import os
 import ProsperAgentPool
+import ProsperControl
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
@@ -50,6 +55,11 @@ if let i = args.firstIndex(of: "--terminal"), i + 1 < args.count {
     terminalSession = args[i + 1]
     args.removeSubrange(i...(i + 1))
 }
+var ctlSocket: String?
+if let i = args.firstIndex(of: "--ctl"), i + 1 < args.count {
+    ctlSocket = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+}
 let dch = args.first.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: "/usr/local/bin/dch")
 let support = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     ?? URL(fileURLWithPath: NSTemporaryDirectory()))
@@ -63,6 +73,21 @@ let host = EngineHost(
 )
 
 let engine = Engine(host: host, components: [.dch])
+
+// #2740: the ctl registry this host serves: `describe`, Prosper's commands for the components the engine lists (here
+// DCH's sessions.* and xray.*, which read the engine once it started) and one command of the host's own. No change
+// log: a state-changing command still runs and replies, and nothing is recorded or undoable. The off switch is the
+// host store's agentControlEnabled (absent: on); its refusal is the registry's neutral offMessage.
+var registry = ControlRegistry()
+ControlRegistry.registerDescribe(&registry)
+engine.registerControlCommands(into: &registry)
+registry.register(ControlCommand(name: "sample.hello", summary: "Say hello from the engine-host sample.",
+                                 args: ["name": ControlArg(type: "string", summary: "who to greet")],
+                                 mutates: false) { _, args in
+    if case .string(let name)? = args["name"] { return .string("hello, \(name)") }
+    return .string("hello")
+})
+
 do {
     try await engine.start()
 } catch {
@@ -122,5 +147,17 @@ if let pool = await engine.agentPool {
     let status = await pool.status
     let accounts = status.accounts.map { "\($0.label):\($0.state.rawValue)" }.joined(separator: " ")
     print(["pool", status.running ? "running" : "stopped", "port \(status.port)", accounts].joined(separator: "\t"))
+}
+// #2740: only with --ctl <socket path>: serve the registry there for 60 s (one JSON line per request, for example
+// `echo '{"cmd":"describe"}' | nc -U <socket path>`), then stop the server before the engine.
+if let path = ctlSocket {
+    let server = ControlServer(path: path, registry: registry)
+    if server.start() {
+        print("ctl: serving on \(path) for 60 s")
+        try? await Task.sleep(for: .seconds(60))
+        server.stop()
+    } else {
+        FileHandle.standardError.write(Data("engine-host: could not serve ctl on \(path)\n".utf8))
+    }
 }
 await engine.stop()

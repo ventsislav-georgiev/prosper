@@ -20,6 +20,8 @@ let package = Package(
                 .product(name: "ProsperEngine", package: "ProsperEngine"),
                 .product(name: "ProsperEngineKernel", package: "ProsperEngine"),
                 .product(name: "ProsperDCH", package: "ProsperEngine"),
+                // #2740: the ctl framework (ControlRegistry, ControlCommand, ControlServer), to serve the engine's commands.
+                .product(name: "ProsperControl", package: "ProsperEngine"),
             ],
             path: "Sources/engine-host"
         ),

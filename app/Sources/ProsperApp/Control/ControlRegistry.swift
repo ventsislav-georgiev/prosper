@@ -17,6 +17,7 @@ extension ControlRegistry {
     /// The registry the app serves.
     static func standard() -> ControlRegistry {
         var r = ControlRegistry()
+        r.trapsOnDuplicate = true   // #2740: Prosper registers each name once (a debug build traps on a second)
         r.changes = ControlChanges.shared   // #2646: the change log port, which also names the sender
         r.offMessage = ControlChanges.offError   // #2728 (n1): Prosper's switch is in Settings; the framework's is neutral
         ControlRegistry.registerDescribe(&r)     // #2728: ProsperControl's (text unchanged, Fixtures/ctl-describe.json)

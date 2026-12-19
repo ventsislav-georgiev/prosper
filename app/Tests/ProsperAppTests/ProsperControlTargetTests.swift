@@ -23,7 +23,7 @@ final class ProsperControlTargetTests: XCTestCase {
         "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "init",
                                   "struct ControlArg", "init", "struct ControlCommand", "init", "protocol ControlChangeLog",
                                   "struct ControlRegistry", "var changeLog", "var sender", "var offMessage", "init",
-                                  "func register"],
+                                  "func register", "func registerDescribe"],   // #2740: describe, for a host's registry
         // #2728: the change helper, so a host builds its state-changing commands as Prosper does
         "ControlChange.swift": ["struct ControlChange", "var summary", "var result", "var verb", "var object", "var note",
                                 "var undo", "var target", "var body", "var session", "init", "func change"],
@@ -140,6 +140,29 @@ final class ProsperControlTargetTests: XCTestCase {
         XCTAssertEqual(bad.error, "argument 'text' must be string, got number")
         let unknown = await registry.reply(to: Data(#"{"cmd":"nope"}"#.utf8))
         XCTAssertEqual(unknown.ok, false)
+    }
+
+    /// #2740: a host's registry refuses a second command of a name it has: register returns false, the first stays and
+    /// is what the reply path runs; describe (registerDescribe, public) lists the name once. standard() is the one that
+    /// traps instead (its debug assert); a bare registry does not.
+    @MainActor
+    func testAHostsRegisterRefusesADuplicateAndKeepsTheFirst() async throws {
+        var r = ControlRegistry()
+        XCTAssertFalse(r.trapsOnDuplicate, "a host's registry reports a duplicate, it never traps")
+        XCTAssertTrue(ControlRegistry.standard().trapsOnDuplicate, "Prosper's traps in debug")
+        ControlRegistry.registerDescribe(&r)
+        XCTAssertTrue(r.register(ControlCommand(name: "host.hello", summary: "First.", args: [:], mutates: false) { _, _ in .string("first") }))
+        XCTAssertFalse(r.register(ControlCommand(name: "host.hello", summary: "Second.", args: [:], mutates: false) { _, _ in .string("second") }))
+        let registry = r
+        let hello = await registry.reply(to: Data(#"{"cmd":"host.hello"}"#.utf8))
+        XCTAssertEqual(hello.result, .string("first"), "the first stays")
+        let all = await registry.reply(to: Data(#"{"cmd":"describe"}"#.utf8))
+        guard case .object(let o)? = all.result, case .array(let rows)? = o["commands"] else { return XCTFail("\(all)") }
+        let names = rows.compactMap { if case .object(let e) = $0, case .string(let n)? = e["name"] { return n } else { return nil } }
+        XCTAssertEqual(names, ["describe", "host.hello"])
+        XCTAssertEqual(try registry.describe(command: "host.hello"),
+                       .object(["name": .string("host.hello"), "summary": .string("First."), "mutates": .bool(false),
+                                "args": .object(["type": .string("object"), "properties": .object([:]), "required": .array([])])]))
     }
 
     /// The same host command over the public server on a temp socket: start, one request through the CLI client, stop.

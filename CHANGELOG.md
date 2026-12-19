@@ -60,6 +60,10 @@ tag from the now-released section and put it on the new top draft.
   defined once with Prosper's and answer "not in the engine yet" on a host. (#2758)
 - ProsperEngine: the engine answers the Agent Account Pool commands (`pool.status`, `pool.usage`, `pool.pin`, `pool.hold`,
   `pool.release` and their `ccpool.*` aliases) over its own pool; Prosper's replies are unchanged. (#2739)
+- ProsperEngine: a host serves Prosper's ctl commands (sessions, X-ray, the Agent Account Pool) with one call,
+  `Engine.registerControlCommands(into:)`, adds `describe` with `ControlRegistry.registerDescribe(_:)`, then registers only
+  its own commands; a name registered twice is refused (the first stays, `register` returns false). Examples/EngineHost
+  shows it. Public since this release: minor releases may add to it, not break it. (#2740)
 - ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
   sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs

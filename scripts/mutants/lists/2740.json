@@ -1,0 +1,30 @@
+{
+ "entry": "2740",
+ "filter": "ProsperControlTargetTests|EngineControlPoolTests|EngineControlTests|ControlDescribeGoldenTests",
+ "mutants": [
+  {
+   "name": "H1-host-command-left-out-of-describe",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": ".object([\"commands\": .array(commands.keys.sorted().compactMap { commands[$0] }.map(entry))])",
+   "new": ".object([\"commands\": .array(commands.keys.sorted().compactMap { $0.hasPrefix(\"sample.\") ? nil : commands[$0] }.map(entry))])",
+   "expect": "killed",
+   "note": "testAHostRegistryServesTheEnginesCommandsAndItsOwn: describe's names lack sample.hello"
+  },
+  {
+   "name": "H2-engine-skips-the-dch-group",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if components.contains(.dch) { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }",
+   "new": "if components.contains(.dch), components.isEmpty { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }",
+   "expect": "killed",
+   "note": "testAHostRegistryServesTheEnginesCommandsAndItsOwn: describe lacks sessions.* and xray.*; EngineControlTests.testAnEngineListingDCHRegistersExactlyTheDCHReads"
+  },
+  {
+   "name": "H3-register-replaces-a-duplicate",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "        if commands[c.name] != nil {\n            assert(!trapsOnDuplicate",
+   "new": "        if commands[c.name] != nil, trapsOnDuplicate {\n            assert(!trapsOnDuplicate",
+   "expect": "killed",
+   "note": "testAHostsRegisterRefusesADuplicateAndKeepsTheFirst: the second register returns true and host.hello answers second; testAHostRegistryServesTheEnginesCommandsAndItsOwn: pool.status answers the engine's, not host"
+  }
+ ]
+}

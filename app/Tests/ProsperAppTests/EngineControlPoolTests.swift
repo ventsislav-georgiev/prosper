@@ -99,6 +99,35 @@ final class EngineControlPoolTests: XCTestCase {
 
     // MARK: Registration
 
+    /// #2740 (phase 6): a host's registry, built with the public API only (registerDescribe, the engine's
+    /// registerControlCommands, one command of its own), answers describe with the engine's commands of both groups,
+    /// its own and describe, in process (no socket); the host's own command runs. A host command registered before the
+    /// engine's of the same name is the one kept.
+    @MainActor
+    func testAHostRegistryServesTheEnginesCommandsAndItsOwn() async {
+        var r = ControlRegistry()
+        ControlRegistry.registerDescribe(&r)
+        engine(memoryPool(tempDir())).0.registerControlCommands(into: &r)
+        r.register(ControlCommand(name: "sample.hello", summary: "Say hello from the host.", args: [:], mutates: false) { _, _ in .string("hello") })
+        let registry = r
+        let all = await Self.call(registry, "describe")
+        guard case .object(let o)? = all.result, case .array(let rows)? = o["commands"] else { return XCTFail("\(all)") }
+        let names = rows.compactMap { if case .object(let e) = $0, case .string(let n)? = e["name"] { return n } else { return nil } }
+        XCTAssertEqual(names, (["describe", "sample.hello"] + DCHControl.names + DCHControlSessions.names + Self.names).sorted())
+        let one = await Self.call(registry, "describe", ["command": .string("sample.hello")])
+        XCTAssertEqual(one.ok, true, "\(one)")
+        let hello = await Self.call(registry, "sample.hello")
+        XCTAssertEqual(hello.result, .string("hello"))
+
+        var own = ControlRegistry()
+        own.register(ControlCommand(name: "pool.status", summary: "The host's own.", args: [:], mutates: false) { _, _ in .string("host") })
+        engine(memoryPool(tempDir())).0.registerControlCommands(into: &own)
+        let kept = own
+        let status = await Self.call(kept, "pool.status")
+        XCTAssertEqual(status.result, .string("host"), "the host's command registered first is kept")
+        XCTAssertEqual(kept.commands.count, DCHControl.names.count + DCHControlSessions.names.count + Self.names.count)
+    }
+
     /// The golden row for the names: an engine listing the pool registers exactly the ten pool names (every ccpool.*
     /// alias kept), each described as Prosper's standard() describes it (the alias summaries from poolSummary); one
     /// that does not list the pool registers none of them.
