@@ -9,18 +9,32 @@ import XCTest
 /// BoundedFileRead is in the kernel; ExtensionRecord.grantHolder stays with the registry in ProsperApp. These rows pin
 /// where each part lives, the boundary (Foundation, os, the kernel, the kit and TOMLDecoder; no UI or app word;
 /// `package` only, nothing public), both manifests, and that a host loads an extension folder and checks a grant with
-/// no app type. This file imports no ProsperApp. Every folder is a tempDir(), every store a scratch suite.
+/// no app type. #2730 (phase 3) adds the view, panel node and settings models (the renderers stay in the app) and the
+/// PanelLink.open port the app sets at launch. This file imports no ProsperApp. Every folder is a tempDir(), every
+/// store a scratch suite.
 final class ProsperExtensionsTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let extensionsDir = appDir.appendingPathComponent("Sources/ProsperExtensions", isDirectory: true)
 
     static let extensionsFiles = ["ExtensionAuditLog.swift", "ExtensionGrants.swift", "ExtensionLoader.swift",
-                                  "ExtensionManifest.swift", "KitTOML.swift", "TOMLGuard.swift"]
+                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionSettingsModel.swift",
+                                  "ExtensionView.swift", "KitTOML.swift", "TOMLGuard.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
                              "ExtensionGrantStore", "LoadedExtension", "ExtensionLoadError", "ExtensionLoader",
                              "SemanticVersion", "ExtensionManifest", "ManifestGrants", "ExtensionMeta", "HostRequirement",
-                             "KitTOML", "TOMLGuard", "BoundedFileRead"]
+                             "KitTOML", "TOMLGuard", "BoundedFileRead",
+                             // #2730: the view, panel node and settings models.
+                             "PanelSpacing", "PanelTone", "PanelEmphasis", "PanelAxis", "PanelState", "PanelStageState",
+                             "PanelBudget", "PanelStack", "PanelText", "PanelValue", "PanelMeta", "PanelHeader", "PanelCard",
+                             "PanelSession", "PanelBadge", "PanelStateNode", "PanelStatus", "PanelLink", "PanelEmpty",
+                             "PanelDisclosure", "PanelStage", "PanelGate", "PanelButton", "PanelRow", "PanelDetail",
+                             "PanelFlow", "PanelNode", "PanelChildren", "PanelSlot", "BoardCell", "BoardNode",
+                             "ExtensionPanelTree", "PanelTextContent", "PanelMarkdown", "PanelLinks", "PanelActions",
+                             "ExtensionViewNode", "ExtensionAction", "ListNode", "ListItem", "DetailNode", "GridNode",
+                             "LoadingNode", "FormNode", "FormFieldKind", "FormField", "ConverterPane", "ConverterNode",
+                             "ChartNode", "SettingsUI", "SettingsUISection", "SettingsUIRow", "SettingsUIRecord",
+                             "SettingsUIField", "SettingsEvent"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.extensionsDir, includingPropertiesForKeys: nil)
@@ -175,5 +189,85 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         XCTAssertFalse(store.isGranted(untrusted, .feedSessions), "an untrusted record holds nothing")
         XCTAssertEqual(ExtensionGrantStore(defaults: suite, center: NotificationCenter()).storedGrants(holder.id),
                        [Grant.feedSessions.rawValue], "a second store over the same suite reads the grant back")
+    }
+
+    // MARK: #2730: the view, panel node and settings models
+
+    /// A host decodes what an extension returns for a panel (a board whose cell holds a card with text and a link,
+    /// and a list whose row carries a panel node) and for its settings (a Tier B render), with no app type. A settings
+    /// row without an id takes its key, and an empty records table (Lua's `{}`) stays an empty list.
+    func testAHostDecodesAPanelTreeAndASettingsModelWithNoAppType() throws {
+        let board = #"""
+        {"type":"board","title":"Ops","cols":2,"rows":1,"cells":[{"x":0,"y":0,"title":"Build","child":
+          {"type":"card","title":"api","children":[{"type":"text","text":"green"},
+            {"type":"link","title":"Run","url":"https://example.com/run/1"}]}}]}
+        """#
+        let decoded = try XCTUnwrap(ExtensionPanelTree.decode(json: board))
+        XCTAssertTrue(decoded.cut == nil, "nothing past the limits")
+        let link = PanelLink(title: "Run", url: try XCTUnwrap(URL(string: "https://example.com/run/1")))
+        XCTAssertEqual(decoded.tree, .board(BoardNode(title: "Ops", cols: 2, rows: 1, cells: [
+            BoardCell(x: 0, y: 0, w: 1, h: 1, title: "Build", child: .card(PanelCard(
+                title: "api", emphasis: .normal, accent: nil, tone: .neutral,
+                children: [.text(PanelText(text: "green", markdown: false)), .link(link)]))),
+        ])))
+        let refused = #"{"type":"board","cols":1,"rows":1,"cells":[{"x":0,"y":0,"child":{"type":"link","url":"file:///Users/example/a"}}]}"#
+        XCTAssertTrue(ExtensionPanelTree.decode(json: refused) == nil, "a link that is not http(s) rejects the tree")
+
+        let list = #"{"type":"list","items":[{"id":"api","title":"api","content":{"type":"badge","text":"2","tone":"warning"}}]}"#
+        guard case .view(.list(let rows))? = ExtensionPanelTree.decode(json: list)?.tree else {
+            return XCTFail("a list root decodes as a v1 view with panel nodes")
+        }
+        XCTAssertEqual(rows.items.first?.panelNodes, [.badge(PanelBadge(text: "2", tone: .warning))])
+        XCTAssertEqual(try ExtensionViewNode.decode(json: list).title, nil, "the same JSON is a plain v1 view too")
+
+        let settings = try SettingsUI.decode(json: #"""
+        {"title":"Demo","sections":[{"id":"main","title":"General","rows":[
+          {"kind":"toggle","key":"enabled","title":"Enabled","value":"true"},
+          {"kind":"records","id":"items","records":{}},
+          {"kind":"enum","key":"mode","options":["a","b"],"optionLabels":["A","B"]}]}]}
+        """#)
+        XCTAssertEqual(settings.title, "Demo")
+        XCTAssertEqual(settings.sections.map(\.id), ["main"])
+        let section = try XCTUnwrap(settings.sections.first)
+        XCTAssertEqual(section.rows.map(\.id), ["enabled", "items", "mode"], "a row without an id takes its key")
+        XCTAssertEqual(section.rows.map(\.kind), ["toggle", "records", "enum"])
+        XCTAssertEqual(section.rows.first?.value, "true")
+        XCTAssertTrue(section.rows.dropFirst().first?.records == [], "an empty records table is an empty list")
+        XCTAssertEqual(section.rows.last?.optionLabels, ["A", "B"])
+    }
+
+    /// PanelLink.open is the one way a panel's link press leaves ProsperExtensions: PanelLinks.openLive and the
+    /// click path (PanelActions.open over openLive) call it, a link that is not http(s) never reaches it, and its
+    /// default is a no-op (a host that sets nothing opens nothing). The row swaps in a recorder and puts the
+    /// previous value back.
+    func testAPanelLinkPressGoesThroughPanelLinkOpen() throws {
+        final class Opened: @unchecked Sendable { var urls: [URL] = [] }
+        let opened = Opened()
+        let saved = PanelLink.open
+        defer { PanelLink.open = saved }
+        PanelLink.open = { opened.urls.append($0) }
+
+        let page = try XCTUnwrap(URL(string: "https://example.com/a"))
+        PanelLinks.openLive(page)
+        let actions = PanelActions(onAction: { _, _, _ in }, openLink: { PanelLinks.openLive($0) })
+        actions.open(try XCTUnwrap(URL(string: "http://example.com/b")))
+        actions.open(try XCTUnwrap(URL(string: "file:///Users/example/c")))
+        XCTAssertEqual(opened.urls.map(\.absoluteString), ["https://example.com/a", "http://example.com/b"])
+
+        let nodes = Self.code(try Self.source("Sources/ProsperExtensions/ExtensionPanelNodes.swift"))
+        XCTAssertTrue(nodes.contains(/package nonisolated\(unsafe\) static var open: \(URL\) -> Void = \{ _ in \}/),
+                      "the default opens nothing")
+        XCTAssertFalse(nodes.contains("URLServices"), "the app's URL path is not named here")
+    }
+
+    /// AppDelegate sets PanelLink.open at launch, once, to the app's URL path with no browser override, in the
+    /// panel wiring after ExtensionPanels' closures (as #2646's wiring rows read the launch code).
+    func testAppDelegateSetsPanelLinkOpenAtLaunch() throws {
+        let text = Self.code(try Self.source("Sources/ProsperApp/AppDelegate.swift"))
+        let assign = /PanelLink\.open\s*=\s*\{\s*URLServices\.open\(\$0\.absoluteString,\s*bundleID:\s*nil\)\s*\}/
+        XCTAssertEqual(text.matches(of: assign).count, 1, "one assignment, to the app's URL path")
+        XCTAssertEqual(text.matches(of: /PanelLink\.open\s*=/).count, 1, "nothing else sets it")
+        XCTAssertTrue(text.contains(/extensions\.onDiscovered = \{ ExtensionPanels\.shared\.reconcile\(\) \}\s*PanelLink\.open\s*=/),
+                      "set beside the other extension closures at launch")
     }
 }

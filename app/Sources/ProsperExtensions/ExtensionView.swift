@@ -10,7 +10,7 @@ import Foundation
 /// The supported root components are `list`, `detail`, `form`, `grid` and `chart`. This
 /// is the entire v1 (api_level 1) UI surface — intentionally small, native, and
 /// strictly typed so the look stays consistent and fast.
-enum ExtensionViewNode: Decodable, Equatable {
+package enum ExtensionViewNode: Decodable, Equatable, Sendable {
     case list(ListNode)
     case detail(DetailNode)
     case form(FormNode)
@@ -21,7 +21,7 @@ enum ExtensionViewNode: Decodable, Equatable {
 
     private enum TypeKey: String, CodingKey { case type }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let tag = try decoder.container(keyedBy: TypeKey.self).decode(String.self, forKey: .type)
         switch tag {
         case "list":      self = .list(try ListNode(from: decoder))
@@ -40,17 +40,17 @@ enum ExtensionViewNode: Decodable, Equatable {
     }
 
     /// Decode a JSON component tree returned by an extension's view handler.
-    static func decode(json: String) throws -> ExtensionViewNode {
+    package static func decode(json: String) throws -> ExtensionViewNode {
         try JSONDecoder().decode(ExtensionViewNode.self, from: Data(json.utf8))
     }
 
     /// A built-in indeterminate spinner shown by the host while an async view
     /// command or action runs. Extensions never have to build this themselves.
-    static func spinner(_ title: String? = nil, subtitle: String? = nil) -> ExtensionViewNode {
+    package static func spinner(_ title: String? = nil, subtitle: String? = nil) -> ExtensionViewNode {
         .loading(LoadingNode(title: title, subtitle: subtitle, progress: nil))
     }
 
-    var title: String? {
+    package var title: String? {
         switch self {
         case .list(let n):      return n.title
         case .detail(let n):    return n.title
@@ -64,7 +64,7 @@ enum ExtensionViewNode: Decodable, Equatable {
 
     /// The text the runner's Enter key copies when this tree is shown inline (e.g.
     /// the primary translation). First list/grid item title, or the detail body.
-    var primaryCopyText: String {
+    package var primaryCopyText: String {
         switch self {
         case .list(let n):    return n.items.first?.title ?? ""
         case .grid(let n):    return n.items.first?.title ?? ""
@@ -78,131 +78,131 @@ enum ExtensionViewNode: Decodable, Equatable {
 /// A button the user can trigger on an item, a form, or a detail view. When
 /// fired, the host calls the extension's action handler with `id` (and, for
 /// forms, the collected field values).
-struct ExtensionAction: Decodable, Equatable, Identifiable {
-    let id: String
-    let title: String
-    let icon: String?
+package struct ExtensionAction: Decodable, Equatable, Identifiable, Sendable {
+    package let id: String
+    package let title: String
+    package let icon: String?
     /// Optional opaque value passed back to the extension (e.g. an item key).
-    let value: String?
+    package let value: String?
 }
 
-struct ListNode: Decodable, Equatable {
-    let title: String?
+package struct ListNode: Decodable, Equatable, Sendable {
+    package let title: String?
     /// Optional trailing header text (e.g. Translate's "Detected: EN"), shown as a
     /// chip beside the title. Purely informational — not an item.
-    let subtitle: String?
-    let searchable: Bool?
-    let items: [ListItem]
+    package let subtitle: String?
+    package let searchable: Bool?
+    package let items: [ListItem]
     /// Visual style of the inline list. `"cards"` (default) = stacked
     /// reading-focused cards with full wrapped text (Translate). `"rows"` =
     /// compact Raycast launcher rows with a leading icon and a trailing category
     /// label (the `open` app launcher — matches the native `o ` results 1:1).
-    let style: String?
+    package let style: String?
 
-    var isSearchable: Bool { searchable ?? false }
+    package var isSearchable: Bool { searchable ?? false }
     /// True when the extension asked for compact launcher rows rather than cards.
-    var isRowStyle: Bool { style == "rows" }
+    package var isRowStyle: Bool { style == "rows" }
 }
 
-struct ListItem: Decodable, Equatable, Identifiable {
-    let id: String
-    let title: String
-    let subtitle: String?
-    let icon: String?
+package struct ListItem: Decodable, Equatable, Identifiable, Sendable {
+    package let id: String
+    package let title: String
+    package let subtitle: String?
+    package let icon: String?
     /// Trailing accessory text (e.g. a shortcut, a count).
-    let accessory: String?
-    let actions: [ExtensionAction]?
+    package let accessory: String?
+    package let actions: [ExtensionAction]?
     /// Absolute file path whose Finder icon is shown as the leading glyph instead
     /// of an SF Symbol (e.g. an app bundle's real icon in the `open` launcher).
-    let image: String?
+    package let image: String?
     /// Absolute file path / URL the host opens natively when this row is
     /// committed (Enter / click) — e.g. an app bundle to launch. Lets a declarative
     /// extension list trigger a native side-effect without a Lua action round-trip.
-    let launch: String?
+    package let launch: String?
     /// A web/deeplink URL the host opens natively when this row is committed
     /// (e.g. a bookmark). Routed through the same URL-open + favicon path as
     /// Quicklinks, so http(s) rows show the page's favicon. Distinct from
     /// `launch` (which is treated as a file/app-bundle path).
-    let url: String?
+    package let url: String?
     /// True marks an in-progress placeholder row: the host renders a small
     /// indeterminate spinner next to the title (Translate's "Finding
     /// alternatives…" while enrichment streams in).
-    let loading: Bool?
+    package let loading: Bool?
     /// True renders `title` as block markdown (headings, bullet/numbered lists,
     /// code fences, inline bold/italic/code) instead of plain text — used by
     /// QuickChat for the local model's rich-text answers.
-    let markdown: Bool?
+    package let markdown: Bool?
     /// #2621: in a live panel, a node drawn under the row's text (a v1 view ignores it, as it ignores unknown keys).
-    var content: PanelSlot? = nil
+    package var content: PanelSlot? = nil
 
-    var allActions: [ExtensionAction] { actions ?? [] }
+    package var allActions: [ExtensionAction] { actions ?? [] }
     /// #2621: the row's panel node as a list (empty outside a panel, or when the limits dropped it).
-    var panelNodes: [PanelNode] { content?.node.map { [$0] } ?? [] }
-    var isLoading: Bool { loading ?? false }
-    var isMarkdown: Bool { markdown ?? false }
+    package var panelNodes: [PanelNode] { content?.node.map { [$0] } ?? [] }
+    package var isLoading: Bool { loading ?? false }
+    package var isMarkdown: Bool { markdown ?? false }
 }
 
-struct DetailNode: Decodable, Equatable {
-    let title: String?
+package struct DetailNode: Decodable, Equatable, Sendable {
+    package let title: String?
     /// Markdown body, rendered natively.
-    let markdown: String
-    let actions: [ExtensionAction]?
+    package let markdown: String
+    package let actions: [ExtensionAction]?
     /// #2621: in a live panel, nodes drawn under the markdown (a v1 view ignores them).
-    var children: PanelChildren? = nil
+    package var children: PanelChildren? = nil
 
-    var allActions: [ExtensionAction] { actions ?? [] }
+    package var allActions: [ExtensionAction] { actions ?? [] }
 }
 
-struct GridNode: Decodable, Equatable {
-    let title: String?
-    let columns: Int?
-    let items: [ListItem]
+package struct GridNode: Decodable, Equatable, Sendable {
+    package let title: String?
+    package let columns: Int?
+    package let items: [ListItem]
 
-    var columnCount: Int { max(1, columns ?? 3) }
+    package var columnCount: Int { max(1, columns ?? 3) }
 }
 
 /// A loading state. `progress` absent / null → an indeterminate (infinite)
 /// spinner; a value in 0…1 → a determinate (progressive) bar with a percentage.
 /// Built by `host.ui.loading{ title=, subtitle=, progress= }`, and also shown
 /// automatically by the host while an async view command or action is in flight.
-struct LoadingNode: Decodable, Equatable {
-    let title: String?
-    let subtitle: String?
-    let progress: Double?
+package struct LoadingNode: Decodable, Equatable, Sendable {
+    package let title: String?
+    package let subtitle: String?
+    package let progress: Double?
 
     /// Clamped to 0…1; nil stays nil (indeterminate).
-    var clampedProgress: Double? { progress.map { min(max($0, 0), 1) } }
+    package var clampedProgress: Double? { progress.map { min(max($0, 0), 1) } }
 }
 
-struct FormNode: Decodable, Equatable {
-    let title: String?
-    let fields: [FormField]
-    let actions: [ExtensionAction]?
+package struct FormNode: Decodable, Equatable, Sendable {
+    package let title: String?
+    package let fields: [FormField]
+    package let actions: [ExtensionAction]?
 
-    var allActions: [ExtensionAction] { actions ?? [] }
+    package var allActions: [ExtensionAction] { actions ?? [] }
 }
 
-enum FormFieldKind: String, Decodable, Equatable {
+package enum FormFieldKind: String, Decodable, Equatable, Sendable {
     case text, password, toggle, dropdown, number, textarea
 }
 
-struct FormField: Decodable, Equatable, Identifiable {
-    let id: String
-    let label: String
-    let kind: FormFieldKind
-    let value: String?
-    let options: [String]?
-    let placeholder: String?
+package struct FormField: Decodable, Equatable, Identifiable, Sendable {
+    package let id: String
+    package let label: String
+    package let kind: FormFieldKind
+    package let value: String?
+    package let options: [String]?
+    package let placeholder: String?
 
-    var allOptions: [String] { options ?? [] }
-    var defaultValue: String { value ?? "" }
+    package var allOptions: [String] { options ?? [] }
+    package var defaultValue: String { value ?? "" }
 }
 
 /// One side of a `converter`: a labelled, editable text pane.
-struct ConverterPane: Decodable, Equatable {
-    let label: String?
-    let placeholder: String?
-    let value: String?
+package struct ConverterPane: Decodable, Equatable, Sendable {
+    package let label: String?
+    package let placeholder: String?
+    package let value: String?
 }
 
 /// A live, bidirectional two-pane transform window (e.g. Base64 encode/decode).
@@ -212,19 +212,19 @@ struct ConverterPane: Decodable, Equatable {
 /// the owning extension's VM — each takes the edited text and returns the
 /// transformed string. This is the canonical "window with predefined controls"
 /// an extension opens via `host.window.open` (ADR-002 §D7).
-struct ConverterNode: Decodable, Equatable {
-    let title: String?
-    let left: ConverterPane
-    let right: ConverterPane
+package struct ConverterNode: Decodable, Equatable, Sendable {
+    package let title: String?
+    package let left: ConverterPane
+    package let right: ConverterPane
     /// Global Lua function name: left text → right text.
-    let forward: String
+    package let forward: String
     /// Global Lua function name: right text → left text.
-    let backward: String
+    package let backward: String
     /// Render the panes with a monospaced font (default true — most converters
     /// deal in code-like text such as Base64 / hex / JSON).
-    let mono: Bool?
+    package let mono: Bool?
 
-    var isMonospaced: Bool { mono ?? true }
+    package var isMonospaced: Bool { mono ?? true }
 }
 
 /// A line or bar chart, built by `host.ui.chart{ title=, kind="line"|"bar", x_label=,
@@ -234,55 +234,55 @@ struct ConverterNode: Decodable, Equatable {
 /// all series is a decode error (each count is checked before that list's elements
 /// are decoded), and a point whose x or y is
 /// null (Lua's NaN/inf encode as null) or non-finite is dropped.
-struct ChartNode: Decodable, Equatable {
+package struct ChartNode: Decodable, Equatable, Sendable {
     static let maxSeries = 12
     static let maxPoints = 1000
     /// Across all series: bounds the marks one chart draws (12 x 1000 would be 12,000).
     static let maxTotalPoints = 2000
 
-    enum Kind: String, Decodable, Equatable { case line, bar }
+    package enum Kind: String, Decodable, Equatable, Sendable { case line, bar }
 
     /// x is categorical text (a date or tier label) or a number.
-    enum X: Equatable {
+    package enum X: Equatable, Sendable {
         case text(String)
         case number(Double)
 
-        var label: String {
+        package var label: String {
             switch self {
             case .text(let s): return s
             case .number(let d): return d.formatted()
             }
         }
-        var number: Double {
+        package var number: Double {
             if case .number(let d) = self { return d }
             return 0
         }
     }
 
-    struct Point: Equatable {
-        let x: X
-        let y: Double
+    package struct Point: Equatable, Sendable {
+        package let x: X
+        package let y: Double
     }
 
-    struct Series: Equatable {
-        let name: String
-        let points: [Point]
+    package struct Series: Equatable, Sendable {
+        package let name: String
+        package let points: [Point]
     }
 
-    let title: String?
-    let kind: Kind
-    let xLabel: String?
-    let yLabel: String?
-    let series: [Series]
-    let emptyText: String?
+    package let title: String?
+    package let kind: Kind
+    package let xLabel: String?
+    package let yLabel: String?
+    package let series: [Series]
+    package let emptyText: String?
     /// A numeric x axis only when every point's x is a number; otherwise every x is drawn as text.
-    let isNumericX: Bool
+    package let isNumericX: Bool
 
-    var emptyMessage: String { emptyText ?? "No data" }
+    package var emptyMessage: String { emptyText ?? "No data" }
     /// At most maxTotalPoints, so the sum cannot overflow.
-    var pointCount: Int { series.reduce(0) { $0 + $1.points.count } }
-    var isEmpty: Bool { pointCount == 0 }
-    var accessibilitySummary: String {
+    package var pointCount: Int { series.reduce(0) { $0 + $1.points.count } }
+    package var isEmpty: Bool { pointCount == 0 }
+    package var accessibilitySummary: String {
         "\(title ?? "Chart"), \(series.count) series, \(pointCount) points"
     }
 
@@ -290,7 +290,7 @@ struct ChartNode: Decodable, Equatable {
     private enum SeriesKeys: String, CodingKey { case name, points }
     private enum PointKeys: String, CodingKey { case x, y }
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         title = try c.decodeIfPresent(String.self, forKey: .title)
         kind = try c.decode(Kind.self, forKey: .kind)

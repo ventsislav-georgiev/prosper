@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import ProsperClipboard
 import ProsperLauncher
 import XCTest

@@ -1,0 +1,55 @@
+{
+ "entry": "2730",
+ "filter": "ProsperExtensionsTargetTests",
+ "mutants": [
+  {
+   "name": "panel-nodes-import-appkit",
+   "file": "app/Sources/ProsperExtensions/ExtensionPanelNodes.swift",
+   "old": "import Foundation\n",
+   "new": "import Foundation\nimport AppKit\n",
+   "expect": "killed"
+  },
+  {
+   "name": "settings-event-made-public",
+   "file": "app/Sources/ProsperExtensions/ExtensionSettingsModel.swift",
+   "old": "package enum SettingsEvent: Equatable, Sendable {",
+   "new": "public enum SettingsEvent: Equatable, Sendable {",
+   "expect": "killed"
+  },
+  {
+   "name": "open-live-skips-the-port",
+   "file": "app/Sources/ProsperExtensions/ExtensionPanelNodes.swift",
+   "old": "package static func openLive(_ url: URL) { PanelLink.open(url) }",
+   "new": "package static func openLive(_ url: URL) { _ = url }",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-link-open-default-not-inert",
+   "file": "app/Sources/ProsperExtensions/ExtensionPanelNodes.swift",
+   "old": "package nonisolated(unsafe) static var open: (URL) -> Void = { _ in }",
+   "new": "package nonisolated(unsafe) static var open: (URL) -> Void = { url in _ = url.absoluteString }",
+   "expect": "killed"
+  },
+  {
+   "name": "app-launch-leaves-panel-link-unset",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        PanelLink.open = { URLServices.open($0.absoluteString, bundleID: nil) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "settings-row-id-ignores-key",
+   "file": "app/Sources/ProsperExtensions/ExtensionSettingsModel.swift",
+   "old": "id = c.str(.id) ?? key ?? c.str(.actionID) ?? \"\\(kind).row\"",
+   "new": "id = c.str(.id) ?? c.str(.actionID) ?? \"\\(kind).row\"",
+   "expect": "killed"
+  },
+  {
+   "name": "settings-empty-records-dropped",
+   "file": "app/Sources/ProsperExtensions/ExtensionSettingsModel.swift",
+   "old": "records = (kind == \"records\" || !recs.isEmpty) ? recs : nil",
+   "new": "records = !recs.isEmpty ? recs : nil",
+   "expect": "killed"
+  }
+ ]
+}

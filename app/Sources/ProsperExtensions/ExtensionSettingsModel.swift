@@ -1,4 +1,3 @@
-import ProsperExtensions
 import Foundation
 
 /// Lenient keyed decoding helpers. The in-VM Lua encoder serialises an *empty*
@@ -27,22 +26,22 @@ private extension KeyedDecodingContainer {
 /// it from the extension's `settings_render` JSON. Field names ARE the JSON
 /// contract a dynamic render handler emits (camelCase: `optionLabels`, `actionID`,
 /// `addLabel`, `revealFile`). See EXTENSION_SETTINGS_SPEC.md.
-struct SettingsUI: Decodable, Equatable {
-    var title: String?
-    var subtitle: String?
-    var sections: [SettingsUISection]
+package struct SettingsUI: Decodable, Equatable, Sendable {
+    package var title: String?
+    package var subtitle: String?
+    package var sections: [SettingsUISection]
 
-    init(title: String?, subtitle: String?, sections: [SettingsUISection]) {
+    package init(title: String?, subtitle: String?, sections: [SettingsUISection]) {
         self.title = title; self.subtitle = subtitle; self.sections = sections
     }
     enum K: String, CodingKey { case title, subtitle, sections }
-    init(from d: Decoder) throws {
+    package init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         title = c.str(.title); subtitle = c.str(.subtitle)
         sections = c.array(.sections)
     }
 
-    static func decode(json: String) throws -> SettingsUI {
+    package static func decode(json: String) throws -> SettingsUI {
         guard let data = json.data(using: .utf8) else {
             throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "non-utf8 settings JSON"))
         }
@@ -50,18 +49,18 @@ struct SettingsUI: Decodable, Equatable {
     }
 }
 
-struct SettingsUISection: Decodable, Equatable, Identifiable {
-    var id: String
-    var title: String?
-    var accent: String?
-    var footer: String?
-    var rows: [SettingsUIRow]
+package struct SettingsUISection: Decodable, Equatable, Identifiable, Sendable {
+    package var id: String
+    package var title: String?
+    package var accent: String?
+    package var footer: String?
+    package var rows: [SettingsUIRow]
 
-    init(id: String, title: String?, accent: String?, footer: String?, rows: [SettingsUIRow]) {
+    package init(id: String, title: String?, accent: String?, footer: String?, rows: [SettingsUIRow]) {
         self.id = id; self.title = title; self.accent = accent; self.footer = footer; self.rows = rows
     }
     enum K: String, CodingKey { case id, title, accent, footer, rows }
-    init(from d: Decoder) throws {
+    package init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         title = c.str(.title); accent = c.str(.accent); footer = c.str(.footer)
@@ -72,44 +71,44 @@ struct SettingsUISection: Decodable, Equatable, Identifiable {
 /// One row. `kind` discriminates; the relevant optional fields are populated.
 /// kinds: group | toggle | text | secret | number | stepper | enum | path | info
 ///        | permission | button | link | records
-struct SettingsUIRow: Decodable, Equatable, Identifiable {
-    var id: String
-    var kind: String
-    var key: String?
-    var title: String?
-    var subtitle: String?
-    var value: String?
-    var placeholder: String?
-    var options: [String]?
-    var optionLabels: [String]?
-    var name: String?
-    var url: String?
-    var file: String?
-    var action: String?
-    var actionID: String?
-    var style: String?
-    var min: Double?
-    var max: Double?
-    var step: Double?
-    var records: [SettingsUIRecord]?
-    var addLabel: String?
-    var revealFile: String?
+package struct SettingsUIRow: Decodable, Equatable, Identifiable, Sendable {
+    package var id: String
+    package var kind: String
+    package var key: String?
+    package var title: String?
+    package var subtitle: String?
+    package var value: String?
+    package var placeholder: String?
+    package var options: [String]?
+    package var optionLabels: [String]?
+    package var name: String?
+    package var url: String?
+    package var file: String?
+    package var action: String?
+    package var actionID: String?
+    package var style: String?
+    package var min: Double?
+    package var max: Double?
+    package var step: Double?
+    package var records: [SettingsUIRecord]?
+    package var addLabel: String?
+    package var revealFile: String?
     /// Optional trailing pill (e.g. a live count) shown before a toggle's switch.
-    var badge: String?
+    package var badge: String?
     /// Records control only: field schema for a *new* record. When present, the
     /// Add button opens an inline blank editor (matching native add-then-edit)
     /// instead of round-tripping `record.add` to the extension.
-    var fields: [SettingsUIField]?
+    package var fields: [SettingsUIField]?
     /// Records control only: empty-state text and the reveal button's label.
-    var emptyText: String?
-    var revealLabel: String?
+    package var emptyText: String?
+    package var revealLabel: String?
     /// Button only: when set, the button opens a popover showing this text
     /// (dismissed on outside click) instead of firing an action.
-    var help: String?
+    package var help: String?
 
-    var controlStyle: String { style ?? "neon" }
+    package var controlStyle: String { style ?? "neon" }
 
-    init(id: String, kind: String, key: String? = nil, title: String? = nil, subtitle: String? = nil,
+    package init(id: String, kind: String, key: String? = nil, title: String? = nil, subtitle: String? = nil,
          value: String? = nil, placeholder: String? = nil, options: [String]? = nil,
          optionLabels: [String]? = nil, name: String? = nil, url: String? = nil, file: String? = nil,
          action: String? = nil, actionID: String? = nil, style: String? = nil,
@@ -132,7 +131,7 @@ struct SettingsUIRow: Decodable, Equatable, Identifiable {
         case name, url, file, action, actionID, style, min, max, step, records, addLabel, revealFile
         case fields, emptyText, revealLabel, badge, help
     }
-    init(from d: Decoder) throws {
+    package init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         kind = try c.decode(String.self, forKey: .kind)
         key = c.str(.key); title = c.str(.title); subtitle = c.str(.subtitle)
@@ -158,15 +157,15 @@ struct SettingsUIRow: Decodable, Equatable, Identifiable {
     }
 }
 
-struct SettingsUIRecord: Decodable, Equatable, Identifiable {
-    var id: String
-    var title: String?
-    var subtitle: String?
-    var icon: String?
-    var fields: [SettingsUIField]?
+package struct SettingsUIRecord: Decodable, Equatable, Identifiable, Sendable {
+    package var id: String
+    package var title: String?
+    package var subtitle: String?
+    package var icon: String?
+    package var fields: [SettingsUIField]?
 
     enum K: String, CodingKey { case id, title, subtitle, icon, fields }
-    init(from d: Decoder) throws {
+    package init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         title = c.str(.title); subtitle = c.str(.subtitle); icon = c.str(.icon)
@@ -175,19 +174,19 @@ struct SettingsUIRecord: Decodable, Equatable, Identifiable {
     }
 }
 
-struct SettingsUIField: Decodable, Equatable, Identifiable {
-    var id: String
-    var label: String?
-    var kind: String?
-    var value: String?
-    var placeholder: String?
-    var options: [String]?
+package struct SettingsUIField: Decodable, Equatable, Identifiable, Sendable {
+    package var id: String
+    package var label: String?
+    package var kind: String?
+    package var value: String?
+    package var placeholder: String?
+    package var options: [String]?
     /// `richtext` field only: id of a sibling `toggle` field. When that toggle is
     /// off, the body is edited as plain multi-line text instead of RTF.
-    var toggleKey: String?
+    package var toggleKey: String?
 
     enum K: String, CodingKey { case id, label, kind, value, placeholder, options, toggleKey }
-    init(from d: Decoder) throws {
+    package init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
         label = c.str(.label); kind = c.str(.kind); value = c.str(.value)
@@ -202,7 +201,7 @@ extension SettingsUI {
     /// Build a static section's UI from its manifest `controls`, reading current
     /// values via `prefs` (e.g. `registry.prefValue`). A `group` control opens a
     /// new titled sub-section; every other control becomes a row.
-    static func fromManifest(_ section: SettingsSection,
+    package static func fromManifest(_ section: SettingsSection,
                              prefs: (_ key: String) -> String?) -> SettingsUI {
         var sections: [SettingsUISection] = []
         var rows: [SettingsUIRow] = []
@@ -258,7 +257,7 @@ extension SettingsUI {
 
 /// A unified interaction the renderer emits; Tier A handles it natively (write
 /// prefs / native verb), Tier B forwards it to `settings_action`.
-enum SettingsEvent: Equatable {
+package enum SettingsEvent: Equatable, Sendable {
     case setValue(key: String, value: String)
     case button(actionID: String)
     case recordAdd(recordsID: String)

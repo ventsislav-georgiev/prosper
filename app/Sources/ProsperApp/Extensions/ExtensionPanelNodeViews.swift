@@ -1,3 +1,4 @@
+import ProsperExtensions
 import SwiftUI
 import ProsperDCH
 

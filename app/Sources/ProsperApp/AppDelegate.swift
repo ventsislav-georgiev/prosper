@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperSnippets
 import ProsperControl
 import ProsperLauncher
@@ -277,6 +278,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         extensions.panelCloser = { ext in ExtensionPanels.shared.closeAll(extensionID: ext) }
         panels.isLoaded = { [weak self] ext in self?.extensions.record(id: ext)?.isLive == true }
         extensions.onDiscovered = { ExtensionPanels.shared.reconcile() }
+        // #2730: a panel's link press (PanelLinks.openLive, after the http(s) check) goes through the app's URL path.
+        PanelLink.open = { URLServices.open($0.absoluteString, bundleID: nil) }
         // host.window.close → dismiss the open extension window (form/dialog submit).
         LiveExtensionHostServices.shared.windowCloser = { [weak self] in
             self?.extensionViewPanel.close()
