@@ -1,6 +1,6 @@
 import XCTest
 @testable import ProsperApp
-import ProsperDCH
+@testable import ProsperDCH   // #2757: XrayRefStream.Sentence's memberwise init
 
 /// #1528 (dch 1.100.0, README "--ref"): a --ref mention's turn, who and sentence with its span; the Mentions tab grouped
 /// one block per turn, newest first, then Earlier. Literal fake NDJSON only: no dch, no window, no pasteboard.

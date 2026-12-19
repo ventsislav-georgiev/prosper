@@ -4,28 +4,28 @@
  "mutants": [
   {
    "name": "M1-no-untag",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRich.swift",
    "old": "AttributedString(markdown: untag(l), options: opts)",
    "new": "AttributedString(markdown: l, options: opts)",
    "expect": "killed"
   },
   {
    "name": "M2-no-clean-after-parse",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRich.swift",
    "old": "if OutsideText.isUnseen(u) { continue }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M3-no-hit-split",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRich.swift",
    "old": "if u == hitOpen || u == hitClose {",
    "new": "if false {",
    "expect": "killed"
   },
   {
    "name": "M4-no-markdown-parse",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRich.swift",
    "old": "(try? AttributedString(markdown: untag(l), options: opts)) ?? AttributedString(l)",
    "new": "AttributedString(untag(l))",
    "expect": "killed"

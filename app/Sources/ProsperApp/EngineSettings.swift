@@ -541,8 +541,7 @@ extension EngineSettings {
         return CGFloat(min(max(v, Self.layoutGapRange.lowerBound), Self.layoutGapRange.upperBound))
     }
 
-    /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
-    var xrayGithubLookups: Bool { store.object(forKey: Key.xrayGithubLookups) as? Bool ?? true }
+    // #2757 (D6): xrayGithubLookups is the kernel's (EngineSettingsStore.swift), so the engine's xray.ref reads it.
 
     // MARK: The X-ray drawer (#2652 slice 5: AgentWindow/Xray*.swift)
 

@@ -176,6 +176,10 @@ final class DCHTargetTests: XCTestCase {
 
     /// The package inits take every stored property, in declaration order, with the defaults the memberwise ones had.
     func testTheSpelledOutInitsKeepTheMemberwiseDefaults() {
+        // #2757: XrayRich.Run's spelled-out init keeps `style` [] (ProsperApp builds plain runs with text only)
+        XCTAssertEqual(XrayRich.Run(text: "a").style, [])
+        XCTAssertEqual(XrayRich.Run(text: "a", style: .code).style, .code)
+        XCTAssertEqual(XrayRich.Run.Style(rawValue: 4), .code)
         let row = DchListRow(name: "api", alias: "", activityEpoch: 1, state: "idle", agents: 0)
         XCTAssertTrue(row.meta == nil && row.metaEpoch == 0 && row.version == "" && row.autoAllowed == nil && row.cwd == "")
         XCTAssertTrue(row.harness == "" && row.model == "" && row.effort == "" && row.subagents == nil && row.viewing == nil)

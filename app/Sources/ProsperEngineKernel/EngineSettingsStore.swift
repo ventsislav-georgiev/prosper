@@ -173,4 +173,8 @@ extension EngineSettings {
     /// Absent key → on (operator ruling: allowed by default).
     /// #2646: here (a Bool read) so ProsperControl's registry checks it without the app.
     package var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
+
+    /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
+    /// #2757 (D6): here (a Bool read) so the engine's xray.ref reads it without the app.
+    package var xrayGithubLookups: Bool { store.object(forKey: Key.xrayGithubLookups) as? Bool ?? true }
 }

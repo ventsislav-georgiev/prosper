@@ -1,6 +1,6 @@
 {
  "entry": "2737",
- "filter": "EngineControlTests|ControlXrayTests|ControlSessionsReadTests",
+ "filter": "EngineControlTests|EngineControlRefTests|ControlXrayTests|ControlSessionsReadTests",
  "mutants": [
   {
    "name": "P1-wait-not-started-text",
@@ -77,10 +77,10 @@
   {
    "name": "P10-ref-no-target",
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
-   "old": "        _ = try DCHControl.xrayTarget(args, in: try sessions())\n        throw ControlError(\"xray.ref is not in the engine yet",
-   "new": "        _ = try sessions()\n        throw ControlError(\"xray.ref is not in the engine yet",
+   "old": "guard let t = XrayTarget.of(key: s.key) else { throw ControlError(\"\\(s.name) has no X-ray (dch reads its name as a flag)\") }\n        guard case .string(let path)?",
+   "new": "let t = XrayTarget(name: s.key.name, dir: s.key.dir)\n        guard case .string(let path)?",
    "expect": "killed",
-   "note": "testRefResolvesTheTargetAndRefusesWithoutARun: both targets"
+   "note": "#2757 replaces the old refusal row: EngineControlRefTests.testFlagNamedBothTargetsBadTextAndOldDchRefuseWithNoRun (a -x session runs and answers instead of the no-X-ray text)"
   },
   {
    "name": "P11-publish-no-dch",

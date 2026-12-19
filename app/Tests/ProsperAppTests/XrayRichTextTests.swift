@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH   // #2757: XrayRich and XrayRefStream are ProsperDCH's
 
 /// #1760: the ref card's snippets as Markdown runs (parsed once, cleaned after the parse), the inline filter, Mentions
 /// first. Pure values and never-shown views only: no window ordered front, no event, no pasteboard.

@@ -75,9 +75,9 @@
   },
   {
    "name": "M11-exit2",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
-   "old": "case 2: return .failure(ControlError(XrayPanelModel.refNotARef))",
-   "new": "case 2: return .failure(ControlError(XrayPanelModel.refFailed))",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl+XrayReads.swift",
+   "old": "case 2: return .failure(ControlError(XrayRefStream.Texts.notARef))",
+   "new": "case 2: return .failure(ControlError(XrayRefStream.Texts.failed))",
    "expect": "killed"
   },
   {

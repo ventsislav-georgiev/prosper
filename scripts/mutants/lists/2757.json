@@ -1,0 +1,54 @@
+{
+ "entry": "2757",
+ "filter": "EngineControlRefTests",
+ "mutants": [
+  {
+   "name": "R1-no-light-first",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if fast, !remote {   // D4: the light read first",
+   "new": "if false, !remote {   // D4: the light read first",
+   "expect": "killed",
+   "note": "testFastRunsTheLightReadFirst: a fast local ask runs the full read, not the budget-250 light one"
+  },
+  {
+   "name": "R2-no-flagged-retry",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if flagged, r.status == 1, !Task.isCancelled { r = await run(dch, plain, env, input) }",
+   "new": "if false, r.status == 1, !Task.isCancelled { r = await run(dch, plain, env, input) }",
+   "expect": "killed",
+   "note": "testAFlaggedExit1RunsOncePlain: one run, the no-corpus answer instead of the plain retry's"
+  },
+  {
+   "name": "R3-no-stdin-cap",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if DCHControl.refOverStdin(input) { return",
+   "new": "if false { return",
+   "expect": "killed",
+   "note": "testA257ByteStdinIsRefusedWithNoRun: a 257-byte stdin runs"
+  },
+  {
+   "name": "R4-no-github-below-1113",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let (a, env, flagged) = t.refCall(plain, version: version, lookups: lookups)",
+   "new": "let (a, env, flagged) = t.refCall(plain, version: [1, 113, 0], lookups: lookups)",
+   "expect": "killed",
+   "note": "testNoGithubOnlyAt1113ForARemoteAndTheEnvForALocal: a remote read at dch 1.112.0 gets --no-github"
+  },
+  {
+   "name": "R5-parse-on-main",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value",
+   "new": "XrayRefStream.parse(out)",
+   "expect": "killed",
+   "note": "testTheStreamIsParsedOffMain: XrayRich.mainParses grows"
+  },
+  {
+   "name": "R6-lookups-setting-unread",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "lookups = self.lookups()",
+   "new": "lookups = true",
+   "expect": "killed",
+   "note": "testNoGithubOnlyAt1113ForARemoteAndTheEnvForALocal: lookups off sends no --no-github and no DCH_NO_GITHUB"
+  }
+ ]
+}

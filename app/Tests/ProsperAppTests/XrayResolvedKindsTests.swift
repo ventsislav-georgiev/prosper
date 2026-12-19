@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+import ProsperDCH   // #2757: XrayRich and XrayRefStream are ProsperDCH's
 
 /// #1612: the card's resolver block for the shapes dch 1.110/1.111 send (commit, file ok and missing, pull) and for an
 /// absent `resolved` (unknown sha, gh missing or offline: no line at all). Literal fakes (acme/api, /Users/example); no dch.

@@ -516,7 +516,7 @@
   },
   {
    "name": "s6-gh-lookups-unset-off",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperEngineKernel/EngineSettingsStore.swift",
    "old": "Key.xrayGithubLookups) as? Bool ?? true",
    "new": "Key.xrayGithubLookups) as? Bool ?? false",
    "expect": "killed",

@@ -22,8 +22,8 @@ enum ControlXray {
     // #2737: the texts, caps and the target, search and screen readings shared with the engine's port are DCHControl's
     // (ProsperEngine/Control); these names read them.
     static let oneTarget = DCHControl.oneTarget
-    static let badRef = "Not a ref dch can look up"
-    static let badLine = "line must be a whole number from 1"
+    static let badRef = DCHControl.badRef   // #2757
+    static let badLine = DCHControl.badLine
     static let badTimeout = DCHControl.badTimeout
     static func noSession(in cwd: String) -> String { DCHControl.noSession(in: cwd) }
     static func timedOut(_ cmd: String, _ s: Double) -> String { DCHControl.timedOut(cmd, s) }
@@ -136,7 +136,7 @@ enum ControlXray {
         let text = line.map { path + ":\($0)" } ?? path
         guard DchCtl.refOK(text), !text.hasPrefix("-") else { throw ControlError(badRef) }
         let version = XrayPanels.probed?.version, (arg, input) = t.viaStdin(text, version: version)
-        guard (input?.count ?? 0) <= 256 else { throw ControlError(XrayPanelModel.refTooLong) }   // runRef's overStdin
+        guard !DCHControl.refOverStdin(input) else { throw ControlError(XrayPanelModel.refTooLong) }   // runRef's overStdin (#2757: one rule, both ports)
         let wait = try timeout(args), fast = args["fast"] == .bool(true)
         let cache = cache(), key = XrayRefResults.Key(target: t, ref: text, light: false, scope: "project")
         let lightKey = XrayRefResults.Key(target: t, ref: text, light: true, scope: "project")
@@ -177,46 +177,12 @@ enum ControlXray {
         }
     }
 
-    /// takeRef's reading of an answer (`json`: exit 0's).
+    /// takeRef's reading of an answer (`json`: exit 0's). #2757: DCHControl.refAnswer (shared with the engine's port).
     static func refAnswer(_ status: Int32, _ json: ControlJSON?, remote: Bool, unreached: Bool) -> Result<ControlJSON, ControlError> {
-        switch status {
-        case 0: return json.map { .success($0) } ?? .failure(ControlError(XrayPanelModel.refFailed))
-        case 1: return .failure(ControlError(XrayPanelModel.refNoCorpus))
-        case 2: return .failure(ControlError(XrayPanelModel.refNotARef))
-        case 6 where remote: return .failure(ControlError(XrayPanelModel.refNoXray))
-        case _ where unreached: return .failure(ControlError("host unreachable"))
-        default: return .failure(ControlError(XrayPanelModel.refFailed))
-        }
+        DCHControl.refAnswer(status, json, remote: remote, unreached: unreached)
     }
 
-    /// The card's data as JSON. The stream's strings are cleaned by its parse (OutsideText.shown, capped).
-    nonisolated static func refJSON(_ s: XrayRefStream, light: Bool, more: Bool) -> ControlJSON {
-        func at(_ d: Date?) -> ControlJSON { d.map { .number($0.timeIntervalSince1970) } ?? .null }
-        let defs = s.definitions.prefix(maxRows).map { d -> ControlJSON in
-            .object(["session": .string(d.session), "title": .string(d.title), "passage": .string(d.passage),
-                     "rule": .string(d.rule), "at": at(d.at), "url": d.url.map { .string($0) } ?? .null])
-        }
-        let mentions = s.mentions.prefix(maxRows).map { x -> ControlJSON in
-            let snippet = x.sentence.map { $0.before + $0.hit + $0.after } ?? x.line
-            return .object(["session": .string(x.session), "snippet": .string(String(snippet.unicodeScalars.prefix(snippetCap))),
-                            "turn": x.turn.map { .number(Double($0)) } ?? .null, "who": x.who.map { .string($0) } ?? .null,
-                            "title": x.turnTitle.map { .string($0) } ?? .null, "at": at(x.at)])
-        }
-        var o: [String: ControlJSON] = [
-            "light": .bool(light), "more": .bool(more), "partial": .bool(s.partial),
-            "definitions": .array(defs), "mentions": .array(mentions),
-            "truncated": .bool(s.definitions.count > maxRows || s.mentions.count > maxRows),
-        ]
-        if let f = s.first { o["ref"] = .object(["key": .string(f.key), "shape": .string(f.shape), "text": .string(f.text)]) }
-        if let c = s.counts {
-            o["counts"] = .object(["session": .number(Double(c.session)), "project": .number(Double(c.project)),
-                                   "project_sessions": .number(Double(c.projectSessions))])
-        }
-        if let r = s.resolved {
-            o["resolved"] = .object(["kind": .string(r.kind), "state": .string(r.state), "title": .string(r.title),
-                                     "subtitle": .string(r.subtitle), "lines": .array(r.lines.map { .string($0) })])
-        }
-        return .object(o)
-    }
+    /// The card's data as JSON. #2757: DCHControl.refJSON (shared with the engine's port).
+    nonisolated static func refJSON(_ s: XrayRefStream, light: Bool, more: Bool) -> ControlJSON { DCHControl.refJSON(s, light: light, more: more) }
 }
 

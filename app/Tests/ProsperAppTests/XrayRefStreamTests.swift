@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH   // #2757: XrayRefStream is ProsperDCH's (its parts' memberwise inits)
 
 /// #1416 (#1356 step 2): XrayRefStream.parse over `dch --xray <n> --ref <text> --full --json`'s NDJSON. Literal fake
 /// lines in the shape of dch v1.82.0's goldens (tests/xray/fixtures/refs-defs/expected/2.ndjson, refs-full), acme names.

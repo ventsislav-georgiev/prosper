@@ -32,49 +32,49 @@
   },
   {
    "name": "no-scalar-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "let i = u.index(u.startIndex, offsetBy: a).samePosition(in: v),",
    "new": "let i = Optional(u.index(u.startIndex, offsetBy: a)),",
    "expect": "killed"
   },
   {
    "name": "no-order-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "0 <= a, a <= b, b <= u.count,",
    "new": "0 <= a, b <= u.count,",
    "expect": "killed"
   },
   {
    "name": "no-end-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "0 <= a, a <= b, b <= u.count,",
    "new": "0 <= a, a <= b,",
    "expect": "killed"
   },
   {
    "name": "clean-then-slice",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "        var raw = outside\n",
    "new": "        var raw = OutsideText.shown(outside, max: 100_000)\n",
    "expect": "killed"
   },
   {
    "name": "hit-raw",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "hit: show(v[i..<j])",
    "new": "hit: String(v[i..<j])",
    "expect": "killed"
   },
   {
    "name": "over-cap-sliced",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "if u.count <= sentenceCap, let p = span",
    "new": "if let p = span",
    "expect": "killed"
   },
   {
    "name": "turn-zero-kept",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "turn: (m[\"turn\"] as? Int).flatMap { (1...Int(Int32.max)).contains($0) ? $0 : nil },",
    "new": "turn: m[\"turn\"] as? Int,",
    "expect": "killed"

@@ -251,14 +251,17 @@ final class EngineControlTests: XCTestCase {
         await e2.stop()
     }
 
-    /// xray.ref over the engine: the target is resolved (exactly one of session or cwd), then refused by name; no dch runs.
+    /// xray.ref over the engine: the target is resolved (exactly one of session or cwd) and #2757 the read runs over the port's ref run, never its plain run (rows: EngineControlRefTests).
     func testRefResolvesTheTargetAndRefusesWithoutARun() async throws {
         let fake = FakeRun()
         let (e, r) = try await started([session("api")], fake)
+        // #2757: the engine reads the ref itself, over its ref run (coldRefRun: no dch under XCTest, -1), never `run`
         let ref = await call(r, "xray.ref", ["session": .string("api"), "path": .string("README.md")])
-        XCTAssertEqual(ref, .failure("xray.ref is not in the engine yet: its reader is still Prosper's"))
+        XCTAssertEqual(ref, .failure(XrayRefStream.Texts.failed))
         let both = await call(r, "xray.ref", ["session": .string("api"), "cwd": .string("/Users/example/api"), "path": .string("README.md")])
         XCTAssertEqual(both, .failure(DCHControl.oneTarget))
+        let none = await call(r, "xray.ref", ["session": .string("api")])
+        XCTAssertEqual(none, .failure("missing argument 'path' for xray.ref"))   // the registry's required-argument check
         XCTAssertEqual(fake.calls.count, 0)
         await e.stop()
     }

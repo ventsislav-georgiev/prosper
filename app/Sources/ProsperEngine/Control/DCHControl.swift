@@ -629,12 +629,19 @@ package struct EngineDCHControlPort: DCHControlPort {
     package let now: @Sendable () -> Date
     /// #2756: an X-ray read's argv, no-answer text and parse (DCHControl.xrayForm); rows wrap the parse.
     package let form: @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm?
+    /// #2757: xray.ref's runs (they carry refCall's env) and the GitHub lookups setting it reads (D6: the kernel's
+    /// EngineSettings, the host's store); rows put fakes.
+    package let refRun: DCHControl.RefRun
+    package let lookups: @MainActor @Sendable () -> Bool
 
     package init(state: EngineControlState, run: @escaping DCHControl.Run = DCHControl.coldRun,
                  version: @escaping @Sendable (_ path: String) -> [Int]? = DCHControl.probedVersion,
                  now: @escaping @Sendable () -> Date = { Date() },
-                 form: @escaping @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm? = { DCHControl.xrayForm($0, $1, since: $2) }) {
+                 form: @escaping @Sendable (_ command: String, _ t: XrayTarget, _ since: Date) -> DCHControl.XrayForm? = { DCHControl.xrayForm($0, $1, since: $2) },
+                 refRun: @escaping DCHControl.RefRun = DCHControl.coldRefRun,
+                 lookups: @escaping @MainActor @Sendable () -> Bool = { EngineSettings.current.xrayGithubLookups }) {
         (self.state, self.run, self.version, self.now, self.form) = (state, run, version, now, form)
+        (self.refRun, self.lookups) = (refRun, lookups)
     }
 
     @MainActor private func sessions() throws -> [AgentSession] {
@@ -745,11 +752,53 @@ package struct EngineDCHControlPort: DCHControlPort {
         }
     }
 
-    /// #2737: the ref card's stream parse (XrayRefStream) is still Prosper's (PA:AgentWindow/XrayRefCard.swift); until
-    /// it moves to ProsperDCH an engine names the session and refuses, running no dch.
+    /// #2757: the ref card's read, answered as the app's ControlXray.ref answers (refJSON, refAnswer). Before any run:
+    /// the target (a "-x" name refused), the text (`path` plus a whole `line` from 1, XrayReader.refOK, no leading "-")
+    /// and `timeout`. Under the deadline: the probed version passes the X-ray gate and picks stdin or argv (viaStdin),
+    /// and a stdin over dch's 256 bytes is refused with no run; refCall applies the lookups setting. `fast` (D4) on a
+    /// local session: the light read first (budget 250), whose exit-0 answer is the reply; otherwise the full read,
+    /// once more plain on exit 1 when --no-github was added (#1623). No window ref cache (D4). Parsed off main.
     @MainActor package func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON {
-        _ = try DCHControl.xrayTarget(args, in: try sessions())
-        throw ControlError("xray.ref is not in the engine yet: its reader is still Prosper's")
+        let s = try DCHControl.xrayTarget(args, in: try sessions())
+        guard let t = XrayTarget.of(key: s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
+        guard case .string(let path)? = args["path"] else { throw ControlError(DCHControl.badRef) }
+        var line: Int?
+        if case .number(let n)? = args["line"] {
+            guard n.isFinite, n >= 1, n <= Double(Int32.max), n == n.rounded() else { throw ControlError(DCHControl.badLine) }
+            line = Int(n)   // checked above: a whole number in Int32's range
+        }
+        let text = line.map { path + ":\($0)" } ?? path
+        guard XrayReader.refOK(text), !text.hasPrefix("-") else { throw ControlError(DCHControl.badRef) }
+        let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
+        let fast = args["fast"] == .bool(true), lookups = self.lookups()
+        let run = self.refRun, probe = self.version, dch = state.dchPath, remote = t.dir == nil
+        return try await DCHControl.deadline(wait, DCHControl.timedOut("xray.ref", wait)) {
+            let version = await Task.detached(priority: .userInitiated) { probe(dch) }.value
+            if let why = XrayTabs.gate(version.map { DchCommand.Binary(path: dch, version: $0) }).refusal { return .failure(ControlError(why)) }
+            let (arg, input) = t.viaStdin(text, version: version)
+            if DCHControl.refOverStdin(input) { return .failure(ControlError(XrayRefStream.Texts.tooLong)) }
+            func parse(_ out: Data) async -> XrayRefStream {
+                await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value
+            }
+            if fast, !remote {   // D4: the light read first, local only (as the pin's)
+                let light = t.refCall(t.lightArgs(arg, budget: DCHControl.lightBudget), version: version, lookups: lookups)
+                let l = await run(dch, light.args, light.env, input)
+                if l.status == 0, !Task.isCancelled {
+                    let ls = await parse(l.out)
+                    return .success(DCHControl.refJSON(ls, light: true, more: true))
+                }
+            }
+            let plain = t.refArgs(arg)
+            let (a, env, flagged) = t.refCall(plain, version: version, lookups: lookups)
+            var r = await run(dch, a, env, input)
+            if flagged, r.status == 1, !Task.isCancelled { r = await run(dch, plain, env, input) }   // #1623, as runRef
+            var json: ControlJSON?
+            if r.status == 0, !Task.isCancelled {
+                let rs = await parse(r.out)
+                json = DCHControl.refJSON(rs, light: false, more: false)
+            }
+            return DCHControl.refAnswer(r.status, json, remote: remote, unreached: DCHControl.unreached(r.status, remote: remote))
+        }
     }
 
     /// `name`, trimmed; empty is refused (ControlSessions.required's text).

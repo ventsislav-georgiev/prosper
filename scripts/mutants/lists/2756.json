@@ -13,8 +13,8 @@
   {
    "name": "G-noFlagCheck",
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
-   "old": "guard let t = XrayTarget.of(key: s.key) else { throw ControlError(\"\\(s.name) has no X-ray (dch reads its name as a flag)\") }",
-   "new": "let t = XrayTarget(name: s.key.name, dir: s.key.dir)",
+   "old": "guard let t = XrayTarget.of(key: s.key) else { throw ControlError(\"\\(s.name) has no X-ray (dch reads its name as a flag)\") }\n        let recap = command == \"xray.recap\"",
+   "new": "let t = XrayTarget(name: s.key.name, dir: s.key.dir)\n        let recap = command == \"xray.recap\"",
    "expect": "killed",
    "note": "a -x session runs dch: testAFlagNamedSessionIsRefusedWithNoRun"
   },

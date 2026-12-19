@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH   // #2757: XrayRich and XrayRefStream are ProsperDCH's
 
 /// #2041: the X-ray drawer and its cards take the Agent Island's dark look by default (Settings > Agent Island > X-ray >
 /// Follow theme, off), stand apart from the terminal they overlay, and follow the theme when the switch is on. Scratch

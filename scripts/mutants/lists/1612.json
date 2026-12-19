@@ -18,7 +18,7 @@
   },
   {
    "name": "raw-title",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefStream.swift",
    "old": "title: text(r[\"title\"], lineCap) ?? \"\"",
    "new": "title: (r[\"title\"] as? String) ?? \"\"",
    "expect": "killed"

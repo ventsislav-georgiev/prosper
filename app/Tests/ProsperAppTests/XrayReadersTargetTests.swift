@@ -16,7 +16,9 @@ final class XrayReadersTargetTests: XCTestCase {
     static let readerFiles = ["XrayRefsParse.swift", "XrayRequestReaders.swift", "XraySearchParse.swift",
                               "XrayTasks.swift",   // #2712: the task and question parse, out of ProsperApp
                               // #2755: the target, the chapters, memory and recap parses, out of ProsperApp
-                              "XrayChapters.swift", "XrayMemory.swift", "XrayRecapParse.swift", "XrayTarget.swift"].sorted()
+                              "XrayChapters.swift", "XrayMemory.swift", "XrayRecapParse.swift", "XrayTarget.swift",
+                              // #2757: the ref stream parse and the snippet runs, out of ProsperApp
+                              "XrayRefStream.swift", "XrayRich.swift"].sorted()
     /// The app halves, which kept their names.
     static let appHalves = ["Sources/ProsperApp/AgentWindow/XraySearch.swift", "Sources/ProsperApp/AgentWindow/XrayRefs.swift",
                             "Sources/ProsperApp/AgentWindow/XrayRequests.swift"]

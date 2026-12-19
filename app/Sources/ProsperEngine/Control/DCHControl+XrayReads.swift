@@ -137,3 +137,72 @@ extension DCHControl {
                         "partial": .bool(r.partial)])
     }
 }
+
+// #2757 (X-ray phase 4): xray.ref's exit reading and reply shaper, moved from ProsperApp's ControlXray (which forwards),
+// the stdin cap both ports refuse at, and the engine's ref run (a dch run with the ref's env: refCall's DCH_NO_GITHUB).
+extension DCHControl {
+    package static let badRef = "Not a ref dch can look up"
+    package static let badLine = "line must be a whole number from 1"
+
+    /// takeRef's reading of an answer (`json`: exit 0's).
+    package static func refAnswer(_ status: Int32, _ json: ControlJSON?, remote: Bool, unreached: Bool) -> Result<ControlJSON, ControlError> {
+        switch status {
+        case 0: return json.map { .success($0) } ?? .failure(ControlError(XrayRefStream.Texts.failed))
+        case 1: return .failure(ControlError(XrayRefStream.Texts.noCorpus))
+        case 2: return .failure(ControlError(XrayRefStream.Texts.notARef))
+        case 6 where remote: return .failure(ControlError(XrayRefStream.Texts.noXray))
+        case _ where unreached: return .failure(ControlError("host unreachable"))
+        default: return .failure(ControlError(XrayRefStream.Texts.failed))
+        }
+    }
+
+    /// The card's data as JSON. The stream's strings are cleaned by its parse (OutsideText.shown, capped).
+    package static func refJSON(_ s: XrayRefStream, light: Bool, more: Bool) -> ControlJSON {
+        func at(_ d: Date?) -> ControlJSON { d.map { .number($0.timeIntervalSince1970) } ?? .null }
+        let defs = s.definitions.prefix(maxRows).map { d -> ControlJSON in
+            .object(["session": .string(d.session), "title": .string(d.title), "passage": .string(d.passage),
+                     "rule": .string(d.rule), "at": at(d.at), "url": d.url.map { .string($0) } ?? .null])
+        }
+        let mentions = s.mentions.prefix(maxRows).map { x -> ControlJSON in
+            let snippet = x.sentence.map { $0.before + $0.hit + $0.after } ?? x.line
+            return .object(["session": .string(x.session), "snippet": .string(String(snippet.unicodeScalars.prefix(snippetCap))),
+                            "turn": x.turn.map { .number(Double($0)) } ?? .null, "who": x.who.map { .string($0) } ?? .null,
+                            "title": x.turnTitle.map { .string($0) } ?? .null, "at": at(x.at)])
+        }
+        var o: [String: ControlJSON] = [
+            "light": .bool(light), "more": .bool(more), "partial": .bool(s.partial),
+            "definitions": .array(defs), "mentions": .array(mentions),
+            "truncated": .bool(s.definitions.count > maxRows || s.mentions.count > maxRows),
+        ]
+        if let f = s.first { o["ref"] = .object(["key": .string(f.key), "shape": .string(f.shape), "text": .string(f.text)]) }
+        if let c = s.counts {
+            o["counts"] = .object(["session": .number(Double(c.session)), "project": .number(Double(c.project)),
+                                   "project_sessions": .number(Double(c.projectSessions))])
+        }
+        if let r = s.resolved {
+            o["resolved"] = .object(["kind": .string(r.kind), "state": .string(r.state), "title": .string(r.title),
+                                     "subtitle": .string(r.subtitle), "lines": .array(r.lines.map { .string($0) })])
+        }
+        return .object(o)
+    }
+
+    /// #1419 (R1410-i1, was XrayPanels.overStdin's rule restated in ControlXray.ref): dch's stdin cap, newline included.
+    package static func refOverStdin(_ input: Data?) -> Bool { (input?.count ?? 0) > 256 }
+
+    /// #2757 (D4): an engine's `fast` light read's budget: XrayPanels.budget() with no spawn-cost history, as a freshly
+    /// launched Prosper asks (the engine keeps no history and no window ref cache).
+    package static let lightBudget = 250
+
+    /// One ref run of the engine port: dch at `path` with `args` and the whole env `env` (XrayTarget.refCall's: the
+    /// socket dir's, plus DCH_NO_GITHUB for a local read with the lookups off), `stdin` its whole stdin.
+    package typealias RefRun = @Sendable (_ path: String, _ args: [String], _ env: [String: String], _ stdin: Data?) async -> (status: Int32, out: Data)
+
+    /// The engine's ref run: XrayReader.runBounded with that env and XrayReads' cap, cancellable as coldRun is. Never a
+    /// real dch under XCTest: (-1, no data); rows put a fake.
+    package static let coldRefRun: RefRun = { path, args, env, stdin in
+        guard NSClassFromString("XCTestCase") == nil else { return (-1, Data()) }
+        return await cancellableRun(XrayChild()) { child in
+            XrayReader.runBounded(child, path, args, env, outputLimit: XrayReads.maxBytes, stdin: stdin)
+        }
+    }
+}
