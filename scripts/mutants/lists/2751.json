@@ -1,0 +1,51 @@
+{
+  "entry": 2751,
+  "filter": "MacExtensionHostServicesEngineTests|EngineRunningTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_running_not_written_in_stop",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "meanwhile started.\n        defer { runningState.set(started) }",
+      "new": "meanwhile started.\n",
+      "expect": "killed",
+      "filter": "EngineRunningTests/testRunningFollowsStartAndStop|MacExtensionHostServicesEngineTests/testDCHRowAnswersOnlyWhileTheEngineRunsDCH",
+      "note": "stop() leaves the snapshot at the started components: running reads [.dch, .ledger] after stop and the DCH row stays live"
+    },
+    {
+      "name": "m2_running_not_written_in_start",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "(unchanged on a throw).\n        defer { runningState.set(started) }",
+      "new": "(unchanged on a throw).\n",
+      "expect": "killed",
+      "filter": "EngineRunningTests/testRunningFollowsStartAndStop|MacExtensionHostServicesEngineTests/testDCHRowAnswersOnlyWhileTheEngineRunsDCH",
+      "note": "start() never fills the snapshot: running stays empty after start and the DCH row answers inert"
+    },
+    {
+      "name": "m3_dch_row_live_with_dch_stopped",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "{ runs(.dch) ? calls.dchSessionsJSON() : \"[]\" }",
+      "new": "{ calls.dchSessionsJSON() }",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesEngineTests",
+      "note": "the DCH row answers the call with no engine or before start(): the inert rows read the fixture"
+    },
+    {
+      "name": "m4_launcher_row_live_with_launcher_stopped",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "guard runs(.launcher) else { return \"[]\" }\n        return await calls.filesSearch(optsJSON)",
+      "new": "return await calls.filesSearch(optsJSON)",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesEngineTests/testLauncherRowsAreInertWhileTheLauncherIsNotRunning",
+      "note": "files.search answers through its call while .launcher is not running: the inert answers and the empty recorder fail"
+    },
+    {
+      "name": "m5_engine_held_strongly",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "package private(set) weak var engine: Engine?",
+      "new": "package private(set) var engine: Engine?",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesEngineTests/testTheEngineIsHeldWeakly",
+      "note": "the Mac layer keeps the host engine alive: the handle is not nil after the host drops it and the DCH row stays live"
+    }
+  ]
+}

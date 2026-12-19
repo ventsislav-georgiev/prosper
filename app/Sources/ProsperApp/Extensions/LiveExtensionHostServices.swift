@@ -130,16 +130,9 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // MARK: App launcher (ranked AppIndex search)
 
-    /// Ranked application matches for `query`, encoded as a JSON array string
-    /// `[{name, path}]`. Mirrors the native launcher's `o ` search so the `open`
-    /// system extension produces the same results. `AppIndex` is MainActor-bound.
-    func appsSearch(_ query: String) -> String {
-        let entries = mainSync { AppIndex.shared.search(query) }
-        let arr = entries.map { ["name": $0.name, "path": $0.url.path] }
-        guard let data = try? JSONSerialization.data(withJSONObject: arr),
-              let json = String(data: data, encoding: .utf8) else { return "[]" }
-        return json
-    }
+    // #2751: the DCH and launcher bodies moved to MacComponentBodies. `base` runs them only while the host's Engine
+    // runs the component, and Prosper builds no Engine, so Prosper keeps these rows and calls the bodies directly.
+    func appsSearch(_ query: String) -> String { MacComponentBodies.appsSearch(query) }
 
     // MARK: Snippets (native store + placeholder engine)
 
@@ -327,19 +320,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // MARK: Quicklinks (native QuicklinkStore)
 
-    func quicklinksAll() -> String {
-        Self.jsonString(QuicklinkStore.all().map {
-            ["name": $0.name, "target": $0.target, "description": $0.description]
-        }) ?? "[]"
-    }
-
-    func quicklinkSave(json: String) {
-        guard let data = json.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
-        QuicklinkStore.save(name: (obj["name"] as? String) ?? "",
-                            target: (obj["target"] as? String) ?? "",
-                            description: (obj["description"] as? String) ?? "")
-    }
+    func quicklinksAll() -> String { MacComponentBodies.quicklinksAll() }   // #2751
+    func quicklinkSave(json: String) { MacComponentBodies.quicklinkSave(json: json) }
 
     private static func jsonString(_ obj: Any) -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
@@ -367,20 +349,9 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // MARK: File finder (Spotlight via FileSearchEngine / NSMetadataQuery)
 
-    /// Ranked file/folder matches for the `host.files.search{…}` options object,
-    /// encoded as the JSON array string the Lua wrapper decodes. The Spotlight
-    /// gather runs on the main actor (run-loop driven); the extension worker awaits
-    /// it off-main via the host bridge. Powers the `files` system extension.
-    func filesSearch(_ optsJSON: String) async -> String {
-        await FileSearchEngine.searchJSON(.decode(json: optsJSON))
-    }
-
-    /// Runs a built-in file action (`host.files.act`) on the main actor and records
-    /// the engagement for frecency ranking. Unknown ids / non-engagements are
-    /// no-ops at the relevant layer.
-    func filesAct(id: String, path: String) {
-        mainSync { FileActionDispatcher.live.run(id: id, path: path) }
-    }
+    // #2751: the bodies are MacComponentBodies'; Prosper keeps the rows (see appsSearch).
+    func filesSearch(_ optsJSON: String) async -> String { await MacComponentBodies.filesSearch(optsJSON) }
+    func filesAct(id: String, path: String) { MacComponentBodies.filesAct(id: id, path: path) }
 
     // MARK: Host-rendered windows (host.window.open)
 
@@ -697,15 +668,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     // Battery, network, screens and the lid read (#2750): `base` (MacExtensionHostServices) answers them over
     // SystemInfo.
 
-    func dchSessionsJSON() -> String {
-        // 10s = the same window DchSessionServer's keep-awake tick uses, so the
-        // Status readout matches exactly what Prosper counts as an active session.
-        let arr = DchCommand.sessionsStatus(within: 10).map {
-            ["name": $0.name, "alias": $0.alias, "active": $0.active] as [String: Any]
-        }
-        return (try? JSONSerialization.data(withJSONObject: arr))
-            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-    }
+    func dchSessionsJSON() -> String { MacComponentBodies.dchSessionsJSON() }   // #2751: Prosper keeps the row
 
     /// #2748: `base` first (the fs watches and every take owner under the id; #2750: and the power assertions), then
     /// what Prosper holds itself.
@@ -783,10 +746,9 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // App control, AppleScript and the keyboard input source (#2750): `base` (MacExtensionHostServices) answers them
     // over AppControl, Scripting and KeyboardSource, with the same main-thread funnel.
-    // Menu commands (§B). Both hit the MainActor-isolated `MenuCommandIndex`; the
-    // AX walk itself already ran off-main, so this is a cheap array read / index lookup.
-    func menusList() -> String { mainSync { MenuCommandIndex.shared.cachedJSON() } }
-    func menusPress(_ id: String) -> Bool { mainSync { MenuCommandIndex.shared.press(id: id) } }
+    // Menu commands (#2751: MacComponentBodies' over MenuCommandIndex.shared; Prosper keeps the rows).
+    func menusList() -> String { MacComponentBodies.menusList() }
+    func menusPress(_ id: String) -> Bool { MacComponentBodies.menusPress(id) }
 
     // chooseApp (#2749): `base` shapes the answer; the app keeps its own panel, filtered to applications, as the picker.
     // Runs a modal NSOpenPanel on the main thread. Safe because callers (settings

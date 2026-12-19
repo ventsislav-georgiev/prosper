@@ -2,8 +2,11 @@ import AppKit
 import ApplicationServices
 import Foundation
 import ProsperClipboard
+import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 import ProsperExtensions
+import ProsperLauncher
 import UniformTypeIdentifiers
 import UserNotifications
 
@@ -29,6 +32,11 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     package let permissions: MacPermissions
     /// #2750: the power assertions caffeinate takes and resetResources releases; rows pass one over recorders.
     package let resources: ExtensionResources
+    /// #2751 (plan #2745 phase 6a): the host's engine, held weakly (the host owns it). The DCH and launcher rows answer
+    /// through their component only while this engine runs it; with none, or once it is gone, they answer inert.
+    package private(set) weak var engine: Engine?
+    /// #2751: what those rows run while their component runs; rows pass fixtures, so no real dch or index is reached.
+    package let calls: MacComponentCalls
 
     /// `base` is the engine's by default; any services fit (#2750 5b: a row passes a recorder over the engine's).
     package init(base: any ExtensionHostServices = EngineExtensionHostServices(),
@@ -38,7 +46,9 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
                  focusedWindow: @escaping @MainActor @Sendable () -> AXUIElement? = { MacExtensionHostServices.focusedWindowElement() },
                  notifier: @escaping @Sendable (_ title: String, _ body: String) -> Void = { MacExtensionHostServices.postNotification(title: $0, body: $1) },
                  permissions: MacPermissions = .live,
-                 resources: ExtensionResources = .shared) {
+                 resources: ExtensionResources = .shared,
+                 engine: Engine? = nil,
+                 calls: MacComponentCalls = .live) {
         self.base = base
         self.pickers = pickers
         self.clipboard = clipboard
@@ -47,6 +57,8 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         self.notifier = notifier
         self.permissions = permissions
         self.resources = resources
+        self.engine = engine
+        self.calls = calls
     }
 
     // MARK: Defaults a host installs once
@@ -311,11 +323,163 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     package func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
     package func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
 
+    // MARK: Component rows (#2751, plan #2745 phase 6a: DCH and the launcher)
+
+    /// Whether the host's engine runs `component` now: false with no engine, once the engine is gone, and before its
+    /// start() or after its stop(). `.launcher` is not startable yet, so the launcher rows answer inert in a library host.
+    package func runs(_ component: EngineComponent) -> Bool { engine?.running.contains(component) == true }
+
+    package func dchSessionsJSON() -> String { runs(.dch) ? calls.dchSessionsJSON() : "[]" }
+
+    package func appsSearch(_ query: String) -> String { runs(.launcher) ? calls.appsSearch(query) : "[]" }
+
+    package func menusList() -> String { runs(.launcher) ? calls.menusList() : "[]" }
+    package func menusPress(_ id: String) -> Bool { runs(.launcher) ? calls.menusPress(id) : false }
+
+    package func filesSearch(_ optsJSON: String) async -> String {
+        guard runs(.launcher) else { return "[]" }
+        return await calls.filesSearch(optsJSON)
+    }
+
+    package func filesAct(id: String, path: String) {
+        guard runs(.launcher) else { return }
+        calls.filesAct(id, path)
+    }
+
+    package func quicklinksAll() -> String { runs(.launcher) ? calls.quicklinksAll() : "[]" }
+
+    package func quicklinkSave(json: String) {
+        guard runs(.launcher) else { return }
+        calls.quicklinkSave(json)
+    }
+
     // MARK: Main-thread bridge
 
     /// Run a MainActor-isolated body synchronously from any thread. Extensions
     /// run off-main, so `DispatchQueue.main.sync` cannot deadlock here.
     private func mainSync<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated(body)
+        }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+    }
+}
+
+/// #2751: what the DCH and launcher rows run while their component runs, a seam: rows pass fixtures, so no real dch,
+/// app index, menu walk, Spotlight query, file action or quicklink store is reached.
+package struct MacComponentCalls: Sendable {
+    package var dchSessionsJSON: @Sendable () -> String
+    package var appsSearch: @Sendable (_ query: String) -> String
+    package var menusList: @Sendable () -> String
+    package var menusPress: @Sendable (_ id: String) -> Bool
+    package var filesSearch: @Sendable (_ optsJSON: String) async -> String
+    package var filesAct: @Sendable (_ id: String, _ path: String) -> Void
+    package var quicklinksAll: @Sendable () -> String
+    package var quicklinkSave: @Sendable (_ json: String) -> Void
+
+    package init(dchSessionsJSON: @escaping @Sendable () -> String,
+                 appsSearch: @escaping @Sendable (_ query: String) -> String,
+                 menusList: @escaping @Sendable () -> String,
+                 menusPress: @escaping @Sendable (_ id: String) -> Bool,
+                 filesSearch: @escaping @Sendable (_ optsJSON: String) async -> String,
+                 filesAct: @escaping @Sendable (_ id: String, _ path: String) -> Void,
+                 quicklinksAll: @escaping @Sendable () -> String,
+                 quicklinkSave: @escaping @Sendable (_ json: String) -> Void) {
+        self.dchSessionsJSON = dchSessionsJSON
+        self.appsSearch = appsSearch
+        self.menusList = menusList
+        self.menusPress = menusPress
+        self.filesSearch = filesSearch
+        self.filesAct = filesAct
+        self.quicklinksAll = quicklinksAll
+        self.quicklinkSave = quicklinkSave
+    }
+
+    /// The real calls: MacComponentBodies.
+    package static let live = MacComponentCalls(
+        dchSessionsJSON: { MacComponentBodies.dchSessionsJSON() },
+        appsSearch: { MacComponentBodies.appsSearch($0) },
+        menusList: { MacComponentBodies.menusList() },
+        menusPress: { MacComponentBodies.menusPress($0) },
+        filesSearch: { await MacComponentBodies.filesSearch($0) },
+        filesAct: { MacComponentBodies.filesAct(id: $0, path: $1) },
+        quicklinksAll: { MacComponentBodies.quicklinksAll() },
+        quicklinkSave: { MacComponentBodies.quicklinkSave(json: $0) })
+}
+
+/// #2751 (plan #2745 phase 6a): the DCH and launcher bodies, moved from the app's LiveExtensionHostServices. The Mac
+/// layer runs them only while their component runs; Prosper's services call them directly (the app builds no Engine,
+/// so it keeps answering these rows as it did).
+package enum MacComponentBodies {
+    // #2751 moved from LiveExtensionHostServices.dchSessionsJSON
+    package static func dchSessionsJSON() -> String {
+        // 10s = the same window DchSessionServer's keep-awake tick uses, so the
+        // Status readout matches exactly what Prosper counts as an active session.
+        let arr = DchCommand.sessionsStatus(within: 10).map {
+            ["name": $0.name, "alias": $0.alias, "active": $0.active] as [String: Any]
+        }
+        return (try? JSONSerialization.data(withJSONObject: arr))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+
+    // #2751 moved from LiveExtensionHostServices.appsSearch
+    /// Ranked application matches for `query`, encoded as a JSON array string
+    /// `[{name, path}]`. Mirrors the native launcher's `o ` search so the `open`
+    /// system extension produces the same results. `AppIndex` is MainActor-bound.
+    package static func appsSearch(_ query: String) -> String {
+        let entries = mainSync { AppIndex.shared.search(query) }
+        let arr = entries.map { ["name": $0.name, "path": $0.url.path] }
+        guard let data = try? JSONSerialization.data(withJSONObject: arr),
+              let json = String(data: data, encoding: .utf8) else { return "[]" }
+        return json
+    }
+
+    // #2751 moved from LiveExtensionHostServices.menusList and menusPress
+    // Menu commands (§B). Both hit the MainActor-isolated `MenuCommandIndex`; the
+    // AX walk itself already ran off-main, so this is a cheap array read / index lookup.
+    package static func menusList() -> String { mainSync { MenuCommandIndex.shared.cachedJSON() } }
+    package static func menusPress(_ id: String) -> Bool { mainSync { MenuCommandIndex.shared.press(id: id) } }
+
+    // #2751 moved from LiveExtensionHostServices.filesSearch
+    /// Ranked file/folder matches for the `host.files.search{…}` options object,
+    /// encoded as the JSON array string the Lua wrapper decodes. The Spotlight
+    /// gather runs on the main actor (run-loop driven); the extension worker awaits
+    /// it off-main via the host bridge. Powers the `files` system extension.
+    package static func filesSearch(_ optsJSON: String) async -> String {
+        await FileSearchEngine.searchJSON(.decode(json: optsJSON))
+    }
+
+    // #2751 moved from LiveExtensionHostServices.filesAct
+    /// Runs a built-in file action (`host.files.act`) on the main actor and records
+    /// the engagement for frecency ranking. Unknown ids / non-engagements are
+    /// no-ops at the relevant layer.
+    package static func filesAct(id: String, path: String) {
+        mainSync { FileActionDispatcher.live.run(id: id, path: path) }
+    }
+
+    // #2751 moved from LiveExtensionHostServices.quicklinksAll and quicklinkSave
+    package static func quicklinksAll() -> String {
+        Self.jsonString(QuicklinkStore.all().map {
+            ["name": $0.name, "target": $0.target, "description": $0.description]
+        }) ?? "[]"
+    }
+
+    package static func quicklinkSave(json: String) {
+        guard let data = json.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        QuicklinkStore.save(name: (obj["name"] as? String) ?? "",
+                            target: (obj["target"] as? String) ?? "",
+                            description: (obj["description"] as? String) ?? "")
+    }
+
+    private static func jsonString(_ obj: Any) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let s = String(data: data, encoding: .utf8) else { return nil }
+        return s
+    }
+
+    /// Run a MainActor-isolated body synchronously from any thread (the services' own bridge).
+    private static func mainSync<T: Sendable>(_ body: @MainActor () -> T) -> T {
         if Thread.isMainThread {
             return MainActor.assumeIsolated(body)
         }

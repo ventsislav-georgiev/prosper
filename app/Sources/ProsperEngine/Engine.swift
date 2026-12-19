@@ -160,6 +160,12 @@ public actor Engine {
     package private(set) var dch: DchBackend?
     /// #2736: the feed the DCH commands read (Control/DCHControl.swift), published and closed with sessionFeed.
     package nonisolated let controlState = EngineControlState()
+    /// #2751 (plan #2745 phase 6a): the components running now, for a caller off the actor (the extension host's Mac
+    /// layer answers its DCH and launcher rows only while their component runs). A snapshot written at the end of
+    /// start() and stop() (the controlState pattern): a call racing stop() may see a component once more.
+    package nonisolated var running: Set<EngineComponent> { runningState.value }
+    /// #2751: the snapshot `running` reads, under its own lock.
+    package nonisolated let runningState = EngineRunningState()
     /// #2704: DCH's typed accessor for a host (docs 2.2 `engine.dch`): the live session list, nil when DCH was not
     /// started (and after stop()).
     public private(set) var sessionFeed: SessionFeed?
@@ -237,6 +243,8 @@ public actor Engine {
     /// before anything starts, so a throw leaves nothing started and no seam changed.
     /// #2704: a `.library` engine fails with `anotherEngineRunning` while another one runs in this process.
     public func start() async throws {
+        // #2751: at every exit, `running` takes what is started then (unchanged on a throw).
+        defer { runningState.set(started) }
         // #2710: a stop() still draining its feed finishes first: its restore and release never land on this start's.
         while let s = stopping {
             await s.value
@@ -312,6 +320,8 @@ public actor Engine {
     /// #2710 (QA q1786 n1): in that order: the feed stops and its poll queue drains (no tick in flight) BEFORE the seams
     /// go back and the slot is freed, so the feed never runs the host's restored list or prune seams after stop().
     public func stop() async {
+        // #2751: at the end, `running` takes what is started then: empty, or what a start() that ran meanwhile started.
+        defer { runningState.set(started) }
         stops += 1
         let feed = sessionFeed ?? feedStart?.cancel()
         let saved = savedSeams, me = ObjectIdentifier(self), prior = stopping
@@ -353,6 +363,21 @@ public actor Engine {
 
 /// #2710: start()'s feed while start() is on main starting it. Started and cancelled under one lock: a stop() in that
 /// window either cancels it before it starts (none ever starts) or gets the started feed to stop and drain itself.
+/// #2751: Engine.running's snapshot, read off the actor and written by start() and stop() under one lock. A test sets
+/// it directly for a component no engine can start yet (`.launcher`).
+package final class EngineRunningState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var components: Set<EngineComponent> = []   // under `lock` only
+
+    package init() {}
+
+    package var value: Set<EngineComponent> { lock.withLock { components } }
+
+    package func set(_ value: Set<EngineComponent>) {
+        lock.withLock { components = value }
+    }
+}
+
 private final class FeedStart: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false   // under `lock` only

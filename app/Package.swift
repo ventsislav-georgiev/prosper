@@ -231,9 +231,10 @@ let package = Package(
         // access): MacExtensionHostServices over ProsperExtensions' engine services, with the clipboard (ProsperClipboard),
         // the focused window frame, notifications, URL opening and the app picker. Never SwiftUI, ProsperApp, MLX or
         // ProsperHelperProtocol (ProsperExtensionsMacTargetTests pins that). Declared in the root Package.swift too.
+        // #2751: and the umbrella with Launcher and DCH, for the rows that answer only while the host's Engine runs them.
         .target(
             name: "ProsperExtensionsMac",
-            dependencies: ["ProsperExtensions", "ProsperClipboard"],
+            dependencies: ["ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH"],
             linkerSettings: [
                 .linkedFramework("AppKit"),               // NSWorkspace, NSOpenPanel, NSScreen
                 .linkedFramework("ApplicationServices"), // Accessibility (window frame)

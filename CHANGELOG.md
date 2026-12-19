@@ -58,8 +58,9 @@ tag from the now-released section and put it on the new top draft.
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs
   and process control, files and file watches, durable timers, the clipboard, the focused window, notifications,
   the default browser, the app picker, app control, keyboard input-source reads, battery, screens, network
-  reachability and power assertions. A host overrides only what is its own; Prosper's behaviour is unchanged.
-  (#2746, #2747, #2748, #2749, #2750)
+  reachability and power assertions; session lists, app search, menus, files and quicklinks while the host's engine
+  runs their component. A host overrides only what is its own; Prosper's behaviour is unchanged.
+  (#2746, #2747, #2748, #2749, #2750, #2751)
 
 ## v2.202.0
 

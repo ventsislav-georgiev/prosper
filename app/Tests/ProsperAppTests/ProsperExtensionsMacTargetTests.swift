@@ -72,7 +72,7 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
     func testBothManifestsDeclareTheTargetWithNoProduct() throws {
         let app = try Self.source("Package.swift")
         let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperExtensionsMac",\s*dependencies: \[([^\]]*)\]/))
-        XCTAssertEqual(String(target.1), #""ProsperExtensions", "ProsperClipboard""#)
+        XCTAssertEqual(String(target.1), #""ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH""#)   // #2751
         let appTarget = try XCTUnwrap(app.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(appTarget.1.contains(#""ProsperExtensionsMac","#), "ProsperApp depends on it")
         let tests = try XCTUnwrap(app.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
@@ -82,7 +82,7 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
 
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         let rootTarget = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperExtensionsMac",\s*dependencies: \[([^\]]*)\],\s*path: "app\/Sources\/ProsperExtensionsMac"/))
-        XCTAssertEqual(String(rootTarget.1), #""ProsperExtensions", "ProsperClipboard""#)
+        XCTAssertEqual(String(rootTarget.1), #""ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH""#)   // #2751
         XCTAssertFalse(root.contains(#"targets: ["ProsperExtensionsMac"]"#), "no product")
 
         let rows = try Self.source("Tests/ProsperAppTests/RootManifestTests.swift")

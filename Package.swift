@@ -156,7 +156,7 @@ let package = Package(
         // #2749 (plan #2745 phase 4): the extension host's Mac layer; the same declaration as app/Package.swift's.
         .target(
             name: "ProsperExtensionsMac",
-            dependencies: ["ProsperExtensions", "ProsperClipboard"],
+            dependencies: ["ProsperExtensions", "ProsperClipboard", "ProsperEngine", "ProsperLauncher", "ProsperDCH"],
             path: "app/Sources/ProsperExtensionsMac",
             linkerSettings: [
                 .linkedFramework("AppKit"),               // NSWorkspace, NSOpenPanel, NSScreen
