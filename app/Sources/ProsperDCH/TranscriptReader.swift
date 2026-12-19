@@ -125,7 +125,8 @@ public struct TranscriptReader: Sendable {
         return .page(flat.count > limit ? Array(flat.suffix(limit)) : flat, next: next)
     }
 
-    /// One line's main-thread entries (ControlSessionsRead.entries'): a sidechain (subagent) line and hidden noise give none.
+    /// One line's main-thread entries, for both the tail and ctl's since reads: a sidechain (subagent) line and hidden
+    /// noise give none.
     package static func entries(_ l: LineBuffer.Line) -> [TranscriptEntry] {
         let d: DecodedEntry = switch l {
         case .line(let data, let r): TranscriptDecoder.decode(line: data, source: r, cap: entryChars)
