@@ -32,6 +32,9 @@ let package = Package(
         .library(name: "ProsperEngine", targets: ["ProsperEngine"]),
         // #2646: the ctl framework (the command registry and the Unix-socket server), not in the umbrella.
         .library(name: "ProsperControl", targets: ["ProsperControl"]),
+        // #2742: the Ledger component (read-only questions and projects, a change stream on the live watcher), for a
+        // host that wants the ledger only. The umbrella links the same target; nothing is duplicated.
+        .library(name: "ProsperLedger", targets: ["ProsperLedger"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).

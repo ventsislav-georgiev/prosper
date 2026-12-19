@@ -2,6 +2,7 @@ import Foundation
 import ProsperAgentPool
 import ProsperDCH
 import ProsperEngineKernel
+import ProsperLedger
 
 /// #2691 (docs/prosper-as-library.md section 2.2 and section 3 step 5, phase 5d): what a host can ask the engine to
 /// start. Every component of 2.1 has a case; only the ones the umbrella links today are available (`isAvailable`).
@@ -142,6 +143,7 @@ package enum EngineDCHDefaults {
 /// #2704 (step 9b): public: init(host:components:), start(), stop(), role and sessionFeed. The rest stays `package`.
 /// #2707 (step 9b2): sessionActions and promptReader too. #2709 (step 9b3): xrayReader and transcriptReader.
 /// #2714 (step 9d2): agentPool, and init(host:components:pool:).
+/// #2742 (step 14 phase 2b): ledger.
 public actor Engine {
     package nonisolated let host: EngineHost
     /// The components the host listed, in its order, each once.
@@ -176,6 +178,9 @@ public actor Engine {
     public var xrayReader: XrayReader? { dch.map { XrayReader(backend: $0) } }
     /// #2709 (docs 2.2): a session's pull requests (labels and URLs) over the host's dch, nil when DCH was not started.
     public var transcriptReader: TranscriptReader? { dch.map { TranscriptReader(backend: $0) } }
+    /// #2742 (docs 2.2, 2.6): the Ledger component's reader and change stream (on the live watcher), nil when `.ledger`
+    /// was not started (and after stop(), which ends its change streams). The host passes its ledger path to each call.
+    public private(set) var ledger: Ledger?
     /// The seams start() replaced (`.library` only), put back by stop().
     private var savedSeams: EngineDCHDefaults.Saved?
     /// #2704: bumped by every stop(), so a start() whose feed was still starting on main when stop() ran knows it.
@@ -264,6 +269,8 @@ public actor Engine {
         if let backend, dchSeams == .library { savedSeams = EngineDCHDefaults.install(dchPath: backend.path) }
         dch = backend
         started = listed
+        // #2742: the reader needs nothing from the host at start: the ledger path comes with each call.
+        if listed.contains(.ledger) { ledger = Ledger() }
         guard backend != nil else { return }
         let stopsBefore = stops
         // #2714: the pool (it needs DCH, so a backend is here), built and started on main before the feed.
@@ -307,6 +314,9 @@ public actor Engine {
         let pool = agentPool ?? poolStarting
         agentPool = nil
         poolStarting = nil
+        // #2742: every change stream of the reader ends (each stops its watch), and the reader goes.
+        ledger?.finish()
+        ledger = nil
         savedSeams = nil
         feedStart = nil
         sessionFeed = nil

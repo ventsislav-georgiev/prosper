@@ -36,6 +36,11 @@ tag from the now-released section and put it on the new top draft.
 - The repo-root package now declares TOMLDecoder (a small pure-Swift parser), reached only through the internal
   ProsperExtensions target (extension manifests, loader, grants and audit log; public later). A host that links only
   the other products never fetches it. (#2687)
+- ProsperLedger: a new product, and `engine.ledger` once `.ledger` started (nil otherwise and after `stop()`). `Ledger`
+  reads the agent kit's ledger read-only: `questions(at:project:state:limit:bodyBytes:)` and `projects(at:limit:)`,
+  as `LedgerQuestion` and `LedgerProject`, and `changes(at:)` is an `AsyncStream<Void>` on the engine's live file
+  watcher that ends when its task is cancelled or the engine stops. The ProsperEngine umbrella links the same target.
+  An addition, nothing existing changes. (#2742)
 
 ## v2.202.0
 

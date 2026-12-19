@@ -9,14 +9,14 @@ import ProsperLedger
 
 /// #2684 (docs/prosper-as-library.md section 3 step 10): ProsperLedger is the Ledger component's internal target: the
 /// read-only ledger reader and the watch target and port, moved out of ProsperApp's ExtensionLedger. It depends on the
-/// kernel and ProsperCore only (SQLite3 from the SDK), never imports AppKit, SwiftUI or ProsperApp, and declares nothing
-/// `public`. The reader rows run over scratch SQLite files each row builds in its own tempDir(); never the real ledger.
+/// kernel and ProsperCore only (SQLite3 from the SDK), never imports AppKit, SwiftUI or ProsperApp. #2742: it declares
+/// `public` only the host API (Ledger.swift; the root ProsperLedger product). The reader rows run over scratch SQLite files each row builds in its own tempDir(); never the real ledger.
 final class LedgerTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let ledgerDir = appDir.appendingPathComponent("Sources/ProsperLedger", isDirectory: true)
     private static let prosperAppDir = appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
-    static let ledgerFiles = ["LedgerReader.swift", "LedgerWatch.swift"]
+    static let ledgerFiles = ["Ledger.swift", "LedgerReader.swift", "LedgerWatch.swift"]   // #2742: Ledger.swift
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.ledgerDir, includingPropertiesForKeys: nil)
@@ -89,18 +89,28 @@ final class LedgerTargetTests: XCTestCase {
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
     }
 
-    /// `package` access at most, never `public` or `open`.
-    func testProsperLedgerDeclaresNothingPublic() throws {
-        var hits: [String] = [], packaged = 0
+    /// #2742: the public declarations, per file in source order: the host API of docs 2.2 (the reader, its two value
+    /// types and the change stream). The reader's internals, the watch target, the watcher port and the live watcher
+    /// stay `package`: a host never implements a watcher of its own (OQ-257).
+    static let publicAPI = [
+        "Ledger.swift": ["struct LedgerQuestion", "let id", "let project", "let title", "let askedAt", "let status",
+                         "let session", "let body", "let bodyIsCut", "struct LedgerProject", "let name", "let paths",
+                         "struct Ledger", "init", "func questions", "func projects", "func changes"],
+    ]
+
+    /// #2742 (was: nothing public): `public` exactly the host API, nothing `open`.
+    func testProsperLedgerDeclaresOnlyTheHostAPIPublic() throws {
+        var publics: [String: [String]] = [:], packaged = 0
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|final\s+)?(?:let|var|func|init|struct|enum|class|protocol)\b/).count
-            for m in text.matches(of: /\b(public|open)\s+(?:(?:static|final|class|nonisolated(?:\(unsafe\))?|override|mutating|private\(set\))\s+)*(?:let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b/) {
-                hits.append("\(f.lastPathComponent): \(m.1)")
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|class|indirect|mutating|nonisolated(?:\(unsafe\))?|convenience|override|private\(set\)|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+                publics[f.lastPathComponent, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
+            XCTAssertFalse(text.contains("open "), "\(f.lastPathComponent): nothing open")
         }
         XCTAssertTrue(packaged > 15, "the guard read the declarations")
-        XCTAssertEqual(hits, [], "package access, not public")
+        XCTAssertEqual(publics, Self.publicAPI, "public: only the host API")
     }
 
     // MARK: The reader, over scratch files

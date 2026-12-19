@@ -1,0 +1,141 @@
+{
+  "entry": "2742",
+  "filter": "LedgerHostTests|LedgerTargetTests/testProsperLedgerDeclaresOnlyTheHostAPIPublic|ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted|ProsperEngineTargetTests/testTheUmbrellaImportsNoUIAndDeclaresOnlyTheHostAPIPublic|RootManifestTests",
+  "mutants": [
+    {
+      "name": "engine-ledger-never-built",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "if listed.contains(.ledger) { ledger = Ledger() }",
+      "new": "if listed.contains(.ledger) && listed.isEmpty { ledger = Ledger() }",
+      "expect": "killed",
+      "filter": "ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted",
+      "note": "a started .ledger leaves engine.ledger nil: the row's XCTUnwrap fails"
+    },
+    {
+      "name": "engine-ledger-without-the-component",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "if listed.contains(.ledger) { ledger = Ledger() }",
+      "new": "if listed.contains(.ledger) || !listed.isEmpty { ledger = Ledger() }",
+      "expect": "killed",
+      "filter": "ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted",
+      "note": "an engine started with .terminal only has a reader: 'not listed: no ledger' fails"
+    },
+    {
+      "name": "engine-stop-leaves-streams-open",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "        ledger?.finish()\n        ledger = nil\n",
+      "new": "        ledger = nil\n",
+      "expect": "killed",
+      "filter": "ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted",
+      "note": "stop() no longer ends the reader's change stream: the 'stop() ended the change stream' expectation fails at 30 s"
+    },
+    {
+      "name": "engine-stop-keeps-the-reader",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "        ledger?.finish()\n        ledger = nil\n",
+      "new": "        ledger?.finish()\n",
+      "expect": "killed",
+      "filter": "ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted",
+      "note": "engine.ledger stays set after stop(): 'stop() drops the reader' fails"
+    },
+    {
+      "name": "engine-ledger-not-public",
+      "file": "app/Sources/ProsperEngine/Engine.swift",
+      "old": "public private(set) var ledger: Ledger?",
+      "new": "package private(set) var ledger: Ledger?",
+      "expect": "killed",
+      "filter": "ProsperEngineTargetTests/testTheUmbrellaImportsNoUIAndDeclaresOnlyTheHostAPIPublic",
+      "note": "the umbrella's public list loses 'var ledger': the pin fails"
+    },
+    {
+      "name": "stream-end-keeps-the-watch",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "                streams.remove(key)\n                watcher.stop(key: key)\n",
+      "new": "                streams.remove(key)\n",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheStreamWatchesYieldsAndStopsAndFinishEndsEveryStream|LedgerHostTests/testTheChangeStreamYieldsOnAWalWriteAndStopsItsWatchWhenTheTaskIsCancelled",
+      "note": "a cancelled consumer leaves its watch: the recorded calls lack 'stop api' and the live row still finds the folder watched"
+    },
+    {
+      "name": "stream-never-yields",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "onChange: { continuation.yield() })",
+      "new": "onChange: {})",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheStreamWatchesYieldsAndStopsAndFinishEndsEveryStream",
+      "note": "a change never reaches the stream: the 'a change was yielded' expectation fails at 30 s"
+    },
+    {
+      "name": "finished-reader-still-watches",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "            guard !finished else { return false }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheStreamWatchesYieldsAndStopsAndFinishEndsEveryStream",
+      "note": "a stream asked for after finish() watches and stays open: 'never watches' fails, then its end expectation fails at 30 s"
+    },
+    {
+      "name": "finish-ends-no-stream",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "        for c in all { c.finish() }\n",
+      "new": "        _ = all\n",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheStreamWatchesYieldsAndStopsAndFinishEndsEveryStream|ProsperEngineTargetTests/testTheLedgerIsThereOnlyWhileLedgerIsStarted",
+      "note": "finish() marks the reader finished but leaves the open streams running: the 'finish() ended the open stream' expectation fails at 30 s"
+    },
+    {
+      "name": "target-not-folded",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "return LedgerWatchTarget(LedgerWatchTarget.folded(real))",
+      "new": "return LedgerWatchTarget(real)",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheWatchTargetIsTheExpandedFoldedPath",
+      "note": "a /System/Volumes/Data path keeps its prefix: the folder assert fails"
+    },
+    {
+      "name": "target-tilde-not-expanded",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "URL(fileURLWithPath: (path as NSString).expandingTildeInPath)",
+      "new": "URL(fileURLWithPath: path)",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testTheWatchTargetIsTheExpandedFoldedPath",
+      "note": "~/ledger.sqlite3 resolves against the working folder, not the home folder"
+    },
+    {
+      "name": "body-cut-flag-always-false",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "bodyIsCut: q.body.count > cap)",
+      "new": "bodyIsCut: false)",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testAHostReadsQuestionsAndProjectsThroughThePublicReader",
+      "note": "a body cut at 3 bytes reports whole: XCTAssertTrue(cut.bodyIsCut) fails"
+    },
+    {
+      "name": "body-cap-not-clamped",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "let cap = max(0, bodyBytes)",
+      "new": "let cap = bodyBytes",
+      "expect": "killed",
+      "filter": "LedgerHostTests/testAHostReadsQuestionsAndProjectsThroughThePublicReader",
+      "note": "under a negative cap an empty body reports cut (0 > -5): the 'empty body is whole' assert fails"
+    },
+    {
+      "name": "finish-made-public",
+      "file": "app/Sources/ProsperLedger/Ledger.swift",
+      "old": "    package func finish() {",
+      "new": "    public func finish() {",
+      "expect": "killed",
+      "filter": "LedgerTargetTests/testProsperLedgerDeclaresOnlyTheHostAPIPublic",
+      "note": "an extra public declaration: the public-list pin fails"
+    },
+    {
+      "name": "root-ledger-product-gone",
+      "file": "Package.swift",
+      "old": "        .library(name: \"ProsperLedger\", targets: [\"ProsperLedger\"]),\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests",
+      "note": "the root manifest has seven products: testTheRootProductsAreExactlyTheEight and testTheLedgerProductReachesOnlyTheKernelAndProsperCore fail"
+    }
+  ]
+}

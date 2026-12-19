@@ -3,6 +3,7 @@ import XCTest
 import ProsperDCH
 import ProsperEngine
 import ProsperEngineKernel
+import ProsperLedger
 @testable import ProsperAgentPool
 
 /// #2691 (docs/prosper-as-library.md section 2.2 and section 3 step 5, phase 5d): ProsperEngine is the umbrella, an
@@ -130,6 +131,7 @@ final class ProsperEngineTargetTests: XCTestCase {
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
     static let publicAPI = ["enum EngineComponent", "enum EngineError", "var description", "actor Engine", "var sessionFeed",
                             "var sessionActions", "var agentPool", "var promptReader", "var xrayReader", "var transcriptReader",   // #2709
+                            "var ledger",   // #2742
                             "init", "var role", "func start", "func stop"]
 
     /// The umbrella imports Foundation, the kernel and the components only, names no AppKit type, and declares `public`
@@ -408,6 +410,37 @@ final class ProsperEngineTargetTests: XCTestCase {
         let after = await engine.started, afterDCH = await engine.dch
         XCTAssertEqual(after, [])
         XCTAssertTrue(afterDCH == nil, "stop drops the handle")
+    }
+
+    /// #2742: `ledger` is nil without `.ledger` and before start(), the Ledger component's reader once `.ledger` started,
+    /// and nil again after stop(), which ends the reader's change streams (each stops its live watch).
+    func testTheLedgerIsThereOnlyWhileLedgerIsStarted() async throws {
+        let (host, dir) = fakeHost()
+        setHostSeams(Seen())
+        let none = Engine(host: host, components: [.terminal])
+        try await none.start()
+        let without = await none.ledger
+        XCTAssertTrue(without == nil, "not listed: no ledger")
+        await none.stop()
+
+        let engine = Engine(host: host, components: [.ledger])
+        let before = await engine.ledger
+        XCTAssertTrue(before == nil, "not started yet")
+        try await engine.start()
+        let started = await engine.ledger
+        let ledger = try XCTUnwrap(started, "#2742: .ledger started, so the reader is there")
+        XCTAssertTrue(ledger.questions(at: dir.appendingPathComponent("none.sqlite3").path) == nil, "no file: nil")
+        let stream = ledger.changes(at: dir.appendingPathComponent("ledger.sqlite3").path)
+        let ended = expectation(description: "stop() ended the change stream")
+        let consumer = Task {
+            for await _ in stream {}
+            ended.fulfill()
+        }
+        defer { consumer.cancel() }
+        await engine.stop()
+        await fulfillment(of: [ended], timeout: 30)
+        let after = await engine.ledger
+        XCTAssertTrue(after == nil, "stop() drops the reader")
     }
 
     /// A listed component is kept once, in the host's order.
