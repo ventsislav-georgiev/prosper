@@ -1,0 +1,33 @@
+{
+  "entry": 2759,
+  "filter": "MacExtensionHostServicesEngineTests|LiveExtensionHostServicesTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_component_runs_ignored",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "if let componentRuns { return componentRuns(component) }",
+      "new": "if let componentRuns { _ = componentRuns }",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesEngineTests/testComponentRunsTrueAnswersThroughTheCallsWithNoEngine",
+      "note": "runs(_:) reads the engine only: with no engine every row answers inert although componentRuns says true"
+    },
+    {
+      "name": "m2_live_closure_drops_dch",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "{ $0 == .dch || $0 == .launcher }",
+      "new": "{ $0 == .launcher }",
+      "expect": "killed",
+      "filter": "LiveExtensionHostServicesTests/testDCHSessionsReachTheCalls",
+      "note": "Prosper no longer says it runs DCH: dch.sessions answers [] and the recorder stays empty"
+    },
+    {
+      "name": "m3_live_env_get_restored",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "    // host.env.get and host.log (#2759): `base` answers both (host.log with Prosper's logger).\n",
+      "new": "    // host.env.get and host.log (#2759): `base` answers both (host.log with Prosper's logger).\n    func envGet(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }\n",
+      "expect": "killed",
+      "filter": "LiveExtensionHostServicesTests/testLiveDeclaresNoneOfTheNineMembers",
+      "note": "the copy of the protocol default comes back: the comment-stripped source row finds func envGet("
+    }
+  ]
+}

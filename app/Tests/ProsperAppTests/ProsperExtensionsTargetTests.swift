@@ -343,8 +343,11 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         let live = Self.code(try Self.source("Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift"))
         XCTAssertTrue(live.contains("var luaFeeds: (any ExtensionLuaFeedReading)? { ExtensionLuaFeeds.app }"))
         XCTAssertTrue(live.contains("func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { LidSleepHelper.enqueueApply(op) }"))
-        // #2751: the menu index call moved to the Mac layer's bodies; the app keeps the rows and calls them directly.
-        XCTAssertTrue(live.contains("func menusList() -> String { MacComponentBodies.menusList() }"), "the app keeps the menu rows")
+        // #2751: the menu index call moved to the Mac layer's bodies; #2759: the Mac layer answers the rows, the app
+        // passes it the components it runs.
+        XCTAssertFalse(live.contains("func menusList("), "the Mac layer answers the menu rows")
+        XCTAssertTrue(live.contains("static let componentRuns: @Sendable (EngineComponent) -> Bool = { $0 == .dch || $0 == .launcher }"),
+                      "the app says it runs DCH and the launcher")
         let mac = Self.code(try Self.source("Sources/ProsperExtensionsMac/MacExtensionHostServices.swift"))
         XCTAssertTrue(mac.contains("mainSync { MenuCommandIndex.shared.cachedJSON() }"), "the menu index body is the Mac layer's")
         let timers = Self.code(try Self.source("Sources/ProsperExtensions/TimerScheduler.swift"))

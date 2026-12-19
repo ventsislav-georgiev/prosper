@@ -37,6 +37,10 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     package private(set) weak var engine: Engine?
     /// #2751: what those rows run while their component runs; rows pass fixtures, so no real dch or index is reached.
     package let calls: MacComponentCalls
+    /// #2759 (plan #2734 phase 1): whether a component runs, which `runs(_:)` reads. nil (the default) reads the
+    /// engine's `running`; a host that wires a component itself and builds no Engine (Prosper: DCH and the launcher)
+    /// passes its own answer, so its services need not repeat these rows.
+    package let componentRuns: (@Sendable (EngineComponent) -> Bool)?
 
     /// `base` is the engine's by default; any services fit (#2750 5b: a row passes a recorder over the engine's).
     package init(base: any ExtensionHostServices = EngineExtensionHostServices(),
@@ -48,7 +52,8 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
                  permissions: MacPermissions = .live,
                  resources: ExtensionResources = .shared,
                  engine: Engine? = nil,
-                 calls: MacComponentCalls = .live) {
+                 calls: MacComponentCalls = .live,
+                 componentRuns: (@Sendable (EngineComponent) -> Bool)? = nil) {
         self.base = base
         self.pickers = pickers
         self.clipboard = clipboard
@@ -59,6 +64,7 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         self.resources = resources
         self.engine = engine
         self.calls = calls
+        self.componentRuns = componentRuns
     }
 
     // MARK: Defaults a host installs once
@@ -325,9 +331,13 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
 
     // MARK: Component rows (#2751, plan #2745 phase 6a: DCH and the launcher)
 
-    /// Whether the host's engine runs `component` now: false with no engine, once the engine is gone, and before its
-    /// start() or after its stop(). `.launcher` is not startable yet, so the launcher rows answer inert in a library host.
-    package func runs(_ component: EngineComponent) -> Bool { engine?.running.contains(component) == true }
+    /// Whether `component` runs now. With `componentRuns` set (#2759), its answer. Otherwise the host's engine: false
+    /// with no engine, once the engine is gone, and before its start() or after its stop(). `.launcher` is not startable
+    /// yet, so the launcher rows answer inert in a library host.
+    package func runs(_ component: EngineComponent) -> Bool {
+        if let componentRuns { return componentRuns(component) }
+        return engine?.running.contains(component) == true
+    }
 
     package func dchSessionsJSON() -> String { runs(.dch) ? calls.dchSessionsJSON() : "[]" }
 

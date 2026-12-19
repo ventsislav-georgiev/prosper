@@ -47,14 +47,15 @@ final class MacExtensionHostServicesEngineTests: XCTestCase {
                makePoller: { AgentIslandPoller(dirs: { ["/Users/example/dch"] }, list: { _, _ in [] }, listOnly: { true }) })
     }
 
-    private func services(_ engine: Engine?, _ rec: Calls) -> MacExtensionHostServices {
+    private func services(_ engine: Engine?, _ rec: Calls,
+                          componentRuns: (@Sendable (EngineComponent) -> Bool)? = nil) -> MacExtensionHostServices {
         MacExtensionHostServices(base: EngineExtensionHostServices(defaults: scratchDefaults("mac-engine")),
                                  pickers: MacPickers(chooseApp: { nil }),
                                  workspace: MacWorkspace(open: { _, _ in false }, defaultBrowser: { "" }),
                                  focusedWindow: { nil }, notifier: { _, _ in },
                                  permissions: MacPermissions(accessibility: { false }, fullDiskAccess: { false }),
                                  resources: ExtensionResources(createAssertion: { _, _ in 1 }, releaseAssertion: { _ in }),
-                                 engine: engine, calls: calls(rec))
+                                 engine: engine, calls: calls(rec), componentRuns: componentRuns)
     }
 
     /// Every launcher row, called once; what each answered.
@@ -147,26 +148,54 @@ final class MacExtensionHostServicesEngineTests: XCTestCase {
         XCTAssertEqual(rec.items, ["dch"])
     }
 
-    /// Prosper builds no Engine, so its services keep the DCH and launcher rows and call the moved bodies directly;
-    /// its Mac layer holds no engine.
-    func testProsperKeepsItsRowsOverTheMovedBodies() throws {
-        let live = LiveExtensionHostServices(defaults: scratchDefaults("livemac-engine"))
-        let mac = try XCTUnwrap(live.base as? MacExtensionHostServices)
-        XCTAssertTrue(mac.engine == nil, "the app passes no engine")
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift"), encoding: .utf8)
-        for row in ["func dchSessionsJSON() -> String { MacComponentBodies.dchSessionsJSON() }",
-                    "func appsSearch(_ query: String) -> String { MacComponentBodies.appsSearch(query) }",
-                    "func menusList() -> String { MacComponentBodies.menusList() }",
-                    "func menusPress(_ id: String) -> Bool { MacComponentBodies.menusPress(id) }",
-                    "func filesSearch(_ optsJSON: String) async -> String { await MacComponentBodies.filesSearch(optsJSON) }",
-                    "func filesAct(id: String, path: String) { MacComponentBodies.filesAct(id: id, path: path) }",
-                    "func quicklinksAll() -> String { MacComponentBodies.quicklinksAll() }",
-                    "func quicklinkSave(json: String) { MacComponentBodies.quicklinkSave(json: json) }"] {
-            XCTAssertTrue(source.contains(row), "Prosper keeps: \(row)")
-        }
-        XCTAssertFalse(source.contains("DchCommand.sessionsStatus"), "the body moved to the Mac layer")
+    // MARK: componentRuns (#2759, plan #2734 phase 1)
+
+    /// `componentRuns` answering true, with no engine at all: every DCH and launcher row answers through its call.
+    func testComponentRunsTrueAnswersThroughTheCallsWithNoEngine() async {
+        let rec = Calls()
+        let mac = services(nil, rec, componentRuns: { _ in true })
+        XCTAssertTrue(mac.engine == nil, "no engine")
+        XCTAssertEqual(mac.dchSessionsJSON(), Self.dchRows)
+        let answers = await launcherAnswers(mac)
+        XCTAssertEqual(answers, [#"[{"name":"Example"}]"#, #"[{"id":"m1"}]"#, "true",
+                                 #"[{"path":"/Users/example/a.txt"}]"#, #"[{"name":"q"}]"#])
+        XCTAssertEqual(rec.items, ["dch", "apps ex", "menus", "press m1", "files {}", "act open /Users/example/a.txt",
+                                   "quicklinks", #"save {"name":"q"}"#])
+    }
+
+    /// `componentRuns` answering false wins over an engine that runs both: every row is inert and no call runs.
+    func testComponentRunsFalseAnswersInertEvenWhileTheEngineRunsThem() async {
+        let rec = Calls(), e = engine([.dch])
+        e.runningState.set([.dch, .launcher])
+        let mac = services(e, rec, componentRuns: { _ in false })
+        XCTAssertEqual(mac.dchSessionsJSON(), "[]")
+        let answers = await launcherAnswers(mac)
+        XCTAssertEqual(answers, ["[]", "[]", "false", "[]", "[]"])
+        XCTAssertEqual(rec.items, [], "no call ran")
+    }
+
+    /// `componentRuns` is asked per component: DCH only opens the DCH row, not the launcher's.
+    func testComponentRunsIsAskedPerComponent() async {
+        let rec = Calls()
+        let mac = services(nil, rec, componentRuns: { $0 == .dch })
+        XCTAssertEqual(mac.dchSessionsJSON(), Self.dchRows)
+        let answers = await launcherAnswers(mac)
+        XCTAssertEqual(answers, ["[]", "[]", "false", "[]", "[]"])
+        XCTAssertEqual(rec.items, ["dch"])
+    }
+
+    /// The default (no `componentRuns`) still follows the engine's `running`: the rows above that pass an engine and
+    /// no closure; here the handle is nil by default and flips with the snapshot.
+    func testTheDefaultFollowsTheEnginesRunning() {
+        let rec = Calls(), e = engine([.dch])
+        let mac = services(e, rec)
+        XCTAssertTrue(mac.componentRuns == nil, "no closure by default")
+        XCTAssertFalse(mac.runs(.dch))
+        e.runningState.set([.dch])
+        XCTAssertTrue(mac.runs(.dch))
+        XCTAssertFalse(mac.runs(.launcher))
+        e.runningState.set([])
+        XCTAssertFalse(mac.runs(.dch))
     }
 }
 

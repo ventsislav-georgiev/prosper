@@ -41,7 +41,7 @@
     {
       "name": "m5_live_base_is_engine",
       "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
-      "old": "base = MacExtensionHostServices(base: engine, pickers: Self.appPicker)",
+      "old": "base = MacExtensionHostServices(base: engine, pickers: Self.appPicker, calls: calls,\n                                        componentRuns: Self.componentRuns)",
       "new": "base = engine",
       "expect": "killed",
       "filter": "MacExtensionHostServicesTests/testLiveServicesBaseIsTheMacLayerOverTheEngine",

@@ -1,5 +1,6 @@
 import ProsperExtensions
 import ProsperExtensionsMac
+import ProsperEngine
 import ProsperEngineKernel
 import ProsperSnippets
 import ProsperClipboard
@@ -35,11 +36,17 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     /// subsystem and category ("com.prosper.app", "extension").
     /// #2749: `base` is the Mac layer (clipboard, window frame, notify, the default browser, the app picker's answer)
     /// over the engine's services; the app passes its own application-filtered panel as the picker.
-    init(defaults: UserDefaults = Preferences.defaults) {
+    /// #2759: `calls` are the DCH and launcher calls the Mac layer runs (rows pass a recorder; the app, the real ones).
+    init(defaults: UserDefaults = Preferences.defaults, calls: MacComponentCalls = .live) {
         let engine = EngineExtensionHostServices(defaults: defaults,
                                                  logger: Logger(subsystem: "com.prosper.app", category: "extension"))
-        base = MacExtensionHostServices(base: engine, pickers: Self.appPicker)
+        base = MacExtensionHostServices(base: engine, pickers: Self.appPicker, calls: calls,
+                                        componentRuns: Self.componentRuns)
     }
+
+    /// #2759 (plan #2734 phase 1): Prosper wires DCH and the launcher itself and builds no Engine, so the Mac layer
+    /// answers their rows (dch.sessions, apps, menus, files, quicklinks) as always running; the bodies are its own.
+    static let componentRuns: @Sendable (EngineComponent) -> Bool = { $0 == .dch || $0 == .launcher }
 
     /// Presents a host-rendered window for `host.window.open`. Injected by
     /// `AppDelegate` once the extension registry exists (the presenter wires the
@@ -128,11 +135,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         PermissionsManager.isGranted(name)
     }
 
-    // MARK: App launcher (ranked AppIndex search)
-
-    // #2751: the DCH and launcher bodies moved to MacComponentBodies. `base` runs them only while the host's Engine
-    // runs the component, and Prosper builds no Engine, so Prosper keeps these rows and calls the bodies directly.
-    func appsSearch(_ query: String) -> String { MacComponentBodies.appsSearch(query) }
+    // App launcher, quicklinks, the file finder, menu commands and dch.sessions (#2759): `base` answers them over
+    // MacComponentBodies, through `componentRuns` (see init).
 
     // MARK: Snippets (native store + placeholder engine)
 
@@ -318,11 +322,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         }
     }
 
-    // MARK: Quicklinks (native QuicklinkStore)
-
-    func quicklinksAll() -> String { MacComponentBodies.quicklinksAll() }   // #2751
-    func quicklinkSave(json: String) { MacComponentBodies.quicklinkSave(json: json) }
-
     private static func jsonString(_ obj: Any) -> String? {
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let s = String(data: data, encoding: .utf8) else { return nil }
@@ -346,12 +345,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         ]
     }
 
-
-    // MARK: File finder (Spotlight via FileSearchEngine / NSMetadataQuery)
-
-    // #2751: the bodies are MacComponentBodies'; Prosper keeps the rows (see appsSearch).
-    func filesSearch(_ optsJSON: String) async -> String { await MacComponentBodies.filesSearch(optsJSON) }
-    func filesAct(id: String, path: String) { MacComponentBodies.filesAct(id: id, path: path) }
 
     // MARK: Host-rendered windows (host.window.open)
 
@@ -425,9 +418,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     // Durable timers (#2748): `base` answers host.timer, both take forms and host.timer.scheduled, over
     // TimerScheduler.shared.
 
-    // MARK: Environment (host.log is the base's, with Prosper's logger)
-
-    func envGet(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
+    // host.env.get and host.log (#2759): `base` answers both (host.log with Prosper's logger).
 
     // MARK: Power / caffeinate (host.caffeinate → IOKit + privileged pmset)
 
@@ -668,8 +659,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     // Battery, network, screens and the lid read (#2750): `base` (MacExtensionHostServices) answers them over
     // SystemInfo.
 
-    func dchSessionsJSON() -> String { MacComponentBodies.dchSessionsJSON() }   // #2751: Prosper keeps the row
-
     /// #2748: `base` first (the fs watches and every take owner under the id; #2750: and the power assertions), then
     /// what Prosper holds itself.
     func resetResources(extensionID: String) {
@@ -746,9 +735,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // App control, AppleScript and the keyboard input source (#2750): `base` (MacExtensionHostServices) answers them
     // over AppControl, Scripting and KeyboardSource, with the same main-thread funnel.
-    // Menu commands (#2751: MacComponentBodies' over MenuCommandIndex.shared; Prosper keeps the rows).
-    func menusList() -> String { MacComponentBodies.menusList() }
-    func menusPress(_ id: String) -> Bool { MacComponentBodies.menusPress(id) }
+    // Menu commands (#2759): `base` answers them over MacComponentBodies (MenuCommandIndex.shared).
 
     // chooseApp (#2749): `base` shapes the answer; the app keeps its own panel, filtered to applications, as the picker.
     // Runs a modal NSOpenPanel on the main thread. Safe because callers (settings
