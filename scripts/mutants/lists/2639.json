@@ -76,7 +76,7 @@
    "name": "runtime-launcher-bundle",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
    "old": "launcherPath: tools.poolLauncher?.path, keeperPeerIdentity:",
-   "new": "launcherPath: AgentPoolRuntime.launcherPath(extensionsDir: ExtensionRegistry.bundledSystemDir), keeperPeerIdentity:",
+   "new": "launcherPath: nil, keeperPeerIdentity:",
    "expect": "killed"
   },
   {

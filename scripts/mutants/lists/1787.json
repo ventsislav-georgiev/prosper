@@ -35,7 +35,8 @@
    "file": "app/Sources/ProsperDCH/Xray/XrayTasks.swift",
    "old": "(s.contains(\".\") ? fractionalISO : plainISO)",
    "new": "plainISO",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "equivalent on the runner: plainISO parses fractional seconds on the current Foundation (XrayTasks.swift's own comment); QA q1880 on run 50471234787"
   }
  ]
 }

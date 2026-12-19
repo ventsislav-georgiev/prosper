@@ -11,7 +11,7 @@
   },
   {
    "name": "M2-oneTarget",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "guard (name == nil) != (cwd == nil) else",
    "new": "guard name != nil || cwd != nil else",
    "expect": "killed"
