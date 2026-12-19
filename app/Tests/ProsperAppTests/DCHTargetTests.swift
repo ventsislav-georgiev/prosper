@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH

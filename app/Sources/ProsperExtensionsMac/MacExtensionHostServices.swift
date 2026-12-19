@@ -2,7 +2,9 @@ import AppKit
 import ApplicationServices
 import Foundation
 import ProsperClipboard
+import ProsperEngineKernel
 import ProsperExtensions
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// #2749 (OQ-257, plan #2745 phase 4): the host-facing Mac layer. A Mac host passes this to ExtensionHost as is, or
@@ -23,19 +25,23 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
     package let focusedWindow: @MainActor @Sendable () -> AXUIElement?
     /// Posts one notification; reached only past `mayNotify`. Rows pass a recorder.
     package let notifier: @Sendable (_ title: String, _ body: String) -> Void
+    /// #2750: host.perms.has for accessibility and full disk access; rows pass fakes.
+    package let permissions: MacPermissions
 
     package init(base: EngineExtensionHostServices = .init(),
                  pickers: MacPickers = .live,
                  clipboard: MacClipboard = .live,
                  workspace: MacWorkspace = .live,
                  focusedWindow: @escaping @MainActor @Sendable () -> AXUIElement? = { MacExtensionHostServices.focusedWindowElement() },
-                 notifier: @escaping @Sendable (_ title: String, _ body: String) -> Void = { MacExtensionHostServices.postNotification(title: $0, body: $1) }) {
+                 notifier: @escaping @Sendable (_ title: String, _ body: String) -> Void = { MacExtensionHostServices.postNotification(title: $0, body: $1) },
+                 permissions: MacPermissions = .live) {
         self.base = base
         self.pickers = pickers
         self.clipboard = clipboard
         self.workspace = workspace
         self.focusedWindow = focusedWindow
         self.notifier = notifier
+        self.permissions = permissions
     }
 
     // MARK: Defaults a host installs once
@@ -207,6 +213,99 @@ package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @
         return s
     }
 
+    // MARK: Privacy grants (#2750, plan row 52)
+
+    /// Accessibility and full disk access only; every other name (lid-helper, calendar, automation, unknown) is
+    /// false here: those grants are the app's, and Prosper keeps its own permissionGranted.
+    package func permissionGranted(_ name: String) -> Bool {
+        switch name {
+        case "accessibility": return permissions.accessibility()
+        case "full-disk-access": return permissions.fullDiskAccess()
+        default: return false
+        }
+    }
+
+    // MARK: Power / caffeinate (#2750, plan rows 85, 89, 90: the calls Prosper made, over the moved types)
+
+    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {
+        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on)
+    }
+
+    package func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
+        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on, owner: owner)
+    }
+
+    package func caffeinateLockScreen() {
+        // User-space lock (no entitlement): the CGSession menu-extra suspends the
+        // session, then the panel is blanked. Blanking must come AFTER the lock —
+        // the login window turns the display back on, so the reverse order (what
+        // openlid used to do from Lua, racing two independent commands) left a lit
+        // screen behind a closed lid. Executed directly, NOT through ShellRunner:
+        // that one spawns `zsh -lc` and sources login profiles, hundreds of ms we
+        // may not have before the system suspends us on a lid close.
+        Task.detached {
+            Self.runTool("/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
+                         ["-suspend"])
+            Self.runTool("/usr/bin/pmset", ["displaysleepnow"])
+        }
+    }
+
+    /// Run a binary to completion, no shell, output discarded.
+    private static func runTool(_ path: String, _ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return }
+        p.waitUntilExit()
+    }
+
+    package func caffeinateStartScreensaver() {
+        Task.detached { _ = await ShellRunner.run("/usr/bin/open -a ScreenSaverEngine") }
+    }
+
+    /// `base` first (the engine's fs watches and take owners), then the power assertions this layer took. The app's
+    /// override adds its pmset lid record after this.
+    package func resetResources(extensionID: String) {
+        base.resetResources(extensionID: extensionID)
+        ExtensionResources.shared.releaseAll(extID: extensionID)
+    }
+
+    // MARK: Battery / network / screen (read-only; plan rows 92-96)
+
+    package func batteryPowerSource() -> String { SystemInfo.powerSource() }
+    package func batteryPercentage() -> Int { SystemInfo.batteryPercentage() ?? -1 }
+
+    package func networkIsReachable() -> Bool { SystemInfo.networkReachable() }
+
+    package func screenAllJSON() -> String { mainSync { SystemInfo.screensJSON() } }
+
+    package func screenLidClosed() -> Int {
+        switch SystemInfo.lidClosed() {
+        case .some(true): return 1
+        case .some(false): return 0
+        case nil: return -1
+        }
+    }
+
+    // MARK: App control / scripting / keyboard (plan rows 25-32)
+
+    package func appLaunchOrFocus(_ nameOrBundleID: String) {
+        Task { @MainActor in AppControl.launchOrFocus(nameOrBundleID) }
+    }
+    package func appFrontmostJSON() -> String { mainSync { AppControl.frontmostJSON() } }
+    package func appWindowCount(bundleID: String) -> Int { mainSync { AppControl.windowCount(bundleID: bundleID) } }
+    package func appHide(bundleID: String) { Task { @MainActor in AppControl.hide(bundleID: bundleID) } }
+    package func runAppleScript(_ source: String) -> String { Scripting.runAppleScript(source) }
+    // Carbon TIS must be called on the main thread — these handlers fire on the
+    // off-main async event lane (e.g. app.activated → per-app input switching), where
+    // TISSelectInputSource silently no-ops. Funnel through mainSync like every other
+    // AppKit/system call here.
+    package func keyboardCurrentSource() -> String { mainSync { KeyboardSource.currentSourceID() } }
+    package func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
+    package func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
+
     // MARK: Main-thread bridge
 
     /// Run a MainActor-isolated body synchronously from any thread. Extensions
@@ -226,13 +325,12 @@ package struct MacPickers: Sendable {
 
     package init(chooseApp: @escaping @MainActor @Sendable () -> URL?) { self.chooseApp = chooseApp }
 
-    /// A modal open panel in /Applications that picks one file (an .app bundle is a file to the panel); appJSON
-    /// answers "" for anything that is not a bundle with an identifier. Callers run off main (settings actions), so
-    /// main is not already blocked on their lane.
+    /// A modal open panel in /Applications that picks one application (#2750: filtered to `.application`, as the
+    /// app's picker is); appJSON answers "" for anything that is not a bundle with an identifier. Callers run off main
+    /// (settings actions), so main is not already blocked on their lane.
     package static let live = MacPickers(chooseApp: {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = false
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         guard panel.runModal() == .OK else { return nil }
@@ -283,5 +381,35 @@ package struct MacWorkspace: Sendable {
               let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
               let id = Bundle(url: appURL)?.bundleIdentifier else { return "" }
         return id
+    })
+}
+
+/// #2750: the two privacy grants the Mac layer answers, a seam: rows pass fakes, so no row reads a TCC-protected
+/// directory or asks Accessibility.
+package struct MacPermissions: Sendable {
+    package var accessibility: @Sendable () -> Bool
+    package var fullDiskAccess: @Sendable () -> Bool
+
+    package init(accessibility: @escaping @Sendable () -> Bool, fullDiskAccess: @escaping @Sendable () -> Bool) {
+        self.accessibility = accessibility
+        self.fullDiskAccess = fullDiskAccess
+    }
+
+    /// AXIsProcessTrusted, and the same full disk access rule as the app's PermissionsManager: there is no preflight
+    /// API, so list `~/Library/Mail`, then `~/Library/Safari`; the first that exists decides (readable means granted,
+    /// any other error means denied); both missing reads as no access.
+    package static let live = MacPermissions(accessibility: { AXIsProcessTrusted() }, fullDiskAccess: {
+        for path in ["Library/Mail", "Library/Safari"] {
+            let dir = (NSHomeDirectory() as NSString).appendingPathComponent(path)
+            do {
+                _ = try FileManager.default.contentsOfDirectory(atPath: dir)
+                return true
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue
+            } catch {
+                return false
+            }
+        }
+        return false
     })
 }

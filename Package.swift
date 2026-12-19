@@ -162,6 +162,9 @@ let package = Package(
                 .linkedFramework("AppKit"),               // NSWorkspace, NSOpenPanel, NSScreen
                 .linkedFramework("ApplicationServices"), // Accessibility (window frame)
                 .linkedFramework("UserNotifications"),   // host.notify
+                .linkedFramework("IOKit"),               // #2750: power assertions, battery, the lid read
+                .linkedFramework("Network"),             // #2750: NetworkRoute (NWPathMonitor)
+                .linkedFramework("Carbon"),              // #2750: TIS input sources, Apple Event consent
             ]
         ),
         .target(

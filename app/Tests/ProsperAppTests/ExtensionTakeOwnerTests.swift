@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import ProsperExtensions
 import XCTest
 import IOKit.pwr_mgt
@@ -147,11 +148,11 @@ final class ExtensionTakeOwnerTests: XCTestCase {
         await services.caffeinateSetDisableLidSleep(extensionID: id, on: true, owner: -1)
         await services.caffeinateSetDisableLidSleep(extensionID: id, on: false, owner: 3)
         XCTAssertEqual(rec.calls, [true, true], "the retired undo sent the release")
-        XCTAssertTrue(ExtensionResources.shared.holdsLidSleepDisabled(extID: id), "the live hold was dropped")
+        XCTAssertTrue(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id), "the live hold was dropped")
         services.resetResources(extensionID: id)                              // teardown still releases
         await drainApplyChain()
         XCTAssertEqual(rec.calls, [true, true, false])
-        XCTAssertFalse(ExtensionResources.shared.holdsLidSleepDisabled(extID: id))
+        XCTAssertFalse(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id))
         LidSleepHelper.applyExtensionOverride = saved
     }
 
@@ -164,8 +165,8 @@ final class ExtensionTakeOwnerTests: XCTestCase {
         await services.caffeinateSetDisableLidSleep(extensionID: id, on: true, owner: 3)
         await services.caffeinateSetDisableLidSleep(extensionID: id, on: false, owner: 3)
         XCTAssertEqual(rec.calls, [true, false])
-        XCTAssertFalse(ExtensionResources.shared.holdsLidSleepDisabled(extID: id))
-        ExtensionResources.shared.releaseAll(extID: id)
+        XCTAssertFalse(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id))
+        ExtensionLidResources.shared.releaseAll(extID: id)
         LidSleepHelper.applyExtensionOverride = saved
     }
 

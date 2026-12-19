@@ -44,7 +44,7 @@ final class ExtensionLidReleaseTests: XCTestCase {
 
     override func tearDown() async throws {
         await drainApplyChain()
-        for id in ids { ExtensionResources.shared.releaseAll(extID: id) }
+        for id in ids { ExtensionLidResources.shared.releaseAll(extID: id) }
         if let savedOverride { LidSleepHelper.applyExtensionOverride = savedOverride }
         try await super.tearDown()
     }
@@ -73,22 +73,22 @@ final class ExtensionLidReleaseTests: XCTestCase {
             await gate.wait()
             await services.caffeinateSetDisableLidSleep(extensionID: id, on: true)
         }
-        XCTAssertFalse(ExtensionResources.shared.holdsLidSleepDisabled(extID: id), "the apply confirmed before the teardown")
+        XCTAssertFalse(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id), "the apply confirmed before the teardown")
         services.resetResources(extensionID: id)
         await gate.open()
         await drainApplyChain()
         XCTAssertEqual(recorder.calls, [true, false], "the late-confirmed hold was not released after it landed")
-        XCTAssertFalse(ExtensionResources.shared.holdsLidSleepDisabled(extID: id))
+        XCTAssertFalse(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id))
     }
 
     func testConfirmedHoldIsReleasedOnTeardown() async {
         let id = newID("confirmed"), services = host()
         await services.caffeinateSetDisableLidSleep(extensionID: id, on: true)
-        XCTAssertTrue(ExtensionResources.shared.holdsLidSleepDisabled(extID: id))
+        XCTAssertTrue(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id))
         services.resetResources(extensionID: id)
         await drainApplyChain()
         XCTAssertEqual(recorder.calls, [true, false])
-        XCTAssertFalse(ExtensionResources.shared.holdsLidSleepDisabled(extID: id))
+        XCTAssertFalse(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: id))
     }
 
     func testPlainDisableWithNothingInFlightReleasesNothing() async {
@@ -107,7 +107,7 @@ final class ExtensionLidReleaseTests: XCTestCase {
         services.resetResources(extensionID: id)
         await drainApplyChain()
         XCTAssertEqual(recorder.calls, [true], "tearing down an extension that never held the flag released another's hold")
-        XCTAssertTrue(ExtensionResources.shared.holdsLidSleepDisabled(extID: other))
+        XCTAssertTrue(ExtensionLidResources.shared.holdsLidSleepDisabled(extID: other))
     }
 
     /// #2731: the app's services forward serialLidSleep to LidSleepHelper's chain, not the engine's default one: an

@@ -460,26 +460,21 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // MARK: Power / caffeinate (host.caffeinate → IOKit + privileged pmset)
 
-    func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool) {
-        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on)
-    }
-
-    func caffeinatePreventIdleSleep(extensionID: String, kind: String, on: Bool, owner: Int) {
-        ExtensionResources.shared.setAssertion(extID: extensionID, kind: kind, on: on, owner: owner)
-    }
+    // Idle-sleep power assertions (#2750): `base` (MacExtensionHostServices) holds them in ExtensionResources and
+    // releases them in its resetResources; Prosper keeps the lid override, remote wake and sleepNow.
 
     /// #1550: runs on LidSleepHelper's serial chain like the plain form, so the owner check and the apply are not
     /// split by another apply. An undo whose owner no longer holds the flag sends no XPC: the live take keeps it.
     func caffeinateSetDisableLidSleep(extensionID: String, on: Bool, owner: Int) async {
-        if !on, !ExtensionResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }
+        if !on, !ExtensionLidResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }
         let ok = await LidSleepHelper.applyExtensionOverride(on)
-        if ok || !on { ExtensionResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok, owner: owner) }
+        if ok || !on { ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok, owner: owner) }
     }
 
     /// `pmset -a disablesleep` overrides lid-close sleep, and that needs root. We
     /// route it through the privileged `ProsperHelper` daemon (installed lazily
     /// via SMAppService on first use) — NO sudoers entry, works out of the box.
-    /// Tracked in ExtensionResources so it is reset on disable/quit; the daemon
+    /// Tracked in ExtensionLidResources so it is reset on disable/quit; the daemon
     /// also resets it if the app crashes (the XPC connection drops). Only records
     /// the override as held when the helper confirms it actually applied.
     func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async {
@@ -487,7 +482,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         if ok || !on {
             // On failure to turn ON, don't claim we hold it. Turning OFF always
             // clears our bookkeeping regardless (best-effort release).
-            ExtensionResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok)
+            ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok)
         }
     }
 
@@ -692,46 +687,15 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         return String(lower.filter { allowed.contains($0) }.prefix(63))
     }
 
-    func caffeinateLockScreen() {
-        // User-space lock (no entitlement): the CGSession menu-extra suspends the
-        // session, then the panel is blanked. Blanking must come AFTER the lock —
-        // the login window turns the display back on, so the reverse order (what
-        // openlid used to do from Lua, racing two independent commands) left a lit
-        // screen behind a closed lid. Executed directly, NOT through ShellRunner:
-        // that one spawns `zsh -lc` and sources login profiles, hundreds of ms we
-        // may not have before the system suspends us on a lid close.
-        Task.detached {
-            Self.runTool("/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession",
-                         ["-suspend"])
-            Self.runTool("/usr/bin/pmset", ["displaysleepnow"])
-        }
-    }
-
-    /// Run a binary to completion, no shell, output discarded.
-    private static func runTool(_ path: String, _ args: [String]) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return }
-        p.waitUntilExit()
-    }
-
-    func caffeinateStartScreensaver() {
-        Task.detached { _ = await ShellRunner.run("/usr/bin/open -a ScreenSaverEngine") }
-    }
+    // Lock screen and screensaver (#2750): `base` (MacExtensionHostServices) runs CGSession -suspend then
+    // pmset displaysleepnow, and `open -a ScreenSaverEngine`, as Prosper did.
 
     func caffeinateSleepNow() { SleepControl.sleepNow() }
 
     // MARK: Battery / network / screen (read-only)
 
-    func batteryPowerSource() -> String { SystemInfo.powerSource() }
-    func batteryPercentage() -> Int { SystemInfo.batteryPercentage() ?? -1 }
-
-    func networkIsReachable() -> Bool { SystemInfo.networkReachable() }
-
-    func screenAllJSON() -> String { mainSync { SystemInfo.screensJSON() } }
+    // Battery, network, screens and the lid read (#2750): `base` (MacExtensionHostServices) answers them over
+    // SystemInfo.
 
     func dchSessionsJSON() -> String {
         // 10s = the same window DchSessionServer's keep-awake tick uses, so the
@@ -743,18 +707,11 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
-    func screenLidClosed() -> Int {
-        switch SystemInfo.lidClosed() {
-        case .some(true): return 1
-        case .some(false): return 0
-        case nil: return -1
-        }
-    }
-
-    /// #2748: `base` first (the fs watches and every take owner under the id), then what Prosper holds itself.
+    /// #2748: `base` first (the fs watches and every take owner under the id; #2750: and the power assertions), then
+    /// what Prosper holds itself.
     func resetResources(extensionID: String) {
         base.resetResources(extensionID: extensionID)
-        let hadLid = ExtensionResources.shared.releaseAll(extID: extensionID)
+        let hadLid = ExtensionLidResources.shared.releaseAll(extID: extensionID)
         // Route through the SAME serial chain as set_disable_lid_sleep so this
         // teardown release is ordered against the extension's own applies. On a
         // settings-Apply reload (teardown then re-enable) a direct release could
@@ -762,8 +719,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         // #1549: always enqueued, so an apply queued before this teardown has landed (and set
         // the flag) when it runs; it releases only if THIS extension held the flag.
         LidSleepHelper.enqueueApply {
-            let held = ExtensionResources.shared.holdsLidSleepDisabled(extID: extensionID)
-            ExtensionResources.shared.setLidSleepDisabled(extID: extensionID, on: false)
+            let held = ExtensionLidResources.shared.holdsLidSleepDisabled(extID: extensionID)
+            ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: false)
             if hadLid || held { _ = await LidSleepHelper.applyExtensionOverride(false) }
         }
         Task { @MainActor in
@@ -824,24 +781,12 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // MARK: App control / scripting / keyboard
 
-    func appLaunchOrFocus(_ nameOrBundleID: String) {
-        Task { @MainActor in AppControl.launchOrFocus(nameOrBundleID) }
-    }
-    func appFrontmostJSON() -> String { mainSync { AppControl.frontmostJSON() } }
-    func appWindowCount(bundleID: String) -> Int { mainSync { AppControl.windowCount(bundleID: bundleID) } }
-    func appHide(bundleID: String) { Task { @MainActor in AppControl.hide(bundleID: bundleID) } }
-    func runAppleScript(_ source: String) -> String { Scripting.runAppleScript(source) }
+    // App control, AppleScript and the keyboard input source (#2750): `base` (MacExtensionHostServices) answers them
+    // over AppControl, Scripting and KeyboardSource, with the same main-thread funnel.
     // Menu commands (§B). Both hit the MainActor-isolated `MenuCommandIndex`; the
     // AX walk itself already ran off-main, so this is a cheap array read / index lookup.
     func menusList() -> String { mainSync { MenuCommandIndex.shared.cachedJSON() } }
     func menusPress(_ id: String) -> Bool { mainSync { MenuCommandIndex.shared.press(id: id) } }
-    // Carbon TIS must be called on the main thread — these handlers fire on the
-    // off-main async event lane (e.g. app.activated → per-app input switching), where
-    // TISSelectInputSource silently no-ops. Funnel through mainSync like every other
-    // AppKit/system call here.
-    func keyboardCurrentSource() -> String { mainSync { KeyboardSource.currentSourceID() } }
-    func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
-    func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
 
     // chooseApp (#2749): `base` shapes the answer; the app keeps its own panel, filtered to applications, as the picker.
     // Runs a modal NSOpenPanel on the main thread. Safe because callers (settings

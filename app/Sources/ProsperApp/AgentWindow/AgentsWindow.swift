@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import ProsperClipboard
 import AppKit
 import ProsperTerminal

@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import ProsperExtensions
 import ProsperSnippets
 import ProsperControl

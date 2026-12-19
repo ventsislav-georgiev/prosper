@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import Foundation
 import ServiceManagement
 import ProsperHelperProtocol

@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import AppKit
 import ApplicationServices
 import EventKit

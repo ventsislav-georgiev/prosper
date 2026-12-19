@@ -9,10 +9,15 @@ final class ProsperExtensionsMacTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let macDir = appDir.appendingPathComponent("Sources/ProsperExtensionsMac", isDirectory: true)
 
-    static let macFiles = ["MacExtensionHostServices.swift"]
+    /// #2750: the system services moved in from ProsperApp's ExtensionSystemServices.swift.
+    static let macFiles = ["AppControl.swift", "ExtensionResources.swift", "FrontmostApp.swift", "KeyboardSource.swift",
+                           "MacExtensionHostServices.swift", "Scripting.swift", "SystemInfo.swift"]
+    /// #2750: UniformTypeIdentifiers (the picker's `.application` filter), IOKit's ps and pwr_mgt submodules (battery,
+    /// power assertions) and the standard library's Synchronization (NetworkRoute's Atomic).
     static let allowedImports: Set<String> = [
-        "Foundation", "os", "os.log", "AppKit", "ApplicationServices", "UserNotifications", "IOKit", "Network",
-        "SystemConfiguration", "Carbon", "ProsperExtensions", "ProsperEngineKernel", "ProsperCore", "ProsperClipboard",
+        "Foundation", "os", "os.log", "AppKit", "ApplicationServices", "UserNotifications", "IOKit", "IOKit.ps",
+        "IOKit.pwr_mgt", "Network", "SystemConfiguration", "Carbon", "UniformTypeIdentifiers", "Synchronization",
+        "ProsperExtensions", "ProsperEngineKernel", "ProsperCore", "ProsperClipboard",
         "ProsperLauncher", "ProsperDCH", "ProsperSnippets", "ProsperShortcuts", "ProsperEngine",
     ]
 

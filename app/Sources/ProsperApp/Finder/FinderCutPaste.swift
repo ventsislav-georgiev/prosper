@@ -1,3 +1,4 @@
+import ProsperExtensionsMac
 import ProsperClipboard
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
