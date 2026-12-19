@@ -600,7 +600,8 @@ Launcher, Clipboard, Snippets:
   cross-platform logic (calculator, unit, time and currency conversion, emoji, unified search ranking, frecency, snippet
   matching and expansion, the clipboard model). Its `public` API is host-facing from v2.203.0. A host that uses
   `ClipboardStore` calls its `flush()` when it quits, and the Prosper-only API (#2744: the phone transfer, raw blob
-  reads, the test seams, the E2E traces) sits behind `@_spi(ProsperApp)`, which hosts should not import.
+  reads, the test seams, the E2E traces) sits behind `@_spi(ProsperApp)`: unsupported for hosts, outside the version promise, and it may change or go away
+  in any release.
 
 Ledger, Control, Extensions:
 
