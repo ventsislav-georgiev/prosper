@@ -146,13 +146,13 @@ final class ProsperEngineTargetTests: XCTestCase {
         let control = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/DCHControl.swift"), encoding: .utf8))
         XCTAssertEqual(EngineTargetTests.publicDeclarations(control), [], "DCHControl is package until phase 6")
         XCTAssertEqual(control.matches(of: ui).map { String($0.1) }, [], "no UI or app type in DCHControl")
-        let controlImports = control.matches(of: /(?m)^\s*import\s+([\w.]+)/).map { String($0.1) }
+        let controlImports = ImportScan.modules(in: control)
         XCTAssertEqual(controlImports.count, 4, "DCHControl's imports were read")
         XCTAssertEqual(controlImports.filter { !allowed.contains($0) }, [], "DCHControl imports the kernel, DCH and ProsperControl only")
         var imports: [String] = [], seen = 0
-        for m in text.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
+        for name in ImportScan.modules(in: text) {
             seen += 1
-            if !allowed.contains(String(m.1)) { imports.append(String(m.1)) }
+            if !allowed.contains(name) { imports.append(name) }
         }
         XCTAssertTrue(seen >= 2, "the imports were read")
         XCTAssertEqual(imports, [], "the umbrella builds without AppKit, SwiftUI or ProsperApp")

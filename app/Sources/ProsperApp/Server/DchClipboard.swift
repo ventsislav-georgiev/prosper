@@ -6,7 +6,7 @@ import Darwin
 import Foundation
 import ImageIO
 import os
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 import UniformTypeIdentifiers
 
 // MARK: - Phone clipboard history sync (#617)

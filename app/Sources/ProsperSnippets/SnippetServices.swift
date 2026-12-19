@@ -1,7 +1,7 @@
 import ProsperClipboard
 import AppKit
 import CoreGraphics
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 import ProsperEngineKernel
 import ProsperShortcuts
 import os

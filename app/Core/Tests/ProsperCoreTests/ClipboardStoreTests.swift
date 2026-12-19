@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 import XCTest
-@testable import ProsperCore
+@_spi(ProsperApp) @testable import ProsperCore
 
 /// #2562: ClipboardStore in ProsperCore, run on every platform the core builds for: the files on disk and the index
 /// format (sealed JSON of ClipboardItem, one sealed blob per clip), dedupe, the retention cap read through the app's

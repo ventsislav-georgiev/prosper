@@ -3,7 +3,7 @@ import AppKit
 import CryptoKit
 import XCTest
 @testable import ProsperApp
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 /// #2363: a copy's PNG encode, sha256, sealing and the index write leave main, and a burst of copies
 /// writes index.json once. Every pasteboard is a private named one, every store a tempDir() with a

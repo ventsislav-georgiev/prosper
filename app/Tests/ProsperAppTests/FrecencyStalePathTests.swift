@@ -1,7 +1,7 @@
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 /// #1153: a frecency entry whose file is gone and that was last used more than the 30-day window before a
 /// record is pruned (off main, after that record); within the window it is kept; a path that cannot be

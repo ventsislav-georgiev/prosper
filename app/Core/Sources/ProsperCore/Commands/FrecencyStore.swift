@@ -92,7 +92,7 @@ public final class FrecencyStore: @unchecked Sendable {
     }
 
     /// Blocks until every prune queued so far has run (tests).
-    public func waitForPrune() { pruneQueue.sync {} }
+    @_spi(ProsperApp) public func waitForPrune() { pruneQueue.sync {} }
 
     /// Forgets all recorded engagements (Settings "clear" affordance).
     public func clear() {

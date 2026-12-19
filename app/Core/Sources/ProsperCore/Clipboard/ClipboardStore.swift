@@ -48,9 +48,9 @@ public final class ClipboardStore {
     /// #617: uploads from the phone still arriving, by id: the History row's progress (#632).
     /// They join `items` only once complete; a failed or cancelled one just leaves this map.
     #if canImport(Combine)
-    @Published public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
+    @_spi(ProsperApp) @Published public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
     #else
-    public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
+    @_spi(ProsperApp) public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
     #endif
     private var receivingCancel: [UUID: @Sendable () -> Void] = [:]
 
@@ -83,7 +83,7 @@ public final class ClipboardStore {
     #else
     public private(set) var notice: String? { didSet { onChange?() } }
     #endif
-    public static let keyNotice = "Clipboard history is not being saved: Prosper cannot read its device key. New clips are kept until Prosper quits."
+    @_spi(ProsperApp) public static let keyNotice = "Clipboard history is not being saved: Prosper cannot read its device key. New clips are kept until Prosper quits."
 
     /// #2363: 0 writes index.json inline on every persist (the parent's behaviour, kept for direct
     /// `ClipboardStore(dir:)` callers); above 0 the first persist of a burst schedules one write that
@@ -93,7 +93,7 @@ public final class ClipboardStore {
     nonisolated private let writeQueue = DispatchQueue(label: "prosper.clipboard.index", qos: .utility)
     /// #2363 counter seam: index.json writes made, on any thread.
     nonisolated private let indexWriteCount = ClipboardLock(initialState: 0)
-    public nonisolated var indexWrites: Int { indexWriteCount.withLock { $0 } }
+    @_spi(ProsperApp) public nonisolated var indexWrites: Int { indexWriteCount.withLock { $0 } }
     /// #2562: the app's measurement of persist's main-thread share (Mac: the Perf op "clip.persist", #2359): called
     /// where the op began, it answers the call that ends it. Nil measures nothing.
     private let measurePersist: (() -> () -> Void)?
@@ -297,7 +297,7 @@ public final class ClipboardStore {
         return kept
     }
 
-    public enum RemotePayload: Sendable {
+    @_spi(ProsperApp) public enum RemotePayload: Sendable {
         case text(String)
         /// Any ImageIO-decodable bytes, stored as received.
         case image(Data, width: Int, height: Int)
@@ -317,7 +317,7 @@ public final class ClipboardStore {
     /// Inserts a phone item at its own date. Text and image are sealed through writeBlob,
     /// whatever their size (#617: no plaintext in the store dir). False when the write fails.
     @discardableResult
-    public func addRemote(id: UUID, date: Date, source: String, sha256: String, _ payload: RemotePayload) -> Bool {
+    @_spi(ProsperApp) public func addRemote(id: UUID, date: Date, source: String, sha256: String, _ payload: RemotePayload) -> Bool {
         guard let item = sealRemote(id: id, date: date, source: source, sha256: sha256, payload) else { return false }
         insertRemote(item)
         return true
@@ -326,7 +326,7 @@ public final class ClipboardStore {
     /// #617 fix round 1: addRemote's half that runs off main: classify, the preview and the
     /// sealed blob, under a fresh blob name so a losing duplicate never touches a kept item's
     /// blob. Nil when the write fails. Then insertRemote on main, or removeBlob if it loses.
-    public nonisolated func sealRemote(id: UUID, date: Date, source: String, sha256: String, _ payload: RemotePayload) -> ClipboardItem? {
+    @_spi(ProsperApp) public nonisolated func sealRemote(id: UUID, date: Date, source: String, sha256: String, _ payload: RemotePayload) -> ClipboardItem? {
         let item: ClipboardItem
         switch payload {
         case .text(let s):
@@ -351,13 +351,13 @@ public final class ClipboardStore {
         return item
     }
 
-    public func insertRemote(_ item: ClipboardItem) {
+    @_spi(ProsperApp) public func insertRemote(_ item: ClipboardItem) {
         insert(item)
         unseal(item)
     }
 
     /// A sealed item's blob, off main, once its insert lost.
-    public nonisolated func removeBlob(_ item: ClipboardItem) {
+    @_spi(ProsperApp) public nonisolated func removeBlob(_ item: ClipboardItem) {
         if let blob = item.blobFile { removeBlobFile(blob) }
         unseal(item)
     }
@@ -379,25 +379,25 @@ public final class ClipboardStore {
     }
 
     /// An upload starts arriving; `cancel` drops its connection (whose teardown calls endReceiving).
-    public func beginReceiving(_ r: ClipboardReceiving, cancel: @escaping @Sendable () -> Void) {
+    @_spi(ProsperApp) public func beginReceiving(_ r: ClipboardReceiving, cancel: @escaping @Sendable () -> Void) {
         receiving[r.id] = r
         receivingCancel[r.id] = cancel
     }
 
     /// Bytes so far; ignored once the upload has ended.
-    public func receivingProgress(_ id: UUID, bytes: Int) {
+    @_spi(ProsperApp) public func receivingProgress(_ id: UUID, bytes: Int) {
         guard receiving[id] != nil else { return }
         receiving[id]?.bytes = bytes
     }
 
-    public func endReceiving(_ id: UUID) {
+    @_spi(ProsperApp) public func endReceiving(_ id: UUID) {
         receiving[id] = nil
         receivingCancel[id] = nil
     }
 
     /// Cancels an upload still arriving (#632's Esc): its connection closes, the partial
     /// payload is discarded and the row leaves `receiving`.
-    public func cancel(_ id: UUID) {
+    @_spi(ProsperApp) public func cancel(_ id: UUID) {
         let c = receivingCancel[id]
         endReceiving(id)
         c?()
@@ -715,7 +715,7 @@ public final class ClipboardStore {
 
     /// Reads and decrypts blob `name`, or nil if missing/unreadable. Bytes
     /// written by a pre-encryption build are returned as-is (legacy migration).
-    public nonisolated func readBlob(_ name: String) -> Data? {
+    @_spi(ProsperApp) public nonisolated func readBlob(_ name: String) -> Data? {
         onBlobRead?(name)
         if let data = held.withLock({ $0[name] }) { return data }
         guard let raw = try? Data(contentsOf: dir.appending(path: name)), let key = self.key() else { return nil }
@@ -824,7 +824,7 @@ extension ClipboardStore: ObservableObject {}
 #endif
 
 /// #617: one phone upload still arriving (ClipboardStore.receiving).
-public struct ClipboardReceiving: Equatable, Sendable {
+@_spi(ProsperApp) public struct ClipboardReceiving: Equatable, Sendable {
     public let id: UUID
     public let kind: ClipboardKind
     public let createdAt: Date

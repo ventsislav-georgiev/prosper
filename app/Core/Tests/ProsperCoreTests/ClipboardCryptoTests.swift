@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 import XCTest
-@testable import ProsperCore
+@_spi(ProsperApp) @testable import ProsperCore
 
 /// #2560: the clipboard history's at-rest sealing, run on every platform the core builds for (the Mac on CryptoKit,
 /// Windows on swift-crypto): the AES-GCM round trip, the self-describing combined box, the tamper and wrong-key

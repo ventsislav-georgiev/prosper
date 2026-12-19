@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 /// #617: clipboard history both ways over Remote Terminal, through DchConnection.handle
 /// and the sendOverride frame sink. Every store is a ClipboardStore(dir:) on a tempDir()

@@ -2,7 +2,7 @@ import AppKit
 import ProsperEngineKernel
 import CryptoKit
 import Foundation
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 // The Mac side of ProsperCore's clipboard seams (#2560): the device key the store seals under. The core keeps the
 // sealing (AES-GCM) and the derivation from a secret (`ClipboardCrypto.key(secret:)`); the secret itself, the

@@ -1,5 +1,5 @@
 import Foundation
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 import XCTest
 @testable import ProsperWinKit
 

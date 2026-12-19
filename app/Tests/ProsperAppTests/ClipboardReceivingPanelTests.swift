@@ -2,8 +2,8 @@ import ProsperClipboard
 import AppKit
 import SwiftUI
 import XCTest
-@testable import ProsperApp
-import ProsperCore
+@_spi(ProsperApp) @testable import ProsperApp   // #2744: the app's extension of the SPI type ClipboardReceiving is SPI too
+@_spi(ProsperApp) import ProsperCore
 
 /// #632: History rows for phone uploads still arriving, and pasting one waits for it.
 /// Store and Pasteboard seams only: a tempDir() store, the private Pasteboard.general.

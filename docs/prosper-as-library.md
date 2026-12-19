@@ -598,7 +598,9 @@ Launcher, Clipboard, Snippets:
 - Snippets: `SnippetExpander.start()` and `stop()`, the library as ProsperCore's `SnippetStore`.
 - Shipped (#2741, OQ-258, the `ProsperCore` product of the repo-root package; the components link the same target): the
   cross-platform logic (calculator, unit, time and currency conversion, emoji, unified search ranking, frecency, snippet
-  matching and expansion, the clipboard model). Its `public` API is host-facing from v2.203.0.
+  matching and expansion, the clipboard model). Its `public` API is host-facing from v2.203.0. A host that uses
+  `ClipboardStore` calls its `flush()` when it quits, and the Prosper-only API (#2744: the phone transfer, raw blob
+  reads, the test seams, the E2E traces) sits behind `@_spi(ProsperApp)`, which hosts should not import.
 
 Ledger, Control, Extensions:
 

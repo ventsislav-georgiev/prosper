@@ -5,7 +5,7 @@ import Crypto
 #endif
 import Foundation
 import XCTest
-@testable import ProsperCore
+@_spi(ProsperApp) @testable import ProsperCore
 
 /// #2566 (C2): the clipboard capture policy in ProsperCore, driven over plain snapshots (no pasteboard, no clipboard,
 /// no UI), on every platform the core builds for: the privacy markers, files before an image before text, the hard and

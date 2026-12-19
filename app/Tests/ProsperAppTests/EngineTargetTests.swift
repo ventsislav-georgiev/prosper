@@ -58,8 +58,7 @@ final class EngineTargetTests: XCTestCase {
         var imports: [String] = [], hits: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /(?m)^\s*(?:@testable\s+|@_exported\s+)?import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
-                let name = String(m.1)
+            for name in ImportScan.modules(in: text) {
                 if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
@@ -75,8 +74,7 @@ final class EngineTargetTests: XCTestCase {
     func testTheFSWatchLivesInTheKernelOnFoundationOsAndDarwinOnly() throws {
         let watch = Self.code(try String(contentsOf: Self.engineDir.appendingPathComponent("ExtensionFSWatch.swift"),
                                          encoding: .utf8))
-        let imports = watch.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/)
-            .map { String($0.1) }
+        let imports = ImportScan.modules(in: watch)
         XCTAssertEqual(imports.sorted(), ["Darwin", "Foundation", "os"], "Foundation, os and Darwin only")
         for decl in ["package final class ExtensionFSWatch", "package enum SecretPaths", "package enum FSReads",
                      "package struct FSWatchRun"] {

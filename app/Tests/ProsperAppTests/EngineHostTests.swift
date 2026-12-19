@@ -1138,7 +1138,7 @@ final class EngineHostTests: XCTestCase {
                               "AgentIsland/AgentIslandCommands.swift", "AgentIsland/AgentIslandActions.swift",
                               "../ProsperDCH/DchCommand.swift", "../ProsperDCH/DchListRow.swift"]
     static let uiOnlyNames = #"\b(NSView|NSWindow|NSColor|Color|View|AgentTerminalController|XrayPanels|AgentIslandController)\b"#
-    static let uiImport = #"(?m)^\s*(@\w+\s+)*import\s+(\w+\s+)?(AppKit|SwiftUI|Cocoa)\b"#
+    static let uiImport = #"(?m)^\s*(@\w+(\([^)\n]*\))?\s+)*import\s+(\w+\s+)?(AppKit|SwiftUI|Cocoa)\b"#   // #2744: @_spi(...) too
 
     func testTheSessionBackendFilesNameNoUIType() throws {
         let names = try NSRegularExpression(pattern: Self.uiOnlyNames), imports = try NSRegularExpression(pattern: Self.uiImport)

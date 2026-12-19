@@ -135,7 +135,7 @@
       "new": "",
       "expect": "killed",
       "filter": "RootManifestTests",
-      "note": "the root manifest has seven products: testTheRootProductsAreExactlyTheEight and testTheLedgerProductReachesOnlyTheKernelAndProsperCore fail"
+      "note": "the root manifest loses ProsperLedger: testTheRootProductsAreExactlyTheNine and testTheLedgerProductReachesOnlyTheKernelAndProsperCore fail"
     }
   ]
 }

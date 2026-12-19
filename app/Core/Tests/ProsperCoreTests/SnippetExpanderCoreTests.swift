@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperCore
+@_spi(ProsperApp) @testable import ProsperCore
 
 /// The snippet switches, scripted.
 @MainActor

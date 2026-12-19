@@ -36,7 +36,7 @@
 // source and never touch the real clipboard. The listener, the DROPFILES codec and the privacy mapping are plain Swift
 // and build on the Mac too.
 import Foundation
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 #if os(Windows)
 import WinSDK

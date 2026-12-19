@@ -46,7 +46,7 @@ public final class SnippetExpander {
     // e2e tracing — gated on PROSPER_E2E, no-op otherwise. The expansion suite runs
     // the app out-of-process; this is its only window into the trigger pipeline.
     private static let e2eTrace = ProcessInfo.processInfo.environment["PROSPER_E2E"] == "1"
-    public static func e2elog(_ msg: @autoclosure () -> String) {
+    @_spi(ProsperApp) public static func e2elog(_ msg: @autoclosure () -> String) {
         if e2eTrace { FileHandle.standardError.write(Data("[e2e-snippet] \(msg())\n".utf8)) }
     }
 
@@ -54,19 +54,19 @@ public final class SnippetExpander {
     // and no key code for a key that typed text (on Windows a virtual-key code names the letter).
 
     /// The line for every key the tap hands over.
-    nonisolated public static func handleTraceLine(keyCode: Int64, typed: String, controlHeld: Bool,
+    @_spi(ProsperApp) nonisolated public static func handleTraceLine(keyCode: Int64, typed: String, controlHeld: Bool,
                                                    commandHeld: Bool) -> String {
         let key = typed.isEmpty ? String(keyCode) : "text"
         return "handle key=\(key) typedLen=\(typed.utf16.count) ctrl=\(controlHeld) cmd=\(commandHeld)"
     }
 
     /// The line after a typed character went into the buffer.
-    nonisolated public static func bufferTraceLine(buffer: String, bundleId: String?) -> String {
+    @_spi(ProsperApp) nonisolated public static func bufferTraceLine(buffer: String, bundleId: String?) -> String {
         "bufferLen=\(buffer.count) bundle=\(bundleId ?? "nil")"
     }
 
     /// The line when the buffer completes no keyword.
-    nonisolated public static func noMatchTraceLine(buffer: String, keywordCount: Int) -> String {
+    @_spi(ProsperApp) nonisolated public static func noMatchTraceLine(buffer: String, keywordCount: Int) -> String {
         "no match for bufferLen=\(buffer.count) (\(keywordCount) keywords)"
     }
 

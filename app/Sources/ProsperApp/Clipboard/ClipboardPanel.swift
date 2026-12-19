@@ -1,7 +1,7 @@
 import ProsperClipboard
 import AppKit
 import Combine
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 import SwiftUI
 
 /// Floating clipboard-history panel (⇧⌥A), Raycast-style: searchable list on

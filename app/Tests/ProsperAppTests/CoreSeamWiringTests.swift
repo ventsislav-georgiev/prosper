@@ -1,7 +1,7 @@
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 /// #2557: the app's side of ProsperCore's seams. The router's emoji step reads the user's
 /// `Preferences` through `CommandRouter.launcherPreferences`, the answer steps read

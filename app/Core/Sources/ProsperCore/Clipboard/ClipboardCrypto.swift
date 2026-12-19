@@ -50,7 +50,7 @@ public enum ClipboardCrypto {
     /// Returns decrypted bytes, or — for blobs written by a pre-encryption build
     /// that fail to authenticate as a sealed box — the bytes unchanged. Lets old
     /// histories keep working; the next write re-persists them encrypted.
-    public static func decryptOrPlaintext(_ data: Data, key: SymmetricKey) -> Data {
+    @_spi(ProsperApp) public static func decryptOrPlaintext(_ data: Data, key: SymmetricKey) -> Data {
         (try? decrypt(data, key: key)) ?? data
     }
 }

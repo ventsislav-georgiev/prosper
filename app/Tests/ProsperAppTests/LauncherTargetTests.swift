@@ -85,9 +85,8 @@ final class LauncherTargetTests: XCTestCase {
         var imports: [String] = [], seen = 0
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
+            for name in ImportScan.modules(in: text) {
                 seen += 1
-                let name = String(m.1)
                 if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
             }
         }

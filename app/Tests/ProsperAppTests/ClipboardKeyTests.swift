@@ -4,7 +4,7 @@ import Foundation
 import os
 import XCTest
 @testable import ProsperApp
-import ProsperCore
+@_spi(ProsperApp) import ProsperCore
 
 /// #1285: the clipboard store's key source and the device key file. Every store and key file
 /// lives in a tempDir(); keys come from the keySource seam or DatabaseKey.fetchOrCreate(at:) on a

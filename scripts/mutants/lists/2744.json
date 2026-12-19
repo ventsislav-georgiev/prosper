@@ -1,0 +1,42 @@
+{
+  "entry": "2744",
+  "filter": "ProsperCoreSurfaceTests",
+  "mutants": [
+    {
+      "name": "core-decrypt-or-plaintext-public-again",
+      "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardCrypto.swift",
+      "old": "    @_spi(ProsperApp) public static func decryptOrPlaintext(",
+      "new": "    public static func decryptOrPlaintext(",
+      "expect": "killed",
+      "filter": "ProsperCoreSurfaceTests/testAppOnlyAndUnsafeDeclarationsArePublicOnlyBehindTheSPI",
+      "note": "the call that hands back unauthenticated bytes is host-visible again; every SPI importer still compiles, so only the source guard's open-list assert can fail"
+    },
+    {
+      "name": "core-read-blob-public-again",
+      "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
+      "old": "    @_spi(ProsperApp) public nonisolated func readBlob(",
+      "new": "    public nonisolated func readBlob(",
+      "expect": "killed",
+      "filter": "ProsperCoreSurfaceTests/testAppOnlyAndUnsafeDeclarationsArePublicOnlyBehindTheSPI",
+      "note": "raw blob reads are host-visible again: the open-list assert names ClipboardStore.swift readBlob"
+    },
+    {
+      "name": "core-receiving-public-again-without-combine",
+      "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
+      "old": "    #else\n    @_spi(ProsperApp) public private(set) var receiving:",
+      "new": "    #else\n    public private(set) var receiving:",
+      "expect": "killed",
+      "filter": "ProsperCoreSurfaceTests/testAppOnlyAndUnsafeDeclarationsArePublicOnlyBehindTheSPI",
+      "note": "the Windows and Linux branch (never compiled on the Mac) is read as text: the guard still names it"
+    },
+    {
+      "name": "import-reader-skips-spi-lines",
+      "file": "app/Tests/ProsperAppTests/ImportScan.swift",
+      "old": "(?:@\\w+(?:\\([^)\\n]*\\))?\\s+)*import",
+      "new": "(?:@\\w+\\s+)*import",
+      "expect": "killed",
+      "filter": "ProsperCoreSurfaceTests/testTheImportReaderSeesAModuleBehindAnyLeadingAttribute",
+      "note": "the parent's reader: an @_spi(...) import line is skipped, so AppKit, ProsperApp and CoreGraphics.CGRect drop out of the parsed list and the equality and contains asserts fail"
+    }
+  ]
+}
