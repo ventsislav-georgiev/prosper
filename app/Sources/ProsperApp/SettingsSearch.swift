@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Foundation
 
 /// Settings search: the index every settings pane and section is findable through.

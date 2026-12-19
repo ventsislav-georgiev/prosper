@@ -213,7 +213,7 @@ package enum ShellRunner {
 ///
 /// The Lua side resolves `ql <name>` by reading a JSON `name → target` map via
 /// `host.prefs` under the namespaced UserDefaults key `ext.<extensionID>.links`
-/// (see `LiveExtensionHostServices.prefKey`). Descriptions are kept in a parallel
+/// (see `ExtensionPrefs.prefKey`). Descriptions are kept in a parallel
 /// `descriptions` map so the Lua decoder (which expects string targets) is
 /// unaffected.
 ///

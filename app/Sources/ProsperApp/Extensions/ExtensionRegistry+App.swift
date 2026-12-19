@@ -151,14 +151,84 @@ final class XrefRuleMemo {
     }
 }
 
-/// #2732: the kit id rule (KitValidator, ManagedConfigPaths) an install id must pass.
-extension ExtensionInstallID {
-    static func isValidKitID(_ id: String) -> Bool { ManagedConfigPaths.isValidID(id) }
+// MARK: - #2733: Prosper's values for the ports the core's move left
+
+extension ExtensionRegistry {
+    /// Sets every port #2733 added to Prosper's value. AppDelegate calls it at launch next to the four #2732 ports,
+    /// before the registry's first discover; the test bundle's module initializer calls it too.
+    static func installProsperCorePorts() {
+        ExtensionInstallID.isValidKitID = { ManagedConfigPaths.isValidID($0) }
+        fallbackSearchID = FallbackSearchStore.extensionID
+        snippetsID = SnippetStore.extensionID
+        luaFeedEvents = { ExtensionLuaFeeds.feedEvents($0) }
+        removeHiddenMembers = { try RemoteInstaller.removeHiddenMembers($0) }
+        viewWarnings = { $0.manifest.contributes?.viewWarnings ?? [] }
+        onHelperDeclared = { $0.revokeHelperIfChanged($1, before: $2) }
+        marketUpdate = { registry, id, version, wasKit, review in
+            let prepared = try await registry.prepareFromMarket(id: id, version: version, listedKind: wasKit ? "kit" : nil,
+                                                                installedKit: wasKit)
+            defer { registry.discard(prepared) }
+            _ = try registry.install(prepared, review: review)
+        }
+        releaseWorkFolder = { RemoteInstaller.removeWorkFolder(holding: $0) }
+        liveRemoteFetch = { try await RemoteInstaller.fetch($0, maxBytes: $1) }
+        liveMarketFetch = { try await RemoteInstaller.fetchFromMarket(id: $0, version: $1) }
+        liveMarketDetail = { await MarketClient.packageDetail(id: $0) }
+        liveMarketIndex = { await MarketClient.index() }
+        remoteArtifactCap = RemoteInstaller.maxArtifactBytes
+        installerRefusal = {
+            switch $0 {
+            case RemoteInstaller.InstallError.unsafeArchive, RemoteInstaller.InstallError.manifestNotFound: return true
+            default: return false
+            }
+        }
+    }
+
+    /// #2663: the ledger paths, typed (the core holds them as `ledgerPathClearing`). A registry whose port is not
+    /// Prosper's gets a store on its own defaults.
+    var ledgerPaths: ExtensionLedgerPaths {
+        ledgerPathClearing as? ExtensionLedgerPaths ?? ExtensionLedgerPaths(defaults: defaults)
+    }
+
+    /// #919 S3: the listing read, typed (the core stores it type-erased as `marketDetailLookup`; rows set fakes here).
+    var marketDetail: @Sendable (_ id: String) async -> MarketClient.PackageDetail? {
+        get {
+            let lookup = marketDetailLookup
+            return { await lookup($0) as? MarketClient.PackageDetail }
+        }
+        set { marketDetailLookup = { await newValue($0) } }
+    }
 }
+
+extension ExtensionLedgerPaths: ExtensionLedgerPathClearing {}
 
 extension ModeBIdentityStore: ExtensionNativeIdentities {
     func nativeRequested(_ id: String) -> [Grant]? { identity(id)?.native?.requested }
     func nativeHelper(_ id: String) -> String? { identity(id)?.native?.helper }
+
+    /// #2658 (review 1): a Lua half arriving (install or update) over an added app with its own manifest. With an
+    /// `[extension.native]` table its team and app/appex must match the identity recorded at add (as Add an App…
+    /// checks, ModeBAddFlow.nativeMismatch); without one the halves join and the Trust step shows the union.
+    func nativeHalfMismatch(_ loaded: LoadedExtension) -> String? {
+        guard let identity = identity(loaded.id), identity.native != nil,
+              let half = loaded.manifest.extension.native,
+              let refusal = ModeBAddFlow.nativeMismatch(half, bundleID: identity.appBundleID, teamID: identity.teamID)
+        else { return nil }
+        return refusal.detail
+    }
+
+    /// #2658: the added app's manifest follows the record's trust; nothing when there is none or it already agrees.
+    func syncTrust(_ id: String, _ on: Bool) {
+        guard var identity = identity(id), var native = identity.native, native.trusted != on else { return }
+        native.trusted = on
+        identity.native = native
+        set(identity, for: id)
+    }
+
+    /// QA q1711 r3: the helper path an installed version declares (ExtensionHelperPath.declaredPath).
+    func declaredHelperPath(_ id: String, half: NativeHalf?) -> String? {
+        ExtensionHelperPath.declaredPath(appHelper: nativeHelper(id), half: half)
+    }
 }
 
 extension ManagedConfigProvider: ExtensionManagedConfig {
@@ -192,7 +262,7 @@ extension ExtensionRegistry {
     }
 
     /// #2658: a record's one grant set: its manifest's requests, then those only its added app's manifest makes.
-    func grantHolder(for r: ExtensionRecord, _ identities: ModeBIdentityStore? = nil) -> GrantHolder {
+    func grantHolder(for r: ExtensionRecord, _ identities: ModeBIdentityStore?) -> GrantHolder {   // #2733: the one-argument form is the core's
         let h = r.grantHolder
         guard let native = (identities ?? modeBIdentities).identity(r.id)?.native else { return h }
         return GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
@@ -237,19 +307,11 @@ extension ExtensionRegistry {
     /// #2658 (review 1): a Lua half arriving (install or update) over an added app with its own manifest. With an
     /// `[extension.native]` table its team and app/appex must match the identity recorded at add (as Add an App…
     /// checks, ModeBAddFlow.nativeMismatch); without one the halves join and the Trust step shows the union.
+    /// #2733: the body is the identities port's (ModeBIdentityStore.nativeHalfMismatch, above); the core throws it.
     func nativeHalfRefusal(_ loaded: LoadedExtension) -> ExtensionError? {
-        guard let identity = modeBIdentities.identity(loaded.id), identity.native != nil,
-              let half = loaded.manifest.extension.native,
-              let refusal = ModeBAddFlow.nativeMismatch(half, bundleID: identity.appBundleID, teamID: identity.teamID)
-        else { return nil }
-        return .nativeHalfMismatch(id: OutsideText.shown(loaded.id, max: 80), detail: refusal.detail)
+        modeBIdentities.nativeHalfMismatch(loaded).map { .nativeHalfMismatch(id: OutsideText.shown(loaded.id, max: 80), detail: $0) }
     }
 
-    /// #2658: the added app's manifest follows the record's trust; nothing when there is none or it already agrees.
-    func syncNativeTrust(_ id: String, _ on: Bool) {
-        guard var identity = modeBIdentities.identity(id), var native = identity.native, native.trusted != on else { return }
-        native.trusted = on
-        identity.native = native
-        modeBIdentities.set(identity, for: id)
-    }
+    /// #2658: the added app's manifest follows the record's trust (#2733: the body is the identities port's, syncTrust).
+    func syncNativeTrust(_ id: String, _ on: Bool) { modeBIdentities.syncTrust(id, on) }
 }

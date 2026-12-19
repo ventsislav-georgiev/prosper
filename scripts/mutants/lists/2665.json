@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "join-on-update-too",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "new": "        let joins = nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "join-without-app",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "new": "        let joins = old == nil\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "join-never",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "new": "        let joins = false && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "join-keeps-stored-trust",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            if ids.remove(loaded.id) != nil { persistTrusted(ids) }\n",
    "new": "            _ = ids\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "join-keeps-grants",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            auditDroppedGrants(loaded.id, grantStore.revokeAll(loaded.id), reason: Self.joinedReason)\n",
    "new": "",
    "expect": "killed",
@@ -44,15 +44,15 @@
   },
   {
    "name": "join-keeps-ledger-path",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "            ledgerPaths.clearUnlessHeld(loaded.id, grants: grantStore)\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "            ledgerPathClearing.clearUnlessHeld(loaded.id, grants: grantStore)\n",
    "new": "",
    "expect": "killed",
    "note": "testALuaHalfJoiningAnAppStartsWithNoGrant (path and stops)"
   },
   {
    "name": "join-no-notice",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            uninstallNotices = Array((uninstallNotices + [notice]).suffix(Self.maxUninstallNotices))\n",
    "new": "",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "notice-text",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            + \"grants were reset: it works again once the extension is trusted and its grants are switched on.\"\n",
    "new": "            + \"grants were kept: it works again once the extension is trusted and its grants are switched on.\"\n",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "notice-raw-title",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        \"\\(OutsideText.shown(title, max: 80))'s app was connected",
    "new": "        \"\\(title)'s app was connected",
    "expect": "killed",
@@ -188,7 +188,7 @@
   },
   {
    "name": "join-notice-not-recorded",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            lastJoinNotice = (loaded.id, notice)\n",
    "new": "",
    "expect": "killed",
@@ -196,7 +196,7 @@
   },
   {
    "name": "join-notice-not-reset",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        lastJoinNotice = nil   // #2665: only this install's join is reported\n",
    "new": "",
    "expect": "killed",
@@ -204,7 +204,7 @@
   },
   {
    "name": "join-notice-any-id",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        guard let n = lastJoinNotice, n.id == id else { return nil }\n",
    "new": "        guard let n = lastJoinNotice else { return nil }\n",
    "expect": "killed",
@@ -260,8 +260,8 @@
   },
   {
    "name": "join-keeps-native-trust",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "            syncNativeTrust(loaded.id, false)\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "            nativeIdentities.syncTrust(loaded.id, false)\n",
    "new": "",
    "expect": "killed",
    "note": "testUninstallingAnUntrustedJoinedLuaHalfLeavesTheNativeRecordUntrusted"

@@ -20,9 +20,9 @@ final class ProsperExtensionsTargetTests: XCTestCase {
 
     static let extensionsFiles = ["EngineExtensionHostServices.swift", "ExtensionAuditLog.swift", "ExtensionConfigOps.swift", "ExtensionGrants.swift",
                                   "ExtensionHTTP.swift", "ExtensionHostAPI.swift", "ExtensionHostServicesForwarding.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
-                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionPrefs.swift", "ExtensionSerialChain.swift",
+                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionPrefs.swift", "ExtensionRegistry.swift", "ExtensionSerialChain.swift",
                                   "ExtensionSettingsModel.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
-                                  "ManagedConfigOwner.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
+                                  "ManagedConfigOwner.swift", "MarketListingRefusal.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
                              "ExtensionGrantStore", "LoadedExtension", "ExtensionLoadError", "ExtensionLoader",
                              "SemanticVersion", "ExtensionManifest", "ManifestGrants", "ExtensionMeta", "HostRequirement",
@@ -43,7 +43,11 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                              "TimerScheduler", "TimerStore", "ManagedConfigOwner", "LaneCall", "ExtensionConfigOps",
                              "ExtensionLuaFeedReading", "ExtensionLuaFeedEntry", "ExtensionSerialChain", "ShellExit",
                              // #2746: the engine's working services, the forwarding port, prefs names and host.http.
-                             "EngineExtensionHostServices", "ExtensionHostServicesForwarding", "ExtensionPrefs", "ExtensionHTTP"]
+                             "EngineExtensionHostServices", "ExtensionHostServicesForwarding", "ExtensionPrefs", "ExtensionHTTP",
+                             // #2733: the registry core and its ports.
+                             "ExtensionRecord", "ExtensionError", "ExtensionInstallID", "AsyncExtensionRuntimes", "ExtensionRegistry",
+                             "ExtensionNativeIdentities", "NoNativeIdentities", "ExtensionManagedConfig", "ExtensionLedgerPathClearing",
+                             "NoLedgerPathClearing", "MarketListingRefusal"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.extensionsDir, includingPropertiesForKeys: nil)
@@ -90,7 +94,9 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         }
         XCTAssertEqual(homes["BoundedFileRead.swift"], ["BoundedFileRead"], "the bounded read is the kernel's")
         XCTAssertEqual(homes.values.flatMap { $0 }.sorted(), Self.movedTypes.sorted(), "each moved type declared once")
-        let registry = Self.code(try Self.source("Sources/ProsperApp/Extensions/ExtensionRegistry.swift"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Self.appDir.appendingPathComponent("Sources/ProsperApp/Extensions/ExtensionRegistry.swift").path),
+                       "#2733: the core left the app")
+        let registry = Self.code(try Self.source("Sources/ProsperExtensions/ExtensionRegistry.swift"))
         XCTAssertTrue(registry.contains("var grantHolder: GrantHolder"), "grantHolder stays next to ExtensionRecord")
     }
 
@@ -102,7 +108,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         // #2731: LuaRuntime (the Lua tier) and CryptoKit (ExtensionHost hashes a refused path for its notice set) joined.
         let allowed: Set<String> = ["Foundation", "os", "os.log", "ProsperEngineKernel", "ProsperExtensionKit", "TOMLDecoder",
                                     "LuaRuntime", "CryptoKit"]
-        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ExtensionRegistry|ExtensionRecord|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/
+        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.extensionsFiles.count, "the guard read ProsperExtensions")
         var imports: [String] = [], hits: [String] = [], publics: [String] = [], seen = 0, packaged = 0

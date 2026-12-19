@@ -25,35 +25,35 @@
   },
   {
    "name": "openlid-only",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if !enabled && wasEnabled && id == Self.openLidID { suspendRemoteWake(id: id) }",
    "new": "if !enabled && wasEnabled { suspendRemoteWake(id: id) }",
    "expect": "killed"
   },
   {
    "name": "was-enabled",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if !enabled && wasEnabled && id == Self.openLidID { suspendRemoteWake(id: id) }",
    "new": "if !enabled && id == Self.openLidID { suspendRemoteWake(id: id) }",
    "expect": "killed"
   },
   {
    "name": "no-disarm",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if !enabled && wasEnabled && id == Self.openLidID { suspendRemoteWake(id: id) }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "saved-setting-gate",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        guard services.prefGet(extensionID: id, key: \"remote_wake\") == \"true\" else { return }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "disarm-sends-on",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "await host.caffeinateSetRemoteWake(extensionID: id, enabled: false,",
    "new": "await host.caffeinateSetRemoteWake(extensionID: id, enabled: true,",
    "expect": "killed"

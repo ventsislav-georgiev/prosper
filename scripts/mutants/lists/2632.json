@@ -380,8 +380,8 @@
   },
   {
    "name": "q1711-r3-update-no-revoke",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "        if let helperBefore { revokeHelperIfChanged(loaded.id, before: helperBefore) }   // QA q1711 r3\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "        if let helperBefore { _ = Self.onHelperDeclared(self, loaded.id, helperBefore) }   // QA q1711 r3\n",
    "new": "",
    "expect": "killed",
    "note": "testALuaUpdateThatChangesTheHelperRevokesSystemHelper"

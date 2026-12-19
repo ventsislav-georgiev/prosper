@@ -1,58 +1,56 @@
-import ProsperExtensions
 import ProsperEngineKernel
 import CryptoKit
 import Foundation
 import LuaRuntime
 import os
-import ProsperCore
 import ProsperExtensionKit
 
 /// One installed extension's live state: its validated manifest, its disk
 /// location, whether it is enabled, and a lazily-created Lua runtime.
-final class ExtensionRecord {
-    let loaded: LoadedExtension
-    var enabled: Bool
+package final class ExtensionRecord {
+    package let loaded: LoadedExtension
+    package var enabled: Bool
     /// Whether the user has reviewed + trusted this extension. System extensions
     /// (shipped inside the signed bundle) are always trusted. A freshly installed
     /// user/market extension lands UNTRUSTED: its files sit on disk and its manifest
     /// is parsed for the list UI, but no contribution is routed and no Lua VM is ever
     /// spawned until the user inspects it and clicks Trust. The only attack surface
     /// is the download/extract code — see `ExtensionRegistry.trust`.
-    var trusted: Bool
+    package var trusted: Bool
     /// Whether the user has granted this extension the SYSTEM tier (host.shell, the
     /// coding-agent, destructive host.files.act) — an explicit, per-extension opt-in
     /// SEPARATE from Trust. System extensions are always privileged. A user/market
     /// extension is privileged ONLY if the user toggles it on (default off), so a
     /// trusted-but-not-privileged extension keeps the automation-only surface (today's
     /// behaviour). See `ExtensionRegistry.grantPrivilege`.
-    var privileged: Bool
+    package var privileged: Bool
     /// Created on first activation, torn down on disable/reset/reload.
-    var runtime: LuaRuntime?
+    package var runtime: LuaRuntime?
 
-    init(loaded: LoadedExtension, enabled: Bool, trusted: Bool, privileged: Bool = false) {
+    package init(loaded: LoadedExtension, enabled: Bool, trusted: Bool, privileged: Bool = false) {
         self.loaded = loaded
         self.enabled = enabled
         self.trusted = trusted
         self.privileged = privileged
     }
 
-    var id: String { loaded.id }
-    var manifest: ExtensionManifest { loaded.manifest }
-    var isSystem: Bool { loaded.isSystem }
+    package var id: String { loaded.id }
+    package var manifest: ExtensionManifest { loaded.manifest }
+    package var isSystem: Bool { loaded.isSystem }
 
     /// Eligible to route / activate: enabled AND trusted.
-    var isLive: Bool { enabled && trusted }
+    package var isLive: Bool { enabled && trusted }
 }
 
 /// #2687: the grants store's view of a record (from ExtensionGrants.swift, which moved to ProsperExtensions; the
 /// record stays in the app until the registry moves).
 extension ExtensionRecord {
-    var grantHolder: GrantHolder {
+    package var grantHolder: GrantHolder {
         GrantHolder(id: id, trusted: trusted, isSystem: isSystem, requested: manifest.requestedGrants)
     }
 }
 
-enum ExtensionError: Error, Equatable {
+package enum ExtensionError: Error, Equatable {
     case notFound(String)
     case cannotUninstallSystem(String)
     case cannotResetUserExtension(String)
@@ -69,7 +67,7 @@ enum ExtensionError: Error, Equatable {
     case marketVersionMismatch(id: String, listed: String, got: String)
     /// #919 S3: a downloaded package checked against its Marketplace listing (a kit, or listed as one) was refused. The id
     /// is stored as shown (OutsideText). `.versionMovedOn` is not a refusal of the content (RefusedUpdates.isRefusal).
-    case marketKitRefused(id: String, MarketListingRefusal)
+    case marketKitRefused(id: String, MarketListingRefusal)   // #2733: ProsperExtensions owns the refusal (the app names it by its kit-listing typealias)
     /// #919 S3: the listing a kit is checked against could not be loaded: nothing installed, a later try can pass.
     case marketListingUnavailable(id: String)
     /// An update's archive is a kit where the installed record is not, or the reverse: the id is stored as shown (OutsideText).
@@ -86,7 +84,7 @@ enum ExtensionError: Error, Equatable {
 
 extension ExtensionError: LocalizedError {
     /// Plain words for the two market refusals; every other case keeps nil, so it is shown as before.
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case let .marketVersionMismatch(id, listed, got):
             return "Not installed: the package's files declare version \"\(got)\", but the Marketplace lists version "
@@ -113,17 +111,22 @@ extension ExtensionError: LocalizedError {
 
 /// #1246: which manifest ids an extension may be installed under. The id becomes the folder name in the
 /// extensions folder, and the built-ins own their folder names and their ids.
-enum ExtensionInstallID {
+package enum ExtensionInstallID {
+    /// #2733: the kit id rule (KitValidator, ManagedConfigPaths.isValidID) an install id must pass. Inert: none passes
+    /// (nothing installs until the host sets its rule).
+    package nonisolated(unsafe) static var isValidKitID: (String) -> Bool = { _ in false }
+
     /// A refused install, with the reason in plain words (shown as is by the marketplace window).
-    struct Refused: LocalizedError, Equatable {
-        let reason: String
-        var errorDescription: String? { reason }
+    package struct Refused: LocalizedError, Equatable {
+        package let reason: String
+        package var errorDescription: String? { reason }
+        package init(reason: String) { self.reason = reason }
     }
 
     /// nil when an install under `id` may go ahead, else why not. Pure: the bundled folder names and ids come in
     /// as values. Names are compared ignoring case because the disk does.
-    static func refusal(_ id: String, bundledFolders: Set<String>, bundledIDs: Set<String>) -> String? {
-        // The kit id rule (KitValidator): one name of letters, digits, '.', '_' and '-', at most 128, not only dots.
+    package static func refusal(_ id: String, bundledFolders: Set<String>, bundledIDs: Set<String>) -> String? {
+        // The kit id rule (the app's kit validator): one name of letters, digits, '.', '_' and '-', at most 128, not only dots.
         guard isValidKitID(id), !id.allSatisfy({ $0 == "." }) else {
             return "Not installed: its id is not a single name of letters, digits, dots, dashes and underscores "
                 + "(at most 128 characters). Nothing was changed."
@@ -144,7 +147,7 @@ enum ExtensionInstallID {
     /// refused. An exact match is an update. `id` has passed refusal(), so it is a plain single name.
     /// `occupied`: the disk says the destination exists. Its fold table is wider than lowercased(), so with no exact
     /// name that is another extension's folder: refused, naming no folder.
-    static func caseRefusal(_ id: String, installed names: [String]?, occupied: Bool) -> String? {
+    package static func caseRefusal(_ id: String, installed names: [String]?, occupied: Bool) -> String? {
         guard let names else { return "Not installed: the extensions folder could not be read. Nothing was changed." }
         if names.contains(id) { return nil }
         if let other = names.first(where: { $0.lowercased() == id.lowercased() }) {
@@ -171,26 +174,34 @@ enum ExtensionInstallID {
 /// which blocks its lane via `awaitSync`) no longer head-of-line-blocks every other
 /// extension's timers/events/commands. The small cache/lane maps are guarded by a
 /// lock; each VM object is only ever used from its own lane.
-final class AsyncExtensionRuntimes: @unchecked Sendable {
+package final class AsyncExtensionRuntimes: @unchecked Sendable {
 
     /// Everything needed to (re)build one VM, captured on the MainActor side.
-    struct Spec: Sendable {
-        let extensionID: String
-        let entryURL: URL
-        let handler: String
-        let callTimeout: TimeInterval
+    package struct Spec: Sendable {
+        package let extensionID: String
+        package let entryURL: URL
+        package let handler: String
+        package let callTimeout: TimeInterval
         /// Bundled system extension → privileged host surface (shell/agent).
-        let privileged: Bool
+        package let privileged: Bool
         /// User has trusted this extension. Guarded in `callOnLane` as a chokepoint.
-        let trusted: Bool
+        package let trusted: Bool
         /// #870: owner of the extension's managed-config pieces (`host.config`).
-        var configOwner: ManagedConfigOwner? = nil
+        package var configOwner: ManagedConfigOwner? = nil
         /// #983: set only by deliverEvent for a host.fs.watch run; callOnLane drops the run once that watch is gone.
-        var fsWatch: FSWatchRun? = nil
+        package var fsWatch: FSWatchRun? = nil
         /// #1569: set only by callXref (an X-ray ref card's handler): a dropped call never starts, and its host waits go.
-        var lane: LaneCall? = nil
+        package var lane: LaneCall? = nil
         /// #2619: a person at this Mac started this call (invokeAsync's userAction): host.panel.open may then take the keys.
-        var userAction = false
+        package var userAction = false
+
+        package init(extensionID: String, entryURL: URL, handler: String, callTimeout: TimeInterval, privileged: Bool,
+                     trusted: Bool, configOwner: ManagedConfigOwner? = nil, fsWatch: FSWatchRun? = nil, lane: LaneCall? = nil,
+                     userAction: Bool = false) {
+            self.extensionID = extensionID; self.entryURL = entryURL; self.handler = handler; self.callTimeout = callTimeout
+            self.privileged = privileged; self.trusted = trusted; self.configOwner = configOwner; self.fsWatch = fsWatch
+            self.lane = lane; self.userAction = userAction
+        }
     }
 
     private let lock = NSLock()
@@ -207,9 +218,9 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// #2619: whether the call now running on each id's lane is a person's (Spec.userAction); written only on that lane.
     private var userActing: [String: Bool] = [:]     // guarded by `lock`
     private let services: ExtensionHostServices
-    private static let log = Logger(subsystem: "com.prosper.extensions", category: "async-runtime")
+    private static let log = EngineHost.current.log.logger(category: "async-runtime")   // #2733: com.prosper.extensions, as in the app (ProsperEngineLog.extensionsSubsystemCategories)
 
-    init(services: ExtensionHostServices) {
+    package init(services: ExtensionHostServices) {
         self.services = services
     }
 
@@ -227,11 +238,11 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// #930: called by the registry's teardown, on the main actor. Every invocation
     /// queued before it is refused if it has not started; one already running has its
     /// takes refused from now on, and releases again when it returns unless revived (see callOnLane).
-    func retire(id: String) { lock.lock(); epochs[id, default: 0] += 1; down.insert(id); cache[id] = nil; lock.unlock() }
+    package func retire(id: String) { lock.lock(); epochs[id, default: 0] += 1; down.insert(id); cache[id] = nil; lock.unlock() }
 
     /// #1238: the extension is live again (re-enable, reset, re-trust, reinstall): what is held under its id
     /// now belongs to the live generation, so an older call's late release must leave it alone.
-    func revive(id: String) { lock.lock(); down.remove(id); lock.unlock() }
+    package func revive(id: String) { lock.lock(); down.remove(id); lock.unlock() }
 
     /// #1238: true while the call running on `id`'s lane has not been retired. Read by the lane VM's
     /// gated host functions (ExtensionHost.isCurrent: every one outside retiredReads), on that lane.
@@ -257,7 +268,7 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// MainActor: the epoch is read and the job enqueued in the caller's turn, so no
     /// teardown can fall between the caller's isLive check and the lane.
     @MainActor
-    func invoke(_ spec: Spec, args: [String]) async -> String? {
+    package func invoke(_ spec: Spec, args: [String]) async -> String? {
         if case .returned(let out) = await answer(spec, args: args) { return out }
         return nil
     }
@@ -266,11 +277,11 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// one that never ran (untrusted, dropped) or threw (a Lua error, a missing handler, a spent budget).
     /// #2217: `superseded` is one that never ran because its extension was torn down after it was queued (the epoch
     /// guard in callOnLane); a caller may ask again on the new generation. invoke reads it as nil, as before.
-    enum Answer: Sendable, Equatable { case returned(String?), failed, superseded }
+    package enum Answer: Sendable, Equatable { case returned(String?), failed, superseded }
 
     /// `invoke`, telling a handler that returned nil apart from one that failed (invoke reads both as nil).
     @MainActor
-    func answer(_ spec: Spec, args: [String]) async -> Answer {
+    package func answer(_ spec: Spec, args: [String]) async -> Answer {
         let queued = epoch(spec.extensionID)
         let q = lane(for: spec.extensionID)
         return await withCheckedContinuation { (cont: CheckedContinuation<Answer, Never>) in
@@ -347,8 +358,8 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
         }
     }
 
-    func invalidate(id: String) { lock.lock(); cache[id] = nil; lock.unlock() }
-    func invalidateAll() { lock.lock(); cache.removeAll(); lock.unlock() }
+    package func invalidate(id: String) { lock.lock(); cache[id] = nil; lock.unlock() }
+    package func invalidateAll() { lock.lock(); cache.removeAll(); lock.unlock() }
 }
 
 /// Discovers, validates, and routes to extensions. Static-first + lazy: every
@@ -356,46 +367,49 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
 /// each extension's Lua VM is spawned only when one of its triggers fires.
 /// See docs/ADR-002-extensibility.md.
 @MainActor
-final class ExtensionRegistry: ObservableObject {
+package final class ExtensionRegistry: ObservableObject {
 
     /// All discovered extensions, system first, in discovery order.
-    @Published private(set) var records: [ExtensionRecord] = []
+    @Published package private(set) var records: [ExtensionRecord] = []
 
     /// #984: a folder the last discover() could not load: its name as shown (OutsideText) and the plain reason.
-    struct RefusedFolder: Equatable, Sendable {
-        let folder: String
-        let reason: String
-        let directory: URL
+    package struct RefusedFolder: Equatable, Sendable {
+        package let folder: String
+        package let reason: String
+        package let directory: URL
+        package init(folder: String, reason: String, directory: URL) {
+            self.folder = folder; self.reason = reason; self.directory = directory
+        }
     }
-    static let maxRefused = 20, refusedNameMax = 80
+    package static let maxRefused = 20, refusedNameMax = 80
     /// #984: the first `maxRefused` folders the last discover() refused, in discovery order.
-    @Published private(set) var refused: [RefusedFolder] = []
+    @Published package private(set) var refused: [RefusedFolder] = []
 
     private let systemDir: URL?
     private let userDir: URL
     /// Pristine copies of system extensions, used by `reset(id:)`.
     private let systemPristineDir: URL?
-    let hostVersion: String
-    let defaults: UserDefaults   // #2732: internal, ExtensionRegistry+App.swift reads it
+    package let hostVersion: String
+    package let defaults: UserDefaults   // #2732: internal, ExtensionRegistry+App.swift reads it
     /// Native capabilities exposed to extensions via `host.*`.
     private let services: ExtensionHostServices
     private let callTimeout: TimeInterval
     /// Off-main VM lane for commands that call async host APIs (http/llm/shell).
     private let asyncRuntimes: AsyncExtensionRuntimes
-    private let log = Logger(subsystem: "com.prosper.app", category: "extensions")
+    private let log = EngineHost.current.log.logger(category: "extensions")
 
     /// #1146: instruction budgets for the Lua this registry runs on the MAIN thread (the MainActor VM). A spent
     /// call holds the UI for its whole budget: about 7 ms per million instructions of plain Lua, up to ~55 ms for
     /// allocation-heavy code (measured 2026-11; the 10,000,000 default was 74-550 ms). A call made from inside a
     /// host function runs on what is left of its outer call's budget (#1154). The event-tap dispatch has its own.
-    enum MainThreadBudget {
+    package enum MainThreadBudget {
         /// The VM's ceiling: the host bootstraps and the entry chunk when the VM is made (`run` takes no budget).
-        static let load: Int32 = 500_000
+        package static let load: Int32 = 500_000
         /// A command handler (invokeSync: the launcher's calc and units on each keystroke).
-        static let command: Int32 = 500_000
+        package static let command: Int32 = 500_000
         /// A bare function call (callExtensionString's default): snippet placeholders and the event-tap probe.
         /// Higher than a command because the probe runs a whole Hammerspoon config (~98 per binding line).
-        static let call: Int32 = 1_000_000
+        package static let call: Int32 = 1_000_000
     }
 
     private static let disabledKey = "disabledExtensionIDs"
@@ -406,19 +420,19 @@ final class ExtensionRegistry: ObservableObject {
     private static let trustedKey = "trustedExtensionIDs"
     private static let privilegedKey = "privilegedExtensionIDs"
     /// #726: "Allow on iPhone" — [extension id: phoneApprovalHash at approval].
-    static let phoneApprovedKey = "phoneApprovedExtensions"
+    package static let phoneApprovedKey = "phoneApprovedExtensions"
 
     /// Command routing: id → record, plus an ordered list carrying compiled
     /// `match` regexes for query-prefix dispatch.
     private var commandByID: [String: (record: ExtensionRecord, command: CommandContribution)] = [:]
     private var matchRoutes: [(regex: NSRegularExpression, command: CommandContribution, record: ExtensionRecord)] = []
 
-    init(
+    package init(
         systemDir: URL? = nil,
         userDir: URL = ExtensionRegistry.defaultUserDir,
         hostVersion: String = ExtensionRegistry.inertHostVersion,
         defaults: UserDefaults = AppDefaults.store,
-        services: ExtensionHostServices = LiveExtensionHostServices.shared,
+        services: ExtensionHostServices,   // #2733: no default in the target; the app passes LiveExtensionHostServices.shared
         callTimeout: TimeInterval = ExtensionHost.defaultCallTimeout
     ) {
         self.systemDir = systemDir
@@ -431,7 +445,7 @@ final class ExtensionRegistry: ObservableObject {
         self.asyncRuntimes = AsyncExtensionRuntimes(services: services)
     }
 
-    static var defaultUserDir: URL {
+    package static var defaultUserDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/prosper/extensions")
     }
 
@@ -480,7 +494,7 @@ final class ExtensionRegistry: ObservableObject {
     /// without a full validating load (used by seeding to compare versions).
     /// Static and internal so ExtensionManifestVersionTests can call it without a registry;
     /// reads through `ExtensionLoader.readManifest` so an oversized file is never read whole (QA 787 F1).
-    static func manifestVersion(at dir: URL) -> SemanticVersion? {
+    package static func manifestVersion(at dir: URL) -> SemanticVersion? {
         let toml = dir.appendingPathComponent("extension.toml")
         guard let text = try? ExtensionLoader.readManifest(toml) else { return nil }
         for line in text.split(whereSeparator: \.isNewline) {
@@ -509,7 +523,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #1794: folder name -> id of a built-in that was seeded into userDir by an older release and no longer ships
     /// (Violet became Royal Purple; ThemeStore.renamedThemeIDs moves its users).
-    static let retiredBuiltIns = ["theme-violet": "com.prosper.theme.violet"]
+    package static let retiredBuiltIns = ["theme-violet": "com.prosper.theme.violet"]
 
     /// #1246: bundled folder name -> the id its pristine copy declares. A pristine copy that does not load is left out.
     private func bundledIDsByFolder() -> [String: String] {
@@ -526,7 +540,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// (Re)scan the editable userDir (after seeding from pristine), parse +
     /// validate manifests, and rebuild the routing table. Safe to call repeatedly.
-    func discover() {
+    package func discover() {
         recoverInstallLeftovers()   // before the seed: a built-in's own copy comes back before a refresh is weighed
         seedSystemExtensions()
         let bundledIDs = bundledIDsByFolder()
@@ -578,8 +592,11 @@ final class ExtensionRegistry: ObservableObject {
             }
             seen.insert(loaded.id)
             if !loaded.isSystem {
-                for w in (loaded.manifest.contributes?.phoneWarnings ?? []) + (loaded.manifest.contributes?.settingsSectionWarnings ?? [])
-                    + (loaded.manifest.contributes?.viewWarnings ?? []) + loaded.manifest.grantWarnings {   // #2624
+                let phoneWarnings: [String] = loaded.manifest.contributes?.phoneWarnings ?? []
+                let sectionWarnings: [String] = loaded.manifest.contributes?.settingsSectionWarnings ?? []
+                let viewWarnings: [String] = Self.viewWarnings(loaded)
+                let warnings: [String] = phoneWarnings + sectionWarnings + viewWarnings + loaded.manifest.grantWarnings
+                for w in warnings {   // #2624
                     log.warning("extension \(loaded.id, privacy: .public): \(w, privacy: .public)")
                 }
             }
@@ -615,7 +632,7 @@ final class ExtensionRegistry: ObservableObject {
         }
 
         // #1542: before any extension runs, so a dotted key saved before the key change reads back.
-        LiveExtensionHostServices.migrateDottedPrefKeys(ids: found.map(\.id), in: defaults)
+        ExtensionPrefs.migrateDottedPrefKeys(ids: found.map(\.id), in: defaults)
         records = found
         refused = refusedFound
         dropStalePhoneApprovals()
@@ -630,21 +647,21 @@ final class ExtensionRegistry: ObservableObject {
     /// `records`: the runner's web-search rows (`fallbackRows`) and inline snippet
     /// expansion (`SnippetExpander`). Refreshed in `rebuildRoutes`, which every
     /// discover / enable / disable / trust change runs. False until `discover()`.
-    private(set) var fallbackSearchLive = false
-    private(set) var snippetsLive = false
+    package private(set) var fallbackSearchLive = false
+    package private(set) var snippetsLive = false
 
     /// #1564 (X7): the live extensions' `[[contributes.xrefs]]` rules. Rebuilt with the routes, so discover (reload),
     /// enable, disable, trust and untrust each bump `rulesVersion`; an X-ray memo keyed on it never outlives a rule set.
     /// #2732: the contributions as declared; the compiled rules (`xrefRules`) are the app's (ExtensionRegistry+App.swift).
-    private(set) var xrefContributions: [(id: String, xrefs: XrefList?)] = []
-    private(set) var rulesVersion = 0
+    package private(set) var xrefContributions: [(id: String, xrefs: XrefList?)] = []
+    package private(set) var rulesVersion = 0
 
     private func rebuildRoutes() {
         xrefContributions = records.filter(\.isLive).map { ($0.id, $0.manifest.contributes?.xrefs) }
         rulesVersion &+= 1
         Self.onXrefContributions(self, xrefContributions)
-        fallbackSearchLive = record(id: FallbackSearchStore.extensionID)?.isLive ?? false
-        snippetsLive = record(id: SnippetStore.extensionID)?.isLive ?? false
+        fallbackSearchLive = Self.fallbackSearchID.flatMap { record(id: $0) }?.isLive ?? false   // #2733: the app sets the id
+        snippetsLive = Self.snippetsID.flatMap { record(id: $0) }?.isLive ?? false
         reconcileLuaFeeds()   // #2622: enable, load and trust register; disable, uninstall and untrust unregister
         cachedCommandEntries = nil   // live command set changed → drop discovery memo
         commandByID.removeAll(keepingCapacity: true)
@@ -665,12 +682,12 @@ final class ExtensionRegistry: ObservableObject {
     /// #2622: the live extensions' holders and feed subscriptions (ExtensionLuaFeeds) as the records are now. A
     /// push reaches the extension's own `[[contributes.events]]` handlers for that event, on its lane, through the
     /// same path as panel.action (deliverPanelEvent). Nothing when the services have no feeds (rows, minimal hosts).
-    func reconcileLuaFeeds() {
+    package func reconcileLuaFeeds() {
         guard let feeds = services.luaFeeds else { return }
         let entries = records.filter(\.isLive).map { r in
             // #2658: one record, one grant set: the union with its added app's manifest
-            ExtensionLuaFeeds.Entry(holder: grantHolder(for: r),
-                                    events: ExtensionLuaFeeds.feedEvents(r.manifest.contributes?.allEvents ?? []))
+            ExtensionLuaFeedEntry(holder: grantHolder(for: r),
+                                  events: Self.luaFeedEvents(r.manifest.contributes?.allEvents ?? []))
         }
         // #2660: awaited here, one push at a time on the extension's lane, so the handlers see the hub's order.
         feeds.reconcile(entries) { [weak self] id, event, json in
@@ -687,7 +704,7 @@ final class ExtensionRegistry: ObservableObject {
     /// no allocations beyond one NSRange, no regex compilation (done once in
     /// `rebuildRoutes`), no trust/enabled checks (untrusted/disabled extensions are
     /// absent from `matchRoutes`). See `testRoutePerformance`: < 1ms over 200 routes.
-    func route(query: String) -> (record: ExtensionRecord, command: CommandContribution)? {
+    package func route(query: String) -> (record: ExtensionRecord, command: CommandContribution)? {
         let range = NSRange(query.startIndex..<query.endIndex, in: query)
         for r in matchRoutes where r.regex.firstMatch(in: query, range: range) != nil {
             return (r.record, r.command)
@@ -695,7 +712,7 @@ final class ExtensionRegistry: ObservableObject {
         return nil
     }
 
-    func command(id: String) -> (record: ExtensionRecord, command: CommandContribution)? {
+    package func command(id: String) -> (record: ExtensionRecord, command: CommandContribution)? {
         commandByID[id]
     }
 
@@ -705,7 +722,7 @@ final class ExtensionRegistry: ObservableObject {
     /// verb is fully typed — general discovery for every launcher extension, not a
     /// base64 special case. Pure lookup; does not spawn the Lua VM. Title-prefix
     /// matches rank ahead of keyword-only matches.
-    func launcherMatches(query: String) -> [CommandContribution] {
+    package func launcherMatches(query: String) -> [CommandContribution] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard q.count >= 2 else { return [] }
         var titleHits: [CommandContribution] = []
@@ -726,32 +743,37 @@ final class ExtensionRegistry: ObservableObject {
 
     /// A manifest-declared runner-mode trigger: the leading prefix that locks the
     /// universal launcher into an extension command, plus the chip label/icon.
-    struct ModeTriggerSpec: Sendable, Equatable {
-        let prefix: String
-        let commandID: String
-        let title: String
-        let icon: String
+    package struct ModeTriggerSpec: Sendable, Equatable {
+        package let prefix: String
+        package let commandID: String
+        package let title: String
+        package let icon: String
         /// Display name of the contributing extension, used to disambiguate
         /// identically-titled commands in the shortcut target picker (e.g. several
         /// "Run Shell" commands → "Run Shell · gh-acme"). Empty for dynamic
         /// triggers whose titles are already unique (a quickdir's own name).
-        var extensionTitle: String = ""
+        package var extensionTitle: String = ""
         /// Opaque argument carried into the locked mode (e.g. which quickdir a
         /// dynamic prefix selects). nil for ordinary manifest triggers.
-        var arg: String? = nil
+        package var arg: String? = nil
+
+        package init(prefix: String, commandID: String, title: String, icon: String, extensionTitle: String = "", arg: String? = nil) {
+            self.prefix = prefix; self.commandID = commandID; self.title = title; self.icon = icon
+            self.extensionTitle = extensionTitle; self.arg = arg
+        }
     }
 
     /// Provider of runtime mode triggers contributed by an extension from its own
     /// data (not the static manifest) — e.g. quickdirs giving each configured
     /// directory its own activation prefix. Set by the app; consulted live in
     /// `modeTriggers()` so edits take effect without a rescan.
-    var dynamicModeProvider: (@MainActor () -> [ModeTriggerSpec])?
+    package var dynamicModeProvider: (@MainActor () -> [ModeTriggerSpec])?
 
     /// Runner-mode triggers contributed by enabled extensions (manifest `prefix`)
     /// plus any dynamic triggers from `dynamicModeProvider`, longest-prefix-first
     /// so a more specific trigger wins over a shorter overlap. This is what lets
     /// extensions surface as labelled modes without host edits.
-    func modeTriggers() -> [ModeTriggerSpec] {
+    package func modeTriggers() -> [ModeTriggerSpec] {
         var out: [ModeTriggerSpec] = []
         for record in records where record.isLive {
             for command in record.manifest.contributes?.allCommands ?? [] {
@@ -777,26 +799,32 @@ final class ExtensionRegistry: ObservableObject {
     /// title — so typing an extension's name ("translate", "openlid") or any
     /// keyword ("lid", "awake") surfaces all of its commands as ranked rows, not
     /// just the ones whose `prefix`/`match` the user happens to remember.
-    struct CommandSearchEntry: Sendable, Equatable {
-        let commandID: String
-        let title: String
-        let icon: String
-        let extensionTitle: String
+    package struct CommandSearchEntry: Sendable, Equatable {
+        package let commandID: String
+        package let title: String
+        package let icon: String
+        package let extensionTitle: String
         /// Opens its own window on select (vs entering an inline mode). The
         /// run-immediately-vs-wait-for-input choice for inline commands is re-read
         /// from the command (`runs_on_select`) in the runner, not carried here.
-        let launchesWindow: Bool
+        package let launchesWindow: Bool
         /// Lowercased match text (title + keywords + extension name/title).
-        let haystack: String
+        package let haystack: String
         /// Tie-break length (command title), so a long keyword list doesn't sink it.
-        let tieLen: Int
+        package let tieLen: Int
+
+        package init(commandID: String, title: String, icon: String, extensionTitle: String, launchesWindow: Bool,
+                     haystack: String, tieLen: Int) {
+            self.commandID = commandID; self.title = title; self.icon = icon; self.extensionTitle = extensionTitle
+            self.launchesWindow = launchesWindow; self.haystack = haystack; self.tieLen = tieLen
+        }
     }
 
     /// Built-in commands answered by dedicated `RunnerOutcome` cases — never
     /// surfaced as discovery rows (you don't "open" the calc engine) and never
     /// re-dispatched by the generic extension step. Single source of truth shared
     /// with `CommandRouter`'s generic-dispatch guard.
-    nonisolated static let dedicatedCommandIDs: Set<String> =
+    package nonisolated static let dedicatedCommandIDs: Set<String> =
         ["calc.eval", "unit.convert", "currency.convert"]
 
     /// All live extension commands flattened for the discovery search (see
@@ -810,7 +838,7 @@ final class ExtensionRegistry: ObservableObject {
     /// first build — no repeated string-join + lowercase allocation on the main
     /// actor. Measured: 300 commands rebuild in ~0.3ms (debug); cache hit is free.
     private var cachedCommandEntries: [CommandSearchEntry]?
-    func commandSearchEntries() -> [CommandSearchEntry] {
+    package func commandSearchEntries() -> [CommandSearchEntry] {
         if let cachedCommandEntries { return cachedCommandEntries }
         var out: [CommandSearchEntry] = []
         for record in records where record.isLive {
@@ -842,7 +870,7 @@ final class ExtensionRegistry: ObservableObject {
     /// (never on the per-keystroke hot path).
     /// #1176, the bound of one lookup: each handler runs on its own call budget (activation first: three load budgets, one each for the
     /// two host bootstraps and the entry chunk, a fixed count), so a lookup costs at most 3 x load + call per live extension that declares `name`, wherever it sits in the order.
-    func resolvePlaceholder(name: String, raw: String) -> String? {
+    package func resolvePlaceholder(name: String, raw: String) -> String? {
         let lower = name.lowercased()
         for record in records where record.isLive {
             for p in record.manifest.contributes?.allPlaceholders ?? []
@@ -857,7 +885,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Lua handler global for a command id: non-alphanumerics → '_'
     /// ("calc.eval" → "calc_eval"). See Resources/extensions/*/init.lua.
-    static func handlerName(for commandID: String) -> String {
+    package static func handlerName(for commandID: String) -> String {
         String(commandID.map { ($0.isLetter || $0.isNumber) ? $0 : "_" })
     }
 
@@ -867,7 +895,7 @@ final class ExtensionRegistry: ObservableObject {
     /// SYNCHRONOUS — safe only for commands that do NOT call async host APIs
     /// (calc/unit/base64/emoji/meta). Commands that call `host.llm`/`host.shell`
     /// must use the off-main async lane so the bridge cannot block the caller.
-    func invokeSync(commandID: String, query: String) -> String? {
+    package func invokeSync(commandID: String, query: String) -> String? {
         guard let (record, command) = command(id: commandID), record.isLive else { return nil }
         do {
             let rt = try activate(record)
@@ -890,20 +918,20 @@ final class ExtensionRegistry: ObservableObject {
     /// #2619: no person at this Mac started this call (a phone run, an agent's run, a listing): host.panel.open
     /// stays quiet. Also CommandExtensionHost's requirement (ProsperCore PlatformServices), which a defaulted
     /// third parameter would not meet.
-    func invokeAsync(commandID: String, query: String) async -> String? {
+    package func invokeAsync(commandID: String, query: String) async -> String? {
         await invokeAsync(commandID: commandID, query: query, userAction: false)
     }
 
     /// #2619: `userAction` is true only when a person at this Mac started the call (the palette, a hotkey, a click);
     /// only then may host.panel.open take the keys.
-    func invokeAsync(commandID: String, query: String, userAction: Bool) async -> String? {
+    package func invokeAsync(commandID: String, query: String, userAction: Bool) async -> String? {
         guard let (record, command) = command(id: commandID) else { return nil }
         return await invokeAsync(record, command, query: query, userAction: userAction)
     }
 
     /// #726: `record`'s own `command`, never through the last-writer-wins route table, so
     /// another extension declaring the same command id can't stand in for it.
-    func invokeAsync(_ record: ExtensionRecord, _ command: CommandContribution, query: String,
+    package func invokeAsync(_ record: ExtensionRecord, _ command: CommandContribution, query: String,
                      userAction: Bool = false) async -> String? {
         guard record.isLive else { return nil }
         var spec = AsyncExtensionRuntimes.Spec(
@@ -922,7 +950,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Render a `mode = "view"` command on the OFF-MAIN async lane (for views
     /// that call async host APIs). #1170: the only view render; the synchronous twin had no caller.
-    func renderViewAsync(commandID: String, query: String = "") async -> ExtensionViewNode? {
+    package func renderViewAsync(commandID: String, query: String = "") async -> ExtensionViewNode? {
         guard let (_, command) = command(id: commandID), command.mode == .view else { return nil }
         guard let json = await invokeAsync(commandID: commandID, query: query) else { return nil }
         do {
@@ -935,7 +963,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Dispatch a UI action on the OFF-MAIN async lane. The handler may call
     /// async host APIs (http/llm/shell); the panel shows a spinner meanwhile.
-    func dispatchActionAsync(
+    package func dispatchActionAsync(
         commandID: String, actionID: String, value: String?, formValues: [String: String]
     ) async -> ExtensionViewNode? {
         guard let (record, command) = command(id: commandID), record.isLive else { return nil }
@@ -957,7 +985,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// (record, section) for every enabled extension section with `placement`
     /// ("sidebar" | "inline"). Pure lookup; does not spawn a VM.
-    func settingsSections(placement: String) -> [(record: ExtensionRecord, section: SettingsSection)] {
+    package func settingsSections(placement: String) -> [(record: ExtensionRecord, section: SettingsSection)] {
         var out: [(ExtensionRecord, SettingsSection)] = []
         for record in records where record.isLive {
             for section in record.manifest.contributes?.allSettingsSections ?? []
@@ -969,10 +997,10 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// #918 S5: the enabled kits (a `[contributes.kit]` table), trusted or not, in the registry's order: one Settings tab each.
-    var kitRecords: [ExtensionRecord] { records.filter { $0.enabled && $0.manifest.contributes?.kit != nil } }
+    package var kitRecords: [ExtensionRecord] { records.filter { $0.enabled && $0.manifest.contributes?.kit != nil } }
 
     /// Locate a specific (record, section) by ids.
-    func settingsSection(extensionID: String, sectionID: String) -> (ExtensionRecord, SettingsSection)? {
+    package func settingsSection(extensionID: String, sectionID: String) -> (ExtensionRecord, SettingsSection)? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
         guard let section = (record.manifest.contributes?.allSettingsSections ?? [])
             .first(where: { $0.id == sectionID }) else { return nil }
@@ -981,7 +1009,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Tier B: render a dynamic section via the extension's `settings_render`
     /// handler on the async lane. Returns the decoded tree, or nil (nothing to show and a failure alike).
-    func renderSettingsAsync(extensionID: String, sectionID: String,
+    package func renderSettingsAsync(extensionID: String, sectionID: String,
                              state: String = "{}") async -> SettingsUI? {
         if case .ui(let ui) = await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state) {
             return ui
@@ -992,13 +1020,13 @@ final class ExtensionRegistry: ObservableObject {
     /// #2213: a dynamic section's render as the pane shows it: a page, nothing (settings_render ran and returned nil),
     /// or a failure (the extension is not live, the handler is missing, threw, ran out of budget or was refused, or
     /// its answer is not a settings tree). The reason is fixed text: a Lua error can carry paths and long text.
-    enum SettingsRender: Equatable { case ui(SettingsUI), nothing, failed(String) }
-    static let renderFailed = "Couldn't load this section"
+    package enum SettingsRender: Equatable { case ui(SettingsUI), nothing, failed(String) }
+    package static let renderFailed = "Couldn't load this section"
 
     /// #2217: settings_render asks put on the lane (a superseded ask's one retry counts again). Read by tests.
-    private(set) var settingsRenderAsks = 0
+    package private(set) var settingsRenderAsks = 0
 
-    func renderSettingsResult(extensionID: String, sectionID: String, state: String = "{}") async -> SettingsRender {
+    package func renderSettingsResult(extensionID: String, sectionID: String, state: String = "{}") async -> SettingsRender {
         await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state, retry: true)
     }
 
@@ -1026,7 +1054,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Tier B: dispatch a settings interaction to `settings_action`; returns the
     /// next tree (nil → caller keeps the current one / re-renders).
-    func dispatchSettingsActionAsync(extensionID: String, sectionID: String,
+    package func dispatchSettingsActionAsync(extensionID: String, sectionID: String,
                                      actionID: String, value: String?,
                                      formValues: [String: String]) async -> SettingsUI? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
@@ -1049,7 +1077,7 @@ final class ExtensionRegistry: ObservableObject {
     /// transform synchronously (cheap, on-device string work — base64, hex, …).
     /// Returns nil to decline (missing extension / error), which the UI treats as
     /// an empty pane.
-    func callExtensionString(extensionID: String, function: String, arg: String,
+    package func callExtensionString(extensionID: String, function: String, arg: String,
                              budget: Int32 = MainThreadBudget.call) -> String? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
         do {
@@ -1064,7 +1092,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Call a global Lua function in an extension on the OFF-MAIN async lane and
     /// decode its result as a component tree (for host-window button actions that
     /// may touch async host APIs). Returns nil to decline / on bad JSON.
-    func callExtensionViewAsync(extensionID: String, function: String, args: [String]) async -> ExtensionViewNode? {
+    package func callExtensionViewAsync(extensionID: String, function: String, args: [String]) async -> ExtensionViewNode? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
         let spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id,
@@ -1081,7 +1109,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Call a global Lua function on the OFF-MAIN async lane and return its RAW
     /// string result (no view decoding). Used by the unified launcher search to
     /// pull ranked bookmark rows as JSON without building a component tree.
-    func callExtensionStringAsync(extensionID: String, function: String, args: [String]) async -> String? {
+    package func callExtensionStringAsync(extensionID: String, function: String, args: [String]) async -> String? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
         let spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id,
@@ -1097,7 +1125,7 @@ final class ExtensionRegistry: ObservableObject {
     /// #1569 (X7 c, v2.1 7.3): an xref rule's handler on its extension's lane, `arg` its one JSON string argument.
     /// The handler's string (its JSON result) or nil: no handler, not live, dropped, failed (`call.failed`), or nil.
     /// #2732: the rule's extension and handler name (`callXref(_ rule:)` in ExtensionRegistry+App.swift passes them).
-    func callXref(extensionID: String, handler: String?, arg: String, call: LaneCall) async -> String? {
+    package func callXref(extensionID: String, handler: String?, arg: String, call: LaneCall) async -> String? {
         guard let handler, let record = record(id: extensionID), record.isLive else { return nil }
         var spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id, entryURL: record.loaded.entryURL, handler: handler, callTimeout: callTimeout,
@@ -1113,7 +1141,7 @@ final class ExtensionRegistry: ObservableObject {
     /// serialized (host-enforced single-flight — the one invariant the stateless
     /// model needs so per-event load-modify-write on `host.prefs` can't race).
     /// `payloadJSON` is the event arg the handler decodes via `host.json`.
-    func deliverEvent(extensionID: String, handler: String, payloadJSON: String, fsWatch: FSWatchRun? = nil) async {
+    package func deliverEvent(extensionID: String, handler: String, payloadJSON: String, fsWatch: FSWatchRun? = nil) async {
         guard let record = record(id: extensionID), record.isLive else { return }
         let spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id, entryURL: record.loaded.entryURL,
@@ -1124,7 +1152,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// (extensionID, handler) for every enabled extension subscribing to `event`
     /// via `[[contributes.events]]`. Pure lookup; does not spawn a VM.
-    func eventSubscribers(_ event: String) -> [(extensionID: String, handler: String)] {
+    package func eventSubscribers(_ event: String) -> [(extensionID: String, handler: String)] {
         var out: [(String, String)] = []
         for record in records where record.isLive {
             for sub in record.manifest.contributes?.allEvents ?? [] where sub.event == event {
@@ -1136,7 +1164,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Broadcast a native event (battery/network/wake/lid/app/url) to every
     /// subscriber. Each delivery is serialized per extension by the async lane.
-    func broadcastEvent(_ event: String, payloadJSON: String = "{}") {
+    package func broadcastEvent(_ event: String, payloadJSON: String = "{}") {
         for sub in eventSubscribers(event) {
             Task { await self.deliverEvent(extensionID: sub.extensionID,
                                            handler: sub.handler, payloadJSON: payloadJSON) }
@@ -1145,7 +1173,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// True when any enabled extension subscribes to `event` — lets native watchers
     /// stay dormant until something actually wants the event.
-    func hasSubscribers(_ event: String) -> Bool {
+    package func hasSubscribers(_ event: String) -> Bool {
         for record in records where record.isLive {
             if (record.manifest.contributes?.allEvents ?? []).contains(where: { $0.event == event }) {
                 return true
@@ -1158,7 +1186,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Return the extension's runtime, creating + loading its entry script on
     /// first use. Host API wiring is layered on in task #22.
-    func activate(_ record: ExtensionRecord) throws -> LuaRuntime {
+    package func activate(_ record: ExtensionRecord) throws -> LuaRuntime {
         // Single chokepoint: never spawn a VM for an untrusted extension, even if a
         // caller reached here without going through the routing table.
         guard record.trusted else { throw ExtensionError.untrusted(record.id) }
@@ -1180,26 +1208,26 @@ final class ExtensionRegistry: ObservableObject {
 
     // MARK: - Management
 
-    func record(id: String) -> ExtensionRecord? { records.first { $0.id == id } }
+    package func record(id: String) -> ExtensionRecord? { records.first { $0.id == id } }
 
     // MARK: - Resident event-tap VM support (EventTapHost)
 
     /// True if the extension opted into a resident keystroke-path VM via
     /// `[extension.host] event_taps = true`. Pure manifest read.
-    func manifestDeclaresEventTaps(_ id: String) -> Bool {
+    package func manifestDeclaresEventTaps(_ id: String) -> Bool {
         record(id: id)?.manifest.extension.host.event_taps == true
     }
 
     /// Live extensions that opted into resident event-tap VMs. Almost always 0 or 1
     /// (the hammerspoon-compat shim). Order is records order (deterministic).
-    func eventTapExtensionIDs() -> [String] {
+    package func eventTapExtensionIDs() -> [String] {
         records.filter { $0.isLive && $0.manifest.extension.host.event_taps == true }.map(\.id)
     }
 
     /// Drop an extension's resident VM to free its lua_State + memory. The next
     /// call re-activates lazily. Used by EventTapHost when an ext stops needing
     /// its event-tap VM (disabled, or its config registers no running tap).
-    func deactivateRuntime(_ id: String) {
+    package func deactivateRuntime(_ id: String) {
         record(id: id)?.runtime = nil
     }
 
@@ -1207,34 +1235,34 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #2619: true while invokeSync runs a command on the main VM (a person's action), read by that VM's
     /// host.panel.open through ExtensionHost.userAction.
-    private(set) var mainUserAction = false
+    package private(set) var mainUserAction = false
 
     /// #2619: closes every panel of an extension, with no event (ExtensionPanels.closeAll). Called by disable, untrust
     /// and uninstall; not by a reload (reinstall over the same id, reset, rescan), which keeps the window for the next
     /// update. Set by AppDelegate; nil (rows that do not exercise it) closes nothing.
-    var panelCloser: (@MainActor (_ extensionID: String) -> Void)?
+    package var panelCloser: (@MainActor (_ extensionID: String) -> Void)?
 
     /// #2619: runs at the end of every discover (launch, rescan, install, reset), once the new records are in place.
     /// AppDelegate points it at ExtensionPanels.reconcile; nil does nothing.
-    var onDiscovered: (@MainActor () -> Void)?
+    package var onDiscovered: (@MainActor () -> Void)?
 
     /// #2619: the view `viewID` of `extensionID` while that extension is live (enabled and trusted); nil otherwise.
     /// ExtensionPanels resolves every host.panel.* call and hotkey through this.
-    func panelView(extensionID: String, viewID: String) -> ViewContribution? {
+    package func panelView(extensionID: String, viewID: String) -> ViewContribution? {
         guard let record = record(id: extensionID), record.isLive else { return nil }
         return record.manifest.contributes?.allViews.first { $0.id == viewID }
     }
 
     /// #2619: the handlers `extensionID` subscribes to `event` with (`[[contributes.events]]`), in manifest order;
     /// none unless it is live. Only that extension: a panel's events never reach another one.
-    func panelEventHandlers(extensionID: String, event: String) -> [String] {
+    package func panelEventHandlers(extensionID: String, event: String) -> [String] {
         guard let record = record(id: extensionID), record.isLive else { return [] }
         return (record.manifest.contributes?.allEvents ?? []).filter { $0.event == event }.map(\.handler)
     }
 
     /// #2619: `panel.action` / `panel.closed` through the v1 event path: each of the owning extension's handlers for
     /// `event`, in turn on its lane, with the JSON payload.
-    func deliverPanelEvent(extensionID: String, event: String, payloadJSON: String) async {
+    package func deliverPanelEvent(extensionID: String, event: String, payloadJSON: String) async {
         for handler in panelEventHandlers(extensionID: extensionID, event: event) {
             await deliverEvent(extensionID: extensionID, handler: handler, payloadJSON: payloadJSON)
         }
@@ -1243,7 +1271,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Fired after an extension's enabled state changes, so the host can reconcile
     /// side effects — notably model residency (an LLM extension toggling on/off
     /// changes whether the local model must stay loaded). Set by AppDelegate.
-    var onEnabledChanged: (@MainActor () -> Void)?
+    package var onEnabledChanged: (@MainActor () -> Void)?
 
     /// Drop everything an extension left running in the host: its VM (both lanes),
     /// durable timers, and the native resources it registered — power assertions,
@@ -1261,7 +1289,7 @@ final class ExtensionRegistry: ObservableObject {
         services.resetResources(extensionID: record.id)
     }
 
-    func setEnabled(_ enabled: Bool, id: String) throws {
+    package func setEnabled(_ enabled: Bool, id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         let wasEnabled = record.enabled
         record.enabled = enabled
@@ -1281,8 +1309,8 @@ final class ExtensionRegistry: ObservableObject {
         if !enabled && wasEnabled && id == Self.openLidID { suspendRemoteWake(id: id) }
     }
 
-    static let openLidID = "com.prosper.openlid"
-    static let openLidLegacyDisarmKey = "openLidLegacyRemoteWakeDisarmed"
+    package static let openLidID = "com.prosper.openlid"
+    package static let openLidLegacyDisarmKey = "openLidLegacyRemoteWakeDisarmed"
 
     /// #1541: an OpenLid turned off before #1072 never disarmed Remote Wake, and the helper keeps it across
     /// restarts. The first discover with OpenLid off disarms once through the #1072 path; the marker (set by the
@@ -1303,7 +1331,7 @@ final class ExtensionRegistry: ObservableObject {
         let host = services
         let device = host.prefGet(extensionID: id, key: "rw_device_id") ?? ""
         // shortcut: cadence is the host's defaults (unused by a disarm; only the off meta report carries it).
-        LidSleepHelper.enqueueApply {
+        host.serialLidSleep {   // #2733: the services' lid chain (Prosper's is its lid-sleep helper's queue)
             await host.caffeinateSetRemoteWake(extensionID: id, enabled: false, deviceID: device,
                                                    intervalAC: 60, intervalBatt: 300, batteryFloor: 20)
         }
@@ -1322,12 +1350,12 @@ final class ExtensionRegistry: ObservableObject {
     /// #870: the managed-config core, set by AppDelegate. nil (tests that do not exercise it) skips
     /// the uninstall hook.
     /// #2732: Prosper's is `ManagedConfigProvider` (ExtensionRegistry+App.swift).
-    var managedConfig: (any ExtensionManagedConfig)?
+    package var managedConfig: (any ExtensionManagedConfig)?
 
     /// #2624: the grants store uninstall and untrust empty (revokeAll). The app's registry, on Preferences.defaults,
     /// shares `ExtensionGrantStore.shared` with ctl; a registry on other defaults (a test) gets its own store on them.
     /// #2732: compared against the kernel's `AppDefaults.store`, the object Preferences.defaults returns.
-    lazy var grantStore: ExtensionGrantStore =
+    package lazy var grantStore: ExtensionGrantStore =
         defaults === AppDefaults.store ? .shared : ExtensionGrantStore(defaults: defaults)
 
     /// #2658: the mode (b) identities (with the native manifests they carry) the union of grants, install, uninstall,
@@ -1335,39 +1363,114 @@ final class ExtensionRegistry: ObservableObject {
     /// registry on other defaults (a row), as `grantStore`.
     /// #2732: built by the `modeBIdentity` port from this registry's defaults; the typed `modeBIdentities` is in
     /// ExtensionRegistry+App.swift.
-    lazy var nativeIdentities: any ExtensionNativeIdentities = Self.modeBIdentity(defaults)
+    package lazy var nativeIdentities: any ExtensionNativeIdentities = Self.modeBIdentity(defaults)
 
     /// #2664: the ledger paths uninstall, untrust, forgetStoredTrust and a native-only Remove or untrust clear (with the
     /// grants). The app's registry shares `ExtensionLedgerPaths.shared` with the ledger feed; a registry on other defaults
     /// (a row) gets its own on them, as `grantStore`. #2732: built by the `ledgerPathStore` port.
-    lazy var ledgerPaths: ExtensionLedgerPaths = Self.ledgerPathStore(defaults)
+    package lazy var ledgerPathClearing: any ExtensionLedgerPathClearing = Self.ledgerPathStore(defaults)
 
     // MARK: - #2732: the app ties as ports (inert defaults; AppDelegate sets Prosper's, ExtensionRegistry+App.swift)
 
     /// A registry built without a `hostVersion` (Prosper passes its bundle's, ExtensionRegistry+App.swift).
-    nonisolated static let inertHostVersion = "2.0.0"
+    package nonisolated static let inertHostVersion = "2.0.0"
     /// The mode (b) identities for a registry's defaults. Inert: no added apps.
-    static var modeBIdentity: (UserDefaults) -> any ExtensionNativeIdentities = { _ in NoNativeIdentities() }
-    /// The ledger paths for a registry's defaults. Inert: a store of its own on them.
-    static var ledgerPathStore: (UserDefaults) -> ExtensionLedgerPaths = { ExtensionLedgerPaths(defaults: $0) }
+    package static var modeBIdentity: (UserDefaults) -> any ExtensionNativeIdentities = { _ in NoNativeIdentities() }
+    /// The ledger paths for a registry's defaults. Inert (#2733): none stored, nothing to clear.
+    package static var ledgerPathStore: (UserDefaults) -> any ExtensionLedgerPathClearing = { _ in NoLedgerPathClearing() }
     /// A system extension's command returned a result (its id). Inert: nothing counted.
-    static var onSystemUsage: (String) -> Void = { _ in }
+    package static var onSystemUsage: (String) -> Void = { _ in }
     /// The live extensions' `[[contributes.xrefs]]`, after every route rebuild (`rulesVersion` already bumped).
     /// Inert: no X-ray.
-    static var onXrefContributions: (ExtensionRegistry, [(id: String, xrefs: XrefList?)]) -> Void = { _, _ in }
+    package static var onXrefContributions: (ExtensionRegistry, [(id: String, xrefs: XrefList?)]) -> Void = { _, _ in }
     /// The review default: decline (nothing is shown, the installed version stays).
-    static let declineNewPermissions: PermissionReview = { _, _ in false }
+    package static let declineNewPermissions: PermissionReview = { _, _ in false }
+
+    // MARK: - #2733: the app ties left after the move, as ports (inert defaults; AppDelegate sets Prosper's through
+    // ExtensionRegistry.installProsperCorePorts() in ExtensionRegistry+App.swift)
+
+    /// The ids of the extensions whose behaviour runs natively on a per-keystroke path (`fallbackSearchLive`,
+    /// `snippetsLive`). Inert: none, so both stay false.
+    package static var fallbackSearchID: String?
+    package static var snippetsID: String?
+    /// The feed events a live extension's `[[contributes.events]]` subscribe to (ExtensionLuaFeeds.feedEvents in the
+    /// app). Inert: none. Read only when the services have feeds.
+    package static var luaFeedEvents: ([EventSubscription]) -> Set<Event> = { _ in [] }
+    /// The publish rule's sweep of a staged copy's hidden members (RemoteInstaller.removeHiddenMembers). Inert: kept.
+    package static var removeHiddenMembers: (URL) throws -> Void = { _ in }
+    /// The installers' cleanup of a fetched folder's work folder (RemoteInstaller.removeWorkFolder). Inert: none.
+    package static var releaseWorkFolder: (URL) -> Void = { _ in }
+    /// The downloads behind `remoteFetch`, `marketFetch`, `marketDetailLookup` and `marketIndex` (RemoteInstaller,
+    /// MarketClient). Inert: nothing is fetched (a fetch throws, a lookup answers nil).
+    package nonisolated(unsafe) static var liveRemoteFetch: @Sendable (_ url: String, _ maxBytes: Int?) async throws -> URL = { _, _ in
+        throw URLError(.unsupportedURL)
+    }
+    package nonisolated(unsafe) static var liveMarketFetch: @Sendable (_ id: String, _ version: String) async throws -> URL = { _, _ in
+        throw URLError(.unsupportedURL)
+    }
+    package nonisolated(unsafe) static var liveMarketDetail: @Sendable (_ id: String) async -> (any Sendable)? = { _ in nil }
+    package nonisolated(unsafe) static var liveMarketIndex: @Sendable () async -> [String: String]? = { nil }
+    /// The update check's download cap (RemoteInstaller.maxArtifactBytes). Inert: nil, no cap (the inert fetch fetches nothing).
+    package static var remoteArtifactCap: Int?
+    /// An installer error that refuses the content (RemoteInstaller's unsafe archive, no manifest). Inert: none.
+    package nonisolated(unsafe) static var installerRefusal: (Error) -> Bool = { _ in false }
+    /// A manifest's view warnings (ExtensionPanels' `viewWarnings`: a panel's read its hotkey, a KeyCombo, the app's).
+    /// Logged at discover only. Inert: none.
+    package static var viewWarnings: (LoadedExtension) -> [String] = { _ in [] }
+    /// QA q1711 r3: after an update, a mode (b) helper whose declared path changed loses its grant
+    /// (ExtensionHelperSupervisor's revokeHelperIfChanged; registry, id, the path before). Inert: nothing revoked.
+    package static var onHelperDeclared: (ExtensionRegistry, _ id: String, _ before: String?) -> Bool = { _, _, _ in false }
+    /// The update check's market install: fetch the listed version, install it, drop the work folder
+    /// (+Market's prepareFromMarket, install, discard; registry, package id, version, was a kit, review).
+    /// Inert: throws, so a market update fails like a fetch.
+    package static var marketUpdate: @MainActor (ExtensionRegistry, _ id: String, _ version: String, _ wasKit: Bool,
+                                      PermissionReview?) async throws -> Void = { _, _, _, _, _ in
+        throw URLError(.unsupportedURL)
+    }
+
+    /// Every port above (#2732's four and #2733's) back to the inert value its declaration starts with: a host that
+    /// sets none, or a row that pins the core with no app tie. The values are the declarations' own, in their order.
+    package static func resetPortsToInert() {
+        modeBIdentity = { _ in NoNativeIdentities() }
+        ledgerPathStore = { _ in NoLedgerPathClearing() }
+        onSystemUsage = { _ in }
+        onXrefContributions = { _, _ in }
+        ExtensionInstallID.isValidKitID = { _ in false }
+        fallbackSearchID = nil
+        snippetsID = nil
+        luaFeedEvents = { _ in [] }
+        removeHiddenMembers = { _ in }
+        releaseWorkFolder = { _ in }
+        liveRemoteFetch = { _, _ in throw URLError(.unsupportedURL) }
+        liveMarketFetch = { _, _ in throw URLError(.unsupportedURL) }
+        liveMarketDetail = { _ in nil }
+        liveMarketIndex = { nil }
+        remoteArtifactCap = nil
+        installerRefusal = { _ in false }
+        viewWarnings = { _ in [] }
+        onHelperDeclared = { _, _, _ in false }
+        marketUpdate = { _, _, _, _, _ in throw URLError(.unsupportedURL) }
+    }
+
+    /// #2658: a record's one grant set: its manifest's requests, then those only its added app's manifest makes
+    /// (the identities port; Prosper's is the ModeBIdentityStore). #2733: in the core, so the feeds and installs read it.
+    package func grantHolder(for r: ExtensionRecord) -> GrantHolder {
+        let h = r.grantHolder
+        guard let native = nativeIdentities.nativeRequested(r.id) else { return h }
+        return GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
+                           requested: h.requested + native.filter { !h.requested.contains($0) })
+    }
 
     /// #2649 (QA n1): where the revocations uninstall, untrust, forgetStoredTrust and an update make are logged: the app's
     /// audit log for the app's store (`appGrantAudit`), nil (not logged) for a registry with its own store. Rows set
     /// their own.
-    lazy var grantAudit: ExtensionAuditLog? = grantStore === ExtensionGrantStore.shared ? Self.appGrantAudit : nil
+    package lazy var grantAudit: ExtensionAuditLog? = grantStore === ExtensionGrantStore.shared ? Self.appGrantAudit : nil
     /// Seam: the app's audit log, nil under XCTest so no row writes Application Support; rows put a tempDir() one here.
-    static var appGrantAudit: ExtensionAuditLog? = NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil
+    package static var appGrantAudit: ExtensionAuditLog? = NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil
 
     /// #2649: one `revoke` line per grant a revokeAll or dropUnrequested took (the held ones it returned), `reason`
     /// naming the cause (uninstall, untrust, forget, update). Never message text.
-    func auditDroppedGrants(_ id: String, _ grants: [String], reason: String) {
+    package func auditDroppedGrants(_ id: String, _ grants: [String], reason: String) {
         for g in grants { grantAudit?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(reason)) }
     }
 
@@ -1375,7 +1478,7 @@ final class ExtensionRegistry: ObservableObject {
     /// (only disabled) — see ADR-002 system-extension semantics.
     /// #870 (spec 2.7): an extension with managed-config pieces goes through the Remove sheet first;
     /// declined, refused or failed = the uninstall stops and the dir is kept.
-    func uninstall(id: String) async throws {
+    package func uninstall(id: String) async throws {
         guard let first = record(id: id) else { throw ExtensionError.notFound(id) }
         guard !first.isSystem else { throw ExtensionError.cannotUninstallSystem(id) }
         var left: String?
@@ -1405,7 +1508,7 @@ final class ExtensionRegistry: ObservableObject {
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
         }
-        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
+        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664
         // Same teardown as disabling. `discover()` below only rebuilds the record
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
@@ -1419,37 +1522,37 @@ final class ExtensionRegistry: ObservableObject {
 
     /// OQ-144: what an uninstall left in a person's file (blocks Prosper had no record of), shown in Extensions settings
     /// until dismissed. #2665: and an install that joined an added app (`joinedAppNotice`).
-    @Published private(set) var uninstallNotices: [String] = []
-    static let maxUninstallNotices = 5
+    @Published package private(set) var uninstallNotices: [String] = []
+    package static let maxUninstallNotices = 5
 
     /// #2665 (QA q1699 r2): the install result when a Lua half joins an app that was connected on its own: the app's row
     /// goes until Trust. `title`: the Lua manifest's (outside data).
-    static func joinedAppNotice(_ title: String) -> String {
+    package static func joinedAppNotice(_ title: String) -> String {
         "\(OutsideText.shown(title, max: 80))'s app was connected on its own; it now belongs to the extension and its "
             + "grants were reset: it works again once the extension is trusted and its grants are switched on."
     }
     /// #2665: the audit reason of the grants a joining Lua half drops.
-    static let joinedReason = "joined"
+    package static let joinedReason = "joined"
     /// #2665 (review): the last installLocal's join notice and its id; nil when that install joined no app (or failed).
     private var lastJoinNotice: (id: String, text: String)?
     /// #2665 (review): the join notice of the install that just returned `id`'s record (ctl kits.install's reply); nil
     /// when it joined no app.
-    func joinNotice(installed id: String) -> String? {
+    package func joinNotice(installed id: String) -> String? {
         guard let n = lastJoinNotice, n.id == id else { return nil }
         return n.text
     }
-    func dismissUninstallNotice(at index: Int) {
+    package func dismissUninstallNotice(at index: Int) {
         if uninstallNotices.indices.contains(index) { uninstallNotices.remove(at: index) }
     }
 
     /// Install (or upgrade) a user extension by copying a validated source
     /// directory into the user extensions dir. The source must contain an
     /// `extension.toml`; it is validated against the host before any copy.
-    /// #1704: `review` answers the new-permissions question (nil: `reviewNewPermissions`, the person's alert); the daily
+    /// #1704: `review` answers the new-permissions question (nil: `reviewNewPermissions`: the host's review, which declines unless the host sets one; Prosper sets the alert); the daily
     /// update check passes a quiet decline.
     /// #1866 n185: `admit` sees the candidate right after its load, before anything on disk changes; a throw refuses it.
     @discardableResult
-    func installLocal(from sourceDir: URL, review: PermissionReview? = nil, admit: Admit? = nil) throws -> ExtensionRecord {
+    package func installLocal(from sourceDir: URL, review: PermissionReview? = nil, admit: Admit? = nil) throws -> ExtensionRecord {
         lastJoinNotice = nil   // #2665: only this install's join is reported
         // Validate first so a bad download never lands in the extensions dir.
         let loaded = try ExtensionLoader.load(
@@ -1475,7 +1578,9 @@ final class ExtensionRegistry: ObservableObject {
         }
         // #2658: a Lua half whose [extension.native] does not name the added app of its id is refused before any disk
         // change: it would hold that app's grants once trusted.
-        if let refusal = nativeHalfRefusal(loaded) { throw refusal }
+        if let detail = nativeIdentities.nativeHalfMismatch(loaded) {   // #2733: the identities port answers
+            throw ExtensionError.nativeHalfMismatch(id: OutsideText.shown(loaded.id, max: 80), detail: detail)
+        }
         // #1704 (OQ-191): an update over a trusted extension of the same kind (a kind change drops trust, #1495) that declares
         // a permission the installed version lacks is reviewed before anything is copied; declined: nothing on disk changes.
         if let old = record(id: loaded.id), old.trusted,
@@ -1500,7 +1605,7 @@ final class ExtensionRegistry: ObservableObject {
         let old = record(id: loaded.id)
         // QA q1711 r3: the helper path the installed version declares, compared after the update
         let helperBefore = old.map {
-            ExtensionHelperPath.declaredPath(appHelper: nativeIdentities.nativeHelper(loaded.id),
+            nativeIdentities.declaredHelperPath(loaded.id,
                                              half: $0.manifest.extension.native)
         }
         if let old { teardown(old) }
@@ -1524,9 +1629,9 @@ final class ExtensionRegistry: ObservableObject {
             // #2665 (QA q1699 r1, r2): the joined record starts with nothing granted (one "joined" audit line each), and
             // Settings > Extensions says why the app's row went.
             auditDroppedGrants(loaded.id, grantStore.revokeAll(loaded.id), reason: Self.joinedReason)
-            ledgerPaths.clearUnlessHeld(loaded.id, grants: grantStore)
+            ledgerPathClearing.clearUnlessHeld(loaded.id, grants: grantStore)
             // The app half is cut off with the record: a later uninstall of an untrusted Lua half must not bring it back trusted.
-            syncNativeTrust(loaded.id, false)
+            nativeIdentities.syncTrust(loaded.id, false)
             let notice = Self.joinedAppNotice(record.manifest.extension.title)
             uninstallNotices = Array((uninstallNotices + [notice]).suffix(Self.maxUninstallNotices))
             lastJoinNotice = (loaded.id, notice)
@@ -1536,7 +1641,7 @@ final class ExtensionRegistry: ObservableObject {
         // #2658: an added app's grants belong to the same record (the union), so they are not dropped.
         auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: grantHolder(for: record).requested),
                            reason: "update")
-        if let helperBefore { revokeHelperIfChanged(loaded.id, before: helperBefore) }   // QA q1711 r3
+        if let helperBefore { _ = Self.onHelperDeclared(self, loaded.id, helperBefore) }   // QA q1711 r3
         if old != nil {
             onEnabledChanged?()   // as reset: the new manifest's shortcuts, themes and live flags
             replayLaunch(id: loaded.id)   // as a re-enable: only the launch handler re-takes what the teardown released
@@ -1546,15 +1651,15 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #1704 (OQ-191): the review an update over a trusted extension gets when it declares new permissions (the title and
     /// the added names, both outside data); true installs. Rows pass a recorder.
-    typealias PermissionReview = @MainActor (_ title: String, _ added: [String]) -> Bool
+    package typealias PermissionReview = @MainActor (_ title: String, _ added: [String]) -> Bool
     /// #1866 n185: a caller's own check of the loaded candidate (ctl kits.install: a kit, not installed yet, the switch on).
-    typealias Admit = @MainActor (LoadedExtension) throws -> Void
-    var reviewNewPermissions: PermissionReview = ExtensionRegistry.declineNewPermissions   // #2732: AppDelegate sets the alert
+    package typealias Admit = @MainActor (LoadedExtension) throws -> Void
+    package var reviewNewPermissions: PermissionReview = ExtensionRegistry.declineNewPermissions   // #2732: AppDelegate sets the alert
 
     /// #1430: the folder copy install and reset use; a row swaps in a failing one.
-    var copyFolder: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+    package var copyFolder: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
     /// #1435: every rename stageAndSwap makes; a row fails the final one to see the old folder moved back.
-    var moveItem: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+    package var moveItem: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
 
     /// #1430: copies `source` into a dot-named stage beside `dest` (same folder, so the same volume), sweeps it when
     /// asked, then renames it into place. A failed copy or sweep removes only the stage: the installed folder stays.
@@ -1573,7 +1678,7 @@ final class ExtensionRegistry: ObservableObject {
             // #1142: the copy leaves out hidden files and folders by the publish rule. A source
             // given as a link is copied as that link: never swept, it is the source folder itself.
             if sweep, try fm.attributesOfItem(atPath: stage.path)[.type] as? FileAttributeType == .typeDirectory {
-                try RemoteInstaller.removeHiddenMembers(stage)
+                try Self.removeHiddenMembers(stage)
             }
         } catch {
             try? fm.removeItem(at: stage)
@@ -1601,7 +1706,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #1435: the <name> of an aside ".old-<name>-<UUID>": the UUID is the last 36 characters after a "-", so a name
     /// holding "-" still parses. Nil (never acted on) for any other shape, an empty name or a dot-named one.
-    static func asideOwner(_ folder: String) -> String? {
+    package static func asideOwner(_ folder: String) -> String? {
         let uuidLength = 36
         guard folder.hasPrefix(".old-"), folder.count > ".old-".count + 1 + uuidLength,
               UUID(uuidString: String(folder.suffix(uuidLength))) != nil,
@@ -1641,12 +1746,13 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Fetch + install an extension from a GitHub URL (repo or repo subdir).
     /// #1866 n186/n188: `maxBytes` caps the download (RemoteInstaller.fetch), `review` and `admit` go to installLocal;
-    /// its callers are kits.install (capped, quiet) and #1911 Settings > Extensions' Install from GitHub Link (capped, the
-    /// person's alert: review nil); the no-cap default serves no caller today.
+    /// its callers are kits.install (capped, quiet) and #1911 Settings > Extensions' Install from GitHub Link (capped,
+    /// review nil: `reviewNewPermissions`, which declines unless the host sets one; Prosper sets its alert at launch);
+    /// the no-cap default serves no caller today.
     @discardableResult
-    func installRemote(url: String, maxBytes: Int? = nil, review: PermissionReview? = nil, admit: Admit? = nil) async throws -> ExtensionRecord {
+    package func installRemote(url: String, maxBytes: Int? = nil, review: PermissionReview? = nil, admit: Admit? = nil) async throws -> ExtensionRecord {
         let extDir = try await remoteFetch(url, maxBytes)
-        defer { RemoteInstaller.removeWorkFolder(holding: extDir) }
+        defer { Self.releaseWorkFolder(extDir) }
         // Stamp the origin so future launches can poll it for updates (no-op if
         // the author already declared an update_url).
         injectUpdateURL(url, intoManifestAt: extDir)
@@ -1654,16 +1760,16 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// #1866: installRemote's download (rows pass a fake folder; the default reaches GitHub).
-    var remoteFetch: @Sendable (_ url: String, _ maxBytes: Int?) async throws -> URL = { try await RemoteInstaller.fetch($0, maxBytes: $1) }
+    package var remoteFetch: @Sendable (_ url: String, _ maxBytes: Int?) async throws -> URL = { try await ExtensionRegistry.liveRemoteFetch($0, $1) }
 
     /// #919 S3: the download and the listing read (rows pass fakes; the defaults reach the Marketplace).
-    var marketFetch: @Sendable (_ id: String, _ version: String) async throws -> URL = {
-        try await RemoteInstaller.fetchFromMarket(id: $0, version: $1)
+    package var marketFetch: @Sendable (_ id: String, _ version: String) async throws -> URL = {
+        try await ExtensionRegistry.liveMarketFetch($0, $1)
     }
-    var marketDetail: @Sendable (_ id: String) async -> MarketClient.PackageDetail? = { await MarketClient.packageDetail(id: $0) }
-    var marketIndex: @Sendable () async -> [String: String]? = { await MarketClient.index() }
+    package var marketDetailLookup: @Sendable (_ id: String) async -> (any Sendable)? = { await ExtensionRegistry.liveMarketDetail($0) }   // #2733: typed as marketDetail in +Market
+    package var marketIndex: @Sendable () async -> [String: String]? = { await ExtensionRegistry.liveMarketIndex() }
     /// Where the downloads' work folders live (rows pass a folder under their tempDir, so the cleanup really removes).
-    var marketTempRoot: URL = FileManager.default.temporaryDirectory
+    package var marketTempRoot: URL = FileManager.default.temporaryDirectory
 
     /// Bind the signed/requested package id to the artifact's OWN manifest id BEFORE
     /// any install copies files. installLocal installs under the manifest id and
@@ -1673,7 +1779,7 @@ final class ExtensionRegistry: ObservableObject {
     /// the claim's id, NOT the bytes' internal manifest, so this is the binding.
     /// R1182-g: `expectedVersion` is the listing version the download was asked for (nil: no listing, no check).
     @discardableResult
-    func bindMarketIdentity(extDir: URL, expected: String, expectedVersion: String?) throws -> LoadedExtension {
+    package func bindMarketIdentity(extDir: URL, expected: String, expectedVersion: String?) throws -> LoadedExtension {
         let loaded = try ExtensionLoader.load(directory: extDir, isSystem: false, hostVersion: hostVersion)
         guard loaded.id == expected else {
             throw ExtensionError.marketIdMismatch(expected: expected, got: loaded.id)
@@ -1697,51 +1803,51 @@ final class ExtensionRegistry: ObservableObject {
     private static let updateCheckKey = "extensionsUpdateLastCheck"
 
     /// Surfaced to the UI after a check: e.g. "Updated 2 extensions". nil = idle.
-    @Published private(set) var updateStatus: String?
+    @Published package private(set) var updateStatus: String?
 
     /// R1182-q1: market updates whose download was refused for its content, as (id, listed version), so the check does not
     /// download the same refused package again. One pair per id, replaced when the listing shows another version.
     /// shortcut: in memory, one more download per app launch; persist it if that matters
-    struct RefusedUpdates: Sendable {
-        static let maxCount = 256          // ids are outside data: at most this many are remembered
-        private(set) var listed: [String: String] = [:]   // id -> the listed version that was refused
+    package struct RefusedUpdates: Sendable {
+        package init() {}
+        package static let maxCount = 256          // ids are outside data: at most this many are remembered
+        package private(set) var listed: [String: String] = [:]   // id -> the listed version that was refused
 
         /// #1704: updates held for the person's review (they declare new permissions): id -> the listed version when known
         /// (market; nil for GitHub, whose version is known only after the download) and the note the row shows.
-        private(set) var waiting: [String: (listed: String?, note: String)] = [:]
+        package private(set) var waiting: [String: (listed: String?, note: String)] = [:]
 
         /// The daily check neither asks nor downloads a held market pair again.
-        func waits(id: String, listed version: String) -> Bool { waiting[id]?.listed == version }
+        package func waits(id: String, listed version: String) -> Bool { waiting[id]?.listed == version }
 
-        mutating func hold(id: String, listed: String?, added: [String]) {
+        package mutating func hold(id: String, listed: String?, added: [String]) {
             guard waiting[id] != nil || waiting.count < Self.maxCount else { return }
             let names = added.prefix(10).map { OutsideText.shown($0, max: 64) }.joined(separator: ", ")
                 + (added.count > 10 ? " and \(added.count - 10) more" : "")
             waiting[id] = (listed, "Update waits for your review (asks for: \(names)). Click Check for Updates to review it.")
         }
 
-        mutating func release(id: String) { waiting[id] = nil }
+        package mutating func release(id: String) { waiting[id] = nil }
 
         /// True only for the exact pair noted (both texts compared whole): another listed version is downloaded.
-        func skips(id: String, listed version: String) -> Bool { listed[id] == version }
+        package func skips(id: String, listed version: String) -> Bool { listed[id] == version }
 
         /// Remembers the pair when `error` refused the package's content; a transient failure is not remembered.
-        mutating func note(_ error: Error, id: String, listed version: String) {
+        package mutating func note(_ error: Error, id: String, listed version: String) {
             guard Self.isRefusal(error), listed[id] != nil || listed.count < Self.maxCount else { return }
             listed[id] = version
         }
 
         /// A refusal of what was downloaded (its manifest, id, version or archive entries), never a failure that a later
         /// try could pass (no network, a timeout, a server answer, a cut or undecodable body, a local unpack or install failure).
-        static func isRefusal(_ error: Error) -> Bool {
+        package static func isRefusal(_ error: Error) -> Bool {
             switch error {
             case ExtensionError.marketIdMismatch, ExtensionError.marketVersionMismatch, ExtensionError.marketKindChanged,
                  ExtensionError.nativeHalfMismatch: return true   // #2658: the update names another team or app
             case ExtensionError.marketKitRefused(_, let why): return why.isRefusal   // #919 S3
             case ExtensionLoadError.unreadable: return false   // R1182-q4: a failed open or read is local, may pass next time
             case is ExtensionLoadError: return true
-            case RemoteInstaller.InstallError.unsafeArchive, RemoteInstaller.InstallError.manifestNotFound: return true
-            default: return false
+            default: return ExtensionRegistry.installerRefusal(error)   // #2733: the app names RemoteInstaller.InstallError
             }
         }
     }
@@ -1749,29 +1855,30 @@ final class ExtensionRegistry: ObservableObject {
     private var refusedUpdates = RefusedUpdates()
 
     /// #1704: the row's note while an update of `id` waits for the person's review; nil when none does.
-    func updateWaitingNote(id: String) -> String? { refusedUpdates.waiting[id]?.note }
+    package func updateWaitingNote(id: String) -> String? { refusedUpdates.waiting[id]?.note }
 
     /// R1182-q5: what one check did. A skipped (refused) or failed candidate is not installed: the status then says so in one
     /// fixed sentence (a count only, no name, path or error text) and never "up to date".
-    struct UpdateTally: Sendable {
-        private(set) var installed = 0
-        private(set) var notInstalled = 0
-        private(set) var unchecked = 0   // R1182-q6/q7: no newer version could be looked up (fetch or index failed)
-        private(set) var waiting = 0     // #1704: held for the person's review (new permissions); not a failure
-        mutating func waitingOne() { waiting += 1 }
-        mutating func installedOne() { installed += 1 }
-        mutating func skippedOne() { notInstalled += 1 }
-        mutating func failedOne() { notInstalled += 1 }
-        mutating func uncheckedOne() { unchecked += 1 }
+    package struct UpdateTally: Sendable {
+        package init() {}
+        package private(set) var installed = 0
+        package private(set) var notInstalled = 0
+        package private(set) var unchecked = 0   // R1182-q6/q7: no newer version could be looked up (fetch or index failed)
+        package private(set) var waiting = 0     // #1704: held for the person's review (new permissions); not a failure
+        package mutating func waitingOne() { waiting += 1 }
+        package mutating func installedOne() { installed += 1 }
+        package mutating func skippedOne() { notInstalled += 1 }
+        package mutating func failedOne() { notInstalled += 1 }
+        package mutating func uncheckedOne() { unchecked += 1 }
         /// The per-candidate decision and the outcome of a try land here (the call sites in checkForUpdates).
-        mutating func record(_ step: UpdateStep) {
+        package mutating func record(_ step: UpdateStep) {
             switch step {
             case .skipRefused: skippedOne()
             case .unchecked: uncheckedOne()
             case .nothing, .install: break
             }
         }
-        mutating func record(_ outcome: UpdateOutcome) {
+        package mutating func record(_ outcome: UpdateOutcome) {
             switch outcome {
             case .installed: installedOne()
             case .failed: failedOne()
@@ -1780,7 +1887,7 @@ final class ExtensionRegistry: ObservableObject {
         }
         /// nil = leave the status alone (an automatic check that installed nothing). Counts only, no name or error text.
         /// The check sentence, a space, the install sentence; "up to date" only when both counts are 0.
-        func status(force: Bool) -> String? {
+        package func status(force: Bool) -> String? {
             guard force || installed > 0 else { return nil }
             var parts: [String] = []
             if unchecked > 0 { parts.append("Could not check \(unchecked) extension\(unchecked == 1 ? "" : "s") for updates.") }
@@ -1792,14 +1899,14 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// What the check does with one MARKET candidate (R1182-q7: pure, so a row drives it without the network).
-    enum UpdateStep: Sendable, Equatable { case nothing, skipRefused, unchecked, install }
+    package enum UpdateStep: Sendable, Equatable { case nothing, skipRefused, unchecked, install }
     /// Where a try threw: `.fetch` = before a newer version is known (R1182-q6), `.install` = after.
-    enum UpdateStage: Sendable { case fetch, install }
-    enum UpdateOutcome: Sendable, Equatable { case installed, failed, unchecked }
+    package enum UpdateStage: Sendable { case fetch, install }
+    package enum UpdateOutcome: Sendable, Equatable { case installed, failed, unchecked }
 
     /// `index` nil = the Marketplace index failed to load: nothing can be said about any listing. A loaded index that does
     /// not list the id, or lists a version that is not newer, is a plain `.nothing` (looked up, nothing to do).
-    nonisolated static func marketStep(index: [String: String]?, id: String, current: SemanticVersion,
+    package nonisolated static func marketStep(index: [String: String]?, id: String, current: SemanticVersion,
                                        refused: RefusedUpdates) -> UpdateStep {
         guard let index else { return .unchecked }
         guard let latest = index[id], current < SemanticVersion(latest) else { return .nothing }
@@ -1807,7 +1914,7 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// The outcome of a try: no throw = installed; a throw at `.fetch` = unchecked; any later throw = failed.
-    nonisolated static func outcome(threwAt stage: UpdateStage?) -> UpdateOutcome {
+    package nonisolated static func outcome(threwAt stage: UpdateStage?) -> UpdateOutcome {
         switch stage {
         case nil: return .installed
         case .fetch?: return .unchecked
@@ -1817,19 +1924,23 @@ final class ExtensionRegistry: ObservableObject {
 
     /// R1182-p: the update failure log line, "update check failed for <id>: <why>". `shown` (the id, as logged before) is
     /// its only public part; `why` (the error text, which can hold a folder name or a path) is logged private.
-    nonisolated static func updateFailureLog(id: String, error: Error) -> (shown: String, why: String) {
+    package nonisolated static func updateFailureLog(id: String, error: Error) -> (shown: String, why: String) {
         // R1182-m: through the description, so an id mismatch logs the cleaned sentence, not the archive's raw id.
         ("update check failed for \(id)", (error as? LocalizedError)?.errorDescription ?? String(describing: error))
     }
 
     /// #1869: what the check did with one candidate (ctl extensions.update's reply). The texts are outside data, raw here:
     /// the reply cleans them. `to`: the newer version found (nil when none was); `reason`: why failed or held.
-    struct UpdateResult: Sendable, Equatable {
-        enum Outcome: String, Sendable { case updated, upToDate, held, failed }
-        let id: String, from: String
-        var to: String? = nil
-        var outcome: Outcome
-        var reason: String? = nil
+    package struct UpdateResult: Sendable, Equatable {
+        package enum Outcome: String, Sendable { case updated, upToDate, held, failed }
+        package let id: String, from: String
+        package var to: String? = nil
+        package var outcome: Outcome
+        package var reason: String? = nil
+
+        package init(id: String, from: String, to: String? = nil, outcome: Outcome, reason: String? = nil) {
+            self.id = id; self.from = from; self.to = to; self.outcome = outcome; self.reason = reason
+        }
     }
 
     /// Poll each user extension's `update_url` for a newer version and auto-apply
@@ -1839,7 +1950,7 @@ final class ExtensionRegistry: ObservableObject {
     /// daily check does. `only` checks that one id and leaves the daily throttle date alone. Stops at the next candidate
     /// once the task is cancelled (a ctl deadline); an install already started runs to its end.
     @discardableResult
-    func checkForUpdates(force: Bool = false, quiet: Bool = false, only: String? = nil) async -> [UpdateResult] {
+    package func checkForUpdates(force: Bool = false, quiet: Bool = false, only: String? = nil) async -> [UpdateResult] {
         if !force, let last = defaults.object(forKey: Self.updateCheckKey) as? Date,
            Date().timeIntervalSince(last) < 86_400 { return [] }
         if only == nil { defaults.set(Date(), forKey: Self.updateCheckKey) }
@@ -1893,19 +2004,16 @@ final class ExtensionRegistry: ObservableObject {
                     tried = (pkgID, latest)
                     // An installed kit gets its listing read whatever the new archive is (it may have turned into a non-kit).
                     let wasKit = record(id: cand.id)?.manifest.contributes?.kit != nil
-                    let prepared = try await prepareFromMarket(id: pkgID, version: latest, listedKind: wasKit ? "kit" : nil,
-                                                               installedKit: wasKit)
-                    defer { discard(prepared) }
-                    _ = try install(prepared, review: review)
+                    try await Self.marketUpdate(self, pkgID, latest, wasKit, review)
                     tally.record(Self.outcome(threwAt: nil))
                     result.outcome = .updated
                     log.info("auto-updated market extension \(cand.id, privacy: .public) to \(latest, privacy: .public)")
                     continue
                 }
                 stage = .fetch
-                let remoteDir = try await remoteFetch(cand.url, RemoteInstaller.maxArtifactBytes)   // #1870: capped like the other GitHub downloads
+                let remoteDir = try await remoteFetch(cand.url, Self.remoteArtifactCap)   // #1870: capped like the other GitHub downloads
                 stage = .install
-                defer { RemoteInstaller.removeWorkFolder(holding: remoteDir) }
+                defer { Self.releaseWorkFolder(remoteDir) }
                 guard let remote = Self.manifestVersion(at: remoteDir), cand.version < remote else { continue }
                 result.to = "\(remote.major).\(remote.minor).\(remote.patch)"
                 // Same clobber guard as the market path: installLocal installs under the
@@ -1941,7 +2049,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Persist the GitHub origin as `update_url` in the extension's manifest so
     /// auto-update knows where to poll. No-op when the manifest already declares
     /// one (author-provided or stamped by a prior install).
-    func injectUpdateURL(_ url: String, intoManifestAt dir: URL, force: Bool = false) {   // #2732: +Market calls it
+    package func injectUpdateURL(_ url: String, intoManifestAt dir: URL, force: Bool = false) {   // #2732: +Market calls it
         let toml = dir.appendingPathComponent(ExtensionLoader.manifestFileName)
         guard var text = try? ExtensionLoader.readManifest(toml) else { return }
         if let existing = text.range(of: #"(?m)^[ \t]*update_url[ \t]*=.*$"#, options: .regularExpression) {
@@ -1957,23 +2065,23 @@ final class ExtensionRegistry: ObservableObject {
 
     // MARK: - Per-extension settings (schema-driven UI <-> host prefs)
 
-    func setSetting(extensionID: String, key: String, value: String) {
+    package func setSetting(extensionID: String, key: String, value: String) {
         services.prefSet(extensionID: extensionID, key: key, value: value)
     }
 
     /// Current raw `host.prefs` value for a key (nil if unset). Used by Tier-A
     /// settings sections to seed their controls.
-    func prefValue(extensionID: String, key: String) -> String? {
+    package func prefValue(extensionID: String, key: String) -> String? {
         services.prefGet(extensionID: extensionID, key: key)
     }
 
     /// Reveal an extension's source directory in Finder (for editing system or
     /// user extensions in place).
-    func directory(id: String) -> URL? { record(id: id)?.loaded.directory }
+    package func directory(id: String) -> URL? { record(id: id)?.loaded.directory }
 
     /// Reset a system extension to its bundled pristine copy, discarding local
     /// edits. Copies the pristine bundled dir over the editable copy in userDir.
-    func reset(id: String) throws {
+    package func reset(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         guard record.isSystem else { throw ExtensionError.cannotResetUserExtension(id) }
         guard let pristineRoot = systemPristineDir else { throw ExtensionError.noPristineCopy(id) }
@@ -2029,17 +2137,17 @@ final class ExtensionRegistry: ObservableObject {
         defaults.set(ids.sorted(), forKey: Self.trustedKey)
     }
 
-    func isTrusted(id: String) -> Bool { record(id: id)?.trusted ?? false }
+    package func isTrusted(id: String) -> Bool { record(id: id)?.trusted ?? false }
 
     /// Mark a reviewed extension as trusted: its contributions are routed and its
     /// Lua VM may now spawn. Idempotent for already-trusted ids.
-    func trust(id: String) throws {
+    package func trust(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         var ids = trustedIDs()
         ids.insert(id)
         persistTrusted(ids)
         record.trusted = true
-        syncNativeTrust(id, true)   // #2658: one Trust switch for both halves
+        nativeIdentities.syncTrust(id, true)   // #2658: one Trust switch for both halves
         rebuildRoutes()
         objectWillChange.send()
         onEnabledChanged?()
@@ -2047,13 +2155,13 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Revoke trust: tear down any live VM and stop routing to the extension. Its
     /// files stay on disk so the user can re-inspect and re-trust.
-    func untrust(id: String) throws {
+    package func untrust(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         var ids = trustedIDs()
         ids.remove(id)
         persistTrusted(ids)
         record.trusted = false
-        syncNativeTrust(id, false)   // #2658
+        nativeIdentities.syncTrust(id, false)   // #2658
         // Privilege requires trust: revoking trust revokes the system tier too, so an
         // extension is never privileged-but-untrusted and a later re-trust must be an
         // explicit re-grant.
@@ -2061,7 +2169,7 @@ final class ExtensionRegistry: ObservableObject {
         setPhoneApproved(false, id: id)
         // #2624: an untrusted record holds nothing; a re-trust starts with no grant. #2649: one audit line per grant.
         auditDroppedGrants(id, grantStore.revokeAll(id), reason: "untrust")
-        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
+        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664
         // #1038: same teardown as disable, after trust is off: no VM is left to release what it held.
         teardown(record)
         panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event
@@ -2074,7 +2182,7 @@ final class ExtensionRegistry: ObservableObject {
     /// stored trust, or a refused folder), so a copy installed under a link never inherits the old trust. Touches no record:
     /// with one (a system or built-in id included) it does nothing. If a later refusal of the install (case or id refusal,
     /// failed copy) leaves the trust cleared, that is fine: no record held it.
-    func forgetStoredTrust(id: String) {
+    package func forgetStoredTrust(id: String) {
         guard record(id: id) == nil else { return }
         var ids = trustedIDs()
         if ids.remove(id) != nil { persistTrusted(ids) }
@@ -2086,14 +2194,14 @@ final class ExtensionRegistry: ObservableObject {
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")
         }
-        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
+        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664
     }
 
     // MARK: - Privilege (system tier) gate
 
     /// #2012: an extension whose id changed keeps its state: each persisted id set (enabled, disabled, trusted,
     /// privileged) that holds `old` holds `new` instead. Run before `discover()`, which reads these sets.
-    static func carryRecord(from old: String, to new: String, in defaults: UserDefaults) {
+    package static func carryRecord(from old: String, to new: String, in defaults: UserDefaults) {
         for key in [enabledKey, disabledKey, trustedKey, privilegedKey] {
             guard var ids = defaults.stringArray(forKey: key), let i = ids.firstIndex(of: old) else { continue }
             ids.remove(at: i)
@@ -2110,7 +2218,7 @@ final class ExtensionRegistry: ObservableObject {
         defaults.set(ids.sorted(), forKey: Self.privilegedKey)
     }
 
-    func isPrivileged(id: String) -> Bool { record(id: id)?.privileged ?? false }
+    package func isPrivileged(id: String) -> Bool { record(id: id)?.privileged ?? false }
 
     /// Drop any granted system-tier privilege for `id` (persisted set + live record).
     /// No VM teardown here — callers (untrust/uninstall) already rebuild or discard.
@@ -2127,7 +2235,7 @@ final class ExtensionRegistry: ObservableObject {
     /// live VM so the next call rebuilds with the privileged host table. No-op for
     /// system extensions (always privileged). Takes effect only once the extension is
     /// also trusted — an untrusted extension never spawns a VM.
-    func grantPrivilege(id: String) throws {
+    package func grantPrivilege(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         guard !record.isSystem else { return }
         // Privilege requires trust — enforce the invariant at the API, not just the UI.
@@ -2145,7 +2253,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// Revoke the system tier: the extension drops back to the automation tier
     /// (shell/agent/destructive fs refused). Tears down its VM so it rebuilds gated.
-    func revokePrivilege(id: String) throws {
+    package func revokePrivilege(id: String) throws {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         guard !record.isSystem else { return }
         var ids = privilegedIDs()
@@ -2164,7 +2272,7 @@ final class ExtensionRegistry: ObservableObject {
     /// What "Allow on iPhone" approved: the sorted (id, title, argument hint) of the phone
     /// commands. The rest of an update (version, code, descriptions) keeps the approval; a new,
     /// removed or renamed phone command, or a changed hint, drops it.
-    nonisolated static func phoneApprovalHash(_ manifest: ExtensionManifest) -> String {
+    package nonisolated static func phoneApprovalHash(_ manifest: ExtensionManifest) -> String {
         let rows = (manifest.contributes?.phoneCommands ?? []).sorted { $0.id < $1.id }
             .map { [$0.id, $0.title, $0.phoneArgument] }
         let data = (try? JSONEncoder().encode(rows)) ?? Data()
@@ -2177,13 +2285,13 @@ final class ExtensionRegistry: ObservableObject {
 
     /// The user allowed this extension on iPhone and its phone commands are still the ones
     /// they allowed. Never a system extension: the allowlist is their only path.
-    func isPhoneApproved(id: String) -> Bool {
+    package func isPhoneApproved(id: String) -> Bool {
         guard let record = record(id: id), !record.isSystem else { return false }
         return phoneApprovals()[id] == Self.phoneApprovalHash(record.manifest)
     }
 
     /// Approve the extension's current phone commands, or withdraw.
-    func setPhoneApproved(_ on: Bool, id: String) {
+    package func setPhoneApproved(_ on: Bool, id: String) {
         var all = phoneApprovals()
         if on, let record = record(id: id), !record.isSystem {
             all[id] = Self.phoneApprovalHash(record.manifest)
@@ -2211,21 +2319,44 @@ final class ExtensionRegistry: ObservableObject {
 
 /// The added apps' (mode b) side as the registry's core reads it: the grants an added app's own manifest requests (nil:
 /// none is recorded for `id`) and the helper path that manifest names.
-protocol ExtensionNativeIdentities: AnyObject {
+package protocol ExtensionNativeIdentities: AnyObject {
     func nativeRequested(_ id: String) -> [Grant]?
     func nativeHelper(_ id: String) -> String?
+    /// #2733: why a Lua half arriving under `loaded.id` does not match the added app recorded for that id (the
+    /// detail shown); nil: it may join.
+    func nativeHalfMismatch(_ loaded: LoadedExtension) -> String?
+    /// #2733: the added app's own manifest follows the record's trust.
+    func syncTrust(_ id: String, _ on: Bool)
+    /// #2733: the helper path an installed version declares: the added app's, else its manifest's `[extension.native]`.
+    func declaredHelperPath(_ id: String, half: NativeHalf?) -> String?
 }
 
 /// The inert one: a host with no added apps.
-final class NoNativeIdentities: ExtensionNativeIdentities {
-    func nativeRequested(_ id: String) -> [Grant]? { nil }
-    func nativeHelper(_ id: String) -> String? { nil }
+package final class NoNativeIdentities: ExtensionNativeIdentities {
+    package init() {}
+    package func nativeRequested(_ id: String) -> [Grant]? { nil }
+    package func nativeHelper(_ id: String) -> String? { nil }
+    package func nativeHalfMismatch(_ loaded: LoadedExtension) -> String? { nil }
+    package func syncTrust(_ id: String, _ on: Bool) {}
+    package func declaredHelperPath(_ id: String, half: NativeHalf?) -> String? { half?.helper }
+}
+
+/// #2733: the ledger paths as the core clears them (Prosper's is ExtensionLedgerPaths, ExtensionRegistry+App.swift).
+package protocol ExtensionLedgerPathClearing: AnyObject {
+    /// The ledger path of `id` goes unless `grants` still holds feed.ledger for it.
+    func clearUnlessHeld(_ id: String, grants: ExtensionGrantStore)
+}
+
+/// The inert one: a host with no ledger paths.
+package final class NoLedgerPathClearing: ExtensionLedgerPathClearing {
+    package init() {}
+    package func clearUnlessHeld(_ id: String, grants: ExtensionGrantStore) {}
 }
 
 /// The managed config an uninstall cleans up and a disable forgets the declaration of. nil (no host config): the
 /// uninstall skips it.
 @MainActor
-protocol ExtensionManagedConfig: AnyObject {
+package protocol ExtensionManagedConfig: AnyObject {
     /// `stop` nil: nothing of `owner` with a record is left; otherwise why the uninstall stops. `left`: the notice for the
     /// blocks it leaves in the file. `passDeclared`: hand over what `extensionID` last declared (false for a disabled one).
     func removePieces(owner: ManagedConfigOwner, extensionID: String, passDeclared: Bool) async -> (stop: String?, left: String?)

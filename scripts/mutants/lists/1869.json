@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "no-alert",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        let asks = force && !quiet\n",
    "new": "        let asks = force\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "id-scope",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "guard !rec.isSystem, only == nil || rec.id == only,",
    "new": "guard !rec.isSystem,",
    "expect": "killed",
@@ -38,7 +38,7 @@
  "refused": [
   {
    "name": "throttle-only",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        if only == nil { defaults.set(Date(), forKey: Self.updateCheckKey) }",
    "new": "        defaults.set(Date(), forKey: Self.updateCheckKey)",
    "expect": "survives",

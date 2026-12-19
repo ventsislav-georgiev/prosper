@@ -1,0 +1,174 @@
+{
+ "entry": 2733,
+ "filter": "ExtensionRegistryPortsTests|ProsperExtensionsRegistryTests",
+ "mutants": [
+  {
+   "name": "wire-core-ports",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ExtensionRegistry.installProsperCorePorts()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-kit-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        ExtensionInstallID.isValidKitID = { ManagedConfigPaths.isValidID($0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-fallback-search-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        fallbackSearchID = FallbackSearchStore.extensionID\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-snippets-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        snippetsID = SnippetStore.extensionID\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-lua-feed-events",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        luaFeedEvents = { ExtensionLuaFeeds.feedEvents($0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-hidden-members",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        removeHiddenMembers = { try RemoteInstaller.removeHiddenMembers($0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-view-warnings",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        viewWarnings = { $0.manifest.contributes?.viewWarnings ?? [] }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-helper-declared",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        onHelperDeclared = { $0.revokeHelperIfChanged($1, before: $2) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-market-update",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        marketUpdate = { registry, id, version, wasKit, review in\n            let prepared = try await registry.prepareFromMarket(id: id, version: version, listedKind: wasKit ? \"kit\" : nil,\n                                                                installedKit: wasKit)\n            defer { registry.discard(prepared) }\n            _ = try registry.install(prepared, review: review)\n        }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-work-folder",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        releaseWorkFolder = { RemoteInstaller.removeWorkFolder(holding: $0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-remote-fetch",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        liveRemoteFetch = { try await RemoteInstaller.fetch($0, maxBytes: $1) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-market-fetch",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        liveMarketFetch = { try await RemoteInstaller.fetchFromMarket(id: $0, version: $1) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-market-detail",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        liveMarketDetail = { await MarketClient.packageDetail(id: $0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-market-index",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        liveMarketIndex = { await MarketClient.index() }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-artifact-cap",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        remoteArtifactCap = RemoteInstaller.maxArtifactBytes\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "port-installer-refusal",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        installerRefusal = {\n            switch $0 {\n            case RemoteInstaller.InstallError.unsafeArchive, RemoteInstaller.InstallError.manifestNotFound: return true\n            default: return false\n            }\n        }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "host-disable-keeps-declared",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "        if !enabled { teardown(record); managedConfig?.forgetDeclared(id) }",
+   "new": "        if !enabled { teardown(record) }",
+   "expect": "killed"
+  },
+  {
+   "name": "host-enable-ignored",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "        record.enabled = enabled\n",
+   "new": "        record.enabled = true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "system-usage-main-vm",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "budget: MainThreadBudget.command)\n            if result != nil, record.isSystem { Self.onSystemUsage(record.id) }\n",
+   "new": "budget: MainThreadBudget.command)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "system-usage-lane",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "let result = await asyncRuntimes.invoke(spec, args: [query])\n        if result != nil, record.isSystem { Self.onSystemUsage(record.id) }\n",
+   "new": "let result = await asyncRuntimes.invoke(spec, args: [query])\n",
+   "expect": "killed"
+  },
+  {
+   "name": "xref-memo-any-owner",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        if owner === registry, version == registry.rulesVersion { return cached }",
+   "new": "        if version == registry.rulesVersion { return cached }",
+   "expect": "killed"
+  },
+  {
+   "name": "xref-memo-miss-not-stored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
+   "old": "        store(registry, rules)\n        return rules\n",
+   "new": "        return rules\n",
+   "expect": "killed"
+  },
+  {
+   "name": "inert-kit-id-passes",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "        ExtensionInstallID.isValidKitID = { _ in false }\n",
+   "new": "        ExtensionInstallID.isValidKitID = { _ in true }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "inert-market-update-quiet",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "        marketUpdate = { _, _, _, _, _ in throw URLError(.unsupportedURL) }\n",
+   "new": "        marketUpdate = { _, _, _, _, _ in }\n",
+   "expect": "killed"
+  }
+ ]
+}

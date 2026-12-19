@@ -11,14 +11,14 @@
   },
   {
    "name": "retire-skip-off",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if Self.retiredBuiltIns[entry.lastPathComponent] == loaded.id { continue }",
    "new": "if false { continue }",
    "expect": "killed"
   },
   {
    "name": "retire-skip-all",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if Self.retiredBuiltIns[entry.lastPathComponent] == loaded.id { continue }",
    "new": "if true { continue }",
    "expect": "killed"

@@ -35,11 +35,6 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
                                            logger: Logger(subsystem: "com.prosper.app", category: "extension"))
     }
 
-    /// #2746: the migration moved to ExtensionPrefs; the registry still calls it here (#2733 repoints it).
-    static func migrateDottedPrefKeys(ids: [String], in defaults: UserDefaults) {
-        ExtensionPrefs.migrateDottedPrefKeys(ids: ids, in: defaults)
-    }
-
     /// Presents a host-rendered window for `host.window.open`. Injected by
     /// `AppDelegate` once the extension registry exists (the presenter wires the
     /// window's controls back into the registry for transform/action dispatch).

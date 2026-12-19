@@ -1,3 +1,5 @@
+@testable import ProsperExtensions
+import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
 
@@ -12,9 +14,23 @@ private let installProsperRegistryPorts: @convention(c) () -> Void = {
         ExtensionRegistry.ledgerPathStore = ExtensionRegistry.prosperLedgerPathStore
         ExtensionRegistry.onSystemUsage = ExtensionRegistry.prosperSystemUsage
         ExtensionRegistry.onXrefContributions = ExtensionRegistry.prosperXrefContributions
+        ExtensionRegistry.installProsperCorePorts()   // #2733
     }
 }
 #endif
+
+// #2733: the core's init has no `services:` default in ProsperExtensions (the app passes LiveExtensionHostServices.shared
+// at its two call sites). The rows written against the old default build their registries through this test-bundle
+// init, which passes the same services the app does; a row that wants a host's services passes `services:` itself.
+extension ExtensionRegistry {
+    @MainActor
+    convenience init(systemDir: URL? = nil, userDir: URL = ExtensionRegistry.defaultUserDir,
+                     hostVersion: String = ExtensionRegistry.inertHostVersion, defaults: UserDefaults = AppDefaults.store,
+                     callTimeout: TimeInterval = ExtensionHost.defaultCallTimeout) {
+        self.init(systemDir: systemDir, userDir: userDir, hostVersion: hostVersion, defaults: defaults,
+                  services: LiveExtensionHostServices.shared, callTimeout: callTimeout)
+    }
+}
 
 @MainActor
 final class ExtensionRegistryPortsTests: XCTestCase {
@@ -35,10 +51,10 @@ final class ExtensionRegistryPortsTests: XCTestCase {
     /// The phase-6 allowlist, one phase early: the core names no AppKit, ManagedConfig, Kit, Theme, X-ray, Analytics or
     /// mode (b) type and imports no AppKit. ManagedConfigOwner is ProsperExtensions' and allowed.
     func testTheRegistryCoreNamesNoAppType() throws {
-        let text = try Self.source("Extensions/ExtensionRegistry.swift")
+        let text = try Self.source("../ProsperExtensions/ExtensionRegistry.swift")   // #2733: the core's home
         XCTAssertTrue(text.contains("final class ExtensionRegistry"), "the guard read the core")
         let imports = ImportScan.modules(in: text)
-        XCTAssertTrue(imports.contains("ProsperExtensions"), "the imports were read")
+        XCTAssertTrue(imports.contains("ProsperEngineKernel"), "the imports were read")
         XCTAssertFalse(imports.contains("AppKit"), "the core imports no AppKit")
         XCTAssertFalse(imports.contains("SwiftUI"), "the core imports no SwiftUI")
         let names = text.matches(of: /\b(NS(?:Alert|Application|App|Workspace|Window|View|Menu|Image)|ManagedConfig(?:Refresh|Provider|Piece|Paths|RefusalReason|Lua)?|Kit[A-Z]\w*|Theme[A-Z]\w*|Xray\w*|Analytics\w*|ModeB\w*)\b/)
@@ -93,10 +109,45 @@ final class ExtensionRegistryPortsTests: XCTestCase {
         try assertSetBeforeDiscover("extensions.reviewNewPermissions = { ExtensionRegistry.newPermissionsAlert(title: $0, added: $1) }")
     }
 
+    /// #2733: AppDelegate installs the core's ports before the first discover, and installProsperCorePorts assigns
+    /// every one of them by name (a mutant removes one assignment; this row fails).
+    func testAppDelegateInstallsTheCorePortsAndEachIsAssigned() throws {
+        try assertSetBeforeDiscover("ExtensionRegistry.installProsperCorePorts()")
+        let app = try Self.source("Extensions/ExtensionRegistry+App.swift")
+        let start = try XCTUnwrap(app.range(of: "static func installProsperCorePorts() {"), "the installer")
+        let end = try XCTUnwrap(app.range(of: "\n    }\n", range: start.upperBound..<app.endIndex), "its end")
+        let body = String(app[start.upperBound..<end.lowerBound])
+        for port in ["ExtensionInstallID.isValidKitID", "fallbackSearchID", "snippetsID", "luaFeedEvents",
+                     "removeHiddenMembers", "viewWarnings", "onHelperDeclared", "marketUpdate", "releaseWorkFolder",
+                     "liveRemoteFetch", "liveMarketFetch", "liveMarketDetail", "liveMarketIndex", "remoteArtifactCap",
+                     "installerRefusal"] {
+            XCTAssertTrue(body.contains("\n        \(port) = "), "installProsperCorePorts sets \(port)")
+        }
+    }
+
+    // MARK: QA q1854 n2 row 3: XrefRuleMemo's miss path
+
+    /// The memo answers its stored rules only to the registry they are for, at its rulesVersion; another registry (one
+    /// with no stored rules and no xrefs) misses and answers its own compile, empty, and that is stored in turn.
+    func testXrefRuleMemoMissAnswersTheAskingRegistrysOwnRules() throws {
+        let suite = scratchDefaults("xrefmemo")
+        let first = ExtensionRegistry(systemDir: nil, userDir: tempDir("xrefmemo-a"), defaults: suite)
+        let other = ExtensionRegistry(systemDir: nil, userDir: tempDir("xrefmemo-b"), defaults: suite)
+        let rule = XrayExtensionRule(extensionID: "com.example.kit", id: "r", template: "ACME-{n}", label: "r",
+                                     inCode: .never, handler: nil, timeout: 3, pieces: try XrayExtensionRefs.pieces("ACME-{n}"))
+        let memo = XrefRuleMemo()
+        memo.store(first, [rule])
+        XCTAssertEqual(memo.rules(first), [rule], "a hit answers the stored rules")
+        XCTAssertEqual(memo.rules(other), [], "a registry with no stored rules answers empty")
+        XCTAssertEqual(memo.rules(first), [], "the miss stored the other's; the first is compiled again")
+    }
+
     func testAppDelegatePassesTheBundledFolderAndVersion() throws {
         let text = try appDelegate()
         XCTAssertTrue(text.contains("ExtensionRegistry(systemDir: ExtensionRegistry.bundledSystemDir,"), "the bundled folder")
-        XCTAssertTrue(text.contains("hostVersion: ExtensionRegistry.bundleVersion, callTimeout: 60)"), "the bundle version")
+        XCTAssertTrue(text.contains("hostVersion: ExtensionRegistry.bundleVersion,"), "the bundle version")
+        // #2733: the core has no services default; Prosper passes its own.
+        XCTAssertTrue(text.contains("services: LiveExtensionHostServices.shared, callTimeout: 60)"), "the app's services")
     }
 
     func testAppDelegateSetsTheManagedConfigPort() throws {

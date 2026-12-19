@@ -200,42 +200,42 @@
   },
   {
    "name": "disable-keeps-panels",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if !enabled { panelCloser?(id) }",
    "new": "if false { panelCloser?(id) }",
    "expect": "killed"
   },
   {
    "name": "uninstall-keeps-panels",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        panelCloser?(id)   // #2619: an uninstalled extension's panels close, no event",
    "new": "        // removed",
    "expect": "killed"
   },
   {
    "name": "untrust-keeps-panels",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event",
    "new": "        // removed",
    "expect": "killed"
   },
   {
    "name": "panel-view-not-live",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        guard let record = record(id: extensionID), record.isLive else { return nil }\n        return record.manifest.contributes?.allViews",
    "new": "        guard let record = record(id: extensionID) else { return nil }\n        return record.manifest.contributes?.allViews",
    "expect": "killed"
   },
   {
    "name": "panel-events-any-event",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": ".filter { $0.event == event }.map(\\.handler)",
    "new": ".map(\\.handler)",
    "expect": "killed"
   },
   {
    "name": "main-vm-not-user",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            mainUserAction = true   // #2619",
    "new": "            mainUserAction = false   // #2619",
    "expect": "killed"
@@ -284,7 +284,7 @@
   },
   {
    "name": "discover-no-hook",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        onDiscovered?()   // #2619",
    "new": "        // removed   // #2619",
    "expect": "killed"
@@ -312,28 +312,28 @@
   },
   {
    "name": "lane-flag-always-true",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        spec.userAction = userAction   // #2619",
    "new": "        spec.userAction = true   // #2619",
    "expect": "killed"
   },
   {
    "name": "lane-flag-always-false",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        spec.userAction = userAction   // #2619",
    "new": "        spec.userAction = false   // #2619",
    "expect": "killed"
   },
   {
    "name": "two-arg-form-loud",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        await invokeAsync(commandID: commandID, query: query, userAction: false)\n",
    "new": "        await invokeAsync(commandID: commandID, query: query, userAction: true)\n",
    "expect": "killed"
   },
   {
    "name": "three-arg-drops-flag",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        return await invokeAsync(record, command, query: query, userAction: userAction)\n",
    "new": "        return await invokeAsync(record, command, query: query)\n",
    "expect": "killed"

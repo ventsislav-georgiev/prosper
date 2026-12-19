@@ -7,8 +7,6 @@ import ProsperExtensions
 // RemoteInstaller), moved from ExtensionRegistry.swift unchanged. The download seams (marketFetch, marketDetail,
 // marketIndex, marketTempRoot) stay in the core: an extension holds no stored property.
 
-/// The refusal ExtensionError.marketKitRefused carries: the Kit folder's listing check (KitListing.swift).
-typealias MarketListingRefusal = KitListingRefusal
 
 extension ExtensionRegistry {
     /// Fetch + install (or upgrade) an extension from the marketplace. The download

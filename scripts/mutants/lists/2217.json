@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2217-guard-as-failed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "guard self.epoch(spec.extensionID) == epoch else { return .superseded }",
    "new": "guard self.epoch(spec.extensionID) == epoch else { return .failed }",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2217-superseded-not-retried",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "guard retry else { return .failed(Self.renderFailed) }",
    "new": "guard false else { return .failed(Self.renderFailed) }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2217-retry-unbounded",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "sectionID: sectionID, state: state, retry: false)",
    "new": "sectionID: sectionID, state: state, retry: true)",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2217-retry-on-failure",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "case .failed: return .failed(Self.renderFailed)",
    "new": "case .failed: return await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state, retry: false)",
    "expect": "killed",

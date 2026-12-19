@@ -120,16 +120,20 @@ public protocol EngineLog: Sendable {
 package struct ProsperEngineLog: EngineLog {
     package static let bundleSubsystem = "eu.illegible.prosper"
     package static let appSubsystem = "com.prosper.app"
+    /// #2733: the registry's AsyncExtensionRuntimes logged "async-runtime" under its own subsystem in the app.
+    package static let extensionsSubsystem = "com.prosper.extensions"
+    package static let extensionsSubsystemCategories: Set<String> = ["async-runtime"]
     /// #2731/#2729: ext-timers (TimerScheduler) and extension (ExtensionFSWatch) logged under com.prosper.app in the app.
     package static let appSubsystemCategories: Set<String> = Set(["BunHarness", "CodexHarness", "DchServer", "JSONL", "LLMServer", "ccpool"])
-        .union(["ext-timers", "extension"])
+        .union(["ext-timers", "extension", "extensions"])   // #2733: the registry's log
 
     @usableFromInline
     package init() {}
 
     /// The subsystem a category logged under before #2640.
     package static func subsystem(for category: String) -> String {
-        appSubsystemCategories.contains(category) ? appSubsystem : bundleSubsystem
+        if extensionsSubsystemCategories.contains(category) { return extensionsSubsystem }
+        return appSubsystemCategories.contains(category) ? appSubsystem : bundleSubsystem
     }
 
     @usableFromInline

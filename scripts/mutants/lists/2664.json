@@ -20,24 +20,24 @@
   },
   {
    "name": "uninstall-site-dropped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "reason: \"uninstall\")\n        }\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "reason: \"uninstall\")\n        }\n        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
    "new": "reason: \"uninstall\")\n        }\n",
    "expect": "killed",
    "note": "testUninstallClearsTheLedgerPathAndStopsItsWatch"
   },
   {
    "name": "forget-site-dropped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "reason: \"forget\")\n        }\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "reason: \"forget\")\n        }\n        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
    "new": "reason: \"forget\")\n        }\n",
    "expect": "killed",
    "note": "testForgettingStoredTrustClearsTheLedgerPath"
   },
   {
    "name": "untrust-site-dropped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "reason: \"untrust\")\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "reason: \"untrust\")\n        ledgerPathClearing.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
    "new": "reason: \"untrust\")\n",
    "expect": "killed",
    "note": "testUntrustClearsTheLedgerPathAndStopsItsWatch"

@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "cap-nil",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "remoteFetch(cand.url, RemoteInstaller.maxArtifactBytes)",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "remoteFetch(cand.url, Self.remoteArtifactCap)",
    "new": "remoteFetch(cand.url, nil)",
    "expect": "killed"
   },
   {
    "name": "cancel-break",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "            if Task.isCancelled { break }\n            var tried",
    "new": "            var tried",
    "expect": "killed"

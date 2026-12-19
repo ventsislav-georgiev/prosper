@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Foundation
 
 /// Opt-out usage analytics driver. Sends one `daily_snapshot` event to Aptabase

@@ -80,7 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// take tens of seconds, and a short timeout would silently drop the result.
     /// #2732: Prosper passes its bundled folder and version (the registry's own defaults are a host's nil and 2.0.0).
     private let extensions = ExtensionRegistry(systemDir: ExtensionRegistry.bundledSystemDir,
-                                               hostVersion: ExtensionRegistry.bundleVersion, callTimeout: 60)
+                                               hostVersion: ExtensionRegistry.bundleVersion,
+                                               services: LiveExtensionHostServices.shared, callTimeout: 60)   // #2733: no default in the core
     /// #1818: read by actions.list / actions.run (Control/ControlActions.swift).
     var extensionRegistry: ExtensionRegistry { extensions }
     /// #1818: each built-in's hotkey payload, kept by registerHotKeys so actions.run fires the same closure.
@@ -108,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionRegistry.ledgerPathStore = ExtensionRegistry.prosperLedgerPathStore
         ExtensionRegistry.onSystemUsage = ExtensionRegistry.prosperSystemUsage
         ExtensionRegistry.onXrefContributions = ExtensionRegistry.prosperXrefContributions
+        // #2733: the ports the core's move into ProsperExtensions left (kit ids, downloads, market update, ...).
+        ExtensionRegistry.installProsperCorePorts()
         extensions.reviewNewPermissions = { ExtensionRegistry.newPermissionsAlert(title: $0, added: $1) }
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus

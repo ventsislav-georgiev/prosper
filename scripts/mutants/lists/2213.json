@@ -44,7 +44,7 @@
   },
   {
    "name": "2213-nil-as-failed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "case .returned(nil): return .nothing",
    "new": "case .returned(nil): return .failed(Self.renderFailed)",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2213-registry-failed-as-nothing",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "case .failed: return .failed(Self.renderFailed)",
    "new": "case .failed: return .nothing",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2213-lane-throw-as-nil",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "failed: \\(String(describing: error), privacy: .public)\")\n            return .failed",
    "new": "failed: \\(String(describing: error), privacy: .public)\")\n            return .returned(nil)",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2213-decode-as-nothing",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "guard let ui = try? SettingsUI.decode(json: json) else { return .failed(Self.renderFailed) }",
    "new": "guard let ui = try? SettingsUI.decode(json: json) else { return .nothing }",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2213-not-live-as-nothing",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "record.isLive else { return .failed(Self.renderFailed) }",
    "new": "record.isLive else { return .nothing }",
    "expect": "killed",

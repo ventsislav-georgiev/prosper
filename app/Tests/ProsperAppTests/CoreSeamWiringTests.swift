@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp

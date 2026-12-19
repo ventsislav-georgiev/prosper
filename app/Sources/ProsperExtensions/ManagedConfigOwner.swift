@@ -30,3 +30,14 @@ package struct ManagedConfigOwner: Sendable, Equatable {
     /// #1245: one owner is one id; a version, slug, dir or display name never splits it in two.
     package static func == (l: Self, r: Self) -> Bool { l.id == r.id }
 }
+
+// #2733: moved from the app's managed-config Lua file; the registry core builds it.
+extension LoadedExtension {
+    /// The owner every managed piece of this extension carries (spec 2.7): its id, manifest version,
+    /// its `name` as the `kitconfig:` slug, its dir as the `ext:` root, its `title` as the consent sheet's display name
+    /// (#1235: outside data, cleaned where the sheet shows it, the id always under it).
+    package var managedConfigOwner: ManagedConfigOwner {
+        ManagedConfigOwner(id: id, version: manifest.extension.version, kitSlug: manifest.extension.name, extensionDir: directory,
+                           displayName: manifest.extension.title)
+    }
+}

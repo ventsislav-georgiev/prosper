@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "M2",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if !openLid.enabled {",
    "new": "if true {",
    "expect": "killed"
   },
   {
    "name": "M3",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        disarmLegacyRemoteWake()\n        onDiscovered",
    "new": "        onDiscovered",
    "expect": "killed"

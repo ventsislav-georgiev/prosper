@@ -231,13 +231,3 @@ final class ManagedConfigProvider: @unchecked Sendable {
     /// `get()` off the caller's thread, for MainActor callers.
     func resolve() async -> Result<ManagedConfig, ManagedConfigRefusalReason> { await Task.detached { self.get() }.value }
 }
-
-extension LoadedExtension {
-    /// The owner every managed piece of this extension carries (spec 2.7): its id, manifest version,
-    /// its `name` as the `kitconfig:` slug, its dir as the `ext:` root, its `title` as the consent sheet's display name
-    /// (#1235: outside data, cleaned where the sheet shows it, the id always under it).
-    var managedConfigOwner: ManagedConfigOwner {
-        ManagedConfigOwner(id: id, version: manifest.extension.version, kitSlug: manifest.extension.name, extensionDir: directory,
-                           displayName: manifest.extension.title)
-    }
-}

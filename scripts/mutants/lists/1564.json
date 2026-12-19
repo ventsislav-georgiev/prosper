@@ -67,14 +67,14 @@
   },
   {
    "name": "liveonly",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "xrefContributions = records.filter(\\.isLive).map",
    "new": "xrefContributions = records.map",
    "expect": "killed"
   },
   {
    "name": "version",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        rulesVersion &+= 1\n",
    "new": "",
    "expect": "killed"

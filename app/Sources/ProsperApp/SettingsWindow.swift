@@ -4277,7 +4277,8 @@ enum ProsperVerify {
             let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
                 .appendingPathComponent("prosper-verify-ext-\(getpid())", isDirectory: true)
             registry = ExtensionRegistry(systemDir: URL(fileURLWithPath: src),
-                                         userDir: tmp, hostVersion: "0.0.0", callTimeout: 60)
+                                         userDir: tmp, hostVersion: "0.0.0",
+                                         services: LiveExtensionHostServices.shared, callTimeout: 60)   // #2733
             registry.discover()
             print("verify-source: \(src)")
         } else {

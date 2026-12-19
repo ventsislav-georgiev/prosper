@@ -81,7 +81,7 @@
   },
   {
    "name": "m11_failure_reads_nothing",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "spec.lane?.fail(String(describing: error))",
    "new": "_ = spec.lane",
    "expect": "killed"

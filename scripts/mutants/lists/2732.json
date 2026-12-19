@@ -47,8 +47,8 @@
   {
    "name": "wire-host-version",
    "file": "app/Sources/ProsperApp/AppDelegate.swift",
-   "old": "hostVersion: ExtensionRegistry.bundleVersion, callTimeout: 60)",
-   "new": "callTimeout: 60)",
+   "old": "hostVersion: ExtensionRegistry.bundleVersion,\n",
+   "new": "\n",
    "expect": "killed"
   },
   {
@@ -60,16 +60,16 @@
   },
   {
    "name": "core-imports-appkit",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "import ProsperExtensions\nimport ProsperEngineKernel\n",
-   "new": "import ProsperExtensions\nimport AppKit\nimport ProsperEngineKernel\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "import ProsperEngineKernel\nimport CryptoKit\n",
+   "new": "import ProsperEngineKernel\nimport AppKit\nimport CryptoKit\n",
    "expect": "killed"
   },
   {
    "name": "core-names-analytics",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "    static var onSystemUsage: (String) -> Void = { _ in }\n",
-   "new": "    static var onSystemUsage: (String) -> Void = { AnalyticsStore.bumpUsage(extensionID: $0) }\n",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
+   "old": "    package static var onSystemUsage: (String) -> Void = { _ in }\n",
+   "new": "    package static var onSystemUsage: (String) -> Void = { _ in }   // AnalyticsStore.bumpUsage\n",
    "expect": "killed"
   }
  ]

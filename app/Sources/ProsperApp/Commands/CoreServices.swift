@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperClipboard
 import AppKit
 import Foundation
@@ -83,7 +84,7 @@ extension Emoji {
 }
 
 extension ExtensionRegistry: CommandExtensionHost {
-    func extensionIsLive(_ extensionID: String) -> Bool {
+    package func extensionIsLive(_ extensionID: String) -> Bool {
         record(id: extensionID)?.isLive ?? false
     }
 }

@@ -18,7 +18,7 @@
   },
   {
    "name": "trusted_not_carried",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "for key in [enabledKey, disabledKey, trustedKey, privilegedKey] {",
    "new": "for key in [enabledKey, disabledKey, privilegedKey] {",
    "expect": "killed"

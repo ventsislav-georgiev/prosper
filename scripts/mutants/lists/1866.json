@@ -18,7 +18,7 @@
   },
   {
    "name": "admit_wired",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "        try admit?(loaded)\n",
    "new": "        _ = admit\n",
    "expect": "killed"
@@ -74,7 +74,7 @@
   },
   {
    "name": "review_passthrough",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "return try installLocal(from: extDir, review: review, admit: admit)",
    "new": "return try installLocal(from: extDir, review: nil, admit: admit)",
    "expect": "killed"

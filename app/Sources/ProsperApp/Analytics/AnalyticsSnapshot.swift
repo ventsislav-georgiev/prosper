@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperClipboard
 import ProsperLauncher
 import Foundation

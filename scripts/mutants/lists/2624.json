@@ -277,14 +277,14 @@
   },
   {
    "name": "M39-update-grants-unheld",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "\n                + loaded.manifest.requestedGrants.filter { !hadGrants.contains($0) }.map(\\.rawValue)",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "M40-update-old-grants-asked",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "loaded.manifest.requestedGrants.filter { !hadGrants.contains($0) }",
    "new": "loaded.manifest.requestedGrants.filter { _ in hadGrants.count >= 0 }",
    "expect": "killed"
@@ -298,21 +298,21 @@
   },
   {
    "name": "M43-uninstall-keeps-grants",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "auditDroppedGrants(id, grantStore.revokeAll(id), reason: \"uninstall\")",
    "new": "auditDroppedGrants(id, [], reason: \"uninstall\")",
    "expect": "killed"
   },
   {
    "name": "M44-untrust-keeps-grants",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "auditDroppedGrants(id, grantStore.revokeAll(id), reason: \"untrust\")",
    "new": "auditDroppedGrants(id, [], reason: \"untrust\")",
    "expect": "killed"
   },
   {
    "name": "M45-forget-keeps-grants",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "auditDroppedGrants(id, grantStore.revokeAll(id), reason: \"forget\")",
    "new": "auditDroppedGrants(id, [], reason: \"forget\")",
    "expect": "killed"
@@ -347,7 +347,7 @@
   },
   {
    "name": "M52-update-keeps-unrequested",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: grantHolder(for: record).requested),",
    "new": "auditDroppedGrants(loaded.id, [],",
    "expect": "killed"
@@ -452,42 +452,42 @@
   },
   {
    "name": "M67-revoke-lines-missing",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "for g in grants { grantAudit?.append(",
    "new": "for g in grants where g.isEmpty { grantAudit?.append(",
    "expect": "killed"
   },
   {
    "name": "M68-uninstall-reason",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "revokeAll(id), reason: \"uninstall\")",
    "new": "revokeAll(id), reason: \"forget\")",
    "expect": "killed"
   },
   {
    "name": "M69-untrust-reason",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "revokeAll(id), reason: \"untrust\")",
    "new": "revokeAll(id), reason: \"uninstall\")",
    "expect": "killed"
   },
   {
    "name": "M70-forget-reason",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "revokeAll(id), reason: \"forget\")",
    "new": "revokeAll(id), reason: \"untrust\")",
    "expect": "killed"
   },
   {
    "name": "M71-update-reason",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "                           reason: \"update\")",
    "new": "                           reason: \"untrust\")",
    "expect": "killed"
   },
   {
    "name": "M72-own-store-logs-to-app",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "grantStore === ExtensionGrantStore.shared ? Self.appGrantAudit : nil",
    "new": "Self.appGrantAudit",
    "expect": "killed"

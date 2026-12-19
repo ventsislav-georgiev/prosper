@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import ProsperClipboard
 import ProsperControl
 import os
@@ -912,7 +913,8 @@ final class EngineHostTests: XCTestCase {
                      "LLMServer": "com.prosper.app", "BunHarness": "com.prosper.app", "CodexHarness": "com.prosper.app",
                      "agentisland": "eu.illegible.prosper", "clipboard": "eu.illegible.prosper",
                      "agent-terminal": "eu.illegible.prosper", "agent-window-compat": "eu.illegible.prosper",
-                     "ext-timers": "com.prosper.app", "extension": "com.prosper.app"]   // #2731/#2729: moved from the app
+                     "ext-timers": "com.prosper.app", "extension": "com.prosper.app",   // #2731/#2729: moved from the app
+                     "extensions": "com.prosper.app", "async-runtime": "com.prosper.extensions"]   // #2733: the registry's two
         for (category, subsystem) in pairs {
             XCTAssertEqual(ProsperEngineLog.subsystem(for: category), subsystem, category)
         }
@@ -963,8 +965,11 @@ final class EngineHostTests: XCTestCase {
                 count += 1
             }
         }
-        XCTAssertEqual(found, before.mapValues { Set([$0]) })
-        XCTAssertEqual(count, 19, "DchOwnerCheck builds three")
+        // #2733: the registry core logs under two categories, so its file holds two.
+        var expected = before.mapValues { Set([$0]) }
+        expected["../ProsperExtensions/ExtensionRegistry.swift"] = ["extensions com.prosper.app", "async-runtime com.prosper.extensions"]
+        XCTAssertEqual(found, expected)
+        XCTAssertEqual(count, 21, "DchOwnerCheck builds three, the registry two")
     }
 
     // MARK: Guards

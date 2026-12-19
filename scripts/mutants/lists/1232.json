@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "left-not-noticed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "if let left { uninstallNotices = Array((uninstallNotices + [left]).suffix(Self.maxUninstallNotices)) }",
    "new": "_ = left",
    "expect": "killed"
   },
   {
    "name": "notices-uncapped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "Array((uninstallNotices + [left]).suffix(Self.maxUninstallNotices))",
    "new": "uninstallNotices + [left]",
    "expect": "killed"
@@ -25,7 +25,7 @@
   },
   {
    "name": "declaration-kept-on-uninstall",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "provider.forgetDeclared(id) // r2: dropped with the uninstall",
    "new": "_ = 0 // r2: dropped with the uninstall",
    "expect": "killed"

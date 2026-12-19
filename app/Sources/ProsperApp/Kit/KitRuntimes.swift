@@ -1,3 +1,4 @@
+import ProsperExtensions
 import Foundation
 
 /// #918 S3 (M9): the app-lifetime owner of the kit runtimes, one KitRuntime per extension id, built on first use, so

@@ -1,3 +1,4 @@
+import ProsperExtensions
 import AppKit
 
 /// Resident-VM bridge for synchronous `hs.eventtap`-style per-event callbacks.

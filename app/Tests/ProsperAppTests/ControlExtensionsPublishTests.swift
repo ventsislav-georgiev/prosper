@@ -1,3 +1,4 @@
+@testable import ProsperExtensions
 import AppKit
 import ProsperControl
 import Foundation
