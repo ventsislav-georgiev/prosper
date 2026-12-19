@@ -50,7 +50,7 @@ proposed engine library **ProsperEngine**. Section 2.1 says how the two relate.
 | `CCPoolKeeperCore`, `CCPoolKeeper` | library and executable (:199-208) | holds the pool proxy's socket across a relaunch | engine, already separate |
 | `ProsperHelperProtocol`, `ProsperHelper` | library and root daemon (:172-197) | lid sleep and fan control | app-only (system tier) |
 | `StatsCore`, `SMCKit` | library targets (:222-240) | system monitor readers, AppKit-free | engine, already separate (a later optional component) |
-| `ProsperCore` | local package with a product (P:app/Core/Package.swift:24-26) | launcher logic and settings keys, cross-platform | shared base, already separate |
+| `ProsperCore` | local package with a product (P:app/Core/Package.swift:24-26); also a product of the repo-root package (#2741, OQ-258), the same sources by path | launcher logic and settings keys, cross-platform | shared base, already separate |
 | `ProsperExtensionBrokerCore`, `ProsperExtensionBroker` | library and executable (:92-101) | the v2 mode (b) XPC broker (#2625) | app-only (it serves a running Prosper) |
 | `E2EHost` | executable (:211-219) | test fixture | neither |
 
@@ -596,6 +596,9 @@ Launcher, Clipboard, Snippets:
 - Clipboard: `ClipboardHistory` with `items: AsyncStream<[ClipboardItem]>`, `pin`, `delete`, `paste(_:)`. Item types
   are ProsperCore's (PC:Clipboard/ClipboardItem.swift).
 - Snippets: `SnippetExpander.start()` and `stop()`, the library as ProsperCore's `SnippetStore`.
+- Shipped (#2741, OQ-258, the `ProsperCore` product of the repo-root package; the components link the same target): the
+  cross-platform logic (calculator, unit, time and currency conversion, emoji, unified search ranking, frecency, snippet
+  matching and expansion, the clipboard model). Its `public` API is host-facing from v2.203.0.
 
 Ledger, Control, Extensions:
 

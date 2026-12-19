@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the eight library products (#2646: ProsperControl; #2742: ProsperLedger), none of the app's heavy dependencies, and the app's libghostty pin.
+/// frameworks, exactly the nine library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore), none of the app's heavy dependencies, and the app's libghostty pin.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -23,6 +23,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperEngineKernel", "ProsperDCH", "ProsperTerminal", "ProsperShortcuts", "ProsperAgentPool", "ProsperEngine",
         "ProsperControl",   // #2646
         "ProsperLedger",   // #2742
+        "ProsperCore",   // #2741 (OQ-258)
     ]
 
     private func text(_ url: URL) throws -> String {
@@ -98,7 +99,7 @@ final class RootManifestTests: XCTestCase {
         XCTAssertFalse(Self.code(root).contains(".package(path:"), "a package resolved by URL cannot carry a path dependency")
     }
 
-    func testTheRootProductsAreExactlyTheEight() throws {
+    func testTheRootProductsAreExactlyTheNine() throws {
         let root = Self.code(try rootManifest())
         let products = root.matches(of: #/\.library\(\s*name:\s*"(\w+)"/#).map { String($0.output.1) }
         XCTAssertEqual(products.count, Self.rootProducts.count, "a product is declared twice or one is missing")
@@ -119,6 +120,20 @@ final class RootManifestTests: XCTestCase {
             let block = try XCTUnwrap(Self.block(name, in: root), name)
             XCTAssertFalse(block.contains(".product("), "\(name) reaches a remote package")
         }
+    }
+
+    /// #2741 (OQ-258): the ProsperCore product is the ProsperCore target alone, over the app/Core sources by path, and
+    /// that target lists no dependency at all: no remote package and no other Prosper target.
+    func testTheCoreProductIsTheCoreTargetAloneAndReachesNothing() throws {
+        let root = try rootManifest()
+        let product = try XCTUnwrap(Self.code(root).firstMatch(of: #/\.library\(\s*name:\s*"ProsperCore",\s*targets:\s*\[([^\]]*)\]\s*\)/#),
+                                    "no ProsperCore product in the root Package.swift")
+        XCTAssertEqual(String(product.output.1), #""ProsperCore""#, "the product is the target alone")
+        let block = try XCTUnwrap(Self.block("ProsperCore", in: root), "no ProsperCore target in the root Package.swift")
+        XCTAssertTrue(block.contains(#"path: "app/Core/Sources/ProsperCore""#), "the target is the app/Core sources")
+        XCTAssertFalse(block.contains("dependencies:"), "ProsperCore links nothing: no remote package, no Prosper target")
+        XCTAssertEqual(Self.dependencies("ProsperCore", in: root), [])
+        XCTAssertFalse(block.contains(".product("), "ProsperCore reaches a remote package")
     }
 
     func testTheRootManifestNamesNoHeavyDependency() throws {

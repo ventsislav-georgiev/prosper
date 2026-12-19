@@ -41,6 +41,10 @@ tag from the now-released section and put it on the new top draft.
   as `LedgerQuestion` and `LedgerProject`, and `changes(at:)` is an `AsyncStream<Void>` on the engine's live file
   watcher that ends when its task is cancelled or the engine stops. The ProsperEngine umbrella links the same target.
   An addition, nothing existing changes. (#2742)
+- ProsperCore: a new product, so a host can link the cross-platform logic on its own (calculator, unit, time and
+  currency conversion, emoji, unified search ranking, frecency, snippet matching and expansion, the clipboard model).
+  The engine's components link the same target, so nothing is built twice. An addition, nothing existing changes.
+  (#2741)
 
 ## v2.202.0
 

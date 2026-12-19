@@ -1,0 +1,33 @@
+{
+  "entry": "2741",
+  "filter": "RootManifestTests",
+  "mutants": [
+    {
+      "name": "root-core-product-gone",
+      "file": "Package.swift",
+      "old": "        .library(name: \"ProsperCore\", targets: [\"ProsperCore\"]),\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheRootProductsAreExactlyTheNine|RootManifestTests/testTheCoreProductIsTheCoreTargetAloneAndReachesNothing",
+      "note": "the root manifest has eight products: the products count and set asserts fail, and the new row finds no ProsperCore product"
+    },
+    {
+      "name": "root-core-product-takes-the-kernel",
+      "file": "Package.swift",
+      "old": ".library(name: \"ProsperCore\", targets: [\"ProsperCore\"])",
+      "new": ".library(name: \"ProsperCore\", targets: [\"ProsperCore\", \"ProsperEngineKernel\"])",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheCoreProductIsTheCoreTargetAloneAndReachesNothing",
+      "note": "the product is no longer the target alone: the targets-list assert fails"
+    },
+    {
+      "name": "root-core-target-links-the-kernel",
+      "file": "Package.swift",
+      "old": "            name: \"ProsperCore\",\n            path: \"app/Core/Sources/ProsperCore\"",
+      "new": "            name: \"ProsperCore\",\n            dependencies: [\"ProsperEngineKernel\"],\n            path: \"app/Core/Sources/ProsperCore\"",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheCoreProductIsTheCoreTargetAloneAndReachesNothing",
+      "note": "text-only edit (the manifest is read as text, never resolved): the block now lists a dependency, so the no-dependencies and empty-list asserts fail"
+    }
+  ]
+}

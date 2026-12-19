@@ -35,6 +35,8 @@ let package = Package(
         // #2742: the Ledger component (read-only questions and projects, a change stream on the live watcher), for a
         // host that wants the ledger only. The umbrella links the same target; nothing is duplicated.
         .library(name: "ProsperLedger", targets: ["ProsperLedger"]),
+        // #2741 (OQ-258): ProsperCore, the cross-platform logic, the same target the components link; not the app/Core package.
+        .library(name: "ProsperCore", targets: ["ProsperCore"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).
