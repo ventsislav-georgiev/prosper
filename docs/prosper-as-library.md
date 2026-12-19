@@ -504,7 +504,8 @@ DCH:
   the PR record dch keeps on the session's `--ls-json` row (nil when it keeps none). `entries(session:tail:) -> [TranscriptEntry]?`
   (#2726, 2.203): the last `tail` (1...200) main-thread entries of the session's Claude Code transcript, each with `at`
   (its byte offset, the order), `kind`, `text` and `error`, as ctl `sessions.transcript` reads them; nil when unknown
-  (not a Claude Code session, no transcript). The transcript path and session id never reach a host.
+  (not a Claude Code session, no transcript). The transcript path and session id never reach a host; an entry's
+  text can name the files the conversation worked on (`edit`, `read`, `search`), as the ctl's does.
 - `PromptReader` (#2707, `engine.promptReader`): `pending(session:) -> SessionPrompt?` (`question`, the option labels
   `options`, an `id` that changes when the dialog does, the countdown aside) and `answer(_:option:) -> Bool` (`option`
   1 is the first label), which re-reads and types the option's key only when the dialog is unchanged, its caret is on

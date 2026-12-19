@@ -13,7 +13,8 @@ final class SessionReadsTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let readsDir = appDir.appendingPathComponent("Sources/ProsperDCH/SessionReads", isDirectory: true)
 
-    static let readFiles = ["AgentPromptParse.swift", "PRLinks.swift", "TranscriptTail.swift"]   // #2699: PRLinks
+    static let readFiles = ["AgentPromptParse.swift", "AgentTranscriptMapping.swift", "PRLinks.swift", "TranscriptDecoder.swift",
+                            "TranscriptTail.swift"]   // #2699: PRLinks; #2726: the transcript mapping, decoder
     static let movedTypes = ["AgentPrompt", "AgentPromptOption", "AgentPromptScreen", "AgentCard", "TranscriptTail", "LineBuffer"]
 
     private func files() throws -> [URL] {

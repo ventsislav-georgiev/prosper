@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 // #2726: moved here from ProsperApp/AgentWindow/AgentWindowModel.swift (package visibility, text unchanged) so the
