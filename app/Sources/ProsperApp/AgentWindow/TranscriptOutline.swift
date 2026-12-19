@@ -1,11 +1,12 @@
 import Foundation
+import ProsperDCH
 
 // #904 (#832 X1 step A, spec v2.1 8.1): the transcript's chapters, one per turn of
 // `TranscriptVerbosity.turns`, and where a jump to a block lands. Pure: no IO, no state.
 
 enum TranscriptOutline {
     /// Ruling R3 (spec v3.2.6): a title holds at most this many Unicode scalars.
-    static let titleCap = 120
+    static let titleCap = TranscriptTitle.titleCap   // #2726: the rule lives in ProsperDCH
 
     struct Chapter: Identifiable, Equatable, Sendable {
         enum Kind: Equatable, Sendable { case prompt, slash, compaction, partial }
@@ -127,18 +128,8 @@ enum TranscriptOutline {
     }
 
     /// The first non-blank line, whitespace collapsed, cut to `titleCap` scalars on a character boundary
-    /// (a multi-scalar emoji at the edge is left out whole, never split).
-    static func title(_ s: String, or blank: String) -> String {
-        let line = s.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) } ?? ""
-        let collapsed = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        var out = "", n = 0
-        for ch in collapsed {
-            n += ch.unicodeScalars.count
-            if n > titleCap { break }
-            out.append(ch)
-        }
-        return out.isEmpty ? blank : out
-    }
+    /// (a multi-scalar emoji at the edge is left out whole, never split). #2726: ProsperDCH's TranscriptTitle.
+    static func title(_ s: String, or blank: String) -> String { TranscriptTitle.title(s, or: blank) }
 
     /// `b` is the block or one of its subagent steps.
     static func holds(_ b: TranscriptBlock, _ id: Int) -> Bool {

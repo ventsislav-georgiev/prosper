@@ -1,5 +1,4 @@
 import Foundation
-import ProsperDCH
 
 // #786 Agent window, spike A: Claude Code transcript decoding (design rules 1-3).
 //
@@ -12,67 +11,63 @@ import ProsperDCH
 //   specific renderer that cannot fill itself returns nil and the generic card
 //   takes over; nothing ever yields an empty block (rule 3).
 // Read-only: nothing in AgentWindow writes Claude's files (rule 8).
+// #2726: moved here from ProsperApp/AgentWindow (package visibility, text unchanged but for TranscriptTitle) so the
+// engine's TranscriptReader.entries reads the transcript the way the Agents window and ctl sessions.transcript do.
+// The window's blocks (TranscriptBlock, TierCounts) stay in the app.
 
-enum TranscriptTier: Int, Sendable { case specific = 1, generic = 2 }
-
-/// Visible-block tiers plus hidden noise, per Claude Code version. `degraded` is the
-/// part of `generic` that is drift, not design: an unrecognized entry or content,
-/// or a tool whose specific renderer could not read the shape. A generic card for a
-/// tool that has no specific renderer is by design and not degraded.
-struct TierCounts: Equatable, Sendable {
-    var specific = 0, generic = 0, failed = 0, hidden = 0, degraded = 0
-    var visible: Int { specific + generic + failed }
-    static func + (a: TierCounts, b: TierCounts) -> TierCounts {
-        TierCounts(specific: a.specific + b.specific, generic: a.generic + b.generic, failed: a.failed + b.failed,
-                   hidden: a.hidden + b.hidden, degraded: a.degraded + b.degraded)
-    }
-}
+package enum TranscriptTier: Int, Sendable { case specific = 1, generic = 2 }
 
 /// Text capped for display, with where to re-read the full text (lazy expand).
-struct Clip: Equatable, Sendable {
-    var text: String
-    var total: Int
+package struct Clip: Equatable, Sendable {
+    package var text: String
+    package var total: Int
     /// Byte range of the source line in the transcript; nil when not re-readable.
-    var source: Range<UInt64>? = nil
+    package var source: Range<UInt64>? = nil
     /// The tool_use id whose result this is, so expand finds the same text again.
-    var toolID: String? = nil
+    package var toolID: String? = nil
     /// #1354: a prompt's author when it is not the user (dch's markers); nil on every other clip.
-    var origin: PromptOrigin? = nil
-    var capped: Bool { total > text.count }
+    package var origin: PromptOrigin? = nil
+    package var capped: Bool { total > text.count }
 
-    init(_ s: String, cap: Int, source: Range<UInt64>? = nil, toolID: String? = nil) {
+    package init(_ s: String, cap: Int, source: Range<UInt64>? = nil, toolID: String? = nil) {
         total = s.count
         text = s.count > cap ? String(s.prefix(cap)) : s
         self.source = source
         self.toolID = toolID
     }
-    var lineCount: Int { text.reduce(1) { $1 == "\n" ? $0 + 1 : $0 } }
+    package var lineCount: Int { text.reduce(1) { $1 == "\n" ? $0 + 1 : $0 } }
 }
 
 /// #1354 (X-ray P6, dch v1.80.0 xray.c injected/harness/peer): who wrote a prompt the user did not type. Only the
 /// record's literal markers set it; a typed look-alike stays the user's.
-struct PromptOrigin: Equatable, Sendable {
+package struct PromptOrigin: Equatable, Sendable {
     /// dch's `auto`: harness text in a record the harness says it wrote (a task notification), or a subagent's hand-back.
-    var auto = false
+    package var auto = false
     /// dch's `peer`: another agent session sent it; its name, "" for a path or a bare id; nil: not a peer.
-    var peer: String?
+    package var peer: String?
     /// An auto prompt's title: the notification's <summary>, else its <event>; a hand-back's "subagent <name>: <line>".
-    var summary: String?
+    package var summary: String?
+
+    package init(auto: Bool = false, peer: String? = nil, summary: String? = nil) {
+        self.auto = auto
+        self.peer = peer
+        self.summary = summary
+    }
 }
 
-struct DiffLine: Equatable, Sendable {
-    enum Kind: Sendable { case context, added, removed }
-    var kind: Kind
-    var text: String
+package struct DiffLine: Equatable, Sendable {
+    package enum Kind: Sendable { case context, added, removed }
+    package var kind: Kind
+    package var text: String
 }
 
-struct CardField: Equatable, Sendable {
-    var key: String
-    var value: String
+package struct CardField: Equatable, Sendable {
+    package var key: String
+    package var value: String
 }
 
 /// What a block draws. Every case has a header line, so none renders blank.
-enum BlockBody: Equatable, Sendable {
+package enum BlockBody: Equatable, Sendable {
     case user(Clip)
     case assistant(Clip)
     case thinking(Clip)
@@ -92,33 +87,11 @@ enum BlockBody: Equatable, Sendable {
     case failed(reason: String, raw: Clip?)
 }
 
-struct TranscriptBlock: Identifiable, Equatable, Sendable {
-    let id: Int
-    var body: BlockBody
-    var tier: TranscriptTier
-    var version: String
-    var source: Range<UInt64>?
-    /// Sidechain (subagent) entries nest under their `.thread` block.
-    var children: [TranscriptBlock] = []
-    var droppedChildren = 0
-    /// #821: a tool call still waiting on its result (a one-line row says "running").
-    var pending = false
-    /// #821: a todo/task card the chip does not stand for (refused, or an update to a task the
-    /// chip never placed): Default shows it.
-    var listShown = false
-    var failed: Bool { if case .failed = body { true } else { false } }
-    /// Tier 2 because something was not recognized (see `TierCounts.degraded`).
-    var degraded: Bool {
-        guard case .card(let title, _, _, let raw, _) = body else { return false }
-        return raw != nil || ToolRenderer.specificNames.contains(title)
-    }
-}
-
 // MARK: - Tolerant field access (rule 2)
 
-enum TranscriptKeys {
+package enum TranscriptKeys {
     /// Canonical key → every spelling Claude Code has used or plausibly will.
-    static let aliases: [String: [String]] = [
+    package static let aliases: [String: [String]] = [
         "type": ["type", "entryType", "entry_type"],
         "sessionId": ["sessionId", "session_id"],
         "version": ["version", "claudeVersion", "claude_version"],
@@ -146,19 +119,19 @@ enum TranscriptKeys {
         "effort": ["effort", "effortLevel", "effort_level"],
     ]
 
-    static func get(_ o: [String: Any]?, _ key: String) -> Any? {
+    package static func get(_ o: [String: Any]?, _ key: String) -> Any? {
         guard let o else { return nil }
         for k in aliases[key] ?? [key] {
             if let v = o[k], !(v is NSNull) { return v }
         }
         return nil
     }
-    static func str(_ o: [String: Any]?, _ key: String) -> String? { get(o, key) as? String }
-    static func obj(_ o: [String: Any]?, _ key: String) -> [String: Any]? { get(o, key) as? [String: Any] }
-    static func arr(_ o: [String: Any]?, _ key: String) -> [Any]? { get(o, key) as? [Any] }
-    static func bool(_ o: [String: Any]?, _ key: String) -> Bool { (get(o, key) as? Bool) ?? false }
+    package static func str(_ o: [String: Any]?, _ key: String) -> String? { get(o, key) as? String }
+    package static func obj(_ o: [String: Any]?, _ key: String) -> [String: Any]? { get(o, key) as? [String: Any] }
+    package static func arr(_ o: [String: Any]?, _ key: String) -> [Any]? { get(o, key) as? [Any] }
+    package static func bool(_ o: [String: Any]?, _ key: String) -> Bool { (get(o, key) as? Bool) ?? false }
     /// JSON numbers arrive as NSNumber; a Bool is not an Int here.
-    static func int(_ o: [String: Any]?, _ key: String) -> Int? {
+    package static func int(_ o: [String: Any]?, _ key: String) -> Int? {
         guard let n = get(o, key) as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         return n.intValue
     }
@@ -167,54 +140,70 @@ enum TranscriptKeys {
 // MARK: - One line → items
 
 /// The result half of a tool call, kept until its tool_use is found.
-struct ToolResultInfo {
-    var text: Clip
-    var isError: Bool
+package struct ToolResultInfo {
+    package var text: Clip
+    package var isError: Bool
     /// `toolUseResult`: Claude Code's structured result (dict or string).
-    var extra: Any?
+    package var extra: Any?
+
+    package init(text: Clip, isError: Bool, extra: Any?) {
+        self.text = text
+        self.isError = isError
+        self.extra = extra
+    }
 }
 
-struct DecodedEntry {
-    enum Item {
+package struct DecodedEntry {
+    package enum Item {
         case block(BlockBody, TranscriptTier)
         case toolUse(id: String?, name: String, input: [String: Any])
         case toolResult(id: String?, ToolResultInfo)
         case hidden(String)
     }
-    var version: String?
-    var sessionId: String?
+    package var version: String?
+    package var sessionId: String?
     /// The agentId of a sidechain (subagent) entry; nil on the main thread.
-    var sidechain: String?
+    package var sidechain: String?
     /// The working directory the entry was written in (the header's project line).
-    var cwd: String?
+    package var cwd: String?
     /// #802: a plan_mode attachment's plan file (absolute path), the plan a pending ExitPlanMode
     /// shows; nil on every other entry and on a subagent's.
-    var planFile: String?
-    var items: [Item] = []
+    package var planFile: String?
+    package var items: [Item] = []
+
+    package init(version: String? = nil, sessionId: String? = nil, sidechain: String? = nil, cwd: String? = nil,
+                 planFile: String? = nil, items: [Item] = []) {
+        self.version = version
+        self.sessionId = sessionId
+        self.sidechain = sidechain
+        self.cwd = cwd
+        self.planFile = planFile
+        self.items = items
+    }
 }
 
-enum TranscriptDecoder {
-    static let textCap = 6_000
-    static let outputCap = 3_000
-    static let rawCap = 1_500
-    static let fieldCap = 240
-    static let diffLineCap = 60
-    static let searchCap = 20
+package enum TranscriptDecoder {
+    package static let textCap = 6_000
+    package static let outputCap = 3_000
+    package static let rawCap = 1_500
+    package static let fieldCap = 240
+    package static let diffLineCap = 60
+    package static let searchCap = 20
 
     /// Internal bookkeeping types: hidden, counted (tier 3).
-    static let noiseTypes: Set<String> = [
+    package static let noiseTypes: Set<String> = [
         "queue-operation", "atis-latch", "last-prompt", "mode", "permission-mode", "ai-title",
         "custom-title", "agent-name", "api-request", "api-request-blob", "api-request-shape",
         "file-history-snapshot", "file-history-delta", "cost-state", "bridge-session",
         "session-owner", "pr-link", "frame-link", "tools-used", "artifact-autoreact-ledger",
         "artifact-comment-monitor", "summary",
     ]
-    static let noiseSystemSubtypes: Set<String> = [
+    package static let noiseSystemSubtypes: Set<String> = [
         "turn_duration", "stop_hook_summary", "scheduled_task_fire", "agents_killed",
     ]
 
     /// One tail line; a line over the size bound becomes a counted "too large" block.
-    static func decode(_ l: LineBuffer.Line) -> DecodedEntry {
+    package static func decode(_ l: LineBuffer.Line) -> DecodedEntry {
         switch l {
         case .line(let d, let r): return decode(line: d, source: r)
         case .oversized(let r):
@@ -223,7 +212,7 @@ enum TranscriptDecoder {
         }
     }
 
-    static func decode(line: Data, source: Range<UInt64>? = nil, cap: Int = textCap) -> DecodedEntry {
+    package static func decode(line: Data, source: Range<UInt64>? = nil, cap: Int = textCap) -> DecodedEntry {
         guard let o = (try? JSONSerialization.jsonObject(with: line, options: [.fragmentsAllowed])) as? [String: Any] else {
             let raw = String(decoding: line.prefix(rawCap * 4), as: UTF8.self)
             return DecodedEntry(items: [.block(.failed(reason: "Unreadable entry", raw: Clip(raw, cap: rawCap)), .generic)])
@@ -253,12 +242,12 @@ enum TranscriptDecoder {
         return e
     }
 
-    static func unrecognized(_ what: String, _ o: Any) -> DecodedEntry.Item {
+    package static func unrecognized(_ what: String, _ o: Any) -> DecodedEntry.Item {
         .block(.card(title: "Unrecognized entry (\(what))", fields: [], body: nil,
                      raw: Clip(rawJSON(o), cap: rawCap), isError: false), .generic)
     }
 
-    static func rawJSON(_ o: Any) -> String {
+    package static func rawJSON(_ o: Any) -> String {
         guard JSONSerialization.isValidJSONObject(o),
               let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .prettyPrinted]) else {
             return String(describing: o)
@@ -315,15 +304,15 @@ enum TranscriptDecoder {
     }
 
     /// #1354, dch injected() (xray.c:6188): "origin":{"kind":"task-notification"} on `o`; text alone never makes it.
-    static func injected(_ o: [String: Any]?) -> Bool {
+    package static func injected(_ o: [String: Any]?) -> Bool {
         TranscriptKeys.str(TranscriptKeys.obj(o, "origin"), "kind") == "task-notification"
     }
 
-    static let harnessTags = ["task-notification", "system-reminder"]
+    package static let harnessTags = ["task-notification", "system-reminder"]
 
     /// #1354, dch harness() (xray.c:1825): the text is only <task-notification> and <system-reminder> blocks (whitespace
     /// between) -> auto, titled by the first notification's <summary>, else its <event>; nil for any other text.
-    static func harness(_ s: String) -> PromptOrigin? {
+    package static func harness(_ s: String) -> PromptOrigin? {
         var rest = Substring(s), summary: String?, first = true
         while let c = rest.first {
             if c.isWhitespace { rest = rest.dropFirst(); continue }
@@ -339,12 +328,12 @@ enum TranscriptDecoder {
         return s.isBlank ? nil : PromptOrigin(auto: true, summary: summary)
     }
 
-    static let handbackLead = "[Subagent hand-back]"
+    package static let handbackLead = "[Subagent hand-back]"
 
     /// #1354, dch peer() / peer_body() / peer_text() (xray.c:6238-6332): "origin":{"kind":"peer"} with a string "body" is
     /// another agent's message. A hand-back ("handback": JSON true) is auto: its report when not blank, else its body,
     /// without the hand-back lead. The sender's name is "" when it holds "/" or is 12+ hex digits. nil: not a peer.
-    static func peer(_ o: [String: Any]?) -> (text: String, origin: PromptOrigin)? {
+    package static func peer(_ o: [String: Any]?) -> (text: String, origin: PromptOrigin)? {
         guard let g = TranscriptKeys.obj(o, "origin"), TranscriptKeys.str(g, "kind") == "peer",
               let body = g["body"] as? String else { return nil }
         let hb = (g["handback"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
@@ -354,9 +343,9 @@ enum TranscriptDecoder {
             let t = text.drop(while: \.isWhitespace)
             if t.hasPrefix(handbackLead) { text = String(t.dropFirst(handbackLead.count).drop(while: \.isWhitespace)) }
         }
-        var name = TranscriptOutline.title(g["name"] as? String ?? "", or: "")
+        var name = TranscriptTitle.title(g["name"] as? String ?? "", or: "")
         if name.contains("/") || (name.count >= 12 && name.allSatisfy(\.isHexDigit)) { name = "" }
-        let line = TranscriptOutline.title(text, or: "")
+        let line = TranscriptTitle.title(text, or: "")
         let summary = hb ? "subagent" + (name.isEmpty ? "" : " " + name) + (line.isEmpty ? "" : ": " + line) : nil
         return (text, PromptOrigin(auto: hb, peer: name, summary: summary))
     }
@@ -422,7 +411,7 @@ enum TranscriptDecoder {
     /// `<command-name>/model</command-name><command-args>opus</command-args>` → a
     /// command chip. Only when the text is that markup and nothing else, so prose
     /// that mentions the tags stays prose; nil otherwise.
-    static func command(_ s: String) -> BlockBody? {
+    package static func command(_ s: String) -> BlockBody? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("<command-"), let name = tag("command-name", in: t), name.hasPrefix("/"),
               name.count <= 80, !name.contains(where: \.isNewline),
@@ -445,7 +434,7 @@ enum TranscriptDecoder {
     /// [A-Za-z0-9_-]), one optional newline, the body up to the FIRST closer of the same id after it,
     /// one optional newline before that closer; the scan goes on after the closer. Bytes, not
     /// Characters, so "\r\n" splits as the regex's UTF-16 did.
-    static func unwrapPasted(_ s: String) -> String {
+    package static func unwrapPasted(_ s: String) -> String {
         guard s.contains("<pasted_content") else { return s }
         let b = Array(s.utf8)
         let open = Array(#"<pasted_content id=""#.utf8), close = Array(#"</pasted_content id=""#.utf8)
@@ -487,18 +476,18 @@ enum TranscriptDecoder {
 
     /// `<local-command-stdout>x</local-command-stdout>` → `x`: Claude Code's wrapper tags
     /// around notices and tool errors. Only for those two; user and model text stay as written.
-    static func stripWrapperTags(_ s: String) -> String {
+    package static func stripWrapperTags(_ s: String) -> String {
         s.replacingOccurrences(of: "</?[a-z][a-z_-]*>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// tool_result content: a string, or an array of {type:text,...} parts.
-    static func resultText(_ c: Any?) -> String? {
+    package static func resultText(_ c: Any?) -> String? {
         if let s = c as? String { return s }
         return texts(c as? [Any])
     }
 
-    static func texts(_ parts: [Any]?) -> String? {
+    package static func texts(_ parts: [Any]?) -> String? {
         guard let parts else { return nil }
         let t = parts.compactMap { p -> String? in
             guard let b = p as? [String: Any] else { return nil }
@@ -510,7 +499,7 @@ enum TranscriptDecoder {
 
     /// Lazy expand: the full text `clip` was cut from, re-read from its line. A line can
     /// carry several texts ([thinking, text]): the one the clip is a prefix of is it.
-    static func fullText(line: Data, clip: Clip) -> String? {
+    package static func fullText(line: Data, clip: Clip) -> String? {
         let e = decode(line: line, cap: Int.max)
         for item in e.items {
             let full: String
@@ -530,18 +519,18 @@ enum TranscriptDecoder {
 
 // MARK: - Tool renderers (tier 1 → tier 2)
 
-enum ToolRenderer {
+package enum ToolRenderer {
     /// Tools with a tier-1 renderer; a generic card under one of these names is a fallback.
-    static let specificNames: Set<String> = ["Bash", "Edit", "MultiEdit", "Write", "Read", "Grep", "Glob"]
+    package static let specificNames: Set<String> = ["Bash", "Edit", "MultiEdit", "Write", "Read", "Grep", "Glob"]
 
     /// The block for a tool call: the tool's specific renderer, else the generic card.
-    static func render(name: String, input: [String: Any], result: ToolResultInfo?) -> (BlockBody, TranscriptTier) {
+    package static func render(name: String, input: [String: Any], result: ToolResultInfo?) -> (BlockBody, TranscriptTier) {
         if let b = specific(name: name, input: input, result: result) { return (b, .specific) }
         return (generic(name: name, input: input, result: result), .generic)
     }
 
     /// nil when the shape is not what the renderer knows: the caller falls back a tier.
-    static func specific(name: String, input: [String: Any], result: ToolResultInfo?) -> BlockBody? {
+    package static func specific(name: String, input: [String: Any], result: ToolResultInfo?) -> BlockBody? {
         typealias K = TranscriptKeys
         let err = result?.isError ?? false
         switch name {
@@ -596,7 +585,7 @@ enum ToolRenderer {
         }
     }
 
-    static func generic(name: String, input: [String: Any], result: ToolResultInfo?) -> BlockBody {
+    package static func generic(name: String, input: [String: Any], result: ToolResultInfo?) -> BlockBody {
         let fields = input.keys.sorted().prefix(8).map { k in
             CardField(key: k, value: String(fieldText(input[k]).prefix(TranscriptDecoder.fieldCap)))
         }
@@ -605,7 +594,7 @@ enum ToolRenderer {
         return .card(title: name, fields: Array(fields), body: body, raw: nil, isError: result?.isError ?? false)
     }
 
-    static func fieldText(_ v: Any?) -> String {
+    package static func fieldText(_ v: Any?) -> String {
         guard let v, !(v is NSNull) else { return "null" }
         switch v {
         case let s as String: return s
@@ -615,7 +604,7 @@ enum ToolRenderer {
     }
 
     /// Bash's stdout+stderr from toolUseResult when present; else the tool_result text.
-    static func outputText(_ r: ToolResultInfo) -> String? {
+    package static func outputText(_ r: ToolResultInfo) -> String? {
         guard let x = r.extra as? [String: Any] else { return nil }
         let out = TranscriptKeys.str(x, "stdout"), errText = TranscriptKeys.str(x, "stderr")
         guard out != nil || errText != nil else { return nil }
@@ -625,7 +614,7 @@ enum ToolRenderer {
         return s
     }
 
-    static func diffLine(_ s: String) -> DiffLine {
+    package static func diffLine(_ s: String) -> DiffLine {
         switch s.first {
         case "+": DiffLine(kind: .added, text: String(s.dropFirst()))
         case "-": DiffLine(kind: .removed, text: String(s.dropFirst()))
@@ -635,6 +624,28 @@ enum ToolRenderer {
     }
 }
 
-extension String {
+/// #904's chapter title rule (TranscriptOutline.title in the app forwards here since #2726, so a peer's name and a
+/// hand-back's line are cut the same way a chapter title is).
+package enum TranscriptTitle {
+    /// Ruling R3 (spec v3.2.6): a title holds at most this many Unicode scalars.
+    package static let titleCap = 120
+
+    /// The first non-blank line, whitespace collapsed, cut to `titleCap` scalars on a character boundary
+    /// (a multi-scalar emoji at the edge is left out whole, never split).
+    package static func title(_ s: String, or blank: String) -> String {
+        let line = s.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) } ?? ""
+        let collapsed = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var out = "", n = 0
+        for ch in collapsed {
+            n += ch.unicodeScalars.count
+            if n > titleCap { break }
+            out.append(ch)
+        }
+        return out.isEmpty ? blank : out
+    }
+}
+
+// The app keeps its own `isBlank` (TranscriptBlock.swift); this one is the module's own, so the two never meet.
+fileprivate extension String {
     var isBlank: Bool { allSatisfy(\.isWhitespace) }
 }

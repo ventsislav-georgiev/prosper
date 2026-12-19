@@ -95,14 +95,14 @@
   },
   {
    "name": "parse-allows-bool",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperDCH/SessionReads/AgentTranscriptMapping.swift",
    "old": "guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }",
    "new": "guard let n = v as? NSNumber else { return nil }",
    "expect": "killed"
   },
   {
    "name": "parse-no-range",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "file": "app/Sources/ProsperDCH/SessionReads/AgentTranscriptMapping.swift",
    "old": "(1...65535).contains(cols), (1...65535).contains(rows), clients >= 0",
    "new": "clients >= 0",
    "expect": "killed"

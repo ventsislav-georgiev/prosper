@@ -310,29 +310,7 @@ enum ControlSessionsRead {
     }
 
     nonisolated static func describe(_ item: DecodedEntry.Item) -> (kind: String, text: String?, error: Bool)? {
-        switch item {
-        case .hidden: return nil
-        case .toolUse(_, let name, _): return ("tool_use", name, false)
-        case .toolResult(_, let r): return ("tool_result", r.text.text, r.isError)
-        case .block(let body, _):
-            switch body {
-            case .user(let c): return ("user", c.text, false)
-            case .assistant(let c): return ("assistant", c.text, false)
-            case .thinking: return ("thinking", nil, false)
-            case .image: return ("image", nil, false)
-            case .bash(let command, _, let output, let isError):
-                return ("bash", [command, output?.text].compactMap { $0 }.joined(separator: "\n"), isError)
-            case .diff(let tool, let path, _, _, let isError): return ("edit", "\(tool) \(path)", isError)
-            case .read(let path, _): return ("read", path, false)
-            case .search(let tool, let pattern, _, _, _): return ("search", "\(tool) \(pattern)", false)
-            case .compaction(_, _, let summary): return ("compaction", summary?.text, false)
-            case .notice(let s): return ("notice", s, false)
-            case .thread(_, let title): return ("subagent", title, false)
-            case .command(let name, let args): return ("command", [name, args].compactMap { $0 }.joined(separator: " "), false)
-            case .card(let title, _, let body, _, let isError): return ("tool", [title, body?.text].compactMap { $0 }.joined(separator: "\n"), isError)
-            case .failed(let reason, _): return ("unreadable", reason, true)
-            }
-        }
+        TranscriptReader.describe(item)   // #2726: moved to ProsperDCH, shared with TranscriptReader.entries
     }
 }
 

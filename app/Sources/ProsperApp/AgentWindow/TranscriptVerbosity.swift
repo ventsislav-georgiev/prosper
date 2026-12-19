@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 // #821: how much of a conversation the Agent Sessions window shows, modeled on Claude Code's
 // view modes (focus / default / verbose). A pure projection of the assembler's blocks: no IO,

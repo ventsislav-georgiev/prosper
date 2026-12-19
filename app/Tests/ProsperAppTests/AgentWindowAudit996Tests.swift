@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #996 part A: the Agents window lines of the QA audit. Literal screens, literal markdown, a
 /// scratch home under tempDir(): no dch, no window, no real ~/.claude.

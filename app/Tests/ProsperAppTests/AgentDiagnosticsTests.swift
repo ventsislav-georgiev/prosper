@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #923 (design rule 10): the Agent Sessions Diagnostics pane's text, its parse-error ring, its Copy (a private named
 /// pasteboard, never the user's) and its sidebar "..." item. Values only: no window, no menu, no real dch.

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #904 (#832 X1 step A, spec v2.1 8.1 and 8.4): chapters and the row a block shows in. Fake literal blocks only; no file,
 /// no window, no dch.

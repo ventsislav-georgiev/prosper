@@ -24,6 +24,8 @@ tag from the now-released section and put it on the new top draft.
 
 - ProsperDCH: `XrayReader.questions(session:)` lists a session's open X-ray questions (id, text, options, recommended
   answer); an addition, nothing existing changes. (#2712)
+- ProsperDCH: `TranscriptReader.entries(session:tail:)` returns a session's last transcript entries (position, kind, text,
+  error), as `ctl sessions.transcript` reads them; an addition, nothing existing changes. (#2726)
 
 ## v2.202.0
 

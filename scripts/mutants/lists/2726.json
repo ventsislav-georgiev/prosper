@@ -1,0 +1,38 @@
+{
+ "entry": "2726",
+ "filter": "TranscriptReaderTargetTests",
+ "mutants": [
+  {
+   "name": "2726-tail-unclamped",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "return Self.read(path: mapped.path, tail: min(max(tail, 1), Self.maxTail))",
+   "new": "return Self.read(path: mapped.path, tail: tail)",
+   "expect": "killed",
+   "note": "entries(session:tail:) takes tail as given: tail 0 gives [] (not the last entry) and .max gives 250 entries (not 200): testTailIsClampedToTheCtlBounds."
+  },
+  {
+   "name": "2726-sidechain-kept",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "guard d.sidechain == nil else { return [] }\n        return d.items.compactMap { item in",
+   "new": "return d.items.compactMap { item in",
+   "expect": "killed",
+   "note": "a subagent's line gives its entries: the subagent's prompt shows up: testEntriesLeaveOutASidechainLine (and testEntriesGiveTheMainThreadInOrder)."
+  },
+  {
+   "name": "2726-no-path-guessed",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "let mapped = AgentTranscriptMapping.parse(json)[session.name] else { return nil }",
+   "new": "let mapped = AgentTranscriptMapping.parse(json)[session.name] ?? AgentTranscriptMapping.parse(json).values.first else { return nil }",
+   "expect": "killed",
+   "note": "a row with no transcript path (or no row) reads another session's transcript instead of answering nil: testEntriesAreNilWithNoTranscriptPath."
+  },
+  {
+   "name": "2726-missing-file-empty",
+   "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
+   "old": "guard case .lines(let lines, _) = t.poll() else { return nil }",
+   "new": "guard case .lines(let lines, _) = t.poll() else { return [] }",
+   "expect": "killed",
+   "note": "a transcript file that is not there answers [] (no entries) instead of nil (unknown): testEntriesAreNilForAMissingFile."
+  }
+ ]
+}

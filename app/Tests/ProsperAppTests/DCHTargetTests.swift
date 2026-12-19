@@ -107,7 +107,10 @@ final class DCHTargetTests: XCTestCase {
         + ["name", "dir", "alias", "title", "state", "activity", "agents", "cwd", "harness", "agent", "group", "questions",
            "model", "effort", "clients", "version"].map { "SessionRow.swift: let \($0)" }
         // #2709: TranscriptReader (prs) with SessionPR; XrayReader (refs, search) with its result types.
-        + ["struct SessionPR", "let label", "let url", "struct TranscriptReader", "func prs"].map { "TranscriptReader.swift: \($0)" }
+        // #2726: TranscriptEntry (declared above SessionPR), entries and its two bounds.
+        + ["struct TranscriptEntry", "let at", "let kind", "let text", "let error"].map { "TranscriptReader.swift: \($0)" }
+        + ["struct SessionPR", "let label", "let url", "struct TranscriptReader", "func prs", "let maxTail", "let entryChars",
+           "func entries"].map { "TranscriptReader.swift: \($0)" }
         // #2712: XrayQuestion, what XrayReader.questions gives (declared above XrayRef)
         + ["struct XrayQuestion", "let id", "let text", "let options", "let recommended"].map { "XrayReader.swift: \($0)" }
         + ["struct XrayRef", "let text", "let kind", "let title", "let count", "enum XraySearchScope", "struct XraySearchHit",
