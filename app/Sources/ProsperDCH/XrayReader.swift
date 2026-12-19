@@ -144,6 +144,8 @@ public struct XrayReader: Sendable {
     /// --json` (NDJSON, XrayTasks.parse); [] when none is open. nil: a dch below 1.171.0 or of unknown version, a name dch
     /// would read as a flag, a failed or over-cap read, no header or another schema, or dch's own failure line (no rows,
     /// source "none" and a warn on a header that is neither stale nor refreshing: XrayPanelModel.parse's rule, #2215).
+    /// No partial signal: a read dch cut short (the header's `partial` true, or no done line: XrayTasks.final false)
+    /// returns the rows read so far, as a complete answer; a host cannot tell it from a whole one. (#2727)
     public func questions(session: SessionRow) -> [XrayQuestion]? {
         guard let name = Self.target(session), atLeast(Self.questionsMinimumDch) else { return nil }
         let r = Self.run(backend.path, ["--xray", name, "--questions", "--json"], dir: session.dir)

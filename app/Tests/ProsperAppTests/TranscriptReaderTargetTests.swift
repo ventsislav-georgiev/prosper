@@ -161,4 +161,23 @@ final class TranscriptReaderTargetTests: XCTestCase {
         }
         XCTAssertEqual(f.reader.entries(session: f.row("api"), tail: 50), ctl)
     }
+
+    /// #2727: ctl's tail is `readPage`: the same entries as `read`, `next` the end of the last line plus one (the file's
+    /// size here), `.missing` for no file and `.cancelled` when the check says so, asked before the read and per line.
+    func testReadPageGivesTheTailNextAndTheCancelAndMissingOutcomes() throws {
+        let f = try fake()
+        let size = UInt64((try? Data(contentsOf: f.transcript).count) ?? 0)
+        let all = TranscriptReader.read(path: f.transcript.path, tail: 50) ?? []
+        XCTAssertFalse(all.isEmpty)
+        XCTAssertTrue(TranscriptReader.readPage(path: f.transcript.path, tail: 50, isCancelled: { false })
+                      == .page(all, next: size), "the same entries and next = the file's end")
+        XCTAssertTrue(TranscriptReader.readPage(path: f.transcript.path + ".x", tail: 50, isCancelled: { false }) == .missing)
+        XCTAssertTrue(TranscriptReader.readPage(path: f.transcript.path, tail: 50, isCancelled: { true }) == .cancelled, "before the read")
+        var asked = 0
+        let mid = TranscriptReader.readPage(path: f.transcript.path, tail: 50, isCancelled: { asked += 1; return asked > 1 })
+        XCTAssertTrue(mid == .cancelled, "between two lines")
+        var decoded = 0
+        _ = TranscriptReader.readPage(path: f.transcript.path, tail: 1, isCancelled: { false }, onDecode: { decoded += 1 })
+        XCTAssertEqual(decoded, 1, "newest line only")
+    }
 }

@@ -247,49 +247,51 @@ enum ControlSessionsRead {
     }
 
     /// Off main. Bounded: the tail reads one page (plus at most one whole last line), a `since` read one chunk. A
-    /// cancelled task reads nothing and stops decoding at the next line.
+    /// cancelled task reads nothing and stops decoding at the next line. #2727: the tail is TranscriptReader's (one
+    /// tail loop, shared with the engine's `entries(session:tail:)`); a `since` read is this file's.
     nonisolated static func readTranscript(path: String, since: UInt64?, limit: Int) -> Result<ControlJSON, ControlError> {
         guard !Task.isCancelled else { return .failure(cancelled) }
+        let missing = ControlError("the transcript cannot be read")
+        guard let since else {
+            switch TranscriptReader.readPage(path: path, tail: limit, isCancelled: { Task.isCancelled }, onDecode: { decoded.add() }) {
+            case .missing: return .failure(missing)
+            case .cancelled: return .failure(cancelled)
+            case .page(let entries, let next):
+                return .success(.object(["entries": .array(entries.map(entryJSON)), "next": .number(Double(next))]))
+            }
+        }
         var tail = TranscriptTail(path: path, pageBytes: transcriptPage)
         tail.chunkBytes = transcriptChunk
         tail.maxLine = transcriptChunk
-        let missing = ControlError("the transcript cannot be read")
-        var lines: [LineBuffer.Line]
-        var end: UInt64
-        if let since {
-            var sb = stat()
-            guard stat(path, &sb) == 0 else { return .failure(missing) }
-            let size = UInt64(max(0, sb.st_size))
-            guard since <= size else { return .failure(ControlError("since is past the transcript's end (\(size) bytes)")) }
-            var b = LineBuffer(at: since, maxLine: transcriptChunk)
-            guard let d = tail.read(since..<min(size, since + UInt64(transcriptChunk))) else { return .failure(missing) }
-            lines = b.feed(d, at: since)
-            // shortcut: a line longer than one chunk is stepped over by bytes; its rest decodes as one unreadable entry.
-            end = lines.isEmpty && d.count == transcriptChunk ? since + UInt64(d.count) : since
-        } else {
-            guard case .lines(let l, _) = tail.poll() else { return .failure(missing) }
-            lines = l
-            end = tail.earliestLoaded
-        }
+        var sb = stat()
+        guard stat(path, &sb) == 0 else { return .failure(missing) }
+        let size = UInt64(max(0, sb.st_size))
+        guard since <= size else { return .failure(ControlError("since is past the transcript's end (\(size) bytes)")) }
+        var b = LineBuffer(at: since, maxLine: transcriptChunk)
+        guard let d = tail.read(since..<min(size, since + UInt64(transcriptChunk))) else { return .failure(missing) }
+        let lines = b.feed(d, at: since)
+        // shortcut: a line longer than one chunk is stepped over by bytes; its rest decodes as one unreadable entry.
+        var end = lines.isEmpty && d.count == transcriptChunk ? since + UInt64(d.count) : since
         var picked: [[ControlJSON]] = []
         var count = 0, chars = 0
-        let ordered = since == nil ? Array(lines.reversed()) : lines
-        for l in ordered {
+        for l in lines {
             guard count < limit, chars < transcriptMaxChars else { break }
             guard !Task.isCancelled else { return .failure(cancelled) }
             let e = entries(l)
             picked.append(e)
             count += e.count
             for case .object(let o) in e { if case .string(let t)? = o["text"] { chars += t.count } }
-            if since != nil { end = l.range.upperBound + 1 }
+            end = l.range.upperBound + 1
         }
-        if since == nil {
-            picked.reverse()
-            end = lines.last.map { $0.range.upperBound + 1 } ?? end
-        }
-        var flat = Array(picked.joined())
-        if since == nil, flat.count > limit { flat = Array(flat.suffix(limit)) }
-        return .success(.object(["entries": .array(flat), "next": .number(Double(end))]))
+        return .success(.object(["entries": .array(Array(picked.joined())), "next": .number(Double(end))]))
+    }
+
+    /// One entry as {at, kind, text?, error?}.
+    nonisolated static func entryJSON(_ e: TranscriptEntry) -> ControlJSON {
+        var o: [String: ControlJSON] = ["at": .number(Double(e.at)), "kind": .string(e.kind)]
+        if let text = e.text { o["text"] = .string(text) }
+        if e.error { o["error"] = .bool(true) }
+        return .object(o)
     }
 
     /// One line's main-thread items as {at, kind, text?, error?}; subagent (sidechain) entries and hidden noise left out.

@@ -504,7 +504,7 @@ DCH:
   `.project`; hits with `who`, `tool`, `at`, `snippet`, and for `.project` the other sessions' groups by name). One
   cold `dch --xray` read per call (dch 1.78.0; search 1.84.0, `.project` 1.110.0). `questions(session:) -> [XrayQuestion]?`
   (#2712, 2.203; dch 1.171.0): the open questions, active then pending, each with `id` (the qid `SessionActions.answer`
-  takes), `text`, `options` and `recommended`.
+  takes), `text`, `options` and `recommended`; a read dch cut short (partial) returns the rows read so far, with no signal that it was cut.
 - `TranscriptReader` (#2709, `engine.transcriptReader`): `prs(session:) -> [SessionPR]?`, labels and URLs only, from
   the PR record dch keeps on the session's `--ls-json` row (nil when it keeps none). `entries(session:tail:) -> [TranscriptEntry]?`
   (#2726, 2.203): the last `tail` (1...200) main-thread entries of the session's Claude Code transcript, each with `at`

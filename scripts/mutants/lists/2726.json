@@ -29,8 +29,8 @@
   {
    "name": "2726-missing-file-empty",
    "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
-   "old": "guard case .lines(let lines, _) = t.poll() else { return nil }",
-   "new": "guard case .lines(let lines, _) = t.poll() else { return [] }",
+   "old": "guard case .lines(let lines, _) = t.poll() else { return .missing }",
+   "new": "guard case .lines(let lines, _) = t.poll() else { return .page([], next: 0) }",
    "expect": "killed",
    "note": "a transcript file that is not there answers [] (no entries) instead of nil (unknown): testEntriesAreNilForAMissingFile."
   }

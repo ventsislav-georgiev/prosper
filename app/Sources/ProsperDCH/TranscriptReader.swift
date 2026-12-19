@@ -86,21 +86,43 @@ public struct TranscriptReader: Sendable {
     /// ControlSessionsRead.readTranscript's tail (no `since`): the last page, lines newest first until `tail` entries or
     /// `maxChars` characters, then oldest first and cut to `tail`. nil: the file is missing.
     package static func read(path: String, tail limit: Int) -> [TranscriptEntry]? {
+        if case .page(let entries, _) = readPage(path: path, tail: limit, isCancelled: { false }) { return entries }
+        return nil
+    }
+
+    /// What `readPage` found.
+    package enum Page: Equatable {
+        /// The entries (as `read` gives them) and ctl's `next`: the end of the last line read, plus one (the page's start
+        /// when it holds no line).
+        case page([TranscriptEntry], next: UInt64)
+        /// The file is missing or cannot be read.
+        case missing
+        /// `isCancelled` said so, before the read or between two lines.
+        case cancelled
+    }
+
+    /// `read` with ctl's `next` and a cancel check (ctl sessions.transcript's tail): `isCancelled` is asked before the
+    /// read and before each line is decoded; `onDecode` is told of each line decoded (ctl's work counter).
+    package static func readPage(path: String, tail limit: Int, isCancelled: () -> Bool, onDecode: () -> Void = {}) -> Page {
+        guard !isCancelled() else { return .cancelled }
         var t = TranscriptTail(path: path, pageBytes: pageBytes)
         t.chunkBytes = chunkBytes
         t.maxLine = chunkBytes
-        guard case .lines(let lines, _) = t.poll() else { return nil }
+        guard case .lines(let lines, _) = t.poll() else { return .missing }
         var picked: [[TranscriptEntry]] = []
         var count = 0, chars = 0
         for l in lines.reversed() {
             guard count < limit, chars < maxChars else { break }
+            guard !isCancelled() else { return .cancelled }
+            onDecode()
             let e = entries(l)
             picked.append(e)
             count += e.count
             for x in e { chars += x.text?.count ?? 0 }
         }
         let flat = Array(picked.reversed().joined())
-        return flat.count > limit ? Array(flat.suffix(limit)) : flat
+        let next = lines.last.map { $0.range.upperBound + 1 } ?? t.earliestLoaded
+        return .page(flat.count > limit ? Array(flat.suffix(limit)) : flat, next: next)
     }
 
     /// One line's main-thread entries (ControlSessionsRead.entries'): a sidechain (subagent) line and hidden noise give none.
