@@ -603,7 +603,8 @@ Ledger, Control, Extensions:
 - Shipped (#2742, the `ProsperLedger` product; the umbrella links the same target): `Ledger` (struct, `init()`) with
   `questions(at:project:state:limit:bodyBytes:) -> [LedgerQuestion]?`, `projects(at:limit:) -> [LedgerProject]?` and
   `changes(at:) -> AsyncStream<Void>`. The host passes its ledger path to each call (its config can change the path
-  without a new engine). Each read opens the file read-only, reads it and closes it on the caller's thread (it can wait
+  without a new engine). Engine.stop() ends the change streams of `engine.ledger` only: a `Ledger()` the host builds
+  itself keeps its streams until their tasks are cancelled (QA q1839 n2). Each read opens the file read-only, reads it and closes it on the caller's thread (it can wait
   half a second on a writer's lock: call it off main); nil when the file is not a ledger. `state` matches the status
   in any case; a negative `limit` reads none; a body is cut at `bodyBytes` on a character boundary (`bodyIsCut`).
   `LedgerQuestion` carries `id`, `project`, `title`, `askedAt`, `status`, `session`, `body` and `bodyIsCut`;

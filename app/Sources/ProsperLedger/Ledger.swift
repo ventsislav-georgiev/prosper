@@ -41,7 +41,8 @@ public struct Ledger: Sendable {
     /// The open change streams, finished together by `finish()` (Engine.stop()).
     package let streams: LedgerStreams
 
-    /// A reader whose change streams run on the engine's live watcher.
+    /// A reader whose change streams run on the engine's live watcher. Engine.stop() ends only `engine.ledger`'s
+    /// streams; this one's end when their consuming tasks are cancelled or the streams are dropped.
     public init() {
         self.init(watcher: LiveExtensionLedgerWatcher())
     }
