@@ -30,10 +30,10 @@ package protocol DCHControlPort: Sendable {
     @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
     // #2738 (DCHControlSessions.swift): the session lifecycle and talk commands. `registry` is the calling registry
     // (Prosper's port reads its change log for a failure notice that lands after the reply).
-    /// sessions.new's change for `args` (agent, name, cwd, prompt, host, images).
-    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange
-    /// sessions.stop's change for `args` (name).
-    @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange
+    /// sessions.new's change for `args` (agent, name, cwd, prompt, host, images); awaited, so a port runs dch off main.
+    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange
+    /// sessions.stop's change for `args` (name); awaited, as new.
+    @MainActor func stop(_ args: [String: ControlJSON]) async throws -> ControlChange
     /// sessions.restart's change for `args` (name).
     @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange
     /// sessions.history's answer.

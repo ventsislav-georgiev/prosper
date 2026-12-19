@@ -19,9 +19,13 @@ final class EngineControlSessionsTests: XCTestCase {
 
     /// A change log that names "perf-1" as "Perf" and keeps each record with its sender.
     @MainActor final class FakeLog: ControlChangeLog {
-        var records: [(command: String, sender: String?, summary: String)] = []
+        var records: [(command: String, sender: String?, summary: String, undoable: Bool)] = []
+        var undos: [@MainActor () -> Void] = []
         func sender(for session: String) -> String? { session == "perf-1" ? "Perf" : nil }
-        func record(command: String, change: ControlChange, sender: String?) { records.append((command, sender, change.summary)) }
+        func record(command: String, change: ControlChange, sender: String?) {
+            records.append((command, sender, change.summary, change.undo != nil))
+            if let u = change.undo { undos.append(u) }
+        }
     }
 
     /// A port that answers each session command with a change named after it and logs which member ran.
@@ -31,7 +35,9 @@ final class EngineControlSessionsTests: XCTestCase {
         var calls: [String] { lock.withLock { seen } }
         private func hit(_ m: String) -> ControlChange {
             lock.withLock { seen.append(m) }
-            return ControlChange(summary: "did \(m)", result: .string(m))
+            var c = ControlChange(summary: "did \(m)", result: .string(m))
+            if m == "new" { c.undo = {} }   // sessions.new offers an undo here: the log must keep it
+            return c
         }
         private func read(_ m: String) -> ControlJSON { lock.withLock { seen.append(m) }; return .string(m) }
         @MainActor func list() throws -> ControlJSON { read("list") }
@@ -42,8 +48,8 @@ final class EngineControlSessionsTests: XCTestCase {
         @MainActor func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("screen") }
         @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("search") }
         @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON { read("ref") }
-        @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange { hit("new") }
-        @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange { hit("stop") }
+        @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange { hit("new") }
+        @MainActor func stop(_ args: [String: ControlJSON]) async throws -> ControlChange { hit("stop") }
         @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange { hit("restart") }
         @MainActor func history() throws -> ControlJSON { read("history") }
         @MainActor func say(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange { hit("say") }
@@ -76,6 +82,7 @@ final class EngineControlSessionsTests: XCTestCase {
             XCTAssertEqual(engine.commands[n]?.mutates, Self.mutating.contains(n), n)
         }
         XCTAssertTrue(engine.commands["sessions.say"]?.runAsync != nil, "#1875: say is awaited for its outcome")
+        for n in ["sessions.new", "sessions.stop"] { XCTAssertTrue(engine.commands[n]?.runAsync != nil, "#2738 r2: \(n) is awaited") }
         XCTAssertEqual(ControlSessions.agents, DCHControlSessions.agents, "ExtensionActions' list is the engine's")
         XCTAssertEqual(DCHControlSessions.messageCap, AgentIsland.messageCap, "both ports cap a message the same")
     }
@@ -97,6 +104,8 @@ final class EngineControlSessionsTests: XCTestCase {
         XCTAssertEqual(log.records.map(\.command), Self.mutating)
         XCTAssertEqual(log.records.map(\.sender), Array(repeating: "Perf", count: 5))
         XCTAssertEqual(log.records.last?.summary, "did interrupt")
+        // #2738 r2: new and stop are awaited (runAsync) and still record once; sessions.new's undo reaches the log.
+        XCTAssertEqual(log.records.map(\.undoable), [true, false, false, false, false])
         // An unknown sender is recorded as nil; a read records nothing.
         let say = await Self.call(r, "sessions.say", from: "nobody")
         XCTAssertEqual(say, ControlReply(ok: true, result: .string("say"), error: nil))
@@ -133,12 +142,23 @@ final class EngineControlSessionsTests: XCTestCase {
 
     /// A fake dch at `<tmp>/dch`: logs its argv to `<tmp>/dch.argv`; `--say` answers ok, or dch's draft skip for the
     /// text "draft"; `-k` and `--spawn` exit 0.
-    private func fakeDch() throws -> URL {
+    /// `hold`: `-k` and `--spawn` first wait (up to 3 s, polling) for the file `<tmp>/dch.go<verb>`, which the row
+    /// writes from main; when it never comes the fake appends the verb to `<tmp>/dch.late` and goes on.
+    private func fakeDch(hold: Bool = false) throws -> URL {
         let d = tempDir()
         let script = d.appendingPathComponent("dch")
+        let wait = hold ? """
+        if [ "$1" = -k ] || [ "$1" = --spawn ]; then
+          i=0
+          while [ ! -e "$0.go$1" ]; do
+            i=$((i+1)); if [ $i -gt 60 ]; then printf '%s\\n' "$1" >> "$0.late"; break; fi; /bin/sleep 0.05
+          done
+        fi
+        """ : ""
         try """
         #!/bin/sh
         printf '%s\\n' "$@" >> "$0.argv"
+        \(wait)
         if [ "$1" = --say ]; then
           if [ "$5" = draft ]; then printf '{"result":"skipped","reason":"draft"}\\n'; else printf '{"result":"ok"}\\n'; fi
         fi
@@ -231,6 +251,58 @@ final class EngineControlSessionsTests: XCTestCase {
         let prompt = await Self.call(r, "sessions.prompt", ["name": .string("api")])
         XCTAssertEqual(prompt.result, .object(["name": .string("api"), "state": .string(session("api", .idle).state.label),
                                                "waiting": .bool(false), "reading": .bool(false)]))
+        await e.stop()
+    }
+
+    /// #2738 r2 (review F1): the engine port's stop and new run dch off main. The fake dch holds `-k` and `--spawn` until
+    /// this row writes their go file on main once dch runs, so main must be free while dch runs: were dch on main, the
+    /// write would wait until the fake gave up and wrote dch.late. Both still reply and record once; new's undo is in
+    /// the log and runs `dch -k web`.
+    func testTheEnginePortsStopAndNewRunDchOffMain() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let script = try fakeDch(hold: true)
+        let (e, r0) = try await started([session("api", .idle)], script: script)
+        var r = r0
+        let log = await FakeLog()
+        r.changeLog = log
+        let runs: [(cmd: String, args: [String: ControlJSON], verb: String, result: String)] = [
+            ("sessions.stop", ["name": .string("api")], "-k", "api"),
+            ("sessions.new", ["agent": .string("claude"), "name": .string("web"), "cwd": .string(tempDir().path)], "--spawn", "web"),
+        ]
+        for run in runs {
+            let registry = r
+            let (cmd, args) = (run.cmd, run.args)
+            let reply = Task { await Self.call(registry, cmd, args) }
+            let deadline = Date().addingTimeInterval(10)
+            while !argv(script).contains(run.verb), Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+            let go = URL(fileURLWithPath: script.path + ".go" + run.verb)
+            try await MainActor.run { try Data().write(to: go) }   // waits for main: blocked while dch runs on main
+            let answer = await reply.value
+            XCTAssertEqual(answer, ControlReply(ok: true, result: .string(run.result), error: nil), run.cmd)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: script.path + ".late"), "\(run.cmd): dch ran on main")
+        }
+        let records = await MainActor.run { log.records.map { "\($0.command) \($0.undoable)" } }
+        XCTAssertEqual(records, ["sessions.stop false", "sessions.new true"], "recorded once each; sessions.new's undo reaches the log")
+        await MainActor.run { log.undos.last?() }
+        let undone = Date().addingTimeInterval(10)
+        while Array(argv(script).suffix(2)) != ["-k", "web"], Date() < undone { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(Array(argv(script).suffix(2)), ["-k", "web"], "undo stops the new session")
+        await e.stop()
+    }
+
+    /// QA q1865 n1: the engine port's sessions.new refuses a relative cwd and an absolute one that is no folder (never
+    /// made), naming it, before any dch run.
+    func testTheEnginePortsNewRefusesARelativeOrMissingCwd() async throws {
+        Preferences.defaults.removeObject(forKey: Preferences.agentControlKey)
+        let script = try fakeDch()
+        let (e, r) = try await started([session("api", .idle)], script: script)
+        let missing = tempDir().appendingPathComponent("never-made").path
+        for cwd in [".", missing] {   // "." is a folder wherever the runner stands: only its relativeness refuses it
+            let reply = await Self.call(r, "sessions.new", ["agent": .string("claude"), "name": .string("web"), "cwd": .string(cwd)])
+            XCTAssertFalse(reply.ok, cwd)
+            XCTAssertTrue(reply.error?.contains("cwd \(cwd) is not an existing folder") == true, "\(cwd): \(reply)")
+        }
+        XCTAssertFalse(argv(script).contains("--spawn"), "no dch run")
         await e.stop()
     }
 

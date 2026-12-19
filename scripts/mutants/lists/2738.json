@@ -13,8 +13,8 @@
   {
    "name": "S2-new-runs-stop",
    "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
-   "old": "{ reg, a in try port.new(a, reg) }",
-   "new": "{ reg, a in try port.stop(a) }",
+   "old": "{ reg, a in try await port.new(a, reg) }",
+   "new": "{ reg, a in try await port.stop(a) }",
    "expect": "killed",
    "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: port calls start stop, stop"
   },
@@ -145,6 +145,46 @@
    "new": "case true?: return ControlChange(summary: s.title, result: .string(\"\")",
    "expect": "killed",
    "note": "testTheEnginePortsLifecycleCommands: stop"
+  },
+  {
+   "name": "S19-engine-stop-on-main",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "let stopped = await Task.detached(priority: .userInitiated) { acts.stop(session: row) }.value",
+   "new": "let stopped = acts.stop(session: row)",
+   "expect": "killed",
+   "note": "testTheEnginePortsStopAndNewRunDchOffMain: the -k holds main, the go file is written late, dch.late exists"
+  },
+  {
+   "name": "S20-engine-new-on-main",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "let started = await Task.detached(priority: .userInitiated) { acts.start(name: name, cwd: cwd, harness: harness) }.value",
+   "new": "let started = acts.start(name: name, cwd: cwd, harness: harness)",
+   "expect": "killed",
+   "note": "testTheEnginePortsStopAndNewRunDchOffMain: the spawn holds main, the go file is written late, dch.late exists"
+  },
+  {
+   "name": "S21-awaited-drops-undo",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "reg.changeLog?.record(command: name, change: c, sender: reg.sender)",
+   "new": "reg.changeLog?.record(command: name, change: ControlChange(summary: c.summary, result: c.result), sender: reg.sender)",
+   "expect": "killed",
+   "note": "testEachMutatingCommandRecordsThroughTheChangeLogWithItsSender: sessions.new is not undoable in the log"
+  },
+  {
+   "name": "S22-cwd-relative-taken",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard cwd.hasPrefix(\"/\"), FileManager.default.fileExists(",
+   "new": "guard FileManager.default.fileExists(",
+   "expect": "killed",
+   "note": "testTheEnginePortsNewRefusesARelativeOrMissingCwd: the cwd . (a folder relative to the runner) is not refused and --spawn runs"
+  },
+  {
+   "name": "S23-cwd-missing-taken",
+   "file": "app/Sources/ProsperEngine/Control/DCHControlSessions.swift",
+   "old": "guard cwd.hasPrefix(\"/\"), FileManager.default.fileExists(atPath: cwd, isDirectory: &isFolder), isFolder.boolValue else {",
+   "new": "guard cwd.hasPrefix(\"/\") else {",
+   "expect": "killed",
+   "note": "testTheEnginePortsNewRefusesARelativeOrMissingCwd: the never-made folder is not refused and --spawn runs"
   }
  ]
 }

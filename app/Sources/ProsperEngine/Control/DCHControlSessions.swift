@@ -22,16 +22,18 @@ package enum DCHControlSessions {
     /// ControlRegistry.registerSessions and registerSessionsTalk (PA:Control; Fixtures/ctl-describe.json pins them).
     package static func register(_ r: inout ControlRegistry, port: any DCHControlPort) {
         let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        r.register(.change(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form.", args: [
+        // #2738 r2: new and stop are awaited too (the engine's port runs its dch call off main); `awaited` records the
+        // change once with the sender, as ControlCommand.change does, and the log keeps sessions.new's undo.
+        r.register(awaited(name: "sessions.new", summary: "Start a new agent session from Agent Sessions' New session form.", args: [
             "agent": ControlArg(type: "string", required: true, allowed: DCHControlSessions.agents, summary: "what runs in it"),
             "name": ControlArg(type: "string", summary: "its name; a free one from the folder when absent"),
             "cwd": ControlArg(type: "string", summary: "its folder; the form's default when absent"),
             "prompt": ControlArg(type: "string", summary: "the first message (claude or codex)"),
             "host": ControlArg(type: "string", summary: "another Mac from remote.list (canStart) to start it on; this Mac when absent"),
             "images": ControlArg(type: "array", summary: "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)"),
-        ]) { reg, a in try port.new(a, reg) })
-        r.register(.change(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo).",
-                           args: ["name": name]) { _, a in try port.stop(a) })
+        ]) { reg, a in try await port.new(a, reg) })
+        r.register(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo).",
+                           args: ["name": name]) { _, a in try await port.stop(a) })
         r.register(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo).",
                            args: ["name": name]) { _, a in try port.restart(a) })
         // #1833: the History rows (sessions.resume, their Resume, stays the app's).
@@ -53,6 +55,20 @@ package enum DCHControlSessions {
         r.register(ControlCommand(name: "sessions.prompt",
                                   summary: "The question a blocked session waits on: question, context, options. Read only: answering stays with the person.",
                                   args: ["name": name], mutates: false) { _, a in try port.prompt(a) })
+    }
+
+    /// A state-changing command reply(to:) awaits (runAsync): `apply`'s change is handed to the registry's change log
+    /// once, with the sender, after it ran (as ControlCommand.change does for a synchronous one; the log keeps its
+    /// undo). The synchronous `run` is never called by the control channel; called directly it refuses.
+    package static func awaited(name: String, summary: String, args: [String: ControlArg],
+                                apply: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlChange) -> ControlCommand {
+        ControlCommand(name: name, summary: summary, args: args, mutates: true,
+                       run: { _, _ in throw ControlError("\(name) waits for dch: send it through the control channel") },
+                       runAsync: { reg, a in
+            let c = try await apply(reg, a)
+            reg.changeLog?.record(command: name, change: c, sender: reg.sender)
+            return c.result
+        })
     }
 
     // MARK: - A message's text (both ports; was ControlSessionsTalk.text, which forwards here)
@@ -116,9 +132,10 @@ package enum DCHControlSessions {
 }
 
 /// #2738: the engine port's session commands, over the started engine's SessionActions (EngineControlState.actions).
-/// Before start() and after stop() each answers "dch is not started". A dch run (spawn, `-k`, `--say`) never runs on
-/// main: it goes to a detached task (say) or, for the synchronous change commands, is the one bounded call
-/// SessionActions makes (its own timeout).
+/// Before start() and after stop() each answers "dch is not started". Each command checks its arguments and the feed
+/// on main; a dch run (new's `--spawn`, stop's `-k`, say's `--say`) then goes to a detached task that the command
+/// awaits (the registry's runAsync), so main is free while dch runs and the reply comes once dch answered or its
+/// SessionActions bound ran out. sessions.new's undo (`-k`) runs in a detached task too.
 extension EngineDCHControlPort {
     @MainActor private func live() throws -> [AgentSession] {
         guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }
@@ -139,8 +156,8 @@ extension EngineDCHControlPort {
 
     /// `dch --spawn NAME -- HARNESS` in `cwd` (the user's home when absent) through SessionActions.start. The New
     /// session form (its free name, prompt, images, another Mac) is Prosper's: a prompt, images or host is refused, and
-    /// so is a missing name. Undo stops it (`dch -k`, off main).
-    @MainActor package func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange {
+    /// so is a missing name, and a cwd that is not an absolute path to an existing folder. The spawn runs off main (a detached task, awaited). Undo stops it (`dch -k`, off main).
+    @MainActor package func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange {
         let all = try live()
         guard DCHControl.string(args, "prompt") == nil, args["images"] == nil, DCHControl.string(args, "host") == nil else {
             throw DCHControlSessions.notInEngine("sessions.new with a prompt, images or a host", "the New session form is Prosper's")
@@ -152,8 +169,14 @@ extension EngineDCHControlPort {
         let acts = try actions()
         let agent = DCHControl.string(args, "agent") ?? "claude"
         let cwd = DCHControl.string(args, "cwd") ?? NSHomeDirectory()
+        // QA q1865 n1: a relative cwd would resolve against the engine process's folder; checked before any dch run.
+        var isFolder: ObjCBool = false
+        guard cwd.hasPrefix("/"), FileManager.default.fileExists(atPath: cwd, isDirectory: &isFolder), isFolder.boolValue else {
+            throw ControlError("cwd \(OutsideText.shown(cwd, max: 200)) is not an existing folder given by its full path")
+        }
         let harness = DCHControlSessions.harness(agent, shell: ProcessInfo.processInfo.environment["SHELL"])
-        guard acts.start(name: name, cwd: cwd, harness: harness) else { throw ControlError("dch did not start \(name)") }
+        let started = await Task.detached(priority: .userInitiated) { acts.start(name: name, cwd: cwd, harness: harness) }.value
+        guard started else { throw ControlError("dch did not start \(name)") }
         let row = SessionRow(AgentSession(key: AgentSessionKey(dir: acts.dir, name: name), alias: "", activity: 0, state: .idle, agents: 0))
         return ControlChange(summary: name, result: .string(name), verb: "started", object: name, undo: {
             Task.detached(priority: .userInitiated) { _ = acts.stop(session: row) }
@@ -161,10 +184,12 @@ extension EngineDCHControlPort {
     }
 
     /// `dch -k NAME` through SessionActions.stop: true is stopped; false (no such session) and nil (dch did not
-    /// answer) are refused.
-    @MainActor package func stop(_ args: [String: ControlJSON]) throws -> ControlChange {
+    /// answer) are refused. The `-k` runs off main (a detached task, awaited).
+    @MainActor package func stop(_ args: [String: ControlJSON]) async throws -> ControlChange {
         let s = try target(args)
-        switch try actions().stop(session: SessionRow(s)) {
+        let acts = try actions(), row = SessionRow(s)
+        let stopped = await Task.detached(priority: .userInitiated) { acts.stop(session: row) }.value
+        switch stopped {
         case true?: return ControlChange(summary: s.title, result: .string(s.name), verb: "stopped", object: s.title)
         case false?: throw ControlError("\(s.title) was not stopped: dch has no such session")
         case nil: throw ControlError("\(s.title) was not stopped: dch did not answer")

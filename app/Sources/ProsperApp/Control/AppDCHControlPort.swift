@@ -40,13 +40,15 @@ struct AppDCHControlPort: DCHControlPort {
     // #2738: the session lifecycle and talk commands (DCHControlSessions), each the app's path unchanged.
 
     /// The New session form filled and started (ControlSessions.new); a failure after the reply is a notice in the
-    /// registry's change log.
-    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) throws -> ControlChange {
+    /// registry's change log. Synchronous on main as before (the form's start is fire-and-forget); awaited only because
+    /// the engine's port awaits its dch run.
+    @MainActor func new(_ args: [String: ControlJSON], _ registry: ControlRegistry) async throws -> ControlChange {
         try ControlSessions.new(args, changes: registry.changes)
     }
 
-    /// The confirm strip's gate (AgentWindowControls.notRun), then the model's or the controller's stop (ControlSessions.run).
-    @MainActor func stop(_ args: [String: ControlJSON]) throws -> ControlChange { try ControlSessions.run(.stop, args) }
+    /// The confirm strip's gate (AgentWindowControls.notRun), then the model's or the controller's stop (ControlSessions.run),
+    /// synchronous on main as before (Prosper's stopSession is fire-and-forget).
+    @MainActor func stop(_ args: [String: ControlJSON]) async throws -> ControlChange { try ControlSessions.run(.stop, args) }
 
     /// The confirm strip's gate, then the model's or the controller's restart (ControlSessions.run).
     @MainActor func restart(_ args: [String: ControlJSON]) throws -> ControlChange { try ControlSessions.run(.restart, args) }
