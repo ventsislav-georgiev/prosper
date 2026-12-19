@@ -1,0 +1,33 @@
+{
+  "entry": 2764,
+  "filter": "DchSessionServer|KeepAwakePolicy|DchWatchStream|DchCtl|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_no_rebind_on_address_change",
+      "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+      "old": "        guard host != boundHost else { return }\n",
+      "new": "        guard host != boundHost, listener == nil else { return }\n",
+      "expect": "killed",
+      "filter": "DchSessionServerBindTests/testAddressChangeRebindsToTheNewHostAndCancelsTheOldListener",
+      "note": "a moved address never rebinds: the listener stays on 127.0.0.1 and boundAddress never becomes ::1"
+    },
+    {
+      "name": "m2_rebind_when_address_unchanged",
+      "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+      "old": "        guard host != boundHost else { return }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchSessionServerBindTests/testUnchangedAddressDoesNotRebind",
+      "note": "every path update rebinds: the listener after an unchanged-address update is not the one before it"
+    },
+    {
+      "name": "m3_watch_left_running_in_stop",
+      "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+      "old": "            pathWatchCancel?(); pathWatchCancel = nil\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "DchSessionServerBindTests/testStopCancelsThePathWatchAndStartMakesItAgain",
+      "note": "stop() leaves the path watch running: the fake counts no cancel and a later start() makes no new watch"
+    }
+  ]
+}

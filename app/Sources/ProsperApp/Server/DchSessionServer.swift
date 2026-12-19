@@ -122,11 +122,17 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     // Bind recovery (#715). `wanted` = start() was asked and stop() was not; while it
     // holds, a failed bind (EADDRINUSE) or a missing Tailscale address retries after
     // `retryDelay`. All touched only on `lifecycle`.
-    // ponytail: timer backoff only; a network-path-change retry would bring the server
-    // up sooner when Tailscale connects, add it if the 60 s cap proves too slow.
+    // #2764: a path update (an interface came or went) re-reads the address, debounced, and
+    // rebinds when it moved or went away, or binds at once when one appeared during a backoff.
     private var wanted = false
     private(set) var retry: DispatchWorkItem?
     private var retryAttempt = 0
+    /// #2764: the host the current listener is pinned to (nil with no listener). On `lifecycle`.
+    private var boundHost: String?
+    /// #2764: cancels the running path watch; nil while stopped. On `lifecycle`.
+    private var pathWatchCancel: (@Sendable () -> Void)?
+    /// #2764: the debounced address check a burst of path updates collapses into. On `lifecycle`.
+    private(set) var addressCheck: DispatchWorkItem?
 
     // Seams (tests bind loopback on their own port and never sweep real dch clients).
     private let bindHost: @Sendable () -> String?
@@ -138,6 +144,10 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// #777: whois per peer. A test that lets loopback through `allowPeer` passes a fake here.
     private let owner: DchOwnerCheck
     private let configure: @Sendable (DchConnection) -> Void
+    /// #2764: starts a path watch that calls its argument on `lifecycle` per update, and returns
+    /// its cancel. A test passes a fake and drives `pathChanged()` itself.
+    private let pathWatch: @Sendable (DispatchQueue, @escaping @Sendable () -> Void) -> @Sendable () -> Void
+    private let addressDebounce: Double
 
     // Keep-awake: while any client is attached — OR a detached session is still
     // producing output — the Mac must not sleep mid-command. A single repeating
@@ -167,7 +177,10 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
          onReady: @escaping @Sendable () -> Void = { DchCommand.sweepOrphanedClients() },
          allowPeer: @escaping @Sendable (NWConnection) -> Bool = { DchSessionServer.isTailscalePeer($0) },
          owner: DchOwnerCheck = .shared,
-         configure: @escaping @Sendable (DchConnection) -> Void = { _ in }) {
+         configure: @escaping @Sendable (DchConnection) -> Void = { _ in },
+         pathWatch: @escaping @Sendable (DispatchQueue, @escaping @Sendable () -> Void) -> @Sendable () -> Void
+            = { DchSessionServer.watchPaths(on: $0, $1) },
+         addressDebounce: Double = 1) {
         self.bindHost = bindHost
         self.bindPort = port
         self.retryBase = retryBase
@@ -175,7 +188,24 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         self.allowPeer = allowPeer
         self.owner = owner
         self.configure = configure
+        self.pathWatch = pathWatch
+        self.addressDebounce = addressDebounce
     }
+
+    /// #2764: the production path watch. NWPathMonitor reports every interface change, a
+    /// Tailscale profile switch included (its utun address changes); the handler only pings.
+    static func watchPaths(on queue: DispatchQueue, _ changed: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { _ in changed() }
+        monitor.start(queue: queue)
+        return { monitor.cancel() }
+    }
+
+    /// #2764: the host the listener is pinned to, nil without one. Never call from `lifecycle`.
+    var boundAddress: String? { lifecycle.sync { listener == nil ? nil : boundHost } }
+
+    /// #2764: the current listener (a test checks the old one is cancelled). Never call from `lifecycle`.
+    var currentListener: NWListener? { lifecycle.sync { listener } }
 
     /// Never call from `lifecycle`.
     var isRunning: Bool { lifecycle.sync { listener != nil } }
@@ -198,6 +228,10 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         let sem = DispatchSemaphore(value: 0)
         let bound: Bool = try lifecycle.sync {
             wanted = true
+            // #2764: watch before the bind; a second start() keeps the one watch.
+            if pathWatchCancel == nil {
+                pathWatchCancel = pathWatch(lifecycle) { [weak self] in self?.pathChanged() }
+            }
             if listener != nil { return false }
             retry?.cancel(); retry = nil
             retryAttempt = 0
@@ -217,6 +251,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             }
             let listener = try makeListener(host: host)
             self.listener = listener
+            boundHost = host
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener else { return }
                 self.listenerStateChanged(state, of: listener, signal: sem)
@@ -289,6 +324,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
             l.cancel()
             if listener === l {
                 listener = nil
+                boundHost = nil
                 setBindStatus(Self.bindStatusText(e, port: bindPort))
                 scheduleRetry()
             }
@@ -346,21 +382,70 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         lifecycle.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
+    /// #2764: the path watch's ping (an interface came or went). Any queue. A burst of updates
+    /// (one Tailscale profile switch sends several) collapses into one check `addressDebounce` later.
+    func pathChanged() {
+        lifecycle.async { [weak self] in
+            guard let self, self.wanted else { return }
+            self.addressCheck?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.addressCheck = nil
+                self.checkAddress()
+            }
+            self.addressCheck = item
+            self.lifecycle.asyncAfter(deadline: .now() + self.addressDebounce, execute: item)
+        }
+    }
+
+    /// #2764, on `lifecycle`: re-read the Tailscale address. Unchanged: nothing (no churn on an
+    /// unrelated path update). Moved or gone: drop the listener and its connections, then bind
+    /// the new address (no address: the noTailscale status and the backoff, as at start).
+    /// No listener (a backoff pending) and an address now: bind at once instead of waiting.
+    private func checkAddress() {
+        dispatchPrecondition(condition: .onQueue(lifecycle))
+        guard wanted else { return }
+        let host = bindHost()
+        if listener == nil {
+            guard host != nil else { return }   // the pending retry keeps the noTailscale status
+            retry?.cancel(); retry = nil
+            try? bind(signal: nil)
+            return
+        }
+        guard host != boundHost else { return }
+        log.info("dch server: Tailscale address changed, rebinding")
+        listener?.cancel()
+        listener = nil
+        boundHost = nil
+        retry?.cancel(); retry = nil
+        retryAttempt = 0
+        dropConnections()
+        try? bind(signal: nil)
+    }
+
+    /// Closes every accepted connection (their dch clients detach; the sessions live on).
+    private func dropConnections() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.connections.values.forEach { $0.serverStop() }
+            self.connections.removeAll()
+        }
+    }
+
     /// Frees the port before returning, even while `queue` is stuck in a dch call.
     func stop() {
         lifecycle.sync {
             wanted = false
             retry?.cancel(); retry = nil
+            addressCheck?.cancel(); addressCheck = nil
+            pathWatchCancel?(); pathWatchCancel = nil
             listener?.cancel()
             listener = nil
+            boundHost = nil
         }
         setBindStatus(nil)
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.connections.values.forEach { $0.serverStop() }
-            self.connections.removeAll()
-            self.stopKeepAwake()
-        }
+        dropConnections()
+        queue.async { [weak self] in self?.stopKeepAwake() }
     }
 
     /// Apply the current `EngineSettings.current.remoteTerminalEnabled` toggle.

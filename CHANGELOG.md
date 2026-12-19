@@ -18,6 +18,11 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.204.0 *(unreleased)*
+
+- Remote Terminal follows your Mac's Tailscale address: after a Tailscale profile or tailnet switch it moves to the new
+  address within a second or two, instead of staying on the old one until Prosper restarts. (#2764)
+
 ## v2.203.0 *(unreleased)*
 
 - Agent control: an X-ray or screen read that hangs no longer holds its reply past the timeout, and `sessions.screen`

@@ -20,10 +20,13 @@ final class DchSessionServerBindTests: XCTestCase {
         super.tearDown()
     }
 
+    /// #2764: no real NWPathMonitor here; a row fires `pathChanged()` itself.
     private func server(host: @escaping @Sendable () -> String? = { "127.0.0.1" },
                         port: UInt16, retryBase: Double,
-                        onReady: @escaping @Sendable () -> Void = {}) -> DchSessionServer {
-        let s = DchSessionServer(bindHost: host, port: port, retryBase: retryBase, onReady: onReady)
+                        onReady: @escaping @Sendable () -> Void = {},
+                        watch: FakePathWatch = FakePathWatch()) -> DchSessionServer {
+        let s = DchSessionServer(bindHost: host, port: port, retryBase: retryBase, onReady: onReady,
+                                 pathWatch: { _, _ in watch.started() }, addressDebounce: 0.05)
         servers.append(s)
         return s
     }
@@ -223,6 +226,122 @@ final class DchSessionServerBindTests: XCTestCase {
         DispatchQueue.global().async { s.stop(); stopped.signal() }
         XCTAssertEqual(stopped.wait(timeout: .now() + 2), .success, "stop() blocked")
         XCTAssertTrue(eventually(2) { !portHeld(port) }, "stop() left the port bound behind a blocked queue")
+    }
+
+    // MARK: - #2764 Tailscale address change
+
+    /// A loopback host other than 127.0.0.1 that binds on this Mac: lo0 carries ::1, while
+    /// 127.0.0.2 is not configured on macOS by default (EADDRNOTAVAIL).
+    private static let hostB = "::1"
+
+    /// Waits for the pending debounced check to have run (the debounce is 0.05 s here).
+    private func settle(_ s: DchSessionServer) {
+        usleep(200_000)
+        _ = eventually { s.lifecycle.sync { s.addressCheck == nil } }
+        s.lifecycle.sync {}
+    }
+
+    /// The owner's report: a profile switch moved the Mac's Tailscale IP and the listener stayed
+    /// on the old one. A path update with a new address rebinds there and cancels the old listener.
+    func testAddressChangeRebindsToTheNewHostAndCancelsTheOldListener() throws {
+        let host = HostBox("127.0.0.1")
+        let readies = Counter()
+        let port = try freePort()
+        let s = server(host: { host.value }, port: port, retryBase: 60, onReady: { _ = readies.next() })
+        try s.start()
+        XCTAssertTrue(eventually { readies.value == 1 })
+        XCTAssertEqual(s.boundAddress, "127.0.0.1")
+        let old = try XCTUnwrap(s.currentListener)
+
+        host.value = Self.hostB
+        s.pathChanged(); s.pathChanged(); s.pathChanged()   // one switch, several updates
+        XCTAssertTrue(eventually { s.boundAddress == Self.hostB }, "the listener stayed on the old address")
+        XCTAssertTrue(eventually { readies.value == 2 }, "the new listener never came up")
+        XCTAssertTrue(eventually { old.state == .cancelled }, "the old listener was left running")
+        XCTAssertTrue(eventually { !portHeld(port) }, "127.0.0.1 still held after the move")
+        XCTAssertFalse(s.currentListener === old)
+        settle(s)
+        XCTAssertEqual(readies.value, 2, "a burst of path updates must rebind once")
+    }
+
+    /// An unrelated path update (Wi-Fi came or went, same Tailscale IP) keeps the listener.
+    func testUnchangedAddressDoesNotRebind() throws {
+        let readies = Counter()
+        let s = server(port: try freePort(), retryBase: 60, onReady: { _ = readies.next() })
+        try s.start()
+        XCTAssertTrue(eventually { readies.value == 1 })
+        let before = try XCTUnwrap(s.currentListener)
+        s.pathChanged()
+        settle(s)
+        XCTAssertTrue(s.currentListener === before, "an unchanged address rebound the listener")
+        XCTAssertEqual(readies.value, 1)
+        XCTAssertEqual(before.state, .ready)
+    }
+
+    /// Tailscale disconnects: the listener goes and the settings say why; it binds when it returns.
+    func testAddressGoneDropsTheListenerAndItBindsWhenItComesBack() throws {
+        let host = HostBox("127.0.0.1")
+        let port = try freePort()
+        let s = server(host: { host.value }, port: port, retryBase: 60)   // the backoff cannot fire here
+        try s.start()
+        XCTAssertTrue(s.isRunning)
+        let old = try XCTUnwrap(s.currentListener)
+
+        host.value = nil
+        s.pathChanged()
+        XCTAssertTrue(eventually { !s.isRunning }, "a listener on a vanished address stayed")
+        XCTAssertTrue(eventually { old.state == .cancelled })
+        XCTAssertTrue(s.boundAddress == nil)
+        let want = "No Tailscale address on this Mac; Remote Terminal starts when Tailscale connects."
+        XCTAssertTrue(onMain { s.bindStatus == want }, "\(s.bindStatus ?? "nil")")
+
+        host.value = "127.0.0.1"
+        s.pathChanged()
+        XCTAssertTrue(eventually { s.isRunning && portHeld(port) }, "the address came back and nothing bound")
+        XCTAssertEqual(s.boundAddress, "127.0.0.1")
+        XCTAssertTrue(onMain { s.bindStatus == nil })
+    }
+
+    /// stop() ends the path watch and start() makes one again; a second start() keeps it.
+    func testStopCancelsThePathWatchAndStartMakesItAgain() throws {
+        let watch = FakePathWatch()
+        let host = HostBox("127.0.0.1")
+        let s = server(host: { host.value }, port: try freePort(), retryBase: 60, watch: watch)
+        try s.start()
+        try s.start()
+        XCTAssertEqual(watch.starts, 1, "start() is idempotent: one watch")
+        XCTAssertEqual(watch.cancels, 0)
+        s.stop()
+        XCTAssertEqual(watch.cancels, 1, "stop() left the path watch running")
+        host.value = Self.hostB
+        s.pathChanged()
+        settle(s)
+        XCTAssertFalse(s.isRunning, "a path update after stop() bound again")
+        try s.start()
+        XCTAssertEqual(watch.starts, 2)
+        XCTAssertEqual(s.boundAddress, Self.hostB)
+    }
+}
+
+/// #2764: stands in for NWPathMonitor; counts starts and cancels.
+private final class FakePathWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var s = 0, c = 0
+    var starts: Int { lock.lock(); defer { lock.unlock() }; return s }
+    var cancels: Int { lock.lock(); defer { lock.unlock() }; return c }
+    func started() -> @Sendable () -> Void {
+        lock.lock(); s += 1; lock.unlock()
+        return { [self] in lock.lock(); c += 1; lock.unlock() }
+    }
+}
+
+private final class HostBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: String?
+    init(_ v: String?) { self.v = v }
+    var value: String? {
+        get { lock.lock(); defer { lock.unlock() }; return v }
+        set { lock.lock(); v = newValue; lock.unlock() }
     }
 }
 
