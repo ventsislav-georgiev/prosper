@@ -69,7 +69,7 @@
    "name": "core-names-analytics",
    "file": "app/Sources/ProsperExtensions/ExtensionRegistry.swift",
    "old": "    package static var onSystemUsage: (String) -> Void = { _ in }\n",
-   "new": "    package static var onSystemUsage: (String) -> Void = { _ in }   // AnalyticsStore.bumpUsage\n",
+   "new": "    package static var onSystemUsage: (String) -> Void = { AnalyticsID in _ = AnalyticsID }\n",
    "expect": "killed"
   }
  ]
