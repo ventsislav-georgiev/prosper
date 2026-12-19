@@ -1,0 +1,287 @@
+import AppKit
+import ApplicationServices
+import Foundation
+import ProsperClipboard
+import ProsperExtensions
+import UserNotifications
+
+/// #2749 (OQ-257, plan #2745 phase 4): the host-facing Mac layer. A Mac host passes this to ExtensionHost as is, or
+/// conforms its own type to ExtensionHostServicesForwarding with this as `base` and writes only what it answers
+/// differently. It answers the clipboard (over ProsperClipboard's Pasteboard), the focused window's frame
+/// (Accessibility), notifications, plain URL opening and the default browser, and the app picker; every other
+/// requirement goes to `base`, EngineExtensionHostServices. `installDefaults()` gives a panel link press an opener
+/// when the host set none.
+///
+/// `@unchecked Sendable`: the stored properties are `base` (itself Sendable) and Sendable closures; all AppKit and
+/// main-actor access is funnelled through `mainSync`.
+package final class MacExtensionHostServices: ExtensionHostServicesForwarding, @unchecked Sendable {
+    package let base: any ExtensionHostServices
+    package let pickers: MacPickers
+    package let clipboard: MacClipboard
+    package let workspace: MacWorkspace
+    /// The frontmost app's focused window; rows pass `{ nil }`, so no AX call reaches a real window.
+    package let focusedWindow: @MainActor @Sendable () -> AXUIElement?
+    /// Posts one notification; reached only past `mayNotify`. Rows pass a recorder.
+    package let notifier: @Sendable (_ title: String, _ body: String) -> Void
+
+    package init(base: EngineExtensionHostServices = .init(),
+                 pickers: MacPickers = .live,
+                 clipboard: MacClipboard = .live,
+                 workspace: MacWorkspace = .live,
+                 focusedWindow: @escaping @MainActor @Sendable () -> AXUIElement? = { MacExtensionHostServices.focusedWindowElement() },
+                 notifier: @escaping @Sendable (_ title: String, _ body: String) -> Void = { MacExtensionHostServices.postNotification(title: $0, body: $1) }) {
+        self.base = base
+        self.pickers = pickers
+        self.clipboard = clipboard
+        self.workspace = workspace
+        self.focusedWindow = focusedWindow
+        self.notifier = notifier
+    }
+
+    // MARK: Defaults a host installs once
+
+    /// Sets PanelLink.open to a workspace opener only when nothing set it, so the app's own opener (AppDelegate sets it
+    /// after this) is never replaced; a second call does nothing. PanelLinks.allowed still runs before the opener.
+    package static func installDefaults(opener: @escaping (URL) -> Void = { _ = NSWorkspace.shared.open($0) }) {
+        guard !PanelLink.openSet else { return }
+        PanelLink.open = opener
+    }
+
+    // MARK: Clipboard (the system pasteboard; a scratch one under XCTest)
+
+    package func clipboardRead() -> String? {
+        let clip = clipboard
+        return mainSync { clip.board().string(forType: .string) }
+    }
+
+    package func clipboardWrite(_ text: String) {
+        let clip = clipboard
+        mainSync {
+            let pb = clip.board()
+            // A host-originated write must not re-fire `clipboard.changed` — that is
+            // the write-back loop a handler which edits the clipboard would spin
+            // forever (clean-URL, paste-as-plain-text, …). Only while a monitor runs: a stopped one
+            // sees no change to drop, and a flag left set would drop a later real change's event.
+            if clip.monitorRunning() { clip.suppressNextChange() }
+            pb.clearContents()
+            // write("") is a CLEAR: `clearContents()` alone leaves the pasteboard
+            // empty, while `setString("")` would leave an empty-string item on it.
+            if !text.isEmpty { pb.setString(text, forType: .string) }
+        }
+    }
+
+    // MARK: Window management (Accessibility — same permission as autocomplete)
+
+    package func focusedWindowFrame() -> WindowFrame? {
+        let window = focusedWindow
+        return mainSync {
+            guard let win = window(),
+                  let pos = Self.axValue(win, kAXPositionAttribute, .cgPoint, CGPoint.self),
+                  let size = Self.axValue(win, kAXSizeAttribute, .cgSize, CGSize.self)
+            else { return nil }
+            let winRect = CGRect(origin: pos, size: size)
+            let visible = Self.visibleFrameAX(for: winRect)
+            return WindowFrame(
+                x: Double(winRect.origin.x), y: Double(winRect.origin.y),
+                w: Double(winRect.width), h: Double(winRect.height),
+                visibleX: Double(visible.origin.x), visibleY: Double(visible.origin.y),
+                visibleW: Double(visible.width), visibleH: Double(visible.height))
+        }
+    }
+
+    package func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool {
+        let window = focusedWindow
+        return mainSync {
+            guard let win = window() else { return false }
+            var pos = CGPoint(x: x, y: y)
+            var sz = CGSize(width: width, height: height)
+            guard let posVal = AXValueCreate(.cgPoint, &pos),
+                  let sizeVal = AXValueCreate(.cgSize, &sz) else { return false }
+            // Size, then position, then size again: moving across displays can
+            // re-clamp the size, and some apps ignore a resize until placed.
+            let s1 = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sizeVal)
+            let p1 = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, posVal)
+            _ = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sizeVal)
+            return s1 == .success && p1 == .success
+        }
+    }
+
+    /// The Accessibility element for the frontmost app's focused window, or nil.
+    package static func focusedWindowElement() -> AXUIElement? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &ref) == .success,
+              let win = ref, CFGetTypeID(win) == AXUIElementGetTypeID()
+        else { return nil }
+        return (win as! AXUIElement)
+    }
+
+    /// Read a CGPoint / CGSize AX attribute generically.
+    private static func axValue<T>(_ el: AXUIElement, _ attr: String, _ type: AXValueType, _: T.Type) -> T? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success,
+              let v = ref, CFGetTypeID(v) == AXValueGetTypeID()
+        else { return nil }
+        var out = UnsafeMutablePointer<T>.allocate(capacity: 1)
+        defer { out.deallocate() }
+        return AXValueGetValue(v as! AXValue, type, &out.pointee) ? out.pointee : nil
+    }
+
+    /// Visible frame (Dock/menu-bar excluded) of the screen the window sits on,
+    /// in the AX top-left global space. Picks the screen containing the window
+    /// centre, else the largest overlap, else main.
+    private static func visibleFrameAX(for winRectAX: CGRect) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        func toAX(_ r: CGRect) -> CGRect {
+            CGRect(x: r.origin.x, y: primaryHeight - r.origin.y - r.height,
+                   width: r.width, height: r.height)
+        }
+        let center = CGPoint(x: winRectAX.midX, y: winRectAX.midY)
+        var best: NSScreen?
+        var bestArea: CGFloat = 0
+        for screen in NSScreen.screens {
+            let fAX = toAX(screen.frame)
+            if fAX.contains(center) { best = screen; break }
+            let inter = fAX.intersection(winRectAX)
+            let area = inter.width * inter.height
+            if area > bestArea { bestArea = area; best = screen }
+        }
+        guard let chosen = best ?? NSScreen.main ?? NSScreen.screens.first else { return winRectAX }
+        return toAX(chosen.visibleFrame)
+    }
+
+    // MARK: Notifications
+
+    package func notify(title: String, body: String) {
+        // UNUserNotificationCenter requires a real bundle; skip in dev/CLI runs and under XCTest.
+        guard Self.mayNotify(bundleID: Bundle.main.bundleIdentifier, underXCTest: Self.underXCTest) else { return }
+        notifier(title, body)
+    }
+
+    package static let underXCTest = NSClassFromString("XCTestCase") != nil
+
+    /// A notification needs a real bundle, and a test run never posts one.
+    package static func mayNotify(bundleID: String?, underXCTest: Bool) -> Bool {
+        bundleID != nil && !underXCTest
+    }
+
+    package static func postNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { center.add(request) }
+        }
+    }
+
+    // MARK: URLs (plain: no browser hand-off; Prosper keeps its own urlOpen)
+
+    package func urlOpen(_ url: String, bundleID: String?) -> Bool {
+        guard let target = URL(string: url), let scheme = target.scheme, !scheme.isEmpty else { return false }
+        return workspace.open(target, bundleID)
+    }
+
+    package func urlDefaultBrowser() -> String { workspace.defaultBrowser() }
+
+    // MARK: App picker
+
+    /// `{bundleID, name}` as a JSON string for the picked app, or "" when cancelled or not an app bundle.
+    package func chooseApp() -> String {
+        let pick = pickers.chooseApp
+        guard let url = mainSync({ pick() }) else { return "" }
+        return Self.appJSON(url)
+    }
+
+    package static func appJSON(_ url: URL) -> String {
+        guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { return "" }
+        // Prefer the user-facing display name; some apps set only one of the two.
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? url.deletingPathExtension().lastPathComponent
+        let obj: [String: String] = ["bundleID": id, "name": name]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let s = String(data: data, encoding: .utf8) else { return "" }
+        return s
+    }
+
+    // MARK: Main-thread bridge
+
+    /// Run a MainActor-isolated body synchronously from any thread. Extensions
+    /// run off-main, so `DispatchQueue.main.sync` cannot deadlock here.
+    private func mainSync<T: Sendable>(_ body: @MainActor () -> T) -> T {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated(body)
+        }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+    }
+}
+
+/// The modal pickers, a seam: rows pass a fake, so no panel is ever shown.
+package struct MacPickers: Sendable {
+    /// The picked app bundle's URL, or nil when cancelled. Runs on main.
+    package var chooseApp: @MainActor @Sendable () -> URL?
+
+    package init(chooseApp: @escaping @MainActor @Sendable () -> URL?) { self.chooseApp = chooseApp }
+
+    /// A modal open panel in /Applications that picks one file (an .app bundle is a file to the panel); appJSON
+    /// answers "" for anything that is not a bundle with an identifier. Callers run off main (settings actions), so
+    /// main is not already blocked on their lane.
+    package static let live = MacPickers(chooseApp: {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    })
+}
+
+/// The clipboard's ties, a seam: rows pass a named scratch board and a recorder.
+package struct MacClipboard: Sendable {
+    package var board: @MainActor @Sendable () -> NSPasteboard
+    package var monitorRunning: @MainActor @Sendable () -> Bool
+    package var suppressNextChange: @MainActor @Sendable () -> Void
+
+    package init(board: @escaping @MainActor @Sendable () -> NSPasteboard,
+                 monitorRunning: @escaping @MainActor @Sendable () -> Bool,
+                 suppressNextChange: @escaping @MainActor @Sendable () -> Void) {
+        self.board = board
+        self.monitorRunning = monitorRunning
+        self.suppressNextChange = suppressNextChange
+    }
+
+    /// Pasteboard.general (a private one under XCTest) and the shared ClipboardMonitor.
+    package static let live = MacClipboard(board: { Pasteboard.general },
+                                           monitorRunning: { ClipboardMonitor.shared.isRunning },
+                                           suppressNextChange: { ClipboardMonitor.shared.suppressNextChange() })
+}
+
+/// URL opening and the default browser, a seam: rows pass a recorder, so no URL is ever opened.
+package struct MacWorkspace: Sendable {
+    package var open: @Sendable (_ url: URL, _ bundleID: String?) -> Bool
+    package var defaultBrowser: @Sendable () -> String
+
+    package init(open: @escaping @Sendable (_ url: URL, _ bundleID: String?) -> Bool,
+                 defaultBrowser: @escaping @Sendable () -> String) {
+        self.open = open
+        self.defaultBrowser = defaultBrowser
+    }
+
+    package static let live = MacWorkspace(open: { url, bundleID in
+        let ws = NSWorkspace.shared
+        if let bundleID, !bundleID.isEmpty, let app = ws.urlForApplication(withBundleIdentifier: bundleID) {
+            ws.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            return true
+        }
+        return ws.open(url)
+    }, defaultBrowser: {
+        guard let url = URL(string: "https://example.com"),
+              let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
+              let id = Bundle(url: appURL)?.bundleIdentifier else { return "" }
+        return id
+    })
+}

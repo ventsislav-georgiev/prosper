@@ -1,0 +1,51 @@
+{
+  "entry": 2749,
+  "filter": "MacExtensionHostServicesTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+  "mutants": [
+    {
+      "name": "m1_suppress_always",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "if clip.monitorRunning() { clip.suppressNextChange() }",
+      "new": "clip.suppressNextChange()",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesTests/testClipboardWriteSuppressesOnlyWhileAMonitorRuns",
+      "note": "a write with no monitor running leaves the suppress flag set; the seam recorder sees it"
+    },
+    {
+      "name": "m2_panel_link_overwrites",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "        guard !PanelLink.openSet else { return }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesTests/testPanelLinkDefaultIsSetOnlyWhenUnsetAndNeverOverwritesTheApps",
+      "note": "installDefaults replaces an opener already set; the recorder opener sees the second one"
+    },
+    {
+      "name": "m3_open_set_never_marked",
+      "file": "app/Sources/ProsperExtensions/ExtensionPanelNodes.swift",
+      "old": "= { _ in } { didSet { openSet = true } }",
+      "new": "= { _ in }",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesTests/testPanelLinkDefaultIsSetOnlyWhenUnsetAndNeverOverwritesTheApps",
+      "note": "nothing marks PanelLink.open as set, so the default replaces it"
+    },
+    {
+      "name": "m4_notify_under_xctest",
+      "file": "app/Sources/ProsperExtensionsMac/MacExtensionHostServices.swift",
+      "old": "bundleID != nil && !underXCTest",
+      "new": "bundleID != nil",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesTests/testNotifyGuardReturnsBeforePostingUnderXCTest",
+      "note": "the guard passes under XCTest; mayNotify(underXCTest: true) answers true"
+    },
+    {
+      "name": "m5_live_base_is_engine",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "base = MacExtensionHostServices(base: engine, pickers: Self.appPicker)",
+      "new": "base = engine",
+      "expect": "killed",
+      "filter": "MacExtensionHostServicesTests/testLiveServicesBaseIsTheMacLayerOverTheEngine",
+      "note": "Prosper's services skip the Mac layer"
+    }
+  ]
+}

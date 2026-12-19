@@ -15,6 +15,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool",
         "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine", "ProsperControl",   // #2646
         "ProsperExtensions",   // #2687 (OQ-257): in both manifests, no product yet
+        "ProsperExtensionsMac",   // #2749: in both manifests, internal, no product
     ]
     /// The app's other Prosper* targets, which are not engine targets.
     private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]

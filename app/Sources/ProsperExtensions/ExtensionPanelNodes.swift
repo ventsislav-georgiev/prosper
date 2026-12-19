@@ -101,7 +101,10 @@ package struct PanelLink: Equatable, Sendable {
 
     /// #2730: how a link press leaves the panel. A no-op here, so a host that sets nothing opens nothing; Prosper
     /// sets it at launch (AppDelegate) to its URL path with the browser hand-off. Called only after PanelLinks.allowed.
-    package nonisolated(unsafe) static var open: (URL) -> Void = { _ in }
+    package nonisolated(unsafe) static var open: (URL) -> Void = { _ in } { didSet { openSet = true } }
+    /// #2749: true once anything set `open`, so MacExtensionHostServices.installDefaults() fills it only when nothing
+    /// did and never replaces the app's. Rows that swap `open` put this back too.
+    package nonisolated(unsafe) static var openSet = false
 }
 package struct PanelEmpty: Equatable, Sendable { package let title: String?; package let text: String? }
 package struct PanelDisclosure: Equatable, Sendable { package let title: String; package let expanded: Bool; package let children: [PanelNode] }

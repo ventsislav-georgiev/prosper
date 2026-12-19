@@ -1,4 +1,5 @@
 import ProsperExtensions
+import ProsperExtensionsMac
 import ProsperEngineKernel
 import ProsperSnippets
 import ProsperClipboard
@@ -32,9 +33,12 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     /// `defaults`: rows pass a scratch suite (#1542); the app uses `Preferences.defaults`. host.log keeps Prosper's
     /// subsystem and category ("com.prosper.app", "extension").
+    /// #2749: `base` is the Mac layer (clipboard, window frame, notify, the default browser, the app picker's answer)
+    /// over the engine's services; the app passes its own application-filtered panel as the picker.
     init(defaults: UserDefaults = Preferences.defaults) {
-        base = EngineExtensionHostServices(defaults: defaults,
-                                           logger: Logger(subsystem: "com.prosper.app", category: "extension"))
+        let engine = EngineExtensionHostServices(defaults: defaults,
+                                                 logger: Logger(subsystem: "com.prosper.app", category: "extension"))
+        base = MacExtensionHostServices(base: engine, pickers: Self.appPicker)
     }
 
     /// Presents a host-rendered window for `host.window.open`. Injected by
@@ -51,25 +55,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     /// every call answers "not available".
     var managedConfig: ManagedConfigProvider?
 
-    // MARK: Clipboard (live system pasteboard + native history store)
-
-    func clipboardRead() -> String? {
-        mainSync { Pasteboard.general.string(forType: .string) }
-    }
-
-    func clipboardWrite(_ text: String) {
-        mainSync {
-            let pb = Pasteboard.general
-            // A host-originated write must not re-fire `clipboard.changed` — that is
-            // the write-back loop a handler which edits the clipboard would spin
-            // forever (clean-URL, paste-as-plain-text, …).
-            ClipboardMonitor.shared.suppressNextChange()
-            pb.clearContents()
-            // write("") is a CLEAR: `clearContents()` alone leaves the pasteboard
-            // empty, while `setString("")` would leave an empty-string item on it.
-            if !text.isEmpty { pb.setString(text, forType: .string) }
-        }
-    }
+    // MARK: Clipboard (#2749: `base` reads and writes the system pasteboard; the history store is the app's)
 
     func clipboardHistory(limit: Int) -> [String] {
         mainSync {
@@ -134,84 +120,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     // Shell and process control (#2747): `base` answers both, over the kernel's ShellRunner (same zsh, environment and
     // 64 MiB cap) and KillProcessSupport (same refusals), so Prosper writes neither.
 
-    // MARK: Window management (Accessibility — same permission as autocomplete)
-
-    func focusedWindowFrame() -> WindowFrame? {
-        mainSync {
-            guard let win = Self.focusedWindowElement(),
-                  let pos = Self.axValue(win, kAXPositionAttribute, .cgPoint, CGPoint.self),
-                  let size = Self.axValue(win, kAXSizeAttribute, .cgSize, CGSize.self)
-            else { return nil }
-            let winRect = CGRect(origin: pos, size: size)
-            let visible = Self.visibleFrameAX(for: winRect)
-            return WindowFrame(
-                x: Double(winRect.origin.x), y: Double(winRect.origin.y),
-                w: Double(winRect.width), h: Double(winRect.height),
-                visibleX: Double(visible.origin.x), visibleY: Double(visible.origin.y),
-                visibleW: Double(visible.width), visibleH: Double(visible.height))
-        }
-    }
-
-    func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool {
-        mainSync {
-            guard let win = Self.focusedWindowElement() else { return false }
-            var pos = CGPoint(x: x, y: y)
-            var sz = CGSize(width: width, height: height)
-            guard let posVal = AXValueCreate(.cgPoint, &pos),
-                  let sizeVal = AXValueCreate(.cgSize, &sz) else { return false }
-            // Size, then position, then size again: moving across displays can
-            // re-clamp the size, and some apps ignore a resize until placed.
-            let s1 = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sizeVal)
-            let p1 = AXUIElementSetAttributeValue(win, kAXPositionAttribute as CFString, posVal)
-            _ = AXUIElementSetAttributeValue(win, kAXSizeAttribute as CFString, sizeVal)
-            return s1 == .success && p1 == .success
-        }
-    }
-
-    /// The Accessibility element for the frontmost app's focused window, or nil.
-    private static func focusedWindowElement() -> AXUIElement? {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let appEl = AXUIElementCreateApplication(app.processIdentifier)
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &ref) == .success,
-              let win = ref, CFGetTypeID(win) == AXUIElementGetTypeID()
-        else { return nil }
-        return (win as! AXUIElement)
-    }
-
-    /// Read a CGPoint / CGSize AX attribute generically.
-    private static func axValue<T>(_ el: AXUIElement, _ attr: String, _ type: AXValueType, _: T.Type) -> T? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success,
-              let v = ref, CFGetTypeID(v) == AXValueGetTypeID()
-        else { return nil }
-        var out = UnsafeMutablePointer<T>.allocate(capacity: 1)
-        defer { out.deallocate() }
-        return AXValueGetValue(v as! AXValue, type, &out.pointee) ? out.pointee : nil
-    }
-
-    /// Visible frame (Dock/menu-bar excluded) of the screen the window sits on,
-    /// in the AX top-left global space. Picks the screen containing the window
-    /// centre, else the largest overlap, else main.
-    private static func visibleFrameAX(for winRectAX: CGRect) -> CGRect {
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        func toAX(_ r: CGRect) -> CGRect {
-            CGRect(x: r.origin.x, y: primaryHeight - r.origin.y - r.height,
-                   width: r.width, height: r.height)
-        }
-        let center = CGPoint(x: winRectAX.midX, y: winRectAX.midY)
-        var best: NSScreen?
-        var bestArea: CGFloat = 0
-        for screen in NSScreen.screens {
-            let fAX = toAX(screen.frame)
-            if fAX.contains(center) { best = screen; break }
-            let inter = fAX.intersection(winRectAX)
-            let area = inter.width * inter.height
-            if area > bestArea { bestArea = area; best = screen }
-        }
-        guard let chosen = best ?? NSScreen.main ?? NSScreen.screens.first else { return winRectAX }
-        return toAX(chosen.visibleFrame)
-    }
+    // Window management (#2749): `base` (MacExtensionHostServices) answers the focused window's frame and its set.
 
     // MARK: Privacy grants (read-only check for host.perms.has)
 
@@ -934,28 +843,18 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     func keyboardLayoutsJSON() -> String { mainSync { KeyboardSource.layoutsJSON() } }
     func keyboardSetSource(_ id: String) -> Bool { mainSync { KeyboardSource.setSource(id) } }
 
+    // chooseApp (#2749): `base` shapes the answer; the app keeps its own panel, filtered to applications, as the picker.
     // Runs a modal NSOpenPanel on the main thread. Safe because callers (settings
     // actions) run off-main, so main isn't already blocked on this lane — calling
     // from a context where main waits on the worker lane would deadlock.
-    func chooseApp() -> String {
-        mainSync {
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.application]
-            panel.allowsMultipleSelection = false
-            panel.directoryURL = URL(fileURLWithPath: "/Applications")
-            guard panel.runModal() == .OK, let url = panel.url,
-                  let bundle = Bundle(url: url), let id = bundle.bundleIdentifier
-            else { return "" }
-            // Prefer the user-facing display name; some apps set only one of the two.
-            let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? url.deletingPathExtension().lastPathComponent
-            let obj: [String: String] = ["bundleID": id, "name": name]
-            guard let data = try? JSONSerialization.data(withJSONObject: obj),
-                  let s = String(data: data, encoding: .utf8) else { return "" }
-            return s
-        }
-    }
+    static let appPicker = MacPickers(chooseApp: {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    })
 
     func keysSetRules(extensionID: String, json: String) {
         Task { @MainActor in
@@ -986,8 +885,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     }
     func keysSystem(_ name: String) { Task { @MainActor in KeyInjector.system(name) } }
 
+    // #2749: urlOpen stays the app's (LinkHandoff and the opened-link record); `base` answers urlDefaultBrowser.
     func urlOpen(_ url: String, bundleID: String?) -> Bool { URLServices.open(url, bundleID: bundleID) }
-    func urlDefaultBrowser() -> String { URLServices.defaultBrowserBundleID() }
     func urlSetDefaultBrowser(_ bundleID: String) -> Bool { URLServices.setDefaultBrowser(bundleID) }
 
     // Fallback web-search providers. The store is @MainActor; funnel through mainSync
@@ -1008,20 +907,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     // host.fs (#2748): `base` answers the reads, the watch with its #983 lane mark, and both take forms.
 
-    // MARK: Notifications
-
-    func notify(title: String, body: String) {
-        // UNUserNotificationCenter requires a real bundle; skip in dev/CLI runs.
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if granted { center.add(request) }
-        }
-    }
+    // Notifications (#2749): `base` (MacExtensionHostServices) posts them, behind the same bundle-id guard.
 
     // MARK: Main-thread bridge
 

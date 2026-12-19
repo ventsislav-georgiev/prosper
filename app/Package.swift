@@ -227,6 +227,19 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "TOMLDecoder", package: "TOMLDecoder"), "LuaRuntime"]
         ),
+        // #2749 (OQ-257, plan #2745 phase 4): the extension host's Mac layer, an internal target (no product; `package`
+        // access): MacExtensionHostServices over ProsperExtensions' engine services, with the clipboard (ProsperClipboard),
+        // the focused window frame, notifications, URL opening and the app picker. Never SwiftUI, ProsperApp, MLX or
+        // ProsperHelperProtocol (ProsperExtensionsMacTargetTests pins that). Declared in the root Package.swift too.
+        .target(
+            name: "ProsperExtensionsMac",
+            dependencies: ["ProsperExtensions", "ProsperClipboard"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),               // NSWorkspace, NSOpenPanel, NSScreen
+                .linkedFramework("ApplicationServices"), // Accessibility (window frame)
+                .linkedFramework("UserNotifications"),   // host.notify
+            ]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
@@ -272,6 +285,8 @@ let package = Package(
                 "ProsperControl",
                 // #2687: the Extensions component (section 3 step 14, phase 1).
                 "ProsperExtensions",
+                // #2749: the extension host's Mac layer (plan #2745 phase 4).
+                "ProsperExtensionsMac",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -377,7 +392,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
