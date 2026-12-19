@@ -32,7 +32,7 @@
   },
   {
    "name": "ccpool_alias_dropped",
-   "file": "app/Sources/ProsperApp/Control/ControlAgentPool.swift",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl.swift",
    "old": "static let poolAliasPrefixes = [\"pool\", \"ccpool\"]",
    "new": "static let poolAliasPrefixes = [\"pool\"]",
    "expect": "killed"

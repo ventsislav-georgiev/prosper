@@ -18,7 +18,7 @@
   },
   {
    "name": "control_harness_key_dropped",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolControl.swift",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl+Replies.swift",
    "old": "            o[\"harness\"] = .string(st.accounts[row.label]?.harness ?? ClaudeHarness.id)\n",
    "new": "",
    "expect": "killed"

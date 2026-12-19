@@ -58,6 +58,8 @@ tag from the now-released section and put it on the new top draft.
 - ProsperEngine: the engine renames sessions (`sessions.rename`, with undo, dch run off the main thread; a title over
   599 bytes is refused, where Prosper cuts it). `sessions.model`, `sessions.effort` and `history.pin`/`unpin` are
   defined once with Prosper's and answer "not in the engine yet" on a host. (#2758)
+- ProsperEngine: the engine answers the Agent Account Pool commands (`pool.status`, `pool.usage`, `pool.pin`, `pool.hold`,
+  `pool.release` and their `ccpool.*` aliases) over its own pool; Prosper's replies are unchanged. (#2739)
 - ProsperStats: a new library product with Prosper's system monitor readers (CPU, memory, network, disk, battery and
   sensors: StatsCore and SMCKit), so a host can link them on their own. It is not part of the ProsperEngine umbrella. (#2688)
 - ProsperExtensions: extension hosts get working defaults instead of writing them: preferences, HTTP, shell runs

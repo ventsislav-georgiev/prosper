@@ -22,7 +22,13 @@ final class AgentPoolGuardTests: XCTestCase {
         let app = swiftFiles(under: sourcesDir.appendingPathComponent("AgentPool"))
         XCTAssertTrue(target.contains { $0.lastPathComponent == "AgentPoolService.swift" }, "the guard read ProsperAgentPool's sources")
         XCTAssertTrue(app.contains { $0.lastPathComponent == "AgentPoolPane.swift" }, "the guard read the app's AgentPool folder")
-        return target + app
+        // #2739: the pool's ctl commands and replies moved to ProsperEngine/Control (AgentPoolControl*.swift), the one
+        // pool home outside these two folders: held to the same source rules.
+        let control = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngine/Control"))
+            .filter { $0.lastPathComponent.hasPrefix("AgentPoolControl") }
+        XCTAssertEqual(control.map(\.lastPathComponent).sorted(), ["AgentPoolControl+Replies.swift", "AgentPoolControl.swift"],
+                       "the guard read the engine's pool commands")
+        return target + app + control
     }
 
     private func ccpoolTestFiles() -> [URL] {
@@ -119,7 +125,7 @@ final class AgentPoolGuardTests: XCTestCase {
         XCTAssertFalse(poolFiles().isEmpty, "the guard found the sources")
         XCTAssertEqual(hits, ["AppDelegate.swift: AgentPoolRuntime", "AppDelegate.swift: AgentPoolMigration", "SettingsWindow.swift: AgentPoolRuntime", "SettingsWindow.swift: AgentPoolPane",
                               "AgentIslandController.swift: AgentPoolRuntime", "AgentNewSession.swift: AgentPool",
-                              "AgentNewSession.swift: AgentPoolRuntime", "ControlAgentPool.swift: AgentPoolControl"])
+                              "AgentNewSession.swift: AgentPoolRuntime"])   // #2739: ControlAgentPool.swift moved into AgentPool/ and ProsperEngine
     }
 
     // P2b-1: under XCTest the app's runtime is never built, not even by a live push.

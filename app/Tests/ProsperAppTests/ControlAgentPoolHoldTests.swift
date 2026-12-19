@@ -1,5 +1,6 @@
 import XCTest
 import ProsperControl
+import ProsperEngine
 @testable import ProsperApp
 @testable import ProsperAgentPool
 
@@ -25,7 +26,7 @@ final class ControlAgentPoolHoldTests: XCTestCase {
 
     private func registry() -> ControlRegistry {
         var r = ControlRegistry()
-        ControlRegistry.registerAgentPoolHold(&r)
+        AgentPoolControlCommands.registerHold(&r, port: AgentPoolControl.Port())   // #2739
         return r
     }
 

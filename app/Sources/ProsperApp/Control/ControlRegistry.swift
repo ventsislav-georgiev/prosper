@@ -36,11 +36,10 @@ extension ControlRegistry {
         DCHControl.register(&r, port: AppDCHControlPort())
         ControlRegistry.registerSessions(&r)
         ControlRegistry.registerLayouts(&r)
-        ControlRegistry.registerAgentPool(&r)
+        ControlRegistry.registerAgentPool(&r)   // #2739: pool.* and ccpool.*, reads and hold/release, defined in ProsperEngine/Control
         ControlRegistry.registerInfo(&r)
         ControlRegistry.registerSnippets(&r)
         ControlRegistry.registerNav(&r)
-        ControlRegistry.registerAgentPoolHold(&r)
         ControlRegistry.registerClipboard(&r)
         ControlRegistry.registerSessionGroups(&r)
         ControlRegistry.registerRemote(&r)

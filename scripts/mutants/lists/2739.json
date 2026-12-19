@@ -1,0 +1,46 @@
+{
+ "entry": "2739",
+ "filter": "EngineControlPoolTests|ControlDescribeGoldenTests",
+ "mutants": [
+  {
+   "name": "P1-engine-hold-no-undo",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl+Replies.swift",
+   "old": "verb: \"held a pool account\", undo: undo(m, label, before, after: Bench(a)))",
+   "new": "verb: \"held a pool account\", undo: nil)",
+   "expect": "killed",
+   "note": "testHoldAndReleaseRecordAndUndoThroughTheChangeLog: log.undos.count 0, not 1, after the engine's pool.hold"
+  },
+  {
+   "name": "P2-record-no-sender",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl.swift",
+   "old": "reg.changeLog?.record(command: name, change: c, sender: reg.sender)",
+   "new": "reg.changeLog?.record(command: name, change: c, sender: nil)",
+   "expect": "killed",
+   "note": "testHoldAndReleaseRecordAndUndoThroughTheChangeLog: the hold's sender is nil, not Perf"
+  },
+  {
+   "name": "P3-alias-dropped",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl.swift",
+   "old": "package static let poolAliasPrefixes = [\"pool\", \"ccpool\"]",
+   "new": "package static let poolAliasPrefixes = [\"pool\"]",
+   "expect": "killed",
+   "note": "testAnEngineListingThePoolRegistersThePoolCommandsAsProsperDescribesThem: names lack ccpool.*; ControlDescribeGoldenTests: describe differs"
+  },
+  {
+   "name": "P4-status-on-the-sync-path",
+   "file": "app/Sources/ProsperEngine/Control/AgentPoolControl.swift",
+   "old": "runAsync: { _, a in try await answer(a) })",
+   "new": "runAsync: nil)",
+   "expect": "killed",
+   "note": "testPoolStatusReadsTheStartedEnginesPool: pool.status answers the sync run's refusal, not the pool's accounts"
+  },
+  {
+   "name": "P5-engine-registration-dropped",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if components.contains(.agentPool) { AgentPoolControlCommands.register(&r, port: EngineAgentPoolControlPort(engine: self)) }",
+   "new": "if components.contains(.agentPool) { _ = r }",
+   "expect": "killed",
+   "note": "testAnEngineListingThePoolRegistersThePoolCommandsAsProsperDescribesThem: the engine registers no pool name"
+  }
+ ]
+}

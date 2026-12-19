@@ -407,5 +407,7 @@ private final class FeedStart: @unchecked Sendable {
 extension Engine {
     package nonisolated func registerControlCommands(into r: inout ControlRegistry) {
         if components.contains(.dch) { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }
+        // #2739: the pool's commands read `agentPool` (the existing accessor) with one hop in each command's runAsync.
+        if components.contains(.agentPool) { AgentPoolControlCommands.register(&r, port: EngineAgentPoolControlPort(engine: self)) }
     }
 }

@@ -29,7 +29,7 @@ final class AgentPoolTargetTests: XCTestCase {
     /// the extension registry), the control verbs (the app's control registry types), the island's plan reads (island
     /// types) and Prosper's own PoolConfig with installProsper().
     static let appFiles = [
-        "AgentPoolControl.swift", "AgentPoolControlHold.swift", "AgentPoolMigration.swift", "AgentPoolPane.swift",
+        "AgentPoolControl.swift", "AgentPoolMigration.swift", "AgentPoolPane.swift",   // #2739: AgentPoolControlHold moved to ProsperEngine/Control
         "AgentPoolProsperHost.swift", "AgentPoolRuntime+Plan.swift", "AgentPoolUsageStatsView.swift",
     ]
 

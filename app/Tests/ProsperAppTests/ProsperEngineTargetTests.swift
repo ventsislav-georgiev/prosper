@@ -126,7 +126,7 @@ final class ProsperEngineTargetTests: XCTestCase {
         XCTAssertTrue(tests.1.contains(#""ProsperEngine","#), "the rows import the umbrella")
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
         XCTAssertEqual(EngineTargetTests.swiftFiles(under: Self.umbrellaDir).sorted(),
-                       ["DCHControl+XrayReads.swift", "DCHControl.swift", "DCHControlSessions.swift", "Engine.swift"])   // #2736: Control/; #2738: DCHControlSessions; #2756: DCHControl+XrayReads
+                       ["AgentPoolControl+Replies.swift", "AgentPoolControl.swift", "DCHControl+XrayReads.swift", "DCHControl.swift", "DCHControlSessions.swift", "Engine.swift"])   // #2736: Control/; #2738: DCHControlSessions; #2756: DCHControl+XrayReads; #2739: AgentPoolControl
     }
 
     /// #2704: the umbrella's public declarations, exactly (docs 2.2's Engine, EngineComponent and EngineError).
@@ -164,6 +164,15 @@ final class ProsperEngineTargetTests: XCTestCase {
         let readImports = ImportScan.modules(in: reads)
         XCTAssertEqual(readImports.count, 4, "DCHControl+XrayReads' imports were read")
         XCTAssertEqual(readImports.filter { !allowed.contains($0) }, [], "DCHControl+XrayReads imports the kernel, DCH and ProsperControl only")
+        // #2739: Control/AgentPoolControl.swift and AgentPoolControl+Replies.swift too (the kernel, the pool, ProsperControl).
+        for file in ["AgentPoolControl.swift", "AgentPoolControl+Replies.swift"] {
+            let pool = Self.code(try String(contentsOf: Self.umbrellaDir.appendingPathComponent("Control/\(file)"), encoding: .utf8))
+            XCTAssertEqual(EngineTargetTests.publicDeclarations(pool), [], "\(file) is package until phase 6")
+            XCTAssertEqual(pool.matches(of: ui).map { String($0.1) }, [], "no UI or app type in \(file)")
+            let poolImports = ImportScan.modules(in: pool)
+            XCTAssertEqual(poolImports.count, 4, "\(file)'s imports were read")
+            XCTAssertEqual(poolImports.filter { !allowed.contains($0) }, [], "\(file) imports the kernel, the pool and ProsperControl only")
+        }
         var imports: [String] = [], seen = 0
         for name in ImportScan.modules(in: text) {
             seen += 1
