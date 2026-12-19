@@ -18,7 +18,7 @@
   },
   {
    "name": "stop-again",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
    "old": "if !named.isEmpty { left = leftNotice(extensionID: owner.id, named) }",
    "new": "if !named.isEmpty { return (leftNotice(extensionID: owner.id, named), nil) }",
    "expect": "killed"
@@ -26,13 +26,13 @@
   {
    "name": "declaration-kept-on-uninstall",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "ManagedConfigRefresh.current?.declared[id] = nil // r2: dropped with the uninstall",
+   "old": "provider.forgetDeclared(id) // r2: dropped with the uninstall",
    "new": "_ = 0 // r2: dropped with the uninstall",
    "expect": "killed"
   },
   {
    "name": "names-uncapped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
    "old": "+ names.prefix(5).joined(separator: \", \") + (names.count > 5 ? \" and \\(names.count - 5) more\" : \"\")\n            + \". To remove",
    "new": "+ names.joined(separator: \", \")\n            + \". To remove",
    "expect": "killed"

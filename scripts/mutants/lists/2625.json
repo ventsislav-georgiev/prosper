@@ -35,7 +35,7 @@
    "old": "            records = new\n", "new": "            records = records + new\n", "expect": "killed"},
   {"name": "S1-sheet-actions-as-reads", "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
    "old": "{ g.kind == .action || g.kind == .system }", "new": "{ g.kind == .system }", "expect": "killed"},
-  {"name": "Y1-registry-ignores-live", "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+  {"name": "Y1-registry-ignores-live", "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
    "old": "guard r.isLive, let identity = identities.identity(r.id) else { return nil }", "new": "guard let identity = identities.identity(r.id) else { return nil }", "expect": "killed"},
   {"name": "B1-pin-length-loose", "file": "app/Sources/ProsperExtensionBrokerCore/BrokerCore.swift",
    "old": "guard text.utf8.count == 40,", "new": "guard text.utf8.count >= 40,", "expect": "killed"},

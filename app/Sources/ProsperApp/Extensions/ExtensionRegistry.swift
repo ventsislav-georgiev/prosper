@@ -1,11 +1,11 @@
 import ProsperExtensions
-import AppKit
 import ProsperEngineKernel
 import CryptoKit
 import Foundation
 import LuaRuntime
 import os
 import ProsperCore
+import ProsperExtensionKit
 
 /// One installed extension's live state: its validated manifest, its disk
 /// location, whether it is enabled, and a lazily-created Lua runtime.
@@ -69,7 +69,7 @@ enum ExtensionError: Error, Equatable {
     case marketVersionMismatch(id: String, listed: String, got: String)
     /// #919 S3: a downloaded package checked against its Marketplace listing (a kit, or listed as one) was refused. The id
     /// is stored as shown (OutsideText). `.versionMovedOn` is not a refusal of the content (RefusedUpdates.isRefusal).
-    case marketKitRefused(id: String, KitListingRefusal)
+    case marketKitRefused(id: String, MarketListingRefusal)
     /// #919 S3: the listing a kit is checked against could not be loaded: nothing installed, a later try can pass.
     case marketListingUnavailable(id: String)
     /// An update's archive is a kit where the installed record is not, or the reverse: the id is stored as shown (OutsideText).
@@ -124,7 +124,7 @@ enum ExtensionInstallID {
     /// as values. Names are compared ignoring case because the disk does.
     static func refusal(_ id: String, bundledFolders: Set<String>, bundledIDs: Set<String>) -> String? {
         // The kit id rule (KitValidator): one name of letters, digits, '.', '_' and '-', at most 128, not only dots.
-        guard ManagedConfigPaths.isValidID(id), !id.allSatisfy({ $0 == "." }) else {
+        guard isValidKitID(id), !id.allSatisfy({ $0 == "." }) else {
             return "Not installed: its id is not a single name of letters, digits, dots, dashes and underscores "
                 + "(at most 128 characters). Nothing was changed."
         }
@@ -376,7 +376,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Pristine copies of system extensions, used by `reset(id:)`.
     private let systemPristineDir: URL?
     let hostVersion: String
-    private let defaults: UserDefaults
+    let defaults: UserDefaults   // #2732: internal, ExtensionRegistry+App.swift reads it
     /// Native capabilities exposed to extensions via `host.*`.
     private let services: ExtensionHostServices
     private let callTimeout: TimeInterval
@@ -414,10 +414,10 @@ final class ExtensionRegistry: ObservableObject {
     private var matchRoutes: [(regex: NSRegularExpression, command: CommandContribution, record: ExtensionRecord)] = []
 
     init(
-        systemDir: URL? = ExtensionRegistry.bundledSystemDir,
+        systemDir: URL? = nil,
         userDir: URL = ExtensionRegistry.defaultUserDir,
-        hostVersion: String = ExtensionRegistry.bundleVersion,
-        defaults: UserDefaults = Preferences.defaults,
+        hostVersion: String = ExtensionRegistry.inertHostVersion,
+        defaults: UserDefaults = AppDefaults.store,
         services: ExtensionHostServices = LiveExtensionHostServices.shared,
         callTimeout: TimeInterval = ExtensionHost.defaultCallTimeout
     ) {
@@ -431,21 +431,8 @@ final class ExtensionRegistry: ObservableObject {
         self.asyncRuntimes = AsyncExtensionRuntimes(services: services)
     }
 
-    /// Bundled system-extensions directory. Lives in the app bundle's
-    /// Contents/Resources (`Bundle.main`); scripts/bundle.sh copies it there.
-    /// We deliberately do NOT use SwiftPM's `Bundle.module`: its generated
-    /// accessor looks at the .app root, where a resource bundle can't be placed
-    /// without breaking the code-signature seal (see Package.swift).
-    static var bundledSystemDir: URL? {
-        Bundle.main.url(forResource: "extensions", withExtension: nil)
-    }
-
     static var defaultUserDir: URL {
         FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/prosper/extensions")
-    }
-
-    static var bundleVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.0.0"
     }
 
     // MARK: - Discovery
@@ -648,14 +635,14 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #1564 (X7): the live extensions' `[[contributes.xrefs]]` rules. Rebuilt with the routes, so discover (reload),
     /// enable, disable, trust and untrust each bump `rulesVersion`; an X-ray memo keyed on it never outlives a rule set.
-    private(set) var xrefRules: [XrayExtensionRule] = []
+    /// #2732: the contributions as declared; the compiled rules (`xrefRules`) are the app's (ExtensionRegistry+App.swift).
+    private(set) var xrefContributions: [(id: String, xrefs: XrefList?)] = []
     private(set) var rulesVersion = 0
 
     private func rebuildRoutes() {
-        let xrefs = XrayExtensionRefs.compile(records.filter(\.isLive).map { ($0.id, $0.manifest.contributes?.xrefs) })
-        for line in xrefs.refusals { log.warning("\(line, privacy: .public)") }
-        xrefRules = xrefs.rules
+        xrefContributions = records.filter(\.isLive).map { ($0.id, $0.manifest.contributes?.xrefs) }
         rulesVersion &+= 1
+        Self.onXrefContributions(self, xrefContributions)
         fallbackSearchLive = record(id: FallbackSearchStore.extensionID)?.isLive ?? false
         snippetsLive = record(id: SnippetStore.extensionID)?.isLive ?? false
         reconcileLuaFeeds()   // #2622: enable, load and trust register; disable, uninstall and untrust unregister
@@ -678,7 +665,7 @@ final class ExtensionRegistry: ObservableObject {
     /// #2622: the live extensions' holders and feed subscriptions (ExtensionLuaFeeds) as the records are now. A
     /// push reaches the extension's own `[[contributes.events]]` handlers for that event, on its lane, through the
     /// same path as panel.action (deliverPanelEvent). Nothing when the services have no feeds (rows, minimal hosts).
-    private func reconcileLuaFeeds() {
+    func reconcileLuaFeeds() {
         guard let feeds = services.luaFeeds else { return }
         let entries = records.filter(\.isLive).map { r in
             // #2658: one record, one grant set: the union with its added app's manifest
@@ -710,25 +697,6 @@ final class ExtensionRegistry: ObservableObject {
 
     func command(id: String) -> (record: ExtensionRecord, command: CommandContribution)? {
         commandByID[id]
-    }
-
-    /// All color themes contributed by live (enabled + trusted) extensions, as
-    /// selector descriptors with their on-disk theme.json path. Pure manifest
-    /// data — does not spawn any Lua VM. Feeds `ThemeStore.setAvailable`.
-    func contributedThemes() -> [ThemeDescriptor] {
-        var out: [ThemeDescriptor] = []
-        for record in records where record.isLive {
-            let dir = record.loaded.directory
-            for t in record.manifest.contributes?.allThemes ?? [] {
-                out.append(ThemeDescriptor(
-                    id: t.id,
-                    title: t.title,
-                    appearance: ThemeAppearance(rawValue: t.appearance ?? "dark") ?? .dark,
-                    extensionID: record.id,
-                    jsonPath: dir.appending(path: t.path)))
-            }
-        }
-        return out
     }
 
     /// Window-launching commands (manifest `launches_window`) discoverable by a
@@ -906,7 +874,7 @@ final class ExtensionRegistry: ObservableObject {
             mainUserAction = true   // #2619: a command run on the main VM: host.panel.open may take the keys
             defer { mainUserAction = false }
             let result = try rt.callGlobal(Self.handlerName(for: command.id), [query], budget: MainThreadBudget.command)
-            if result != nil, record.isSystem { AnalyticsStore.bumpUsage(extensionID: record.id) }
+            if result != nil, record.isSystem { Self.onSystemUsage(record.id) }
             return result
         } catch {
             log.error("extension \(record.id, privacy: .public) command \(command.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
@@ -948,7 +916,7 @@ final class ExtensionRegistry: ObservableObject {
         )
         spec.userAction = userAction   // #2619: only a person's run here lets host.panel.open take the keys
         let result = await asyncRuntimes.invoke(spec, args: [query])
-        if result != nil, record.isSystem { AnalyticsStore.bumpUsage(extensionID: record.id) }
+        if result != nil, record.isSystem { Self.onSystemUsage(record.id) }
         return result
     }
 
@@ -1128,8 +1096,9 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #1569 (X7 c, v2.1 7.3): an xref rule's handler on its extension's lane, `arg` its one JSON string argument.
     /// The handler's string (its JSON result) or nil: no handler, not live, dropped, failed (`call.failed`), or nil.
-    func callXref(_ rule: XrayExtensionRule, arg: String, call: LaneCall) async -> String? {
-        guard let handler = rule.handler, let record = record(id: rule.extensionID), record.isLive else { return nil }
+    /// #2732: the rule's extension and handler name (`callXref(_ rule:)` in ExtensionRegistry+App.swift passes them).
+    func callXref(extensionID: String, handler: String?, arg: String, call: LaneCall) async -> String? {
+        guard let handler, let record = record(id: extensionID), record.isLive else { return nil }
         var spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id, entryURL: record.loaded.entryURL, handler: handler, callTimeout: callTimeout,
             privileged: record.privileged, trusted: record.trusted, configOwner: record.loaded.managedConfigOwner)
@@ -1296,7 +1265,7 @@ final class ExtensionRegistry: ObservableObject {
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
         let wasEnabled = record.enabled
         record.enabled = enabled
-        if !enabled { teardown(record); ManagedConfigRefresh.current?.declared[id] = nil } // #1232 r2: a disabled one declares nothing
+        if !enabled { teardown(record); managedConfig?.forgetDeclared(id) } // #1232 r2: a disabled one declares nothing
         if !enabled { panelCloser?(id) }   // #2619: its panels close with it, no event
         asyncRuntimes.invalidate(id: id)        // re-enable drops the stale twin too
         persistDisabled()
@@ -1352,24 +1321,42 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #870: the managed-config core, set by AppDelegate. nil (tests that do not exercise it) skips
     /// the uninstall hook.
-    var managedConfig: ManagedConfigProvider?
+    /// #2732: Prosper's is `ManagedConfigProvider` (ExtensionRegistry+App.swift).
+    var managedConfig: (any ExtensionManagedConfig)?
 
     /// #2624: the grants store uninstall and untrust empty (revokeAll). The app's registry, on Preferences.defaults,
     /// shares `ExtensionGrantStore.shared` with ctl; a registry on other defaults (a test) gets its own store on them.
+    /// #2732: compared against the kernel's `AppDefaults.store`, the object Preferences.defaults returns.
     lazy var grantStore: ExtensionGrantStore =
-        defaults === Preferences.defaults ? .shared : ExtensionGrantStore(defaults: defaults)
+        defaults === AppDefaults.store ? .shared : ExtensionGrantStore(defaults: defaults)
 
     /// #2658: the mode (b) identities (with the native manifests they carry) the union of grants, install, uninstall,
     /// trust and the native-only records read: the shared store for the app's registry, one on the same defaults for a
     /// registry on other defaults (a row), as `grantStore`.
-    lazy var modeBIdentities: ModeBIdentityStore =
-        defaults === Preferences.defaults ? .shared : ModeBIdentityStore(store: defaults)
+    /// #2732: built by the `modeBIdentity` port from this registry's defaults; the typed `modeBIdentities` is in
+    /// ExtensionRegistry+App.swift.
+    lazy var nativeIdentities: any ExtensionNativeIdentities = Self.modeBIdentity(defaults)
 
     /// #2664: the ledger paths uninstall, untrust, forgetStoredTrust and a native-only Remove or untrust clear (with the
     /// grants). The app's registry shares `ExtensionLedgerPaths.shared` with the ledger feed; a registry on other defaults
-    /// (a row) gets its own on them, as `grantStore`.
-    lazy var ledgerPaths: ExtensionLedgerPaths =
-        defaults === Preferences.defaults ? .shared : ExtensionLedgerPaths(defaults: defaults)
+    /// (a row) gets its own on them, as `grantStore`. #2732: built by the `ledgerPathStore` port.
+    lazy var ledgerPaths: ExtensionLedgerPaths = Self.ledgerPathStore(defaults)
+
+    // MARK: - #2732: the app ties as ports (inert defaults; AppDelegate sets Prosper's, ExtensionRegistry+App.swift)
+
+    /// A registry built without a `hostVersion` (Prosper passes its bundle's, ExtensionRegistry+App.swift).
+    nonisolated static let inertHostVersion = "2.0.0"
+    /// The mode (b) identities for a registry's defaults. Inert: no added apps.
+    static var modeBIdentity: (UserDefaults) -> any ExtensionNativeIdentities = { _ in NoNativeIdentities() }
+    /// The ledger paths for a registry's defaults. Inert: a store of its own on them.
+    static var ledgerPathStore: (UserDefaults) -> ExtensionLedgerPaths = { ExtensionLedgerPaths(defaults: $0) }
+    /// A system extension's command returned a result (its id). Inert: nothing counted.
+    static var onSystemUsage: (String) -> Void = { _ in }
+    /// The live extensions' `[[contributes.xrefs]]`, after every route rebuild (`rulesVersion` already bumped).
+    /// Inert: no X-ray.
+    static var onXrefContributions: (ExtensionRegistry, [(id: String, xrefs: XrefList?)]) -> Void = { _, _ in }
+    /// The review default: decline (nothing is shown, the installed version stays).
+    static let declineNewPermissions: PermissionReview = { _, _ in false }
 
     /// #2649 (QA n1): where the revocations uninstall, untrust, forgetStoredTrust and an update make are logged: the app's
     /// audit log for the app's store (`appGrantAudit`), nil (not logged) for a registry with its own store. Rows set
@@ -1380,7 +1367,7 @@ final class ExtensionRegistry: ObservableObject {
 
     /// #2649: one `revoke` line per grant a revokeAll or dropUnrequested took (the held ones it returned), `reason`
     /// naming the cause (uninstall, untrust, forget, update). Never message text.
-    private func auditDroppedGrants(_ id: String, _ grants: [String], reason: String) {
+    func auditDroppedGrants(_ id: String, _ grants: [String], reason: String) {
         for g in grants { grantAudit?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(reason)) }
     }
 
@@ -1395,12 +1382,12 @@ final class ExtensionRegistry: ObservableObject {
         if let provider = managedConfig {
             // #1232: the pieces the extension last declared (host.config.status), read on main while its folder is here
             // r2 (F1232-2): a disabled extension makes no status calls, so a declaration of it is stale: none is passed
-            let declared = first.enabled ? (ManagedConfigRefresh.current?.declared[id] ?? []) : []
-            let outcome = await Self.removeManagedPieces(owner: first.loaded.managedConfigOwner, declared: declared, provider: provider)
+            // #2732: the provider reads the declaration on main before its first await (ExtensionRegistry+App.swift)
+            let outcome = await provider.removePieces(owner: first.loaded.managedConfigOwner, extensionID: id, passDeclared: first.enabled)
             if let kept = outcome.stop { throw ExtensionError.managedConfigKept(id: id, reason: kept) }
             left = outcome.left
-            ManagedConfigRefresh.current?.declared[id] = nil // r2: dropped with the uninstall (a reinstall starts with none)
-            ManagedConfigRefresh.current?.rescan()
+            provider.forgetDeclared(id) // r2: dropped with the uninstall (a reinstall starts with none)
+            provider.rescan()
         }
         // re-read after the await: the record list may have been rebuilt meanwhile
         guard let record = record(id: id) else { throw ExtensionError.notFound(id) }
@@ -1413,7 +1400,7 @@ final class ExtensionRegistry: ObservableObject {
         setPhoneApproved(false, id: id)
         // #2624: so is every grant (posts didRevoke when one was held); the audit lines stay. #2649: one line per grant.
         // #2658: an added app's manifest keeps its own grants: the native-only record stays (modeBRecords).
-        if let nativeKept = modeBIdentities.identity(id)?.native?.requested {
+        if let nativeKept = nativeIdentities.nativeRequested(id) {
             auditDroppedGrants(id, grantStore.dropUnrequested(id, requested: nativeKept), reason: "uninstall")
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
@@ -1453,55 +1440,6 @@ final class ExtensionRegistry: ObservableObject {
     }
     func dismissUninstallNotice(at index: Int) {
         if uninstallNotices.indices.contains(index) { uninstallNotices.remove(at: index) }
-    }
-
-    /// `stop` nil: nothing of `owner` that Prosper has a record of is left in the managed config; otherwise why the
-    /// uninstall stops. `left`: the notice for the unrecorded blocks it leaves in the file (OQ-144), nil when none.
-    /// Runs off the main actor (status and remove take the write lock, A-INFO-13); only the
-    /// consent sheet hops to main.
-    /// r2 (R2-1): a provider that cannot resolve (slow or fish login shell, relative
-    /// CLAUDE_CONFIG_DIR) stops only an owner the state has records for.
-    /// #1232: a declared block of the owner with no record (lost, edited or not) is one Remove cannot take.
-    /// r2 (F1232-1): status with the declared pieces first adopts a byte-equal block (a record in Prosper's own state
-    /// file, as the extension's status call does), so only the edited ones are left; at most five are named.
-    /// OQ-144 (b): an edited one no longer stops the uninstall: it is left in the file untouched and named afterwards.
-    nonisolated static func removeManagedPieces(owner: ManagedConfigOwner, declared: [ManagedConfigPiece] = [],
-                                                provider: ManagedConfigProvider) async -> (stop: String?, left: String?) {
-        let config: ManagedConfig
-        switch await provider.resolve() {
-        case .failure(let why):
-            guard let state = provider.stateOnly() else { return (why.description, nil) }
-            guard state.stateIsReadable() else { return (ManagedConfigRefusalReason.stateUnreadable.description, nil) }
-            return (state.ownerIDs().contains(owner.id) ? "Its config changes cannot be removed now: \(why.description)" : nil, nil)
-        case .success(let c): config = c
-        }
-        guard config.stateIsReadable() else { return (ManagedConfigRefusalReason.stateUnreadable.description, nil) }
-        if !declared.isEmpty { _ = config.status(owner: owner, declared: declared) } // the adopt; writes state.json only
-        let recorded = config.status(owner: owner) // recomputed: the adopted ones are recorded now
-        var left: String?
-        let blocks = declared.filter { p in p.kind == .block && !recorded.contains { $0.id == p.id } }
-        if !blocks.isEmpty {
-            let plan = config.plan(blocks, owner: owner) // adopt: byte-equal, drifted: edited; both on disk with no record
-            let named = blocks.filter { p in
-                plan.actions.contains { $0.id == p.id && $0.action == .adopt } || plan.refusals.contains { $0.pieceID == p.id && $0.reason == .drifted }
-            }
-            if !named.isEmpty { left = leftNotice(extensionID: owner.id, named) }
-        }
-        guard !recorded.isEmpty else { return (nil, left) }
-        // #1244: a block with broken markers is forgotten (its file left as it is) after a sheet that says so, not refused
-        let result = await config.uninstall(owner: owner)
-        if result.ok { return (nil, left) }
-        return (result.status == .denied ? "Remove was cancelled: the extension and its config stay" : result.message, nil)
-    }
-
-    /// OQ-144: the after-uninstall notice: one name per block (id and target, as the stop named them), at most five,
-    /// then "and n more"; the extension id cleaned and cut at 80 as a refused folder's name (refusedNameMax, main-isolated).
-    nonisolated static func leftNotice(extensionID: String, _ blocks: [ManagedConfigPiece]) -> String {
-        let names = blocks.map { "\($0.id) in \(String(reflecting: $0.target))" }
-        return "Uninstalled \(OutsideText.shown(extensionID, max: 80)). Prosper had no record of these blocks of it, "
-            + "so they were left in the file as they are: "
-            + names.prefix(5).joined(separator: ", ") + (names.count > 5 ? " and \(names.count - 5) more" : "")
-            + ". To remove one, delete it from the file yourself; to keep its text as your own, delete only its two prosper marker lines."
     }
 
     /// Install (or upgrade) a user extension by copying a validated source
@@ -1562,14 +1500,14 @@ final class ExtensionRegistry: ObservableObject {
         let old = record(id: loaded.id)
         // QA q1711 r3: the helper path the installed version declares, compared after the update
         let helperBefore = old.map {
-            ExtensionHelperPath.declaredPath(appHelper: modeBIdentities.identity(loaded.id)?.native?.helper,
+            ExtensionHelperPath.declaredPath(appHelper: nativeIdentities.nativeHelper(loaded.id),
                                              half: $0.manifest.extension.native)
         }
         if let old { teardown(old) }
         // #2665 (QA q1699 r1): a Lua half arriving where only an added app was (no record of the id before: an install,
         // never an update of a joined half) inherits nothing the person gave the app: its stored trust goes before
         // discover reads it (an Uninstall keeps it), and below every grant and the ledger path.
-        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil
+        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil
         if joins {
             var ids = trustedIDs()
             if ids.remove(loaded.id) != nil { persistTrusted(ids) }
@@ -1611,22 +1549,7 @@ final class ExtensionRegistry: ObservableObject {
     typealias PermissionReview = @MainActor (_ title: String, _ added: [String]) -> Bool
     /// #1866 n185: a caller's own check of the loaded candidate (ctl kits.install: a kit, not installed yet, the switch on).
     typealias Admit = @MainActor (LoadedExtension) throws -> Void
-    var reviewNewPermissions: PermissionReview = { ExtensionRegistry.newPermissionsAlert(title: $0, added: $1) }
-
-    /// The app's review: a modal alert naming the added permissions, only ever after a person's click (Prosper is in front
-    /// then, so it does not activate itself). Under XCTest it declines without showing anything.
-    static func newPermissionsAlert(title: String, added: [String]) -> Bool {
-        guard NSClassFromString("XCTestCase") == nil else { return false }
-        let names = added.prefix(10).map { OutsideText.shown($0, max: 64) }
-        let alert = NSAlert()
-        alert.messageText = "\(OutsideText.shown(title, max: 120)) asks for new permissions"
-        alert.informativeText = "This update asks for: " + names.joined(separator: ", ")
-            + (added.count > 10 ? " and \(added.count - 10) more" : "")
-            + ". Allow them and update? If not, the installed version stays as it is."
-        alert.addButton(withTitle: "Allow and Update")
-        alert.addButton(withTitle: "Not Now")
-        return alert.runModal() == .alertFirstButtonReturn
-    }
+    var reviewNewPermissions: PermissionReview = ExtensionRegistry.declineNewPermissions   // #2732: AppDelegate sets the alert
 
     /// #1430: the folder copy install and reset use; a row swaps in a failing one.
     var copyFolder: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
@@ -1733,28 +1656,6 @@ final class ExtensionRegistry: ObservableObject {
     /// #1866: installRemote's download (rows pass a fake folder; the default reaches GitHub).
     var remoteFetch: @Sendable (_ url: String, _ maxBytes: Int?) async throws -> URL = { try await RemoteInstaller.fetch($0, maxBytes: $1) }
 
-    /// Fetch + install (or upgrade) an extension from the marketplace. The download
-    /// is integrity- and signature-verified in `RemoteInstaller.fetchFromMarket`
-    /// before extraction. The installed copy lands UNTRUSTED (see trust gate) unless
-    /// it was already trusted under the same id — an auto-update of a trusted package
-    /// stays trusted. Stamps `prosper://market/<id>` as the update origin (force —
-    /// overrides any author-declared update_url so updates always come from us).
-    /// #919 S3: the Install button and the auto-update both come here, so both get the kit recheck.
-    @discardableResult
-    func installFromMarket(id: String, version: String, listedKind: String? = nil) async throws -> ExtensionRecord {
-        let prepared = try await prepareFromMarket(id: id, version: version, listedKind: listedKind)
-        defer { discard(prepared) }
-        return try install(prepared)
-    }
-
-    /// #919 S3: a market download fetched, bound to its id and version and, for a kit, checked against its listing.
-    /// It holds the work folder until `discard`.
-    struct PreparedMarketInstall: Sendable {
-        let id: String
-        let version: String
-        let directory: URL
-    }
-
     /// #919 S3: the download and the listing read (rows pass fakes; the defaults reach the Marketplace).
     var marketFetch: @Sendable (_ id: String, _ version: String) async throws -> URL = {
         try await RemoteInstaller.fetchFromMarket(id: $0, version: $1)
@@ -1763,53 +1664,6 @@ final class ExtensionRegistry: ObservableObject {
     var marketIndex: @Sendable () async -> [String: String]? = { await MarketClient.index() }
     /// Where the downloads' work folders live (rows pass a folder under their tempDir, so the cleanup really removes).
     var marketTempRoot: URL = FileManager.default.temporaryDirectory
-
-    /// Fetch, bind and recheck; on a throw the work folder is already removed. `listedKind`: the kind the caller's
-    /// listing shows (nil: not known, as in the update check); "kit" makes a non-kit archive fetch the listing too.
-    /// A non-kit archive not listed as a kit makes no listing call.
-    /// `installedKit` (the update check only): whether the installed record is a kit; an archive of the other kind is refused.
-    func prepareFromMarket(id: String, version: String, listedKind: String? = nil,
-                           installedKit: Bool? = nil) async throws -> PreparedMarketInstall {
-        let prepared = PreparedMarketInstall(id: id, version: version, directory: try await marketFetch(id, version))
-        do {
-            let loaded = try bindMarketIdentity(extDir: prepared.directory, expected: id, expectedVersion: version)
-            try await recheckKitListing(prepared, manifest: loaded.manifest, listedKind: listedKind)
-            if let installedKit, installedKit != (loaded.manifest.contributes?.kit != nil) {
-                throw ExtensionError.marketKindChanged(id: OutsideText.shown(id))
-            }
-        } catch {
-            discard(prepared)
-            throw error
-        }
-        return prepared
-    }
-
-    /// Stamps `prosper://market/<id>` as the update origin and installs the prepared folder.
-    func install(_ prepared: PreparedMarketInstall, review: PermissionReview? = nil) throws -> ExtensionRecord {
-        injectUpdateURL("prosper://market/\(prepared.id)", intoManifestAt: prepared.directory, force: true)
-        return try installLocal(from: prepared.directory, review: review)
-    }
-
-    func discard(_ prepared: PreparedMarketInstall) { RemoteInstaller.removeWorkFolder(holding: prepared.directory, tempRoot: marketTempRoot) }
-
-    /// #919 S3 (spec 4.12): a kit archive is checked against its listing as the server holds it now (kind, version, status,
-    /// and the preview recomputed from the archive); the validator sees the other installed kits' names as taken.
-    private func recheckKitListing(_ p: PreparedMarketInstall, manifest: ExtensionManifest, listedKind: String?) async throws {
-        let isKit = manifest.contributes?.kit != nil
-        guard isKit || listedKind == "kit" else { return }
-        let shownID = OutsideText.shown(p.id)
-        guard let listing = await marketDetail(p.id) else { throw ExtensionError.marketListingUnavailable(id: shownID) }
-        var tarballKit: KitValidation?, readme = ""
-        if isKit {
-            let others = Set(records.filter { $0.id != p.id && $0.manifest.contributes?.kit != nil }.map(\.manifest.extension.name))
-            tarballKit = KitValidator.validate(kitDir: p.directory, manifest: manifest, source: .market, otherKitSlugs: others)
-            readme = (try? BoundedFileRead.data(p.directory.appendingPathComponent("README.md"), maxBytes: KitValidator.maxTextBytes))
-                .flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        }
-        if let why = KitListingCheck.verify(tarballKit: tarballKit, readme: readme, listing: listing, version: p.version) {
-            throw ExtensionError.marketKitRefused(id: shownID, why)
-        }
-    }
 
     /// Bind the signed/requested package id to the artifact's OWN manifest id BEFORE
     /// any install copies files. installLocal installs under the manifest id and
@@ -2087,7 +1941,7 @@ final class ExtensionRegistry: ObservableObject {
     /// Persist the GitHub origin as `update_url` in the extension's manifest so
     /// auto-update knows where to poll. No-op when the manifest already declares
     /// one (author-provided or stamped by a prior install).
-    private func injectUpdateURL(_ url: String, intoManifestAt dir: URL, force: Bool = false) {
+    func injectUpdateURL(_ url: String, intoManifestAt dir: URL, force: Bool = false) {   // #2732: +Market calls it
         let toml = dir.appendingPathComponent(ExtensionLoader.manifestFileName)
         guard var text = try? ExtensionLoader.readManifest(toml) else { return }
         if let existing = text.range(of: #"(?m)^[ \t]*update_url[ \t]*=.*$"#, options: .regularExpression) {
@@ -2227,7 +2081,7 @@ final class ExtensionRegistry: ObservableObject {
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
         // #2624: nor its grants. #2658: but an added app's own grants stay with its native-only record (as uninstall).
-        if let nativeKept = modeBIdentities.identity(id)?.native?.requested {
+        if let nativeKept = nativeIdentities.nativeRequested(id) {
             auditDroppedGrants(id, grantStore.dropUnrequested(id, requested: nativeKept), reason: "forget")
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")
@@ -2353,84 +2207,30 @@ final class ExtensionRegistry: ObservableObject {
     }
 }
 
-// #2625: where a mode (b) record is read. A record serves an own-window app only while it is enabled and trusted and
-// has a mode (b) identity (ModeBIdentityStore); the XPC host matches peers against exactly this list.
-// #2658: an added app whose identity carries its own manifest (ModeBNativeManifest) and whose id has no installed Lua
-// extension is a native-only record: listed while its own trust is on, its grants the manifest's. With a Lua half the
-// record is the Lua record, its grants the union of both halves'.
-extension ExtensionRegistry {
-    func modeBRecords(_ identities: ModeBIdentityStore) -> [ModeBRecord] {
-        let lua: [ModeBRecord] = records.compactMap { r in
-            guard r.isLive, let identity = identities.identity(r.id) else { return nil }
-            return ModeBRecord(id: r.id, title: r.manifest.`extension`.title, identity: identity,
-                               holder: grantHolder(for: r, identities))
-        }
-        let native: [ModeBRecord] = nativeOnlyRecords(identities).compactMap { n in
-            guard n.holder.trusted else { return nil }
-            return ModeBRecord(id: n.id, title: n.native.title, identity: n.identity, holder: n.holder)
-        }
-        return lua + native
-    }
+// MARK: - #2732: the ports a host fills (Prosper's conformances are in ExtensionRegistry+App.swift)
 
-    /// #2658: a record's one grant set: its manifest's requests, then those only its added app's manifest makes.
-    func grantHolder(for r: ExtensionRecord, _ identities: ModeBIdentityStore? = nil) -> GrantHolder {
-        let h = r.grantHolder
-        guard let native = (identities ?? modeBIdentities).identity(r.id)?.native else { return h }
-        return GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
-                           requested: ModeBNativeManifest.union(h.requested, native.requested))
-    }
+/// The added apps' (mode b) side as the registry's core reads it: the grants an added app's own manifest requests (nil:
+/// none is recorded for `id`) and the helper path that manifest names.
+protocol ExtensionNativeIdentities: AnyObject {
+    func nativeRequested(_ id: String) -> [Grant]?
+    func nativeHelper(_ id: String) -> String?
+}
 
-    /// #2658: one native-only record (no Lua half): the app's identity, the manifest it carries and its grant holder.
-    struct NativeAppRecord: Equatable {
-        let id: String
-        let identity: ModeBIdentity
-        let native: ModeBNativeManifest
-        var holder: GrantHolder {
-            GrantHolder(id: id, trusted: native.trusted, isSystem: false, requested: native.requested)
-        }
-    }
+/// The inert one: a host with no added apps.
+final class NoNativeIdentities: ExtensionNativeIdentities {
+    func nativeRequested(_ id: String) -> [Grant]? { nil }
+    func nativeHelper(_ id: String) -> String? { nil }
+}
 
-    /// #2658: every added app with its own manifest and no installed extension of its id, trusted or not, by id.
-    func nativeOnlyRecords(_ identities: ModeBIdentityStore? = nil) -> [NativeAppRecord] {
-        (identities ?? modeBIdentities).all().compactMap { id, identity in
-            guard record(id: id) == nil, let native = identity.native else { return nil }
-            return NativeAppRecord(id: id, identity: identity, native: native)
-        }.sorted { $0.id < $1.id }
-    }
-
-    /// #2658: the Trust switch of a native-only record. Off takes every grant (one audit line each, as untrust).
-    /// Nothing for an id with a Lua half (its own trust/untrust is the switch) or with no added manifest.
-    func setNativeTrust(id: String, _ on: Bool) {
-        guard record(id: id) == nil, let identity = modeBIdentities.identity(id), identity.native != nil else { return }
-        syncNativeTrust(id, on)
-        if !on {
-            let taken = grantStore.revokeAll(id)
-            auditDroppedGrants(id, taken, reason: "untrust")
-            ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
-        }
-        objectWillChange.send()
-    }
-
-    /// #2658: an added app was enabled or removed (Settings > Extensions hears the store): the Lua feeds take the new
-    /// union of grants.
-    func identitiesChanged() { reconcileLuaFeeds() }
-
-    /// #2658 (review 1): a Lua half arriving (install or update) over an added app with its own manifest. With an
-    /// `[extension.native]` table its team and app/appex must match the identity recorded at add (as Add an App…
-    /// checks, ModeBAddFlow.nativeMismatch); without one the halves join and the Trust step shows the union.
-    func nativeHalfRefusal(_ loaded: LoadedExtension) -> ExtensionError? {
-        guard let identity = modeBIdentities.identity(loaded.id), identity.native != nil,
-              let half = loaded.manifest.extension.native,
-              let refusal = ModeBAddFlow.nativeMismatch(half, bundleID: identity.appBundleID, teamID: identity.teamID)
-        else { return nil }
-        return .nativeHalfMismatch(id: OutsideText.shown(loaded.id, max: 80), detail: refusal.detail)
-    }
-
-    /// #2658: the added app's manifest follows the record's trust; nothing when there is none or it already agrees.
-    func syncNativeTrust(_ id: String, _ on: Bool) {
-        guard var identity = modeBIdentities.identity(id), var native = identity.native, native.trusted != on else { return }
-        native.trusted = on
-        identity.native = native
-        modeBIdentities.set(identity, for: id)
-    }
+/// The managed config an uninstall cleans up and a disable forgets the declaration of. nil (no host config): the
+/// uninstall skips it.
+@MainActor
+protocol ExtensionManagedConfig: AnyObject {
+    /// `stop` nil: nothing of `owner` with a record is left; otherwise why the uninstall stops. `left`: the notice for the
+    /// blocks it leaves in the file. `passDeclared`: hand over what `extensionID` last declared (false for a disabled one).
+    func removePieces(owner: ManagedConfigOwner, extensionID: String, passDeclared: Bool) async -> (stop: String?, left: String?)
+    /// What `extensionID` declared is dropped (a disable, an uninstall).
+    func forgetDeclared(_ extensionID: String)
+    /// The config is read again (after an uninstall).
+    func rescan()
 }

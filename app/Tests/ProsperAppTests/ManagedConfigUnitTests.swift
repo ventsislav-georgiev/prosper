@@ -135,7 +135,7 @@ final class ManagedConfigUnitTests: XCTestCase {
         // #872 P1 / #1402: the Kit files build pieces and reuse ManagedConfigPaths; only KitRuntime calls apply, remove and repair.
         // #1108 P3a: the Text viewer's save uses the file-writer seam only; it never calls apply or remove.
         // #2731: ExtensionConfigOps.swift and ManagedConfigOwner.swift (ProsperExtensions) hold the op table and the owner.
-        XCTAssertEqual(callers.sorted(), ["AppDelegate.swift", "ExtensionConfigOps.swift", "ExtensionHostAPI.swift", "ExtensionRegistry.swift", "KitManifest.swift",
+        XCTAssertEqual(callers.sorted(), ["AppDelegate.swift", "ExtensionConfigOps.swift", "ExtensionHostAPI.swift", "ExtensionRegistry+App.swift", "ExtensionRegistry.swift", "KitManifest.swift",
                                           "KitRender.swift", "KitRuntime.swift", "KitStore.swift", "KitValidator.swift", "LiveExtensionHostServices.swift", "ManagedConfigOwner.swift", "TextFileWriter.swift"])
     }
 

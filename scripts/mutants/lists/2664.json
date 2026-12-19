@@ -44,7 +44,7 @@
   },
   {
    "name": "native-untrust-site-dropped",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry+App.swift",
    "old": "            auditDroppedGrants(id, taken, reason: \"untrust\")\n            ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
    "new": "            auditDroppedGrants(id, taken, reason: \"untrust\")\n",
    "expect": "killed",

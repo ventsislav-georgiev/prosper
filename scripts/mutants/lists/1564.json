@@ -68,8 +68,8 @@
   {
    "name": "liveonly",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "XrayExtensionRefs.compile(records.filter(\\.isLive).map",
-   "new": "XrayExtensionRefs.compile(records.map",
+   "old": "xrefContributions = records.filter(\\.isLive).map",
+   "new": "xrefContributions = records.map",
    "expect": "killed"
   },
   {

@@ -5,15 +5,15 @@
   {
    "name": "join-on-update-too",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
-   "new": "        let joins = modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
+   "new": "        let joins = nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "expect": "killed",
    "note": "testALuaUpdateOfAJoinedHalfKeepsTheGrants"
   },
   {
    "name": "join-without-app",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "new": "        let joins = old == nil\n",
    "expect": "killed",
    "note": "testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants (no notice without an app)"
@@ -21,8 +21,8 @@
   {
    "name": "join-never",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
-   "new": "        let joins = false && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "old": "        let joins = old == nil && nativeIdentities.nativeRequested(loaded.id) != nil\n",
+   "new": "        let joins = false && nativeIdentities.nativeRequested(loaded.id) != nil\n",
    "expect": "killed",
    "note": "testALuaHalfJoiningAnAppStartsWithNoGrant"
   },

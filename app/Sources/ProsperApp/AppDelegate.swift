@@ -78,7 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The async host-call ceiling is raised well past the 5 s default: a
     /// model-backed command (e.g. Translate) runs on-device generation that can
     /// take tens of seconds, and a short timeout would silently drop the result.
-    private let extensions = ExtensionRegistry(callTimeout: 60)
+    /// #2732: Prosper passes its bundled folder and version (the registry's own defaults are a host's nil and 2.0.0).
+    private let extensions = ExtensionRegistry(systemDir: ExtensionRegistry.bundledSystemDir,
+                                               hostVersion: ExtensionRegistry.bundleVersion, callTimeout: 60)
     /// #1818: read by actions.list / actions.run (Control/ControlActions.swift).
     var extensionRegistry: ExtensionRegistry { extensions }
     /// #1818: each built-in's hotkey payload, kept by registerHotKeys so actions.run fires the same closure.
@@ -100,6 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ClipboardSeams.install()
         // #2702: ProsperSnippets' seams (the snippet preferences, the registry, the tap queue, the fill-in panel, the phone cap).
         SnippetsSeams.install()
+        // #2732: ExtensionRegistry's ports (ExtensionRegistry+App.swift), before anything reads the registry's stores
+        // (its lazy grant, mode (b) and ledger stores) and before its first discover.
+        ExtensionRegistry.modeBIdentity = ExtensionRegistry.prosperModeBIdentity
+        ExtensionRegistry.ledgerPathStore = ExtensionRegistry.prosperLedgerPathStore
+        ExtensionRegistry.onSystemUsage = ExtensionRegistry.prosperSystemUsage
+        ExtensionRegistry.onXrefContributions = ExtensionRegistry.prosperXrefContributions
+        extensions.reviewNewPermissions = { ExtensionRegistry.newPermissionsAlert(title: $0, added: $1) }
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus
         // through the inline-completion pipeline directly, writes JSON, and
@@ -347,7 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.extensions.records.map(\.loaded.managedConfigOwner) ?? []
         }
         LiveExtensionHostServices.shared.managedConfig = .live
-        extensions.managedConfig = .live
+        extensions.managedConfig = ManagedConfigProvider.live
         // #918 S5: the kit runtimes' owner (nil config home under XCTest: no runtime is built, no real home is reached)
         KitRuntimes.shared = KitRuntimes(configHome: ManagedConfigProvider.live.stateOnly()?.roots.configHome,
                                          records: { [weak self] in self?.extensions.records ?? [] }, loginPath: { LoginPath.read() },

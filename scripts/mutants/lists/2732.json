@@ -1,0 +1,76 @@
+{
+ "entry": 2732,
+ "filter": "ExtensionRegistryPortsTests",
+ "mutants": [
+  {
+   "name": "wire-modeb-identity",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ExtensionRegistry.modeBIdentity = ExtensionRegistry.prosperModeBIdentity\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-ledger-path-store",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ExtensionRegistry.ledgerPathStore = ExtensionRegistry.prosperLedgerPathStore\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-system-usage",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ExtensionRegistry.onSystemUsage = ExtensionRegistry.prosperSystemUsage\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-xref-contributions",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ExtensionRegistry.onXrefContributions = ExtensionRegistry.prosperXrefContributions\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-permission-review",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        extensions.reviewNewPermissions = { ExtensionRegistry.newPermissionsAlert(title: $0, added: $1) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-bundled-folder",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "ExtensionRegistry(systemDir: ExtensionRegistry.bundledSystemDir,\n",
+   "new": "ExtensionRegistry(systemDir: nil,\n",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-host-version",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "hostVersion: ExtensionRegistry.bundleVersion, callTimeout: 60)",
+   "new": "callTimeout: 60)",
+   "expect": "killed"
+  },
+  {
+   "name": "wire-managed-config",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        extensions.managedConfig = ManagedConfigProvider.live\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "core-imports-appkit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "import ProsperExtensions\nimport ProsperEngineKernel\n",
+   "new": "import ProsperExtensions\nimport AppKit\nimport ProsperEngineKernel\n",
+   "expect": "killed"
+  },
+  {
+   "name": "core-names-analytics",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "    static var onSystemUsage: (String) -> Void = { _ in }\n",
+   "new": "    static var onSystemUsage: (String) -> Void = { AnalyticsStore.bumpUsage(extensionID: $0) }\n",
+   "expect": "killed"
+  }
+ ]
+}
