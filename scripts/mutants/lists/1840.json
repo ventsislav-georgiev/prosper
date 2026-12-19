@@ -73,13 +73,6 @@
    "expect": "killed"
   },
   {
-   "name": "sidechain-in",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
-   "old": "guard d.sidechain == nil else { return [] }",
-   "new": "",
-   "expect": "killed"
-  },
-  {
    "name": "tail-sidechain-in",
    "file": "app/Sources/ProsperDCH/TranscriptReader.swift",
    "old": "guard d.sidechain == nil else { return [] }",

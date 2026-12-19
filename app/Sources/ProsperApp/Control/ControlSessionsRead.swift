@@ -277,7 +277,8 @@ enum ControlSessionsRead {
         for l in lines {
             guard count < limit, chars < transcriptMaxChars else { break }
             guard !Task.isCancelled else { return .failure(cancelled) }
-            let e = entries(l)
+            decoded.add()
+            let e = TranscriptReader.entries(l).map(entryJSON)   // #2727: the engine's line decoder, one for tail and since
             picked.append(e)
             count += e.count
             for case .object(let o) in e { if case .string(let t)? = o["text"] { chars += t.count } }
@@ -292,24 +293,6 @@ enum ControlSessionsRead {
         if let text = e.text { o["text"] = .string(text) }
         if e.error { o["error"] = .bool(true) }
         return .object(o)
-    }
-
-    /// One line's main-thread items as {at, kind, text?, error?}; subagent (sidechain) entries and hidden noise left out.
-    nonisolated static func entries(_ l: LineBuffer.Line) -> [ControlJSON] {
-        decoded.add()
-        let d: DecodedEntry = switch l {
-        case .line(let data, let r): TranscriptDecoder.decode(line: data, source: r, cap: entryChars)
-        case .oversized: TranscriptDecoder.decode(l)
-        }
-        guard d.sidechain == nil else { return [] }
-        let at = ControlJSON.number(Double(l.range.lowerBound))
-        return d.items.compactMap { item -> ControlJSON? in
-            guard let r = describe(item) else { return nil }
-            var o: [String: ControlJSON] = ["at": at, "kind": .string(r.kind)]
-            if let text = r.text { o["text"] = .string(String(text.prefix(entryChars))) }
-            if r.error { o["error"] = .bool(true) }
-            return .object(o)
-        }
     }
 
     nonisolated static func describe(_ item: DecodedEntry.Item) -> (kind: String, text: String?, error: Bool)? {

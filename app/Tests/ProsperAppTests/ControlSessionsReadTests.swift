@@ -322,6 +322,9 @@ final class ControlSessionsReadTests: XCTestCase {
         guard case .success(let page) = ControlSessionsRead.readTranscript(path: path, since: from, limit: 1) else { return XCTFail("since") }
         XCTAssertEqual(texts(page), ["second"])
         XCTAssertEqual(obj(page)["next"], .number(Double(starts.count > 2 ? starts[2] : 0)))
+        // #2727 (QA q1830): a since read that crosses the subagent line leaves it out.
+        guard case .success(let across) = ControlSessionsRead.readTranscript(path: path, since: from, limit: 2) else { return XCTFail("across") }
+        XCTAssertEqual(texts(across), ["second", "third"])
         guard case .success(let end) = ControlSessionsRead.readTranscript(path: path, since: size, limit: 5) else { return XCTFail("end") }
         XCTAssertEqual(texts(end), [])
         XCTAssertEqual(obj(end)["next"], .number(Double(size)), "nothing new: next stays")
