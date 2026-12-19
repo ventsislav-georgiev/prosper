@@ -1,3 +1,4 @@
+import ProsperExtensions
 import XCTest
 import Foundation
 import LuaRuntime

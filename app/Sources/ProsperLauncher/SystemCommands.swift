@@ -97,11 +97,9 @@ package enum ShellRunner {
     /// Test seam (#1026): the environment zsh gets, so a test points ZDOTDIR and HOME at a
     /// dir it made and zsh reads no real dotfile. nil (production): inherit ours.
     package nonisolated(unsafe) static var testEnvironment: [String: String]?
-    /// How zsh ended (#1055): its exit status, or the signal that killed it.
-    package enum Exit: Equatable, Sendable {
-        case exit(Int32)
-        case signal(Int32)
-    }
+    /// How zsh ended (#1055): its exit status, or the signal that killed it. #2731: the enum is the kernel's ShellExit,
+    /// so ExtensionHostServices (ProsperExtensions, which links no Launcher) names the same type.
+    package typealias Exit = ShellExit
 
     /// `> cmd`: 1 MiB, marker appended on truncation.
     package static func run(_ command: String) async -> String {

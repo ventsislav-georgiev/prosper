@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the nine library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore), none of the app's heavy dependencies, and the app's libghostty pin.
+/// frameworks, exactly the nine library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -216,5 +216,25 @@ final class RootManifestTests: XCTestCase {
             let control = try XCTUnwrap(Self.dependencies("ProsperControl", in: manifest), "\(label): ProsperControl")
             XCTAssertEqual(control, ["ProsperEngineKernel"], "\(label): ProsperControl stays on the kernel only")
         }
+    }
+
+    /// #2731 (#2687 phase 4): ProsperExtensions runs Lua, so the root re-declares the app's vendored CLua and its
+    /// LuaRuntime wrapper as targets over the app's sources by path (no package, nothing fetched), with the app's
+    /// dependencies and C define; only LuaRuntime links CLua and only ProsperExtensions links LuaRuntime, so a host on
+    /// any product but a future ProsperExtensions one compiles no Lua.
+    func testTheRootDeclaresLuaByPathAndOnlyProsperExtensionsLinksIt() throws {
+        let app = try appManifest(), root = try rootManifest()
+        for name in ["CLua", "LuaRuntime"] {
+            let rootDeps = try XCTUnwrap(Self.dependencies(name, in: root), "\(name) missing in the root Package.swift")
+            XCTAssertEqual(rootDeps, Self.dependencies(name, in: app), "\(name)'s dependencies differ between the manifests")
+            XCTAssertTrue(root.contains("path: \"app/Sources/\(name)\""), "\(name) has no path into app/Sources")
+        }
+        let define = #".define("LUA_USE_MACOSX")"#
+        XCTAssertTrue(Self.block("CLua", in: root)?.contains(define) == true, "the root's CLua keeps the app's define")
+        XCTAssertTrue(Self.block("CLua", in: app)?.contains(define) == true, "the app's CLua was read")
+        let luaUsers = Self.targetNames(root).filter { Self.dependencies($0, in: root)?.contains("LuaRuntime") == true }
+        XCTAssertEqual(luaUsers, ["ProsperExtensions"])
+        let cluaUsers = Self.targetNames(root).filter { Self.dependencies($0, in: root)?.contains("CLua") == true }
+        XCTAssertEqual(cluaUsers, ["LuaRuntime"])
     }
 }

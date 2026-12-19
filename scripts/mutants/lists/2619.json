@@ -242,14 +242,14 @@
   },
   {
    "name": "activate-ignores-user",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "activate: wants && userAction())",
    "new": "activate: wants)",
    "expect": "killed"
   },
   {
    "name": "open-error-swallowed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "nodeJSON: rt.stringArgument(2) ?? \"\", activate: wants && userAction())\n            if let err { rt.pushNil(); rt.push(err); return 2 }",
    "new": "nodeJSON: rt.stringArgument(2) ?? \"\", activate: wants && userAction())\n            if let err, false { rt.pushNil(); rt.push(err); return 2 }",
    "expect": "killed"
@@ -291,21 +291,21 @@
   },
   {
    "name": "lua-opts-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "local activate = not (type(opts) == \"table\" and opts.activate == false)",
    "new": "local activate = true",
    "expect": "killed"
   },
   {
    "name": "lua-empty-id",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "if type(id) ~= \"string\" or id == \"\" then return nil, \"panel id must be a non-empty string\" end",
    "new": "if type(id) ~= \"string\" then return nil, \"panel id must be a non-empty string\" end",
    "expect": "killed"
   },
   {
    "name": "lua-tree-any-type",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "        if type(tree) ~= \"table\" then return nil, \"panel tree must be a table\" end\n",
    "new": "",
    "expect": "killed"

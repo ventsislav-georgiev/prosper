@@ -161,7 +161,7 @@ final class ExtensionLuaFeedLane: @unchecked Sendable {
 /// The Lua side of the feeds: which live Lua extensions hold which GrantHolder (the registry's records, set by
 /// `reconcile` on every route rebuild: discover, enable, disable, trust, untrust, uninstall), their hub connections,
 /// and the host.feed.* calls. Thread-safe: calls come from the main VM and the async lane, pushes from the hub's queues.
-final class ExtensionLuaFeeds: @unchecked Sendable {
+final class ExtensionLuaFeeds: @unchecked Sendable, ExtensionLuaFeedReading {
     /// (extension id, event name, payload as JSON text).
     typealias Deliver = @Sendable (_ extensionID: String, _ event: String, _ payloadJSON: String) -> Void
     /// #2660: the registry's handler of one push (its `[[contributes.events]]` dispatch), awaited one push at a time.
@@ -187,10 +187,8 @@ final class ExtensionLuaFeeds: @unchecked Sendable {
     let audit: ExtensionAuditLog?
 
     /// One live Lua extension: its holder and the feed events its manifest subscribes to.
-    struct Entry: Equatable {
-        let holder: GrantHolder
-        let events: Set<Event>
-    }
+    /// #2731: the target's ExtensionLuaFeedEntry (ExtensionLuaFeedReading.reconcile takes it).
+    typealias Entry = ExtensionLuaFeedEntry
 
     private let lock = NSLock()
     private var holders: [String: GrantHolder] = [:]                          // guarded by `lock`

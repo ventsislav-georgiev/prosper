@@ -25,7 +25,7 @@
   },
   {
    "name": "tier",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "rt.pushJSON(ProcessRun.refused(\"restricted to system extensions\").lua)",
    "new": "rt.pushJSON(ProcessRun.Result(status: 0, stdout: \"ran\\n\").lua)",
    "expect": "killed"
@@ -88,7 +88,7 @@
   },
   {
    "name": "unclassed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "\"__h_dialog_prompt\", \"__h_proc_run\"]",
    "new": "\"__h_dialog_prompt\"]",
    "expect": "killed"
@@ -102,7 +102,7 @@
   },
   {
    "name": "nul",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "if a:find(string.char(0), 1, true) then",
    "new": "if false then",
    "expect": "killed"

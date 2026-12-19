@@ -1,3 +1,4 @@
+import ProsperExtensions
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp

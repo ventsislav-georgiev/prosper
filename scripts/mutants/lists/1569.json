@@ -88,7 +88,7 @@
   },
   {
    "name": "m12_drop_keeps_host_wait",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "let lane = LaneCall.current, token = lane?.watch { task.cancel() }",
    "new": "let lane: LaneCall? = nil, token: Int? = nil",
    "expect": "killed"
@@ -109,14 +109,14 @@
   },
   {
    "name": "m17_shim_passes_the_string",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/LaneCall.swift",
    "old": "local r = f(host.json.decode(s))",
    "new": "local r = f(s)",
    "expect": "killed"
   },
   {
    "name": "m18_shim_takes_a_string_answer",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "file": "app/Sources/ProsperExtensions/LaneCall.swift",
    "old": "if type(r) ~= \"table\" then error(",
    "new": "if type(r) == \"boolean\" then error(",
    "expect": "killed"

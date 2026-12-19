@@ -1,3 +1,4 @@
+import ProsperExtensions
 import XCTest
 @testable import ProsperApp
 
@@ -107,5 +108,22 @@ final class ExtensionLidReleaseTests: XCTestCase {
         await drainApplyChain()
         XCTAssertEqual(recorder.calls, [true], "tearing down an extension that never held the flag released another's hold")
         XCTAssertTrue(ExtensionResources.shared.holdsLidSleepDisabled(extID: other))
+    }
+
+    /// #2731: the app's services forward serialLidSleep to LidSleepHelper's chain, not the engine's default one: an
+    /// op handed to them waits behind an op already on LidSleepHelper's chain (held by a gate), and runs once it opens.
+    /// The ops only record; no helper call is made.
+    func testLiveServicesForwardSerialLidSleepToLidSleepHelpersChain() async {
+        let services = host(), gate = Gate(), order = OverrideRecorder()
+        LidSleepHelper.enqueueApply { await gate.wait(); order.record(false) }
+        services.serialLidSleep { order.record(true) }
+        // The engine's default chain is idle: had the op gone there, it would have run by the time this drains.
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            ExtensionSerialChain.lidSleep.enqueue { c.resume() }
+        }
+        XCTAssertEqual(order.calls, [], "the op waits on LidSleepHelper's chain")
+        await gate.open()
+        await drainApplyChain()
+        XCTAssertEqual(order.calls, [false, true], "it ran after the gated op, on the same chain")
     }
 }

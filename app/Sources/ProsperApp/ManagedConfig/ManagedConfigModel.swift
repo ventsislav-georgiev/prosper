@@ -1,26 +1,9 @@
+import ProsperExtensions
 import Foundation
 import ProsperEngineKernel
 
 // #870 (spec section 2 + errata): the plain value types of the managed-config primitive.
 // Every type here is a Sendable value type with no actor isolation.
-
-/// Who owns a set of pieces. The owner id is the extension id, never a caller argument (spec 2.7).
-struct ManagedConfigOwner: Sendable, Equatable {
-    var id: String
-    var version: String
-    /// `kitconfig:` resolves to `<configHome>/<kitSlug>/`; `[a-z0-9-]+`.
-    var kitSlug: String? = nil
-    /// The extension's own dir: the `ext:` root, read-only.
-    var extensionDir: URL? = nil
-    /// #1235 (B-INFO-6): the manifest's display name for the consent sheet's title (outside data, sanitized
-    /// where shown). nil: the sheet shows the id. Shown only; never part of a path or a record.
-    var displayName: String? = nil
-    /// n51: true only for a kit's owner; the env and bypass slots of the JSON allowlist are open to it alone.
-    var isKit = false
-
-    /// #1245: one owner is one id; a version, slug, dir or display name never splits it in two.
-    static func == (l: Self, r: Self) -> Bool { l.id == r.id }
-}
 
 /// One managed change. `value` is JSON text (a Lua table is converted to JSON by the P2 bridge).
 struct ManagedConfigPiece: Codable, Sendable, Equatable {

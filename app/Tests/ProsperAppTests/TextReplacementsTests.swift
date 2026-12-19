@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperSnippets
 import ProsperClipboard
 import LuaRuntime

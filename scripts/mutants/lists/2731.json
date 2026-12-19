@@ -1,0 +1,78 @@
+{
+  "entry": "2731",
+  "filter": "ProsperExtensionsTargetTests|ExtensionLidReleaseTests/testLiveServicesForwardSerialLidSleepToLidSleepHelpersChain|RootManifestTests",
+  "mutants": [
+    {
+      "name": "live-lid-ops-on-the-engine-chain",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { LidSleepHelper.enqueueApply(op) }",
+      "new": "func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { ExtensionSerialChain.lidSleep.enqueue(op) }",
+      "expect": "killed",
+      "filter": "ExtensionLidReleaseTests/testLiveServicesForwardSerialLidSleepToLidSleepHelpersChain",
+      "note": "the app's lid ops leave LidSleepHelper's chain: the op runs before the gated op ahead of it"
+    },
+    {
+      "name": "live-feeds-dropped",
+      "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+      "old": "var luaFeeds: (any ExtensionLuaFeedReading)? { ExtensionLuaFeeds.app }",
+      "new": "var luaFeeds: (any ExtensionLuaFeedReading)? { nil }",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testTheAppSuppliesTheLuaTiersAppTies",
+      "note": "the app's services stop answering the hub's feeds (nil under XCTest, so only the source row reads it)"
+    },
+    {
+      "name": "lua-lid-set-dropped",
+      "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+      "old": "take({ owner in services.serialLidSleep { await services.caffeinateSetDisableLidSleep(extensionID: extID, on: true, owner: owner) } },",
+      "new": "take({ _ in },",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testAHostRunsALuaExtensionThroughExtensionHostWithNoAppType",
+      "note": "host.caffeinate.set_disable_lid_sleep(true) never reaches the services"
+    },
+    {
+      "name": "engine-chain-not-serial",
+      "file": "app/Sources/ProsperExtensions/ExtensionSerialChain.swift",
+      "old": "tail = Task { await prev.value; await op() }",
+      "new": "tail = Task { await op() }",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testTheNewRequirementsHaveEngineFallbacks",
+      "note": "the second op runs while the first waits on its gate"
+    },
+    {
+      "name": "engine-config-ops-empty",
+      "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+      "old": "package var configOps: ExtensionConfigOps { .standard }",
+      "new": "package var configOps: ExtensionConfigOps { ExtensionConfigOps(operations: [], writes: { _ in false }) }",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testAHostRunsALuaExtensionThroughExtensionHostWithNoAppType|ProsperExtensionsTargetTests/testTheNewRequirementsHaveEngineFallbacks",
+      "note": "a host's host.config.plan answers unknown call instead of not available"
+    },
+    {
+      "name": "config-repair-not-a-write",
+      "file": "app/Sources/ProsperExtensions/ExtensionConfigOps.swift",
+      "old": "writes: { op in op == \"apply\" || op == \"remove\" || op == \"repair\" })",
+      "new": "writes: { op in op == \"apply\" || op == \"remove\" })",
+      "expect": "killed",
+      "filter": "ProsperExtensionsTargetTests/testTheNewRequirementsHaveEngineFallbacks",
+      "note": "repair would run on main without the consent wait"
+    },
+    {
+      "name": "root-extensions-without-lua",
+      "file": "Package.swift",
+      "old": ".product(name: \"TOMLDecoder\", package: \"TOMLDecoder\"), \"LuaRuntime\"],",
+      "new": ".product(name: \"TOMLDecoder\", package: \"TOMLDecoder\")],",
+      "expect": "killed",
+      "filter": "RootManifestTests|ProsperExtensionsTargetTests/testBothManifestsDeclareTheTargetWithNoProduct",
+      "note": "the root's ProsperExtensions no longer links LuaRuntime"
+    },
+    {
+      "name": "root-clua-without-define",
+      "file": "Package.swift",
+      "old": ".define(\"LUA_USE_MACOSX\"),",
+      "new": "",
+      "expect": "killed",
+      "filter": "RootManifestTests/testTheRootDeclaresLuaByPathAndOnlyProsperExtensionsLinksIt",
+      "note": "the root's CLua drops the app's C define"
+    }
+  ]
+}

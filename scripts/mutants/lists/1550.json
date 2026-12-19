@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "undo-wrong-owner",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "            if !isCurrent() { undo(owner) }",
    "new": "            if !isCurrent() { undo(owner + 1) }",
    "expect": "killed"
@@ -32,7 +32,7 @@
   },
   {
    "name": "timer-owner-ignored",
-   "file": "app/Sources/ProsperApp/Extensions/TimerScheduler.swift",
+   "file": "app/Sources/ProsperExtensions/TimerScheduler.swift",
    "old": "            if let owner, self.owners[k] != owner { return }",
    "new": "            if let owner, self.owners[k] != owner, false { return }",
    "expect": "killed"

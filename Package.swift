@@ -7,8 +7,10 @@ import PackageDescription
 // file only re-declares the engine targets from app/Sources by explicit `path:`. The two manifests must declare the
 // same engine targets with the same dependencies (RootManifestTests pins that); add an engine target to both.
 //
-// No MLX, swift-transformers, GRDB, Sparkle, Lua or llama: a host never fetches them. The remote dependencies are
-// libghostty-spm, reached only through ProsperTerminal (and the umbrella that links it), and TOMLDecoder (OQ-257, #2687:
+// No MLX, swift-transformers, GRDB, Sparkle or llama: a host never fetches them. Lua is not fetched either: the app's
+// vendored Lua C sources (CLua, under its LuaRuntime wrapper) are declared by path below and linked only by the internal
+// ProsperExtensions target, which compiles them; a host that links only the other products never builds them. The
+// remote dependencies are libghostty-spm, reached only through ProsperTerminal (and the umbrella that links it), and TOMLDecoder (OQ-257, #2687:
 // a small pure-Swift parser), reached only through ProsperExtensions; a host on the kernel, DCH, Shortcuts or AgentPool
 // products never fetches either (SwiftPM resolves by target). ProsperExtensionKit is the in-repo SDK (app/ExtensionKit),
 // re-declared here as a target by path like ProsperCore; never a separate ExtensionKit package.
@@ -131,10 +133,24 @@ let package = Package(
             name: "ProsperExtensionKit",
             path: "app/ExtensionKit/Sources/ProsperExtensionKit"
         ),
+        // #2731 (#2687 phase 4): the app's vendored Lua (pure C99) and its Swift wrapper, by path, which ProsperExtensions'
+        // ExtensionHost runs; the same declarations as app/Package.swift's.
+        .target(
+            name: "CLua",
+            path: "app/Sources/CLua",
+            cSettings: [
+                .define("LUA_USE_MACOSX"),
+            ]
+        ),
+        .target(
+            name: "LuaRuntime",
+            dependencies: ["CLua"],
+            path: "app/Sources/LuaRuntime"
+        ),
         .target(
             name: "ProsperExtensions",
             dependencies: ["ProsperEngineKernel", "ProsperExtensionKit",
-                           .product(name: "TOMLDecoder", package: "TOMLDecoder")],
+                           .product(name: "TOMLDecoder", package: "TOMLDecoder"), "LuaRuntime"],
             path: "app/Sources/ProsperExtensions"
         ),
         .target(

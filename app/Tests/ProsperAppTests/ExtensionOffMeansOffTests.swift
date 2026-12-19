@@ -1,3 +1,4 @@
+import ProsperExtensions
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp
@@ -172,6 +173,11 @@ final class ExtensionOffMeansOffTests: XCTestCase {
     private func drainApplyChain() async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             LidSleepHelper.enqueueApply { c.resume() }
+        }
+        // #2731: a fake's ops run on the engine's default chain (ExtensionHostServices.serialLidSleep); the live
+        // services' run on LidSleepHelper's. Drain both.
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            ExtensionSerialChain.lidSleep.enqueue { c.resume() }
         }
     }
 

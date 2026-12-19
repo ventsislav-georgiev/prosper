@@ -221,10 +221,11 @@ let package = Package(
         // product yet; `package` access): the manifest and its loader (TOMLGuard, KitTOML), the grants model and the audit
         // log, no Lua yet. The kernel, ProsperExtensionKit and TOMLDecoder; never AppKit, SwiftUI or ProsperApp
         // (ProsperExtensionsTargetTests pins that). Declared in the root Package.swift too (OQ-257: a public product later).
+        // #2731 (phase 4): the Lua tier (ExtensionHost, ExtensionHostServices, TimerScheduler) joined it, so it links LuaRuntime.
         .target(
             name: "ProsperExtensions",
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
-                           .product(name: "TOMLDecoder", package: "TOMLDecoder")]
+                           .product(name: "TOMLDecoder", package: "TOMLDecoder"), "LuaRuntime"]
         ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and

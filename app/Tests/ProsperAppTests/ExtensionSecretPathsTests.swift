@@ -1,3 +1,4 @@
+import ProsperExtensions
 import XCTest
 import LuaRuntime
 @testable import ProsperApp

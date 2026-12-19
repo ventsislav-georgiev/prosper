@@ -149,7 +149,7 @@ private struct FeedRig {
 /// Host services with no side effects; `luaFeeds` is the rig's. `notify` titles are recorded (the registry rows'
 /// handlers report through it) and fulfil an expectation set for that title.
 private final class FeedServices: ExtensionHostServices, @unchecked Sendable {
-    let luaFeeds: ExtensionLuaFeeds?
+    let luaFeeds: (any ExtensionLuaFeedReading)?
     private let lock = NSLock()
     private var _titles: [String] = []
     private var expectations: [String: XCTestExpectation] = [:]

@@ -1,5 +1,6 @@
 import Foundation
 import ProsperEngineKernel
+import LuaRuntime
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperExtensions
@@ -17,9 +18,11 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let extensionsDir = appDir.appendingPathComponent("Sources/ProsperExtensions", isDirectory: true)
 
-    static let extensionsFiles = ["ExtensionAuditLog.swift", "ExtensionGrants.swift", "ExtensionLoader.swift",
-                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionSettingsModel.swift",
-                                  "ExtensionView.swift", "KitTOML.swift", "TOMLGuard.swift"]
+    static let extensionsFiles = ["ExtensionAuditLog.swift", "ExtensionConfigOps.swift", "ExtensionGrants.swift",
+                                  "ExtensionHostAPI.swift", "ExtensionLoader.swift", "ExtensionLuaFeedReading.swift",
+                                  "ExtensionManifest.swift", "ExtensionPanelNodes.swift", "ExtensionSerialChain.swift",
+                                  "ExtensionSettingsModel.swift", "ExtensionView.swift", "KitTOML.swift", "LaneCall.swift",
+                                  "ManagedConfigOwner.swift", "TOMLGuard.swift", "TimerScheduler.swift"]
     static let movedTypes = ["ExtensionAuditLog", "GrantHolder", "GrantSession", "GrantScope", "GrantEntry",
                              "ExtensionGrantStore", "LoadedExtension", "ExtensionLoadError", "ExtensionLoader",
                              "SemanticVersion", "ExtensionManifest", "ManifestGrants", "ExtensionMeta", "HostRequirement",
@@ -34,7 +37,11 @@ final class ProsperExtensionsTargetTests: XCTestCase {
                              "ExtensionViewNode", "ExtensionAction", "ListNode", "ListItem", "DetailNode", "GridNode",
                              "LoadingNode", "FormNode", "FormFieldKind", "FormField", "ConverterPane", "ConverterNode",
                              "ChartNode", "SettingsUI", "SettingsUISection", "SettingsUIRow", "SettingsUIRecord",
-                             "SettingsUIField", "SettingsEvent"]
+                             "SettingsUIField", "SettingsEvent",
+                             // #2731: the Lua tier, its ports, and ShellRunner.Exit as the kernel's ShellExit.
+                             "ExtensionPoolStatus", "ExtensionHostServices", "HTTPResponse", "WindowFrame", "ExtensionHost",
+                             "TimerScheduler", "TimerStore", "ManagedConfigOwner", "LaneCall", "ExtensionConfigOps",
+                             "ExtensionLuaFeedReading", "ExtensionLuaFeedEntry", "ExtensionSerialChain", "ShellExit"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.extensionsDir, includingPropertiesForKeys: nil)
@@ -90,8 +97,10 @@ final class ProsperExtensionsTargetTests: XCTestCase {
     /// ProsperExtensions imports Foundation, os, the kernel, the kit and TOMLDecoder only, names no AppKit, SwiftUI,
     /// Lua or app type, and declares nothing public or open: everything is `package` until the product lands (#2734).
     func testTheTargetImportsNoUIAndDeclaresNothingPublic() throws {
-        let allowed: Set<String> = ["Foundation", "os", "os.log", "ProsperEngineKernel", "ProsperExtensionKit", "TOMLDecoder"]
-        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|LuaRuntime|CLua|ExtensionRegistry|ExtensionRecord)\b/
+        // #2731: LuaRuntime (the Lua tier) and CryptoKit (ExtensionHost hashes a refused path for its notice set) joined.
+        let allowed: Set<String> = ["Foundation", "os", "os.log", "ProsperEngineKernel", "ProsperExtensionKit", "TOMLDecoder",
+                                    "LuaRuntime", "CryptoKit"]
+        let ui = /\b(AppKit|SwiftUI|NSApp|NSApplication|NSWorkspace|NSScreen|NSWindow|NSPanel|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|ProsperApp|Preferences|ExtensionRegistry|ExtensionRecord|ProsperLauncher|ProsperDCH|ProsperTerminal|ProsperShortcuts|ProsperClipboard|LidSleepHelper|ExtensionLuaFeeds|ManagedConfigLua|MenuCommandIndex)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.extensionsFiles.count, "the guard read ProsperExtensions")
         var imports: [String] = [], hits: [String] = [], publics: [String] = [], seen = 0, packaged = 0
@@ -121,7 +130,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         let target = try XCTUnwrap(app.firstMatch(of: /\.target\(\s*name: "ProsperExtensions",\s*dependencies: \[([^\]]*)\]\s*\)/))
         XCTAssertEqual(target.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) },
                        [#""ProsperEngineKernel""#, ##".product(name: "ProsperExtensionKit""##, #"package: "ExtensionKit")"#,
-                        ##".product(name: "TOMLDecoder""##, #"package: "TOMLDecoder")"#])
+                        ##".product(name: "TOMLDecoder""##, #"package: "TOMLDecoder")"#, #""LuaRuntime""#])
         let appTarget = try XCTUnwrap(app.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(appTarget.1.contains(#""ProsperExtensions","#), "ProsperApp depends on ProsperExtensions")
         let tests = try XCTUnwrap(app.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
@@ -137,7 +146,7 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         let rootTarget = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperExtensions",\s*dependencies: \[([^\]]*)\],\s*path: "app\/Sources\/ProsperExtensions"\s*\)/))
         XCTAssertEqual(rootTarget.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) },
                        [#""ProsperEngineKernel""#, #""ProsperExtensionKit""#, ##".product(name: "TOMLDecoder""##,
-                        #"package: "TOMLDecoder")"#])
+                        #"package: "TOMLDecoder")"#, #""LuaRuntime""#])
         let rootUmbrella = try XCTUnwrap(root.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertFalse(rootUmbrella.1.contains("ProsperExtensions"), "not in the root umbrella")
     }
@@ -270,4 +279,92 @@ final class ProsperExtensionsTargetTests: XCTestCase {
         XCTAssertTrue(text.contains(/extensions\.onDiscovered = \{ ExtensionPanels\.shared\.reconcile\(\) \}\s*PanelLink\.open\s*=/),
                       "set beside the other extension closures at launch")
     }
+
+    // MARK: #2731: the Lua tier
+
+    /// A host runs a two-line Lua extension through ExtensionHost with its own services (a fake that implements only
+    /// the requirements with no default) and no ProsperApp symbol. The engine's defaults answer the rest: host.feed
+    /// is not_granted (no feeds), host.config knows Prosper's op table and answers inert (no managed config), and a
+    /// lid-sleep set reaches the services on the engine's serial chain.
+    func testAHostRunsALuaExtensionThroughExtensionHostWithNoAppType() throws {
+        let services = MinimalHostServices()
+        let lua = try LuaRuntime()
+        try ExtensionHost(extensionID: "com.example.host", services: services).install(into: lua)
+        try lua.run("""
+        function go() host.notify("hello", "from lua"); local rows, err = host.feed.sessions(); local plan = host.config.plan{}; host.caffeinate.set_disable_lid_sleep(true); return tostring(rows) .. "," .. tostring(err) .. "," .. tostring(plan.message) end
+        """)
+        XCTAssertEqual(try lua.callGlobal("go"), "nil,not_granted,managed config is not available in this host")
+        // The lid set may already have run on the chain by now; only the order is pinned here.
+        XCTAssertEqual(services.recorded.first, "notify hello from lua")
+        let drained = expectation(description: "the engine's lid chain ran the set")
+        ExtensionSerialChain.lidSleep.enqueue { drained.fulfill() }
+        wait(for: [drained], timeout: 10)
+        XCTAssertEqual(services.recorded, ["notify hello from lua", "lid true"], "the set ran on the default chain")
+    }
+
+    /// The engine's defaults for the requirements #2731 added: no feeds, Prosper's op table, and a serial chain that
+    /// runs ops one at a time in call order (the second waits for the first's gate).
+    func testTheNewRequirementsHaveEngineFallbacks() throws {
+        let services = MinimalHostServices()
+        XCTAssertTrue(services.luaFeeds == nil, "no feeds by default")
+        XCTAssertEqual(services.configOps.operations, ["plan", "apply", "status", "remove", "repair"])
+        XCTAssertEqual(["plan", "apply", "status", "remove", "repair"].filter { services.configOps.writes($0) },
+                       ["apply", "remove", "repair"])
+        XCTAssertTrue(ExtensionConfigOps.inert("status") == "[]")
+
+        let chain = ExtensionSerialChain(), order = Recorder(), gate = DispatchSemaphore(value: 0)
+        let done = expectation(description: "both ops ran")
+        let hold: @Sendable () -> Void = { gate.wait() }
+        chain.enqueue { await Task.detached { hold() }.value; order.add("first") }
+        chain.enqueue { order.add("second"); done.fulfill() }
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertEqual(order.items, [], "the second op waits for the first")
+        gate.signal()
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(order.items, ["first", "second"])
+    }
+
+    /// The Lua tier's app ties are the app's: LiveExtensionHostServices answers the hub's feeds and LidSleepHelper's
+    /// chain, and TimerScheduler's store is the kernel's AppDefaults.store (the app's Preferences.defaults).
+    func testTheAppSuppliesTheLuaTiersAppTies() throws {
+        let live = Self.code(try Self.source("Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift"))
+        XCTAssertTrue(live.contains("var luaFeeds: (any ExtensionLuaFeedReading)? { ExtensionLuaFeeds.app }"))
+        XCTAssertTrue(live.contains("func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { LidSleepHelper.enqueueApply(op) }"))
+        XCTAssertTrue(live.contains("MenuCommandIndex.shared"), "the menu index stays the app's")
+        let timers = Self.code(try Self.source("Sources/ProsperExtensions/TimerScheduler.swift"))
+        XCTAssertTrue(timers.contains("init(store: TimerStore = AppDefaults.store)"))
+        let lua = Self.code(try Self.source("Sources/ProsperApp/ManagedConfigHost/ManagedConfigLua.swift"))
+        XCTAssertTrue(lua.contains("static let operations: Set<String> = ExtensionConfigOps.standard.operations"),
+                      "the app's table is the engine's")
+    }
+}
+
+private final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _items: [String] = []
+    var items: [String] { lock.withLock { _items } }
+    func add(_ s: String) { lock.withLock { _items.append(s) } }
+}
+
+/// The requirements with no engine default, and nothing else: a host implements these and gets the rest.
+private final class MinimalHostServices: ExtensionHostServices, @unchecked Sendable {
+    private let log = Recorder()
+    var recorded: [String] { log.items }
+    func clipboardRead() -> String? { nil }
+    func clipboardWrite(_ text: String) {}
+    func clipboardHistory(limit: Int) -> [String] { [] }
+    func llmComplete(_ prompt: String) async -> String { "" }
+    func llmTranslate(_ text: String, target: String, source: String?) async -> String { "" }
+    func llmChat(_ prompt: String) async -> String { "" }
+    func shellRun(_ command: String) async -> String { "" }
+    func httpRequest(method: String, url: String, headers: [String: String],
+                     body: String?, timeout: TimeInterval) async -> HTTPResponse? { nil }
+    func focusedWindowFrame() -> WindowFrame? { nil }
+    func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { false }
+    func currentEpochSeconds() -> Double { 0 }
+    func prefGet(extensionID: String, key: String) -> String? { nil }
+    func prefSet(extensionID: String, key: String, value: String) {}
+    func notify(title: String, body: String) { log.add("notify \(title) \(body)") }
+    func listDirectories(_ path: String) -> [String] { [] }
+    func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async { log.add("lid \(on)") }
 }

@@ -1270,3 +1270,20 @@ final class ExtensionTakeOwners {
         for k in owners.keys where k.hasPrefix("\(id)\u{1}") { owners[k] = nil }
     }
 }
+
+/// The live `host.timer.scheduled` (#1165). #2731: moved here from TimerScheduler.swift (now in ProsperExtensions).
+extension LiveExtensionHostServices {
+    func timerIsScheduled(extensionID: String, id: String) -> Bool {
+        TimerScheduler.shared.isScheduled(extID: extensionID, id: id)
+    }
+}
+
+/// #2731 (#2687 phase 4): the app's parts of two ExtensionHostServices defaults that name app types.
+extension LiveExtensionHostServices {
+    /// host.feed.*: the mode (b) host's hub; nil under XCTest, so a row reaches no live source (the target's default is nil).
+    var luaFeeds: (any ExtensionLuaFeedReading)? { ExtensionLuaFeeds.app }
+
+    /// Lid-sleep and remote-wake ops share LidSleepHelper's chain with the app's other lid callers (the session
+    /// server, the supporter client, power sleep control), so they stay in one order.
+    func serialLidSleep(_ op: @escaping @Sendable () async -> Void) { LidSleepHelper.enqueueApply(op) }
+}

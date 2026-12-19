@@ -13,21 +13,14 @@ import ProsperDCH
 /// Isolation: a caseless enum of static, nonisolated functions. `call` runs on whatever thread the
 /// host bridge's detached task uses (never main: `ExtensionHost` refuses write calls made on it).
 enum ManagedConfigLua {
-    static let operations: Set<String> = ["plan", "apply", "status", "remove", "repair"]
+    /// #2731: the op table and the inert answer live in ProsperExtensions (ExtensionConfigOps), which ExtensionHost reads.
+    static let operations: Set<String> = ExtensionConfigOps.standard.operations
 
     /// apply / remove / repair wait for the consent sheet.
-    static func writes(_ op: String) -> Bool { op == "apply" || op == "remove" || op == "repair" }
+    static func writes(_ op: String) -> Bool { ExtensionConfigOps.standard.writes(op) }
 
-    /// What an untrusted extension (and a host without the service) gets: the shape of a real
-    /// answer, with nothing done.
-    static func inert(_ op: String, message: String = "not permitted") -> String {
-        switch op {
-        case "plan": return encode(["ok": false, "files": [Any](), "pieces": [Any](), "refused": [Any](), "message": message])
-        case "status": return "[]"
-        default: return encode(["ok": false, "status": "refused", "applied": [Any](), "removed": [Any](), "refused": [Any](),
-                                "pieces": [Any](), "message": message])
-        }
-    }
+    /// What an untrusted extension (and a host without the service) gets (ExtensionConfigOps.inert).
+    static func inert(_ op: String, message: String = "not permitted") -> String { ExtensionConfigOps.inert(op, message: message) }
 
     static func call(_ op: String, json: String, owner: ManagedConfigOwner, config: ManagedConfig) async -> String {
         let opts = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
@@ -167,10 +160,7 @@ enum ManagedConfigLua {
     private static func action(_ a: ManagedConfigPieceAction) -> [String: Any] { ["id": a.id, "action": a.action.rawValue] }
     private static func refusal(_ r: ManagedConfigRefusal) -> [String: Any] { ["id": r.pieceID, "target": r.target, "why": r.reason.description] }
 
-    static func encode(_ obj: Any) -> String {
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
-    }
+    static func encode(_ obj: Any) -> String { ExtensionConfigOps.encode(obj) }
 }
 
 /// The one `ManagedConfig` the host uses, built on first use. Building it reads Prosper's login env

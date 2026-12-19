@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 import os
 
 /// Host-owned durable timer scheduler — the stateless-extension replacement for
@@ -16,9 +17,9 @@ import os
 /// Concurrency: all state is confined to `queue`. `deliver` is invoked from that
 /// queue; the registry hops to the MainActor inside it. See
 /// .omc/plans/hammerspoon-parity-host-api.md §2.2.
-final class TimerScheduler: @unchecked Sendable {
+package final class TimerScheduler: @unchecked Sendable {
 
-    static let shared = TimerScheduler()
+    package static let shared = TimerScheduler()
 
     /// One persisted timer. `every == false` is a one-shot; `interval` is the delay
     /// (one-shot) or period (repeating). `fireAt` is the next absolute epoch second.
@@ -44,19 +45,19 @@ final class TimerScheduler: @unchecked Sendable {
 
     /// 366 days. `DispatchTime + Double` traps (Int64 ns overflow) above ~9.2e9 s, and
     /// a persisted bomb would trap at every launch, so every delay/interval is capped.
-    static let maxDelay: Double = 31_622_400
+    package static let maxDelay: Double = 31_622_400
 
     /// Clamps a delay/interval into [floor, maxDelay]. `Double.maximum/minimum` drop a
     /// NaN operand (plain `max` would return it), so NaN lands on `floor` and -inf too.
-    static func clamp(_ seconds: Double, floor: Double) -> Double {
+    package static func clamp(_ seconds: Double, floor: Double) -> Double {
         Double.minimum(Double.maximum(seconds, floor), maxDelay)
     }
 
     /// Delivers a `timer.fired` event: (extensionID, handler, payloadJSON). Set by
     /// the app once the registry exists; nil → the fire is dropped (headless/test).
-    var deliver: ((String, String, String) -> Void)?
+    package var deliver: ((String, String, String) -> Void)?
 
-    init(store: TimerStore = Preferences.defaults) {
+    package init(store: TimerStore = AppDefaults.store) {
         self.store = store
     }
 
@@ -68,7 +69,7 @@ final class TimerScheduler: @unchecked Sendable {
     /// Schedule (or replace) a named timer for an extension. `seconds` is the delay
     /// (one-shot) or period (repeating); clamped to a sane floor so a buggy `every=0`
     /// can't spin.
-    func schedule(extID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int? = nil) {
+    package func schedule(extID: String, id: String, every: Bool, seconds: Double, handler: String, owner: Int? = nil) {
         let secs = Self.clamp(seconds, floor: every ? 0.05 : 0)
         queue.async {
             let entry = Entry(extID: extID, id: id, handler: handler, every: every,
@@ -83,7 +84,7 @@ final class TimerScheduler: @unchecked Sendable {
     /// Cancel a single named timer (no-op if absent).
     /// #1550: with an `owner` (a take's undo), only while that owner's schedule is still the one held, so a
     /// retired call's undo leaves a live generation's timer of the same id alone.
-    func cancel(extID: String, id: String, owner: Int? = nil) {
+    package func cancel(extID: String, id: String, owner: Int? = nil) {
         queue.async {
             let k = Self.key(extID, id)
             if let owner, self.owners[k] != owner { return }
@@ -92,7 +93,7 @@ final class TimerScheduler: @unchecked Sendable {
     }
 
     /// Cancel every timer owned by an extension (used when it is disabled/reset).
-    func cancelAll(extID: String) {
+    package func cancelAll(extID: String) {
         queue.async {
             for k in self.entries.keys where self.entries[k]?.extID == extID { self.removeLocked(k) }
             self.persistLocked()
@@ -103,12 +104,12 @@ final class TimerScheduler: @unchecked Sendable {
     /// caller's thread and waits on `queue`, so a schedule, cancel or fire queued before it
     /// is already applied (a fired one-shot reads false). The owner is part of the key: another
     /// extension's id reads false. Never call it on `queue` (from `deliver`): that deadlocks.
-    func isScheduled(extID: String, id: String) -> Bool {
+    package func isScheduled(extID: String, id: String) -> Bool {
         queue.sync { entries[Self.key(extID, id)] != nil }
     }
 
     /// Re-arm persisted timers at launch. Overdue one-shots fire once immediately.
-    func restore() {
+    package func restore() {
         queue.async {
             self.loadLocked()
             for (_, entry) in self.entries { self.armLocked(entry) }
@@ -152,13 +153,13 @@ final class TimerScheduler: @unchecked Sendable {
 
     /// 10 % leeway, capped at 1 s so a short UI-refresh interval stays steady. Clamped again
     /// here (a no-op after armLocked's clamp) so NaN never reaches Int(); pinned by TimerLeewayTests (#1003).
-    static func repeatLeeway(_ interval: Double) -> DispatchTimeInterval {
+    package static func repeatLeeway(_ interval: Double) -> DispatchTimeInterval {
         .milliseconds(Int(min(clamp(interval, floor: 0.05) * 100, 1000)))
     }
 
     /// `{ "id": <name> }` with the extension-controlled id properly escaped — a name
     /// containing `"`/`\`/newline must not corrupt the JSON the handler decodes.
-    static func firePayload(id: String) -> String {
+    package static func firePayload(id: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: ["id": id]),
               let s = String(data: data, encoding: .utf8) else { return #"{"id":""}"# }
         return s
@@ -188,15 +189,8 @@ final class TimerScheduler: @unchecked Sendable {
     }
 }
 
-/// The live `host.timer.scheduled` (#1165), kept next to the scheduler it reads.
-extension LiveExtensionHostServices {
-    func timerIsScheduled(extensionID: String, id: String) -> Bool {
-        TimerScheduler.shared.isScheduled(extID: extensionID, id: id)
-    }
-}
-
 /// Persistence seam for `TimerScheduler`; tests pass an in-memory store (#301).
-protocol TimerStore: AnyObject {
+package protocol TimerStore: AnyObject {
     func data(forKey: String) -> Data?
     func set(_ value: Any?, forKey: String)
 }

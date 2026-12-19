@@ -18,14 +18,14 @@
   },
   {
    "name": "timeout-as-exit",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "rt.pushJSON([\"type\": keepRunning ? \"running\" : \"timeout\"])",
    "new": "rt.pushJSON([\"type\": \"exit\", \"code\": 0] as [String: Any])",
    "expect": "killed"
   },
   {
    "name": "running-as-timeout",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
    "old": "rt.pushJSON([\"type\": keepRunning ? \"running\" : \"timeout\"])",
    "new": "rt.pushJSON([\"type\": \"timeout\"])",
    "expect": "killed"
