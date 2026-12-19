@@ -121,7 +121,7 @@ package struct ProsperEngineLog: EngineLog {
     package static let bundleSubsystem = "eu.illegible.prosper"
     package static let appSubsystem = "com.prosper.app"
     /// #2731/#2729: ext-timers (TimerScheduler) and extension (ExtensionFSWatch) logged under com.prosper.app in the app.
-    package static let appSubsystemCategories: Set<String> = ["BunHarness", "CodexHarness", "DchServer", "JSONL", "LLMServer", "ccpool"]
+    package static let appSubsystemCategories: Set<String> = Set(["BunHarness", "CodexHarness", "DchServer", "JSONL", "LLMServer", "ccpool"])
         .union(["ext-timers", "extension"])
 
     @usableFromInline
