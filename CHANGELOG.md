@@ -23,7 +23,7 @@ tag from the now-released section and put it on the new top draft.
 - Remote Terminal follows your Mac's Tailscale address: after a Tailscale profile or tailnet switch it moves to the new
   address within a second or two, instead of staying on the old one until Prosper restarts. (#2764)
 
-## v2.203.0 *(unreleased)*
+## v2.203.0
 
 - Agent control: an X-ray or screen read that hangs no longer holds its reply past the timeout, and `sessions.screen`
   refuses a session whose name starts with "-" (dch would read it as a flag) instead of running dch. (#2743)
