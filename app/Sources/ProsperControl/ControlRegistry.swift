@@ -5,7 +5,8 @@ import ProsperEngineKernel
 // registry, the request and reply types, the server and the CLI client; Foundation and the kernel only. Prosper's own
 // commands (`ControlRegistry.standard()` and every handler) stay in ProsperApp. Public: what a host needs to serve its
 // own commands (ControlJSON, ControlError, ControlArg, ControlCommand, ControlRegistry's init and register, and
-// ControlServer's init, start and stop); everything else is `package` (ProsperControlTargetTests pins the list).
+// ControlServer's init, start and stop; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
+// changeLog, offMessage and, to read, sender); everything else is `package` (ProsperControlTargetTests pins the list).
 
 /// #1807: a JSON value that crosses threads (Sendable), for control requests, replies and arg schemas.
 public indirect enum ControlJSON: Sendable, Equatable, Codable {
@@ -114,8 +115,8 @@ public struct ControlCommand: Sendable {
     package let name: String
     package let summary: String
     package let args: [String: ControlArg]
-    /// True when the command changes the host's state: refused while the Settings switch is off. Prosper builds these
-    /// with `ControlCommand.change` (ControlNotice.swift), which adds the notice, the undo and the log line.
+    /// True when the command changes the host's state: refused while agent control is off. Built with
+    /// `ControlCommand.change` (ControlChange.swift), which hands the change to the registry's change log.
     package let mutates: Bool
     package let run: @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON
     /// #1834: a command that awaits its answer (a dch read): run on main in place of `run`; nil for the rest.
@@ -161,13 +162,17 @@ public struct ControlCommand: Sendable {
     }
 }
 
-/// #2646: the host's change log, the port a registry names the calling session through. Prosper's is ControlChanges
-/// (ControlNotice.swift), whose `sender(for:)` is ControlSessions.sender; the app's `ControlRegistry.changes` reads and
-/// sets it. nil (a bare registry): no sender is looked up.
-package protocol ControlChangeLog: AnyObject, Sendable {
+/// #2646, #2728: the host's change log, the port a registry names the calling session through and hands every
+/// `ControlCommand.change` to. Prosper's is ControlChanges (ControlNotice.swift: the notice, Undo, `ctl log`), whose
+/// `sender(for:)` is ControlSessions.sender; the app's `ControlRegistry.changes` reads and sets it. nil (a bare
+/// registry, a host's default): no sender is looked up, nothing is recorded and nothing can be undone.
+public protocol ControlChangeLog: AnyObject, Sendable {
     /// #2047: the shown title of the live session named `session` (the request's `from`), nil when none has it.
     /// Called once per state-changing request that names one; never for a read.
     @MainActor func sender(for session: String) -> String?
+    /// #2728: a change as made by `command`, with the calling session's title (nil: not known). Called once per change
+    /// built with `ControlCommand.change`, after it ran; the log keeps `change.undo` if it offers one.
+    @MainActor func record(command: String, change: ControlChange, sender: String?)
 }
 
 /// #1807: every command the control channel knows. `describe` returns the whole list, so an agent learns everything
@@ -176,16 +181,17 @@ public struct ControlRegistry: Sendable {
     package private(set) var commands: [String: ControlCommand] = [:]
     /// #1808, #2646: where state-changing commands log their changes and undos, and who names the sender; rows swap in
     /// their own. Prosper sets ControlChanges.shared (ControlRegistry.changes, in the app).
-    package var changeLog: (any ControlChangeLog)?
+    public var changeLog: (any ControlChangeLog)?
     /// #2047: the calling session's shown title for this request (set by reply(to:) for a mutating command); nil = unknown.
-    package var sender: String?
+    /// #2728: public to read, so a host command names its caller; only the reply path sets it.
+    public package(set) var sender: String?
+    /// #1808, #2728 (n1): the reply of a state-changing command while the host's agentControlEnabled is off. Neutral for
+    /// a host; Prosper's `standard()` sets "agent control is off in Settings", where its switch lives.
+    public var offMessage = "agent control is off"
 
     public init() {}
 
     public mutating func register(_ c: ControlCommand) { commands[c.name] = c }
-
-    /// #1808: the reply of a state-changing command while "Let agents control Prosper" is off.
-    package static let offError = "agent control is off in Settings"
 
     /// One command's {name, summary, mutates, args}: the element of `describe` and the whole reply of describe {"command"}.
     private func entry(_ c: ControlCommand) -> ControlJSON {
@@ -195,6 +201,14 @@ public struct ControlRegistry: Sendable {
     /// {"commands": [{name, summary, mutates, args}, ...]} sorted by name.
     package var describe: ControlJSON {
         .object(["commands": .array(commands.keys.sorted().compactMap { commands[$0] }.map(entry))])
+    }
+
+    /// #2728: the `describe` command, registered by Prosper's standard() (package until the engine's registration
+    /// opens it to hosts, docs section 3 step 13). Its text is pinned by app/Tests/Fixtures/ctl-describe.json.
+    package static func registerDescribe(_ r: inout ControlRegistry) {
+        r.register(ControlCommand(name: "describe", summary: "List every command with its summary, arguments and whether it changes state; pass command to get one.",
+                                  args: ["command": ControlArg(type: "string", summary: "one command's name: returns just that entry")],
+                                  mutates: false) { reg, a in try reg.describe(command: { if case .string(let n)? = a["command"] { return n } else { return nil } }()) })
     }
 
     /// #2499: nil is the whole list; a name is that one entry; an unknown name (empty too) errors with the valid names.
@@ -229,7 +243,7 @@ public struct ControlRegistry: Sendable {
     @MainActor
     private static func run(_ cmd: ControlCommand, _ registry: ControlRegistry, _ args: [String: ControlJSON],
                             from: String?) async throws -> ControlJSON {
-        if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(ControlRegistry.offError) }
+        if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(registry.offMessage) }
         var registry = registry
         // #2047: once per change, never for a read; one pass over the live sessions (#2646: through the change log port).
         if cmd.mutates, let from { registry.sender = registry.changeLog?.sender(for: from) }

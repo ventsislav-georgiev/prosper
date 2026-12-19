@@ -1,0 +1,48 @@
+{
+ "entry": "2728",
+ "filter": "ProsperControlTargetTests|ControlDescribeGoldenTests",
+ "mutants": [
+  {
+   "name": "offmessage-default-names-settings",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "public var offMessage = \"agent control is off\"",
+   "new": "public var offMessage = \"agent control is off in Settings\"",
+   "expect": "killed"
+  },
+  {
+   "name": "offmessage-not-read",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "throw ControlError(registry.offMessage)",
+   "new": "throw ControlError(\"agent control is off\")",
+   "expect": "killed"
+  },
+  {
+   "name": "standard-keeps-neutral-text",
+   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "old": "r.offMessage = ControlChanges.offError",
+   "new": "_ = ControlChanges.offError",
+   "expect": "killed"
+  },
+  {
+   "name": "record-drops-sender",
+   "file": "app/Sources/ProsperControl/ControlChange.swift",
+   "old": "reg.changeLog?.record(command: name, change: c, sender: reg.sender)",
+   "new": "reg.changeLog?.record(command: name, change: c, sender: nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "describe-not-registered",
+   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "old": "ControlRegistry.registerDescribe(&r)",
+   "new": "_ = r",
+   "expect": "killed"
+  },
+  {
+   "name": "describe-summary-retyped",
+   "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+   "old": "summary: \"List every command with its summary, arguments and whether it changes state; pass command to get one.\"",
+   "new": "summary: \"List every command with its summary, arguments and whether it changes state.\"",
+   "expect": "killed"
+  }
+ ]
+}

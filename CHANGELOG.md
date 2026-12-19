@@ -28,6 +28,11 @@ tag from the now-released section and put it on the new top draft.
   error), as `ctl sessions.transcript` reads them; an addition, nothing existing changes. (#2726)
 - ProsperControl: a new product with the command registry and the Unix-socket server that `ctl` uses, so a host can
   serve its own commands; not part of the ProsperEngine umbrella. An addition, nothing existing changes. (#2646)
+- ProsperControl: a host builds state-changing commands the way Prosper does. `ControlChange` and
+  `ControlCommand.change` are public, a host's change log receives every change with its undo through
+  `ControlChangeLog.record`, a command names its caller through `registry.sender`, and the reply while agent control is
+  off is the registry's `offMessage` ("agent control is off" by default; Prosper's own text is unchanged). With no
+  change log a change runs and replies, and nothing is recorded or undoable. An addition, nothing public changes. (#2728)
 
 ## v2.202.0
 

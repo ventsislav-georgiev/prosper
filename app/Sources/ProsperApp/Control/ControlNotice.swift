@@ -3,27 +3,8 @@ import ProsperControl
 import ProsperEngineKernel
 import Foundation
 
-/// What a state-changing command did: the line the notice and the log show, the reply's result, and how to put it back.
-struct ControlChange {
-    var summary: String
-    var result: ControlJSON = .bool(true)
-    /// #2523: the outcome, past tense, after the object in the notice's title ("applied", "sent", "renamed to web");
-    /// "changed" unless a change says otherwise. With no `object` the title reads "<Verb>: <summary>".
-    var verb = "changed"
-    /// #2523: the title-worthy name the notice's title starts with ("Prosper Agent Kit 0.4.30"); nil: the summary.
-    var object: String? = nil
-    /// #2523: the rollback or no-Undo note on the notice's quiet second line ("Roll back in Settings"); nil: none.
-    var note: String? = nil
-    /// nil = no known inverse: the notice has no Undo button and the log marks the entry not undoable.
-    var undo: (@MainActor () -> Void)? = nil
-    /// #2047: a message's session and the whole message (sessions.say, sessions.new's prompt, sessions.resume's message):
-    /// the notice shows the message below its title and second line. nil: no message.
-    var target: String? = nil
-    var body: String? = nil
-    /// The session a click on the notice opens, when `target` is not a name ControlSessions.open
-    /// resolves ("<name> on <host>" for another Mac's, a resumed record's title). nil: `target`.
-    var session: String? = nil
-}
+// #2728: ControlChange and ControlCommand.change are ProsperControl's (ControlChange.swift); this file keeps Prosper's
+// change log: the notice, its Undo button and `ctl log`.
 
 /// #2523: what a notice shows: a kind symbol, a title naming the object and its outcome, a quiet second line (who, and
 /// the rollback or no-Undo note), and for a message (#2047) the message below. Built by `ControlChanges.content`.
@@ -35,20 +16,6 @@ struct ControlNoticeContent: Equatable {
 
     /// The notice as one string, its lines in order (the rows and the reading time read it).
     var text: String { ([title, detail] + [body ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") }
-}
-
-extension ControlCommand {
-    /// #1808: the one helper every state-changing command goes through. It runs the change, records its inverse,
-    /// shows the "Agent changed" notice with Undo and appends one line to the bounded log. The Settings switch is
-    /// checked before `run` in ControlRegistry.reply (it covers every `mutates` command).
-    static func change(name: String, summary: String, args: [String: ControlArg] = [:],
-                       apply: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlChange) -> ControlCommand {
-        ControlCommand(name: name, summary: summary, args: args, mutates: true) { reg, a in
-            let c = try apply(reg, a)
-            reg.changes.record(command: name, change: c, sender: reg.sender)
-            return c.result
-        }
-    }
 }
 
 /// #1808: the agent-change log (last `capacity` changes, in memory) and their pending undos.
@@ -66,7 +33,10 @@ final class ControlChanges {
     /// #2047: a message in the notice: at most `bodyLines` lines (then "…") and `bodyMax` characters, each line cleaned.
     static let bodyMax = 1000
     static let bodyLines = 8
-    static let offError = ControlRegistry.offError   // #2646: the framework's refusal, one string
+    /// #2728 (n1): Prosper's refusal while "Let agents control Prosper" is off: standard() sets it as the registry's
+    /// offMessage (the framework's own default is neutral), and the app-only commands that check the switch again after
+    /// an await throw it (those commands are registered by standard() only, so it is the registry's value).
+    nonisolated static let offError = "agent control is off in Settings"
 
     struct Entry: Equatable {
         let id: Int
@@ -139,9 +109,9 @@ final class ControlChanges {
         return shown
     }
 
-    /// #2047: a change as made, with its message for the notice and the calling session's title.
-    @discardableResult
-    func record(command: String, change c: ControlChange, sender: String?) -> Entry {
+    /// #2047: a change as made, with its message for the notice and the calling session's title. #2728: the change log
+    /// port's `record` (ControlCommand.change calls it), so it returns nothing; the entry is `entries.last`.
+    func record(command: String, change c: ControlChange, sender: String?) {
         record(command: command, summary: c.summary, verb: c.verb, undo: c.undo, sender: sender, target: c.target, body: c.body,
                session: c.session, object: c.object, note: c.note)
     }

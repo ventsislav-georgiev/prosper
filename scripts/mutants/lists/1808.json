@@ -26,8 +26,8 @@
   },
   {
    "name": "no-record",
-   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "reg.changes.record(command: name, change: c, sender: reg.sender)",
+   "file": "app/Sources/ProsperControl/ControlChange.swift",
+   "old": "reg.changeLog?.record(command: name, change: c, sender: reg.sender)",
    "new": "_ = c",
    "expect": "killed"
   },

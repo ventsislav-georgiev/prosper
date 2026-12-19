@@ -286,8 +286,10 @@ final class ControlNoticeTests: XCTestCase {
         changes.present = { text, _, _ in texts.append(text.text) }
         let message = String(repeating: "m", count: 300)
         let c = ControlChange(summary: "API: \(message)", verb: "sent", object: "Message\u{202E} to API", note: "x\u{202E}y", target: "API", body: message)
-        let e = changes.record(command: "sessions.say", change: c, sender: "Perf")
+        changes.record(command: "sessions.say", change: c, sender: "Perf")
         XCTAssertEqual(texts, ["Message to API sent\nby session Perf · xy\n" + message], "the object and the note come cleaned")
+        XCTAssertEqual(changes.entries.count, 1)
+        guard let e = changes.entries.last else { return XCTFail("no entry") }
         XCTAssertEqual(e.summary.count, ControlChanges.summaryMax)
         XCTAssertEqual(e.sender, "Perf")
     }

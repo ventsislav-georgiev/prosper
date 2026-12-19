@@ -17,9 +17,8 @@ extension ControlRegistry {
     static func standard() -> ControlRegistry {
         var r = ControlRegistry()
         r.changes = ControlChanges.shared   // #2646: the change log port, which also names the sender
-        r.register(ControlCommand(name: "describe", summary: "List every command with its summary, arguments and whether it changes state; pass command to get one.",
-                                  args: ["command": ControlArg(type: "string", summary: "one command's name: returns just that entry")],
-                                  mutates: false) { reg, a in try reg.describe(command: { if case .string(let n)? = a["command"] { return n } else { return nil } }()) })
+        r.offMessage = ControlChanges.offError   // #2728 (n1): Prosper's switch is in Settings; the framework's is neutral
+        ControlRegistry.registerDescribe(&r)     // #2728: ProsperControl's (text unchanged, Fixtures/ctl-describe.json)
         r.register(ControlCommand(name: "ping", summary: "Check that Prosper is running and answering.",
                                   args: [:], mutates: false) { _, _ in .string("pong") })
         r.register(ControlCommand(name: "version", summary: "Prosper's version and build number.",

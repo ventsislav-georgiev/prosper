@@ -15,14 +15,18 @@ final class ProsperControlTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let controlDir = appDir.appendingPathComponent("Sources/ProsperControl", isDirectory: true)
 
-    static let controlFiles = ["ControlCLI.swift", "ControlDepth.swift", "ControlRegistry.swift", "ControlServer.swift"]
+    static let controlFiles = ["ControlCLI.swift", "ControlChange.swift", "ControlDepth.swift", "ControlRegistry.swift", "ControlServer.swift"]
     static let movedTypes = ["ControlJSON", "ControlRequest", "ControlReply", "ControlError", "ControlArg", "ControlCommand",
-                             "ControlRegistry", "ControlServer", "ControlCLI", "ControlDepth", "ControlChangeLog"]
+                             "ControlRegistry", "ControlServer", "ControlCLI", "ControlDepth", "ControlChangeLog", "ControlChange"]
     /// The public declarations, per file in source order: what a host needs to serve its own commands.
     static let publicAPI = [
         "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "init",
-                                  "struct ControlArg", "init", "struct ControlCommand", "init", "struct ControlRegistry", "init",
+                                  "struct ControlArg", "init", "struct ControlCommand", "init", "protocol ControlChangeLog",
+                                  "struct ControlRegistry", "var changeLog", "var sender", "var offMessage", "init",
                                   "func register"],
+        // #2728: the change helper, so a host builds its state-changing commands as Prosper does
+        "ControlChange.swift": ["struct ControlChange", "var summary", "var result", "var verb", "var object", "var note",
+                                "var undo", "var target", "var body", "var session", "init", "func change"],
         "ControlServer.swift": ["class ControlServer", "init", "func start", "func stop"],
     ]
 
@@ -83,7 +87,7 @@ final class ProsperControlTargetTests: XCTestCase {
             }
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
             packaged += text.matches(of: /\bpackage\s+(?:static\s+|mutating\s+|nonisolated(?:\(unsafe\))?\s+|private\(set\)\s+)*(?:let|var|func|init|struct|enum|protocol)\b/).count
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience)\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|indirect|mutating|nonisolated|convenience|package\(set\))\s+)*(let|var|func|init|struct|enum|class|actor|protocol|extension|typealias|subscript)\b\s*(\w*)/) {
                 publics[f.lastPathComponent, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
             XCTAssertFalse(text.contains("open "), "\(f.lastPathComponent): nothing open")
@@ -187,7 +191,7 @@ final class ProsperControlTargetTests: XCTestCase {
         let registry = r
         EngineHost.current.defaults.set(false, forKey: key)
         let refused = await registry.reply(to: Data(#"{"cmd":"set"}"#.utf8))
-        XCTAssertEqual(refused.error, "agent control is off in Settings")
+        XCTAssertEqual(refused.error, "agent control is off", "a bare registry: the neutral text")
         XCTAssertEqual(ran.n, 0, "a refused change never runs")
         let read = await registry.reply(to: Data(#"{"cmd":"get"}"#.utf8))
         XCTAssertEqual(read.ok, true)
@@ -218,15 +222,105 @@ final class ProsperControlTargetTests: XCTestCase {
         XCTAssertEqual(reply.ok, true, "\(reply)")
         XCTAssertEqual(changes.entries.map(\.command), ["color"], "recorded in the registry's log")
     }
+
+    // MARK: #2728 (step 13 phase 2, part 1): the host's refusal text, sender and change log
+
+    /// n1: with the switch off a bare registry refuses with the neutral text, a host's own offMessage is what it sends,
+    /// and standard() refuses with Prosper's Settings text (its wire text unchanged).
+    @MainActor
+    func testTheRefusalIsNeutralForAHostAndTheSettingsTextForStandard() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        let set = ControlCommand(name: "host.set", summary: "Change.", args: [:], mutates: true) { _, _ in .bool(true) }
+        var bare = ControlRegistry()
+        bare.register(set)
+        var own = bare
+        own.offMessage = "remote control is off in Atrium"
+        var standard = ControlRegistry.standard()
+        standard.register(set)
+        let (b, o, s) = (bare, own, standard)
+        XCTAssertEqual(b.offMessage, "agent control is off")
+        XCTAssertEqual(s.offMessage, ControlChanges.offError)
+        EngineHost.current.defaults.set(false, forKey: key)
+        let line = Data(#"{"cmd":"host.set"}"#.utf8)
+        let neutral = await b.reply(to: line), hosts = await o.reply(to: line), prosper = await s.reply(to: line)
+        XCTAssertEqual(neutral.error, "agent control is off", "a bare registry: no Settings in the text")
+        XCTAssertEqual(hosts.error, "remote control is off in Atrium", "the registry's own offMessage")
+        XCTAssertEqual(prosper.error, "agent control is off in Settings", "Prosper's wire text")
+    }
+
+    /// n2: a host command built with ControlCommand.change reads `registry.sender`: the change log's title for the
+    /// request's `from`, nil with no `from`.
+    @MainActor
+    func testAHostChangeReadsTheSenderNamedByFrom() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        var r = ControlRegistry()
+        r.changeLog = FakeChangeLog()
+        r.register(.change(name: "rename", summary: "Rename.") { reg, _ in
+            ControlChange(summary: "renamed", result: .string(reg.sender ?? "none"))
+        })
+        let registry = r
+        let named = await registry.reply(to: Data(#"{"cmd":"rename","from":"api"}"#.utf8))
+        XCTAssertEqual(named.result, .string("API"), "\(named)")
+        let anonymous = await registry.reply(to: Data(#"{"cmd":"rename"}"#.utf8))
+        XCTAssertEqual(anonymous.result, .string("none"), "\(anonymous)")
+    }
+
+    /// n2: a host's change log receives `record` once per change, after it ran, with the command, the change (its undo
+    /// kept) and the sender.
+    @MainActor
+    func testAHostChangeLogRecordsTheChangeWithItsSender() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        let log = FakeChangeLog(), undone = ControlRunCount()
+        var r = ControlRegistry()
+        r.changeLog = log
+        r.register(.change(name: "rename", summary: "Rename.") { _, _ in
+            ControlChange(summary: "renamed to web", undo: { undone.n += 1 })
+        })
+        let registry = r
+        let reply = await registry.reply(to: Data(#"{"cmd":"rename","from":"api"}"#.utf8))
+        XCTAssertEqual(reply.ok, true, "\(reply)")
+        XCTAssertEqual(log.recorded.map(\.line), ["rename: renamed to web by API"])
+        log.recorded.last?.undo?()
+        XCTAssertEqual(undone.n, 1, "the log holds the change's undo")
+    }
+
+    /// With no change log (a host's default) a change still runs and replies ok; nothing is recorded anywhere.
+    @MainActor
+    func testWithNoChangeLogAChangeStillRepliesOk() async {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        addTeardownBlock { EngineHost.current.defaults.removeObject(forKey: key) }
+        let ran = ControlRunCount()
+        var r = ControlRegistry()
+        r.register(.change(name: "rename", summary: "Rename.") { _, _ in
+            ran.n += 1
+            return ControlChange(summary: "renamed", result: .string("done"))
+        })
+        let registry = r
+        XCTAssertTrue(registry.changeLog == nil)
+        let reply = await registry.reply(to: Data(#"{"cmd":"rename","from":"api"}"#.utf8))
+        XCTAssertEqual(reply.ok, true, "\(reply)")
+        XCTAssertEqual(reply.result, .string("done"))
+        XCTAssertEqual(ran.n, 1)
+    }
 }
 
-/// A host's change log: answers "API" for the session "api" and records every lookup.
+/// A host's change log: answers "API" for the session "api", records every lookup and every change.
 @MainActor
 private final class FakeChangeLog: ControlChangeLog {
     var asked: [String] = []
+    var recorded: [(line: String, undo: (@MainActor () -> Void)?)] = []
     func sender(for session: String) -> String? {
         asked.append(session)
         return session == "api" ? "API" : nil
+    }
+    func record(command: String, change: ControlChange, sender: String?) {
+        recorded.append(("\(command): \(change.summary) by \(sender ?? "nobody")", change.undo))
     }
 }
 

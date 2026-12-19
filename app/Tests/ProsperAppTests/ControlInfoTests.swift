@@ -37,6 +37,7 @@ final class ControlInfoTests: XCTestCase {
         let changes = ControlChanges()
         changes.present = { [weak self] text, _, _ in self?.shown.append(text.text) }
         r.changes = changes
+        r.offMessage = ControlChanges.offError   // #2728: as standard(), Prosper's refusal text (a bare registry's is neutral)
         ControlRegistry.registerInfo(&r)
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))
     }

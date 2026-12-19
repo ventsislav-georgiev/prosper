@@ -32,6 +32,7 @@ final class ControlKitsTests: XCTestCase {
         let changes = ControlChanges()
         changes.present = { [weak self] text, _, _ in self?.notices.append(text.text); self?.noticeContents.append(text) }
         r.changes = changes
+        r.offMessage = ControlChanges.offError   // #2728: as standard(), Prosper's refusal text (a bare registry's is neutral)
         return r
     }
 

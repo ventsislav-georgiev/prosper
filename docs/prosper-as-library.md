@@ -170,6 +170,15 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   which names the sender through `ControlSessions.sender`), the off switch (the kernel's
   `EngineSettings.agentControlEnabled`) and the socket path (`EngineHost.storageRoot`). `standard()` and every
   handler stay in ProsperApp until #2728 lets each started component register its own.
+- **Change helper (#2728, first part).** `ControlChange` and `ControlCommand.change` are ProsperControl's
+  (ControlChange.swift), so a host builds its state-changing commands the way Prosper does. `ControlChangeLog` is
+  public: `sender(for:)` and `record(command:change:sender:)`; `.change` hands every change to the registry's
+  `changeLog` (public) after it ran. Prosper's log, `ControlChanges`, keeps the notice, its Undo button and `ctl log`
+  in the app. A command reads `registry.sender` (public to read; only the reply path sets it) to name its caller. The
+  refusal while the switch is off is the registry's `offMessage`: "agent control is off" by default, and
+  `standard()` sets "agent control is off in Settings", Prosper's text since #1808. `describe` is registered by
+  ProsperControl's `registerDescribe`, and `Fixtures/ctl-describe.json` pins `standard().describe` for every later
+  move.
 
 #### The extension host and Lua
 
@@ -1017,7 +1026,7 @@ behaviour change for Prosper users.
 | 10 | **Ledger component.** `ExtensionLedger`'s reader and watcher move to `ProsperLedger`. The extension host reads through it. | S | Partly: one reader for the extension host and any other caller. | new entry |
 | 11 | **Session reads in DCH.** One recognizer set: dch's questions and `meta.prs` first, the screen (prompts, PR links) and the transcript tail (files, PRs) as fallbacks, as Atrium's `AtriumStream` does today (A:ARCHITECTURE.md:193-252). | M | Partly: sessions whose dch row has no PRs get them from the transcript. | new entry |
 | 12 | **Launcher, Clipboard and Snippets components.** The Mac halves of ProsperCore's seams (#2557, #2559) become three products. The panels stay. Snippets depends on Shortcuts for the tap. | L (three M parts) | **Yes.** The Mac and Windows halves get the same shape, and the services test without panels. | new entry (or three) |
-| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 phase 1 (2.203): the target and product; #2728: each component's commands |
+| 13 | **ProsperControl framework** (optional). Split the registry and server from Prosper's commands. Each started component registers its own commands. | M | No, library only. | #2646 phase 1 (2.203): the target and product; #2728: the change helper, the host's refusal text and sender; #2736-#2740: each component's commands |
 | 14 | **Extensions component.** The extension host without panels and views. Its calls into other components go through kernel ports. | L | Partly: the host's tests stop needing the app's singletons. | new entry |
 | 15 | **More session backends** (optional). tmux, GNU screen and local shells as `SessionBackend`s, from Atrium's sources if the author offers them under GPLv3-compatible terms (A:ARCHITECTURE.md:1492-1566). | L | Partly: Prosper could show tmux and screen sessions. Only if the operator wants them in Prosper. | new entry |
 | 16 | **Stats component** (optional). `StatsCore` and `SMCKit` as a product. | S | No: they are already targets. | new entry |
@@ -1054,6 +1063,17 @@ Control and Extensions (steps 12-14) are what drives Prosper but Atrium does not
   permission withheld, instead of refusing the plugin whole. Putting the grants in the hello. Switching `sessions.from`
   (and turning off the built-in dch plugin) from the plugin's components state. The plugin works without them, but
   then the `terminal` grant is all-or-nothing and the user switches sources by hand.
+
+**Step 13 for a host (#2728).** What a host gets from ProsperControl without writing Prosper's parts again:
+
+- **The refusal.** With the host's `agentControlEnabled` off, a state-changing command replies the registry's
+  `offMessage`, "agent control is off" unless the host sets its own. It never names Prosper's Settings.
+- **The caller.** A host that sets `changeLog` is asked `sender(for:)` once per state-changing request that names its
+  session (`from`); the command reads the answer as `registry.sender`. A read never asks.
+- **Undo.** `ControlCommand.change` hands each change, its `undo` included, to the log's `record`. With no log (the
+  default) the change still runs and replies, and nothing is recorded or can be undone. The summaries keep Prosper's
+  wording, so a clause such as "Undo puts the old title back" holds only where the host keeps a change log that calls
+  `undo`; `describe` is the same text in every host.
 
 Steps 1 to 4 are worth doing for Prosper even if no library ships. They are the same seams the v2 host data API
 needs. Steps 5 to 8, 10 to 12 and 14 also pay for themselves in Prosper. Steps 9, 13 and 17 are the real cost of a

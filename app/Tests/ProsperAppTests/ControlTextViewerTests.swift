@@ -217,6 +217,7 @@ final class ControlTextViewerTests: XCTestCase {
             var notices: [String] = []
             changes.present = { text, _, _ in notices.append(text.text) }
             reg.changes = changes
+            reg.offMessage = ControlChanges.offError   // #2728: as standard(), Prosper's refusal text
             reg.register(ControlTextViewer.command)
             let line = Data(#"{"cmd":"textviewer.open","args":{"path":"\#(f.path)"}}"#.utf8)
             Preferences.agentControlEnabled = false

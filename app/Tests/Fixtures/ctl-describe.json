@@ -1,0 +1,1649 @@
+{
+  "commands" : [
+    {
+      "args" : {
+        "properties" : {
+          "query" : {
+            "description" : "Keep only actions whose title or category contains this text.",
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "actions.list",
+      "summary" : "Every action the command runner and Settings > Shortcuts reach (built-ins and every extension command), with its id for actions.run."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "The id from actions.list.",
+            "type" : "string"
+          },
+          "input" : {
+            "description" : "The query for an action whose takesInput is true.",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "actions.run",
+      "summary" : "Run an action by its actions.list id, exactly as its shortcut would."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "hours" : {
+            "description" : "above 0, at most 192",
+            "type" : "number"
+          },
+          "label" : {
+            "description" : "the account's label (pool.status)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "hours",
+          "label"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "ccpool.hold",
+      "summary" : "Alias of pool.hold; removed after the next release."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "session" : {
+            "description" : "the Claude session id (1-128 of A-Z a-z 0-9 - _)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "session"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "ccpool.pin",
+      "summary" : "Alias of pool.pin; removed after the next release."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "label" : {
+            "description" : "the account's label (pool.status)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "label"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "ccpool.release",
+      "summary" : "Alias of pool.release; removed after the next release."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "ccpool.status",
+      "summary" : "Alias of pool.status; removed after the next release."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "since" : {
+            "description" : "epoch seconds; default 24 h ago, at most 14 days ago",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "ccpool.usage",
+      "summary" : "Alias of pool.usage; removed after the next release."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "text" : {
+            "description" : "the text; line breaks and tabs allowed, no other control characters",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "text"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "clipboard.put",
+      "summary" : "Put plain text on the clipboard. Undo puts back what was there, unless something was copied since."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "command" : {
+            "description" : "one command's name: returns just that entry",
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "describe",
+      "summary" : "List every command with its summary, arguments and whether it changes state; pass command to get one."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "diagnostics",
+      "summary" : "The Agent Sessions Diagnostics text: versions, tier counts, last parse errors (secret-shaped text removed); engineRole: this Prosper's single-owner role and the owner's pid."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "only this extension's lines (an id from extensions.list); every extension's when absent",
+            "type" : "string"
+          },
+          "limit" : {
+            "description" : "the last this many lines, 1 to 10000 (default 100)",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "extensions.audit",
+      "summary" : "The extensions' audit log, oldest first: entries [{ts, ext, grant, op, session, outcome, detail, dropped}] (dropped: on a refused line, how many like it were left out since the last one; absent when none). Message text is never logged, only its length."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "an id from extensions.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "extensions.disable",
+      "summary" : "Turn an extension off, as its Settings toggle does. Untrusted ones are refused; Undo turns it back."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "an id from extensions.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "extensions.enable",
+      "summary" : "Turn an extension on, as its Settings toggle does. Untrusted ones are refused; Undo turns it back."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "an id from extensions.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "extensions.grants",
+      "summary" : "One extension's grants: id, trusted, builtIn, requested (the names its manifest asks for), and grants [{grant, kind (feed, action, passive, system), requested, granted (held now, every session; an untrusted extension holds none, a built-in holds all), scope {kind (all, groups, names), values}, answer (action grants: allowed, refused or null until the first use is answered)}], and helper (its resident helper: {state: running, pid, path} | {state: backingOff, attempt, nextAttemptIn} | {state: stopped, reason}; null when none was run since launch)."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "extensions.list",
+      "summary" : "Every installed extension: id, title, version, enabled, trusted, builtIn, commands (count); an added app with no Lua part also carries native: true."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "an id from extensions.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "extensions.publish",
+      "summary" : "Publish an installed, trusted user extension or agent kit to the Marketplace at its local version, as its Publish button does, with the person's signed-in account. Refused when not signed in, when that version is already live, or when the folder can't be published. Reply: id, version, members (the packed files). No Undo: a published version stays live."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "grant" : {
+            "description" : "a grant name, e.g. feed.sessions or act.answer (extensions.grants lists them)",
+            "type" : "string"
+          },
+          "id" : {
+            "description" : "an id from extensions.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "grant",
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "extensions.revoke",
+      "summary" : "Take one grant away from an extension, effective at once: it is turned off and an action grant's first-use answer is cleared. Refused for a built-in (it holds every grant) and for a grant the extension does not hold. Logged in the audit log; Undo puts it back as it was while the extension stays installed and trusted (after an uninstall, untrust or update in between it restores nothing). Reply: the extension's grants, as extensions.grants."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "only this extension (an id from extensions.list); all updatable ones when absent",
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "extensions.update",
+      "summary" : "Check extensions for updates now, as Settings > Extensions > Check for Updates (no daily wait), and install them. An update that asks for a new permission is held for a person's review, never asked here. Reply: results [{id, from, to, outcome (updated, upToDate, held, failed), reason}]. An updated agent kit stays applied at its old version until kits.apply (kits.list shows updateAvailable). No Undo: an update is a reinstall."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the History record's id (sessions.history)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "history.pin",
+      "summary" : "Pin a History record: dch's prune and Clear unpinned keep it."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the History record's id (sessions.history)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "history.unpin",
+      "summary" : "Unpin a History record."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "group" : {
+            "description" : "the group's id or name, or sessions",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "group"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "island.showGroup",
+      "summary" : "Show a group tab of the island (by id or name; \"sessions\" for the Sessions tab)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "a kit id from kits.list",
+            "type" : "string"
+          },
+          "off" : {
+            "description" : "piece ids to leave out; the pieces that need one go with it",
+            "type" : "array"
+          },
+          "settings" : {
+            "description" : "kit settings: {key: text} with the kit's declared keys",
+            "type" : "object"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "kits.apply",
+      "summary" : "Apply or update an installed kit, with a changed selection or settings (trusts it first if needed). No undo."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "off" : {
+            "description" : "piece ids to leave out; the pieces that need one go with it",
+            "type" : "array"
+          },
+          "settings" : {
+            "description" : "kit settings: {key: text} with the kit's declared keys",
+            "type" : "object"
+          },
+          "source" : {
+            "description" : "https://github.com/<owner>/<repo> or an absolute folder",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "source"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "kits.install",
+      "summary" : "Install an agent kit from https://github.com/<owner>/<repo> (or .../tree/<tag>) or an absolute folder, trust it, write its selection and settings, and apply it; the config file changes it is asked about are approved for this call (listed in the reply with the Claude Code slots they write). Refuses an id already installed. When the install joins an app connected on its own (same id), the reply carries notice: its grants were reset. Undo (a kit not applied before) removes what it applied and uninstalls it."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "kits.list",
+      "summary" : "Every installed agent kit: id, title, version, trusted, applied, live, updateAvailable, pieces (id, kind, on), settings (key, value), notes, refused, drifted (applied piece ids changed or removed outside Prosper; kits.repair puts them back)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "a kit id from kits.list",
+            "type" : "string"
+          },
+          "pieces" : {
+            "description" : "piece ids to remove (all when absent)",
+            "type" : "array"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "kits.remove",
+      "summary" : "Remove an applied kit's files, or only some pieces, as its Remove button. No undo."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "a kit id from kits.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "kits.repair",
+      "summary" : "Repair an applied kit, as its Repair button. No undo."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "a kit id from kits.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "kits.rollback",
+      "summary" : "Roll an applied kit back to its previous version, as its Roll back button. No undo."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "layout" : {
+            "enum" : [
+              "side-by-side"
+            ],
+            "type" : "string"
+          },
+          "left" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "right" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "layout",
+          "left",
+          "right"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layout.set",
+      "summary" : "Arrange Agent Sessions: side-by-side puts two sessions in two panes."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the layout's id (layouts.list)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layouts.delete",
+      "summary" : "Delete a saved layout (not the last one). Final: it cannot be undone."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "layouts.list",
+      "summary" : "List saved layouts: id, number, name, active, panes, blocked, working."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "its name; automatic when absent",
+            "type" : "string"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layouts.new",
+      "summary" : "Make a new empty layout (9 at most) and switch to it."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the layout's id (layouts.list)",
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the new name",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id",
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layouts.rename",
+      "summary" : "Rename a saved layout (empty name: automatic)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the layout's id",
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the layout's shown name",
+            "type" : "string"
+          },
+          "previous" : {
+            "description" : "true: the layout shown before this one",
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layouts.switch",
+      "summary" : "Switch Agent Sessions to a saved layout, by id, name or the previous one."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "log",
+      "summary" : "The last changes agents made to Prosper, oldest first, with whether each was undone."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "body" : {
+            "description" : "at most 200 characters; may be empty",
+            "type" : "string"
+          },
+          "title" : {
+            "description" : "at most 80 characters",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "body",
+          "title"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "notify",
+      "summary" : "Show the person a short notice (\"Agent notified: ...\"). One per 10 seconds."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "since" : {
+            "description" : "epoch seconds; default 24 h before until",
+            "type" : "number"
+          },
+          "slowest" : {
+            "description" : "how many of the slowest stalls to list, 0 to 200, default 20",
+            "type" : "number"
+          },
+          "until" : {
+            "description" : "epoch seconds; default now; at most 14 days after since",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "perf.report",
+      "summary" : "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "ping",
+      "summary" : "Check that Prosper is running and answering."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "hours" : {
+            "description" : "above 0, at most 192",
+            "type" : "number"
+          },
+          "label" : {
+            "description" : "the account's label (pool.status)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "hours",
+          "label"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "pool.hold",
+      "summary" : "Hold a pool account out of rotation for some hours, as the pane's Hold does. Undo releases it as it was."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "session" : {
+            "description" : "the Claude session id (1-128 of A-Z a-z 0-9 - _)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "session"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "pool.pin",
+      "summary" : "The account a session is pinned to (its main agent's, else its latest agent's) with that account's 5h/7d utilization, and each agent's pin; {\"pinned\": false} when none."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "label" : {
+            "description" : "the account's label (pool.status)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "label"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "pool.release",
+      "summary" : "Release a pool account: every limit and hold on it, as the pane's Release does. Undo puts them back."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "pool.status",
+      "summary" : "The Agent Account Pool's proxy (running, stopped, busy, port held, failed; port), the current account for requests without a session, live sessions, and every account alphabetically: harness, state, sessions, held, benched, 5h/7d utilization percent and reset epoch. Labels only."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "since" : {
+            "description" : "epoch seconds; default 24 h ago, at most 14 days ago",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "pool.usage",
+      "summary" : "Tokens through the Agent Account Pool per account label and per session (short id, the 50 biggest) since `since` (epoch seconds, default 24 h ago, at most 14 days)."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "remote.list",
+      "summary" : "List other machines as Agent Sessions does: each host, its sessions and its History records, and whether sessions.new can start there."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "host" : {
+            "description" : "the host, from remote.list",
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the record's name on that host, from remote.list's history",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "host",
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "remote.resume",
+      "summary" : "Resume another machine's History record on that machine, as its Resume does (no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "effort" : {
+            "enum" : [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "effort",
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.effort",
+      "summary" : "Switch a Claude session's effort (only while idle or done; undo switches back)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.focus",
+      "summary" : "Show Agent Sessions with this session selected (the keys stay where they are). Refused when no pane shows it and the keys are in the focused pane (it never swaps that pane's terminal under the person's keys)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.get",
+      "summary" : "One session's full row: sessions.list's fields plus status, activity, model, pty, PRs (from the transcript, prs_source \"transcript\", when dch has none on record), shells (pid, command, monitor)."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.groups.list",
+      "summary" : "The session groups (id, name, pattern, color, colorPicked) and whether the island shows their tabs."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "groups" : {
+            "description" : "[{name, pattern, id?, color?}]: name 1-32 bytes, pattern a regex that does not match everything; color \"#rrggbb\", \"\" for Automatic, absent keeps the group's colour",
+            "type" : "array"
+          }
+        },
+        "required" : [
+          "groups"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.groups.set",
+      "summary" : "Replace the session groups with [{name, pattern, id?, color?}] (8 at most; [] clears). Refused whole if a row is not one Settings would save."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.history",
+      "summary" : "List History records: id, name, cwd, ended, status, age, pinned, host, codex thread, and whether Resume runs."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.interrupt",
+      "summary" : "Press Esc in a working session, as its Interrupt does (no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.list",
+      "summary" : "List live agent sessions: name, title, state, agent, cwd, pane, action."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "model" : {
+            "enum" : [
+              "default",
+              "opus",
+              "sonnet",
+              "haiku",
+              "opusplan"
+            ],
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "model",
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.model",
+      "summary" : "Switch a Claude session's model (only while idle or done; undo switches back)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "agent" : {
+            "description" : "what runs in it",
+            "enum" : [
+              "claude",
+              "codex",
+              "shell"
+            ],
+            "type" : "string"
+          },
+          "cwd" : {
+            "description" : "its folder; the form's default when absent",
+            "type" : "string"
+          },
+          "host" : {
+            "description" : "another Mac from remote.list (canStart) to start it on; this Mac when absent",
+            "type" : "string"
+          },
+          "images" : {
+            "description" : "image file paths (absolute) added to the prompt, as a paste adds them (claude on this Mac, with a prompt)",
+            "type" : "array"
+          },
+          "name" : {
+            "description" : "its name; a free one from the folder when absent",
+            "type" : "string"
+          },
+          "prompt" : {
+            "description" : "the first message (claude or codex)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "agent"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.new",
+      "summary" : "Start a new agent session from Agent Sessions' New session form."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.prompt",
+      "summary" : "The question a blocked session waits on: question, context, options. Read only: answering stays with the person."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "to" : {
+            "description" : "the new title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name",
+          "to"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.rename",
+      "summary" : "Rename a session (its shown title; undo puts the old title back)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.restart",
+      "summary" : "Restart a session's agent on the same conversation (no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "the record's id from sessions.history",
+            "type" : "string"
+          },
+          "message" : {
+            "description" : "your first message once it is up, instead of dch's (a Claude or Codex session on this Mac only)",
+            "type" : "string"
+          },
+          "noMessage" : {
+            "description" : "Resume (no message): dch types no carry-on message",
+            "type" : "boolean"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.resume",
+      "summary" : "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "text" : {
+            "description" : "the message; line breaks and tabs allowed, no other control characters",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name",
+          "text"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.say",
+      "summary" : "Send a message to an idle session, as its composer does, and wait (up to 20 s) for the outcome: {delivered: true}, an error naming why it was not sent (a draft already in the composer, a prompt, nothing confirmed), or {delivered: \"unknown\", note} when no outcome came in time (no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "lines" : {
+            "description" : "last lines, 60 when absent (1-500)",
+            "type" : "number"
+          },
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds, 1 to 60, default 10",
+            "type" : "number"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.screen",
+      "summary" : "A session's visible terminal screen as text."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "sessions.stop",
+      "summary" : "Stop a session (its agent is paused, the session ends; no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "limit" : {
+            "description" : "entries, 50 when absent (1-200)",
+            "type" : "number"
+          },
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "since" : {
+            "description" : "byte offset: an earlier reply's next; the last entries when absent",
+            "type" : "number"
+          },
+          "timeout" : {
+            "description" : "seconds, 1 to 60, default 10",
+            "type" : "number"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.transcript",
+      "summary" : "A Claude Code session's transcript entries."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "changed" : {
+            "description" : "true: ignore the current state, answer only after a later change",
+            "type" : "boolean"
+          },
+          "name" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "state" : {
+            "description" : "idle when absent",
+            "enum" : [
+              "idle",
+              "needs-you",
+              "ended"
+            ],
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds, 1 to 60, default 30",
+            "type" : "number"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "sessions.wait",
+      "summary" : "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "key" : {
+            "description" : "a key from settings.schema",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "key"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "settings.get",
+      "summary" : "One setting's current value."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "settings.schema",
+      "summary" : "Every user-facing setting: key, title, section, type, allowed values or range, current value, default, writable."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "values" : {
+            "description" : "key to new value, keys from settings.schema",
+            "type" : "object"
+          }
+        },
+        "required" : [
+          "values"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "settings.set",
+      "summary" : "Change one or more settings: {\"values\": {\"<key>\": <value>, ...}}. All are checked before any is written; Undo restores them."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the snippet's name (snippets.list)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "snippets.get",
+      "summary" : "One snippet with its text. Key-, token- and home-path-shaped text in the person's snippets is blanked (\"scrubbed\": true); snippets the agent made come back as saved."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "snippets.list",
+      "summary" : "List saved snippets: name, keyword, collection, description, autoExpand, richText, bytes (no text)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "name" : {
+            "description" : "the snippet's name (snippets.list)",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "snippets.remove",
+      "summary" : "Delete a snippet the agent made."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "description" : {
+            "description" : "its description (kept when replacing, if absent)",
+            "type" : "string"
+          },
+          "keyword" : {
+            "description" : "its keyword (kept when replacing, if absent)",
+            "type" : "string"
+          },
+          "name" : {
+            "description" : "the snippet's name (snippets.list)",
+            "type" : "string"
+          },
+          "text" : {
+            "description" : "the body; line breaks and tabs allowed, no other control characters",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "name",
+          "text"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "snippets.set",
+      "summary" : "Save or replace a plain text snippet the agent made. It never auto-expands; only {cursor} {date} {time} {datetime} {uuid} {argument} placeholders; a name or keyword the person's, a phone's or a Text Replacement's snippet uses, or that their embeds or hotkeys name, is refused."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "stats.get",
+      "summary" : "System Stats headline numbers (cpu, memory, disk, network, gpu, power, battery, temperature); only the modules that are on."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "path" : {
+            "description" : "Absolute path (or ~/...) of the file to read.",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "path"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "textviewer.open",
+      "summary" : "Open a plain-text file in Text Viewer's read mode, without taking focus (refuses key, credential, token, browser and settings paths, other file types, hard links, non-regular files and files over the viewer's size cap)."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "themes.list",
+      "summary" : "Every theme: id, title, appearance (dark/light), builtIn, extension, current."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "id" : {
+            "description" : "an id from themes.list",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "id"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "themes.set",
+      "summary" : "Switch the theme (same as settings.set theme); Undo restores the previous one."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "updates.check",
+      "summary" : "Ask whether a newer Prosper exists. Check only: nothing is downloaded or installed."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "updates.install",
+      "summary" : "Check for a newer Prosper and, when one exists, download and install it now; Prosper relaunches by itself. No Undo."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "version",
+      "summary" : "Prosper's version and build number."
+    },
+    {
+      "args" : {
+        "properties" : {
+
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "window.nextNeedsYou",
+      "summary" : "Show and focus the next session that needs you in Agent Sessions, as its ⌘J does (blocked before done). Opens nothing when the window is not open; refused when no pane shows that session (it never replaces what the focused pane shows)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.chapters",
+      "summary" : "A session's X-ray chapters (its prompts, newest 20: title, response snippet, tools), as the drawer's Prompts tab."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.memory",
+      "summary" : "A session's memories and instruction files (first 20; a body is a snippet), as the drawer's Memory tab."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "since" : {
+            "description" : "epoch seconds, 0 to 10000000000; default 24 hours ago",
+            "type" : "number"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.recap",
+      "summary" : "What began in a session since a time (its new prompts and ticket/PR refs), as the 'since you were last here' strip. dch 1.113.0+."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "fast" : {
+            "description" : "true: the quick light answer when there is one (\"light\": true)",
+            "type" : "boolean"
+          },
+          "line" : {
+            "description" : "a line in that file, from 1",
+            "type" : "number"
+          },
+          "path" : {
+            "description" : "the ref, e.g. a file path",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+          "path"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.ref",
+      "summary" : "What a session and its project said about a ref (a file path, issue, term): definitions and mentions, as the X-ray ref card shows them."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "query" : {
+            "description" : "2 to 200 bytes, no control character",
+            "type" : "string"
+          },
+          "scope" : {
+            "description" : "default project",
+            "enum" : [
+              "project",
+              "session"
+            ],
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+          "query"
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.search",
+      "summary" : "Search a session's X-ray history (its project's other sessions too on dch 1.110.0+), as the X-ray drawer does."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "cwd" : {
+            "description" : "a project folder a live session works in (or give session)",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "a live session's dch name or title (or give cwd)",
+            "type" : "string"
+          },
+          "timeout" : {
+            "description" : "seconds to wait for dch, 1 to 60, default 20",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "xray.tasks",
+      "summary" : "A session's X-ray task list (in progress, pending, done: first 20), as the drawer's Tasks tab."
+    }
+  ]
+}
