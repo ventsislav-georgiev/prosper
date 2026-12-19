@@ -2,6 +2,7 @@ import ProsperExtensions
 import Foundation
 import ProsperExtensionKit
 import ProsperLedger
+import ProsperEngineKernel
 
 // #2663: phase 5b of docs/extension-api-v2.md section 4, the ledger feed over the mode (b) connection:
 // ledger.questions (a pull) and ledger.changed (a push on a change of the ledger file or its -wal), both behind
@@ -10,7 +11,8 @@ import ProsperLedger
 // file set is answered failed.
 // #2684: the reader (LedgerReader), the watch target and the watcher port live in the Ledger component (ProsperLedger,
 // docs/prosper-as-library.md section 3 step 10). What stays here is the extension-API glue: the per-record path setting
-// and its grant link, the feed's arguments, rate, audit and JSON, and the live FSEvents watcher (ExtensionFSWatch).
+// and its grant link, the feed's arguments, rate, audit and JSON. #2729: the live FSEvents watcher moved to the component
+// too (LiveExtensionLedgerWatcher, over the kernel's ExtensionFSWatch).
 
 // MARK: - the path setting
 
@@ -129,37 +131,8 @@ final class ExtensionLedgerPaths: @unchecked Sendable {
 /// names keep the feed's and the rows' spelling.
 typealias ExtensionLedgerWatchTarget = LedgerWatchTarget
 typealias ExtensionLedgerWatcher = LedgerWatcher
-
-/// The live watcher: one host-side ExtensionFSWatch watch on the ledger's folder, filtered to its two names, under an
-/// extension id of its own so `stop` takes it away.
-/// #2663 (QA q1692 r2): every watch and stop runs through `run`, one FIFO path onto the main actor (the main queue),
-/// in the order they were called, so a Clear quickly followed by a set ends watched. ExtensionLedger calls them under
-/// its lock, so that order is the order of its decisions.
-struct LiveExtensionLedgerWatcher: ExtensionLedgerWatcher {
-    typealias Run = @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
-    static let mainQueue: Run = { op in DispatchQueue.main.async { MainActor.assumeIsolated { op() } } }
-
-    /// Seam: where the operations run, in call order. Live: async on the main queue; rows collect them.
-    let run: Run
-
-    init(run: @escaping Run = LiveExtensionLedgerWatcher.mainQueue) { self.run = run }
-
-    static func watchID(_ key: String) -> String { "ledger\u{1}" + key }
-
-    func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void) {
-        let id = Self.watchID(key)
-        run {
-            ExtensionFSWatch.shared.removeAll(extensionID: id)
-            ExtensionFSWatch.shared.watch(extensionID: id, path: target.folder, handler: "",
-                                          onPaths: { paths, more in if target.touches(paths, more: more) { onChange() } })
-        }
-    }
-
-    func stop(key: String) {
-        let id = Self.watchID(key)
-        run { ExtensionFSWatch.shared.removeAll(extensionID: id) }
-    }
-}
+// #2729 (section 3 step 14, phase 2): the live watcher, LiveExtensionLedgerWatcher, is the Ledger component's too
+// (ProsperLedger/LedgerWatch.swift), over the kernel's ExtensionFSWatch.
 
 // MARK: - the feed
 

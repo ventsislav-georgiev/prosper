@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 
 /// Real FSEventStream round trip for `ExtensionFSWatch` (#373): the callback reads
 /// `eventPaths` as a CFArray, which only holds with `kFSEventStreamCreateFlagUseCFTypes`

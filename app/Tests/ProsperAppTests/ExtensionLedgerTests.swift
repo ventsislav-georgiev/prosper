@@ -4,6 +4,8 @@ import ProsperExtensionKit
 import SQLite3
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
+import ProsperLedger
 @testable import ProsperAgentPool
 
 /// #2663: ledger.questions and ledger.changed (docs/extension-api-v2.md section 4, phase 5b) over temp SQLite files

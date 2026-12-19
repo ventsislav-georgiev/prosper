@@ -33,11 +33,12 @@ final class PerfSignpostTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
         // #2643: ProsperApp and the ProsperEngineKernel target it depends on. #2690: and ProsperDCH. #2694: and ProsperShortcuts. #2682: and ProsperTerminal.
-        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperTerminal", "ProsperLedger", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") }, "#2690: the scan reads ProsperDCH")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperShortcuts/") }, "#2694: the scan reads ProsperShortcuts")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperTerminal/") && $0.lastPathComponent == "PtyChild.swift" }, "#2682: the scan reads ProsperTerminal")
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLedger/") && $0.lastPathComponent == "LedgerWatch.swift" }, "#2729: the scan reads ProsperLedger (the live watcher)")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperAgentPool/") && $0.lastPathComponent == "AgentPoolCore.swift" }, "#2644: the scan reads ProsperAgentPool")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLauncher/") && $0.lastPathComponent == "FileActions.swift" }, "#2686: the scan reads ProsperLauncher")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperClipboard/") && $0.lastPathComponent == "ClipboardMonitor.swift" }, "#2701: the scan reads ProsperClipboard")
@@ -65,13 +66,14 @@ final class PerfSignpostTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
         // #2643: ProsperApp and the ProsperEngineKernel target it depends on. #2690: and ProsperDCH. #2694: and ProsperShortcuts. #2682: and ProsperTerminal.
-        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperTerminal", "ProsperLedger", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Perf.swift" }
         XCTAssertFalse(files.isEmpty)
         XCTAssertTrue(files.contains { $0.lastPathComponent == "EngineOwnerLock.swift" }, "the scan reads the engine target")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") }, "#2690: the scan reads ProsperDCH")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperShortcuts/") }, "#2694: the scan reads ProsperShortcuts")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperTerminal/") && $0.lastPathComponent == "PtyChild.swift" }, "#2682: the scan reads ProsperTerminal")
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLedger/") && $0.lastPathComponent == "LedgerWatch.swift" }, "#2729: the scan reads ProsperLedger (the live watcher)")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperAgentPool/") && $0.lastPathComponent == "AgentPoolCore.swift" }, "#2644: the scan reads ProsperAgentPool")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperLauncher/") && $0.lastPathComponent == "FileActions.swift" }, "#2686: the scan reads ProsperLauncher")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperClipboard/") && $0.lastPathComponent == "ClipboardMonitor.swift" }, "#2701: the scan reads ProsperClipboard")

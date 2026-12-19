@@ -1,8 +1,10 @@
 import Foundation
 import ProsperExtensionKit
 import SQLite3
+import os
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 import ProsperLedger
 
 /// #2684 (docs/prosper-as-library.md section 3 step 10): ProsperLedger is the Ledger component's internal target: the
@@ -38,10 +40,14 @@ final class LedgerTargetTests: XCTestCase {
         let app = Self.code(raw)
         XCTAssertTrue(app.contains("final class ExtensionLedger"), "the feed stays in the app")
         XCTAssertTrue(app.contains("final class ExtensionLedgerPaths"), "the path setting stays in the app")
-        XCTAssertTrue(app.contains("struct LiveExtensionLedgerWatcher"), "the FSEvents watcher stays in the app")
+        // #2729: the live FSEvents watcher is the component's now (LedgerWatch.swift), over the kernel's ExtensionFSWatch.
+        let watch = Self.code(try String(contentsOf: Self.ledgerDir.appendingPathComponent("LedgerWatch.swift"), encoding: .utf8))
+        XCTAssertTrue(watch.contains("package struct LiveExtensionLedgerWatcher: LedgerWatcher"), "the live watcher is the component's")
+        XCTAssertTrue(watch.contains("ExtensionFSWatch.shared.watch("), "it watches through the kernel's FS watcher")
         XCTAssertFalse(raw.contains("SELECT"), "no query in the app")
         for gone in ["import SQLite3", "sqlite3_", "SQLITE_", "struct ExtensionLedgerWatchTarget",
-                     "protocol ExtensionLedgerWatcher", "bytes[end]", "trimmingCharacters"] {
+                     "protocol ExtensionLedgerWatcher", "bytes[end]", "trimmingCharacters",
+                     "struct LiveExtensionLedgerWatcher"] {
             XCTAssertFalse(app.contains(gone), gone)
         }
         XCTAssertTrue(app.contains("LedgerReader.questions("), "the feed reads through the component")
@@ -223,6 +229,54 @@ final class LedgerTargetTests: XCTestCase {
         XCTAssertFalse(t.touches(["/var/folders/x/other.sqlite3", "/var/folders/y/ledger.sqlite3"], more: 0))
         XCTAssertTrue(t.touches([], more: 1), "an overflowed window may hold the ledger")
         XCTAssertTrue(ExtensionLedger.watchTarget("/var/folders/x/ledger.sqlite3") == t, "the feed builds the same target")
+    }
+
+    // MARK: The live watcher, over real FSEvents
+
+    /// Lets the main queue run what was queued on it before this call (the live watcher's operations are async on it).
+    @MainActor
+    private func drainMainQueue() {
+        let drained = expectation(description: "the main queue ran what was queued before")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 30)
+    }
+
+    /// #2729: the live watcher, as ExtensionLedger.shared makes it (its main-queue run path), over a real FSEvents stream
+    /// on a scratch ledger's folder in a tempDir(): a write to the ledger's -wal, which did not exist when the watch
+    /// started, reaches onChange on the main thread, and `stop` takes the watch away. The write is repeated each second
+    /// until the change arrives (an FSEvents stream can start after the first write), and the wait is an expectation
+    /// with a generous timeout, never a fixed sleep (the ExtensionFSWatchTests round trip is a known flake at 5 s).
+    @MainActor
+    func testTheLiveWatcherSeesAWriteToAScratchLedgerOverFSEvents() throws {
+        let folder = try XCTUnwrap(SecretPaths.resolve(tempDir("ledger-fsevents").path))
+        let ledger = folder + "/ledger.sqlite3"
+        try Data("ledger".utf8).write(to: URL(fileURLWithPath: ledger))
+        let key = "com.example.ledger-fsevents", id = LiveExtensionLedgerWatcher.watchID(key)
+        let fs = ExtensionFSWatch.shared, savedSchedule = fs.schedule
+        fs.schedule = nil   // the live flush (DispatchQueue.main.asyncAfter), as in the app
+        defer {
+            fs.removeAll(extensionID: id)
+            fs.schedule = savedSchedule
+        }
+        let changed = expectation(description: "a change of the ledger's -wal reached onChange")
+        changed.assertForOverFulfill = false
+        let onMain = OSAllocatedUnfairLock(initialState: true)
+        let w = LiveExtensionLedgerWatcher()
+        w.watch(key: key, target: LedgerWatchTarget(ledger), onChange: {
+            if !Thread.isMainThread { onMain.withLock { $0 = false } }
+            changed.fulfill()
+        })
+        drainMainQueue()
+        XCTAssertTrue(fs.deliver([], extensionID: id, path: folder), "the folder is watched once the main queue ran")
+        let wal = URL(fileURLWithPath: ledger + "-wal")
+        try Data("w".utf8).write(to: wal)
+        let poke = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in try? Data("w".utf8).write(to: wal) }
+        defer { poke.invalidate() }
+        wait(for: [changed], timeout: 60)
+        XCTAssertTrue(onMain.withLock { $0 }, "onChange runs on the main thread")
+        w.stop(key: key)
+        drainMainQueue()
+        XCTAssertFalse(fs.deliver([], extensionID: id, path: folder), "stop took the watch away")
     }
 
     /// The component's fold is the app's SecretPaths.folded, spelling for spelling.

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngineKernel
 
 /// #870: keeps every owner's managed-config status current. It watches the files the state
 /// records point at (never the state dir: status() can write state.json, and a watch on it would

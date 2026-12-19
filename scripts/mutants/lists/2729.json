@@ -1,0 +1,60 @@
+{
+  "entry": "2729",
+  "filter": "EngineTargetTests|LedgerTargetTests|PreferencesScratchStoreTests/testNoSourceCallsADefaultsDomainAPI|PerfSignpostTests/testStallSourceOpsAreBegunAndEveryOpNameIsReportable",
+  "mutants": [
+    {
+      "name": "fswatch-imports-appkit",
+      "file": "app/Sources/ProsperEngineKernel/ExtensionFSWatch.swift",
+      "old": "import Darwin\nimport Foundation\nimport os\n",
+      "new": "import Darwin\nimport Foundation\nimport os\nimport AppKit\n",
+      "expect": "killed",
+      "filter": "EngineTargetTests",
+      "note": "the kernel's FS watcher imports Foundation, os and Darwin only (testTheFSWatchLivesInTheKernelOnFoundationOsAndDarwinOnly, testTheEngineImportsNoUIAndNamesNoAppKitType)"
+    },
+    {
+      "name": "ledger-live-run-path-drops-ops",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
+      "old": "package static let mainQueue: Run = { op in DispatchQueue.main.async { MainActor.assumeIsolated { op() } } }",
+      "new": "package static let mainQueue: Run = { _ in }",
+      "expect": "killed",
+      "filter": "LedgerTargetTests/testTheLiveWatcherSeesAWriteToAScratchLedgerOverFSEvents",
+      "note": "the live run path never starts the watch: the row's 'the folder is watched' assert fails before its 60 s wait"
+    },
+    {
+      "name": "ledger-live-watches-the-file-not-the-folder",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
+      "old": "ExtensionFSWatch.shared.watch(extensionID: id, path: target.folder, handler: \"\",",
+      "new": "ExtensionFSWatch.shared.watch(extensionID: id, path: target.folder + \"/\" + (target.names.sorted().first ?? \"\"), handler: \"\",",
+      "expect": "killed",
+      "filter": "LedgerTargetTests/testTheLiveWatcherSeesAWriteToAScratchLedgerOverFSEvents|ExtensionLedgerTests/testTheLiveWatcherRunsWatchAndStopInCallOrderOnTheFolder",
+      "note": "a watch on the ledger file misses its -wal: no watch is found under the folder's key"
+    },
+    {
+      "name": "scratch-scan-skips-ledger",
+      "file": "app/Tests/ProsperAppTests/ScratchDefaults.swift",
+      "old": "\"Sources/ProsperLedger\", \"Core/Sources/ProsperCore\"].flatMap { dir in\n            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))\n                .compactMap { $0 as? URL }\n        }\n        XCTAssertTrue(files.contains { $0.lastPathComponent == \"CommandRouterCore.swift\" }",
+      "new": "\"Core/Sources/ProsperCore\"].flatMap { dir in\n            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))\n                .compactMap { $0 as? URL }\n        }\n        XCTAssertTrue(files.contains { $0.lastPathComponent == \"CommandRouterCore.swift\" }",
+      "expect": "killed",
+      "filter": "PreferencesScratchStoreTests/testNoSourceCallsADefaultsDomainAPI",
+      "note": "the domain-API scan no longer reads ProsperLedger, where the live watcher moved (its LedgerWatch.swift assert)"
+    },
+    {
+      "name": "perf-stall-scan-skips-ledger",
+      "file": "app/Tests/ProsperAppTests/PerfSignpostTests.swift",
+      "old": "\"ProsperLedger\", \"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", \"ProsperControl\", \"ProsperExtensions\"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }\n            .compactMap { $0 as? URL }.filter { $0.pathExtension == \"swift\" }\n",
+      "new": "\"ProsperAgentPool\", \"ProsperLauncher\", \"ProsperClipboard\", \"ProsperSnippets\", \"ProsperControl\", \"ProsperExtensions\"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }\n            .compactMap { $0 as? URL }.filter { $0.pathExtension == \"swift\" }\n",
+      "expect": "killed",
+      "filter": "PerfSignpostTests/testStallSourceOpsAreBegunAndEveryOpNameIsReportable",
+      "note": "the stall scan no longer reads ProsperLedger (its LedgerWatch.swift assert)"
+    }
+  ],
+  "refused": [
+    {
+      "name": "secret-realpath-helper-off",
+      "file": "app/Sources/ProsperEngineKernel/ExtensionFSWatch.swift",
+      "old": "guard let p = Darwin.realpath(path, nil) else { return nil }",
+      "new": "guard let p = Optional<UnsafeMutablePointer<CChar>>.none else { return nil }",
+      "note": "a path guard: not run. The canonical path then comes from FilePaths' lexical '..' fold, so notes/lib/../.ssh/id_test (lib a link to Library) reads as notes/.ssh. Pinned by ExtensionSecretPathsTests/testDotDotPathIntoSecretFolderIsRefused"
+    }
+  ]
+}

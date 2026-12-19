@@ -17,9 +17,10 @@ final class EngineTargetTests: XCTestCase {
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
     static let movedFiles = ["AppDefaults.swift", "BoundedFileRead.swift", "E2EConfig.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift",
-                              "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
+                              "ExtensionFSWatch.swift", "FilePaths.swift", "OrderedJSON.swift", "OutsideText.swift", "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift",
                               "SessionBackend.swift"]   // #2690: the port; #2644: OrderedJSON (ManagedConfig, Kit and the pool read it);
-                                                        // #2702: E2EConfig (snippets and LaunchAtLogin read it); #2687: BoundedFileRead
+                                                        // #2702: E2EConfig (snippets and LaunchAtLogin read it); #2687: BoundedFileRead;
+                                                        // #2729: the FS watcher and FilePaths (ProsperLedger watches through it)
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
@@ -65,6 +66,37 @@ final class EngineTargetTests: XCTestCase {
         }
         XCTAssertEqual(imports, [], "the engine builds without AppKit, SwiftUI, MLX or libghostty")
         XCTAssertEqual(hits, [], "no AppKit type in the engine")
+    }
+
+    /// #2729 (docs/prosper-as-library.md section 3 step 14, phase 2): the FS watcher is the kernel's. ExtensionFSWatch.swift
+    /// declares the watcher, SecretPaths, FSReads and FSWatchRun with `package` access and imports Foundation, os and
+    /// Darwin only (realpath(3) in place of the app's Kit reader); FilePaths is the kernel's too; ProsperApp declares none
+    /// of them again.
+    func testTheFSWatchLivesInTheKernelOnFoundationOsAndDarwinOnly() throws {
+        let watch = Self.code(try String(contentsOf: Self.engineDir.appendingPathComponent("ExtensionFSWatch.swift"),
+                                         encoding: .utf8))
+        let imports = watch.matches(of: /(?m)^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/)
+            .map { String($0.1) }
+        XCTAssertEqual(imports.sorted(), ["Darwin", "Foundation", "os"], "Foundation, os and Darwin only")
+        for decl in ["package final class ExtensionFSWatch", "package enum SecretPaths", "package enum FSReads",
+                     "package struct FSWatchRun"] {
+            XCTAssertTrue(watch.contains(decl), decl)
+        }
+        XCTAssertFalse(watch.contains("KitPOSIXFileReader"), "realpath(3) in the kernel, not the app's Kit reader")
+        XCTAssertTrue(watch.contains("Darwin.realpath("), "the realpath(3) helper")
+        let paths = Self.code(try String(contentsOf: Self.engineDir.appendingPathComponent("FilePaths.swift"), encoding: .utf8))
+        XCTAssertTrue(paths.contains("package enum FilePaths"), "FilePaths is the kernel's")
+        let app = Self.appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
+        let files = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(files.count > 100, "the guard walked ProsperApp")
+        let moved = /\b(?:struct|enum|class|actor|protocol|typealias)\s+(ExtensionFSWatch|SecretPaths|FSReads|FSWatchRun|FilePaths)\b/
+        var left: [String] = []
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: moved) { left.append("\(f.lastPathComponent): \(m.1)") }
+        }
+        XCTAssertEqual(left, [], "declared once, in the kernel")
     }
 
     /// Package.swift: the engine target depends on ProsperCore only, ProsperApp and the tests depend on it, and it is

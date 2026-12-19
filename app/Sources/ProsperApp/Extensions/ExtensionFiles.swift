@@ -2,6 +2,7 @@ import ProsperExtensions
 import Darwin
 import ProsperDCH
 import Foundation
+import ProsperEngineKernel
 import ProsperExtensionKit
 
 // #2631: phase 5a of docs/extension-api-v2.md section 4, the files feeds over the mode (b) connection: refs.list (a

@@ -3,6 +3,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 @testable import ProsperAgentPool
 @testable import ProsperDCH
 

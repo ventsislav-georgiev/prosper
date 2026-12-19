@@ -243,28 +243,28 @@
     },
     {
       "name": "L24-live-watch-own-task",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": "        run {\n            ExtensionFSWatch.shared.removeAll(extensionID: id)",
       "new": "        Task { @MainActor in\n            ExtensionFSWatch.shared.removeAll(extensionID: id)",
       "expect": "killed"
     },
     {
       "name": "L25-live-stop-own-task",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": "run { ExtensionFSWatch.shared.removeAll(extensionID: id) }",
       "new": "Task { @MainActor in ExtensionFSWatch.shared.removeAll(extensionID: id) }",
       "expect": "killed"
     },
     {
       "name": "L26-live-filter-off",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": "onPaths: { paths, more in if target.touches(paths, more: more) { onChange() } })",
       "new": "onPaths: { _, _ in onChange() })",
       "expect": "killed"
     },
     {
       "name": "F1-onPaths-ignored",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionFSWatch.swift",
+      "file": "app/Sources/ProsperEngineKernel/ExtensionFSWatch.swift",
       "old": "if let onPaths = entry.onPaths { onPaths(paths, more) } else if let onChange",
       "new": "if let onChange",
       "expect": "killed"

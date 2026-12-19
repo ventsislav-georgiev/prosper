@@ -327,12 +327,14 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources).
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Sources/ProsperExtensions", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Sources/ProsperExtensions", "Sources/ProsperLedger", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
         XCTAssertTrue(files.contains { $0.lastPathComponent == "CommandRouterCore.swift" }, "the scan reads the core package")
         XCTAssertTrue(files.contains { $0.lastPathComponent == "AppDefaults.swift" }, "#2643: the scan reads the engine target")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "ExtensionFSWatch.swift" }, "#2729: the scan reads the moved FS watcher")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "LedgerWatch.swift" }, "#2729: the scan reads ProsperLedger (the live watcher)")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") && $0.lastPathComponent == "DchCommand.swift" },
                       "#2690: the scan reads ProsperDCH")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperShortcuts/") && $0.lastPathComponent == "KeyCombo.swift" },
@@ -379,12 +381,14 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources): its stores take their defaults injected.
-        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Sources/ProsperExtensions", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngineKernel", "Sources/ProsperDCH", "Sources/ProsperShortcuts", "Sources/ProsperTerminal", "Sources/ProsperLauncher", "Sources/ProsperAgentPool", "Sources/ProsperClipboard", "Sources/ProsperSnippets", "Sources/ProsperControl", "Sources/ProsperExtensions", "Sources/ProsperLedger", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
         XCTAssertTrue(files.contains { $0.lastPathComponent == "FrecencyStore.swift" }, "the scan reads the core package")
         XCTAssertTrue(files.contains { $0.lastPathComponent == "AppDefaults.swift" }, "#2643: the scan reads the engine target")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "ExtensionFSWatch.swift" }, "#2729: the scan reads the moved FS watcher")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "LedgerWatch.swift" }, "#2729: the scan reads ProsperLedger (the live watcher)")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") && $0.lastPathComponent == "DchCommand.swift" },
                       "#2690: the scan reads ProsperDCH")
         XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperShortcuts/") && $0.lastPathComponent == "KeyCombo.swift" },

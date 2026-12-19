@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 
 final class ExtensionFSReadsTests: XCTestCase {
 

@@ -1,6 +1,7 @@
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+import ProsperEngineKernel
 @testable import ProsperAgentPool
 
 /// Host services whose fs calls go to the real disk (FSReads), so a read answers with the

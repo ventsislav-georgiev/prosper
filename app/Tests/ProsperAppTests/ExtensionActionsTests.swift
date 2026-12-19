@@ -4,6 +4,7 @@ import ProsperControl
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
 @testable import ProsperDCH
 
 /// #2629: questions.answer behind act.answer (docs/extension-api-v2.md sections 4 and 6), through the dispatch with a
