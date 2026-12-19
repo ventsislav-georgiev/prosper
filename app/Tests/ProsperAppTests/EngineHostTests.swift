@@ -911,7 +911,8 @@ final class EngineHostTests: XCTestCase {
         let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
                      "LLMServer": "com.prosper.app", "BunHarness": "com.prosper.app", "CodexHarness": "com.prosper.app",
                      "agentisland": "eu.illegible.prosper", "clipboard": "eu.illegible.prosper",
-                     "agent-terminal": "eu.illegible.prosper", "agent-window-compat": "eu.illegible.prosper"]
+                     "agent-terminal": "eu.illegible.prosper", "agent-window-compat": "eu.illegible.prosper",
+                     "ext-timers": "com.prosper.app", "extension": "com.prosper.app"]   // #2731/#2729: moved from the app
         for (category, subsystem) in pairs {
             XCTAssertEqual(ProsperEngineLog.subsystem(for: category), subsystem, category)
         }
@@ -948,6 +949,7 @@ final class EngineHostTests: XCTestCase {
             "Server/DchSessionServer.swift": "DchServer com.prosper.app",
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
             "../ProsperSnippets/SnippetServices.swift": "snippets eu.illegible.prosper",   // #2702: the expander's log, moved with it
+            "../ProsperExtensions/TimerScheduler.swift": "ext-timers com.prosper.app",   // #2731: moved from the app
         ]
         let site = try NSRegularExpression(pattern: #"EngineHost\.current\.log\.logger\(category: "([^"]+)"\)"#)
         var found: [String: Set<String>] = [:]
@@ -961,7 +963,7 @@ final class EngineHostTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, before.mapValues { Set([$0]) })
-        XCTAssertEqual(count, 17, "DchOwnerCheck builds three")
+        XCTAssertEqual(count, 18, "DchOwnerCheck builds three")
     }
 
     // MARK: Guards

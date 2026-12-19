@@ -39,7 +39,7 @@ package final class TimerScheduler: @unchecked Sendable {
     /// owned cancel touches it). Cleared by every plain schedule, cancel, cancelAll and one-shot fire.
     private var owners: [String: Int] = [:]
     private let store: TimerStore
-    private let log = Logger(subsystem: "com.prosper.app", category: "ext-timers")
+    private let log = EngineHost.current.log.logger(category: "ext-timers")
 
     private static let persistKey = "ext.timers.v1"
 

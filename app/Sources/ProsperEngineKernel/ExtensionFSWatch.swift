@@ -113,7 +113,7 @@ package enum SecretPaths {
         return folders
     }
 
-    private static let logger = Logger(subsystem: "com.prosper.app", category: "extension")
+    private static let logger = EngineHost.current.log.logger(category: "extension")
 
     /// Seam: where a refusal line goes. A test captures the lines; the app logs a notice.
     package nonisolated(unsafe) static var log: (String) -> Void = { SecretPaths.logger.notice("\($0, privacy: .public)") }
