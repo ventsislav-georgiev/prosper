@@ -1,0 +1,118 @@
+{
+ "entry": "2737",
+ "filter": "EngineControlTests|ControlXrayTests|ControlSessionsReadTests",
+ "mutants": [
+  {
+   "name": "P1-wait-not-started-text",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "@MainActor package func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON {\n        guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }",
+   "new": "@MainActor package func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON {\n        guard let feed = state.feed else { throw DCHControl.notStarted(.ledger) }",
+   "expect": "killed",
+   "note": "testWaitScreenSearchAndRefAnswerNotStartedBeforeStart"
+  },
+  {
+   "name": "P2-search-ignores-session-scope",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let scoped = !sessionOnly && XraySearch.scoped(version)",
+   "new": "let scoped = XraySearch.scoped(version)",
+   "expect": "killed",
+   "note": "testSearchRunsOneScopedReadOverTheEnginesRun: the scope session call asks with --scope"
+  },
+  {
+   "name": "P3-search-version-gate",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "guard let version, DchCommand.isAtLeast(version, XrayReader.searchMinimumDch) else {",
+   "new": "guard let version, DchCommand.isAtLeast(version, [1, 0, 0]) else {",
+   "expect": "killed",
+   "note": "testSearchRefusalsOverTheEnginesRun: dch 1.83.0 runs"
+  },
+  {
+   "name": "P4-search-no-stdin",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let r = await run(path, a, dir, Data((query + \"\\n\").utf8))",
+   "new": "let r = await run(path, a, dir, nil)",
+   "expect": "killed",
+   "note": "testSearchRunsOneScopedReadOverTheEnginesRun: stdin"
+  },
+  {
+   "name": "P5-search-wrong-dir",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let run = self.run, probe = self.version, path = state.dchPath, dir = s.key.dir",
+   "new": "let run = self.run, probe = self.version, path = state.dchPath, dir = s.cwd",
+   "expect": "killed",
+   "note": "testSearchRunsOneScopedReadOverTheEnginesRun: dirs"
+  },
+  {
+   "name": "P6-search-query-unchecked",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "guard case .string(let query)? = args[\"query\"], XrayReader.queryOK(query) else",
+   "new": "guard case .string(let query)? = args[\"query\"] else",
+   "expect": "killed",
+   "note": "testSearchRefusalsOverTheEnginesRun: a one-byte query is refused as badQuery"
+  },
+  {
+   "name": "P7-screen-unanswered-as-empty",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "r.status == -1 || r.status == DchCommand.overCap ? nil : r.out",
+   "new": "r.status == DchCommand.overCap ? nil : r.out",
+   "expect": "killed",
+   "note": "testScreenReadsOverTheEnginesRun: -1 reads as no mirror"
+  },
+  {
+   "name": "P8-screen-args",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let r = await run(path, [\"--read\", key.name], key.dir, nil)",
+   "new": "let r = await run(path, [\"--read\", key.name], \"\", nil)",
+   "expect": "killed",
+   "note": "testScreenReadsOverTheEnginesRun: dirs"
+  },
+  {
+   "name": "P9-wait-wrong-state",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "if let v = DCHControl.verdict(me, want) { return .success(v) }",
+   "new": "if let v = DCHControl.verdict(me, \"needs-you\") { return .success(v) }",
+   "expect": "killed",
+   "note": "testWaitFollowsTheFeed: idle is never reached (30 s deadline, then the assertion fails)"
+  },
+  {
+   "name": "P10-ref-no-target",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        _ = try DCHControl.xrayTarget(args, in: try sessions())\n        throw ControlError(\"xray.ref is not in the engine yet",
+   "new": "        _ = try sessions()\n        throw ControlError(\"xray.ref is not in the engine yet",
+   "expect": "killed",
+   "note": "testRefResolvesTheTargetAndRefusesWithoutARun: both targets"
+  },
+  {
+   "name": "P11-publish-no-dch",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "controlState.publish(feed, stops: stopsBefore, dch: backend?.path)",
+   "new": "controlState.publish(feed, stops: stopsBefore)",
+   "expect": "killed",
+   "note": "testSearchRunsOneScopedReadOverTheEnginesRun: the run's path is \"dch\", not the backend's"
+  },
+  {
+   "name": "P12-register-no-xray",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "        registerXray(&r, port: port)\n    }",
+   "new": "    }",
+   "expect": "killed",
+   "note": "testAnEngineListingDCHRegistersExactlyTheDCHReads"
+  },
+  {
+   "name": "P13-app-port-search",
+   "file": "app/Sources/ProsperApp/Control/AppDCHControlPort.swift",
+   "old": "{ try await ControlXray.search(args) }",
+   "new": "{ throw ControlError(\"x\") }",
+   "expect": "killed",
+   "note": "ControlXrayTests.testSearchAwaitsOneScopedReadAndCleansIt (the app port's warm runner)"
+  },
+  {
+   "name": "P14-app-port-wait",
+   "file": "app/Sources/ProsperApp/Control/AppDCHControlPort.swift",
+   "old": "{ try await ControlSessionsRead.wait(args) }",
+   "new": "{ throw ControlError(\"x\") }",
+   "expect": "killed",
+   "note": "ControlSessionsReadTests wait rows (the island store's publisher)"
+  }
+ ]
+}

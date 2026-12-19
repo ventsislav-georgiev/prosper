@@ -24,4 +24,16 @@ struct AppDCHControlPort: DCHControlPort {
         default: throw ControlError("unknown X-ray read \(command)")
         }
     }
+
+    /// #2737: the island store's publisher (ControlSessionsRead.wait), unchanged.
+    @MainActor func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlSessionsRead.wait(args) }
+
+    /// #2737: readScreen (the bounded `dch --read`, XrayPanels.runBounded), unchanged.
+    @MainActor func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlSessionsRead.screen(args) }
+
+    /// #2737: the drawer's gate, its warm `--requests` runner and probed version (ControlXray.search), unchanged.
+    @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlXray.search(args) }
+
+    /// #2737: the warm runner, the light read and the Agents window's ref cache (ControlXray.ref), unchanged.
+    @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON { try await ControlXray.ref(args) }
 }

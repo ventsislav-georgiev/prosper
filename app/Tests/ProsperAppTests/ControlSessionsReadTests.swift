@@ -31,8 +31,7 @@ final class ControlSessionsReadTests: XCTestCase {
 
     static func call(_ cmd: String, _ args: [String: ControlJSON]) async -> ControlReply {
         var r = ControlRegistry()
-        ControlRegistry.registerSessionsRead(&r)
-        DCHControl.registerSessionsRead(&r, port: AppDCHControlPort())   // #2736: get and transcript, through the app's port
+        DCHControl.registerSessionsRead(&r, port: AppDCHControlPort())   // #2736/#2737: every sessions read, through the app's port
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))
     }
 
@@ -415,9 +414,7 @@ final class ControlSessionsReadTests: XCTestCase {
 
     func testRegisteredAsReads() {
         var r = ControlRegistry()
-        ControlRegistry.registerSessionsRead(&r)
-        XCTAssertEqual(r.commands.keys.sorted(), ["sessions.screen", "sessions.wait"])   // #2736: get and transcript moved
-        DCHControl.registerSessionsRead(&r, port: AppDCHControlPort())
+        DCHControl.registerSessionsRead(&r, port: AppDCHControlPort())   // #2737: wait and screen moved there too
         XCTAssertEqual(r.commands.keys.sorted(), ["sessions.get", "sessions.screen", "sessions.transcript", "sessions.wait"])
         XCTAssertTrue(r.commands.values.allSatisfy { !$0.mutates })
         XCTAssertTrue(r.commands["sessions.get"]?.runAsync == nil)

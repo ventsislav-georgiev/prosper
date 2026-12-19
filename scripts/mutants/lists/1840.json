@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "idle-not-done",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "default: s.state == .idle || s.state == .done",
    "new": "default: s.state == .idle",
    "expect": "killed"
   },
   {
    "name": "ended-reached",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "return state == \"ended\" ? .object([\"reached\": .bool(true), \"state\": .string(\"ended\")]) : .object([\"ended\": .bool(true)])",
    "new": "return .object([\"ended\": .bool(true)])",
    "expect": "killed"
@@ -53,14 +53,14 @@
   },
   {
    "name": "screen-trailing",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "while let last = rows.last, last.allSatisfy({ $0 == \" \" || $0 == \"\\r\" }) { rows.removeLast() }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "screen-cap",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsRead.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "if text.count > screenMaxChars { text = String(text.suffix(screenMaxChars)) }",
    "new": "",
    "expect": "killed"

@@ -20,6 +20,14 @@ package protocol DCHControlPort: Sendable {
     @MainActor func transcript(_ args: [String: ControlJSON]) async throws -> ControlJSON
     /// One X-ray read (`command`: one of DCHControl.xrayReads) for `args` (session or cwd, timeout, since).
     @MainActor func xray(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #2737: sessions.wait's answer for `args` (name, state, changed, timeout).
+    @MainActor func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #2737: sessions.screen's answer for `args` (name, lines, timeout).
+    @MainActor func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #2737: xray.search's answer for `args` (session or cwd, query, scope, timeout).
+    @MainActor func search(_ args: [String: ControlJSON]) async throws -> ControlJSON
+    /// #2737: xray.ref's answer for `args` (session or cwd, path, line, fast, timeout).
+    @MainActor func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON
 }
 
 package enum DCHControl {
@@ -27,6 +35,7 @@ package enum DCHControl {
     package static let xrayReads = ["xray.chapters", "xray.tasks", "xray.memory", "xray.recap"]
     /// Every name `register` owns (EngineControlTests and the PA:Control source guard read it).
     package static let names = ["sessions.list", "sessions.get", "sessions.transcript"] + xrayReads
+        + ["sessions.wait", "sessions.screen", "xray.search", "xray.ref"]   // #2737
 
     /// A command of a listed component run before start() or after stop().
     package static func notStarted(_ component: EngineComponent) -> ControlError { ControlError("\(component.rawValue) is not started") }
@@ -38,6 +47,7 @@ package enum DCHControl {
                                   args: [:], mutates: false) { _, _ in try port.list() })
         registerXrayReads(&r, port: port)
         registerSessionsRead(&r, port: port)
+        registerXray(&r, port: port)
     }
 
     /// #1860: was ControlRegistry.registerXrayReads (PA:Control/ControlXrayReads.swift).
@@ -82,6 +92,51 @@ package enum DCHControl {
                    "limit": ControlArg(type: "number", summary: "entries, 50 when absent (1-200)"),
                    "timeout": timeout(readTimeout)],
             mutates: false, run: awaits, runAsync: { _, a in try await port.transcript(a) }))
+        // #2737: sessions.wait and sessions.screen, moved from ControlRegistry.registerSessionsRead (text unchanged).
+        r.register(ControlCommand(
+            name: "sessions.wait",
+            summary: "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once.",
+            args: ["name": name,
+                   "state": ControlArg(type: "string", allowed: DCHControl.states, summary: "idle when absent"),
+                   "changed": ControlArg(type: "boolean", summary: "true: ignore the current state, answer only after a later change"),
+                   "timeout": timeout(DCHControl.waitTimeout)],
+            mutates: false, run: awaits, runAsync: { _, a in try await port.wait(a) }))
+        r.register(ControlCommand(
+            name: "sessions.screen",
+            summary: "A session's visible terminal screen as text.",
+            args: ["name": name, "lines": ControlArg(type: "number", summary: "last lines, 60 when absent (1-500)"),
+                   "timeout": timeout(DCHControl.readTimeout)],
+            mutates: false, run: awaits, runAsync: { _, a in try await port.screen(a) }))
+    }
+
+    /// #1834 (#2737): xray.search and xray.ref, were ControlRegistry.registerXray (PA:Control/ControlXray.swift).
+    package static func registerXray(_ r: inout ControlRegistry, port: any DCHControlPort) {
+        let target: [String: ControlArg] = [
+            "session": ControlArg(type: "string", summary: "a live session's dch name or title (or give cwd)"),
+            "cwd": ControlArg(type: "string", summary: "a project folder a live session works in (or give session)"),
+            "timeout": ControlArg(type: "number", summary: "seconds to wait for dch, 1 to 60, default 20"),
+        ]
+        // reply(to:) awaits runAsync; the synchronous run is never called for these
+        let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
+            throw ControlError("this command awaits dch: send it through the control channel")
+        }
+        r.register(ControlCommand(
+            name: "xray.search",
+            summary: "Search a session's X-ray history (its project's other sessions too on dch 1.110.0+), as the X-ray drawer does.",
+            args: target.merging([
+                "query": ControlArg(type: "string", required: true, summary: "2 to 200 bytes, no control character"),
+                "scope": ControlArg(type: "string", allowed: ["project", "session"], summary: "default project"),
+            ]) { $1 },
+            mutates: false, run: awaits, runAsync: { _, args in try await port.search(args) }))
+        r.register(ControlCommand(
+            name: "xray.ref",
+            summary: "What a session and its project said about a ref (a file path, issue, term): definitions and mentions, as the X-ray ref card shows them.",
+            args: target.merging([
+                "path": ControlArg(type: "string", required: true, summary: "the ref, e.g. a file path"),
+                "line": ControlArg(type: "number", summary: "a line in that file, from 1"),
+                "fast": ControlArg(type: "boolean", summary: "true: the quick light answer when there is one (\"light\": true)"),
+            ]) { $1 },
+            mutates: false, run: awaits, runAsync: { _, args in try await port.ref(args) }))
     }
 
     // MARK: - Shared by both ports (moved from PA:Control, text unchanged)
@@ -282,6 +337,140 @@ package enum DCHControl {
         return .object(o)
     }
 
+    // MARK: sessions.wait and sessions.screen (#2737, moved from ControlSessionsRead, text unchanged)
+
+    package static let states = ["idle", "needs-you", "ended"]
+    package static let waitTimeout = 30.0
+    package static let defaultLines = 60, maxLines = 500
+    package static let screenMaxChars = 64 << 10
+
+    /// sessions.wait's timeout error.
+    package static func waitLate(_ state: String, _ limit: Double) -> String {
+        "sessions.wait: the session was not \(state) within \(Int(limit.rounded(.up))) s (timeout); ask again"
+    }
+
+    /// Whether `state` holds for the session now (`s` nil: no longer listed): {"reached": true, "state"} or
+    /// {"ended": true} (it ended before `state`); nil: keep waiting. "idle" is idle or done, "needs-you" blocked.
+    package static func verdict(_ s: AgentSession?, _ state: String) -> ControlJSON? {
+        guard let s else {
+            return state == "ended" ? .object(["reached": .bool(true), "state": .string("ended")]) : .object(["ended": .bool(true)])
+        }
+        let reached = switch state {
+        case "needs-you": s.state == .blocked
+        case "ended": false
+        default: s.state == .idle || s.state == .done
+        }
+        return reached ? .object(["reached": .bool(true), "state": .string(word(s.state))]) : nil
+    }
+
+    /// The session's screen (`data`: dch's `--read` output; nil: it did not answer) as its last `lines` lines.
+    package static func screenText(_ data: Data?, name: String, lines: Int) -> Result<ControlJSON, ControlError> {
+        guard let data else { return .failure(ControlError("could not read \(name)'s screen: dch did not answer")) }
+        guard !data.isEmpty else { return .failure(ControlError("\(name) has no screen mirror (dch lite or too old)")) }
+        var rows = String(decoding: data.prefix(screenMaxChars * 4), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        while let last = rows.last, last.allSatisfy({ $0 == " " || $0 == "\r" }) { rows.removeLast() }
+        let shown = rows.suffix(lines)
+        var text = shown.joined(separator: "\n")
+        if text.count > screenMaxChars { text = String(text.suffix(screenMaxChars)) }
+        return .success(.object(["name": .string(name), "lines": .number(Double(shown.count)), "text": .string(text)]))
+    }
+
+    // MARK: xray.search and xray.ref (#2737, moved from ControlXray, text unchanged)
+
+    package static let oneTarget = "give exactly one of session or cwd"
+    package static let xrayTimeout = 20.0
+    /// Caps on the reply: list rows and groups (each string is already capped by its parse or below).
+    package static let maxRows = 20
+    package static let maxGroups = 8
+    package static let snippetCap = 240
+
+    package static func noSession(in cwd: String) -> String { "no live session works in \(cwd) (sessions.list lists them)" }
+    package static func timedOut(_ cmd: String, _ s: Double) -> String {
+        "\(cmd): dch did not answer within \(Int(s.rounded(.up))) s (timeout); ask again or pass a larger timeout"
+    }
+
+    /// `key`'s string, trimmed; nil when absent or empty (ControlSessions.string's rule).
+    package static func string(_ args: [String: ControlJSON], _ key: String) -> String? {
+        guard case .string(let s)? = args[key] else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    /// The session an X-ray command names: by `session` (name or title) or by `cwd`, exactly one of them.
+    package static func xrayTarget(_ args: [String: ControlJSON], in sessions: [AgentSession]) throws -> AgentSession {
+        let name = string(args, "session"), cwd = string(args, "cwd")
+        guard (name == nil) != (cwd == nil) else { throw ControlError(oneTarget) }
+        return try name.map { try session($0, in: sessions) } ?? working(in: cwd ?? "", sessions)
+    }
+
+    /// A live session whose cwd is `folder` (first in the given order), else one working below it.
+    /// shortcut: the first such session; with scope "project" (the default) any one answers for the whole project.
+    package static func working(in folder: String, _ sessions: [AgentSession]) throws -> AgentSession {
+        func std(_ p: String) -> String { p.isEmpty ? "" : (p as NSString).standardizingPath }
+        let f = std(folder)
+        let s = sessions.first { std($0.cwd) == f } ?? sessions.first { f != "/" && std($0.cwd).hasPrefix(f + "/") }
+        guard let s, !f.isEmpty else { throw ControlError(noSession(in: folder)) }
+        return s
+    }
+
+    /// XrayPanelModel.unreached without a panel: exit 4 or 7, or a remote read's -1 (timed out dialling).
+    package static func unreached(_ status: Int32, remote: Bool) -> Bool { status == 4 || status == 7 || status == -1 && remote }
+
+    /// takeSearch's reading of an answer (`json`: exit 0's, nil when it did not parse).
+    package static func searchAnswer(_ status: Int32, _ json: ControlJSON?, unreached: Bool) -> Result<ControlJSON, ControlError> {
+        if unreached { return .failure(ControlError("host unreachable")) }
+        switch status {
+        case 1: return .failure(ControlError(XraySearch.cannotSearch))
+        case 6: return .failure(ControlError(XraySearch.refused))
+        case DchCommand.overCap: return .failure(ControlError(XraySearch.tooLarge))
+        default: return json.map { .success($0) } ?? .failure(ControlError("The search failed"))
+        }
+    }
+
+    package static func searchJSON(_ s: XraySearch, scope: String) -> ControlJSON {
+        func clean(_ t: String, _ max: Int) -> ControlJSON { .string(OutsideText.shown(t, max: max)) }
+        func hit(_ h: XraySearch.Hit) -> ControlJSON {
+            var o: [String: ControlJSON] = ["who": clean(h.who, XraySearch.wordCap),
+                                            "snippet": clean(XraySearch.withoutLeadingEllipsis(h.snippet), snippetCap),
+                                            "answer": .bool(h.answer)]
+            if let t = h.tool { o["tool"] = clean(t, 40) }
+            if let at = h.at { o["at"] = .number(at.timeIntervalSince1970) }
+            return .object(o)
+        }
+        let groups = s.others.prefix(maxGroups).map { g -> ControlJSON in
+            .object(["session": clean(g.session, 64), "hits": .array(g.hits.prefix(maxRows).map(hit)),
+                     "more": .bool(g.more || g.hits.count > maxRows)])
+        }
+        var o: [String: ControlJSON] = [
+            "scope": .string(scope), "hits": .array(s.hits.prefix(maxRows).map(hit)),
+            "sessions": .array(groups), "more": .bool(s.more || s.hits.count > maxRows || s.others.count > maxGroups),
+            "partial": .bool(s.partial),
+        ]
+        if let why = s.why { o["why"] = clean(why, XraySearch.wordCap) }
+        return .object(o)
+    }
+
+    // MARK: - The engine's dch runs (#2737)
+
+    /// One dch run of the engine port: dch at `path` with `args` in socket dir `dir`, `stdin` its whole stdin.
+    /// (status, stdout); -1 never ran or timed out, DchCommand.overCap over the byte cap.
+    package typealias Run = @Sendable (_ path: String, _ args: [String], _ dir: String, _ stdin: Data?) async -> (status: Int32, out: Data)
+
+    /// The engine's run: XrayReader.run (ProsperDCH's bounded, capped cold run, as XrayPanels.runBounded runs one) on a
+    /// global queue. Never a real dch under XCTest: (-1, no data); rows put a fake.
+    package static let coldRun: Run = { path, args, dir, stdin in
+        guard NSClassFromString("XCTestCase") == nil else { return (-1, Data()) }
+        return await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: XrayReader.run(path, args, dir: dir, stdin: stdin)) }
+        }
+    }
+
+    /// The engine's dch version: DchCommand.probedVersion (cached per binary and mtime). Under XCTest nil, never a probe.
+    package static let probedVersion: @Sendable (String) -> [Int]? = { path in
+        NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(path) : nil
+    }
+
     // MARK: - The engine's deadline
 
     /// The engine port's deadline: `work`'s answer, or `late` once `seconds` pass first. Both are children of one
@@ -307,6 +496,8 @@ package enum DCHControl {
 package final class EngineControlState: @unchecked Sendable {
     private let lock = NSLock()
     private var current: SessionFeed?
+    /// #2737: the started backend's dch path (host.tools.dch), published with the feed.
+    private var path = "dch"
     /// The engine's stop count at the last stop: a start() that began before it never publishes (#2710's rule).
     private var closedAt = 0
 
@@ -314,11 +505,15 @@ package final class EngineControlState: @unchecked Sendable {
 
     package var feed: SessionFeed? { lock.withLock { current } }
 
-    /// start(): `stops` is the engine's stop count when that start began.
-    package func publish(_ feed: SessionFeed, stops: Int) {
+    /// #2737: the dch the engine's X-ray and screen reads run ("dch" until a start() published one).
+    package var dchPath: String { lock.withLock { path } }
+
+    /// start(): `stops` is the engine's stop count when that start began; `dch` the started backend's path.
+    package func publish(_ feed: SessionFeed, stops: Int, dch: String? = nil) {
         lock.withLock {
             guard stops >= closedAt else { return }
             current = feed
+            if let dch { path = dch }
         }
     }
 
@@ -335,8 +530,14 @@ package final class EngineControlState: @unchecked Sendable {
 /// start() or after stop() answers "dch is not started".
 package struct EngineDCHControlPort: DCHControlPort {
     package let state: EngineControlState
+    /// #2737: the engine's dch runs (xray.search, sessions.screen) and its dch version; rows put fakes.
+    package let run: DCHControl.Run
+    package let version: @Sendable (_ path: String) -> [Int]?
 
-    package init(state: EngineControlState) { self.state = state }
+    package init(state: EngineControlState, run: @escaping DCHControl.Run = DCHControl.coldRun,
+                 version: @escaping @Sendable (_ path: String) -> [Int]? = DCHControl.probedVersion) {
+        (self.state, self.run, self.version) = (state, run, version)
+    }
 
     @MainActor private func sessions() throws -> [AgentSession] {
         guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }
@@ -364,6 +565,73 @@ package struct EngineDCHControlPort: DCHControlPort {
     @MainActor package func xray(_ command: String, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         _ = try sessions()
         throw ControlError("\(command) is not in the engine yet: its reader is still Prosper's")
+    }
+
+    /// #2737: the session found by name once, then followed by its key over the feed's landed lists (`rows`: the
+    /// current list first, then each one) until `state` holds, it ends, or the timeout passes. The feed's stop ends the
+    /// stream: "dch is not started".
+    @MainActor package func wait(_ args: [String: ControlJSON]) async throws -> ControlJSON {
+        guard let feed = state.feed else { throw DCHControl.notStarted(.dch) }
+        let first = try DCHControl.session(try Self.name(args), in: feed.sessions)
+        let key = first.key
+        let want = DCHControl.string(args, "state") ?? "idle"
+        let changed = args["changed"] == .bool(true)
+        let limit = try DCHControl.seconds(args, fallback: DCHControl.waitTimeout)
+        let control = self.state
+        return try await DCHControl.deadline(limit, DCHControl.waitLate(want, limit)) {
+            for await _ in feed.rows {
+                let me = feed.sessions.first(where: { $0.key == key })
+                // changed: only the target's own (state, activity) moving counts; gone = ended.
+                if changed, let me, me.state == first.state, me.activity == first.activity { continue }
+                if let v = DCHControl.verdict(me, want) { return .success(v) }
+            }
+            return .failure(control.feed == nil ? DCHControl.notStarted(.dch) : DCHControl.cancelled)
+        }
+    }
+
+    /// #2737: `dch --read <name>` in the session's socket dir over the port's run, under the deadline.
+    @MainActor package func screen(_ args: [String: ControlJSON]) async throws -> ControlJSON {
+        let s = try DCHControl.session(try Self.name(args), in: try sessions())
+        let lines = try DCHControl.whole(args, "lines", 1...DCHControl.maxLines, fallback: DCHControl.defaultLines)
+        let limit = try DCHControl.seconds(args, fallback: DCHControl.readTimeout)
+        let run = self.run, path = state.dchPath, key = s.key
+        return try await DCHControl.deadline(limit, DCHControl.timedOut("sessions.screen", limit)) {
+            let r = await run(path, ["--read", key.name], key.dir, nil)
+            return DCHControl.screenText(r.status == -1 || r.status == DchCommand.overCap ? nil : r.out, name: key.name, lines: lines)
+        }
+    }
+
+    /// #2737: XrayReader.search's read (`--xray NAME --search - [--scope project] --json`, the text on stdin) over the
+    /// port's run, answered as the app's ControlXray.search answers (searchJSON, searchAnswer). `--scope project` on dch
+    /// 1.110.0+ unless scope is "session"; below 1.84.0 (or an unknown version) it is refused.
+    @MainActor package func search(_ args: [String: ControlJSON]) async throws -> ControlJSON {
+        let s = try DCHControl.xrayTarget(args, in: try sessions())
+        guard let name = XrayReader.target(SessionRow(s)) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
+        guard case .string(let query)? = args["query"], XrayReader.queryOK(query) else { throw ControlError(XraySearch.badQuery) }
+        let wait = try DCHControl.seconds(args, fallback: DCHControl.xrayTimeout)
+        let run = self.run, probe = self.version, path = state.dchPath, dir = s.key.dir
+        let sessionOnly = args["scope"] == .string("session")
+        return try await DCHControl.deadline(wait, DCHControl.timedOut("xray.search", wait)) {
+            let version = await Task.detached(priority: .userInitiated) { probe(path) }.value
+            guard let version, DchCommand.isAtLeast(version, XrayReader.searchMinimumDch) else {
+                return .failure(ControlError("needs dch \(DchCommand.versionString(XrayReader.searchMinimumDch))"))
+            }
+            let scoped = !sessionOnly && XraySearch.scoped(version), scope = scoped ? "project" : "session"
+            let a = ["--xray", name, "--search", "-"] + (scoped ? ["--scope", "project"] : []) + ["--json"]
+            let r = await run(path, a, dir, Data((query + "\n").utf8))
+            let out = r.out
+            let json = r.status == 0 ? await Task.detached(priority: .userInitiated) {
+                XraySearch.parse(out).map { DCHControl.searchJSON($0, scope: scope) }
+            }.value : nil
+            return DCHControl.searchAnswer(r.status, json, unreached: DCHControl.unreached(r.status, remote: false))
+        }
+    }
+
+    /// #2737: the ref card's stream parse (XrayRefStream) is still Prosper's (PA:AgentWindow/XrayRefCard.swift); until
+    /// it moves to ProsperDCH an engine names the session and refuses, running no dch.
+    @MainActor package func ref(_ args: [String: ControlJSON]) async throws -> ControlJSON {
+        _ = try DCHControl.xrayTarget(args, in: try sessions())
+        throw ControlError("xray.ref is not in the engine yet: its reader is still Prosper's")
     }
 
     /// `name`, trimmed; empty is refused (ControlSessions.required's text).

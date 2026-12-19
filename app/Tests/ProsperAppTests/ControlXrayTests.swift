@@ -1,5 +1,6 @@
 import XCTest
 import ProsperControl
+import ProsperEngine
 @testable import ProsperEngineKernel
 @testable import ProsperApp
 @testable import ProsperDCH
@@ -75,7 +76,7 @@ final class ControlXrayTests: XCTestCase {
 
     func registry() -> ControlRegistry {
         var r = ControlRegistry()
-        ControlRegistry.registerXray(&r)
+        DCHControl.registerXray(&r, port: AppDCHControlPort())   // #2737: defined in the engine, served by the app's port
         return r
     }
 

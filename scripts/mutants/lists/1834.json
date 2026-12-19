@@ -18,21 +18,21 @@
   },
   {
    "name": "M3-cwdExact",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
-   "old": "let s = st.sessions.first { std($0.cwd) == f } ?? st.sessions.first",
-   "new": "let s = st.sessions.first { _ in false } ?? st.sessions.first",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "let s = sessions.first { std($0.cwd) == f } ?? sessions.first",
+   "new": "let s = sessions.first { _ in false } ?? sessions.first",
    "expect": "killed"
   },
   {
    "name": "M4-clean",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "\"snippet\": clean(XraySearch.withoutLeadingEllipsis(h.snippet), snippetCap),",
    "new": "\"snippet\": .string(XraySearch.withoutLeadingEllipsis(h.snippet)),",
    "expect": "killed"
   },
   {
    "name": "M5-cap",
-   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "\"hits\": .array(s.hits.prefix(maxRows).map(hit)),",
    "new": "\"hits\": .array(s.hits.map(hit)),",
    "expect": "killed"

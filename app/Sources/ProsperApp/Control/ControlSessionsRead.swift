@@ -41,9 +41,10 @@ enum ControlSessionsRead {
     /// the last 256 KiB per call, nothing between calls). Rows put a recorder; they save and restore it.
     static var transcriptPRs: (_ path: String) -> [URL] = { PRLinks.inTranscript(path: $0) }
 
-    nonisolated static let states = ["idle", "needs-you", "ended"]
-    nonisolated static let defaultLines = 60, maxLines = 500
-    nonisolated static let screenMaxChars = 64 << 10
+    // #2737: sessions.wait's and sessions.screen's values are DCHControl's (ProsperEngine/Control); these names read them.
+    nonisolated static let states = DCHControl.states
+    nonisolated static let defaultLines = DCHControl.defaultLines, maxLines = DCHControl.maxLines
+    nonisolated static let screenMaxChars = DCHControl.screenMaxChars
     // #2736: the transcript read is DCHControl's (ProsperEngine/Control); these names read its values.
     nonisolated static let defaultLimit = DCHControl.defaultLimit, maxLimit = DCHControl.maxLimit
     /// Per entry and per reply: an agent reads a bounded answer whatever the transcript holds.
@@ -51,7 +52,7 @@ enum ControlSessionsRead {
     /// The tail opens on this last page; a `since` read reads at most `transcriptChunk` from there.
     nonisolated static let transcriptPage: UInt64 = DCHControl.transcriptPage
     nonisolated static let transcriptChunk = DCHControl.transcriptChunk
-    nonisolated static let readTimeout = DCHControl.readTimeout, waitTimeout = 30.0
+    nonisolated static let readTimeout = DCHControl.readTimeout, waitTimeout = DCHControl.waitTimeout
     nonisolated static let cancelled = DCHControl.cancelled
 
     /// Work counters the rows read: store changes a wait looked at, transcript lines decoded.
@@ -104,17 +105,8 @@ enum ControlSessionsRead {
 
     /// Whether `state` holds for the session now (`s` nil: no longer listed): {"reached": true, "state"} or
     /// {"ended": true} (it ended before `state`); nil: keep waiting. "idle" is idle or done, "needs-you" blocked.
-    nonisolated static func verdict(_ s: AgentSession?, _ state: String) -> ControlJSON? {
-        guard let s else {
-            return state == "ended" ? .object(["reached": .bool(true), "state": .string("ended")]) : .object(["ended": .bool(true)])
-        }
-        let reached = switch state {
-        case "needs-you": s.state == .blocked
-        case "ended": false
-        default: s.state == .idle || s.state == .done
-        }
-        return reached ? .object(["reached": .bool(true), "state": .string(word(s.state))]) : nil
-    }
+    /// #2737: DCHControl.verdict (shared with the engine's port).
+    nonisolated static func verdict(_ s: AgentSession?, _ state: String) -> ControlJSON? { DCHControl.verdict(s, state) }
 
     /// The session is found by name once (an unknown or ambiguous name is refused at once), then followed by its key
     /// through the store's own publisher: the current list first, then each change, until `state` holds, it ends, or
@@ -126,7 +118,7 @@ enum ControlSessionsRead {
         let state = ControlSessions.string(args, "state") ?? "idle"
         let changed = args["changed"] == .bool(true)
         let limit = try seconds(args, fallback: waitTimeout)
-        let late = "sessions.wait: the session was not \(state) within \(Int(limit.rounded(.up))) s (timeout); ask again"
+        let late = DCHControl.waitLate(state, limit)
         return try await within(limit, "sessions.wait", late: late) {
             let (found, cont) = AsyncStream.makeStream(of: ControlJSON.self, bufferingPolicy: .bufferingNewest(1))
             // @Published sends on willSet with the new value (as AgentWindowModel's sink): the value is used as given.
@@ -158,16 +150,9 @@ enum ControlSessionsRead {
         }
     }
 
+    /// #2737: DCHControl.screenText (shared with the engine's port).
     nonisolated static func screenText(_ data: Data?, name: String, lines: Int) -> Result<ControlJSON, ControlError> {
-        guard let data else { return .failure(ControlError("could not read \(name)'s screen: dch did not answer")) }
-        guard !data.isEmpty else { return .failure(ControlError("\(name) has no screen mirror (dch lite or too old)")) }
-        var rows = String(decoding: data.prefix(screenMaxChars * 4), as: UTF8.self)
-            .split(separator: "\n", omittingEmptySubsequences: false)
-        while let last = rows.last, last.allSatisfy({ $0 == " " || $0 == "\r" }) { rows.removeLast() }
-        let shown = rows.suffix(lines)
-        var text = shown.joined(separator: "\n")
-        if text.count > screenMaxChars { text = String(text.suffix(screenMaxChars)) }
-        return .success(.object(["name": .string(name), "lines": .number(Double(shown.count)), "text": .string(text)]))
+        DCHControl.screenText(data, name: name, lines: lines)
     }
 
     // MARK: - sessions.transcript
@@ -197,31 +182,5 @@ enum ControlSessionsRead {
 
     nonisolated static func describe(_ item: DecodedEntry.Item) -> (kind: String, text: String?, error: Bool)? {
         TranscriptReader.describe(item)   // #2726: moved to ProsperDCH, shared with TranscriptReader.entries
-    }
-}
-
-extension ControlRegistry {
-    /// #1840: wired in ControlRegistry.standard().
-    static func registerSessionsRead(_ r: inout ControlRegistry) {
-        let name = ControlArg(type: "string", required: true, summary: "the session's dch name or shown title")
-        // reply(to:) awaits runAsync; the synchronous run is never called for these (as registerXray's)
-        let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
-            throw ControlError("this command awaits its answer: send it through the control channel")
-        }
-        func timeout(_ d: Double) -> ControlArg { ControlArg(type: "number", summary: "seconds, 1 to 60, default \(Int(d))") }
-        r.register(ControlCommand(
-            name: "sessions.wait",
-            summary: "Wait until a session is idle, needs you, or ended: {reached, state}, {ended} when it ended first, an error on timeout. Pass changed:true right after sessions.say, or a still-idle session answers at once.",
-            args: ["name": name,
-                   "state": ControlArg(type: "string", allowed: ControlSessionsRead.states, summary: "idle when absent"),
-                   "changed": ControlArg(type: "boolean", summary: "true: ignore the current state, answer only after a later change"),
-                   "timeout": timeout(ControlSessionsRead.waitTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await ControlSessionsRead.wait(a) }))
-        r.register(ControlCommand(
-            name: "sessions.screen",
-            summary: "A session's visible terminal screen as text.",
-            args: ["name": name, "lines": ControlArg(type: "number", summary: "last lines, 60 when absent (1-500)"),
-                   "timeout": timeout(ControlSessionsRead.readTimeout)],
-            mutates: false, run: awaits, runAsync: { _, a in try await ControlSessionsRead.screen(a) }))
     }
 }

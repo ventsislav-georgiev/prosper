@@ -49,8 +49,9 @@ final class EngineControlTests: XCTestCase {
     func testAnEngineListingDCHRegistersExactlyTheDCHReads() {
         var withDCH = ControlRegistry()
         engine([.dch]).registerControlCommands(into: &withDCH)
-        XCTAssertEqual(withDCH.commands.keys.sorted(), ["sessions.get", "sessions.list", "sessions.transcript",
-                                                         "xray.chapters", "xray.memory", "xray.recap", "xray.tasks"])
+        XCTAssertEqual(withDCH.commands.keys.sorted(), ["sessions.get", "sessions.list", "sessions.screen", "sessions.transcript",
+                                                         "sessions.wait", "xray.chapters", "xray.memory", "xray.recap",
+                                                         "xray.ref", "xray.search", "xray.tasks"])
         XCTAssertEqual(withDCH.commands.keys.sorted(), DCHControl.names.sorted())
         XCTAssertTrue(withDCH.commands.values.allSatisfy { !$0.mutates }, "phase 2 moves reads only")
         var none = ControlRegistry()
@@ -140,6 +141,150 @@ final class EngineControlTests: XCTestCase {
         XCTAssertEqual(missing, .failure("no live session named nope (sessions.list lists them)"))
         let tr = await call(r, "sessions.transcript", ["name": .string("api")])
         XCTAssertEqual(tr, .failure("api has no transcript Prosper can read (not a Claude Code session dch mapped)"))
+        await e.stop()
+    }
+
+    // MARK: #2737: wait, screen, search and ref over the engine's own runs
+
+    /// A fake run: records each call and answers `answer` (never a dch, no process).
+    final class FakeRun: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [(path: String, args: [String], dir: String, stdin: String?)] = []
+        var answer: (status: Int32, out: Data) = (0, Data())
+        var calls: [[String]] { lock.withLock { seen.map(\.args) } }
+        var dirs: [String] { lock.withLock { seen.map(\.dir) } }
+        var paths: [String] { lock.withLock { seen.map(\.path) } }
+        var stdins: [String?] { lock.withLock { seen.map(\.stdin) } }
+        var run: DCHControl.Run {
+            { [self] path, args, dir, stdin in
+                lock.withLock {
+                    seen.append((path, args, dir, stdin.map { String(decoding: $0, as: UTF8.self) }))
+                    return answer
+                }
+            }
+        }
+    }
+
+    /// A started engine whose feed lists `sessions`, and a registry over its state with `fake`'s run and `version`.
+    private func started(_ sessions: [AgentSession], _ fake: FakeRun, version: [Int]? = [1, 110, 0]) async throws -> (Engine, ControlRegistry) {
+        let e = engine([.dch], sessions: sessions)
+        try await e.start()
+        var r = ControlRegistry()
+        DCHControl.register(&r, port: EngineDCHControlPort(state: e.controlState, run: fake.run, version: { _ in version }))
+        let deadline = Date().addingTimeInterval(10)
+        var listed = await call(r, "sessions.list")
+        while names(listed).count < sessions.count, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            listed = await call(r, "sessions.list")
+        }
+        return (e, r)
+    }
+
+    /// dch's search object (ControlXrayTests.searchAnswer's bytes): a bell in the snippet that the answer cleans.
+    static let searchAnswer = Data(#"""
+    {"schema":1,"sessions":[{"session":"api","hits":[{"who":"user","snippet":"… fix the login\u0007 retry","at":1794304801}]},
+    {"session":"api-qa","hits":[{"who":"assistant","snippet":"retry is done"}],"more":false}],"partial":false}
+    """#.utf8)
+
+    private func object(_ reply: ControlReply) -> [String: ControlJSON] {
+        guard case .object(let o)? = reply.result else { return [:] }
+        return o
+    }
+
+    /// Before start() the engine port's wait, screen, search and ref answer "dch is not started" and run nothing.
+    func testWaitScreenSearchAndRefAnswerNotStartedBeforeStart() async {
+        let fake = FakeRun()
+        var r = ControlRegistry()
+        DCHControl.register(&r, port: EngineDCHControlPort(state: EngineControlState(), run: fake.run, version: { _ in [1, 110, 0] }))
+        let wait = await call(r, "sessions.wait", ["name": .string("api")])
+        XCTAssertEqual(wait, .failure("dch is not started"))
+        let screen = await call(r, "sessions.screen", ["name": .string("api")])
+        XCTAssertEqual(screen, .failure("dch is not started"))
+        let search = await call(r, "xray.search", ["session": .string("api"), "query": .string("login")])
+        XCTAssertEqual(search, .failure("dch is not started"))
+        let ref = await call(r, "xray.ref", ["session": .string("api"), "path": .string("README.md")])
+        XCTAssertEqual(ref, .failure("dch is not started"))
+        XCTAssertEqual(fake.calls.count, 0)
+    }
+
+    /// xray.search over the engine's run: one scoped read in the session's socket dir, the text on stdin, answered as
+    /// the app answers (cleaned hits, the other session's group); scope "session" asks without --scope.
+    func testSearchRunsOneScopedReadOverTheEnginesRun() async throws {
+        let fake = FakeRun()
+        fake.answer = (0, Self.searchAnswer)
+        let (e, r) = try await started([session("api", cwd: "/Users/example/api")], fake)
+        let reply = await call(r, "xray.search", ["session": .string("api"), "query": .string("login")])
+        XCTAssertEqual(fake.calls, [["--xray", "api", "--search", "-", "--scope", "project", "--json"]])
+        XCTAssertEqual(fake.dirs, [Self.dir])
+        XCTAssertTrue(fake.paths.first?.hasPrefix("/") == true, "the started backend's dch (host.tools.dch): \(fake.paths)")
+        XCTAssertEqual(fake.stdins.first ?? nil, "login\n")
+        let o = object(reply)
+        XCTAssertEqual(o["scope"], .string("project"), "\(reply)")
+        guard case .array(let hits)? = o["hits"], case .object(let hit)? = hits.first else { await e.stop(); return XCTFail("\(reply)") }
+        XCTAssertEqual(hit["snippet"], .string("fix the login retry"))
+        let byCwd = await call(r, "xray.search", ["cwd": .string("/Users/example/api"), "query": .string("login"), "scope": .string("session")])
+        XCTAssertEqual(fake.calls.last, ["--xray", "api", "--search", "-", "--json"])
+        XCTAssertEqual(object(byCwd)["scope"], .string("session"))
+        await e.stop()
+    }
+
+    /// xray.search's refusals: a bad query and a dch below 1.84.0 run nothing; exit 1 and 6 read as the app reads them.
+    func testSearchRefusalsOverTheEnginesRun() async throws {
+        let fake = FakeRun()
+        let (e, r) = try await started([session("api")], fake, version: [1, 83, 0])
+        let short = await call(r, "xray.search", ["session": .string("api"), "query": .string("a")])
+        XCTAssertEqual(short, .failure(XraySearch.badQuery))
+        let old = await call(r, "xray.search", ["session": .string("api"), "query": .string("login")])
+        XCTAssertEqual(old, .failure("needs dch 1.84.0"))
+        XCTAssertEqual(fake.calls.count, 0)
+        await e.stop()
+        let fake2 = FakeRun()
+        fake2.answer = (1, Data())
+        let (e2, r2) = try await started([session("api")], fake2)
+        let one = await call(r2, "xray.search", ["session": .string("api"), "query": .string("login")])
+        XCTAssertEqual(one, .failure(XraySearch.cannotSearch))
+        fake2.answer = (6, Data())
+        let six = await call(r2, "xray.search", ["session": .string("api"), "query": .string("login")])
+        XCTAssertEqual(six, .failure(XraySearch.refused))
+        await e2.stop()
+    }
+
+    /// xray.ref over the engine: the target is resolved (exactly one of session or cwd), then refused by name; no dch runs.
+    func testRefResolvesTheTargetAndRefusesWithoutARun() async throws {
+        let fake = FakeRun()
+        let (e, r) = try await started([session("api")], fake)
+        let ref = await call(r, "xray.ref", ["session": .string("api"), "path": .string("README.md")])
+        XCTAssertEqual(ref, .failure("xray.ref is not in the engine yet: its reader is still Prosper's"))
+        let both = await call(r, "xray.ref", ["session": .string("api"), "cwd": .string("/Users/example/api"), "path": .string("README.md")])
+        XCTAssertEqual(both, .failure(DCHControl.oneTarget))
+        XCTAssertEqual(fake.calls.count, 0)
+        await e.stop()
+    }
+
+    /// sessions.screen over the engine's run: `--read <name>` in the session's dir, the last lines; a run that never
+    /// answered (-1) is "dch did not answer".
+    func testScreenReadsOverTheEnginesRun() async throws {
+        let fake = FakeRun()
+        fake.answer = (0, Data("one\ntwo\nthree\n   \n".utf8))
+        let (e, r) = try await started([session("api")], fake)
+        let reply = await call(r, "sessions.screen", ["name": .string("api"), "lines": .number(2)])
+        XCTAssertEqual(fake.calls, [["--read", "api"]])
+        XCTAssertEqual(fake.dirs, [Self.dir])
+        XCTAssertEqual(object(reply)["text"], .string("two\nthree"), "\(reply)")
+        fake.answer = (-1, Data())
+        let none = await call(r, "sessions.screen", ["name": .string("api")])
+        XCTAssertEqual(none, .failure("could not read api's screen: dch did not answer"))
+        await e.stop()
+    }
+
+    /// sessions.wait over the feed: an idle session has reached idle at once; needs-you is not reached and the wait
+    /// answers the timeout text.
+    func testWaitFollowsTheFeed() async throws {
+        let (e, r) = try await started([session("api")], FakeRun())
+        let idle = await call(r, "sessions.wait", ["name": .string("api")])
+        XCTAssertEqual(idle.result, .object(["reached": .bool(true), "state": .string("idle")]))
+        let blocked = await call(r, "sessions.wait", ["name": .string("api"), "state": .string("needs-you"), "timeout": .number(1)])
+        XCTAssertEqual(blocked, .failure(DCHControl.waitLate("needs-you", 1)))
         await e.stop()
     }
 

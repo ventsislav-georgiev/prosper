@@ -1,6 +1,7 @@
 import Foundation
 import ProsperControl
 import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 
 /// #1834: xray.search and xray.ref, read-only, for a live session named by `session` (its dch name or title) or `cwd`
@@ -18,20 +19,20 @@ enum ControlXray {
     /// The deadline's one-shot wait (no poll). Rows shorten it.
     static var sleep: @Sendable (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
 
-    static let oneTarget = "give exactly one of session or cwd"
+    // #2737: the texts, caps and the target, search and screen readings shared with the engine's port are DCHControl's
+    // (ProsperEngine/Control); these names read them.
+    static let oneTarget = DCHControl.oneTarget
     static let badRef = "Not a ref dch can look up"
     static let badLine = "line must be a whole number from 1"
-    static let badTimeout = "timeout must be from 1 to 60 seconds"
-    static func noSession(in cwd: String) -> String { "no live session works in \(cwd) (sessions.list lists them)" }
-    static func timedOut(_ cmd: String, _ s: Double) -> String {
-        "\(cmd): dch did not answer within \(Int(s.rounded(.up))) s (timeout); ask again or pass a larger timeout"
-    }
-    static let defaultTimeout = 20.0
-    static let maxTimeout = 60.0
+    static let badTimeout = DCHControl.badTimeout
+    static func noSession(in cwd: String) -> String { DCHControl.noSession(in: cwd) }
+    static func timedOut(_ cmd: String, _ s: Double) -> String { DCHControl.timedOut(cmd, s) }
+    static let defaultTimeout = DCHControl.xrayTimeout
+    static let maxTimeout = DCHControl.maxTimeout
     /// Caps on the reply: list rows and groups (each string is already capped by its parse or below).
-    nonisolated static let maxRows = 20
-    nonisolated static let maxGroups = 8
-    nonisolated static let snippetCap = 240
+    nonisolated static let maxRows = DCHControl.maxRows
+    nonisolated static let maxGroups = DCHControl.maxGroups
+    nonisolated static let snippetCap = DCHControl.snippetCap
 
     // MARK: the target
 
@@ -43,19 +44,16 @@ enum ControlXray {
         let name = ControlSessions.string(args, "session"), cwd = ControlSessions.string(args, "cwd")
         guard (name == nil) != (cwd == nil) else { throw ControlError(oneTarget) }
         let st = try ControlSessions.store()
-        let s = try name.map { try ControlSessions.session($0, in: st) } ?? working(in: cwd ?? "", st)
+        let s = try DCHControl.xrayTarget(args, in: st.sessions)   // #2737: shared with the engine's port
         guard let t = XrayRefLink.target(s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
         return (t, dch, XrayPanels.shared.requests.run(for: t, cold: XrayPanels.run))
     }
 
     /// A live session whose cwd is `folder` (first in the store's order), else one working below it.
     /// shortcut: the first such session; with scope "project" (the default) any one answers for the whole project.
+    /// #2737: DCHControl.working.
     static func working(in folder: String, _ st: AgentIslandStore) throws -> AgentSession {
-        func std(_ p: String) -> String { p.isEmpty ? "" : (p as NSString).standardizingPath }
-        let f = std(folder)
-        let s = st.sessions.first { std($0.cwd) == f } ?? st.sessions.first { f != "/" && std($0.cwd).hasPrefix(f + "/") }
-        guard let s, !f.isEmpty else { throw ControlError(noSession(in: folder)) }
-        return s
+        try DCHControl.working(in: folder, st.sessions)
     }
 
     static func timeout(_ args: [String: ControlJSON]) throws -> Double {
@@ -64,8 +62,8 @@ enum ControlXray {
         return t
     }
 
-    /// XrayPanelModel.unreached without a panel: exit 4 or 7, or a remote read's -1 (timed out dialling).
-    nonisolated static func unreached(_ status: Int32, remote: Bool) -> Bool { status == 4 || status == 7 || status == -1 && remote }
+    /// XrayPanelModel.unreached without a panel: exit 4 or 7, or a remote read's -1 (timed out dialling). #2737: DCHControl's.
+    nonisolated static func unreached(_ status: Int32, remote: Bool) -> Bool { DCHControl.unreached(status, remote: remote) }
 
     /// `work`'s answer, or the timeout's error once `seconds` pass first. Both are children of one group: the loser
     /// is cancelled there (a read's cancel SIGTERMs its dch, XrayPanels.run).
@@ -107,38 +105,13 @@ enum ControlXray {
     }
 
     /// takeSearch's reading of an answer (`json`: exit 0's, nil when it did not parse).
+    /// #2737: DCHControl.searchAnswer (shared with the engine's port).
     static func searchAnswer(_ status: Int32, _ json: ControlJSON?, unreached: Bool) -> Result<ControlJSON, ControlError> {
-        if unreached { return .failure(ControlError("host unreachable")) }
-        switch status {
-        case 1: return .failure(ControlError(XraySearch.cannotSearch))
-        case 6: return .failure(ControlError(XraySearch.refused))
-        case XrayPanels.overCap: return .failure(ControlError(XraySearch.tooLarge))
-        default: return json.map { .success($0) } ?? .failure(ControlError("The search failed"))
-        }
+        DCHControl.searchAnswer(status, json, unreached: unreached)
     }
 
-    nonisolated static func searchJSON(_ s: XraySearch, scope: String) -> ControlJSON {
-        func clean(_ t: String, _ max: Int) -> ControlJSON { .string(OutsideText.shown(t, max: max)) }
-        func hit(_ h: XraySearch.Hit) -> ControlJSON {
-            var o: [String: ControlJSON] = ["who": clean(h.who, XraySearch.wordCap),
-                                            "snippet": clean(XraySearch.withoutLeadingEllipsis(h.snippet), snippetCap),
-                                            "answer": .bool(h.answer)]
-            if let t = h.tool { o["tool"] = clean(t, 40) }
-            if let at = h.at { o["at"] = .number(at.timeIntervalSince1970) }
-            return .object(o)
-        }
-        let groups = s.others.prefix(maxGroups).map { g -> ControlJSON in
-            .object(["session": clean(g.session, 64), "hits": .array(g.hits.prefix(maxRows).map(hit)),
-                     "more": .bool(g.more || g.hits.count > maxRows)])
-        }
-        var o: [String: ControlJSON] = [
-            "scope": .string(scope), "hits": .array(s.hits.prefix(maxRows).map(hit)),
-            "sessions": .array(groups), "more": .bool(s.more || s.hits.count > maxRows || s.others.count > maxGroups),
-            "partial": .bool(s.partial),
-        ]
-        if let why = s.why { o["why"] = clean(why, XraySearch.wordCap) }
-        return .object(o)
-    }
+    /// #2737: DCHControl.searchJSON (shared with the engine's port).
+    nonisolated static func searchJSON(_ s: XraySearch, scope: String) -> ControlJSON { DCHControl.searchJSON(s, scope: scope) }
 
     // MARK: xray.ref
 
@@ -240,33 +213,3 @@ enum ControlXray {
     }
 }
 
-extension ControlRegistry {
-    static func registerXray(_ r: inout ControlRegistry) {
-        let target: [String: ControlArg] = [
-            "session": ControlArg(type: "string", summary: "a live session's dch name or title (or give cwd)"),
-            "cwd": ControlArg(type: "string", summary: "a project folder a live session works in (or give session)"),
-            "timeout": ControlArg(type: "number", summary: "seconds to wait for dch, 1 to 60, default 20"),
-        ]
-        // reply(to:) awaits runAsync; the synchronous run is never called for these
-        let awaits: @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) throws -> ControlJSON = { _, _ in
-            throw ControlError("this command awaits dch: send it through the control channel")
-        }
-        r.register(ControlCommand(
-            name: "xray.search",
-            summary: "Search a session's X-ray history (its project's other sessions too on dch 1.110.0+), as the X-ray drawer does.",
-            args: target.merging([
-                "query": ControlArg(type: "string", required: true, summary: "2 to 200 bytes, no control character"),
-                "scope": ControlArg(type: "string", allowed: ["project", "session"], summary: "default project"),
-            ]) { $1 },
-            mutates: false, run: awaits, runAsync: { _, args in try await ControlXray.search(args) }))
-        r.register(ControlCommand(
-            name: "xray.ref",
-            summary: "What a session and its project said about a ref (a file path, issue, term): definitions and mentions, as the X-ray ref card shows them.",
-            args: target.merging([
-                "path": ControlArg(type: "string", required: true, summary: "the ref, e.g. a file path"),
-                "line": ControlArg(type: "number", summary: "a line in that file, from 1"),
-                "fast": ControlArg(type: "boolean", summary: "true: the quick light answer when there is one (\"light\": true)"),
-            ]) { $1 },
-            mutates: false, run: awaits, runAsync: { _, args in try await ControlXray.ref(args) }))
-    }
-}
