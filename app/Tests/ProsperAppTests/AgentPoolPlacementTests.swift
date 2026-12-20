@@ -813,4 +813,69 @@ final class AgentPoolPlacementTests: XCTestCase {
         fresh.usage[orgB] = AgentPoolUsageSample(util: ["five_hour": 0, "seven_day": 0.9], at: t0 - 60)
         XCTAssertEqual(placeSeats(fresh), orgA, "sampled after the reset: nothing known, pace 1, A as before")
     }
+
+    // MARK: #2765: no sample at all (none since launch) and a passed weekly reset: the week rolled over all the same
+
+    /// An account with the weekly resets `resets` (claim -> epoch s) and no sample.
+    private func unsampled(_ resets: [String: Int], model: String? = opus, now: Double = t0) -> Double {
+        AgentPoolCore.weekPace(AgentPoolState.Account(id: "id-example-x", reset: resets), nil, model: model, now: now)
+    }
+
+    /// The reset passed two days ago and nothing was sampled since launch: the same empty new week as a sample from before
+    /// the reset gives (#2723), 1 / (5/7) = 1.4, not 1. The lowest claim decides as on the sampled path: opus's own
+    /// weekly passed eight days ago (six days left, 7/6) wins for opus, in either claim; haiku does not read it. An hour
+    /// of the new week left: 168, held at the ceiling.
+    func testNoSampleWithAPassedWeeklyResetIsTheRolledOverWeek() {
+        let r = Int(t0) - 2 * 86_400
+        let p = unsampled(["seven_day": r, "seven_day_opus": r])
+        XCTAssertTrue(p.isFinite)
+        XCTAssertGreaterThan(p, 1)
+        XCTAssertLessThanOrEqual(p, AgentPoolCore.weekPaceCeiling)
+        XCTAssertEqual(p, 1.4, accuracy: 1e-9)
+        XCTAssertEqual(p, pace(0.9, reset: r, at: t0 - 3 * 86_400), "the sampled roll for the same reset and now")
+        let both = ["seven_day": r, "seven_day_opus": Int(t0) - 8 * 86_400]
+        XCTAssertEqual(unsampled(both), 604_800.0 / 518_400, accuracy: 1e-9, "the lowest claim: 7/6")
+        XCTAssertEqual(unsampled(both, model: "claude-haiku-5"), 1.4, accuracy: 1e-9, "haiku reads seven_day only")
+        let first = ["seven_day": Int(t0) - 8 * 86_400, "seven_day_opus": r]
+        XCTAssertEqual(unsampled(first), 604_800.0 / 518_400, accuracy: 1e-9, "the lowest claim first in the order: 7/6, not 1.4")
+        XCTAssertEqual(unsampled(["seven_day": Int(t0) - 7 * 86_400 + 3_600]), AgentPoolCore.weekPaceCeiling, "168, held at 4")
+    }
+
+    /// No sample and nothing rolled over keeps the parent's 1: no account, no resets, only a passed five-hour reset, every
+    /// weekly reset still ahead, a non-finite clock.
+    func testNoSampleWithoutAPassedWeeklyResetStaysOne() {
+        XCTAssertEqual(AgentPoolCore.weekPace(nil, nil, model: opus, now: t0), 1, "no account")
+        XCTAssertEqual(unsampled([:]), 1, "no reset")
+        XCTAssertEqual(unsampled([AgentPoolCore.fiveHour: Int(t0) - 3_600]), 1, "the five-hour claim is not the week")
+    }
+
+    func testNoSampleWithTheWeeklyResetAheadStaysOne() {
+        XCTAssertEqual(unsampled(["seven_day": Int(t0) + 86_400, "seven_day_opus": Int(t0) + 86_400]), 1, "a reset ahead")
+        XCTAssertEqual(unsampled(["seven_day": Int(t0) + 1]), 1, "a second ahead")
+        XCTAssertEqual(unsampled(["seven_day": Int(t0) - 86_400], now: .nan), 1, "a NaN clock")
+        XCTAssertEqual(unsampled(["seven_day": Int(t0) - 86_400], now: .infinity), 1, "an infinite clock")
+    }
+
+    /// The reported fault after a relaunch: B (standard, 1 $/pt) took no reply since launch, so it has no sample; its
+    /// five-hour reset passed (its window reads 0) and its weekly one four days ago (three days of the new week left:
+    /// 7/3). A (premium, 5 $/pt) at 44% of its five-hour window, on pace, one live session: 0.56 x 5 / 2 = 1.4. Before,
+    /// B scored 1 x 1 and lost to A every time, so it was never sampled again; now 7/3 wins, and the pin.
+    func testUnsampledStandardSeatWhoseWeekRolledOverBeatsAPremiumSeatAt44Percent() {
+        let st = weekly(pool([orgA, orgB], rows: [orgA: row(cap: 1.25, util: 0.44), orgB: row(util: 0.3, reset: t0 - 60)],
+                             resets: [orgB: Int(t0) - 60], pins: sessions(1, on: orgA)),
+                        [orgA: Int(t0) + 432_000, orgB: Int(t0) - 4 * 86_400])
+        let usage = [orgA: sample(["five_hour": 0.44, "seven_day": 2.0 / 7])]
+        XCTAssertTrue(usage[orgB] == nil)
+        XCTAssertEqual(AgentPoolCore.weekPace(st.accounts[orgA], usage[orgA], model: opus, now: t0), 1, accuracy: 1e-9)
+        XCTAssertEqual(AgentPoolCore.weekPace(st.accounts[orgB], nil, model: opus, now: t0), 7.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: usage), orgB)
+        let r = AgentPoolCore.route(st, key: "sess-example-2/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(r.account, orgB)
+        XCTAssertFalse(r.followed)
+        XCTAssertEqual(r.state.pins["sess-example-2/"]?.account, orgB)
+        var ahead = st
+        ahead.accounts[orgB]?.reset["seven_day"] = Int(t0) + 259_200
+        XCTAssertEqual(AgentPoolCore.place(ahead, model: opus, exclude: [], now: t0, usage: usage), orgA,
+                       "B's weekly reset still ahead and no sample: pace 1, A as before")
+    }
 }

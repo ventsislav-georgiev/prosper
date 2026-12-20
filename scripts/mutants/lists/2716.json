@@ -76,6 +76,15 @@
    "expect": "killed",
    "filter": "AgentPoolPlacementTests",
    "note": "#2723: testPassedResetWithoutAnOlderUsableSampleStaysUnknown (a sample after the reset: 1 becomes 1.4), testRolledOverStandardWeekBeatsAPremiumWindowOnlyAbove20Percent"
+  },
+  {
+   "name": "pace-unsampled-rollover-skipped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolCore.swift",
+   "old": "if let left = reset[claim].flatMap({ newWeekLeft(since: Double($0), now: now) }) {",
+   "new": "if let left = Optional<Double>.none {",
+   "expect": "killed",
+   "filter": "AgentPoolPlacementTests",
+   "note": "#2765: testNoSampleWithAPassedWeeklyResetIsTheRolledOverWeek (1.4 becomes 1), testUnsampledStandardSeatWhoseWeekRolledOverBeatsAPremiumSeatAt44Percent"
   }
  ]
 }

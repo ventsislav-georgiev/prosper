@@ -379,23 +379,28 @@ package enum AgentPoolCore {
     /// #2556: how well `account`'s weekly windows will last, at most `weekPaceCeiling` (#2716; 1 before it): for each
     /// claim of `model` other than five_hour with a fresh sample (AgentPlanUsage.fresh: before its reset, or with no reset
     /// inside the window after the sample), the free share of the week (1 - used) over the share of the week still to run
-    /// (reset - now over seven days, at most 1; no reset: 1); the lowest of them and the ceiling. No fresh claim, or no
-    /// sample: 1 (nothing known). 1 = on pace; above 1 = under it, the allowance would expire unused; 0 or below = the
-    /// week is spent. A week that resets soon has little left to run, so its free share goes far: 94% used 50.7 h before
+    /// (reset - now over seven days, at most 1; no reset: 1); the lowest of them and the ceiling. No fresh or rolled-over
+    /// claim (#2723, #2765): 1 (nothing known). 1 = on pace; above 1 = under it, the allowance would expire unused; 0 or
+    /// below = the week is spent. A week that resets soon has little left to run, so its free share goes far: 94% used 50.7 h before
     /// the reset is 0.2, 65% used 47.7 h before it is 1.23, an empty week 24 h before it is 7, held at 4. Outside data:
     /// utils keeps each sample in 0...100 and fresh needs a finite clock and a reset after it, so `left` is above 0 and
     /// every quotient finite.
-    /// #2723: a claim whose recorded reset is at or before `now` with the sample taken before it rolled over since: it
-    /// counts as an empty week (pace 1 / the share of the new week still to run, at least 1) instead of nothing known, so
+    /// #2723: a claim whose recorded reset is at or before `now` with the sample taken before it (#2765: or with no sample
+    /// at all, as after a relaunch: the samples live in memory only) rolled over since: it counts as an empty week (pace 1 / the share of the new week still to run, at least 1) instead of nothing known, so
     /// the account can win a placement and be sampled again. A sample at or after the passed reset still knows nothing.
     /// The empty week is an assumption, not a reading (the account may have spent it outside the pool): the next sample
     /// or a 429 shun corrects it.
     package static func weekPace(_ account: AgentPoolState.Account?, _ sample: AgentPoolUsageSample?, model: String?, now: Double,
                          harness: any PoolHarness = ClaudeHarness()) -> Double {
-        guard let sample else { return 1 }
         let reset = account?.reset ?? [:]
         var pace = weekPaceCeiling, fresh = false
         for claim in harness.claims(for: model) where claim != fiveHour {
+            guard let sample else {
+                if let left = reset[claim].flatMap({ newWeekLeft(since: Double($0), now: now) }) {
+                    (pace, fresh) = (min(pace, 1 / left), true)
+                }
+                continue
+            }
             if let rolled = rolledOverLeft(claim, sample, reset: reset, now: now) {
                 (pace, fresh) = (min(pace, 1 / rolled), true)
                 continue
@@ -409,12 +414,19 @@ package enum AgentPoolCore {
     }
 
     /// #2723: the share of `claim`'s new week still to run when its week rolled over after `sample` was taken (a util in
-    /// 0...100, finite clocks, the recorded reset r at or before `now`, the sample before r), else nil. The next reset is
-    /// r + k weeks with the smallest k >= 1 after `now`, so the share is (week - (now - r) mod week) / week: the remainder
-    /// is under a week, so the share is in (0, 1] (above 0 as the next reset is after `now`) and 1 / share is finite.
+    /// 0...100, a finite sample clock, the sample before the recorded reset r, and `newWeekLeft`'s conditions), else nil.
     private static func rolledOverLeft(_ claim: String, _ sample: AgentPoolUsageSample, reset: [String: Int], now: Double) -> Double? {
-        guard let u = sample.util[claim], (0...100).contains(u), sample.at.isFinite, now.isFinite,
-              let r = reset[claim].map({ Double($0) }), r <= now, sample.at < r else { return nil }
+        guard let u = sample.util[claim], (0...100).contains(u), sample.at.isFinite,
+              let r = reset[claim].map({ Double($0) }), sample.at < r else { return nil }
+        return newWeekLeft(since: r, now: now)
+    }
+
+    /// #2723, #2765: the share of the week still to run when a week that reset at `r` (from an Int, so finite) rolled
+    /// over by `now` (finite, r at or before it), else nil. The next reset is r + k weeks with the smallest k >= 1 after
+    /// `now`, so the share is (week - (now - r) mod week) / week: the remainder is under a week, so the share is in (0, 1]
+    /// (above 0 as the next reset is after `now`) and 1 / share is finite.
+    private static func newWeekLeft(since r: Double, now: Double) -> Double? {
+        guard now.isFinite, r <= now else { return nil }
         let week = PoolPlanWindow.weekWindow
         return (week - (now - r).truncatingRemainder(dividingBy: week)) / week
     }
