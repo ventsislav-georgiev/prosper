@@ -101,7 +101,7 @@ class SincePlan(unittest.TestCase):
         names = lambda m: sorted(os.path.basename(p) for j in m["include"] for p in j["lists"].split())
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 0)), ["1.json"])  # Monday: no list % 7 == 0
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 1)), ["1.json", "15.json", "22.json", "8.json"])
-        # 2 jobs x 300 s: 1.json (changed, 240) first, 15.json (240) opens job 2, 22.json (12060) and 8.json are deferred.
+        # 2 jobs x 300 s: 1.json (changed, 240) first, 15.json (240) opens job 2, 22.json (12120) and 8.json are deferred.
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 300, 1)), ["1.json", "15.json"])
         self.assertEqual(names(run.plan("*.json", 1, self.r, base, 300, 1)), ["1.json"])  # changed first, slice deferred
 
