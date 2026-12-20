@@ -274,6 +274,8 @@ final class ControlXrayReadsTests: XCTestCase {
         ControlXray.sleep = { _ in try? await Task.sleep(nanoseconds: 50_000_000) }
         let r = await call("xray.memory", ["session": .string("api"), "timeout": .number(5)])
         XCTAssertEqual(r.error, ControlXray.timedOut("xray.memory", 5))
+        // The reply does not await the cancelled read (#2743): the fake sees the cancel on its next 2 ms poll.
+        for _ in 0..<1000 where fake.cancelled < 1 { try? await Task.sleep(nanoseconds: 2_000_000) }
         XCTAssertEqual(fake.cancelled, 1)
     }
 
