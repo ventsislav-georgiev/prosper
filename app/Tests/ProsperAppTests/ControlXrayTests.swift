@@ -268,6 +268,22 @@ final class ControlXrayTests: XCTestCase {
         XCTAssertTrue(fake.calls.last?.contains("box:qa") == true)
     }
 
+    /// #2770: the ref stream (each mention's Markdown runs with it) is parsed off main, for the light and the full
+    /// read (the app twin of EngineControlRefTests.testTheStreamIsParsedOffMain). The light read goes first: a cached
+    /// full answer would serve a fast ask. Red with the local parse on the main actor (R5b-app-parse-on-main-actor).
+    func testRefStreamIsParsedOffMain() async {
+        XrayPanels.lightFirst = { true }
+        (fake.light, fake.answer) = (Self.refStream, Self.refStream)
+        let (all, main) = (XrayRich.parses, XrayRich.mainParses)
+        let light = await call("xray.ref", with(["path": .string("src/a.swift"), "line": .number(12), "fast": .bool(true)]))
+        let full = await call("xray.ref", with(["path": .string("src/a.swift"), "line": .number(12)]))
+        XCTAssertEqual(object(light)["light"], .bool(true))
+        XCTAssertEqual(object(full)["light"], .bool(false))
+        XCTAssertEqual(fake.calls.count, 2, "a light read and a full read ran")
+        XCTAssertTrue(XrayRich.parses - all >= 2, "the mention was parsed")
+        XCTAssertEqual(XrayRich.mainParses, main, "no parse on main")
+    }
+
     /// Exit 2 is the card's "not a ref"; a remote's 6 its "no X-ray", 4 "host unreachable".
     func testRefRefusalsSayTheCardsWords() async {
         fake.status = 2

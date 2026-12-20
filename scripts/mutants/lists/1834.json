@@ -86,6 +86,14 @@
    "old": "if let a = cmd.runAsync { return try await a(registry, args) }",
    "new": "if let a = cmd.runAsync, false { return try await a(registry, args) }",
    "expect": "killed"
+  },
+  {
+   "name": "R5b-app-parse-on-main-actor",
+   "file": "app/Sources/ProsperApp/Control/ControlXray.swift",
+   "old": "            func parse(_ out: Data) async -> XrayRefStream {\n                await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value",
+   "new": "            @MainActor func parse(_ out: Data) async -> XrayRefStream {\n                XrayRefStream.parse(out)",
+   "expect": "killed",
+   "note": "#2770: the app twin of 2757's R5b: a main-actor parse grows XrayRich.mainParses in ControlXrayTests.testRefStreamIsParsedOffMain (the plain inline parse, as R5, is equivalent: a nonisolated async func runs on the global executor)"
   }
  ]
 }
