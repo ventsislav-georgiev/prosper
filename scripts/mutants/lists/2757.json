@@ -39,8 +39,16 @@
    "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
    "old": "await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value",
    "new": "XrayRefStream.parse(out)",
+   "expect": "survives",
+   "note": "equivalent (#2769): the local func parse is a nonisolated async func (no attribute, Swift 6 mode, no NonisolatedNonsendingByDefault), so even inline it runs on the global executor, not main; probes under R5: work closure main=true, local parse main=false, XrayRich.mainParses 0 over both reads. The test is not blind: the same func marked @MainActor fails testTheStreamIsParsedOffMain (mainParses 2). Revisit if the package adopts nonisolated(nonsending) by default"
+  },
+  {
+   "name": "R5b-parse-on-main-actor",
+   "file": "app/Sources/ProsperEngine/Control/DCHControl.swift",
+   "old": "            func parse(_ out: Data) async -> XrayRefStream {\n                await Task.detached(priority: .userInitiated) { XrayRefStream.parse(out) }.value",
+   "new": "            @MainActor func parse(_ out: Data) async -> XrayRefStream {\n                XrayRefStream.parse(out)",
    "expect": "killed",
-   "note": "testTheStreamIsParsedOffMain: XrayRich.mainParses grows"
+   "note": "#2769: pins the off-main parse R5 cannot (R5 is equivalent): a main-actor parse grows XrayRich.mainParses by 2 in testTheStreamIsParsedOffMain (local control run, tg2769a)"
   },
   {
    "name": "R6-lookups-setting-unread",
