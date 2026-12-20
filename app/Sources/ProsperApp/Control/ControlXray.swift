@@ -41,8 +41,6 @@ enum ControlXray {
         guard let dch = XrayPanels.dch() else {
             throw ControlError(XrayTabs.gate(XrayPanels.probed).refusal ?? "needs dch \(DchCommand.versionString(XrayTabs.minimumDch))")
         }
-        let name = ControlSessions.string(args, "session"), cwd = ControlSessions.string(args, "cwd")
-        guard (name == nil) != (cwd == nil) else { throw ControlError(oneTarget) }
         let st = try ControlSessions.store()
         let s = try DCHControl.xrayTarget(args, in: st.sessions)   // #2737: shared with the engine's port
         guard let t = XrayRefLink.target(s.key) else { throw ControlError("\(s.name) has no X-ray (dch reads its name as a flag)") }
