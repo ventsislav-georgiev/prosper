@@ -18,7 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.205.0 *(unreleased)*
+## v2.205.0
 
 - Agent Account Pool: a seat whose weekly limit reset while Prosper was not using it gets new sessions again after
   Prosper restarts, instead of sitting idle until that week's allowance expires. (#2765)
