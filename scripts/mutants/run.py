@@ -378,11 +378,17 @@ def changed_lists(files, root, since):
     return keep
 
 
-# Seconds per list (build + unmutated run) and per mutant, from the shard logs of the 2026-11-23 nightly (#1909: 51 fully
-# run lists took 43701 s, 8% over the old 100 + 85 per mutant; each shard was filled to 15000 s by estimate, so the last
-# lists got NOT RUN). EST_MUTANT_OF: lists (by number) whose observed per-mutant time is over 10% above the default.
-EST_LIST, EST_MUTANT = 60, 110
-EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 190, 1997: 860, 1959: 750}
+# Seconds per list (build + unmutated run: the first row of a list ran 109 s above that list's median row, mean 120) and
+# per mutant (median 117, mean 122, p90 180 over 397 non-first rows), measured on the 2026-12-20 nightly (run 50608756823:
+# all three shards overran 15000 s by 42-85 s and left 48 rows NOT RUN, the old 60 + 110 estimate was ~14% low) and on the
+# 2026-12-20 waves (runs 50641445037, 50648837799, 50657725647, 50661270023, 50663284390, 50680729443; 445 rows in all).
+# EST_MUTANT_OF: lists (by number) whose mean non-first row is over 10% above the default (>132 s, at least 2 such rows),
+# rounded up to 5 s; 1638, 1645, 1785, 1544, 896, 1570, 1997 and 1959 are from #1909 (2026-11-23), no new data.
+EST_LIST, EST_MUTANT = 120, 120
+EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,
+                 1026: 140, 1071: 135, 1242: 140, 1550: 140, 1563: 140, 1564: 145, 1566: 140, 1568: 150, 1623: 170,
+                 1625: 145, 1630: 140, 1860: 200, 2755: 200, 2756: 180, 2759: 190, 2760: 190, 2761: 145, 2762: 200,
+                 2764: 200}
 
 
 def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):

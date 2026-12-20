@@ -97,11 +97,11 @@ class SincePlan(unittest.TestCase):
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "slice")
         base = self.git("rev-parse", "HEAD").stdout.strip()
-        self.commit("app/Sources/A.swift", "a2")  # 1.json changed (185 s est); 1 % 7 = 1 too
+        self.commit("app/Sources/A.swift", "a2")  # 1.json changed (240 s est); 1 % 7 = 1 too
         names = lambda m: sorted(os.path.basename(p) for j in m["include"] for p in j["lists"].split())
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 0)), ["1.json"])  # Monday: no list % 7 == 0
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 1)), ["1.json", "15.json", "22.json", "8.json"])
-        # 2 jobs x 300 s: 1.json (changed, 185) first, 15.json (185) opens job 2, 22.json (8600) and 8.json are deferred.
+        # 2 jobs x 300 s: 1.json (changed, 240) first, 15.json (240) opens job 2, 22.json (12060) and 8.json are deferred.
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 300, 1)), ["1.json", "15.json"])
         self.assertEqual(names(run.plan("*.json", 1, self.r, base, 300, 1)), ["1.json"])  # changed first, slice deferred
 
@@ -147,9 +147,9 @@ class SincePlan(unittest.TestCase):
         self.commit_at("app/Sources/A.swift", "a", 1700000400)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
         # #1886: broken anchor, changed JSON, Tuesday's slice in file order (1.json, 57.json), then hunks newest first
-        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 185 * 6, 1)),
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 6, 1)),
                          ["50.json", "51.json", "1.json", "57.json", "53.json", "52.json"])
-        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 185 * 3, 1)), ["50.json", "51.json", "1.json"])
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["50.json", "51.json", "1.json"])
 
     def test_changed_lists_that_fill_capacity_leave_the_whole_slice_planned(self):
         for n, src in ((52, "R"), (53, "S"), (54, "T")):
@@ -159,10 +159,10 @@ class SincePlan(unittest.TestCase):
         self.add_list(64, "app/Sources/Z.swift", "z")
         self.commit_at("README.md", "x", 1700000000)
         base = self.git("rev-parse", "HEAD").stdout.strip()
-        for i, src in enumerate("RST"):  # three changed lists (rank 3), 185 s each, alone over the capacity
+        for i, src in enumerate("RST"):  # three changed lists (rank 3), 240 s each, alone over the capacity
             self.commit_at(f"app/Sources/{src}.swift", "a\nq\nb2\n", 1700000100 + i)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
-        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 185 * 3, 1)), ["1.json", "57.json", "64.json"])  # all 3 changed lists deferred
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["1.json", "57.json", "64.json"])  # all 3 changed lists deferred
 
 
 class FilterRegex(unittest.TestCase):
@@ -247,25 +247,25 @@ class Budget(unittest.TestCase):
 
     def test_plan_shard_count_follows_the_estimate(self):
         for i in range(4):
-            self.write_list(f"{i}.json", 6)  # 4 x (60 + 6 x 110) = 2880 s
-        self.assertEqual(len(run.plan("*.json", 8, self.tmp.name, None, 1500)["include"]), 2)
+            self.write_list(f"{i}.json", 6)  # 4 x (120 + 6 x 120) = 3360 s
+        self.assertEqual(len(run.plan("*.json", 8, self.tmp.name, None, 1700)["include"]), 2)
         self.assertEqual(len(run.plan("*.json", 8, self.tmp.name, None, 0)["include"]), 4)
         self.assertEqual(run.plan("*.json", 1, self.tmp.name, None, 100), {"include": []})  # all deferred, none planned
 
     def test_observed_per_mutant_time_overrides_the_default(self):
-        # #1909: 1247 took ~190 s a mutant on the nightly; at the default 110 s both lists (2 x 1160 s) would fit 2400 s.
+        # #2767: 1247 took ~210 s a mutant on the 12-20 nightly; at the default 120 s both lists (2 x 1320 s) would fit 2640 s.
         self.write_list("1247.json", 10)
         self.write_list("5.json", 10)
-        self.assertEqual(run.plan("*.json", 1, self.tmp.name, None, 2400), {"include": [{"shard": 0, "lists": "scripts/mutants/lists/1247.json"}]})
+        self.assertEqual(run.plan("*.json", 1, self.tmp.name, None, 2640), {"include": [{"shard": 0, "lists": "scripts/mutants/lists/1247.json"}]})
 
     def test_the_1123_nightly_shard_defers_what_it_could_not_run(self):
-        # #1909: that shard planned these 13 lists (mutants each) into 15000 s and ended with NOT RUN for 1840 (6), 1841, 1846.
+        # #1909: that shard planned these 13 lists (mutants each) into 15000 s at the old 60 + 110 a mutant (#2767: re-sized) and ended with NOT RUN for 1840 (6), 1841, 1846.
         for n, k in ((1544, 15), (1563, 15), (1565, 23), (1757, 9), (1786, 13), (1808, 10), (1809, 15), (1815, 6),
                      (1822, 11), (1834, 12), (1840, 15), (1841, 5), (1846, 11)):
             self.write_list(f"{n}.json", k)
         lists = run.plan("*.json", 1, self.tmp.name, None, 15000)["include"][0]["lists"].split()
         self.assertEqual([os.path.basename(f)[:4] for f in lists],
-                         ["1544", "1563", "1565", "1757", "1786", "1808", "1809", "1815", "1822", "1841"])  # 1834, 1840, 1846 deferred
+                         ["1544", "1563", "1565", "1757", "1786", "1808", "1809", "1815", "1841"])  # 1822, 1834, 1840, 1846 deferred (#2767: 1822 fit at 60 + 110 a mutant, not at 120 + 120)
 
     def test_tail_keeps_the_error_above_the_last_lines(self):
         out = run.tail("a.swift:1:2: error: no\n" + "\n".join(["warning"] * 50), 40)
