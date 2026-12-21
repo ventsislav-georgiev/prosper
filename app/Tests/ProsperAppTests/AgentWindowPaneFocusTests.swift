@@ -238,6 +238,13 @@ extension AgentWindowD1Tests {
             for (to, why) in [(second, "focus to web"), (first, "focus back to api")] {
                 m.focusPane(to)
                 XCTAssertEqual(m.layout.focused, to, why)
+                // The kept host view alone no longer tells (the controller's hostView() is reused across slots since
+                // #1782/#2272): pin the branch itself. Each terminal pane, focused or not, is one AgentPaneTerminalColumn.
+                for id in panes {
+                    let built = AgentPaneArea(model: m, scrolls: false).pane(id, compact: true)
+                    XCTAssertTrue(paneRiderFind(built, AgentPaneTerminalColumn.self) != nil,
+                                  "\(why): the \(id == to ? "focused" : "other") pane is drawn as the terminal column")
+                }
                 paneFocusDrain(host)   // the flip has drawn
                 let after = views()
                 XCTAssertEqual(after.count, 2, why)

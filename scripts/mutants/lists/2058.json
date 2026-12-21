@@ -1,6 +1,6 @@
 {
  "entry": "2058",
- "filter": "AgentWindowD1Tests/testAgentWindowNewSessionLaunch|AgentWindowD1Tests/testAgentWindowNewSessionTerminalReattachesAndTakesTheKeysWhenTheFormCloses",
+ "filter": "AgentWindowD1Tests/testAgentWindowNewSessionLaunch|AgentWindowD1Tests/testAgentWindowNewSessionTerminalReattachesAndTakesTheKeysWhenTheFormCloses|AgentWindowD1Tests/testNewSessionKeysComeBackWhenTheSlotLeavesAndReturnsInOnePass",
  "mutants": [
   {
    "name": "reveal-waits",

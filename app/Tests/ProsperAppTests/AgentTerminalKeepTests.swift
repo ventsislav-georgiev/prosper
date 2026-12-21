@@ -456,6 +456,33 @@ final class AgentTerminalKeepTests: XCTestCase {
         c.attach(nil)
     }
 
+    /// #1799: dch's exit check on its own, counted at the core's refocus hook (what activated() runs) instead of through a
+    /// view: only `--active` exiting 0 runs the restore hop for the shown client; exit 1 and a timeout run none. No window,
+    /// no view; the clients are fakes.
+    @MainActor
+    func testActiveToggleExitZeroAloneRunsTheRestoreHop() {
+        let rig = AgentTerminalTests.Rig(version: [1, 130, 0], keep: AgentTerminalController.keptSessions)
+        var runs: [(args: [String], done: @Sendable (Int32?) -> Void)] = []
+        var hops = 0
+        let c = rig.c, a = Self.key("api"), b = Self.key("api-qa")
+        c.passiveToggle = { r, done in runs.append((r.args, done)) }
+        c.core.refocus = { hops += 1 }
+        defer { c.attach(nil) }
+        c.attach(a)
+        rig.grid(100, 30)
+        c.attach(b)
+        c.attach(a)   // --passive api-qa, --active api
+        XCTAssertEqual(runs.last?.args, ["--active", "api", "--pid", "4001"])
+        guard let active = runs.last?.done else { return XCTFail("a's --active") }
+        active(1)
+        active(nil)
+        spin()
+        XCTAssertEqual(hops, 0, "exit 1 or timed out: no restore hop")
+        active(0)
+        spin()
+        XCTAssertEqual(hops, 1, "exit 0: one restore hop for the shown client")
+    }
+
     /// #1803: dch >= 1.135.0 drops a passive client's focus reports, so the restored view's focus-in never reached the
     /// program. A recorded `--active` that exits 0 hands libghostty one focus false then true (focusSent: what core.setFocus
     /// tells the view) for the still-shown client, only while its surface holds libghostty focus (#1656: key window,

@@ -176,6 +176,38 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #2058: the slot itself leaves the window and comes back in the same pass (no hold, so nothing is carried): the
+    /// terminal that left with the keys takes them back (the one-pass keysLeft). A main turn later it takes none.
+    @MainActor
+    func testNewSessionKeysComeBackWhenTheSlotLeavesAndReturnsInOnePass() {
+        for late in [false, true] {
+            let rig = AgentTerminalTests.Rig()
+            let c = rig.c
+            let size = NSRect(x: 0, y: 0, width: 800, height: 500)
+            let win = CaretWindow(contentRect: size, styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            let root = NSView(frame: size), slot = AgentTerminalHostSlot(frame: size)
+            root.addSubview(slot)
+            win.contentView = root
+            defer { c.attach(nil); win.contentView = nil; win.close() }
+            let v = AgentTerminalRepresentable.mount(c, in: slot)
+            XCTAssertTrue(win.makeFirstResponder(v))
+            slot.removeFromSuperview()
+            XCTAssertTrue(v.window == nil, "late \(late): the terminal left the window with its slot")
+            XCTAssertFalse(win.firstResponder === v, "late \(late): the keys left with it")
+            if late { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }   // a main turn: keysLeft is gone
+            root.addSubview(slot)
+            XCTAssertTrue(v.window === win, "late \(late): back in the window")
+            if late {
+                XCTAssertFalse(win.firstResponder === v, "a turn later: the terminal takes no keys")
+            } else {
+                XCTAssertTrue(win.firstResponder === v, "same pass: the keys back (has \(String(describing: win.firstResponder)))")
+            }
+            XCTAssertFalse(v.keysCarried, "late \(late): nothing carried")
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+    }
+
     /// #2272 r2 (QA v1053): SwiftUI parks its focus on the window's root hosting view (the X-ray drawer's .focusable(), or
     /// none) when the start's form field leaves a key window, so the hosting view, not the window, is first responder when
     /// the carried terminal lands: the keys still come back to it. A field the person focused after the start keeps them.
