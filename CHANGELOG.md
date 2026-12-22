@@ -22,12 +22,14 @@ tag from the now-released section and put it on the new top draft.
 
 - Prosper Remote messages (preview, off by default): Settings > Account has a switch to receive messages sent from the
   Prosper Remote app on your iPhone over the internet, and a default session for a message that names none. It works
-  once the Prosper server side is switched on and your version of the iPhone app can send them. (#2775, #2776, #2779)
+  once the Prosper server side is switched on and your version of the iPhone app can send them. A message to a working
+  session interrupts it if it is still working after 2 minutes; a message to a session waiting on a question cancels
+  that question, as Esc does. (#2775, #2776, #2779, #2782)
 - Agent control: a session can wait for those messages with `remote.wait` and answer with `remote.reply`. (#2780)
-- Agent control: when `sessions.model`, `sessions.effort`, `sessions.say` or `sessions.interrupt` is refused because the
-  session is relaunching, busy, working, waiting on a question or not in front, the reply now also has a short `code`
-  (`relaunching`, `busy`, `working`, `blocked`, `not_in_front`), so a script knows whether to try again. The error text
-  is still there. (#2785)
+- Agent control: when `sessions.model`, `sessions.effort`, `sessions.say` or `sessions.interrupt` is refused because
+  the session is relaunching, busy, working, waiting on a question or not in front, the reply now also has a short
+  `code` (`relaunching`, `busy`, `working`, `blocked`, `not_in_front`), so a script knows whether to try again. An
+  interrupt refused because the session is not working has no code. The error text is still there. (#2785)
 
 ### Engine
 
