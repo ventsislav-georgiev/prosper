@@ -18,7 +18,18 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.206.0 *(unreleased)*
+## v2.207.0 *(unreleased)*
+
+- Agent Sessions, the island and the phone show a Claude session's new model and effort right after a restart or a
+  switch, without waiting for its next answer (needs AgentKit 0.4.56 or later). (#2799)
+- Agent Sessions: the model and effort badges update right after a `/model` or `/effort` switch again with Claude Code
+  2.1.355. (#2797)
+- A new session or shell now starts even when a running session uses a newer dch than Prosper's. Restart, Resume, Stop,
+  End and Message still wait for the newer dch. (#2803)
+- Agent control: an agent can open a session beside another one with `layout.beside`, without moving your focus,
+  selection or typing. Undo puts the view back as it was. (#2789)
+
+## v2.206.0
 
 - Prosper Remote messages (preview, off by default): Settings > Account has a switch to receive messages sent from the
   Prosper Remote app on your iPhone over the internet, and a default session for a message that names none. It works
