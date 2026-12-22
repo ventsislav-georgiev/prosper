@@ -1,5 +1,8 @@
+import Combine
 import Foundation
 import ProsperControl
+import ProsperDCH
+import ProsperEngine
 import ProsperEngineKernel
 
 /// #1863: other machines over the control channel: remote.list (the hosts and their sessions and History records as
@@ -62,6 +65,143 @@ enum ControlRemote {
         guard let r = hits.first else { throw ControlError("no History record \(name) from \(host) (remote.list lists them)") }
         return try ControlSessions.resume(["id": .string(ControlSessions.recordID(r))])
     }
+
+    // MARK: - Prosper Remote messages: remote.wait and remote.reply (#2780, design 3.5)
+
+    static let waitNeedsSession = "remote.wait needs DCH_SESSION: run it inside a dch session"
+    static let replyNeedsSession = "remote.reply needs DCH_SESSION"
+    static let channelOff = "Prosper Remote messages are off: turn them on in Settings > Account"
+    static let notSignedIn = "not signed in"
+    static let replyMax = 8000
+    static let tooLong = "text is longer than 8000 bytes"
+    static let timeoutRange: ClosedRange<Double> = 1...60
+    static let defaultTimeout: Double = 50
+    static func noLiveSession(_ n: String) -> String { "no live session named \(n)" }
+    static func waitBusy(_ n: String) -> String { "another remote.wait is already waiting for \(n)" }
+    static func notDelivered(_ id: String, _ n: String) -> String { "no message \(id) was delivered to \(n)" }
+
+    /// Every read the two commands make; tests swap it whole (nothing here is live under XCTest then).
+    @MainActor struct Channel {
+        var client: @MainActor () -> ChannelClient
+        var delivery: @MainActor () -> ChannelDelivery
+        /// The live local sessions; nil: the island is off.
+        var sessions: @MainActor () -> [AgentSession]?
+        /// Calls `fire` when the session (by key) leaves the live list; returns its cancel.
+        var watchEnd: @MainActor (AgentSessionKey, @escaping @MainActor () -> Void) -> @MainActor () -> Void
+        var sleep: @MainActor (TimeInterval) async -> Void
+
+        static var live: Channel { Channel(
+            client: { ChannelClient.shared },
+            delivery: { ChannelDelivery.shared },
+            sessions: { (try? ControlSessions.store())?.sessions },
+            watchEnd: { key, fire in
+                guard let st = try? ControlSessions.store() else { fire(); return {} }
+                let sub = st.$sessions.sink { list in
+                    MainActor.assumeIsolated { if !list.contains(where: { $0.key == key }) { fire() } }
+                }
+                return { sub.cancel() }
+            },
+            sleep: { try? await Task.sleep(nanoseconds: UInt64(max(0, $0) * 1_000_000_000)) }) }
+    }
+
+    static var channel = Channel.live
+
+    /// The caller's dch name (the request's `from`, its DCH_SESSION); nil outside a dch session.
+    static func caller(_ from: String?) -> String? {
+        guard let n = from?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty else { return nil }
+        return n
+    }
+
+    /// The channel is on and signed in.
+    static func ready(_ c: ChannelClient) throws {
+        guard c.enabled else { throw ControlError(channelOff) }
+        guard c.credentials() != nil, c.statusLine != ChannelClient.signedOutLine else { throw ControlError(notSignedIn) }
+    }
+
+    /// The caller's live local session, by its exact dch name (F12's first step: DCH_SESSION is a name, not a title).
+    static func live(_ name: String, _ env: Channel) throws -> AgentSession {
+        guard let s = (env.sessions() ?? []).first(where: { $0.name == name }) else { throw ControlError(noLiveSession(name)) }
+        return s
+    }
+
+    static func answer(_ rows: [ChannelDeliveredRow], next: Int) -> ControlJSON {
+        .object(["messages": .array(rows.map(\.json)), "next": .number(Double(rows.last?.seq ?? next))])
+    }
+
+    /// remote.wait: the caller's messages after `after` from the delivered log at once, else the next message handed
+    /// to this wait (ChannelDelivery.beginWait), else {timeout: true, next} after `timeout` seconds. One wait per session.
+    static func wait(_ args: [String: ControlJSON], from: String?) async throws -> ControlJSON {
+        let env = channel
+        guard let name = caller(from) else { throw ControlError(waitNeedsSession) }
+        let client = env.client()
+        try ready(client)
+        let s = try live(name, env)
+        var timeout = defaultTimeout
+        if case .number(let t)? = args["timeout"] {
+            guard timeoutRange.contains(t) else { throw ControlError("timeout must be 1 to 60 seconds") }
+            timeout = t
+        }
+        var after: Int?
+        if case .number(let a)? = args["after"] {
+            guard a.isFinite, a >= 0, a < 1e15, a == a.rounded() else { throw ControlError("after must be a seq from an earlier reply's next") }
+            after = Int(a)
+        }
+        let log = client.delivered
+        if let after {
+            let rows = log.rows(session: s.name, after: after)
+            if !rows.isEmpty { return answer(rows, next: after) }
+        }
+        let delivery = env.delivery()
+        guard let w = delivery.beginWait(s.key) else { throw ControlError(waitBusy(name)) }
+        let stopWatch = env.watchEnd(s.key) { delivery.endWait(w, .sessionEnded) }
+        let timer = Task { @MainActor in
+            await env.sleep(timeout)
+            if !Task.isCancelled { delivery.endWait(w, .timedOut) }
+        }
+        let end = await withTaskCancellationHandler {
+            await withCheckedContinuation { w.once.wait($0) }
+        } onCancel: {
+            Task { @MainActor in delivery.endWait(w, .cancelled) }
+        }
+        timer.cancel()
+        stopWatch()
+        // Whatever ended it, the slot is free (a hand-off cleared it already).
+        delivery.endWait(w, .cancelled)
+        switch end ?? .timedOut {
+        case .message(let row): return answer([row], next: row.seq)
+        case .timedOut: return .object(["timeout": .bool(true), "next": .number(Double(max(after ?? 0, log.lastSeq(session: s.name))))])
+        case .sessionEnded: throw ControlError(noLiveSession(name))
+        case .stopped: throw ControlError(channelOff)
+        case .cancelled: throw CancellationError()
+        }
+    }
+
+    /// remote.reply: the caller's text to the operator's phone (kind reply, design 4.3). With `to`, the id must be in
+    /// the caller's delivered log (the forgery check, 2.2); without, the reply is unprompted.
+    static func reply(_ args: [String: ControlJSON], from: String?) async throws -> ControlChange {
+        let env = channel
+        guard let name = caller(from) else { throw ControlError(replyNeedsSession) }
+        let client = env.client()
+        try ready(client)
+        let s = try live(name, env)
+        let to = ControlSessions.string(args, "to")
+        if let to, !client.delivered.contains(id: to, session: s.name) { throw ControlError(notDelivered(to, name)) }
+        if case .string(let raw)? = args["text"], raw.utf8.count > replyMax { throw ControlError(tooLong) }
+        let text = try ControlSessionsTalk.text(args)
+        var body: [String: Any] = ["session": ChannelDelivery.ref(s), "text": text, "unprompted": to == nil]
+        if let to { body["to"] = to }
+        guard let sent = await client.send("reply", body: body) else {
+            throw ControlError("the reply could not be saved on this Mac: nothing was sent")
+        }
+        let result: ControlJSON
+        switch sent.outcome {
+        case .sent: result = .object(["id": .string(sent.id), "sent": .bool(true)])
+        case .queued: result = .object(["id": .string(sent.id), "queued": .bool(true)])
+        case .refused(let status): throw ControlError("the server refused the reply (HTTP \(status))")
+        }
+        return ControlChange(summary: "\(s.title): \(text)", result: result, verb: "sent", object: "Prosper Remote reply",
+                             target: s.title, body: text)
+    }
 }
 
 extension ControlRegistry {
@@ -74,5 +214,27 @@ extension ControlRegistry {
             "host": ControlArg(type: "string", required: true, summary: "the host, from remote.list"),
             "name": ControlArg(type: "string", required: true, summary: "the record's name on that host, from remote.list's history"),
         ]) { _, a in try ControlRemote.resume(a) })
+        // #2780 (design 3.5): read the operator's Prosper Remote messages and answer them, as the calling session.
+        r.register(ControlCommand(name: "remote.wait",
+                                  summary: "Wait for the next Prosper Remote messages addressed to the calling session (its DCH_SESSION): {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session.",
+                                  args: [
+                                      "after": ControlArg(type: "number", summary: "a seq from an earlier reply's next; messages after it. Absent: only messages that arrive during the call"),
+                                      "timeout": ControlArg(type: "number", summary: "seconds, 1 to 60, default 50"),
+                                  ], mutates: false,
+                                  run: { _, _ in throw ControlError("remote.wait waits for a message: send it through the control channel") },
+                                  runAsync: { reg, a in try await ControlRemote.wait(a, from: reg.from) }))
+        // OQ-2773: a change, so it is refused while "Let agents control Prosper" is off.
+        r.register(ControlCommand(name: "remote.reply",
+                                  summary: "Send text to the operator's Prosper Remote app, as the calling session: {id, sent: true}, or {id, queued: true} when the server is unreachable (sent later, in order). Pass to: the message id you were given.",
+                                  args: [
+                                      "to": ControlArg(type: "string", summary: "the message id from the header; absent: an unprompted message"),
+                                      "text": ControlArg(type: "string", required: true, summary: "the reply, at most 8,000 UTF-8 bytes; line breaks and tabs allowed, no other control characters"),
+                                  ], mutates: true,
+                                  run: { _, _ in throw ControlError("remote.reply waits for its post: send it through the control channel") },
+                                  runAsync: { reg, a in
+                                      let c = try await ControlRemote.reply(a, from: reg.from)
+                                      reg.changeLog?.record(command: "remote.reply", change: c, sender: reg.sender)
+                                      return c.result
+                                  }))
     }
 }

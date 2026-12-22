@@ -35,6 +35,22 @@ struct ChannelMessage: Equatable, Sendable {
 @MainActor
 protocol ChannelDelivering: AnyObject {
     func deliver(_ message: ChannelMessage, client: ChannelClient)
+    /// #2780: the client stopped (switch off, sign-out, a halt): every pending remote.wait ends.
+    func channelStopped()
+}
+
+extension ChannelDelivering {
+    func channelStopped() {}
+}
+
+/// #2780: how an up post the caller waits on ended (remote.reply's answer).
+enum ChannelSendOutcome: Equatable, Sendable {
+    /// The relay took it (2xx).
+    case sent
+    /// Still in the outbox: the client is not running, or the relay was unreachable; it goes later, in order.
+    case queued
+    /// The relay refused it for good (a final 4xx): the outbox dropped it.
+    case refused(Int)
 }
 
 /// The down envelope (design 4.1). `email` is the account the relay stored it for (design 2.1 rule 6).
@@ -128,6 +144,10 @@ final class ChannelClient: ObservableObject {
     let defaults: UserDefaults
     let center: NotificationCenter
     var stateURL: URL { dir.appending(path: "state.json") }
+    /// #2780: every message delivered to a session (via say or wait), sealed beside state.json (delivered.json).
+    let delivered: ChannelDeliveredLog
+    /// #2780: callers of `send` waiting on their item, by client_id.
+    private var sendWaiters: [String: CheckedContinuation<ChannelSendOutcome, Never>] = [:]
 
     // MARK: - State
 
@@ -161,6 +181,8 @@ final class ChannelClient: ObservableObject {
         self.defaults = defaults
         self.center = center
         self.enabled = defaults.bool(forKey: Self.enabledKey)
+        self.delivered = ChannelDeliveredLog(url: dir.appending(path: "delivered.json"))
+        delivered.now = { [weak self] in self?.now() ?? Date() }
     }
 
     deinit {
@@ -300,6 +322,9 @@ final class ChannelClient: ObservableObject {
         if let wakeToken { wakeCenter?.removeObserver(wakeToken) }
         wakeToken = nil
         wakeCenter = nil
+        // #2780: a reply waiting on its post stays in the outbox (sent at the next start); its caller hears queued.
+        answerSends(.queued)
+        delivery?.channelStopped()
     }
 
     private func observe() {
@@ -413,6 +438,7 @@ final class ChannelClient: ObservableObject {
         guard !running else { return }
         try? FileManager.default.removeItem(at: stateURL)
         state = ChannelState()
+        delivered.clear()
         defaults.removeObject(forKey: Self.pendingDisableKey)
         statusLine = nil
     }
@@ -603,6 +629,34 @@ final class ChannelClient: ObservableObject {
         return true
     }
 
+    /// #2780 (remote.reply): `post`, then waits for that item's own end: sent (2xx), refused (a final 4xx, dropped),
+    /// or queued (the client is not running, a post failed, or the client stopped). nil: an unknown kind, or the outbox
+    /// could not be written. The id is the item's client_id (the relay's id is not known while it is queued).
+    func send(_ kind: String, body: [String: Any]) async -> (id: String, outcome: ChannelSendOutcome)? {
+        guard Self.upKinds.contains(kind) else { return nil }
+        let item = Self.item(kind, body: body, now: now())
+        var next = state
+        next.outbox.append(item)
+        guard writeState(next, stateURL) else { return nil }
+        state = next
+        guard running, enrolled, credentials() != nil else { return (item.clientID, .queued) }
+        let outcome = await withCheckedContinuation { c in
+            sendWaiters[item.clientID] = c
+            flush()
+        }
+        return (item.clientID, outcome)
+    }
+
+    private func answerSend(_ clientID: String, _ outcome: ChannelSendOutcome) {
+        sendWaiters.removeValue(forKey: clientID)?.resume(returning: outcome)
+    }
+
+    private func answerSends(_ outcome: ChannelSendOutcome) {
+        let all = sendWaiters
+        sendWaiters = [:]
+        for c in all.values { c.resume(returning: outcome) }
+    }
+
     /// Sends the outbox head; one post in flight at a time, so the relay sees them in order.
     func flush() {
         guard running, enrolled, !posting, let head = state.outbox.first, let creds = credentials() else { return }
@@ -627,6 +681,7 @@ final class ChannelClient: ObservableObject {
         var next = state
         if next.outbox.first == head { next.outbox.removeFirst() }
         if writeState(next, stateURL) { state = next } else { return postFailed() }
+        answerSend(head.clientID, (200..<300).contains(status) ? .sent : .refused(status))
         postFailures = 0
         // Up traffic opens the fast window too: the answer to a reply comes sooner than the idle pull.
         lastTraffic = now()
@@ -635,6 +690,8 @@ final class ChannelClient: ObservableObject {
     }
 
     private func postFailed() {
+        // #2780: unreachable (or the write failed): every waiting reply stays in the outbox and its caller hears queued.
+        answerSends(.queued)
         postFailures = min(postFailures + 1, 6)
         postCancel?()
         let gen = generation
@@ -656,7 +713,13 @@ final class ChannelClient: ObservableObject {
     }
 
     static func seal(_ state: ChannelState, to url: URL) -> Bool {
-        guard let plain = try? JSONEncoder().encode(state), let blob = SyncCrypto.encrypt(plain) else { return false }
+        guard let plain = try? JSONEncoder().encode(state) else { return false }
+        return sealData(plain, to: url)
+    }
+
+    /// #2780: `plain` sealed (SyncCrypto) to `url`, dir 0700, file 0600; state.json and delivered.json both go here.
+    static func sealData(_ plain: Data, to url: URL) -> Bool {
+        guard let blob = SyncCrypto.encrypt(plain) else { return false }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         guard (try? blob.write(to: url, options: [.atomic])) != nil else { return false }

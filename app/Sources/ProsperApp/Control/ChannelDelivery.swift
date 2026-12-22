@@ -6,7 +6,9 @@
 // more is posted, and the next start answers the id `prosper_restarted` (ChannelClient.enroll, failure row 14).
 // Delivery is at most once: an unclear end is a receipt, never a second typing.
 //
-// The remote.wait hand-off (3.2's first row, 3.5) is #2780: `pendingWait` is its seam and answers false until then.
+// #2780: the remote.wait hand-off (3.2's first row, 3.5): a session's pending wait (`waits`, one per session) takes its
+// next message instead of the typing, and every delivered message is recorded in the client's delivered log.
+// `Env.pendingWait` stays a test override (it answers false live).
 // Every store read, say, dismiss, prompt read, interrupt, wait and sleep goes through `Env`; tests swap all of it.
 
 import Combine
@@ -24,9 +26,126 @@ protocol ChannelDeliverySink: AnyObject {
     var defaultSession: String { get set }
     @discardableResult func post(_ kind: String, body: [String: Any]) -> Bool
     func finished(id: String)
+    /// #2780: where a delivered message is recorded (remote.wait's `after`, remote.reply's forgery check); nil: nowhere.
+    var log: ChannelDeliveredLog? { get }
 }
 
-extension ChannelClient: ChannelDeliverySink {}
+extension ChannelDeliverySink {
+    var log: ChannelDeliveredLog? { nil }
+}
+
+extension ChannelClient: ChannelDeliverySink {
+    var log: ChannelDeliveredLog? { delivered }
+}
+
+/// #2780: one message as delivered to a session (via say or wait): remote.wait's message shape plus the session and
+/// when it was delivered (the 7-day retention).
+struct ChannelDeliveredRow: Codable, Equatable, Sendable {
+    let id: String
+    let seq: Int
+    /// The session's dch name.
+    let session: String
+    let header: String
+    let text: String
+    /// The operator's origin time (unix s).
+    let sentAt: Int
+    /// When it was delivered here (unix s).
+    let at: Int
+
+    var json: ControlJSON {
+        .object(["id": .string(id), "seq": .number(Double(seq)), "header": .string(header), "text": .string(text),
+                 "sent_at": .number(Double(sentAt))])
+    }
+
+    /// Whole seconds of an outside time; 0 for a value Int cannot hold (NaN, infinite, out of range).
+    nonisolated static func seconds(_ t: Double) -> Int {
+        guard t.isFinite, abs(t) < 1e15 else { return 0 }
+        return Int(t)
+    }
+}
+
+/// #2780: the delivered log (design 3.5): the last 7 days, at most 1000 rows, sealed beside state.json like it
+/// (ChannelClient.sealData) so it survives a relaunch; cleared with the channel state on sign-out (clearState).
+@MainActor
+final class ChannelDeliveredLog {
+    static let maxRows = 1000
+    static let maxAge: TimeInterval = 7 * 86400
+
+    let url: URL
+    var now: @MainActor () -> Date = { Date() }
+    /// Writes the sealed plain bytes; false when nothing was written. Tests swap it.
+    var write: @MainActor (Data, URL) -> Bool = { ChannelClient.sealData($0, to: $1) }
+    private var loaded: [ChannelDeliveredRow]?
+
+    init(url: URL) { self.url = url }
+
+    /// Read once, on first use (a relaunch reads the file).
+    private var rows: [ChannelDeliveredRow] {
+        get {
+            if let loaded { return loaded }
+            let read = (try? Data(contentsOf: url)).flatMap { SyncCrypto.decrypt($0) }
+                .flatMap { try? JSONDecoder().decode([ChannelDeliveredRow].self, from: $0) } ?? []
+            loaded = read
+            return read
+        }
+        set { loaded = newValue }
+    }
+
+    /// The rows inside the retention, oldest first.
+    private func kept() -> [ChannelDeliveredRow] {
+        let cutoff = ChannelDeliveredRow.seconds(now().timeIntervalSince1970 - Self.maxAge)
+        return Array(rows.filter { $0.at >= cutoff }.suffix(Self.maxRows))
+    }
+
+    func record(_ row: ChannelDeliveredRow) {
+        var next = kept()
+        next.append(row)
+        if next.count > Self.maxRows { next.removeFirst(next.count - Self.maxRows) }
+        rows = next
+        if let plain = try? JSONEncoder().encode(next) { _ = write(plain, url) }
+    }
+
+    /// The session's rows with a seq above `after`, in seq order.
+    func rows(session: String, after: Int) -> [ChannelDeliveredRow] {
+        kept().filter { $0.session == session && $0.seq > after }.sorted { $0.seq < $1.seq }
+    }
+
+    func contains(id: String, session: String) -> Bool {
+        kept().contains { $0.id == id && $0.session == session }
+    }
+
+    /// The highest seq delivered to the session, 0 when none.
+    func lastSeq(session: String) -> Int {
+        kept().filter { $0.session == session }.map(\.seq).max() ?? 0
+    }
+
+    var count: Int { kept().count }
+
+    func clear() {
+        rows = []
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// #2780: how a pending remote.wait ended.
+enum ChannelWaitEnd: Equatable, Sendable {
+    case message(ChannelDeliveredRow)
+    case timedOut
+    /// The session ended mid-wait.
+    case sessionEnded
+    /// The client stopped (switch off, sign-out, a halt).
+    case stopped
+    /// The caller went away (its task was cancelled).
+    case cancelled
+}
+
+/// #2780: one pending remote.wait; the first end given wins.
+@MainActor
+final class ChannelWait {
+    let key: AgentSessionKey
+    let once = ControlSessionsTalk.Once<ChannelWaitEnd>()
+    init(key: AgentSessionKey) { self.key = key }
+}
 
 @MainActor
 final class ChannelDelivery: ChannelDelivering {
@@ -121,6 +240,44 @@ final class ChannelDelivery: ChannelDelivering {
     private(set) var draining: Set<AgentSessionKey> = []
     /// The drain tasks by session; tests await them.
     private(set) var tasks: [AgentSessionKey: Task<Void, Never>] = [:]
+    /// #2780: the pending remote.wait of each session (one per session).
+    private(set) var waits: [AgentSessionKey: ChannelWait] = [:]
+
+    // MARK: - remote.wait (design 3.2's first row, 3.5)
+
+    /// Registers the session's wait; nil when another is already pending for it.
+    func beginWait(_ key: AgentSessionKey) -> ChannelWait? {
+        guard waits[key] == nil else { return nil }
+        let w = ChannelWait(key: key)
+        waits[key] = w
+        return w
+    }
+
+    /// Ends `w` (its slot is freed) unless a message or another end came first.
+    func endWait(_ w: ChannelWait, _ end: ChannelWaitEnd) {
+        if waits[w.key] === w { waits[w.key] = nil }
+        w.once.give(end)
+    }
+
+    func channelStopped() {
+        for w in Array(waits.values) { endWait(w, .stopped) }
+    }
+
+    /// Hands the message to the session's pending wait (which then ends); false when none is pending.
+    private func handToWait(_ s: AgentSession, _ job: Job, header: String) -> Bool {
+        guard let w = waits[s.key] else { return false }
+        waits[s.key] = nil
+        let row = deliveredRow(s, job, header: header)
+        job.sink.log?.record(row)
+        w.once.give(.message(row))
+        return true
+    }
+
+    private func deliveredRow(_ s: AgentSession, _ job: Job, header: String) -> ChannelDeliveredRow {
+        ChannelDeliveredRow(id: job.message.id, seq: job.message.seq, session: s.name, header: header, text: job.text,
+                            sentAt: ChannelDeliveredRow.seconds(job.message.originTS),
+                            at: ChannelDeliveredRow.seconds(env.now().timeIntervalSince1970))
+    }
 
     // MARK: - Entry
 
@@ -252,7 +409,10 @@ final class ChannelDelivery: ChannelDelivering {
             // Rows 5 and 14: the session is followed by its key; gone is no_such_session, never a reroute.
             guard let s = (env.sessions() ?? []).first(where: { $0.key == job.key }) else { return gone(m, job: job) }
             let header = Self.header(id: m.id, originTS: m.originTS)
-            if env.pendingWait(s, m, header) { return receipt(m, "delivered", via: "wait", session: s) }
+            // 3.2's first row: a pending remote.wait takes the message; nothing is typed.
+            if env.pendingWait(s, m, header) || handToWait(s, job, header: header) {
+                return receipt(m, "delivered", via: "wait", session: s)
+            }
             switch s.state {
             case .idle, .done:
                 if let why = env.refusal(s) {
@@ -267,7 +427,10 @@ final class ChannelDelivery: ChannelDelivering {
                 }
                 guard alive(job) else { return nil }
                 do {
-                    switch try await env.say(s, header + "\n" + job.text, quiet) {
+                    let said = try await env.say(s, header + "\n" + job.text, quiet)
+                    // #2780: typed (or maybe typed): the session may answer it, so it is in the delivered log.
+                    job.sink.log?.record(deliveredRow(s, job, header: header))
+                    switch said {
                     case .delivered: return receipt(m, "delivered", via: "say", session: s)
                     case .unknown: return receipt(m, "delivered_unconfirmed", session: s)
                     }

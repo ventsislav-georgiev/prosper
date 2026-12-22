@@ -788,6 +788,27 @@
     {
       "args" : {
         "properties" : {
+          "text" : {
+            "description" : "the reply, at most 8,000 UTF-8 bytes; line breaks and tabs allowed, no other control characters",
+            "type" : "string"
+          },
+          "to" : {
+            "description" : "the message id from the header; absent: an unprompted message",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "text"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "remote.reply",
+      "summary" : "Send text to the operator's Prosper Remote app, as the calling session: {id, sent: true}, or {id, queued: true} when the server is unreachable (sent later, in order). Pass to: the message id you were given."
+    },
+    {
+      "args" : {
+        "properties" : {
           "host" : {
             "description" : "the host, from remote.list",
             "type" : "string"
@@ -806,6 +827,27 @@
       "mutates" : true,
       "name" : "remote.resume",
       "summary" : "Resume another machine's History record on that machine, as its Resume does (no undo)."
+    },
+    {
+      "args" : {
+        "properties" : {
+          "after" : {
+            "description" : "a seq from an earlier reply's next; messages after it. Absent: only messages that arrive during the call",
+            "type" : "number"
+          },
+          "timeout" : {
+            "description" : "seconds, 1 to 60, default 50",
+            "type" : "number"
+          }
+        },
+        "required" : [
+
+        ],
+        "type" : "object"
+      },
+      "mutates" : false,
+      "name" : "remote.wait",
+      "summary" : "Wait for the next Prosper Remote messages addressed to the calling session (its DCH_SESSION): {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session."
     },
     {
       "args" : {

@@ -186,6 +186,9 @@ public struct ControlRegistry: Sendable {
     /// #2047: the calling session's shown title for this request (set by reply(to:) for a mutating command); nil = unknown.
     /// #2728: public to read, so a host command names its caller; only the reply path sets it.
     public package(set) var sender: String?
+    /// #2780: the request's `from` (the client's DCH_SESSION, a dch name) for every command, read or change; nil outside a
+    /// dch session. remote.wait and remote.reply act as that session; only the reply path sets it.
+    public package(set) var from: String?
     /// #1808, #2728 (n1): the reply of a state-changing command while the host's agentControlEnabled is off. Neutral for
     /// a host; Prosper's `standard()` sets "agent control is off in Settings", where its switch lives.
     public var offMessage = "agent control is off"
@@ -265,6 +268,7 @@ public struct ControlRegistry: Sendable {
                             from: String?) async throws -> ControlJSON {
         if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(registry.offMessage) }
         var registry = registry
+        registry.from = from
         // #2047: once per change, never for a read; one pass over the live sessions (#2646: through the change log port).
         if cmd.mutates, let from { registry.sender = registry.changeLog?.sender(for: from) }
         if let a = cmd.runAsync { return try await a(registry, args) }
