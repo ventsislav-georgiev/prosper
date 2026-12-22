@@ -1,0 +1,34 @@
+{
+  "entry": 2807,
+  "filter": "ControlSessionsBesideTests|AgentPaneLayoutTests/testSplitOrCloseWhileZoomedUnzoomsFirst",
+  "mutants": [
+    {
+      "name": "undo_drops_the_zoom",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        if l.panes.count > 1, layout.zoomed == l.focused { l.zoomed = l.focused }\n",
+      "new": "        l.zoomed = nil\n",
+      "expect": "killed"
+    },
+    {
+      "name": "one_pane_left_stays_zoomed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        if l.panes.count > 1, layout.zoomed == l.focused {",
+      "new": "        if layout.zoomed == l.focused {",
+      "expect": "killed"
+    },
+    {
+      "name": "closed_pane_zoom_moves_to_the_next",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        if l.panes.count > 1, layout.zoomed == l.focused {",
+      "new": "        if l.panes.count > 1, layout.zoomed != nil {",
+      "expect": "killed"
+    },
+    {
+      "name": "every_close_keeps_the_zoom",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+      "old": "        out.zoomed = nil   // 7.3: a close while zoomed unzooms first\n",
+      "new": "",
+      "expect": "killed"
+    }
+  ]
+}

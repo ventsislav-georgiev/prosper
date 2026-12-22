@@ -373,6 +373,40 @@ final class ControlSessionsBesideTests: XCTestCase {
         }
     }
 
+    /// #2807: the person zoomed after the call. A zoom on another pane stays through the undo, and stays on the focused
+    /// pane (7.4); with one pane left, or the closed pane itself zoomed, there is no zoom. Close Pane still unzooms (7.3):
+    /// AgentPaneLayoutTests.testSplitOrCloseWhileZoomedUnzoomsFirst.
+    @MainActor
+    func testUndoKeepsAZoomOnAnotherPane() throws {
+        let rows: [(shown: [String], zoom: String, kept: Bool, focus: String)] = [
+            (["api", "web"], "web", true, "web"),
+            (["api", "web"], "api", true, "api"),
+            (["api"], "api", false, "api"),
+            (["api", "web"], "db", false, "api"),
+        ]
+        try base.withPaneMenu(true) {
+            for r in rows {
+                let why = "\(r.shown), \(r.zoom) zoomed"
+                let (m, _) = model(r.shown)
+                defer { m.close() }
+                let was = m.layout, n = Notices()
+                try withSeams(m) {
+                    let undo = try XCTUnwrap(try beside("db", "api", n.changes).change?.undo)
+                    let zoomed = try base.paneID(m, r.zoom)
+                    m.focusPane(zoomed)
+                    XCTAssertTrue(m.perform(.zoom), why)
+                    XCTAssertEqual(m.layout.zoomed, zoomed, why)
+                    undo()
+                    XCTAssertEqual(m.layout.tree, was.tree, why)
+                    XCTAssertEqual(m.layout.zoomed, r.kept ? zoomed : nil, why)
+                    XCTAssertEqual(m.layout.focused, try base.paneID(m, r.focus), why)
+                    XCTAssertEqual(m.layouts?.layouts.first { $0.id == was.id }, m.layout, "\(why): saved as shown")
+                }
+                XCTAssertEqual(n.titles, [], why)
+            }
+        }
+    }
+
     /// The pane shows another session, is gone, holds an open New session form or is in a layout left since: undo changes
     /// nothing and says so.
     @MainActor

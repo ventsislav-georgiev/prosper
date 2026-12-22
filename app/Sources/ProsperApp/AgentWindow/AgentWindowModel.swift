@@ -3167,11 +3167,14 @@ final class AgentWindowModel: ObservableObject {
     /// New session form open in it. A pane the person focused since hands the focus on, as Close Pane does; any other
     /// close moves none. A saved layout is never deleted, however few panes it is left with (closedToOne is Close Pane's).
     /// A layout the call made goes, and the single-pane view is back over the parked one as saved now; False too when the
-    /// person changed anything in it but the focus, is renaming it, or deleted the parked one.
+    /// person changed anything in it but the focus, is renaming it, or deleted the parked one. A zoom on another pane stays (#2807),
+    /// where Close Pane unzooms (7.3).
     func closeBeside(_ b: BesidePane, showing key: AgentSessionKey) -> Bool {
         let pane = b.pane
         guard !closed, layout.pane(showing: target(.live(key))) == pane, newSession == nil || layout.focused != pane,
-              case let .success(l) = layout.close(pane) else { return false }
+              case var .success(l) = layout.close(pane) else { return false }
+        // #2807: a zoom the person made on another pane since stays. Still focused is what keeps zoomed == focused (7.4).
+        if l.panes.count > 1, layout.zoomed == l.focused { l.zoomed = l.focused }
         if let v = b.view {
             var now = layout
             now.focused = v.made.focused
