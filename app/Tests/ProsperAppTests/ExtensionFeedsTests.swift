@@ -243,6 +243,20 @@ final class ExtensionFeedsTests: XCTestCase {
         XCTAssertEqual(item, .object(["y": .string("z")]))
     }
 
+    /// #2799: the status line's `meta.claude` reaches an extension without the Claude session id.
+    func testTheStatusLinesClaudeMetaReachesAFeedWithoutItsSessionID() {
+        let s = store()
+        let src = FakeSources()
+        src.rows = [row("api", meta: .object(["claude": .object(["claude_session_id": .string("s"), "model": .string("claude-opus-5-6"),
+                                                                 "effort": .string("high"), "at": .int(1_767_225_600)])]))]
+        let f = ExtensionFeeds(sources: src, grants: s)
+        let h = holder()
+        s.grantFeeds(h)
+        guard case .array(let rows)? = f.sessionsList(h)["rows"], let r = rows.first else { return XCTFail("no row") }
+        XCTAssertEqual(r["meta"]?["claude"], .object(["model": .string("claude-opus-5-6"), "effort": .string("high"),
+                                                      "at": .int(1_767_225_600)]))
+    }
+
     // MARK: limits
 
     func testRowsAreCappedAndStringsCutByScalars() {

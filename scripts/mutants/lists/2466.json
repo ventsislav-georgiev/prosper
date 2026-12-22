@@ -4,9 +4,9 @@
  "mutants": [
   {
    "name": "nostrip",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-   "old": "if id.hasSuffix(\"]\"), let lb",
-   "new": "if false, let lb",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
+   "old": "guard id.hasSuffix(\"]\"), let lb",
+   "new": "guard false, let lb",
    "expect": "killed"
   },
   {
@@ -25,7 +25,7 @@
   },
   {
    "name": "strip_any",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
    "old": "!inner.isEmpty, inner.unicodeScalars.allSatisfy",
    "new": "inner.unicodeScalars.allSatisfy",
    "expect": "killed"

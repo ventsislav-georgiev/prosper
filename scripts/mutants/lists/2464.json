@@ -5,7 +5,7 @@
   {
    "name": "M1-answer-ignores-newer",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-   "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)",
+   "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort,\n                                        modelAt: newerModel == nil ? found.modelAt : newerModelAt,\n                                        effortAt: newerEffort == nil ? found.effortAt : newerEffortAt)",
    "new": "return found",
    "expect": "killed"
   },
@@ -40,8 +40,8 @@
   {
    "name": "M6-no-model-allowlist",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-   "old": "id.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }\n        return (id, nil)",
-   "new": "true else { return nil }\n        return (id, nil)",
+   "old": "guard DchModelLimits.isModelID(id) else { return nil }\n        return (id, nil)",
+   "new": "return (id, nil)",
    "expect": "killed"
   },
   {

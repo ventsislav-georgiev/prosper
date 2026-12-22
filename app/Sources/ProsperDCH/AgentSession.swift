@@ -64,6 +64,19 @@ package struct AgentSessionPty: Equatable, Sendable {
     package init(cols: Int, rows: Int, clients: Int) { (self.cols, self.rows, self.clients) = (cols, rows, clients) }
 }
 
+/// #2799: the model and effort a transcript read found, each with its line's time in whole epoch seconds (nil: the line had
+/// no readable `timestamp`, so the value keeps winning over the status line's).
+package struct AgentTranscriptSaid: Equatable, Sendable {
+    package var model: String?
+    package var effort: String?
+    package var modelAt: Int?
+    package var effortAt: Int?
+
+    package init(model: String?, effort: String?, modelAt: Int? = nil, effortAt: Int? = nil) {
+        (self.model, self.effort, self.modelAt, self.effortAt) = (model, effort, modelAt, effortAt)
+    }
+}
+
 package struct AgentSession: Equatable, Identifiable, Sendable {
     package let key: AgentSessionKey
     package var alias: String
@@ -94,11 +107,15 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// #1133 (QA #849 INFO-3): false on a row kept from an earlier list because both list forms failed
     /// (#486); Always allow answers fresh rows only. Never sent to the phone.
     package var fresh = true
-    /// #1198: model id and effort word of the session's last answer, read from its transcript
-    /// (AgentModelEffort); nil for Codex, shell and History rows and when the transcript holds none.
+    /// #1198: model id and effort word the row shows: the transcript's (`said`) or, when newer, the status line's
+    /// (`meta.claude`, #2799), worked out from both on every list answer (AgentModelEffort.shown); nil for Codex, shell
+    /// and History rows and when neither is known.
     package var model: String? = nil
     package var effort: String? = nil
-    /// The transcript size `model`/`effort` were read at (the cache key with the path); nil = never read.
+    /// #2799: what the transcript alone said, with each line's time; nil when nothing was read. The list path carries this
+    /// over an unchanged file, never the shown values. Not in the init: a rebuilt row must not pass a shown value off as it.
+    package var said: AgentTranscriptSaid? = nil
+    /// The transcript size `said` was read at (the cache key with the path); nil = never read.
     package var modelReadSize: UInt64? = nil
     /// #1267: consecutive list answers with no transcript mapping that kept the last model, effort and slot (display
     /// only: transcriptPath and claudeSessionID stay nil); 0 = not carried. At most `AgentModelEffort.carryAnswers`.

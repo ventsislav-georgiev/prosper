@@ -5,15 +5,15 @@
   {
    "name": "dropKeep",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-   "old": "if found?.model == nil, let p = previous, p.model != nil,",
-   "new": "if false, let p = previous, p.model != nil,",
+   "old": "if found?.model == nil, let p = previous?.said, p.model != nil,",
+   "new": "if false, let p = previous?.said, p.model != nil,",
    "expect": "killed"
   },
   {
    "name": "dropSid",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-   "old": "let sid = row.claudeSessionID, p.claudeSessionID == sid {\n            s.model = p.model; s.effort = found",
-   "new": "let sid = row.claudeSessionID, sid == sid {\n            s.model = p.model; s.effort = found",
+   "old": "let sid = row.claudeSessionID, previous?.claudeSessionID == sid {\n            var kept = p",
+   "new": "let sid = row.claudeSessionID, sid == sid {\n            var kept = p",
    "expect": "killed"
   }
  ]

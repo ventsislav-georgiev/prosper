@@ -117,7 +117,7 @@
     {
       "name": "older_answer_beats_switch",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
-      "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)",
+      "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort,\n                                        modelAt: newerModel == nil ? found.modelAt : newerModelAt,\n                                        effortAt: newerEffort == nil ? found.effortAt : newerEffortAt)",
       "new": "return found",
       "expect": "killed"
     }

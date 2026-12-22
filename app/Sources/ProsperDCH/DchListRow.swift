@@ -464,6 +464,49 @@ package struct DchSessionMeta: Equatable, Sendable {
     /// #2200: dch sent a `prs` object (an empty `open` included): the PR list is known. False when the key is missing or
     /// not an object (the kit's dch-bridge off, an older writer): unknown, never "no pull requests".
     package var hasPRs = false
+    /// #2799: the kit status line's `meta.claude`; nil when the key is missing or bad. Never on the wire (metaWire).
+    package var claude: Claude?
+
+    /// #2799 (kit 0.4.55's contract): the model and effort Claude Code's status line reports for one Claude session, and
+    /// when that set became current. All or nothing for the id, the model and the time; the effort drops on its own.
+    package struct Claude: Equatable, Sendable {
+        package let sessionID: String
+        /// Passes DchModelLimits.isModelID; a "[1m]"-style suffix is dropped.
+        package let model: String
+        /// One of DchModelLimits.effortLevels; nil when the model has none, or for anything else.
+        package let effort: String?
+        /// Epoch seconds, by `checked`'s rule.
+        package let at: Int
+
+        package init(sessionID: String, model: String, effort: String?, at: Int) {
+            (self.sessionID, self.model, self.effort, self.at) = (sessionID, model, effort, at)
+        }
+
+        package init?(json: Any?, now: TimeInterval) {
+            guard let o = json as? [String: Any], let sid = o["claude_session_id"] as? String, !sid.isEmpty,
+                  let id = (o["model"] as? String).map(DchModelLimits.unsuffixed), DchModelLimits.isModelID(id),
+                  let at = DchSessionMeta.checked(o["at"], now: now) else { return nil }
+            let level = (o["effort"] as? String).flatMap { DchModelLimits.effortLevels.contains($0) ? $0 : nil }
+            self.init(sessionID: sid, model: id, effort: level, at: at)
+        }
+    }
+
+    /// #2799: a new listing's meta beside the last one kept for the row, `prs` and `claude` each on its own.
+    /// prs (#2259): a listing with no `prs` object keeps the PR facts last seen. claude: the row's own Claude session's
+    /// value, the new one before the kept one; a kept value of another session is dropped once the row names its session
+    /// (`sessionID`), and stays through an answer that names none. For one id the later `at` wins (two pushes can land out
+    /// of order). nil when nothing is known.
+    package static func merged(_ new: DchSessionMeta?, kept: DchSessionMeta?, sessionID: String?) -> DchSessionMeta? {
+        var m = new?.hasPRs != true && kept?.hasPRs == true ? kept : new
+        var claude = new?.claude ?? kept?.claude
+        if let sessionID, claude?.sessionID != sessionID {
+            claude = kept?.claude?.sessionID == sessionID ? kept?.claude : new?.claude
+        }
+        if let c = claude, let k = kept?.claude, k.sessionID == c.sessionID, k.at > c.at { claude = k }
+        if m == nil, claude != nil { m = DchSessionMeta(hasPRs: false) }
+        m?.claude = claude
+        return m
+    }
 
     /// dch caps `prs.open` at 50; so does the decode, whatever the writer sent.
     package static let maxOpenPRs = 50
@@ -488,6 +531,7 @@ package struct DchSessionMeta: Equatable, Sendable {
     /// nil when `json` is not an object (dch's null, a missing key). `now`: this Mac's clock, for `checked`'s bound.
     package init?(json: Any?, now: TimeInterval = Date().timeIntervalSince1970) {
         guard let o = json as? [String: Any] else { return nil }
+        claude = Claude(json: o["claude"], now: now)   // #2799
         if let p = o["prs"] as? [String: Any] {
             hasPRs = true
             merged = Self.count(p["merged"])

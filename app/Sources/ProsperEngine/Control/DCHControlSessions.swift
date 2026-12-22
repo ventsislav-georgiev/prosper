@@ -21,7 +21,7 @@ package enum DCHControlSessions {
     /// #2758: sessions.model's and sessions.effort's enums (were AgentModelEffort.aliases and levelOrder, which forward
     /// here: the ONE list the switch menus and the sent text come from; see there for its source).
     package static let modelAliases = ["default", "opus", "sonnet", "haiku", "opusplan"]
-    package static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    package static let effortLevels = DchModelLimits.effortLevels   // #2799: the list is ProsperDCH's
     /// #2758: the engine's cap on a new title in UTF-8 bytes: the window's Rename field's (AgentIsland.renameMaxBytes,
     /// the same value; a row pins it). The engine refuses a longer title whole; Prosper's port cuts it, as the field does.
     package static let renameMaxBytes = 599

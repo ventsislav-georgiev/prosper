@@ -12,6 +12,9 @@ struct AgentModelEffort: Equatable, Sendable {
     let model: String?
     /// One of `levels`, or nil.
     let effort: String?
+    /// #2799: the `timestamp` of the line each value came from, in whole epoch seconds; nil when missing or unreadable.
+    var modelAt: Int? = nil
+    var effortAt: Int? = nil
 
     /// #1372: bytes read per pass at most, back from the end; a line longer than `maxLine` is stepped over (its
     /// bytes are dropped, not kept) and the scan goes on before it.
@@ -26,8 +29,6 @@ struct AgentModelEffort: Equatable, Sendable {
     static let levelOrder = DCHControlSessions.effortLevels
     static let levels = Set(levelOrder)
     static let maxModelLength = DchModelLimits.maxModelLength   // #2689: the ProsperDCH constant
-    private static let allowedModelScalars: Set<UInt32> = Set(
-        Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:@/-".unicodeScalars).map { $0.value })
 
     /// The two outside reads, as a seam so rows count them. Runs on whatever queue the list runs on.
     struct IO: Sendable {
@@ -74,12 +75,17 @@ struct AgentModelEffort: Equatable, Sendable {
         var carry = Data()   // the bytes after the first newline of what is read so far, at most maxLine
         var skipping = false   // #1372: inside a line longer than maxLine, whose bytes are dropped up to its newline
         var newerModel: String?, newerEffort: String?   // #2464: from switch answers seen before (newer than) any answer
+        var newerModelAt: Int?, newerEffortAt: Int?   // #2799: their lines' times
         func take(_ line: Data) -> AgentModelEffort? {
             guard let o = object(line) else { return nil }
             if let found = answer(o) {
-                return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)
+                return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort,
+                                        modelAt: newerModel == nil ? found.modelAt : newerModelAt,
+                                        effortAt: newerEffort == nil ? found.effortAt : newerEffortAt)
             }
             if let set = switched(o) {
+                if newerModel == nil, set.model != nil { newerModelAt = lineTime(o) }
+                if newerEffort == nil, set.effort != nil { newerEffortAt = lineTime(o) }
                 if newerModel == nil { newerModel = set.model }
                 if newerEffort == nil { newerEffort = set.effort }
             }
@@ -87,7 +93,8 @@ struct AgentModelEffort: Equatable, Sendable {
         }
         // #2466: no assistant answer reached, but a switch was seen: its values alone (the other nil).
         func switchesAlone() -> AgentModelEffort? {
-            newerModel == nil && newerEffort == nil ? nil : AgentModelEffort(model: newerModel, effort: newerEffort)
+            newerModel == nil && newerEffort == nil ? nil
+                : AgentModelEffort(model: newerModel, effort: newerEffort, modelAt: newerModelAt, effortAt: newerEffortAt)
         }
         while end > floor {
             // end > floor here, so the difference is positive and at most `budget`.
@@ -136,13 +143,18 @@ struct AgentModelEffort: Equatable, Sendable {
 
     static func answer(_ o: [String: Any]) -> AgentModelEffort? {
         guard TranscriptKeys.str(o, "type") == "assistant", mainThread(o) else { return nil }
-        // The id reaches row text, so only ASCII letters, digits and . _ : @ / - are kept (checked per
-        // scalar); any other id reads as no model, never as a cleaned or cut one (#1216).
+        // The id reaches row text: DchModelLimits.isModelID's allowlist (#1216; the status line's model passes it too, #2799).
         guard let model = TranscriptKeys.str(TranscriptKeys.obj(o, "message"), "model"),
-              !model.isEmpty, model.utf8.count <= maxModelLength,
-              model.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }
+              DchModelLimits.isModelID(model) else { return nil }
         let effort = TranscriptKeys.str(o, "effort").flatMap { levels.contains($0) ? $0 : nil }
-        return AgentModelEffort(model: model, effort: effort)
+        let at = lineTime(o)
+        return AgentModelEffort(model: model, effort: effort, modelAt: at, effortAt: effort == nil ? nil : at)
+    }
+
+    /// #2799: a line's `timestamp` (ISO 8601, with or without a fraction) in whole epoch seconds, rounded down; nil when it
+    /// is missing, of another type or unreadable.
+    static func lineTime(_ o: [String: Any]) -> Int? {
+        XrayTasks.date(TranscriptKeys.str(o, "timestamp")).flatMap { Int(exactly: $0.timeIntervalSince1970.rounded(.down)) }
     }
 
     // MARK: - Local command lines (#2797)
@@ -208,16 +220,9 @@ struct AgentModelEffort: Equatable, Sendable {
             return (named, nil)
         }
         guard let close = text[open.upperBound...].firstIndex(of: ")") else { return nil }
-        var id = String(text[text.index(after: open.lowerBound)..<close])
-        // #2466: ONE trailing "[...]" (letters and digits only, e.g. "[1m") is not part of the id.
-        if id.hasSuffix("]"), let lb = id.lastIndex(of: "["), lb > id.startIndex {
-            let inner = id[id.index(after: lb)..<id.index(before: id.endIndex)]
-            if !inner.isEmpty, inner.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0)) }) {
-                id = String(id[..<lb])
-            }
-        }
-        guard id.utf8.count <= maxModelLength,
-              id.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }
+        // #2466: ONE trailing "[...]" (e.g. "[1m]") is not part of the id.
+        let id = DchModelLimits.unsuffixed(String(text[text.index(after: open.lowerBound)..<close]))
+        guard DchModelLimits.isModelID(id) else { return nil }
         return (id, nil)
     }
 
@@ -229,7 +234,8 @@ struct AgentModelEffort: Equatable, Sendable {
 
     /// #1469 (spec #1192 d): Claude Code's answer to a typed local command (/model, /effort), from the local
     /// command lines (`localCommand`, both forms) written after byte `after` of a file now `size` long: the newest one holding
-    /// `<local-command-stdout>` or `<local-command-stderr>`, cleaned (`clean`). nil when none is there yet. Bounded: at most
+    /// `<local-command-stdout>` or `<local-command-stderr>`, cleaned (`clean`). A stderr block is read from the `system` form
+    /// only: a `user` line is a local command line only as one whole stdout block. nil when none is there yet. Bounded: at most
     /// `answerWindow` bytes, never before `after`; a line cut by the window's start is not read.
     static func localAnswer(after: UInt64, size: UInt64, read: (_ offset: UInt64, _ length: Int) -> Data?) -> String? {
         guard size > after else { return nil }
@@ -290,22 +296,52 @@ struct AgentModelEffort: Equatable, Sendable {
     /// over; an answer seen only as idle before and after is read, #1209). The
     /// read size is kept even when nothing was found, so an empty result is cached too. #1372: a read that finds
     /// nothing keeps the model already known for the same Claude session id; another id is never carried.
+    /// #2799: all of that is about `said`, the transcript's own values; the row's model and effort are then worked out from
+    /// `said` and its `meta.claude` (`shown`), each time, also for a file that did not change or is not there yet.
     static func resolve(_ row: AgentSession, previous: AgentSession?, io: IO) -> AgentSession {
+        var s = said(row, previous: previous, io: io)
+        // Only the row's own Claude session's status counts; a row with no mapping has no id, so it has none.
+        let claude = s.meta?.claude.flatMap { $0.sessionID == s.claudeSessionID ? $0 : nil }
+        (s.model, s.effort) = shown(s.said, status: claude)
+        return s
+    }
+
+    /// #2799: the model and effort to show. Per field the status line's value wins when its set became current later than
+    /// the transcript line's time (whole seconds; a tie, or a line with no readable time, keeps the transcript's), or when
+    /// the transcript has no value. An effort is never put beside another model than its own: a winning status model with no
+    /// effort drops an older effort of a different model, and a status effort does not fill in for a newer different model
+    /// whose line gave none. Models compare as the badge names them (`shortName`).
+    static func shown(_ said: AgentTranscriptSaid?, status: DchSessionMeta.Claude?) -> (model: String?, effort: String?) {
+        guard let status else { return (said?.model, said?.effort) }
+        func wins(_ value: String?, _ at: Int?) -> Bool { value == nil || at.map { status.at > $0 } ?? false }
+        let modelWins = wins(said?.model, said?.modelAt)
+        let differs = said?.model.map { shortName($0) != shortName(status.model) } ?? false
+        let model = modelWins ? status.model : said?.model
+        guard wins(said?.effort, said?.effortAt) else { return (model, said?.effort) }
+        if let effort = status.effort { return (model, said?.effort == nil && differs && !modelWins ? nil : effort) }
+        return (model, modelWins && differs ? nil : said?.effort)
+    }
+
+    /// `row` with what its transcript says (`resolve`'s rules for when it is read).
+    private static func said(_ row: AgentSession, previous: AgentSession?, io: IO) -> AgentSession {
         guard let path = row.transcriptPath, !path.isEmpty, let size = io.size(path) else { return row }
         var s = row
         if let p = previous, p.transcriptPath == path, let seen = p.modelReadSize {
             // #1267: a nil cached under a working row is read again (once per list answer while nil), so a read
             // before the first answer of a stretch does not hide the model until the row stops working.
-            if seen == size || (size > seen && row.state == .working && p.model != nil) {
-                s.model = p.model; s.effort = p.effort; s.modelReadSize = seen
+            if seen == size || (size > seen && row.state == .working && p.said?.model != nil) {
+                s.said = p.said; s.modelReadSize = seen
                 return s
             }
         }
         let found = read(size: size) { io.read(path, $0, $1) }
-        s.model = found?.model; s.effort = found?.effort; s.modelReadSize = size
+        s.said = found.map { AgentTranscriptSaid(model: $0.model, effort: $0.effort, modelAt: $0.modelAt, effortAt: $0.effortAt) }
+        s.modelReadSize = size
         // #2468: a switch-only read (model nil, effort set) keeps the known model too, with the switch's effort.
-        if found?.model == nil, let p = previous, p.model != nil, let sid = row.claudeSessionID, p.claudeSessionID == sid {
-            s.model = p.model; s.effort = found?.effort ?? p.effort
+        if found?.model == nil, let p = previous?.said, p.model != nil, let sid = row.claudeSessionID, previous?.claudeSessionID == sid {
+            var kept = p
+            if let effort = found?.effort { (kept.effort, kept.effortAt) = (effort, found?.effortAt) }
+            s.said = kept
         }
         return s
     }
@@ -316,7 +352,8 @@ struct AgentModelEffort: Equatable, Sendable {
     /// #1267: `row` (already resolved) with no mapping in this answer keeps `previous`'s model, effort and slot (same
     /// key) for at most `carryAnswers` answers in a row, then drops as before. Display only: the path and the Claude
     /// id stay nil (the pane, auto-allow and the phone keep today's rule), and modelReadSize too, so a mapping that
-    /// returns is read afresh.
+    /// returns is read afresh. #2799: the values kept are the shown ones, and `said` stays nil, so one that came from the
+    /// status line is never taken for the transcript's.
     static func carry(_ row: AgentSession, previous: AgentSession?) -> AgentSession {
         guard row.transcriptPath == nil, let p = previous, p.key == row.key,
               p.transcriptPath != nil || p.modelCarried > 0, p.modelCarried < carryAnswers else { return row }

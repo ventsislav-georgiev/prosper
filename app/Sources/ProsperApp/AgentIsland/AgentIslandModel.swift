@@ -770,8 +770,9 @@ enum AgentIsland {
                 // island and to the phone) and never a Claude Code (#935's auto-allow test reads claudeSessionID).
                 let edit = TerminalEditor.isEditSession(row.name)
                 // #2259 (R3): a listing with no `prs` object (unknown) keeps the PR list the last one showed
-                let kept = before[AgentSessionKey(dir: dir, name: row.name)]?.meta
-                let meta = row.meta?.hasPRs != true && kept?.hasPRs == true ? kept : row.meta
+                // (#2799: and one with no `claude` the status line's values, apart from the PRs).
+                let meta = DchSessionMeta.merged(row.meta, kept: before[AgentSessionKey(dir: dir, name: row.name)]?.meta,
+                                                 sessionID: edit ? nil : mapping[row.name]?.sessionID)
                 // #2708: the plain fields are the library's (DchListMapping.session); the rest are the app's decorations.
                 let p = DchListMapping.session(row, dir: dir)
                 let s = AgentSession(key: p.key, alias: p.alias,

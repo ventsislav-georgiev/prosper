@@ -6,6 +6,27 @@ import Foundation
 /// The model label's cap: AgentModelEffort.maxModelLength forwards here, DchListRow.maxModelBytes reads it.
 package enum DchModelLimits {
     package static let maxModelLength = 128
+    /// #2799: moved down from DCHControlSessions.effortLevels, which forwards here (the decode of `meta.claude` needs it).
+    package static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    private static let allowedModelScalars: Set<UInt32> = Set(
+        Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:@/-".unicodeScalars).map { $0.value })
+
+    /// #1216 (moved down by #2799): a model id reaches row text, so only ASCII letters, digits and . _ : @ / - are kept
+    /// (checked per scalar), 1...maxModelLength bytes; any other id reads as no model, never as a cleaned or cut one.
+    package static func isModelID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.count <= maxModelLength
+            && id.unicodeScalars.allSatisfy { allowedModelScalars.contains($0.value) }
+    }
+
+    /// #2466 (moved down by #2799): `id` without ONE trailing "[...]" (letters and digits only, e.g. "[1m]"), which is not
+    /// part of the id; any other text as given (`isModelID` then refuses its brackets).
+    package static func unsuffixed(_ id: String) -> String {
+        guard id.hasSuffix("]"), let lb = id.lastIndex(of: "["), lb > id.startIndex else { return id }
+        let inner = id[id.index(after: lb)..<id.index(before: id.endIndex)]
+        guard !inner.isEmpty, inner.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0)) })
+        else { return id }
+        return String(id[..<lb])
+    }
 }
 
 /// A dch group name, as dch keeps it (#1755 contract). SessionGroup's statics of the same names forward here.
