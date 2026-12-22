@@ -1,0 +1,62 @@
+{
+  "entry": 2780,
+  "filter": "ControlRemoteChannelTests|ControlDescribeGoldenTests|PreferencesScratchStoreTests",
+  "mutants": [
+    {
+      "name": "forgery_check_off",
+      "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+      "old": "if let to, !client.delivered.contains(id: to, session: s.name) {",
+      "new": "if let to, to.isEmpty {",
+      "expect": "killed"
+    },
+    {
+      "name": "forgery_any_session",
+      "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+      "old": "if let to, !client.delivered.contains(id: to, session: s.name) {",
+      "new": "if let to, !client.delivered.contains(id: to, session: client.delivered.rows(session: s.name, after: -1).isEmpty ? \"api-qa\" : s.name) {",
+      "expect": "killed"
+    },
+    {
+      "name": "one_wait_per_session_off",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "guard waits[key] == nil else { return nil }",
+      "new": "guard true else { return nil }",
+      "expect": "killed"
+    },
+    {
+      "name": "byte_limit_counts_characters",
+      "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+      "old": "raw.utf8.count > replyMax { throw ControlError(tooLong) }",
+      "new": "raw.count > replyMax { throw ControlError(tooLong) }",
+      "expect": "killed"
+    },
+    {
+      "name": "byte_limit_off",
+      "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+      "old": "raw.utf8.count > replyMax { throw ControlError(tooLong) }",
+      "new": "raw.utf8.count > replyMax * 64 { throw ControlError(tooLong) }",
+      "expect": "killed"
+    },
+    {
+      "name": "agent_control_gate_off",
+      "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+      "old": "], mutates: true,\n                                  run: { _, _ in throw ControlError(\"remote.reply waits",
+      "new": "], mutates: false,\n                                  run: { _, _ in throw ControlError(\"remote.reply waits",
+      "expect": "killed"
+    },
+    {
+      "name": "wait_handoff_off",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "if env.pendingWait(s, m, header) || handToWait(s, job, header: header) {",
+      "new": "if env.pendingWait(s, m, header) {",
+      "expect": "killed"
+    },
+    {
+      "name": "wait_slot_kept_on_end",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "if waits[w.key] === w { waits[w.key] = nil }",
+      "new": "if waits[w.key] === w { _ = w }",
+      "expect": "killed"
+    }
+  ]
+}

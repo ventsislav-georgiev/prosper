@@ -1,0 +1,69 @@
+{
+  "entry": 2782,
+  "filter": "AgentWindowDriverDismissTests|ControlSessionsTalkTests",
+  "mutants": [
+    {
+      "name": "dismiss_question",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "guard let shown = AgentPrompt.screen(io.read(key)), shown.prompt.sameDialog(expect) else { return .wrongPrompt }",
+      "new": "guard let shown = AgentPrompt.screen(io.read(key)), !shown.prompt.question.isEmpty else { return .wrongPrompt }",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_blocked",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "        guard status() == \"blocked\" else { return .notBlocked }\n",
+      "new": "        _ = status()\n",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_two_esc",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "        io.keys(key, [\"esc\"])\n        for _ in 0..<confirmReads {\n            pause(confirmStep)\n            let st = status()\n            if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "new": "        io.keys(key, [\"esc\"]); io.keys(key, [\"esc\"])\n        for _ in 0..<confirmReads {\n            pause(confirmStep)\n            let st = status()\n            if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_no_esc",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "        io.keys(key, [\"esc\"])\n        for _ in 0..<confirmReads {\n            pause(confirmStep)\n            let st = status()\n            if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "new": "        for _ in 0..<confirmReads {\n            pause(confirmStep)\n            let st = status()\n            if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_confirm",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "new": "if !st.isEmpty || true { return .dismissed }",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_confirm_empty",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
+      "old": "if !st.isEmpty, st != \"blocked\" { return .dismissed }",
+      "new": "if st != \"blocked\" { return .dismissed }",
+      "expect": "killed"
+    },
+    {
+      "name": "talk_dismiss_refusal",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "        if let e = refusalError(s, in: st) { throw e }\n        let key = s.key, once = Once<AgentWindowOutcome>()\n",
+      "new": "        _ = st\n        let key = s.key, once = Once<AgentWindowOutcome>()\n",
+      "expect": "killed"
+    },
+    {
+      "name": "talk_dismiss_busy",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "dismissPrompt(expect: expect).outcome }) { once.give($0) }\n        guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }",
+      "new": "dismissPrompt(expect: expect).outcome }) { once.give($0) }\n        _ = ok",
+      "expect": "killed"
+    },
+    {
+      "name": "talk_say_text",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "        let message = try text([\"text\": .string(raw)])\n",
+      "new": "        let message = raw\n",
+      "expect": "killed"
+    }
+  ]
+}

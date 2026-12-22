@@ -1,0 +1,387 @@
+{
+  "entry": 2776,
+  "filter": "ChannelClientTests",
+  "mutants": [
+    {
+      "name": "email_check_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "Self.normalise(theirs) == Self.normalise(email) else { return .dropSilently }",
+      "new": "!theirs.isEmpty else { return .dropSilently }",
+      "expect": "killed"
+    },
+    {
+      "name": "email_not_normalised",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "Self.normalise(theirs) == Self.normalise(email) else { return .dropSilently }",
+      "new": "theirs == email else { return .dropSilently }",
+      "expect": "killed"
+    },
+    {
+      "name": "relay_sig_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard let sig = e.relay_sig, verifyRelay(sig, Self.relayCanonical(e)) else",
+      "new": "guard let sig = e.relay_sig, !sig.isEmpty else",
+      "expect": "killed"
+    },
+    {
+      "name": "mac_id_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard e.mac_id == deviceID() else",
+      "new": "guard !e.mac_id.isEmpty else",
+      "expect": "killed"
+    },
+    {
+      "name": "canonical_expires_field",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "String(e.seq), String(e.created_at),\n",
+      "new": "String(e.seq), String(e.created_at), \"\",\n",
+      "expect": "killed"
+    },
+    {
+      "name": "launch_enroll_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        guard !relayAbsent, let creds = credentials() else { return nil }\n",
+      "new": "        guard !relayAbsent, let creds = credentials(), false else { return nil }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "launch_retry_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        guard Self.enrollRetries(answer?.status) else {\n",
+      "new": "        guard false else {\n",
+      "expect": "killed"
+    },
+    {
+      "name": "enroll_retries_all_4xx",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        return (500..<600).contains(status) || status == 408 || status == 429\n",
+      "new": "        return !(200..<300).contains(status) && status != 401 && status != 403\n",
+      "expect": "killed"
+    },
+    {
+      "name": "enroll_429_final",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "|| status == 408 || status == 429\n",
+      "new": "|| status == 408\n",
+      "expect": "killed"
+    },
+    {
+      "name": "enroll_408_final",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "|| status == 408 || status == 429\n",
+      "new": "|| status == 429\n",
+      "expect": "killed"
+    },
+    {
+      "name": "enroll_5xx_final",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        return (500..<600).contains(status) || status == 408",
+      "new": "        return (500..<500).contains(status) || status == 408",
+      "expect": "killed"
+    },
+    {
+      "name": "switch_on_4xx_retries",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard (200..<300).contains(status) else { return refuse(status) }",
+      "new": "guard (200..<300).contains(status) else { return retryEnroll(bearer: bearer, email: email, generation: gen) }",
+      "expect": "killed"
+    },
+    {
+      "name": "relay_absent_not_set",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "if answer?.status == 404 { relayAbsent = true }",
+      "new": "if false { relayAbsent = true }",
+      "expect": "killed"
+    },
+    {
+      "name": "relay_absent_any_4xx",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "if answer?.status == 404 { relayAbsent = true }",
+      "new": "if (answer?.status ?? 0) >= 400 { relayAbsent = true }",
+      "expect": "killed"
+    },
+    {
+      "name": "relay_absent_guard_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        guard !relayAbsent, let creds = credentials() else { return nil }\n",
+      "new": "        guard let creds = credentials() else { return nil }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard let downSeq, downSeq < s.cursor else { return false }",
+      "new": "guard let downSeq, false else { return false }",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_le",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard let downSeq, downSeq < s.cursor else { return false }",
+      "new": "guard let downSeq, downSeq <= s.cursor else { return false }",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_seen_kept",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        s.cursor = downSeq\n        s.seen = []\n",
+      "new": "        s.cursor = downSeq\n",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_enroll_call_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        Self.rebase(&loaded, downSeq: answer?.downSeq)\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_launch_call_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "{ rebaseSaved(email: email, downSeq: a.downSeq) }",
+      "new": "{ _ = a }",
+      "expect": "killed"
+    },
+    {
+      "name": "rebase_launch_write_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        if writeState(saved, stateURL) { state = saved }\n",
+      "new": "        state = saved\n",
+      "expect": "killed"
+    },
+    {
+      "name": "downseq_negative",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard d >= 0, d < 9_007_199_254_740_992, ",
+      "new": "guard d < 9_007_199_254_740_992, ",
+      "expect": "killed"
+    },
+    {
+      "name": "downseq_fraction",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "let i = Int(exactly: d) else { return nil }",
+      "new": "let i = Optional(Int(d.rounded())) else { return nil }",
+      "expect": "killed"
+    },
+    {
+      "name": "downseq_bool",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": ", CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }",
+      "new": " else { return nil }",
+      "expect": "killed"
+    },
+    {
+      "name": "downseq_huge",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard d >= 0, d < 9_007_199_254_740_992, ",
+      "new": "guard d >= 0, ",
+      "expect": "killed"
+    },
+    {
+      "name": "unverified_into_ring",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "                if why == \"relay_sig\" || why == \"mac_id\" {\n",
+      "new": "                if false {\n",
+      "expect": "killed"
+    },
+    {
+      "name": "unverified_mac_into_ring",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "                if why == \"relay_sig\" || why == \"mac_id\" {\n",
+      "new": "                if why == \"relay_sig\" {\n",
+      "expect": "killed"
+    },
+    {
+      "name": "unverified_receipt_repeats",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard !answeredUnverified.contains(e.id), !answeredNow.contains(e.id) else { continue }",
+      "new": "guard !answeredNow.contains(e.id) else { continue }",
+      "expect": "killed"
+    },
+    {
+      "name": "answered_not_committed",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        answeredUnverified.formUnion(answeredNow)\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "answered_unbounded",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        if answeredUnverified.count > Self.ringSize { answeredUnverified = Set(answeredNow.suffix(Self.ringSize)) }\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "settings_hidden",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "static let settingsVisible = true",
+      "new": "static let settingsVisible = false",
+      "expect": "killed"
+    },
+    {
+      "name": "seq_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard e.seq > cursor else { return .dropSilently }",
+      "new": "guard e.seq > Int.min else { return .dropSilently }",
+      "expect": "killed"
+    },
+    {
+      "name": "ring_client_id_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard !seen.contains(e.id), !seen.contains(e.client_id) else { return .duplicate }",
+      "new": "guard !seen.contains(e.id) else { return .duplicate }",
+      "expect": "killed"
+    },
+    {
+      "name": "ring_id_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard !seen.contains(e.id), !seen.contains(e.client_id) else { return .duplicate }",
+      "new": "guard !seen.contains(e.client_id) else { return .duplicate }",
+      "expect": "killed"
+    },
+    {
+      "name": "future_skew_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard ts <= now().timeIntervalSince1970 + Self.futureSkew else",
+      "new": "guard ts.isFinite else",
+      "expect": "killed"
+    },
+    {
+      "name": "generation_pull_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "guard gen == generation else { return }  // stopped or restarted meanwhile",
+      "new": "guard gen == gen else { return }  // stopped or restarted meanwhile",
+      "expect": "killed"
+    },
+    {
+      "name": "generation_enroll_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        guard gen == generation else {\n            // Stopped while the enrolment",
+      "new": "        guard gen == gen else {\n            // Stopped while the enrolment",
+      "expect": "killed"
+    },
+    {
+      "name": "late_enroll_disable_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "if !enabled, let a = answer, (200..<300).contains(a.status) { await postEnroll",
+      "new": "if false, let a = answer, (200..<300).contains(a.status) { await postEnroll",
+      "expect": "killed"
+    },
+    {
+      "name": "signout_disable_after_logout",
+      "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift",
+      "old": "        if disableChannel { await perform(.channelDisable) }\n        if offline { await perform(.offline) }\n        if logout { await perform(.logout) }\n",
+      "new": "        if offline { await perform(.offline) }\n        if logout { await perform(.logout) }\n        if disableChannel { await perform(.channelDisable) }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "signout_disable_skipped",
+      "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift",
+      "old": "        if disableChannel { await perform(.channelDisable) }\n",
+      "new": "        if false && disableChannel { await perform(.channelDisable) }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "backoff_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "schedulePull(after: backoff(interval, failures: pullFailures))",
+      "new": "schedulePull(after: interval)",
+      "expect": "killed"
+    },
+    {
+      "name": "backoff_idle_floor_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "min(max(Self.maxBackoff, base), ",
+      "new": "min(Self.maxBackoff, ",
+      "expect": "killed"
+    },
+    {
+      "name": "halt_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "if answer.status == 401 || answer.status == 403 { return halt() }",
+      "new": "if answer.status == 4010 { return halt() }",
+      "expect": "killed"
+    },
+    {
+      "name": "rollback_disable_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "            await postEnroll(enabled: false, bearer: bearer, generation: nil)\n            return\n",
+      "new": "            return\n",
+      "expect": "killed"
+    },
+    {
+      "name": "pending_disable_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "else if !on {",
+      "new": "else if false {",
+      "expect": "killed",
+      "note": "rewritten past GUARD: the full line writes the pending flag to the client's injected suite (scratchDefaults in the tests); the mutant only skips that write, so it has fewer side effects"
+    },
+    {
+      "name": "inflight_not_recorded",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "                next.inFlight.append(m.id)\n",
+      "new": "                _ = m.id\n",
+      "expect": "killed"
+    },
+    {
+      "name": "idle_interval_60",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "static let idleInterval: TimeInterval = 300",
+      "new": "static let idleInterval: TimeInterval = 60",
+      "expect": "killed"
+    },
+    {
+      "name": "busy_window_long",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "now().timeIntervalSince(lastTraffic) < Self.busyWindow",
+      "new": "now().timeIntervalSince(lastTraffic) < Self.busyWindow * 10",
+      "expect": "killed"
+    },
+    {
+      "name": "deinit_cancel_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        // Dropped owner: no timer, observer or path monitor outlives the client.\n        pullCancel?()\n",
+      "new": "        // Dropped owner: no timer, observer or path monitor outlives the client.\n",
+      "expect": "killed"
+    },
+    {
+      "name": "wake_pull_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "MainActor.assumeIsolated { self?.pullNow() }",
+      "new": "MainActor.assumeIsolated { _ = self }",
+      "expect": "killed"
+    },
+    {
+      "name": "outbox_new_client_id",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "\"client_id\": head.clientID,",
+      "new": "\"client_id\": UUID().uuidString,",
+      "expect": "killed"
+    },
+    {
+      "name": "unverified_receipt_off",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "                next.outbox.append(Self.item(\"receipt\", body: Self.receipt(for: e.id, status: \"not_delivered\", reason: \"unverified\", detail: why), now: now()))\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "forged_seq_moves_cursor",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "if why != \"relay_sig\", e.seq > next.cursor { next.cursor = e.seq }",
+      "new": "if e.seq > next.cursor { next.cursor = e.seq }",
+      "expect": "killed"
+    }
+  ],
+  "refused": [
+    {
+      "name": "signout_clear_skipped",
+      "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
+      "old": "        guard !running else { return }\n        try? FileManager.default.removeItem(at: stateURL)\n",
+      "new": "        guard !running else { return }\n",
+      "note": "its old text is the removeItem(at: stateURL) line itself, which run.py's GUARD refuses and no anchor can avoid; the same check (the state file is deleted on sign-out) is pinned by ChannelClientTests/testSignOutDisablesBeforeLogoutAndClearsTheStateFiles"
+    }
+  ]
+}

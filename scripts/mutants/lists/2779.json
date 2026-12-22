@@ -1,0 +1,90 @@
+{
+  "entry": 2779,
+  "filter": "ChannelDeliveryTests",
+  "mutants": [
+    {
+      "name": "routing_order",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "if let s = m.session?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { return (s, text) }",
+      "new": "if let s = m.session?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty, prefix(text) == nil { return (s, text) }",
+      "expect": "killed"
+    },
+    {
+      "name": "set_default_types",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "            return settle(m, sink: sink, receipt(m, \"delivered\", via: \"set_default\", session: s))",
+      "new": "            settle(m, sink: sink, receipt(m, \"delivered\", via: \"set_default\", session: s))",
+      "expect": "killed"
+    },
+    {
+      "name": "work_wait_60",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "static let workWait: TimeInterval = 120",
+      "new": "static let workWait: TimeInterval = 60",
+      "expect": "killed"
+    },
+    {
+      "name": "interrupt_no_retry",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "static let maxInterrupts = 2",
+      "new": "static let maxInterrupts = 1",
+      "expect": "killed"
+    },
+    {
+      "name": "dismiss_gate",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "guard result == .dismissed else {",
+      "new": "guard true || result == .dismissed else {",
+      "expect": "killed"
+    },
+    {
+      "name": "finished_dropped",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "                job.sink.finished(id: job.message.id)\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "finished_twice",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "                job.sink.finished(id: job.message.id)\n",
+      "new": "                job.sink.finished(id: job.message.id)\n                job.sink.finished(id: job.message.id)\n",
+      "expect": "killed"
+    },
+    {
+      "name": "say_notice",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "try await env.say(s, header + \"\\n\" + job.text, quiet)",
+      "new": "try await env.say(s, header + \"\\n\" + job.text, .shared)",
+      "expect": "killed"
+    },
+    {
+      "name": "stop_ignored",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "if let body = await run(job), alive(job) {",
+      "new": "if let body = await run(job) {",
+      "expect": "killed"
+    },
+    {
+      "name": "clip_list_off",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "let l = clip(line, lineMax)",
+      "new": "let l = line",
+      "expect": "killed"
+    },
+    {
+      "name": "clip_characters",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "let n = String(ch).utf16.count",
+      "new": "let n = 1",
+      "expect": "killed"
+    },
+    {
+      "name": "body_cap_off",
+      "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift",
+      "old": "while !rows.isEmpty, jsonLength(out) > bodyMax {",
+      "new": "while false, !rows.isEmpty, jsonLength(out) > bodyMax {",
+      "expect": "killed"
+    }
+  ]
+}

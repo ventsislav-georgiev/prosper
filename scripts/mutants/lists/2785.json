@@ -1,0 +1,83 @@
+{
+  "entry": 2785,
+  "filter": "ControlSessionsEditTests|ControlSessionsTalkTests|ProsperControlTargetTests",
+  "mutants": [
+    {
+      "name": "lock_after_foreground",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsEdit.swift",
+      "old": "        if let lock = AgentWindowControls.lock(st.actions[s.key]) {\n",
+      "new": "        if s.state == .idle || s.state == .done, s.claudeForeground == true, let lock = AgentWindowControls.lock(st.actions[s.key]) {\n",
+      "expect": "killed"
+    },
+    {
+      "name": "lock_always_busy",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "static func code(lock: String) -> String { relaunchTexts.contains(lock) ? relaunching : busy }",
+      "new": "static func code(lock: String) -> String { busy }",
+      "expect": "killed"
+    },
+    {
+      "name": "starting_not_relaunch",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "AgentIsland.resumingText,\n                                             \"Starting\\u{2026}\"]",
+      "new": "AgentIsland.resumingText]",
+      "expect": "killed"
+    },
+    {
+      "name": "window_busy_no_code",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "        if text == AgentWindowText.busy { return busy }\n",
+      "new": "        if text == AgentWindowText.busy { return nil }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "switchto_no_code",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsEdit.swift",
+      "old": "throw ControlError(why, code: ControlRefusal.code(for: why))",
+      "new": "throw ControlError(why)",
+      "expect": "killed"
+    },
+    {
+      "name": "reply_drops_code",
+      "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+      "old": "return .failure(e.message, code: e.code)",
+      "new": "return .failure(e.message)",
+      "expect": "killed"
+    },
+    {
+      "name": "replyinit_drops_code",
+      "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+      "old": "        self.error = error\n        self.code = code\n",
+      "new": "        self.error = error\n        self.code = nil\n",
+      "expect": "killed"
+    },
+    {
+      "name": "foreground_no_code",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsEdit.swift",
+      "old": "throw ControlError(AgentWindowText.notForeground, code: ControlRefusal.notInFront) }",
+      "new": "throw ControlError(AgentWindowText.notForeground) }",
+      "expect": "killed"
+    },
+    {
+      "name": "state_always_working",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "static func code(state: AgentState) -> String { state == .blocked ? blocked : working }",
+      "new": "static func code(state: AgentState) -> String { working }",
+      "expect": "killed"
+    },
+    {
+      "name": "talk_refusal_no_code",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "return ControlError(why, code: why == AgentWindowText.notForeground ? ControlRefusal.notInFront : ControlRefusal.code(for: why))",
+      "new": "return ControlError(why)",
+      "expect": "killed"
+    },
+    {
+      "name": "talk_held_no_code",
+      "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
+      "old": "            then(r)\n        }\n        guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }",
+      "new": "            then(r)\n        }\n        guard ok else { throw ControlError(AgentWindowText.busy) }",
+      "expect": "killed"
+    }
+  ]
+}
