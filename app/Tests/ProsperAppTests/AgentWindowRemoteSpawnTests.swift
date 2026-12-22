@@ -134,6 +134,22 @@ final class AgentWindowRemoteSpawnTests: XCTestCase {
         }
     }
 
+    /// #2803: a newer dch under a session on this Mac does not stop a start on another Mac either.
+    @MainActor
+    func testRemoteStartRunsWithANewerLocalMaster() throws {
+        try withPrefs {
+            let (m, _, calls) = model()
+            defer { m.close() }
+            m.store?.sessions = [AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), alias: "", activity: 0,
+                                              state: .idle, agents: 0, version: "1.99.0")]
+            m.setNewSessionHost("host-a")
+            m.setNewSessionFolder("/Users/example/site")
+            m.setNewSessionName("site")
+            XCTAssertTrue(m.startNewSession())
+            XCTAssertEqual(calls.verbs.map(\.dch), ["/opt/example/bin/dch"])
+        }
+    }
+
     /// #2085: a chosen group reaches a remote spawn's argv as `--group <g>`; Automatic sends none.
     @MainActor
     func testRemoteStartCarriesTheChosenGroup() throws {

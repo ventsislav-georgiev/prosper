@@ -24,6 +24,7 @@ final class AgentIslandControlsTests: XCTestCase {
         DchHistoryRecord(key: AgentSessionKey(dir: dir, name: name), cwd: "/src", updated: ended, ended: ended, end: end)
     }
 
+    private static let v123 = DchCommand.Binary(path: "/fake/dch", version: [1, 23, 0])
     private static let v124 = DchCommand.Binary(path: "/fake/dch", version: [1, 24, 0])
     /// #580 addendum 2: Restart agent, Restart all and Stop need 1.24.1.
     private static let v1241 = DchCommand.Binary(path: "/fake/dch", version: [1, 24, 1])
@@ -3445,13 +3446,17 @@ final class AgentIslandControlsTests: XCTestCase {
         })
     }
 
-    /// #847: a refused gate: nil, nothing runs.
+    /// #847: a refused gate (#2803: a control binary below 1.24.0): nil, nothing runs.
     @MainActor
     func testAgentNewSessionSpawnRefusedGateRunsNothing() throws {
         let f = FakeProc()
-        let c = opened(f, [session("a", version: "1.25.0")])
+        let c = opened(f, [session("a", version: "1.23.0")])
+        c.store?.controlDch = Self.v123
         XCTAssertNil(c.spawn(in: "/src", command: ["claude"], name: "x"))
         XCTAssertNil(c.spawn(in: "/src", command: ["claude"]))
+        c.newSession(in: "/src")
+        c.chooseFolder = { _ in XCTFail("no chooser while refused") }
+        c.chooseNewSessionFolder()
         XCTAssertEqual(f.launched.wait(timeout: .now() + 0.3), .timedOut)
         XCTAssertEqual(f.args, [])
     }
@@ -3619,14 +3624,15 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.args, [], "no --spawn")
     }
 
-    /// #910: gate off (a master newer than the control binary): the item is disabled and its action re-checks the gate.
+    /// #910: gate off (#2803: a control binary below 1.24.0): the item is disabled and its action re-checks the gate.
     @MainActor
     func testNewSessionFormItemIsOffWhileRefused() throws {
         let f = FakeProc()
-        let c = opened(f, [session("a", version: "1.25.0")])
+        let c = opened(f, [session("a", version: "1.23.0")])
+        c.store?.controlDch = Self.v123
         var shown = 0
         c.showNewSessionForm = { shown += 1 }
-        XCTAssertEqual(c.store?.controlsMenu.refused, "needs dch 1.25.0")
+        XCTAssertEqual(c.store?.controlsMenu.refused, "needs dch 1.24.0")
         let menu = c.makeControlsMenu()
         let sub = try XCTUnwrap(menu.items.first?.submenu)
         XCTAssertEqual(sub.items.map(\.title), [AgentIsland.chooseFolderLabel, "", "New session\u{2026}"])
@@ -3637,18 +3643,71 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.args, [])
     }
 
-    /// A master newer than the control binary: every #579 verb is off, with the reason.
+    /// #2803: a master newer than the control binary refuses no new session: the gate, both "..." menus and every island
+    /// start (a folder, Choose folder, the form's item, spawn) are on and `--spawn` runs. Restart, Resume, Stop, Kill and
+    /// Message keep the rule and its text.
     @MainActor
-    func testGateRefusalDisablesRestartAndNewSession() throws {
+    func testANewSessionStartsWithANewerMasterAndTheOtherVerbsStayRefused() throws {
+        Preferences.agentIslandNewSessionCommand = "make test"   // as typed: nothing inferred; the teardown unsets it
         let f = FakeProc()
         let c = opened(f, [session("a", version: "1.25.0")])
         let store = try XCTUnwrap(c.store)
-        c.chooseFolder = { _ in XCTFail("no chooser while refused") }
+        XCTAssertEqual(store.verbGate("create"), .ok("/fake/dch"))
+        let why = DchCommand.Gate.refused("needs dch 1.25.0")
+        XCTAssertEqual([store.resumeGate, store.restartGate, store.stopGate, store.verbGate("kill"), store.verbGate("say")],
+                       [why, why, why, why, why])
+        let menu = c.makeControlsMenu()
+        XCTAssertEqual(menu.items.first?.isEnabled, true, "the island's New session")
+        guard case .submenu(_, let on, _)? = AgentWindowControls.sidebarMenu(store: store, autoAllow: false).first else {
+            return XCTFail("no New session item")
+        }
+        XCTAssertTrue(on, "the sidebar's New session")
+
+        var asked = 0, shown = 0
+        c.chooseFolder = { _ in asked += 1 }
+        c.showNewSessionForm = { shown += 1 }
+        c.chooseNewSessionFolder()
+        c.openNewSessionForm()
+        XCTAssertEqual([asked, shown], [1, 1])
+
+        c.newSession(in: "/src")
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.args, [["--spawn", "src", "--", "make", "test"]])
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, "/fake/dch")
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "src")) }
+    }
+
+    /// #2803: a new session still needs a control dch at 1.24.0, live masters or not, with the same text; a dch shim's
+    /// create runs at the shim's path whatever the masters and the control dch are.
+    @MainActor
+    func testTheCreateGateIsTheControlDchsOwnMinimumOrTheShims() throws {
+        let c = controller(FakeProc(), Reads(), dch: nil), store = try XCTUnwrap(c.store)
+        for sessions in [[], [session("a", version: "1.25.0")]] {
+            store.sessions = sessions
+            for dch in [nil, Self.v123] {
+                store.controlDch = dch
+                XCTAssertEqual(store.verbGate("create"), .refused("needs dch 1.24.0"))
+            }
+            store.controlDch = Self.v124
+            XCTAssertEqual(store.verbGate("create"), .ok("/fake/dch"))
+        }
+        store.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info([]))
+        for dch in [nil, Self.v123, Self.v124] {
+            store.controlDch = dch
+            XCTAssertEqual(store.verbGate("create"), .ok("/Users/example/shim"))
+        }
+    }
+
+    /// A master newer than the control binary: every #579 verb but New session (#2803) is off, with the reason.
+    @MainActor
+    func testGateRefusalDisablesRestartAndStop() throws {
+        let f = FakeProc()
+        let c = opened(f, [session("a", version: "1.25.0")])
+        let store = try XCTUnwrap(c.store)
         c.restart(session("a"))
         c.askRestartAll()
         c.askRestartAll(force: true)
-        c.newSession(in: "/src")
-        c.chooseNewSessionFolder()
         XCTAssertFalse(store.confirmingRestartAll)
         XCTAssertEqual(f.launched.wait(timeout: .now() + 0.3), .timedOut)
         XCTAssertEqual(f.args, [])
@@ -3663,8 +3722,8 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), [AgentIsland.newSessionLabel, AgentIsland.restartAllLabel, AgentIsland.restartAllForceLabel,
                                                  "Stop all in Sessions\u{2026}", "Stop all\u{2026}", "End all in Sessions\u{2026}", "End all\u{2026}",
                                                  "Message all in Sessions…", "", "Controls needs dch 1.25.0"])
-        XCTAssertEqual(menu.items.map(\.isEnabled), [false, false, false, false, false, false, false, false, false, false],
-                       "off, with the reason under them")
+        XCTAssertEqual(menu.items.map(\.isEnabled), [true, false, false, false, false, false, false, false, false, false],
+                       "off but New session (#2803), with the reason under them")
         for i in 1...7 { press(menu.items[i]) }
         XCTAssertFalse(store.confirmingRestartAll, "the action re-checks the gate")
         XCTAssertTrue(store.messageDraft == nil, "#584: Message all too")

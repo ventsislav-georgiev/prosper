@@ -605,7 +605,7 @@ extension AgentWindowD1Tests {
             // R2 F2: the gate closes while the form is open: it stays, says why, Start and New shell refuse.
             m.openNewSessionNamed(folder: "/Users/example/api")
             st.controlDch = nil
-            let why = try XCTUnwrap(st.resumeGate.refusal)
+            let why = try XCTUnwrap(st.verbGate("create").refusal)
             XCTAssertNotNil(m.newSession)
             XCTAssertEqual(m.newSessionStatus, "Controls \(why)")
             XCTAssertFalse(m.canStartNewSession)
@@ -616,6 +616,36 @@ extension AgentWindowD1Tests {
             m.openNewSessionNamed(folder: "/Users/example/api")
             XCTAssertNil(m.newSession, "R2 F2: refused, ⌘N, + and the pill open nothing")
             XCTAssertEqual(spawns.calls.count, 0)
+        }
+    }
+
+    /// #2803: a live master newer than the control dch: Command-N opens the form, Start and Shift-Command-N start, with no
+    /// "Controls" line. Its own name stays taken in the form (dch --spawn refuses a live name too): nothing replaces it.
+    @MainActor
+    func testAgentWindowNewSessionStartsWithANewerMaster() {
+        withNewSessionPrefs {
+            let spawns = SpawnCalls()
+            let st = store([AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), alias: "", activity: Self.now - 60,
+                                         state: .idle, agents: 0, version: "1.99.0")])
+            let m = newSessionModel(st, spawns)
+            defer { m.close() }
+            XCTAssertEqual(st.resumeGate, .refused("needs dch 1.99.0"))
+            XCTAssertEqual(AgentNoSessionsState(store: st).detail, AgentNoSessionsState.detail(canStart: true))
+            m.openNewSession()
+            XCTAssertTrue(m.newSession != nil, "Command-N opens the form")
+            XCTAssertTrue(m.newSessionStatus == nil, "no Controls line")
+            m.setNewSessionFolder("/Users/example/api")
+            m.setNewSessionName("api")
+            XCTAssertEqual(m.newSessionErrors.name, "api is taken")
+            XCTAssertFalse(m.startNewSession(), "the newer session's own name")
+            XCTAssertEqual(spawns.calls.count, 0)
+            m.setNewSessionName("api-qa")
+            XCTAssertTrue(m.startNewSession())
+            XCTAssertEqual(spawns.calls.map(\.name), ["api-qa"])
+            m.cancelNewSession()
+            XCTAssertTrue(m.startShell(), "Shift-Command-N")
+            XCTAssertEqual(spawns.calls.count, 2)
+            XCTAssertEqual(st.dirStatus, "", "nothing refused")
         }
     }
 

@@ -1,0 +1,48 @@
+{
+ "entry": 2803,
+ "filter": "AgentIslandControlsTests|AgentWindowRemoteSpawnTests",
+ "mutants": [
+  {
+   "name": "create-gated-on-live-masters",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "(verb == \"create\" ? createGate : resumeGate)",
+   "new": "resumeGate",
+   "expect": "killed"
+  },
+  {
+   "name": "every-verb-ignores-live-masters",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "(verb == \"create\" ? createGate : resumeGate)",
+   "new": "createGate",
+   "expect": "killed"
+  },
+  {
+   "name": "create-has-no-minimum",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "createGate: DchCommand.Gate { DchCommand.gate(controlDch, masters: [], minimum: AgentIsland.controlMinimum) }",
+   "new": "createGate: DchCommand.Gate { DchCommand.gate(controlDch, masters: [], minimum: []) }",
+   "expect": "killed"
+  },
+  {
+   "name": "create-skips-the-shim",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "{ shimGate(verb) ?? (verb == \"create\" ? createGate : resumeGate) }",
+   "new": "{ verb == \"create\" ? createGate : shimGate(verb) ?? resumeGate }",
+   "expect": "killed"
+  },
+  {
+   "name": "island-spawn-on-resume-gate",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "shim.map({ DchCommand.Gate.ok($0.path) }) ?? store.verbGate(\"create\") else",
+   "new": "shim.map({ DchCommand.Gate.ok($0.path) }) ?? store.resumeGate else",
+   "expect": "killed"
+  },
+  {
+   "name": "remote-spawn-on-resume-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case .ok(let dch) = store.verbGate(\"create\") else { return false }   // #2803: a create",
+   "new": "case .ok(let dch) = store.resumeGate else { return false }   // #2803: a create",
+   "expect": "killed"
+  }
+ ]
+}

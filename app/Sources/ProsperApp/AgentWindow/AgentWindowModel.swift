@@ -3616,7 +3616,7 @@ final class AgentWindowModel: ObservableObject {
     /// The remote start: `dch --spawn host:name --cwd <path> -- <command>` on the verb seam (the island's runner, a call of
     /// its own, never the list's). False: nothing ran.
     private func spawnRemote(_ host: String, _ argv: [String], name: String) -> Bool {
-        guard let store, case .ok(let dch) = store.resumeGate else { return false }
+        guard let store, case .ok(let dch) = store.verbGate("create") else { return false }   // #2803: a create
         requests += 1
         let request = requests, key = AgentTerminalSpawn.remoteKey(host: host, name: name)
         let args = AgentNewSession.remoteArgs(host: host, name: name, cwd: newSessionFolder, command: argv, group: newSessionGroupArg)

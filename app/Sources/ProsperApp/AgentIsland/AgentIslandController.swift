@@ -1359,8 +1359,8 @@ final class AgentIslandController {
     /// Stop all in <tab>, Stop all, Kill all in <tab>, Kill all (#744). Off,
     /// with the gate's reason under them, while the gate refuses.
     /// #897: the "..." items' gates, shared by the island's menu and the window's sidebar "..." (one rule, two menus).
-    /// `on`: the base gate (resumeGate); `needs`: Restart's and Stop's dch hint; no store: no live session.
-    /// #2507: `create`, `killOn`, `say`: New session's, Kill's and Message all's own gates (store.verbGate); `on` without a shim.
+    /// `on`: the base gate (resumeGate), never New session's (#2803); `needs`: Restart's and Stop's dch hint; no store: no live session.
+    /// #2507: `create`, `killOn`, `say`: New session's, Kill's and Message all's own gates (store.verbGate).
     /// #2512: `restartOn`, `stopOn`: Restart's and Stop's (store.restartOn, stopOn); `stopNeeds`: Stop's own hint
     /// (store.stopNeeds, the same as `needs` for dch). Without a shim both gates are `on`, as before.
     struct ControlGates: Equatable {
@@ -1522,7 +1522,7 @@ final class AgentIslandController {
                done: (@MainActor @Sendable (AgentSessionKey?, String?) -> Void)? = nil) -> AgentSessionKey? {
         // #2494: with a dch shim set, its `create NAME [--group G] --cwd FOLDER -- ARGV` (no dch version gate); else dch's --spawn.
         let shim = spawnShim()
-        guard let store, case .ok(let dch) = shim.map({ DchCommand.Gate.ok($0.path) }) ?? store.resumeGate else { return nil }
+        guard let store, case .ok(let dch) = shim.map({ DchCommand.Gate.ok($0.path) }) ?? store.verbGate("create") else { return nil }
         let dir = spawnDir()
         if let name, name.isEmpty || name.contains(where: \.isWhitespace) || AgentNewSession.nameError(name, taken: [], dir: dir) != nil {
             return nil

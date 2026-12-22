@@ -88,7 +88,7 @@ extension AgentWindowD1Tests {
             defer { m.close() }
             let key = AgentSessionKey(dir: "/tmp/dch-test", name: ""), open = st.controlDch
             st.controlDch = nil
-            let why = "Controls " + (try XCTUnwrap(st.resumeGate.refusal))
+            let why = "Controls " + (try XCTUnwrap(st.verbGate("create").refusal))
             XCTAssertFalse(m.startShell())
             XCTAssertEqual(st.actions[key], why)
             st.history = []

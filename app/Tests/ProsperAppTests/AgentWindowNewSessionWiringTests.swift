@@ -278,7 +278,7 @@ extension AgentWindowD1Tests {
             let size = CGSize(width: AgentWindowModel.fullSidebarWidth, height: sz(80))
             let open = try wiringRender(AgentSidebarTitleRow(model: m), size, backing: 2)
             st.controlDch = nil
-            let why = try XCTUnwrap(st.resumeGate.refusal)
+            let why = try XCTUnwrap(st.verbGate("create").refusal)
             settle(host)
             XCTAssertTrue(win.performKeyEquivalent(with: cmdN(win)), "handled: no beep")
             XCTAssertTrue(win.performKeyEquivalent(with: shiftCmdN(win)), "handled: no beep")
@@ -714,7 +714,7 @@ extension AgentWindowD1Tests {
             guard formFields(host).count == 3 else { return XCTFail("the form") }
             XCTAssertTrue(win.makeFirstResponder(formFields(host)[2]))
             st.controlDch = nil
-            let why = try XCTUnwrap(st.resumeGate.refusal)
+            let why = try XCTUnwrap(st.verbGate("create").refusal)
             settle(host)
             XCTAssertTrue(win.performKeyEquivalent(with: cmdN(win)))
             settle(host)
@@ -789,7 +789,7 @@ extension AgentWindowD1Tests {
             m.island().historyDirs = { ["/tmp/dch-test"] }
             effect.run = { st.controlDch = nil }
             XCTAssertFalse(m.startShell())
-            let why = try XCTUnwrap(st.resumeGate.refusal)
+            let why = try XCTUnwrap(st.verbGate("create").refusal)
             XCTAssertEqual(dirLine(), "Controls \(why)")
             XCTAssertEqual(dirLine(), AgentNewSessionButtons.help("New shell (⇧⌘N)", refusal: why), "the tooltip's words")
             st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 46, 1])

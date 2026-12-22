@@ -449,6 +449,31 @@ final class ControlSessionsTests: XCTestCase {
         }
     }
 
+    /// #2803: sessions.new reaches the spawn seam while a live session's dch is newer than the control dch; that session's
+    /// own name is still refused, and so is every start below 1.24.0.
+    @MainActor
+    func testSessionsNewStartsWithANewerMaster() throws {
+        try base.withNewSessionPrefs {
+            let newer = AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), alias: "", activity: AgentWindowD1Tests.now - 60,
+                                     state: .idle, agents: 0, version: "1.99.0")
+            let st = base.store([newer]), spawns = AgentWindowD1Tests.SpawnCalls()
+            let m = base.newSessionModel(st, spawns)
+            defer { m.close() }
+            try withSeams(model: m) {
+                refused(try ControlSessions.new(args(["agent": "claude", "name": "api", "cwd": "/Users/example/api"])), "api is taken")
+                XCTAssertEqual(spawns.calls.count, 0)
+                let ch = try ControlSessions.new(args(["agent": "claude", "name": "api-qa", "cwd": "/Users/example/api"]))
+                XCTAssertEqual(ch.result, .string("api-qa"))
+                XCTAssertEqual(spawns.calls.map(\.name), ["api-qa"])
+                m.cancelNewSession()
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 23, 0])
+                refused(try ControlSessions.new(args(["agent": "claude", "name": "web", "cwd": "/Users/example/web"])),
+                        "Controls needs dch 1.24.0")
+                XCTAssertEqual(spawns.calls.count, 1)
+            }
+        }
+    }
+
     /// #1992: sessions.new with agent codex and a prompt starts codex and its first prompt reaches sayFirst (codex true);
     /// a shell's prompt is still refused before the form opens. Red at base: "a prompt needs agent claude".
     @MainActor

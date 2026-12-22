@@ -5,8 +5,8 @@
   {
    "name": "verb-gate-is-revive",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
-   "old": "func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? resumeGate }",
-   "new": "func verbGate(_ verb: String) -> DchCommand.Gate { resumeGate }",
+   "old": "func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? (verb == \"create\" ? createGate : resumeGate) }",
+   "new": "func verbGate(_ verb: String) -> DchCommand.Gate { verb == \"create\" ? createGate : resumeGate }",
    "expect": "killed"
   },
   {

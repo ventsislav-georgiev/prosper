@@ -296,7 +296,7 @@ extension AgentWindowD1Tests {
             XCTAssertNil(ink(try wiringRender(AgentDirStatusStrip(store: st), size, backing: 2), CGRect(origin: .zero, size: size)),
                          "nothing to say yet")
             st.controlDch = nil
-            let why = try XCTUnwrap(st.resumeGate.refusal)
+            let why = try XCTUnwrap(st.verbGate("create").refusal)
             settle(host)
             XCTAssertTrue(win.performKeyEquivalent(with: shiftCmdN(win)), "handled: no beep")
             XCTAssertEqual(spawns.calls.count, 0, "nothing started")

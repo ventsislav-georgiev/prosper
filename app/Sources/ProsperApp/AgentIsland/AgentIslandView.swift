@@ -560,8 +560,8 @@ final class AgentIslandStore: ObservableObject {
             || !historyStatus.isEmpty)
     }
 
-    /// Every control verb's gate (Resume, #579's Restart, Restart all, New
-    /// session, #580's Stop): the control binary against 1.24.0 and every live
+    /// The control verbs' gate (Resume, #579's Restart, Restart all, #580's Stop; a
+    /// new session has its own, verbGate("create")): the control binary against 1.24.0 and every live
     /// master; `.refused` carries the one-line reason.
     var resumeGate: DchCommand.Gate {
         shimGate("revive") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.controlMinimum)
@@ -599,9 +599,13 @@ final class AgentIslandStore: ObservableObject {
         return verbs.allSatisfy(shim.offers) ? .ok(shim.path) : .refused(AgentIsland.shimRefusal)
     }
 
-    /// #2507: Kill's ("kill"), New session's and New shell's ("create") and Message's ("say") gate: resumeGate without a
-    /// shim (as before); with a dch shim, the shim's own verb, never revive (kill and create are required verbs).
-    func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? resumeGate }
+    /// #2507: Kill's ("kill"), New session's and New shell's ("create") and Message's ("say") gate: with a dch shim, the
+    /// shim's own verb, never revive (kill and create are required verbs); without one, resumeGate.
+    /// #2803: "create" without a shim asks only the control dch's own minimum: a new session starts its own master, so a
+    /// newer live one is no reason to refuse (dch --spawn itself refuses a live name). Every local start asks this gate.
+    func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? (verb == "create" ? createGate : resumeGate) }
+
+    private var createGate: DchCommand.Gate { DchCommand.gate(controlDch, masters: [], minimum: AgentIsland.controlMinimum) }
 
     /// #605: the pin, X and Clear unpinned's gate, 1.25.0; refused, they do not show.
     var historyEditGate: DchCommand.Gate {
