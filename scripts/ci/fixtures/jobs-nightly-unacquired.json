@@ -1,0 +1,91 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 157572649195,
+      "name": "plan",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000021758",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Checkout",
+          "number": 2
+        },
+        {
+          "name": "Shard the lists",
+          "number": 3
+        },
+        {
+          "name": "Post Checkout",
+          "number": 6
+        },
+        {
+          "name": "Complete job",
+          "number": 7
+        }
+      ]
+    },
+    {
+      "id": 157572825510,
+      "name": "mutants (shard 0)",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "steps": []
+    },
+    {
+      "id": 157572825539,
+      "name": "mutants (shard 1)",
+      "conclusion": "failure",
+      "runner_name": "GitHub Actions 1000021767",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Checkout",
+          "number": 2
+        },
+        {
+          "name": "Select Xcode 27 (Swift 6.4 toolchain)",
+          "number": 3
+        },
+        {
+          "name": "Cache SwiftPM dependencies",
+          "number": 4
+        },
+        {
+          "name": "Cache debug build tree",
+          "number": 5
+        },
+        {
+          "name": "Build",
+          "number": 6
+        },
+        {
+          "name": "Mutants",
+          "number": 7
+        },
+        {
+          "name": "Post Checkout",
+          "number": 14
+        },
+        {
+          "name": "Complete job",
+          "number": 15
+        }
+      ]
+    },
+    {
+      "id": 157572825661,
+      "name": "mutants (shard 2)",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "steps": []
+    }
+  ]
+}

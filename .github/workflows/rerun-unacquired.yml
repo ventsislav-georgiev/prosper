@@ -1,0 +1,44 @@
+name: rerun-unacquired
+
+# The xcode-27 preview runner pool can leave jobs queued; GitHub cancels them
+# after 15 minutes ("not acquired by Runner of type hosted"). This reruns only
+# those jobs (cancelled, no runner, no steps). A run with a real failure gets one
+# single-job rerun per attempt, so a mutants shard that failed on a survivor does
+# not run again (scripts/ci/rerun_unacquired.py, plan).
+# Workflow names below match the `name:` lines: test.yml:67, mutants.yml:15,
+# heavy.yml:50, cache-warm.yml:1.
+#
+# Accepted limit: a person's cancel while jobs are still queued looks the same
+# as a pool timeout (no runner, no steps); run_attempt < 4 caps it at 3 reruns.
+on:
+  workflow_run:
+    workflows: ["test", "mutants", "heavy", "Warm SwiftPM Cache"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # workflow_run runs in the base repo's context with a write token: refuse
+    # runs whose head is a fork (this repo is public, forks can open PRs).
+    if: >-
+      (github.event.workflow_run.conclusion == 'cancelled' ||
+       github.event.workflow_run.conclusion == 'failure') &&
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Rerun unacquired jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 scripts/ci/rerun_unacquired.py "$REPO" "$RUN_ID" "$RUN_ATTEMPT"
