@@ -14,7 +14,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
    "old": "var h = Hasher(); r.out.withUnsafeBytes { h.combine(bytes: $0) }",
    "new": "var h = Hasher(); h.combine(r.out.hashValue)",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "#2772 equivalent on the current Foundation: Data.hash(into:) covers every byte (checked 12-22: one byte changed at 81, 200, 1025 or 4095 hashes apart), so testSameLengthDifferentBytesIsAChange (change past byte 80) passes with it; nightly run 51036233233. KILLED here means Data hashes a prefix again: set expect back to killed"
   },
   {
    "name": "count-only",

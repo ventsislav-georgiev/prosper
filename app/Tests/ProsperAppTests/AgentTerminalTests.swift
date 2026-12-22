@@ -1637,6 +1637,37 @@ final class AgentTerminalTests: XCTestCase {
         ink(rep) > 3 * max(cellSamples(rep, v), 4)
     }
 
+    /// #2772 (mutant 1989 fixed-50): the frame waits only pass once a frame shows the output, so no wait could tell the
+    /// cell-scaled threshold from a fixed 50. Here a 2x frame (the host's size at 2x) with one inked cell, as a
+    /// cursor-only frame is, does not count as the output, and one with six inked cells does. Red with a fixed 50:
+    /// one cell at 2x inks well over 50 samples.
+    @MainActor
+    func testTheOutputThresholdScalesWithTheCellAndACursorOnlyFrameIsNotOutput() throws {
+        let v = startedView()
+        defer { v.tearDown() }
+        let g = try XCTUnwrap(v.rig.c.grid)
+        let (w, h) = (Int(v.host.frame.width) * 2, Int(v.host.frame.height) * 2)
+        let (cw, ch) = (w / g.cols, h / g.rows)
+        func frame(cells: Int) throws -> NSBitmapImageRep {
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
+                                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let p = try XCTUnwrap(rep.bitmapData)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let lit = y >= ch && y < 2 * ch && x >= cw && x < (1 + cells) * cw
+                    let o = y * rep.bytesPerRow + x * 4
+                    (p[o], p[o + 1], p[o + 2], p[o + 3]) = lit ? (255, 255, 255, 255) : (0, 0, 0, 255)
+                }
+            }
+            return rep
+        }
+        let one = try frame(cells: 1), six = try frame(cells: 6)
+        XCTAssertGreaterThan(Self.ink(one), 50, "one cell at 2x inks more than a fixed 50 (cell \(cw)x\(ch) px)")
+        XCTAssertFalse(Self.showsOutput(one, v), "one inked cell (a cursor-only frame) is not the output")
+        XCTAssertTrue(Self.showsOutput(six, v), "six inked cells are the output")
+    }
+
     /// #1921 (CI 45360452677, 45554353068): an occlusion notice for the rig's never-shown window (the window server's,
     /// at any moment) leaves the surface drawing. Red on the parent: the plain NSWindow answered "not visible", the
     /// view's observer stopped libghostty's frames, and the frame wait timed out.
