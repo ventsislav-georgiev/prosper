@@ -1,0 +1,220 @@
+{
+  "total_count": 5,
+  "jobs": [
+    {
+      "id": 156241517955,
+      "name": "test (shard 2/5)",
+      "conclusion": "cancelled",
+      "runner_name": "GitHub Actions 1000021622",
+      "started_at": "2026-12-20T14:02:53Z",
+      "completed_at": "2026-12-20T14:13:37Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Checkout",
+          "number": 2
+        },
+        {
+          "name": "Select Xcode 27 (Swift 6.4 toolchain)",
+          "number": 3
+        },
+        {
+          "name": "Cache SwiftPM dependencies",
+          "number": 4
+        },
+        {
+          "name": "Cache debug build tree",
+          "number": 5
+        },
+        {
+          "name": "Shard planner self-test",
+          "number": 6
+        },
+        {
+          "name": "Mutant anchors",
+          "number": 7
+        },
+        {
+          "name": "ProsperCore tests",
+          "number": 8
+        },
+        {
+          "name": "ProsperExtensionKit builds alone",
+          "number": 9
+        },
+        {
+          "name": "Engine package builds alone",
+          "number": 10
+        },
+        {
+          "name": "Sample host builds against the public API",
+          "number": 11
+        },
+        {
+          "name": "Source mtimes self-test",
+          "number": 12
+        },
+        {
+          "name": "Restore source mtimes",
+          "number": 13
+        },
+        {
+          "name": "Build",
+          "number": 14
+        },
+        {
+          "name": "Plan shard",
+          "number": 15
+        },
+        {
+          "name": "Test",
+          "number": 16
+        },
+        {
+          "name": "Plugin host test (bun pin)",
+          "number": 17
+        },
+        {
+          "name": "Summary",
+          "number": 18
+        },
+        {
+          "name": "Save debug build tree",
+          "number": 19
+        },
+        {
+          "name": "Post Checkout",
+          "number": 38
+        },
+        {
+          "name": "Complete job",
+          "number": 39
+        }
+      ]
+    },
+    {
+      "id": 156241518197,
+      "name": "test (shard 5/5)",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-12-20T14:02:51Z",
+      "completed_at": "2026-12-20T14:13:18Z",
+      "steps": []
+    },
+    {
+      "id": 156241518207,
+      "name": "test (shard 4/5)",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-12-20T14:02:51Z",
+      "completed_at": "2026-12-20T14:13:18Z",
+      "steps": []
+    },
+    {
+      "id": 156241518282,
+      "name": "test (shard 1/5)",
+      "conclusion": "cancelled",
+      "runner_name": "GitHub Actions 1000021623",
+      "started_at": "2026-12-20T14:02:54Z",
+      "completed_at": "2026-12-20T14:13:37Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Checkout",
+          "number": 2
+        },
+        {
+          "name": "Select Xcode 27 (Swift 6.4 toolchain)",
+          "number": 3
+        },
+        {
+          "name": "Cache SwiftPM dependencies",
+          "number": 4
+        },
+        {
+          "name": "Cache debug build tree",
+          "number": 5
+        },
+        {
+          "name": "Shard planner self-test",
+          "number": 6
+        },
+        {
+          "name": "Mutant anchors",
+          "number": 7
+        },
+        {
+          "name": "ProsperCore tests",
+          "number": 8
+        },
+        {
+          "name": "ProsperExtensionKit builds alone",
+          "number": 9
+        },
+        {
+          "name": "Engine package builds alone",
+          "number": 10
+        },
+        {
+          "name": "Sample host builds against the public API",
+          "number": 11
+        },
+        {
+          "name": "Source mtimes self-test",
+          "number": 12
+        },
+        {
+          "name": "Restore source mtimes",
+          "number": 13
+        },
+        {
+          "name": "Build",
+          "number": 14
+        },
+        {
+          "name": "Plan shard",
+          "number": 15
+        },
+        {
+          "name": "Test",
+          "number": 16
+        },
+        {
+          "name": "Plugin host test (bun pin)",
+          "number": 17
+        },
+        {
+          "name": "Summary",
+          "number": 18
+        },
+        {
+          "name": "Save debug build tree",
+          "number": 19
+        },
+        {
+          "name": "Post Checkout",
+          "number": 38
+        },
+        {
+          "name": "Complete job",
+          "number": 39
+        }
+      ]
+    },
+    {
+      "id": 156241518542,
+      "name": "test (shard 3/5)",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-12-20T14:02:51Z",
+      "completed_at": "2026-12-20T14:13:18Z",
+      "steps": []
+    }
+  ]
+}

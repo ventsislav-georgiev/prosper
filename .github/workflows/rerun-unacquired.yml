@@ -40,5 +40,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: python3 scripts/ci/rerun_unacquired.py "$REPO" "$RUN_ID" "$RUN_ATTEMPT"
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: python3 scripts/ci/rerun_unacquired.py "$REPO" "$RUN_ID" "$WORKFLOW_ID" "$BRANCH"

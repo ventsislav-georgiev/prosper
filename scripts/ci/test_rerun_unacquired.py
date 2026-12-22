@@ -13,9 +13,16 @@ with open(os.path.join(HERE, "fixtures", "jobs-nightly-unacquired.json")) as f:
     SAMPLE = json.load(f)
 
 
-def job(i, conclusion="cancelled", runner="", steps=()):
-    return {"id": i, "name": f"j{i}", "conclusion": conclusion,
-            "runner_name": runner, "steps": list(steps)}
+with open(os.path.join(HERE, "fixtures", "jobs-main-superseded.json")) as f:
+    SUPERSEDED = json.load(f)
+
+NO_NEWER = json.dumps({"workflow_runs": [{"id": 9}]})
+
+
+def job(i, conclusion="cancelled", runner="", steps=(), waited=901):
+    return {"id": i, "name": f"j{i}", "conclusion": conclusion, "runner_name": runner,
+            "steps": list(steps), "started_at": "2026-12-22T10:39:00Z",
+            "completed_at": "2026-12-22T10:%02d:%02dZ" % (39 + waited // 60, waited % 60)}
 
 
 class UnacquiredTests(unittest.TestCase):
@@ -57,8 +64,8 @@ class UnacquiredTests(unittest.TestCase):
         err = subprocess.CalledProcessError(1, ["gh"], stderr="boom")
         with mock.patch.object(r.subprocess, "run", side_effect=err) as run:
             with mock.patch("sys.stderr"):
-                self.assertEqual(r.main(["x", "o/r", "1", "1"]), 1)
-        self.assertEqual(run.call_count, 1)  # the listing; no rerun call
+                self.assertEqual(r.main(["x", "o/r", "1", "7", "main"]), 1)
+        self.assertEqual(run.call_count, 1)  # the first listing; no rerun call
 
     def test_deleted_run_404_exits_nonzero(self):
         # Same path as above: gh api 404 raises CalledProcessError -> exit 1.
@@ -66,38 +73,60 @@ class UnacquiredTests(unittest.TestCase):
         err = subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 404")
         with mock.patch.object(r.subprocess, "run", side_effect=err):
             with mock.patch("sys.stderr"):
-                self.assertEqual(r.main(["x", "o/r", "1", "1"]), 1)
+                self.assertEqual(r.main(["x", "o/r", "1", "7", "main"]), 1)
 
     def test_main_with_a_real_failure_reruns_only_the_first_unacquired_job(self):
         # The 12-22 nightly: shard 1 failed on survivors, so --failed would rerun it for hours.
-        page = mock.Mock(stdout=json.dumps(SAMPLE))
-        with mock.patch.object(r.subprocess, "run", return_value=page) as run:
+        outs = [mock.Mock(stdout=NO_NEWER), mock.Mock(stdout=json.dumps(SAMPLE)), mock.Mock(stdout="")]
+        with mock.patch.object(r.subprocess, "run", side_effect=outs) as run:
             with mock.patch("builtins.print"):
-                self.assertEqual(r.main(["x", "o/r", "9", "2"]), 0)
+                self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
         cmds = [c.args[0] for c in run.call_args_list]
-        self.assertEqual(cmds[1], ["gh", "run", "rerun", "--job", "157572825510", "-R", "o/r"])
-        self.assertEqual(len(cmds), 2, "one rerun call: GitHub refuses a second while one runs")
+        self.assertIn("repos/o/r/actions/workflows/7/runs", cmds[0])
+        self.assertIn("branch=main", cmds[0])
+        self.assertIn("repos/o/r/actions/runs/9/jobs?filter=latest&per_page=100", cmds[1])
+        self.assertEqual(cmds[2], ["gh", "run", "rerun", "--job", "157572825510", "-R", "o/r"])
+        self.assertEqual(len(cmds), 3, "one rerun call: GitHub refuses a second while one runs")
         self.assertNotIn("--failed", sum(cmds, []))
-        self.assertIn("repos/o/r/actions/runs/9/jobs?filter=latest&per_page=100", cmds[0])
 
     def test_all_non_success_unacquired_uses_one_failed_rerun(self):
         listing = {"jobs": [job(1, "success", "r", [1]), job(2), job(3)]}
         self.assertEqual(r.plan(listing), [["run", "rerun", "{run}", "--failed"]])
-        page = mock.Mock(stdout=json.dumps(listing))
-        with mock.patch.object(r.subprocess, "run", return_value=page) as run:
+        outs = [mock.Mock(stdout=NO_NEWER), mock.Mock(stdout=json.dumps(listing)), mock.Mock(stdout="")]
+        with mock.patch.object(r.subprocess, "run", side_effect=outs) as run:
             with mock.patch("builtins.print"):
-                self.assertEqual(r.main(["x", "o/r", "9", "1"]), 0)
-        self.assertEqual(run.call_args_list[1].args[0], ["gh", "run", "rerun", "9", "--failed", "-R", "o/r"])
+                self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
+        self.assertEqual(run.call_args_list[2].args[0], ["gh", "run", "rerun", "9", "--failed", "-R", "o/r"])
 
     def test_a_started_cancel_blocks_the_failed_rerun(self):
         listing = {"jobs": [job(1, "cancelled", "r", [1]), job(2)]}
         self.assertEqual(r.plan(listing), [["run", "rerun", "--job", "2"]])
-        none = mock.Mock(stdout=json.dumps({"jobs": [job(1, "success", "r", [1])]}))
-        with mock.patch.object(r.subprocess, "run", return_value=none) as run:
+        outs = [mock.Mock(stdout=NO_NEWER), mock.Mock(stdout=json.dumps({"jobs": [job(1, "success", "r", [1])]}))]
+        with mock.patch.object(r.subprocess, "run", side_effect=outs) as run:
             with mock.patch("builtins.print") as pr:
-                self.assertEqual(r.main(["x", "o/r", "9", "2"]), 0)
-        self.assertEqual(run.call_count, 1)
+                self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
+        self.assertEqual(run.call_count, 2)
         pr.assert_called_with("no unacquired jobs")
+
+    def test_superseded_main_run_reruns_nothing(self):
+        # QA q1913: run 50634808471 was superseded by a newer push; shards 3-5 were cancelled
+        # queued (no runner, no steps) after 627 s. Rerunning one would cancel the newer run.
+        self.assertEqual(r.unacquired(SUPERSEDED), [])
+        self.assertEqual(r.plan(SUPERSEDED), [])
+
+    def test_a_cancel_before_the_pool_timeout_is_not_unacquired(self):
+        self.assertEqual(r.unacquired({"jobs": [job(1, waited=869)]}), [])
+        self.assertEqual(r.unacquired({"jobs": [job(1, waited=870)]}), [1])
+        self.assertEqual(r.unacquired({"jobs": [{"id": 1, "conclusion": "cancelled", "runner_name": "", "steps": []}]}), [])
+
+    def test_a_newer_run_on_the_branch_skips_everything(self):
+        newer = json.dumps({"workflow_runs": [{"id": 10}, {"id": 9}]})
+        with mock.patch.object(r.subprocess, "run", return_value=mock.Mock(stdout=newer)) as run:
+            with mock.patch("builtins.print") as pr:
+                self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
+        self.assertEqual(run.call_count, 1, "no job listing and no rerun")
+        self.assertIn("newer run", pr.call_args.args[0])
+        self.assertFalse(r.newer_run_exists({"workflow_runs": [{"id": 9}, {"id": 8}]}, 9))
 
     def test_paginated_output_is_joined(self):
         text = json.dumps({"jobs": [job(1)]}) + "\n" + json.dumps({"jobs": [job(2)]})

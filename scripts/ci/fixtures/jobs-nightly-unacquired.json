@@ -6,6 +6,8 @@
       "name": "plan",
       "conclusion": "success",
       "runner_name": "GitHub Actions 1000021758",
+      "started_at": "2026-12-22T10:38:51Z",
+      "completed_at": "2026-12-22T10:39:00Z",
       "steps": [
         {
           "name": "Set up job",
@@ -34,6 +36,8 @@
       "name": "mutants (shard 0)",
       "conclusion": "cancelled",
       "runner_name": "",
+      "started_at": "2026-12-22T10:39:00Z",
+      "completed_at": "2026-12-22T10:54:01Z",
       "steps": []
     },
     {
@@ -41,6 +45,8 @@
       "name": "mutants (shard 1)",
       "conclusion": "failure",
       "runner_name": "GitHub Actions 1000021767",
+      "started_at": "2026-12-22T10:49:05Z",
+      "completed_at": "2026-12-22T14:56:24Z",
       "steps": [
         {
           "name": "Set up job",
@@ -85,6 +91,8 @@
       "name": "mutants (shard 2)",
       "conclusion": "cancelled",
       "runner_name": "",
+      "started_at": "2026-12-22T10:39:00Z",
+      "completed_at": "2026-12-22T10:54:01Z",
       "steps": []
     }
   ]

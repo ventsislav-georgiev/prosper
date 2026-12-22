@@ -3,17 +3,34 @@
 queued for 15 minutes, then GitHub cancels them).
 
 A job counts as unacquired only when all three hold: conclusion is
-"cancelled", runner_name is empty or null, and the steps list is empty.
+"cancelled", runner_name is empty or null, the steps list is empty, and it waited at least
+MIN_WAIT_S (the pool's 15-minute acquire cancel, not a newer run's cancel).
 A job that started (has steps or a runner) is never returned, so a person's
 cancel or a timeout of a running job stays cancelled. `--failed` is used only when every
 non-success job is unacquired (see plan).
 
-Usage: rerun_unacquired.py <repo> <run_id> <run_attempt>
+Usage: rerun_unacquired.py <repo> <run_id> <workflow_id> <branch>
 Needs GH_TOKEN in the environment (gh reads it). Python 3 stdlib only.
 """
 import json
 import subprocess
 import sys
+from datetime import datetime
+
+# The pool's acquire cancel lands 15:01 after queueing (12-22: three jobs, 900-901 s). A newer push
+# or dispatch cancels queued jobs earlier (run 50634808471: 627 s), and rerunning one of those would
+# cancel the newer run in turn (concurrency cancel-in-progress, test.yml and mutants.yml).
+MIN_WAIT_S = 870
+
+
+def waited(job):
+    """Seconds between a job's started_at and completed_at, or 0 when either is missing."""
+    try:
+        start = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return 0
+    return (end - start).total_seconds()
 
 
 def unacquired(jobs_json):
@@ -25,6 +42,8 @@ def unacquired(jobs_json):
         if job.get("runner_name"):
             continue
         if job.get("steps"):
+            continue
+        if waited(job) < MIN_WAIT_S:
             continue
         ids.append(job["id"])
     return ids
@@ -48,6 +67,11 @@ def plan(jobs_json):
     return [["run", "rerun", "--job", str(ids[0])]]
 
 
+def newer_run_exists(runs_json, run_id):
+    """True when the listing (same workflow, same branch) holds a run created after run_id."""
+    return any(int(run.get("id", 0)) > int(run_id) for run in (runs_json or {}).get("workflow_runs") or [])
+
+
 def load_pages(text):
     """Parse `gh api --paginate` output: one JSON document per page, joined."""
     decoder = json.JSONDecoder()
@@ -62,13 +86,20 @@ def load_pages(text):
 
 
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2
-    repo, run_id, attempt = argv[1:4]
+    repo, run_id, workflow_id, branch = argv[1:5]
     # check=True: any gh failure (404 for a deleted run, auth, network)
     # raises and exits non-zero before anything else is rerun.
     try:
+        runs = subprocess.run(
+            ["gh", "api", "-X", "GET", f"repos/{repo}/actions/workflows/{workflow_id}/runs",
+             "-f", f"branch={branch}", "-f", "per_page=5"],
+            check=True, capture_output=True, text=True)
+        if newer_run_exists(json.loads(runs.stdout), run_id):
+            print("a newer run of this workflow exists on this branch: nothing rerun")
+            return 0
         listing = subprocess.run(
             # filter=latest: each job's newest execution, so jobs carried over from an
             # earlier attempt are judged by their current state.
