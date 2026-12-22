@@ -123,6 +123,8 @@ enum ControlSettings {
         "Preferred input": "a device id that exists only while that microphone is attached",
         "Number alignment": "a per-stat layout list, edited in Settings",
         "Let agents control Prosper": "the agent-control switch itself (#1808): a person changes it in Settings",
+        "Prosper Remote messages": "lets messages from the phone into sessions (#2776): a person changes it in Settings",
+        "Default session": "a free-text session name for those messages: changed in Settings or on the phone",
     ]
 
     @MainActor static func all() -> [ControlSetting] {
