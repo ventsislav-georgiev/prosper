@@ -290,6 +290,74 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
     }
 
+    // MARK: - in-process say and prompt dismissal (#2782)
+
+    /// The in-process say (the channel's) refuses a session that is not idle or done with the ctl say's own text, and
+    /// types nothing; on an idle one it types through the human-click path and says delivered, as the ctl reply's true.
+    @MainActor
+    func testInProcessSayRefusesANonIdleSessionWithTheCtlText() async throws {
+        let st = base.store([base.session("busy", .working), base.session("ask", .blocked), base.session("api", .idle, alias: "API")])
+        let dch = FakeDch()
+        try await withSeams(st, dch: dch) { changes in
+            for name in ["busy", "ask"] {
+                let s = try XCTUnwrap(st.sessions.first { $0.name == name })
+                var ctl: String?, inProcess: String?
+                do { _ = try await ControlSessionsTalk.say(args(["name": name, "text": "hi"]), changes: changes) } catch let e as ControlError { ctl = e.message }
+                do { _ = try await ControlSessionsTalk.say(session: s, message: "hi", changes: changes) } catch let e as ControlError { inProcess = e.message }
+                XCTAssertEqual(inProcess, name == "busy" ? AgentWindowText.working : AgentWindowText.blocked)
+                XCTAssertEqual(inProcess, ctl, "the same refusal text as the ctl path")
+            }
+            XCTAssertEqual(acted, [], "a refusal reaches no human-click path")
+            let api = try XCTUnwrap(st.sessions.first { $0.name == "api" })
+            await refusedAsync({ try await ControlSessionsTalk.say(session: api, message: "/clear", changes: changes) },
+                               "a message cannot start with / or !: slash commands and shell mode stay with the person")
+            XCTAssertEqual(dch.said, [], "the text checks run in-process too")
+            let said = try await ControlSessionsTalk.say(session: api, message: "  run the tests \n", changes: changes)
+            XCTAssertEqual(said, .delivered)
+            XCTAssertEqual(acted, ["api"])
+            XCTAssertEqual(dch.said, ["run the tests"])
+            ControlSessionsTalk.sleep = { _ in }
+            ControlSessionsTalk.act = { _, _, _ in true }
+            let late = try await ControlSessionsTalk.say(session: api, message: "go on", changes: changes)
+            XCTAssertEqual(late, .unknown, "no outcome within the bound")
+        }
+    }
+
+    /// The channel's dismissal goes through the human-click path: a row refusal or a held session sends nothing; else the
+    /// driver's one Esc, its outcome handed back; no outcome within the bound is unconfirmed.
+    @MainActor
+    func testInProcessDismissRunsTheDriverOnTheHumanPath() async throws {
+        var away = base.session("away", .blocked)
+        away.claudeForeground = false
+        let st = base.store([base.session("ask", .blocked), away])
+        let dch = FakeDch()
+        dch.screen = Self.permission
+        dch.status = "blocked"
+        dch.after = "idle"
+        let expect = AgentPrompt(question: "Do you want to proceed?", context: [], options: [])
+        try await withSeams(st, dch: dch) { changes in
+            let ask = try XCTUnwrap(st.sessions.first { $0.name == "ask" })
+            let gone = try XCTUnwrap(st.sessions.first { $0.name == "away" })
+            await refusedAsync({ try await ControlSessionsTalk.dismissPrompt(session: gone, expect: expect) }, AgentWindowText.notForeground)
+            XCTAssertEqual(acted, [])
+            free = false
+            await refusedAsync({ try await ControlSessionsTalk.dismissPrompt(session: ask, expect: expect) }, AgentWindowText.busy)
+            XCTAssertEqual(dch.keys, [], "a held session gets no key")
+            free = true
+            let wrong = try await ControlSessionsTalk.dismissPrompt(session: ask, expect: AgentPrompt(question: "Other?", context: [], options: []))
+            XCTAssertEqual(wrong, .wrongPrompt)
+            XCTAssertEqual(dch.keys, [])
+            let d = try await ControlSessionsTalk.dismissPrompt(session: ask, expect: expect)
+            XCTAssertEqual(d, .dismissed)
+            XCTAssertEqual(dch.keys, [["esc"]])
+            XCTAssertEqual(notices, [], "no failure notice from the channel's dismissal")
+            ControlSessionsTalk.sleep = { _ in }
+            ControlSessionsTalk.act = { _, _, _ in true }
+            let late = try await ControlSessionsTalk.dismissPrompt(session: ask, expect: expect)
+            XCTAssertEqual(late, .unconfirmed)
+        }
+    }
+
     // MARK: - sessions.interrupt
 
     /// Esc only while the list says working, through the driver (which presses it only with no prompt on screen).

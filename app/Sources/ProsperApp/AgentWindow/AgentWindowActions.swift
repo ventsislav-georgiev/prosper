@@ -728,6 +728,41 @@ struct AgentWindowDriver: Sendable {
         return .failed(AgentWindowText.unconfirmed)
     }
 
+    // MARK: Prompt dismissal (#2782)
+
+    /// What `dismissPrompt` came to. The raw values are the channel's words for them.
+    enum Dismiss: String, Equatable, Sendable {
+        case dismissed, wrongPrompt = "wrong_prompt", notBlocked = "not_blocked", unconfirmed
+
+        /// As the human-click path carries it (`act` runs an AgentWindowOutcome): dismissed is `.done`, else `.failed(raw)`.
+        var outcome: AgentWindowOutcome { self == .dismissed ? .done : .failed(rawValue) }
+        init(outcome: AgentWindowOutcome) {
+            switch outcome {
+            case .done: self = .dismissed
+            case .failed(let raw): self = Dismiss(rawValue: raw) ?? .unconfirmed
+            case .answered: self = .unconfirmed
+            }
+        }
+    }
+
+    /// #2774 3.3: the emergency channel's one Esc onto a prompt (Esc answers a Claude Code prompt "No" or cancels it;
+    /// the operator's message replaces the answer). The screen read must parse (`AgentPrompt.screen`) a prompt whose
+    /// question is `expect`'s, so a prompt raised since the phone saw it is never dismissed (`wrongPrompt`; an empty or
+    /// unparsed read too). dch's status is asked last, right before the key, and must be blocked (`notBlocked`). Then
+    /// one Esc, confirmed by the status leaving blocked within the confirm reads; an empty status (dch timed out) tells
+    /// nothing. Not a ctl command: only ControlSessionsTalk.dismissPrompt (the channel's delivery) calls it.
+    func dismissPrompt(expect: AgentPrompt) -> Dismiss {
+        guard let shown = AgentPrompt.screen(io.read(key)), shown.prompt.question == expect.question else { return .wrongPrompt }
+        guard status() == "blocked" else { return .notBlocked }
+        io.keys(key, ["esc"])
+        for _ in 0..<confirmReads {
+            pause(confirmStep)
+            let st = status()
+            if !st.isEmpty, st != "blocked" { return .dismissed }
+        }
+        return .unconfirmed
+    }
+
     // MARK: Model and effort switch (#1469)
 
     /// One `/model <alias>` or `/effort <level>` (spec #1192 P3), as `send`: only while dch says idle or done and the

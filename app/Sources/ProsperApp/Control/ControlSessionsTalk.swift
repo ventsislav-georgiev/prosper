@@ -73,6 +73,30 @@ enum ControlSessionsTalk {
     static func say(_ args: [String: ControlJSON], changes: ControlChanges) async throws -> ControlChange {
         let st = try ControlSessions.store(), s = try ControlSessions.session(try ControlSessions.required(args, "name"), in: st)
         let message = try text(args)
+        let result: ControlJSON
+        switch try await deliver(s, in: st, message: message, changes: changes) {
+        case .delivered: result = .object(["delivered": .bool(true)])
+        case .unknown: result = .object(["delivered": .string("unknown"), "note": .string(unknownNote)])
+        }
+        return ControlChange(summary: "\(s.title): \(message)", result: result, verb: "sent", object: "Message to \(s.title)", target: s.title, body: message)
+    }
+
+    /// #2782: what a say came to when it did not throw: `delivered` is the ctl reply's {"delivered": true}, `unknown` its
+    /// {"delivered": "unknown"} (no outcome within `bound`). A failure is the thrown ControlError, as the ctl path's.
+    enum Said: Equatable, Sendable { case delivered, unknown }
+
+    /// #2782 (#2774 3.2): sessions.say's body for an in-process caller (the emergency channel's delivery), with no ctl
+    /// args: `message` gets the ctl text checks (`text`: cap, control or hidden characters, a leading / or !, blank),
+    /// then the same state check, `refusal`, `start`/`act` (humanAction) and `Once` + `bound` wait as the ctl say.
+    static func say(session s: AgentSession, message raw: String, changes: ControlChanges = .shared) async throws -> Said {
+        let st = try ControlSessions.store()
+        let message = try text(["text": .string(raw)])
+        return try await deliver(s, in: st, message: message, changes: changes)
+    }
+
+    /// The shared body: only while the list says idle or done; then the driver's send through `start`, waited on.
+    private static func deliver(_ s: AgentSession, in st: AgentIslandStore, message: String,
+                                changes: ControlChanges) async throws -> Said {
         guard s.state == .idle || s.state == .done else {
             throw ControlError(AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,
                                                      codex: AgentIsland.runsCodex(s, records: [])))
@@ -86,13 +110,29 @@ enum ControlSessionsTalk {
         let timer = Task { @MainActor in await sleep(bound); once.give(nil) }
         let outcome = await withCheckedContinuation { once.wait($0) }
         timer.cancel()
-        let result: ControlJSON
         switch outcome {
         case .failed(let why)?: throw ControlError("\(s.title): not delivered: \(OutsideText.shown(why, max: 200))")
-        case nil: result = .object(["delivered": .string("unknown"), "note": .string(unknownNote)])
-        case .done?, .answered(_)?: result = .object(["delivered": .bool(true)])
+        case nil: return .unknown
+        case .done?, .answered(_)?: return .delivered
         }
-        return ControlChange(summary: "\(s.title): \(message)", result: result, verb: "sent", object: "Message to \(s.title)", target: s.title, body: message)
+    }
+
+    // MARK: - Prompt dismissal (#2782, the emergency channel only; no ctl command)
+
+    /// #2774 3.3: the channel's one key onto a prompt, through the human-click path (`act`, humanAction) as say: the
+    /// window's `refusal` first (a row lock, Claude not in front), a held session is `busy`; then the driver's
+    /// dismissPrompt, waited on for at most `bound`. No outcome in time is `unconfirmed` (the Esc may have gone out).
+    static func dismissPrompt(session s: AgentSession, expect: AgentPrompt) async throws -> AgentWindowDriver.Dismiss {
+        let st = try ControlSessions.store()
+        if let why = refusal(s, in: st) { throw ControlError(why) }
+        let key = s.key, once = Once<AgentWindowOutcome>()
+        let ok = act(s, { AgentWindowDriver(key: key, io: $0).dismissPrompt(expect: expect).outcome }) { once.give($0) }
+        guard ok else { throw ControlError(AgentWindowText.busy) }
+        let sleep = Self.sleep, bound = Self.bound
+        let timer = Task { @MainActor in await sleep(bound); once.give(nil) }
+        let outcome = await withCheckedContinuation { once.wait($0) }
+        timer.cancel()
+        return outcome.map(AgentWindowDriver.Dismiss.init(outcome:)) ?? .unconfirmed
     }
 
     // MARK: - sessions.resume with a message
