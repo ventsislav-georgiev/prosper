@@ -19,8 +19,8 @@
   {
    "name": "unknownThrows",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "case nil: result = .object([\"delivered\": .string(\"unknown\"), \"note\": .string(unknownNote)])",
-   "new": "case nil: throw ControlError(unknownNote)",
+   "old": "case .unknown: result = .object([\"delivered\": .string(\"unknown\"), \"note\": .string(unknownNote)])",
+   "new": "case .unknown: throw ControlError(unknownNote)",
    "expect": "killed"
   },
   {
@@ -33,7 +33,7 @@
   {
    "name": "noStateGuard",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "        guard s.state == .idle || s.state == .done else {\n            throw ControlError(AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,\n                                                     codex: AgentIsland.runsCodex(s, records: [])))\n        }\n        let key = s.key, once = Once<AgentWindowOutcome>()",
+   "old": "        guard s.state == .idle || s.state == .done else {\n            throw ControlError(AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,\n                                                     codex: AgentIsland.runsCodex(s, records: [])),\n                               code: ControlRefusal.code(state: s.state))\n        }\n        let key = s.key, once = Once<AgentWindowOutcome>()",
    "new": "        let key = s.key, once = Once<AgentWindowOutcome>()",
    "expect": "killed"
   }

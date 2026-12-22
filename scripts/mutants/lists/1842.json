@@ -33,7 +33,7 @@
   {
    "name": "window-refusal-ignored",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsEdit.swift",
-   "old": "if let why = switchTo(m, c, s) { throw ControlError(why) }",
+   "old": "if let why = switchTo(m, c, s) { throw ControlError(why, code: ControlRefusal.code(for: why)) }",
    "new": "_ = switchTo(m, c, s)",
    "expect": "killed"
   },

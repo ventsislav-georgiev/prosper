@@ -82,8 +82,8 @@
   {
    "name": "busy",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "guard ok else { throw ControlError(AgentWindowText.busy) }",
-   "new": "_ = ok",
+   "old": "            then(r)\n        }\n        guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }",
+   "new": "            then(r)\n        }\n        _ = ok",
    "expect": "killed"
   },
   {

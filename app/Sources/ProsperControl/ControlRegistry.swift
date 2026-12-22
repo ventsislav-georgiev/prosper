@@ -70,7 +70,7 @@ package struct ControlRequest: Codable, Equatable {
 
 /// A wire reply: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`. #2785: a refusal whose cause a
 /// script can act on also carries `code` (`{"code": "busy", "error": "...", "ok": false}`): the thrown ControlError's
-/// code, a short fixed word such as "busy" or "relaunching" (each command's describe summary names its values). No
+/// code, a short fixed word such as "busy" or "relaunching" (sessions.model's describe summary names them). No
 /// `code` key when it has none; a reply line without one (an older Prosper) decodes with code nil.
 package struct ControlReply: Codable, Equatable {
     package var ok: Bool

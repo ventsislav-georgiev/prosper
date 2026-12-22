@@ -5,8 +5,8 @@
   {
    "name": "ctl-say-codex-false",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "AgentWindowText.working,\n                                                     codex: AgentIsland.runsCodex(s, records: [])))",
-   "new": "AgentWindowText.working,\n                                                     codex: false))",
+   "old": "AgentWindowText.working,\n                                                     codex: AgentIsland.runsCodex(s, records: [])),",
+   "new": "AgentWindowText.working,\n                                                     codex: false),",
    "expect": "killed"
   },
   {

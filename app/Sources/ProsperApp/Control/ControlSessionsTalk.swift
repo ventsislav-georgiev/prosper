@@ -257,7 +257,7 @@ enum ControlSessionsTalk {
 
 /// #2785: the machine-readable cause a refused sessions.model, sessions.effort, sessions.say or sessions.interrupt
 /// carries next to its unchanged text (ControlError.code, the reply's `code`), so a script that acts on many sessions
-/// can tell "retry shortly" from "will not work". Defined once here; DCHControlSessions' describe summaries name them.
+/// can tell "retry shortly" from "will not work". Defined once here; the describe summaries of sessions.model and sessions.effort name them.
 enum ControlRefusal {
     /// The row shows a relaunch's running text (Restarting, Relaunching, Resuming, Starting): retry once it is up.
     static let relaunching = "relaunching"
