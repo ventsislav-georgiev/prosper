@@ -18,6 +18,22 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.206.0 *(unreleased)*
+
+- Prosper Remote messages (preview, off by default): Settings > Account has a switch to receive messages sent from the
+  Prosper Remote app on your iPhone over the internet, and a default session for a message that names none. It works
+  once the Prosper server side is switched on and your version of the iPhone app can send them. (#2775, #2776, #2779)
+- Agent control: a session can wait for those messages with `remote.wait` and answer with `remote.reply`. (#2780)
+- Agent control: when `sessions.model`, `sessions.effort`, `sessions.say` or `sessions.interrupt` is refused because the
+  session is relaunching, busy, working, waiting on a question or not in front, the reply now also has a short `code`
+  (`relaunching`, `busy`, `working`, `blocked`, `not_in_front`), so a script knows whether to try again. The error text
+  is still there. (#2785)
+
+### Engine
+
+- ProsperControl: `ControlError(_:code:)` and `ControlError.code`; a refused reply carries `code` when the error has one.
+  `ControlRegistry.from` is the calling session's name. (#2780, #2785)
+
 ## v2.205.0
 
 - Agent Account Pool: a seat whose weekly limit reset while Prosper was not using it gets new sessions again after
