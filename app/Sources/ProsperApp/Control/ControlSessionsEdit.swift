@@ -51,16 +51,23 @@ enum ControlSessionsEdit {
         guard let c = isModel ? AgentModelSwitch.Command.model(value) : AgentModelSwitch.Command.effort(value) else {
             throw ControlError("unknown \(key) \(value)")
         }
-        guard s.state == .idle || s.state == .done else {
-            throw ControlError(s.state == .blocked ? AgentWindowText.blocked : AgentModelSwitch.working)
+        // #2785: the session's own row lock first: a relaunching row has no Claude in front until its new one is up,
+        // and its refusal says so (relaunching: retry later), as sessions.say's does; then the state, then not in front.
+        if let lock = AgentWindowControls.lock(st.actions[s.key]) {
+            throw ControlError(AgentWindowControls.lockPlaceholder(lock), code: ControlRefusal.code(lock: lock))
         }
-        guard s.claudeForeground == true else { throw ControlError(AgentWindowText.notForeground) }
+        guard s.state == .idle || s.state == .done else {
+            throw ControlError(s.state == .blocked ? AgentWindowText.blocked : AgentModelSwitch.working,
+                               code: ControlRefusal.code(state: s.state))
+        }
+        guard s.claudeForeground == true else { throw ControlError(AgentWindowText.notForeground, code: ControlRefusal.notInFront) }
         var before: String? = s.effort
         if isModel {
             let family = (s.model ?? "").split(separator: "-").map(String.init)
             before = family.count > 1 ? family[1] : nil
         }
-        if let why = switchTo(m, c, s) { throw ControlError(why) }
+        // #2785: the window's refusal: its one in-flight action is busy, a lock it saw its lock's code, else no code.
+        if let why = switchTo(m, c, s) { throw ControlError(why, code: ControlRefusal.code(for: why)) }
         var back: AgentModelSwitch.Command?
         if let before { back = isModel ? AgentModelSwitch.Command.model(before) : AgentModelSwitch.Command.effort(before) }
         var undo: (@MainActor () -> Void)?

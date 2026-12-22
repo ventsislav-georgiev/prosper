@@ -174,6 +174,153 @@ final class ControlSessionsEditTests: XCTestCase {
         XCTAssertEqual(m.selection, selected, "no row selected")
     }
 
+    // MARK: - #2785: a refusal's code
+
+    @MainActor
+    func refused<T>(_ expr: @autoclosure () throws -> T, _ message: String, code: String?,
+                    file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try expr(), file: file, line: line) {
+            XCTAssertEqual(($0 as? ControlError)?.message, message, file: file, line: line)
+            XCTAssertEqual(($0 as? ControlError)?.code, code, file: file, line: line)
+        }
+    }
+
+    static let relaunchTexts = ["Restarting\u{2026}", "Relaunching\u{2026}", "Resuming\u{2026}", "Starting\u{2026}"]
+    static let busyTexts = ["Pausing\u{2026}", "Exiting\u{2026}", "Stopping\u{2026}", "Ending\u{2026}", "Sending\u{2026}",
+                            "Sending first message\u{2026}"]
+
+    /// A relaunching row has no Claude in front (false, or nil before dch says) until its new Claude is up: the row's
+    /// lock is the refusal (relaunching, retry later), not not_in_front, and the window is never asked. The row lock
+    /// comes before the state too: a working row under Starting is relaunching.
+    @MainActor
+    func testARelaunchingRowIsRelaunchingNotNotInFrontAndTheWindowIsNeverAsked() throws {
+        let st = base.store([claude("off", .idle, foreground: false), claude("unknown", .idle, foreground: nil),
+                             claude("busy", .working, foreground: false)])
+        let key = { (n: String) in AgentSessionKey(dir: "/tmp/dch-test", name: n) }
+        st.actions[key("off")] = "Relaunching\u{2026}"
+        st.actions[key("unknown")] = AgentIsland.restartingText
+        st.actions[key("busy")] = "Starting\u{2026}"
+        let m = base.windowModel(st)
+        defer { m.close() }
+        var calls = 0
+        try withSeams(m, switchTo: { _, _, _ in calls += 1; return nil }) {
+            refused(try ControlSessionsEdit.switchSession(args(["name": "off", "model": "opus"]), model: true),
+                    AgentWindowControls.lockPlaceholder("Relaunching\u{2026}"), code: "relaunching")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "unknown", "effort": "low"]), model: false),
+                    "Restarting: wait for it to finish", code: "relaunching")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "busy", "model": "opus"]), model: true),
+                    "Starting: wait for it to finish", code: "relaunching")
+            XCTAssertEqual(calls, 0, "the window is never asked")
+        }
+    }
+
+    /// Every running text is classified: each relaunch text is relaunching, each other one busy, through the ctl's own
+    /// row check and through the window's refusal text (ControlRefusal.code(for:)). A new running text fails here until
+    /// it is put in one list.
+    @MainActor
+    func testEveryRunningTextIsRelaunchingOrBusy() throws {
+        XCTAssertEqual(Set(Self.relaunchTexts + Self.busyTexts), AgentIsland.runningTexts, "every running text is classified")
+        let st = base.store([claude("api", .idle, foreground: false)])
+        let m = base.windowModel(st)
+        defer { m.close() }
+        var calls = 0
+        try withSeams(m, switchTo: { _, _, _ in calls += 1; return nil }) {
+            for (texts, code) in [(Self.relaunchTexts, "relaunching"), (Self.busyTexts, "busy")] {
+                for text in texts {
+                    st.actions[AgentSessionKey(dir: "/tmp/dch-test", name: "api")] = text
+                    refused(try ControlSessionsEdit.switchSession(args(["name": "api", "model": "opus"]), model: true),
+                            AgentWindowControls.lockPlaceholder(text), code: code)
+                    XCTAssertEqual(ControlRefusal.code(for: AgentWindowControls.lockPlaceholder(text)), code, text)
+                }
+            }
+            XCTAssertEqual(calls, 0)
+        }
+    }
+
+    /// working, blocked and not_in_front each carry their code with the text unchanged; the window's busy is busy, a
+    /// lock the window saw is its lock's code, any other window text has no code.
+    @MainActor
+    func testStateNotInFrontAndWindowRefusalsCarryTheirCodes() throws {
+        let st = base.store([claude("w", .working), claude("b", .blocked), claude("bg", .idle, foreground: false),
+                             claude("nf", .idle, foreground: nil), claude("ok", .idle)])
+        let m = base.windowModel(st)
+        defer { m.close() }
+        var answer: String? = nil
+        try withSeams(m, switchTo: { _, _, _ in answer }) {
+            refused(try ControlSessionsEdit.switchSession(args(["name": "w", "effort": "low"]), model: false),
+                    "Claude is working. Switch when it's done", code: "working")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "b", "model": "opus"]), model: true),
+                    "A prompt is waiting. Answer it first", code: "blocked")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "bg", "model": "opus"]), model: true),
+                    AgentWindowText.notForeground, code: "not_in_front")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "nf", "model": "opus"]), model: true),
+                    AgentWindowText.notForeground, code: "not_in_front")
+            answer = AgentWindowText.busy
+            refused(try ControlSessionsEdit.switchSession(args(["name": "ok", "model": "opus"]), model: true),
+                    "Another answer is in flight. Try again in a moment", code: "busy")
+            answer = AgentWindowControls.lockPlaceholder(AgentIsland.stoppingText)
+            refused(try ControlSessionsEdit.switchSession(args(["name": "ok", "model": "opus"]), model: true),
+                    "Stopping: wait for it to finish", code: "busy")
+            answer = AgentWindowControls.lockPlaceholder(AgentIsland.resumingText)
+            refused(try ControlSessionsEdit.switchSession(args(["name": "ok", "model": "opus"]), model: true),
+                    "Resuming: wait for it to finish", code: "relaunching")
+            answer = ControlSessions.islandOff
+            refused(try ControlSessionsEdit.switchSession(args(["name": "ok", "model": "opus"]), model: true),
+                    ControlSessions.islandOff, code: nil)
+            refused(try ControlSessionsEdit.switchSession(args(["name": "ok", "model": "gpt"]), model: true), "unknown model gpt", code: nil)
+        }
+    }
+
+    /// The window has one in-flight action: a switch for B while A's has not finished is busy, through the DEFAULT
+    /// switchTo seam and a fake dch whose first status read waits; once A's ends, B's goes through.
+    @MainActor
+    func testASwitchForBWhileAsIsInFlightIsBusyAndGoesThroughAfter() throws {
+        let sw = AgentModelSwitchTests()
+        let st = base.store([claude("a", .idle, model: "claude-opus-4-1"), claude("b", .idle, model: "claude-opus-4-1")])
+        let m = base.windowModel(st)
+        defer { m.close() }
+        let held = HeldDch()
+        defer { held.gate.signal() }   // never leave the first action's thread waiting
+        let io = held.io
+        m.interaction.controller = sw.controller(io)
+        m.interaction.pause = { _ in }
+        m.interaction.readQueue = { $0() }
+        m.interaction.files = AgentModelSwitchTests.noFiles
+        let real = ControlSessionsEdit.switchTo
+        try withSeams(m) {
+            ControlSessionsEdit.switchTo = real
+            _ = try ControlSessionsEdit.switchSession(args(["name": "a", "effort": "low"]), model: false)
+            XCTAssertTrue(m.interaction.busy, "A's switch is in flight")
+            refused(try ControlSessionsEdit.switchSession(args(["name": "b", "effort": "high"]), model: false),
+                    AgentWindowText.busy, code: "busy")
+            held.gate.signal()
+            sw.until("A's switch ended") { !m.interaction.busy }
+            let c = try ControlSessionsEdit.switchSession(args(["name": "b", "effort": "high"]), model: false)
+            XCTAssertEqual(c.verb, "switched to effort high")
+            sw.until("B's switch ended") { !m.interaction.busy }
+        }
+        XCTAssertEqual(held.lock.withLock { held.says }, ["/effort low", "/effort high"], "A's and then B's command, nothing between")
+    }
+
+    /// A fake dch whose first status read (the first switch's driver, off main) waits on `gate` (at most 10 s).
+    final class HeldDch: @unchecked Sendable {
+        let lock = NSLock(), gate = DispatchSemaphore(value: 0)
+        var first = true
+        var says: [String] = []
+        var io: AgentPromptIO {
+            AgentPromptIO(read: { _ in AgentModelSwitchTests.idle },
+                          status: { _ in
+                              if self.lock.withLock({ let f = self.first; self.first = false; return f }) {
+                                  _ = self.gate.wait(timeout: .now() + 10)
+                              }
+                              return "idle"
+                          },
+                          send: { _, _ in XCTFail("a switch never goes through --send") },
+                          keys: { _, _ in XCTFail("a switch never sends keys") },
+                          say: { _, t in self.lock.withLock { self.says.append(t) }; return AgentModelSwitchTests.ok })
+        }
+    }
+
     @MainActor
     func testTheThreeCommandsAreRegisteredAsChangesWithTheListsAsEnums() throws {
         // #2758: DCHControlSessions.registerEdits registers them (with history.pin/unpin), standard() through the app's port.

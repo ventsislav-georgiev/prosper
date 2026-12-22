@@ -290,6 +290,62 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
     }
 
+    /// #2785: the code a refused say or interrupt carries, for the same causes as sessions.model's.
+    @MainActor
+    func code(_ expr: () async throws -> Void) async -> String?? {
+        do { try await expr(); return .none } catch { return .some((error as? ControlError)?.code) }
+    }
+
+    /// #2785: say and interrupt give sessions.model's codes: a relaunching row (Claude not in front, or not known yet)
+    /// is relaunching, not not_in_front; another running text busy; Claude not in front not_in_front; working and
+    /// blocked their own; a held session busy. Texts as before, and nothing is typed.
+    @MainActor
+    func testSayAndInterruptCarryTheRefusalsCode() async throws {
+        var off = base.session("off", .idle)
+        off.claudeForeground = false
+        var away = base.session("away", .idle)
+        away.claudeForeground = false
+        var running = base.session("run", .working)
+        running.claudeForeground = false
+        let st = base.store([off, away, running, base.session("unknown", .idle), base.session("ask", .blocked),
+                             base.session("busy", .working), base.session("api", .idle)])
+        let key = { (n: String) in AgentSessionKey(dir: "/tmp/dch-test", name: n) }
+        st.actions[key("off")] = "Relaunching\u{2026}"
+        st.actions[key("unknown")] = AgentIsland.resumingText
+        st.actions[key("run")] = AgentIsland.restartingText
+        st.actions[key("api")] = AgentIsland.stoppingText
+        let dch = FakeDch()
+        await withSeams(st, dch: dch) { changes in
+            @MainActor func say(_ name: String) async throws { _ = try await ControlSessionsTalk.say(args(["name": name, "text": "hi"]), changes: changes) }
+            @MainActor func interrupt(_ name: String) async throws { _ = try ControlSessionsTalk.interrupt(args(["name": name]), changes: changes) }
+            let offCode = await code { try await say("off") }
+            XCTAssertEqual(offCode, .some("relaunching"))
+            let unknownCode = await code { try await say("unknown") }
+            XCTAssertEqual(unknownCode, .some("relaunching"))
+            await refusedAsync({ try await say("off") }, "Relaunching: wait for it to finish")
+            let runCode = await code { try await interrupt("run") }
+            XCTAssertEqual(runCode, .some("relaunching"))
+            await refusedAsync({ try await interrupt("run") }, "Restarting: wait for it to finish")
+            let apiCode = await code { try await say("api") }
+            XCTAssertEqual(apiCode, .some("busy"))
+            let awayCode = await code { try await say("away") }
+            XCTAssertEqual(awayCode, .some("not_in_front"))
+            let askCode = await code { try await say("ask") }
+            XCTAssertEqual(askCode, .some("blocked"))
+            let busyCode = await code { try await say("busy") }
+            XCTAssertEqual(busyCode, .some("working"))
+            let idleCode = await code { try await interrupt("api") }
+            XCTAssertEqual(idleCode, .some(nil), "interrupt's not-working refusal has no code")
+            XCTAssertEqual(acted, [], "refused before the human-click path")
+            st.actions = [:]
+            free = false
+            let heldCode = await code { try await say("api") }
+            XCTAssertEqual(heldCode, .some("busy"))
+            XCTAssertEqual(acted, ["api"])
+            XCTAssertEqual(dch.said, [])
+        }
+    }
+
     // MARK: - in-process say and prompt dismissal (#2782)
 
     /// The in-process say (the channel's) refuses a session that is not idle or done with the ctl say's own text, and

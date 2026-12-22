@@ -68,19 +68,27 @@ package struct ControlRequest: Codable, Equatable {
     }
 }
 
-/// A wire reply: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
+/// A wire reply: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`. #2785: a refusal whose cause a
+/// script can act on also carries `code` (`{"code": "busy", "error": "...", "ok": false}`): the thrown ControlError's
+/// code, a short fixed word such as "busy" or "relaunching" (each command's describe summary names its values). No
+/// `code` key when it has none; a reply line without one (an older Prosper) decodes with code nil.
 package struct ControlReply: Codable, Equatable {
     package var ok: Bool
     package var result: ControlJSON?
     package var error: String?
+    /// #2785: the refusal's machine-readable cause; nil (omitted from the line) for a success or an uncoded error.
+    package var code: String? = nil
 
-    package init(ok: Bool, result: ControlJSON?, error: String?) {
+    package init(ok: Bool, result: ControlJSON?, error: String?, code: String? = nil) {
         self.ok = ok
         self.result = result
         self.error = error
+        self.code = code
     }
 
-    package static func failure(_ message: String) -> ControlReply { ControlReply(ok: false, result: nil, error: message) }
+    package static func failure(_ message: String, code: String? = nil) -> ControlReply {
+        ControlReply(ok: false, result: nil, error: message, code: code)
+    }
 
     /// One JSON line, keys sorted so output is stable.
     package var line: Data {
@@ -90,10 +98,15 @@ package struct ControlReply: Codable, Equatable {
     }
 }
 
-/// An error a command throws: its message is the reply's `error`.
+/// An error a command throws: its message is the reply's `error`; #2785: its code, when it has one, the reply's `code`.
 public struct ControlError: Error, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// #2785: a machine-readable cause (for example "busy": retry later); nil: none, and the reply has no `code` key.
+    public let code: String?
+    public init(_ message: String, code: String? = nil) {
+        self.message = message
+        self.code = code
+    }
 }
 
 /// One argument of a command: its JSON type, whether it must be present, the allowed values (strings), a one-liner.
@@ -256,7 +269,7 @@ public struct ControlRegistry: Sendable {
             let result = try await Self.run(cmd, registry, args, from: req.from)
             return ControlReply(ok: true, result: result, error: nil)
         } catch let e as ControlError {
-            return .failure(e.message)
+            return .failure(e.message, code: e.code)
         } catch {
             return .failure(String(describing: error))
         }

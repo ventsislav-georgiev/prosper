@@ -20,7 +20,7 @@ final class ProsperControlTargetTests: XCTestCase {
                              "ControlRegistry", "ControlServer", "ControlCLI", "ControlDepth", "ControlChangeLog", "ControlChange"]
     /// The public declarations, per file in source order: what a host needs to serve its own commands.
     static let publicAPI = [
-        "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "init",
+        "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "let code", "init",
                                   "struct ControlArg", "init", "struct ControlCommand", "init", "protocol ControlChangeLog",
                                   "struct ControlRegistry", "var changeLog", "var sender", "var from", "var offMessage", "init",
                                   "func register", "func registerDescribe"],   // #2740: describe, for a host's registry
@@ -140,6 +140,32 @@ final class ProsperControlTargetTests: XCTestCase {
         XCTAssertEqual(bad.error, "argument 'text' must be string, got number")
         let unknown = await registry.reply(to: Data(#"{"cmd":"nope"}"#.utf8))
         XCTAssertEqual(unknown.ok, false)
+    }
+
+    /// #2785: a thrown ControlError's code reaches the reply and its line as `code`; an error without one has no `code`
+    /// key (the line is as before), and a reply line without `code` (an older Prosper's) still decodes, code nil.
+    @MainActor
+    func testARefusalsCodeReachesTheWireAndAnUncodedOneHasNoKey() async throws {
+        XCTAssertEqual(ControlError("x").code, nil as String?, "the one-argument init compiles unchanged and has no code")
+        var r = ControlRegistry()
+        r.register(ControlCommand(name: "host.busy", summary: "Busy.", args: [:], mutates: false) { _, _ in
+            throw ControlError("Another answer is in flight. Try again in a moment", code: "busy")
+        })
+        r.register(ControlCommand(name: "host.plain", summary: "Plain.", args: [:], mutates: false) { _, _ in
+            throw ControlError("no")
+        })
+        let registry = r
+        let busy = await registry.reply(to: Data(#"{"cmd":"host.busy"}"#.utf8))
+        XCTAssertEqual(busy, ControlReply(ok: false, result: nil, error: "Another answer is in flight. Try again in a moment", code: "busy"))
+        XCTAssertEqual(String(decoding: busy.line, as: UTF8.self),
+                       #"{"code":"busy","error":"Another answer is in flight. Try again in a moment","ok":false}"# + "\n")
+        let plain = await registry.reply(to: Data(#"{"cmd":"host.plain"}"#.utf8))
+        XCTAssertEqual(String(decoding: plain.line, as: UTF8.self), #"{"error":"no","ok":false}"# + "\n", "no code key")
+        let old = try JSONDecoder().decode(ControlReply.self, from: Data(#"{"error":"no","ok":false}"#.utf8))
+        XCTAssertEqual(old, ControlReply(ok: false, result: nil, error: "no"))
+        XCTAssertTrue(old.code == nil)
+        let coded = try JSONDecoder().decode(ControlReply.self, from: busy.line)
+        XCTAssertEqual(coded.code, "busy", "the line decodes back with its code")
     }
 
     /// #2740: a host's registry refuses a second command of a name it has: register returns false, the first stays and

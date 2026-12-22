@@ -61,6 +61,12 @@ enum ControlSessionsTalk {
         return s.claudeForeground == false ? AgentWindowText.notForeground : nil
     }
 
+    /// #2785: `refusal` as the error a command throws: its text, with the row lock's code or not_in_front.
+    static func refusalError(_ s: AgentSession, in st: AgentIslandStore) -> ControlError? {
+        guard let why = refusal(s, in: st) else { return nil }
+        return ControlError(why, code: why == AgentWindowText.notForeground ? ControlRefusal.notInFront : ControlRefusal.code(for: why))
+    }
+
     /// #1875: how long say waits for the driver's outcome (dch --say's composer gate presses Enter more than once,
     /// then the driver's confirm reads, about 6 s). One-shot wait, no poll; rows shorten it through `sleep`.
     static var bound = 20.0
@@ -99,7 +105,8 @@ enum ControlSessionsTalk {
                                 changes: ControlChanges) async throws -> Said {
         guard s.state == .idle || s.state == .done else {
             throw ControlError(AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,
-                                                     codex: AgentIsland.runsCodex(s, records: [])))
+                                                     codex: AgentIsland.runsCodex(s, records: [])),
+                               code: ControlRefusal.code(state: s.state))
         }
         let key = s.key, once = Once<AgentWindowOutcome>(), read = liveRecords()
         try start(s, in: st, changes: changes, what: "message", run: {
@@ -124,10 +131,10 @@ enum ControlSessionsTalk {
     /// dismissPrompt, waited on for at most `bound`. No outcome in time is `unconfirmed` (the Esc may have gone out).
     static func dismissPrompt(session s: AgentSession, expect: AgentPrompt) async throws -> AgentWindowDriver.Dismiss {
         let st = try ControlSessions.store()
-        if let why = refusal(s, in: st) { throw ControlError(why) }
+        if let e = refusalError(s, in: st) { throw e }
         let key = s.key, once = Once<AgentWindowOutcome>()
         let ok = act(s, { AgentWindowDriver(key: key, io: $0).dismissPrompt(expect: expect).outcome }) { once.give($0) }
-        guard ok else { throw ControlError(AgentWindowText.busy) }
+        guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }
         let sleep = Self.sleep, bound = Self.bound
         let timer = Task { @MainActor in await sleep(bound); once.give(nil) }
         let outcome = await withCheckedContinuation { once.wait($0) }
@@ -190,13 +197,13 @@ enum ControlSessionsTalk {
     private static func start(_ s: AgentSession, in st: AgentIslandStore, changes: ControlChanges, what: String,
                               run: @escaping @Sendable (AgentPromptIO) -> AgentWindowOutcome,
                               then: @escaping @MainActor @Sendable (AgentWindowOutcome) -> Void = { _ in }) throws {
-        if let why = refusal(s, in: st) { throw ControlError(why) }
+        if let e = refusalError(s, in: st) { throw e }
         let title = s.title, name = s.name   // A click on the failure's notice opens that session
         let ok = act(s, run) { r in
             if case .failed(let why) = r { changes.presentFailure(command: "sessions.say", title: "\(what.prefix(1).uppercased() + what.dropFirst()) to \(OutsideText.shown(title, max: 60)) failed", why: why, session: name) }
             then(r)
         }
-        guard ok else { throw ControlError(AgentWindowText.busy) }
+        guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }
     }
 
     // MARK: - sessions.prompt
@@ -247,3 +254,37 @@ enum ControlSessionsTalk {
 
 // #2738: sessions.say, sessions.interrupt and sessions.prompt are DCHControlSessions' (ProsperEngine), registered by
 // DCHControl.register and served through AppDCHControlPort (say, interrupt, prompt above).
+
+/// #2785: the machine-readable cause a refused sessions.model, sessions.effort, sessions.say or sessions.interrupt
+/// carries next to its unchanged text (ControlError.code, the reply's `code`), so a script that acts on many sessions
+/// can tell "retry shortly" from "will not work". Defined once here; DCHControlSessions' describe summaries name them.
+enum ControlRefusal {
+    /// The row shows a relaunch's running text (Restarting, Relaunching, Resuming, Starting): retry once it is up.
+    static let relaunching = "relaunching"
+    /// Any other running text on the row (Pausing, Exiting, Stopping, Ending, Sending...), or the window's one
+    /// in-flight action (AgentWindowText.busy): retry in a moment.
+    static let busy = "busy"
+    /// The session is mid-turn.
+    static let working = "working"
+    /// A question waits for the person.
+    static let blocked = "blocked"
+    /// Claude is not in front, and no relaunch shows on the row.
+    static let notInFront = "not_in_front"
+
+    /// The running texts of a relaunch: the session's Claude is on its way back up.
+    static let relaunchTexts: Set<String> = [AgentIsland.restartingText, "Relaunching\u{2026}", AgentIsland.resumingText,
+                                             "Starting\u{2026}"]
+
+    /// A row lock's code (`lock` is one of AgentIsland.runningTexts, AgentWindowControls.lock's answer).
+    static func code(lock: String) -> String { relaunchTexts.contains(lock) ? relaunching : busy }
+
+    /// The code of a refusal text the window gave: busy for AgentWindowText.busy, a lock's code for its
+    /// lockPlaceholder; nil for every other text.
+    static func code(for text: String) -> String? {
+        if text == AgentWindowText.busy { return busy }
+        return AgentIsland.runningTexts.first { AgentWindowControls.lockPlaceholder($0) == text }.map { code(lock: $0) }
+    }
+
+    /// The code of a list state that refuses an action: blocked for a waiting question, else working.
+    static func code(state: AgentState) -> String { state == .blocked ? blocked : working }
+}
