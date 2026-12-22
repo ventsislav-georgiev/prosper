@@ -1565,7 +1565,8 @@ test("#573: deleteDevice, deleteAccount and logout end exactly the cards they pu
     assert.equal(ended(t), ends, name);
     assert.equal(left(t), [...rest, "5", "9"].sort().join(""), `${name}: Bob's cards stay, the one on MAC too`);
     assert.deepEqual([...order.slice(0, -1).sort(), order.at(-1)], [...[...ends].map((c) => `end ${c}`), "batch"], `${name}: every end before the purge`);
-    assert.deepEqual(n, { d1: 2, apns: ends.length }, `${name}: the card SELECT, the ends, one batch`);
+    // #2775: logout also reads the channel Macs its Bearer enrolled (their pending sends get receipts).
+    assert.deepEqual(n, { d1: name === "logout" ? 3 : 2, apns: ends.length }, `${name}: the card SELECT, the ends, one batch`);
     const devices = t.rows(`SELECT device_id FROM devices WHERE email = ?`, ALICE).length;
     assert.equal(devices, name === "logout" ? 1 : 0, `${name}: the route's extra statements ran`);
     if (name === "logout") assert.deepEqual(t.rows(`SELECT email FROM sessions WHERE token_hash = ?`, H2), []);
@@ -1589,7 +1590,7 @@ test("#573: past END_MAX cards every route stays under 50 subrequests and still 
     const n = countSubrequests(t);
     await run(t);
     assert.equal(t.takeCalls().length, END_MAX, name);
-    assert.deepEqual(n, { d1: 2, apns: END_MAX }, `${name}: SELECT, ends, one batch`);
+    assert.deepEqual(n, { d1: name === "logout" ? 3 : 2, apns: END_MAX }, `${name}: SELECT, ends, one batch`); // #2775: logout reads its channel Macs
     assert.ok(n.d1 + n.apns + around <= 50, `${name}: ${n.d1} + ${n.apns} + ${around}`);
     assert.equal(t.rows(`SELECT * FROM push_tokens WHERE email = ? AND kind LIKE 'la_%'`, ALICE).length, 0, `${name}: every row goes`);
   }
@@ -2491,8 +2492,18 @@ test("#1089: a Mac's lapse still fires from its own last_seen, which every heart
 // QA 822: the audit below sees only the texts this file's tests made the store prepare. A new
 // prepare( in pushStore.mjs bumps SITES (and a new text must be listed in HEADS): red until both are
 // updated on purpose, so a query no test runs is not left out of the audit unseen.
-const PREPARE_SITES = 37;
+const PREPARE_SITES = 49; // #2775: +5, the channel rows in the purge and logout statements; +7 round 2 (mac token set, signed-out receipts)
 const STORE_SQL_HEADS = [
+  "DELETE FROM channel_macs WHERE email = ?1",
+  "DELETE FROM channel_mac_tokens WHERE email = ?1",
+  "DELETE FROM channel_mac_tokens WHERE token_hash = ?1",
+  "INSERT INTO channel_messages (email, mac_id, dir, seq, id, k",
+  "SELECT email, mac_id FROM channel_macs WHERE mac_token_hash ",
+  "UPDATE channel_macs SET pull_cursor = MAX(pull_cursor, COALE",
+  "DELETE FROM channel_macs WHERE email = ?1 AND mac_id = ?2",
+  "DELETE FROM channel_macs WHERE mac_token_hash = ?1",
+  "DELETE FROM channel_messages WHERE email = ?1",
+  "DELETE FROM channel_messages WHERE email = ?1 AND mac_id = ?",
   "DELETE FROM devices WHERE email = ?1",
   "DELETE FROM devices WHERE email = ?1 AND device_id = ?2",
   "DELETE FROM push_macs WHERE email = ?1",
@@ -2536,6 +2547,18 @@ test("#1089 audit pin: the prepare( sites and the recorded SQL texts are the lit
 });
 
 // Runs last: it reads the SQL every test above made the store prepare.
+// A plan line that scans a table. A co-routine over a subquery ("SCAN (subquery-3)", the
+// window subquery of the signed-out receipt INSERT, #2775) reads no table itself.
+const TABLE_SCAN = /^SCAN (?!CONSTANT ROW|\(subquery-\d+\))/;
+test("#2775 plan audit: a subquery co-routine passes, a real table SCAN is still caught", () => {
+  assert.ok(!TABLE_SCAN.test("SCAN (subquery-3)"));
+  assert.ok(!TABLE_SCAN.test("SCAN CONSTANT ROW"));
+  assert.ok(TABLE_SCAN.test("SCAN channel_messages"));
+  assert.ok(TABLE_SCAN.test("SCAN m"));
+  assert.ok(TABLE_SCAN.test("SCAN channel_macs USING INDEX idx_channel_macs_token"));
+  const { raw } = setup();
+  assert.ok(planOf(raw, "SELECT id FROM channel_messages WHERE body_json = ?1").some((d) => TABLE_SCAN.test(d)));
+});
 test("#1022 plan audit: no store query reads push_tokens by kind alone or scans a table, but the global ones", () => {
   const { raw } = setup(); // the migrations, no sqlite_stat1
   // Global by design: the rotated-card read takes every la_expired row (#1001); the daily
@@ -2555,7 +2578,7 @@ test("#1022 plan audit: no store query reads push_tokens by kind alone or scans 
   for (const sql of STORE_SQL) {
     if (global.some((g) => g.test(sql))) continue;
     const plan = planOf(raw, sql);
-    if (plan.some((d) => /idx_push_tokens_kind \(kind=\?\)/.test(d) || /^SCAN (?!CONSTANT ROW)/.test(d))) bad.push(`${sql.replace(/\s+/g, " ")}\n  ${plan.join(" | ")}`);
+    if (plan.some((d) => /idx_push_tokens_kind \(kind=\?\)/.test(d) || TABLE_SCAN.test(d))) bad.push(`${sql.replace(/\s+/g, " ")}\n  ${plan.join(" | ")}`);
   }
   assert.deepEqual(bad, []);
 });

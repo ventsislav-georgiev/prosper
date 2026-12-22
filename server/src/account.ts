@@ -1,7 +1,7 @@
 import type { Ctx } from "./types";
 import { intEnv, nowSec } from "./util";
 import { acctTag } from "./wakeId.mjs";
-import { purgeAccount, purgeMac } from "./pushStore.mjs";
+import { macTokenStatement, purgeAccount, purgeMac } from "./pushStore.mjs";
 import { pushDeps } from "./push";
 
 /**
@@ -65,14 +65,17 @@ export async function activateDevice(c: Ctx) {
     }
   }
 
-  await c.env.DB.prepare(
-    `INSERT INTO devices (email, device_id, name, activated_at, last_seen)
-     VALUES (?1, ?2, ?3, ?4, ?4)
-     ON CONFLICT(email, device_id)
-     DO UPDATE SET last_seen = ?4, name = COALESCE(?3, name)`,
-  )
-    .bind(email, body.device_id, body.name ?? null, now)
-    .run();
+  // #2775: the activating Bearer is a Mac's sign-in, so it can never send a channel message
+  // (403 not_a_phone), whatever happens to the devices row later.
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO devices (email, device_id, name, activated_at, last_seen)
+       VALUES (?1, ?2, ?3, ?4, ?4)
+       ON CONFLICT(email, device_id)
+       DO UPDATE SET last_seen = ?4, name = COALESCE(?3, name)`,
+    ).bind(email, body.device_id, body.name ?? null, now),
+    macTokenStatement(c.env.DB, c.get("tokenHash"), email, now),
+  ]);
 
   return c.json({ ok: true });
 }

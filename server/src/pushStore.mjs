@@ -37,6 +37,7 @@ import {
   SEND_TRIES,
   sendNow,
 } from "./pushLogic.mjs";
+import { alertText, channelAlertPayload } from "./channelLogic.mjs";
 
 const NO_CONTENT = { status: 204 };
 const TOKEN_COLS = "email, device_id, kind, activity_id, token, env";
@@ -611,6 +612,17 @@ async function restart(deps, steps, now) {
   await deliver(deps, pushes, handled, (sent) => startedStatements(deps.db, pushes, sent, now));
 }
 
+/**
+ * #2775: one channel alert (payload from channelLogic.channelAlertPayload: a kind and a message id,
+ * never content) to every live `alert` token of the account, as dispatch's alert loop; dead tokens
+ * are dropped through deliver. -> the APNs results.
+ */
+export async function channelAlert(deps, email, payload, collapse, priority = 10) {
+  const rows = await tokens(deps.db, deps.now(), `+kind = 'alert'`, email);
+  if (!rows.length) return [];
+  return deliver(deps, rows.map((row) => ({ row, pushType: "alert", priority, payload, collapseId: collapse })));
+}
+
 /** deleteDevice: end every card showing the Mac (#573), then one batch: extra + the purge. */
 export const purgeMac = (deps, email, macId, extra = []) =>
   endCards(deps, `email = ?1 AND +kind = 'la_update' AND mac_id = ?2`, [email, macId], () => [
@@ -623,30 +635,111 @@ export const purgeAccount = (deps, email, extra = []) =>
   endCards(deps, `email = ?1`, [email], () => [...extra, ...purgeAccountStatements(deps.db, email)]);
 
 /** POST /auth/logout: end every card the session registered (#573), then delete the session and its tokens. */
-export const logout = (deps, tokenHash) =>
-  endCards(deps, `token_hash = ?1`, [tokenHash], () => logoutStatements(deps.db, tokenHash));
+export const logout = async (deps, tokenHash) => {
+  // #2775: the enabled Macs this Bearer enrolled, read first: their pending sends get a relay receipt.
+  const { results: macs } = await deps.db
+    .prepare(`SELECT email, mac_id FROM channel_macs WHERE mac_token_hash = ?1 AND enabled = 1`)
+    .bind(tokenHash)
+    .all();
+  const now = deps.now();
+  await endCards(deps, `token_hash = ?1`, [tokenHash], () => logoutStatements(deps.db, tokenHash, now));
+  for (const m of macs) await signedOutAlert(deps, m.email, m.mac_id, now);
+};
 
-/** deleteDevice: the Mac's status row and every card showing it. */
+/**
+ * #2775: the statements that answer a Mac's pending down rows when it signs out (logout of its enrolled
+ * Bearer, or enroll enabled:false): one relay receipt {status: not_delivered, reason: mac_signed_out}
+ * per pending row (client_id signout-<down id>, so a repeat makes none), then the cursor jumps to the
+ * head so no pull serves them later. where(alias) selects the channel_macs rows; binds fill it from ?1;
+ * now is the next parameter. Both run only while the row is still enabled, so they go before the
+ * disable or the delete in the same batch.
+ */
+export function signedOutStatements(db, where, binds, now) {
+  const n = `?${binds.length + 1}`;
+  return [
+    db
+      .prepare(
+        `INSERT INTO channel_messages (email, mac_id, dir, seq, id, kind, client_id, body_json, relay_sig, created_at, purge_at)
+         SELECT d.email, d.mac_id, 'up',
+           MAX(COALESCE((SELECT MAX(u.seq) FROM channel_messages u WHERE u.email = d.email AND u.mac_id = d.mac_id
+             AND u.dir = 'up'), 0), c.up_seq) + ROW_NUMBER() OVER (PARTITION BY d.email, d.mac_id ORDER BY d.seq),
+           'm_' || lower(hex(randomblob(16))), 'receipt', 'signout-' || d.id,
+           json_object('origin_ts', ${n}, 'for', d.id, 'status', 'not_delivered', 'reason', 'mac_signed_out'),
+           NULL, ${n}, ${n} + ${7 * 86400}
+         FROM channel_macs c JOIN channel_messages d ON d.email = c.email AND d.mac_id = c.mac_id AND d.dir = 'down'
+         WHERE ${where("c")} AND c.enabled = 1 AND d.seq > c.pull_cursor AND d.purge_at > ${n}
+         ON CONFLICT(email, mac_id, dir, client_id) DO NOTHING`,
+      )
+      .bind(...binds, now),
+    db
+      .prepare(
+        `UPDATE channel_macs SET pull_cursor = MAX(pull_cursor, COALESCE((SELECT MAX(m.seq) FROM channel_messages m
+           WHERE m.email = channel_macs.email AND m.mac_id = channel_macs.mac_id AND m.dir = 'down'), 0))
+         WHERE ${where("channel_macs")} AND enabled = 1`,
+      )
+      .bind(...binds),
+  ];
+}
+
+/** #2775: one alert for the mac_signed_out receipts just made (the newest one's id); never throws. */
+export async function signedOutAlert(deps, email, macId, now) {
+  try {
+    const row = await deps.db
+      .prepare(
+        `SELECT m.id, (SELECT name FROM devices d WHERE d.email = ?1 AND d.device_id = ?2) AS name FROM channel_messages m
+         WHERE m.email = ?1 AND m.mac_id = ?2 AND m.dir = 'up' AND m.created_at = ?3 AND m.client_id LIKE 'signout-%'
+         ORDER BY m.seq DESC LIMIT 1`,
+      )
+      .bind(email, macId, now)
+      .first();
+    if (!row) return;
+    const text = alertText("receipt", { status: "not_delivered" });
+    await channelAlert(deps, email, channelAlertPayload(macId, cleanMacName(row.name), row.id, text), await collapseId(macId, row.id));
+  } catch (e) {
+    console.warn(`channel: signed-out alert failed: ${e}`);
+  }
+}
+
+/** #2775: record a Mac's sign-in Bearer (/activate, /channel/enroll): it never sends a down message. */
+export function macTokenStatement(db, tokenHash, email, now) {
+  return db
+    .prepare(`INSERT INTO channel_mac_tokens (token_hash, email, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(token_hash) DO NOTHING`)
+    .bind(tokenHash, email, now);
+}
+
+/** deleteDevice: the Mac's status row, every card showing it, and its channel rows (#2775). */
 export function purgeMacStatements(db, email, macId) {
   return [
     db.prepare(`DELETE FROM push_macs WHERE email = ?1 AND mac_id = ?2`).bind(email, macId),
     db.prepare(`DELETE FROM push_tokens WHERE email = ?1 AND +kind = 'la_update' AND mac_id = ?2`).bind(email, macId),
+    db.prepare(`DELETE FROM channel_messages WHERE email = ?1 AND mac_id = ?2`).bind(email, macId),
+    db.prepare(`DELETE FROM channel_macs WHERE email = ?1 AND mac_id = ?2`).bind(email, macId),
   ];
 }
 
-/** deleteAccount: every push row of the account. */
+/** deleteAccount: every push row and every channel row (#2775) of the account. */
 export function purgeAccountStatements(db, email) {
   return [
     db.prepare(`DELETE FROM push_macs WHERE email = ?1`).bind(email),
     db.prepare(`DELETE FROM push_tokens WHERE email = ?1`).bind(email),
+    db.prepare(`DELETE FROM channel_messages WHERE email = ?1`).bind(email),
+    db.prepare(`DELETE FROM channel_macs WHERE email = ?1`).bind(email),
+    db.prepare(`DELETE FROM channel_mac_tokens WHERE email = ?1`).bind(email),
   ];
 }
 
-/** POST /auth/logout: the session and every push token it registered. */
-export function logoutStatements(db, tokenHash) {
+/**
+ * POST /auth/logout: the session, every push token it registered, and the channel enrolment it
+ * made (#2775: a signed-out Mac answers 409 mac_not_enrolled to new sends even if its disable
+ * post never landed).
+ */
+export function logoutStatements(db, tokenHash, now = Math.floor(Date.now() / 1000)) {
   return [
     db.prepare(`DELETE FROM sessions WHERE token_hash = ?1`).bind(tokenHash),
     db.prepare(`DELETE FROM push_tokens WHERE token_hash = ?1`).bind(tokenHash),
+    ...signedOutStatements(db, (t) => `${t}.mac_token_hash = ?1`, [tokenHash], now),
+    db.prepare(`DELETE FROM channel_macs WHERE mac_token_hash = ?1`).bind(tokenHash),
+    db.prepare(`DELETE FROM channel_mac_tokens WHERE token_hash = ?1`).bind(tokenHash),
   ];
 }
 

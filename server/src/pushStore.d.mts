@@ -29,5 +29,20 @@ export function purgeAccount(deps: PushDeps, email: string, extra?: D1PreparedSt
 export function logout(deps: PushDeps, tokenHash: string): Promise<void>;
 export function purgeMacStatements(db: D1Database, email: string, macId: string): D1PreparedStatement[];
 export function purgeAccountStatements(db: D1Database, email: string): D1PreparedStatement[];
-export function logoutStatements(db: D1Database, tokenHash: string): D1PreparedStatement[];
+export function logoutStatements(db: D1Database, tokenHash: string, now?: number): D1PreparedStatement[];
 export function sessionCleanupStatements(db: D1Database, now: number): D1PreparedStatement[];
+export function channelAlert(
+  deps: PushDeps,
+  email: string,
+  payload: unknown,
+  collapseId: string,
+  priority?: 5 | 10,
+): Promise<ApnsResult[]>;
+export function signedOutStatements(
+  db: D1Database,
+  where: (alias: string) => string,
+  binds: unknown[],
+  now: number,
+): D1PreparedStatement[];
+export function signedOutAlert(deps: PushDeps, email: string, macId: string, now: number): Promise<void>;
+export function macTokenStatement(db: D1Database, tokenHash: string, email: string, now: number): D1PreparedStatement;

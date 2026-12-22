@@ -868,7 +868,9 @@ test("archive route: only native versions, never a yanked one, and a missing obj
 
 test("migration 0013 is additive: an existing row keeps its values and reads NULL in every new column", async () => {
   const raw = new DatabaseSync(":memory:");
-  const files = readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort();
+  // #2775: later migrations (0014_channel) come after it; this row judges 0013 on the schema before it.
+  const all = readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort();
+  const files = all.slice(0, all.indexOf("0013_market_native.sql") + 1);
   assert.equal(files.at(-1), "0013_market_native.sql");
   for (const f of files.slice(0, -1)) raw.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
   raw.prepare(`INSERT INTO packages (id, owner_email, name, title, description, author, latest_version, created_at, updated_at)
