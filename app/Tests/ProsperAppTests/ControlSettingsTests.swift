@@ -59,6 +59,9 @@ final class ControlSettingsTests: XCTestCase {
             case "string":
                 guard case .array(let allowed)? = r["allowed"] else { XCTFail("\(key) has no allowed list"); continue }
                 XCTAssertTrue(r["value"].map { allowed.contains($0) } == true, "\(key) value not in its allowed list")
+            case "text":
+                XCTAssertEqual(r["value"]?.typeName, "string", key)
+                XCTAssertEqual(r["summary"]?.typeName, "string", key)
             default: XCTFail("\(key) has unknown type \(type)")
             }
         }
@@ -80,6 +83,7 @@ final class ControlSettingsTests: XCTestCase {
             case (.choice(let allowed), .string(let v)):
                 guard let other = allowed.first(where: { $0 != v }) else { continue }
                 probe = other
+            case (.text, .string): probe = "opus"
             default: XCTFail("\(s.key): default does not match its kind"); continue
             }
             d.set(probe, forKey: s.key)
@@ -159,7 +163,7 @@ final class ControlSettingsTests: XCTestCase {
     /// #1831: the writable set is pinned to a literal list; a setting that becomes (or stops being) writable fails here.
     func testWritableKeySetIsThePinnedLiteralList() {
         let pinned = [
-            "agentEnabled", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
+            "agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
             "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
             "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
             "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",
@@ -186,6 +190,130 @@ final class ControlSettingsTests: XCTestCase {
         XCTAssertEqual(Preferences.clipboardHistoryMaxItems, 500)
         XCTAssertFalse(Preferences.runCommandsFromPhone)
         XCTAssertFalse(Preferences.suppressOnTypo)
+    }
+
+    // MARK: #2804 Agent Island's Default model and Default effort
+
+    private static let modelKey = "agentIslandDefaultModel"
+    private static let effortKey = "agentIslandDefaultEffort"
+
+    private func stored(_ key: String) -> String? { Preferences.defaults.object(forKey: key) as? String }
+
+    /// Both keys start absent; `redraws` counts the controller's row-details hook (the shared one `set` commits to).
+    private func islandDefaults() -> () -> Int {
+        @MainActor final class Redraws { var n = 0 }
+        let redraws = Redraws()
+        keep([Self.modelKey, Self.effortKey, "suppressOnTypo"])
+        Preferences.defaults.removeObject(forKey: Self.modelKey)
+        Preferences.defaults.removeObject(forKey: Self.effortKey)
+        let c = AgentIslandController.shared
+        let saved = c.onRowDetails
+        c.onRowDetails = { redraws.n += 1 }
+        addTeardownBlock { @MainActor in c.onRowDetails = saved }
+        return { redraws.n }
+    }
+
+    func testDefaultModelAndEffortSchemaRows() throws {
+        _ = islandDefaults()
+        guard case .object(let m) = try ControlSettings.setting(Self.modelKey).row,
+              case .object(let e) = try ControlSettings.setting(Self.effortKey).row else { return XCTFail("rows are objects") }
+        for (r, title) in [(m, "Default model"), (e, "Default effort")] {
+            XCTAssertEqual(r["title"], .string(title))
+            XCTAssertEqual(r["section"], .string("Agent Island"))
+            XCTAssertEqual(r["default"], .string(""))
+            XCTAssertEqual(r["value"], .string(""))
+            XCTAssertEqual(r["writable"], .bool(true))
+        }
+        XCTAssertEqual(m["type"], .string("text"))
+        XCTAssertEqual(m["summary"], .string("A model name or alias: up to 128 of A-Z a-z 0-9 . _ : - [ ], not starting with -. Empty: Claude Code's own default."))
+        XCTAssertEqual(e["type"], .string("string"))
+        XCTAssertEqual(e["allowed"], .array(([""] + AgentIsland.effortLevels).map { .string($0) }))
+    }
+
+    /// A value written from outside that fails the rule is read back as it is, and reading rewrites nothing.
+    func testDefaultModelAndEffortAreReadAsStoredEvenWhenTheRuleRefusesThem() async {
+        _ = islandDefaults()
+        Preferences.defaults.set(" op us ", forKey: Self.modelKey)
+        Preferences.defaults.set("ultra", forKey: Self.effortKey)
+        for (key, v) in [(Self.modelKey, " op us "), (Self.effortKey, "ultra")] {
+            let r = await call("settings.get", ["key": .string(key)])
+            XCTAssertEqual(r.result, .object(["key": .string(key), "value": .string(v)]))
+            XCTAssertEqual(stored(key), v, "not rewritten")
+        }
+        let schema = await call("settings.schema")
+        XCTAssertTrue(schema.ok, schema.error ?? "")
+    }
+
+    func testSetDefaultModelTrimsRedrawsAndEmptyClears() async throws {
+        let redraws = islandDefaults()
+        let r = await call("settings.set", ["values": .object([Self.modelKey: .string("  opus\n")])])
+        XCTAssertTrue(r.ok, r.error ?? "")
+        XCTAssertEqual(stored(Self.modelKey), "opus")
+        XCTAssertEqual(redraws(), 1, "committed through the pane's commit, once")
+        let cleared = try ControlSettings.apply([Self.modelKey: .string("  ")])
+        XCTAssertTrue(Preferences.defaults.object(forKey: Self.modelKey) == nil, "the key is gone")
+        XCTAssertEqual(cleared.result, .object([Self.modelKey: .string("")]))
+        XCTAssertEqual(cleared.summary, "Default model to empty")
+        XCTAssertEqual(redraws(), 2)
+    }
+
+    func testARefusedDefaultModelWritesNothingASecondValueIncluded() {
+        let redraws = islandDefaults()
+        Preferences.suppressOnTypo = false
+        Preferences.defaults.set("opus", forKey: Self.modelKey)
+        let bad: [(String, ControlJSON, String)] = [
+            ("characters", .string("op us"), "agentIslandDefaultModel: Only A-Z a-z 0-9 ._:-[]"),
+            ("dash", .string(" -x "), "agentIslandDefaultModel: Cannot start with -"),
+            ("long", .string(String(repeating: "b", count: 129)), "agentIslandDefaultModel: Too long: 128 max"),
+            ("type", .number(1), "agentIslandDefaultModel must be text, got number"),
+        ]
+        for (name, v, message) in bad {
+            XCTAssertThrowsError(try ControlSettings.apply([Self.effortKey: .string("high"), Self.modelKey: v,
+                                                            "suppressOnTypo": .bool(true)]), name) {
+                XCTAssertEqual(($0 as? ControlError)?.message, message, name)
+            }
+            XCTAssertEqual(stored(Self.modelKey), "opus", name)
+            XCTAssertTrue(Preferences.defaults.object(forKey: Self.effortKey) == nil, name)
+            XCTAssertFalse(Preferences.suppressOnTypo, name)
+        }
+        XCTAssertEqual(redraws(), 0)
+    }
+
+    func testEveryEffortLevelAndEmptyAreSetAndAnUnknownOneIsRefused() throws {
+        let redraws = islandDefaults()
+        var n = 0
+        for level in AgentIsland.effortLevels {
+            _ = try ControlSettings.apply([Self.effortKey: .string(level)])
+            n += 1
+            XCTAssertEqual(stored(Self.effortKey), level)
+            XCTAssertEqual(redraws(), n, level)
+        }
+        XCTAssertEqual(n, 5)
+        _ = try ControlSettings.apply([Self.effortKey: .string("")])
+        XCTAssertTrue(Preferences.defaults.object(forKey: Self.effortKey) == nil, "the key is gone")
+        XCTAssertThrowsError(try ControlSettings.apply([Self.effortKey: .string("ultra")])) {
+            XCTAssertEqual(($0 as? ControlError)?.message, "agentIslandDefaultEffort must be one of \"\", low, medium, high, xhigh, max")
+        }
+        XCTAssertTrue(Preferences.defaults.object(forKey: Self.effortKey) == nil)
+        XCTAssertEqual(redraws(), n + 1)
+    }
+
+    /// Undo restores what was there exactly: absent stays absent, and a value the rule refuses comes back untouched.
+    func testUndoRestoresTheDefaultModelAndEffortExactly() throws {
+        let redraws = islandDefaults()
+        let olds: [(String?, String?)] = [(nil, nil), ("sonnet", "low"), ("op us", "ultra"), (" haiku ", " high")]
+        for (model, effort) in olds {
+            Preferences.defaults.set(model, forKey: Self.modelKey)
+            Preferences.defaults.set(effort, forKey: Self.effortKey)
+            let change = try ControlSettings.apply([Self.modelKey: .string("opus"), Self.effortKey: .string("max")])
+            XCTAssertEqual(stored(Self.modelKey), "opus")
+            XCTAssertEqual(stored(Self.effortKey), "max")
+            let before = redraws()
+            change.undo?()
+            XCTAssertEqual(stored(Self.modelKey), model)
+            XCTAssertEqual(stored(Self.effortKey), effort)
+            XCTAssertTrue(redraws() >= before + 2, "both rows' defaults redrawn: \(model ?? "absent")")
+        }
     }
 
     func testSetGoesThroughTheRegistryAsAMutatingCommandAndReadsDoNot() async {

@@ -1,0 +1,106 @@
+{
+ "entry": 2804,
+ "filter": "ControlSettingsTests",
+ "mutants": [
+  {
+   "name": "model-empty-not-excused",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "refusal: { $0.isEmpty ? nil : AgentIsland.modelRefusal($0) }),",
+   "new": "refusal: { AgentIsland.modelRefusal($0) }),",
+   "expect": "killed"
+  },
+  {
+   "name": "model-rule-not-asked",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "refusal: { $0.isEmpty ? nil : AgentIsland.modelRefusal($0) }),",
+   "new": "refusal: { _ in nil }),",
+   "expect": "killed"
+  },
+  {
+   "name": "text-refusal-ignored",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "if let why = refusal(t) { throw ControlError(\"\\(key): \\(why)\") }",
+   "new": "_ = refusal",
+   "expect": "killed"
+  },
+  {
+   "name": "text-not-trimmed",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "let t = s.trimmingCharacters(in: .whitespacesAndNewlines)\n            if let why",
+   "new": "let t = s\n            if let why",
+   "expect": "killed"
+  },
+  {
+   "name": "text-returns-untrimmed",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "return .string(t)\n",
+   "new": "return .string(s)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "text-summary-not-in-row",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "case .text(let summary, _): o[\"summary\"] = .string(summary)",
+   "new": "case .text: break",
+   "expect": "killed"
+  },
+  {
+   "name": "effort-without-empty",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "kind: .choice([\"\"] + AgentIsland.effortLevels), defaultValue",
+   "new": "kind: .choice(AgentIsland.effortLevels), defaultValue",
+   "expect": "killed"
+  },
+  {
+   "name": "model-undo-raw-write-dropped",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "        Preferences.agentIslandDefaultModel = m\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "model-undo-no-redraw",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "Preferences.agentIslandDefaultModel = m\n        AgentIslandController.shared.rowDetailsChanged()\n",
+   "new": "Preferences.agentIslandDefaultModel = m\n",
+   "expect": "killed"
+  },
+  {
+   "name": "effort-undo-raw-write-dropped",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "        Preferences.agentIslandDefaultEffort = e\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "effort-undo-no-redraw",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "Preferences.agentIslandDefaultEffort = e\n        AgentIslandController.shared.rowDetailsChanged()\n",
+   "new": "Preferences.agentIslandDefaultEffort = e\n",
+   "expect": "killed"
+  },
+  {
+   "name": "model-without-pane-commit",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "        _ = AgentIslandPane.commitModel(m)\n",
+   "new": "",
+   "expect": "survives",
+   "note": "equivalent: the fallback below writes the same value and redraws once; the commit is kept so the pane's rule is the one that writes"
+  },
+  {
+   "name": "effort-without-pane-commit",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "        AgentIslandPane.commitEffort(e)\n",
+   "new": "",
+   "expect": "survives",
+   "note": "equivalent: the same as model-without-pane-commit"
+  },
+  {
+   "name": "empty-described-blank",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "s.isEmpty ? \"empty\" : s",
+   "new": "s",
+   "expect": "killed"
+  }
+ ]
+}

@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
   End and Message still wait for the newer dch. (#2803)
 - Agent control: an agent can open a session beside another one with `layout.beside`, without moving your focus,
   selection or typing. Undo puts the view back as it was. (#2789)
+- Agent control: `settings.set` can change the default model and default effort of new Agent Sessions, and
+  `settings.schema` and `settings.get` show them. (#2804)
 - Agent Sessions: the bundled dch is 1.291.0. A session that waits on "Trust this folder?" or "Switch model?" after a
   Claude Code upgrade now reads as blocked instead of idle, and nothing is typed onto the question. A Claude that shows
   nothing within 60 seconds of a restart is started again once. (#2806)

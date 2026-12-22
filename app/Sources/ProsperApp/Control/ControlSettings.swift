@@ -14,6 +14,8 @@ struct ControlSetting {
         case bool
         case number(ClosedRange<Double>, integer: Bool)
         case choice([String])
+        /// Free text, trimmed. `refusal` says why a value is not taken (nil: it is); `summary` says what is.
+        case text(summary: String, refusal: @Sendable (String) -> String?)
     }
 
     let key: String
@@ -29,6 +31,7 @@ struct ControlSetting {
         case .bool: "boolean"
         case .number(_, let integer): integer ? "integer" : "number"
         case .choice: "string"
+        case .text: "text"
         }
     }
 
@@ -41,8 +44,12 @@ struct ControlSetting {
             guard !integer || n == n.rounded() else { throw ControlError("\(key) must be a whole number") }
             return v
         case (.choice(let allowed), .string(let s)):
-            guard allowed.contains(s) else { throw ControlError("\(key) must be one of \(allowed.joined(separator: ", "))") }
+            guard allowed.contains(s) else { throw ControlError("\(key) must be one of \(allowed.map { $0.isEmpty ? "\"\"" : $0 }.joined(separator: ", "))") }
             return v
+        case (.text(_, let refusal), .string(let s)):
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let why = refusal(t) { throw ControlError("\(key): \(why)") }
+            return .string(t)
         default:
             throw ControlError("\(key) must be \(typeName), got \(v.typeName)")
         }
@@ -57,6 +64,7 @@ struct ControlSetting {
         case .bool: break
         case .number(let r, _): o["min"] = .number(r.lowerBound); o["max"] = .number(r.upperBound)
         case .choice(let allowed): o["allowed"] = .array(allowed.map { .string($0) })
+        case .text(let summary, _): o["summary"] = .string(summary)
         }
         return .object(o)
     }
@@ -276,7 +284,36 @@ enum ControlSettings {
             .number("layoutGap", "Gap", "Windows", 8, EngineSettings.layoutGapRange,
                     get: { Double(EngineSettings.current.layoutGap) }, set: { Preferences.layoutGap = CGFloat($0) }),
         ] as [ControlSetting])
+        // Agent Island: what a new Agent Session runs on.
+        r.append(contentsOf: [
+            ControlSetting(key: "agentIslandDefaultModel", title: "Default model", section: "Agent Island",
+                           kind: .text(summary: "A model name or alias: up to \(AgentIsland.modelMax) of A-Z a-z 0-9 . _ : - [ ], not starting with -. Empty: Claude Code's own default.",
+                                       refusal: { $0.isEmpty ? nil : AgentIsland.modelRefusal($0) }),
+                           defaultValue: .string(""), get: { .string(EngineSettings.current.agentIslandDefaultModel) },
+                           set: { if case .string(let m) = $0 { setDefaultModel(m) } }),
+            ControlSetting(key: "agentIslandDefaultEffort", title: "Default effort", section: "Agent Island",
+                           kind: .choice([""] + AgentIsland.effortLevels), defaultValue: .string(""),
+                           get: { .string(EngineSettings.current.agentIslandDefaultEffort) },
+                           set: { if case .string(let e) = $0 { setDefaultEffort(e) } }),
+        ] as [ControlSetting])
         return r
+    }
+
+    /// #2804: the pane's own commit, so there is one rule and the island's rows redraw at once. `checked` passes only
+    /// values it stores as given, so one it refuses or trims is an old value Undo puts back: that is written as it was.
+    @MainActor private static func setDefaultModel(_ m: String) {
+        _ = AgentIslandPane.commitModel(m)
+        guard EngineSettings.current.agentIslandDefaultModel != m else { return }
+        Preferences.agentIslandDefaultModel = m
+        AgentIslandController.shared.rowDetailsChanged()
+    }
+
+    /// The same for the effort: commitEffort saves nothing outside the levels.
+    @MainActor private static func setDefaultEffort(_ e: String) {
+        AgentIslandPane.commitEffort(e)
+        guard EngineSettings.current.agentIslandDefaultEffort != e else { return }
+        Preferences.agentIslandDefaultEffort = e
+        AgentIslandController.shared.rowDetailsChanged()
     }
 
     @MainActor static func setting(_ key: String) throws -> ControlSetting {
@@ -308,7 +345,7 @@ enum ControlSettings {
         switch v {
         case .bool(let b): b ? "on" : "off"
         case .number(let n): n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
-        case .string(let s): s
+        case .string(let s): s.isEmpty ? "empty" : s
         default: v.typeName
         }
     }
