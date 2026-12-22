@@ -160,7 +160,7 @@ final class ControlRemoteChannelTests: XCTestCase {
     /// 3.2's first row: a pending wait takes the message; its receipt says via wait, nothing is typed, finished once.
     func testWaitReturnsTheMessageWithAWaitReceiptAndNothingTyped() async throws {
         let r = await rig()
-        let t = try await r.pendingWait()
+        let t = try await r.pendingWait(#"{"timeout":5}"#)  // short, so a lost hand-off fails in seconds
         r.delivery.accept(r.msg("m_1", seq: 4, text: "ship it"), sink: r.sink)
         await r.delivery.settled()
         let reply = await t.value
@@ -207,8 +207,8 @@ final class ControlRemoteChannelTests: XCTestCase {
 
     func testOneWaitPerSession() async throws {
         let r = await rig()
-        let t = try await r.pendingWait()
-        let second = await r.call("remote.wait")
+        let t = try await r.pendingWait(#"{"timeout":10}"#)  // ended below; short, so a replaced wait fails in seconds
+        let second = await r.call("remote.wait", #"{"timeout":1}"#)
         XCTAssertEqual(second.error, "another remote.wait is already waiting for api")
         // Another session waits on its own.
         let other = try await r.pendingWait(from: "api-qa")
