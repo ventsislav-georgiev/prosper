@@ -13,6 +13,8 @@ struct AccountPane: View {
 
     @State private var email = ""
     @State private var confirmingDelete = false
+    @ObservedObject private var channel = ChannelClient.shared
+    @State private var defaultSession = ChannelClient.shared.defaultSession
 
     var body: some View {
         NeonScroll {
@@ -123,6 +125,8 @@ struct AccountPane: View {
                 }
             }
 
+            remoteSection
+
             NeonSection("Account",
                         footer: confirmingDelete ? "This permanently deletes your account and synced settings. Purchase records are retained for accounting." : nil) {
                 NeonRow("Sign out", subtitle: "Keeps your data on the server") {
@@ -136,6 +140,28 @@ struct AccountPane: View {
                     }
                     .buttonStyle(.neon)
                 }
+            }
+        }
+    }
+
+    // MARK: - Prosper Remote messages (#2776, preview)
+
+    static let remoteFooter = "Preview. Messages you send from the Prosper Remote app on your iPhone reach this Mac over the internet, signed by the Prosper server. Off by default."
+
+    private var remoteSection: some View {
+        NeonSection("Prosper Remote messages", footer: Self.remoteFooter) {
+            NeonRow("Prosper Remote messages", subtitle: channel.statusLine ?? "Receive messages from your iPhone") {
+                Toggle("", isOn: Binding(get: { channel.enabled }, set: { _ = channel.setEnabled($0) }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            NeonDivider()
+            NeonRow("Default session", subtitle: "Where a message without @session goes") {
+                TextField("api", text: $defaultSession)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 160)
+                    .onSubmit { channel.defaultSession = defaultSession }
+                    .onChange(of: defaultSession) { _, new in channel.defaultSession = new }
             }
         }
     }

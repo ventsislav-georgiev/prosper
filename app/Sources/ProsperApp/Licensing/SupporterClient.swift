@@ -34,6 +34,8 @@ final class SupporterClient: ObservableObject {
     func startup() {
         Entitlements.shared.refreshFromCache()
         guard SupporterStore.load() != nil else { return }
+        // #2776: Prosper Remote messages (off by default); a disable the relay never took is retried first.
+        ChannelClient.shared.launch()
         // loadDevices: #523 learns whether this Mac is still activated.
         Task { await refreshStatus(); await loadDevices() }
     }
@@ -141,6 +143,8 @@ final class SupporterClient: ObservableObject {
         pollTask?.cancel()
         // #523: the phone's card goes offline first, while the session still works.
         let offline = LiveStatusPublisher.shared.signOut()
+        // #2776: the channel loop stops and its switch goes off now; the relay is told before the logout (below).
+        let disableChannel = ChannelClient.shared.prepareSignOut()
         // Clear the server-side wake ETA before dropping creds: we're disarming the
         // daemon below, so the machine must stop advertising a wake time, or a paired
         // device shows a wakeable ETA for a Mac that won't wake. Snapshot the session
@@ -155,22 +159,22 @@ final class SupporterClient: ObservableObject {
             // (a leaked 365-day token must die at sign-out, not live to TTL) and clear the
             // wake ETA (paired device shouldn't show a wakeable Mac that just disarmed).
             Task.detached {
-                if let offline { _ = await SupporterClient.postSessions(offline, bearer: session) }
-                if let logoutURL {
-                    var req = URLRequest(url: logoutURL)
-                    req.httpMethod = "POST"
-                    req.timeoutInterval = 10
-                    req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
-                    _ = try? await URLSession.shared.data(for: req)
-                }
-                if let metaURL {
-                    var req = URLRequest(url: metaURL)
-                    req.httpMethod = "DELETE"
-                    req.timeoutInterval = 10
-                    req.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
-                    _ = try? await URLSession.shared.data(for: req)
-                }
+                await SupporterClient.runSignOutCalls(disableChannel: disableChannel, offline: offline != nil,
+                                                      logout: logoutURL != nil, wakeMeta: metaURL != nil, perform: { call in
+                    switch call {
+                    case .channelDisable:
+                        _ = await ChannelClient.shared.postEnroll(enabled: false, bearer: session, generation: nil)
+                    case .offline:
+                        if let offline { _ = await SupporterClient.postSessions(offline, bearer: session) }
+                    case .logout:
+                        if let logoutURL { await SupporterClient.signOutRequest("POST", logoutURL, bearer: session) }
+                    case .wakeMeta:
+                        if let metaURL { await SupporterClient.signOutRequest("DELETE", metaURL, bearer: session) }
+                    }
+                }, clear: { ChannelClient.shared.clearState() })
             }
+        } else {
+            ChannelClient.shared.clearState()
         }
         Preferences.defaults.removeObject(forKey: LiveExtensionHostServices.wakeMetaURLKey)
         SupporterStore.clear()
@@ -192,6 +196,29 @@ final class SupporterClient: ObservableObject {
         // isn't set until after that op's await) — tearing down a lid override mid-apply.
         // The serial chain orders it after any in-flight daemon op.
         LidSleepHelper.enqueueApply { _ = await LidSleepHelper.setRemoteWake(.disabled) }
+    }
+
+    /// #2776: sign-out's server calls, in this order: the channel disable while the Bearer still works (failure row 10),
+    /// the #523 offline post, the logout, the wake meta DELETE; then the channel's state files are cleared on main.
+    enum SignOutCall: Equatable, Sendable { case channelDisable, offline, logout, wakeMeta }
+
+    nonisolated static func runSignOutCalls(disableChannel: Bool, offline: Bool, logout: Bool, wakeMeta: Bool,
+                                            perform: @Sendable (SignOutCall) async -> Void,
+                                            clear: @MainActor @Sendable () -> Void) async {
+        if disableChannel { await perform(.channelDisable) }
+        if offline { await perform(.offline) }
+        if logout { await perform(.logout) }
+        if wakeMeta { await perform(.wakeMeta) }
+        await clear()
+    }
+
+    /// The logout and wake meta requests, unchanged: 10 s, the Bearer, the answer ignored.
+    nonisolated static func signOutRequest(_ method: String, _ url: URL, bearer: String) async {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        _ = try? await URLSession.shared.data(for: req)
     }
 
     // MARK: - Unauthenticated auth endpoints
