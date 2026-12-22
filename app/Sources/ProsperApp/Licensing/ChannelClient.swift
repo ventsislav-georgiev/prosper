@@ -89,6 +89,14 @@ final class ChannelClient: ObservableObject {
     static let ringSize = 1000
     static let signedOutLine = "Signed out on the server: sign in again to use Prosper Remote messages."
     static let unsavedLine = "Couldn't save the Prosper Remote state on this Mac, so messages stay off."
+    /// A 4xx the relay will answer again (not 401/403/408/429): the loop stops until the switch is turned on again.
+    static func refusedLine(_ status: Int) -> String {
+        "The Prosper server refused Prosper Remote messages for this Mac (HTTP \(status)). Turn the switch off and on to try again."
+    }
+
+    /// #2776 n1: the Settings section stays hidden until P3b (#2779) adds delivery. The client and its switch-off launch
+    /// enroll still run; the switch stays off by default, so no pull loop runs.
+    static let settingsVisible = false
 
     // MARK: - Settings keys (Preferences.defaults; the switch defaults off)
 
@@ -136,6 +144,11 @@ final class ChannelClient: ObservableObject {
     private var pullFailures = 0
     private var postFailures = 0
     private var lastTraffic: Date?
+    /// A launch enroll answered 404 (the relay has no /channel routes yet): no launch enroll again in this app run.
+    private(set) var relayAbsent = false
+    /// Ids an unverified receipt went back for, where the relay did not sign the envelope for this Mac (relay_sig,
+    /// mac_id). They never enter the seen ring (n2): a genuine message may carry the same id. In memory only.
+    private(set) var answeredUnverified = Set<String>()
     nonisolated(unsafe) private var pullCancel: (@Sendable () -> Void)?
     nonisolated(unsafe) private var postCancel: (@Sendable () -> Void)?
     nonisolated(unsafe) private var pathCancel: (@Sendable () -> Void)?
@@ -193,23 +206,57 @@ final class ChannelClient: ObservableObject {
         if enabled { return start() }
         // Switch off but signed in: one enroll per launch with enabled:false, so the relay records this Mac's Bearer
         // (it can then never send as the account) and any owed disable settles. No pull loop follows.
-        guard let creds = credentials() else { return nil }
+        // A 404 earlier in this run means the relay has no channel routes yet: not one more request until relaunch.
+        guard !relayAbsent, let creds = credentials() else { return nil }
         let gen = generation
-        return Task { [weak self] in await self?.launchEnroll(bearer: creds.session, generation: gen, failures: 0) }
+        return Task { [weak self] in
+            await self?.launchEnroll(bearer: creds.session, email: creds.email, generation: gen, failures: 0)
+        }
     }
 
-    /// The switch-off launch enroll; a failure retries with the enroll backoff while the app runs and nothing restarted.
-    private func launchEnroll(bearer: String, generation gen: Int, failures: Int) async {
+    /// Enroll answers that are worth another try (design 14, the free-tier budget): a network error, 5xx, 408 and 429.
+    /// Every other answer is final for that enrolment: 2xx taken, 401/403 signed out, any other 4xx answers the same again.
+    nonisolated static func enrollRetries(_ status: Int?) -> Bool {
+        guard let status else { return true }
+        return (500..<600).contains(status) || status == 408 || status == 429
+    }
+
+    /// The switch-off launch enroll; a retryable failure retries with the enroll backoff while the app runs and nothing
+    /// restarted. A 2xx rebases a saved cursor the relay is behind (a device delete restarted its seq).
+    private func launchEnroll(bearer: String, email: String, generation gen: Int, failures: Int) async {
         guard gen == generation, !enabled else { return }
-        let status = await postEnroll(enabled: false, bearer: bearer, generation: nil)
+        let answer = await postEnroll(enabled: false, bearer: bearer, generation: nil)
         guard gen == generation, !enabled else { return }
-        if let status, (200..<300).contains(status) || status == 401 || status == 403 { return }
+        guard Self.enrollRetries(answer?.status) else {
+            if answer?.status == 404 { relayAbsent = true }
+            if let a = answer, (200..<300).contains(a.status) { rebaseSaved(email: email, downSeq: a.downSeq) }
+            return
+        }
         let next = min(failures + 1, 6)
         pullCancel?()
         pullCancel = after(backoff(Self.idleInterval, failures: next)) { [weak self] in
             guard let self, gen == self.generation else { return }
-            Task { await self.launchEnroll(bearer: bearer, generation: gen, failures: next) }
+            Task { await self.launchEnroll(bearer: bearer, email: email, generation: gen, failures: next) }
         }
+    }
+
+    /// Enroll's down_seq is the relay's highest down seq for this Mac. A saved cursor above it counts rows the relay no
+    /// longer has (a device delete drops channel_messages and channel_macs, so seq restarts at 1): the cursor goes back to
+    /// down_seq and the seen ring, ids of the old sequence, is cleared. True when `s` changed.
+    @discardableResult
+    nonisolated static func rebase(_ s: inout ChannelState, downSeq: Int?) -> Bool {
+        guard let downSeq, downSeq < s.cursor else { return false }
+        s.cursor = downSeq
+        s.seen = []
+        return true
+    }
+
+    /// The saved state, rebased and written (switch off: no loop holds it). A failed write is retried by the next
+    /// switch-on enroll, which rebases again before its first pull.
+    private func rebaseSaved(email: String, downSeq: Int?) {
+        var saved = loadState(email: email)
+        guard Self.rebase(&saved, downSeq: downSeq) else { return }
+        if writeState(saved, stateURL) { state = saved }
     }
 
     /// The Settings switch. Returns the task that settles the enrolment or the disable; tests await it.
@@ -266,18 +313,23 @@ final class ChannelClient: ObservableObject {
     }
 
     private func enroll(bearer: String, email: String, generation gen: Int) async {
-        let status = await postEnroll(enabled: true, bearer: bearer, generation: gen)
+        let answer = await postEnroll(enabled: true, bearer: bearer, generation: gen)
         guard gen == generation else {
             // Stopped while the enrolment was in flight: the late answer starts nothing, and a relay that did enable
             // this Mac is told to disable it again, since the switch is off now.
-            if !enabled, let status, (200..<300).contains(status) { await postEnroll(enabled: false, bearer: bearer, generation: nil) }
+            if !enabled, let a = answer, (200..<300).contains(a.status) { await postEnroll(enabled: false, bearer: bearer, generation: nil) }
             return
         }
-        guard let status else { return retryEnroll(bearer: bearer, email: email, generation: gen) }
+        guard let status = answer?.status, !Self.enrollRetries(status) else {
+            return retryEnroll(bearer: bearer, email: email, generation: gen)
+        }
         if status == 401 || status == 403 { return halt() }
-        guard (200..<300).contains(status) else { return retryEnroll(bearer: bearer, email: email, generation: gen) }
+        // Any other non-2xx (400, 404, 409...) answers the same on a retry: stop, no timer (design 14 budget).
+        guard (200..<300).contains(status) else { return refuse(status) }
         // Enabled on the relay: from here a failure must roll the relay back (failure row 13).
         var loaded = loadState(email: email)
+        // f2: a relay behind the saved cursor restarted its seq; rebased here, so it is written before the first pull.
+        Self.rebase(&loaded, downSeq: answer?.downSeq)
         let restarted = loaded.inFlight
         loaded.inFlight = []
         for id in restarted { loaded.outbox.append(Self.item("receipt", body: Self.receipt(for: id, status: "not_delivered", reason: "prosper_restarted"), now: now())) }
@@ -306,22 +358,42 @@ final class ChannelClient: ObservableObject {
     }
 
     /// POST /channel/enroll. A disable (`generation` nil) clears the pending-disable flag once the relay takes it.
+    /// The status and the body's down_seq (read by callers on a 2xx only); down_seq is nil when absent or not a whole number 0 or above.
+    /// Every caller that wants nothing but the side effect discards it.
     @discardableResult
-    func postEnroll(enabled on: Bool, bearer: String, generation gen: Int?) async -> Int? {
+    func postEnroll(enabled on: Bool, bearer: String, generation gen: Int?) async -> (status: Int, downSeq: Int?)? {
         var body: [String: Any] = ["mac_id": deviceID(), "enabled": on]
         if on, let wake = wakeID() { body["wake_id"] = wake }
         guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return nil }
-        let status = await transport(ChannelRequest(path: "/channel/enroll", bearer: bearer, body: data))?.status
+        let answer = await transport(ChannelRequest(path: "/channel/enroll", bearer: bearer, body: data))
+        let status = answer?.status
         // Any accepted enrolment settles an owed disable; a disable the relay did not take stays owed until it does.
         if let status, (200..<300).contains(status) { defaults.removeObject(forKey: Self.pendingDisableKey) }
         else if !on { defaults.set(true, forKey: Self.pendingDisableKey) }
-        return status
+        guard let answer else { return nil }
+        return (answer.status, Self.downSeq(answer.body))
+    }
+
+    /// `{ok, enabled, down_seq}` -> down_seq, checked before the conversion: a JSON integer, 0 or above, below 2^53.
+    nonisolated static func downSeq(_ body: Data) -> Int? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let n = obj["down_seq"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let d = n.doubleValue
+        // NaN and infinities fail the comparisons; Int(exactly:) refuses a fraction and never traps.
+        guard d >= 0, d < 9_007_199_254_740_992, let i = Int(exactly: d) else { return nil }
+        return i
     }
 
     /// 401/403: the server no longer knows this Bearer. Stop with a Settings line, no retry (failure row 12).
     private func halt() {
         stop()
         statusLine = Self.signedOutLine
+    }
+
+    /// A switch-on enroll answered a final 4xx (f1): stop with a Settings line and no retry timer.
+    private func refuse(_ status: Int) {
+        stop()
+        statusLine = Self.refusedLine(status)
     }
 
     // MARK: - Sign-out (SupporterClient.signOut, failure row 10)
@@ -440,6 +512,7 @@ final class ChannelClient: ObservableObject {
         var next = state
         var seen = Set(next.seen)
         var accepted: [ChannelMessage] = []
+        var answeredNow: [String] = []
         for e in envelopes.sorted(by: { $0.seq < $1.seq }) {
             switch verify(e, email: email, seen: seen, cursor: next.cursor) {
             case .accept(let m):
@@ -454,14 +527,24 @@ final class ChannelClient: ObservableObject {
             case .unverified(let why):
                 // A good relay_sig makes the seq the relay's own, so the cursor moves past it; a forged one never moves it.
                 if why != "relay_sig", e.seq > next.cursor { next.cursor = e.seq }
-                guard !seen.contains(e.id) else { continue }
-                remember([e.id], in: &next, seen: &seen)
+                if why == "relay_sig" || why == "mac_id" {
+                    // n2: not signed for this Mac, so its id and client_id are not ours to burn: the ring never takes
+                    // them and a genuine message with the same id is still delivered. One receipt per id per app run.
+                    guard !answeredUnverified.contains(e.id), !answeredNow.contains(e.id) else { continue }
+                    answeredNow.append(e.id)
+                } else {
+                    guard !seen.contains(e.id) else { continue }
+                    remember([e.id], in: &next, seen: &seen)
+                }
                 next.outbox.append(Self.item("receipt", body: Self.receipt(for: e.id, status: "not_delivered", reason: "unverified", detail: why), now: now()))
             }
         }
         guard next != state else { return true }
         guard writeState(next, stateURL) else { return false }
         state = next
+        // Marked only once their receipts are saved; bounded like the ring (past it, this page's newest are kept).
+        answeredUnverified.formUnion(answeredNow)
+        if answeredUnverified.count > Self.ringSize { answeredUnverified = Set(answeredNow.suffix(Self.ringSize)) }
         for m in accepted {
             if let delivery { delivery.deliver(m, client: self) } else {
                 post("receipt", body: Self.receipt(for: m.id, status: "not_delivered", reason: "delivery_unavailable"))

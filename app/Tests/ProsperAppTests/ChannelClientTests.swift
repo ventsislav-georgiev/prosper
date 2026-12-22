@@ -48,6 +48,8 @@ final class ChannelClientTests: XCTestCase {
         var enrollStatus: Int? = 200
         /// Answers taken first, one per enrolment, before enrollStatus.
         var enrollQueue: [Int?] = []
+        /// Enroll's down_seq; nil answers "{}" (no field).
+        var enrollDownSeq: Int?
         var pullStatus: Int? = 200
         var postStatus: [Int?] = []
         var pages: [[ChannelEnvelope]] = []
@@ -95,7 +97,9 @@ final class ChannelClientTests: XCTestCase {
                 switch req.path {
                 case "/channel/enroll":
                     let s = self.enrollQueue.isEmpty ? self.enrollStatus : self.enrollQueue.removeFirst()
-                    return s.map { ($0, Data("{}".utf8)) }
+                    // The relay's enroll answer (channelStore.mjs enroll: {ok, enabled, down_seq}) when down_seq is set.
+                    let body = self.enrollDownSeq.map { "{\"ok\":true,\"enabled\":true,\"down_seq\":\($0)}" } ?? "{}"
+                    return s.map { ($0, Data(body.utf8)) }
                 case "/channel/pull":
                     guard let s = self.pullStatus else { return nil }
                     let page = self.pages.isEmpty ? [] : self.pages.removeFirst()
@@ -550,6 +554,177 @@ final class ChannelClientTests: XCTestCase {
         XCTAssertEqual(r2.timers.count, 1, "taken: no further retry timer")
         XCTAssertEqual(r2.requests("/channel/enroll").last.map { r2.json($0)["enabled"] as? Bool }, false)
         XCTAssertTrue(r2.requests("/channel/pull").isEmpty)
+    }
+
+    // MARK: - f1: the request budget (design 14): every 4xx but 408/429 is final
+
+    func testLaunchEnroll404SendsOneRequestLeavesNoTimerAndStopsForTheRun() async {
+        let r = rig()
+        r.enrollStatus = 404
+        let c = r.make()
+        await c.launch()?.value
+        XCTAssertEqual(r.requests("/channel/enroll").count, 1)
+        XCTAssertTrue(r.timers.isEmpty, "a 404 schedules no retry")
+        XCTAssertTrue(c.relayAbsent)
+        XCTAssertTrue(c.launch() == nil, "no launch enroll again in this app run")
+        XCTAssertEqual(r.requests("/channel/enroll").count, 1)
+        // A 400 is final too, but only a 404 says the relay has no routes: the next launch call still enrolls.
+        let r2 = rig()
+        r2.enrollStatus = 400
+        let c2 = r2.make()
+        await c2.launch()?.value
+        XCTAssertTrue(r2.timers.isEmpty, "a 400 schedules no retry")
+        XCTAssertFalse(c2.relayAbsent)
+        await c2.launch()?.value
+        XCTAssertEqual(r2.requests("/channel/enroll").count, 2)
+    }
+
+    func testSwitchOnEnroll4xxLeavesNoRetryTimer() async {
+        for code in [400, 404, 409] {
+            let r = rig()
+            r.enrollStatus = code
+            let c = r.make()
+            await c.setEnabled(true)?.value
+            XCTAssertEqual(r.requests("/channel/enroll").count, 1, "\(code)")
+            XCTAssertTrue(r.timers.isEmpty, "\(code): no retry timer")
+            XCTAssertFalse(c.running, "\(code)")
+            XCTAssertFalse(c.enrolled, "\(code)")
+            XCTAssertEqual(c.statusLine, ChannelClient.refusedLine(code))
+            XCTAssertTrue(r.requests("/channel/pull").isEmpty)
+        }
+    }
+
+    func testEnroll429And408And5xxRetryOnceWithTheBackoff() async {
+        for code in [429, 408, 503] {
+            // Switch off (launch enroll).
+            let r = rig()
+            r.enrollQueue = [code, 200]
+            let c = r.make()
+            await c.launch()?.value
+            XCTAssertEqual(r.live.count, 1, "\(code): one retry timer")
+            XCTAssertEqual(r.live.last?.delay, c.backoff(ChannelClient.idleInterval, failures: 1))
+            r.live.last?.fire()
+            await until("\(code): retry") { r.requests("/channel/enroll").count == 2 }
+            XCTAssertEqual(r.timers.count, 1, "\(code): retried once, then taken")
+            // Switch on.
+            let r2 = rig()
+            r2.enrollQueue = [code, 200]
+            let c2 = r2.make()
+            await c2.setEnabled(true)?.value
+            XCTAssertTrue(c2.running, "\(code)")
+            XCTAssertFalse(c2.enrolled, "\(code)")
+            XCTAssertEqual(r2.live.count, 1, "\(code): one retry timer")
+            r2.live.last?.fire()
+            await until("\(code): enrolled on retry") { c2.enrolled }
+            XCTAssertEqual(r2.requests("/channel/enroll").count, 2)
+        }
+        XCTAssertTrue(ChannelClient.enrollRetries(nil), "a network error retries")
+        XCTAssertFalse(ChannelClient.enrollRetries(418))
+        XCTAssertFalse(ChannelClient.enrollRetries(201))
+        XCTAssertTrue(ChannelClient.enrollRetries(500))
+    }
+
+    // MARK: - f2: enroll's down_seq rebases a cursor the relay is behind
+
+    func testEnrollDownSeqBelowTheCursorResetsItBeforeTheNextPull() async {
+        let r = rig()
+        let a = await started(r)
+        r.pages = [[r.env(seq: 40)]]
+        await a.pullOnce()
+        XCTAssertEqual(a.state.cursor, 40)
+        a.stop()
+        // The device was deleted on the relay: its seq restarted, enroll answers down_seq 0.
+        r.enrollDownSeq = 0
+        let b = r.make()
+        await b.setEnabled(true)?.value
+        XCTAssertEqual(b.state.cursor, 0)
+        XCTAssertTrue(b.state.seen.isEmpty, "the old sequence's ids go")
+        XCTAssertEqual(b.loadState(email: r.email).cursor, 0, "written before the next pull")
+        XCTAssertTrue(r.requests("/channel/pull").count == 1, "only a's pull so far")
+        r.pages = [[r.env(seq: 1), r.env(seq: 2, id: "m_40", clientID: "c-40")]]
+        await b.pullOnce()
+        XCTAssertEqual(r.requests("/channel/pull").last.map { r.json($0)["after"] as? Int }, 0)
+        XCTAssertEqual(r.sink.got.map(\.id), ["m_40", "m_1", "m_40"], "seq 1 and a reused id of the old sequence are delivered")
+        XCTAssertEqual(b.state.cursor, 2)
+    }
+
+    func testSwitchOffLaunchEnrollRebasesTheSavedCursor() async {
+        let r = rig()
+        XCTAssertTrue(ChannelClient.seal(ChannelState(email: r.email, cursor: 40, seen: ["m_40", "c-40"]),
+                                         to: r.dir.appending(path: "state.json")))
+        r.enrollDownSeq = 3
+        let c = r.make()
+        await c.launch()?.value
+        let saved = c.loadState(email: r.email)
+        XCTAssertEqual(saved.cursor, 3)
+        XCTAssertTrue(saved.seen.isEmpty)
+        XCTAssertTrue(r.requests("/channel/pull").isEmpty, "switch off: still no pull")
+    }
+
+    func testRebaseOnlyMovesACursorAboveDownSeq() {
+        var s = ChannelState(email: "e", cursor: 40, seen: ["x"])
+        XCTAssertFalse(ChannelClient.rebase(&s, downSeq: nil))
+        XCTAssertFalse(ChannelClient.rebase(&s, downSeq: 40))
+        XCTAssertFalse(ChannelClient.rebase(&s, downSeq: 55), "a relay ahead: the pull's clamp handles it")
+        XCTAssertEqual(s.cursor, 40)
+        XCTAssertEqual(s.seen, ["x"])
+        XCTAssertTrue(ChannelClient.rebase(&s, downSeq: 39))
+        XCTAssertEqual(s.cursor, 39)
+        XCTAssertTrue(s.seen.isEmpty)
+    }
+
+    func testDownSeqIsReadOnlyAsAWholeNumberZeroOrAbove() {
+        func d(_ s: String) -> Int? { ChannelClient.downSeq(Data(s.utf8)) }
+        XCTAssertEqual(d(#"{"ok":true,"enabled":true,"down_seq":5}"#), 5)
+        XCTAssertEqual(d(#"{"down_seq":0}"#), 0)
+        XCTAssertTrue(d(#"{"down_seq":-1}"#) == nil)
+        XCTAssertTrue(d(#"{"down_seq":1.5}"#) == nil)
+        XCTAssertTrue(d(#"{"down_seq":"5"}"#) == nil)
+        XCTAssertTrue(d(#"{"down_seq":true}"#) == nil)
+        XCTAssertTrue(d(#"{"down_seq":1e300}"#) == nil)
+        XCTAssertTrue(d(#"{"down_seq":9007199254740992}"#) == nil, "2^53 and above: not a seq the relay makes")
+        XCTAssertEqual(d(#"{"down_seq":9007199254740991}"#), 9_007_199_254_740_991)
+        XCTAssertTrue(d(#"{}"#) == nil)
+        XCTAssertTrue(d("not json") == nil)
+    }
+
+    // MARK: - n1, n2
+
+    func testSettingsSectionStaysHiddenUntilDelivery() {
+        XCTAssertFalse(ChannelClient.settingsVisible, "hidden until P3b (#2779)")
+    }
+
+    func testUnverifiedEnvelopeNeverEntersTheSeenRing() async {
+        let r = rig()
+        let c = await started(r)
+        r.pages = [[r.env(seq: 1, id: "m_x", clientID: "c-x", badSig: true)],
+                   [r.env(seq: 2, id: "m_y", clientID: "c-y", mac: String(repeating: "b", count: 64))],
+                   [r.env(seq: 3, id: "m_x", clientID: "c-x"), r.env(seq: 4, id: "m_y", clientID: "c-y")]]
+        await c.pullOnce()
+        await c.pullOnce()
+        XCTAssertTrue(c.state.seen.isEmpty, "a bad relay_sig or another mac_id burns no id")
+        await c.pullOnce()
+        XCTAssertEqual(r.sink.got.map(\.id), ["m_x", "m_y"], "the genuine ones with the same ids are delivered")
+        await until("two unverified receipts") { r.posts().count == 2 }
+        XCTAssertEqual(r.posts().map { $0.body["detail"] as? String }, ["relay_sig", "mac_id"])
+    }
+
+    func testAnsweredUnverifiedIdsAreBounded() async {
+        let r = rig()
+        let c = await started(r)
+        r.hold = ["/channel/post"]  // the receipts wait in the outbox; one post held, resumed below
+        r.pages = [(1...600).map { r.env(seq: $0, id: "a_\($0)", badSig: true) },
+                   (601...1200).map { r.env(seq: $0, id: "b_\($0)", badSig: true) }]
+        await c.pullOnce()
+        XCTAssertEqual(c.answeredUnverified.count, 600)
+        await c.pullOnce()
+        XCTAssertLessThanOrEqual(c.answeredUnverified.count, ChannelClient.ringSize)
+        XCTAssertTrue(c.answeredUnverified.contains("b_1200"), "the newest are kept")
+        XCTAssertTrue(c.state.seen.isEmpty)
+        await until("post held") { r.held.count == 1 }
+        r.hold = []
+        r.resumeHeld(nil)
+        c.stop()
     }
 
     // MARK: - Lifecycle: dropped owner

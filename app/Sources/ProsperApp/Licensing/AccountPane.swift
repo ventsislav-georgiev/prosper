@@ -125,7 +125,8 @@ struct AccountPane: View {
                 }
             }
 
-            remoteSection
+            // #2776 n1: hidden until P3b (#2779) delivers messages; ChannelClient.settingsVisible says when.
+            if ChannelClient.settingsVisible { remoteSection }
 
             NeonSection("Account",
                         footer: confirmingDelete ? "This permanently deletes your account and synced settings. Purchase records are retained for accounting." : nil) {
