@@ -334,7 +334,7 @@ final class ControlSessionsTalkTests: XCTestCase {
         dch.screen = Self.permission
         dch.status = "blocked"
         dch.after = "idle"
-        let expect = AgentPrompt(question: "Do you want to proceed?", context: [], options: [])
+        let expect = try XCTUnwrap(AgentPrompt.screen(Self.permission)?.prompt, "the dialog as the phone saw it")
         try await withSeams(st, dch: dch) { changes in
             let ask = try XCTUnwrap(st.sessions.first { $0.name == "ask" })
             let gone = try XCTUnwrap(st.sessions.first { $0.name == "away" })

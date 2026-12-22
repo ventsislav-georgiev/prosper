@@ -746,13 +746,14 @@ struct AgentWindowDriver: Sendable {
     }
 
     /// #2774 3.3: the emergency channel's one Esc onto a prompt (Esc answers a Claude Code prompt "No" or cancels it;
-    /// the operator's message replaces the answer). The screen read must parse (`AgentPrompt.screen`) a prompt whose
-    /// question is `expect`'s, so a prompt raised since the phone saw it is never dismissed (`wrongPrompt`; an empty or
-    /// unparsed read too). dch's status is asked last, right before the key, and must be blocked (`notBlocked`). Then
+    /// the operator's message replaces the answer). The screen read must parse (`AgentPrompt.screen`) the same dialog as
+    /// `expect` (`sameDialog`: question, context and options, as the key path and the island click compare), so a
+    /// prompt raised since the phone saw it is never dismissed, even one with the same generic question ("Do you want
+    /// to proceed?" over another command): `wrongPrompt`, as for an empty or unparsed read. dch's status is asked last, right before the key, and must be blocked (`notBlocked`). Then
     /// one Esc, confirmed by the status leaving blocked within the confirm reads; an empty status (dch timed out) tells
     /// nothing. Not a ctl command: only ControlSessionsTalk.dismissPrompt (the channel's delivery) calls it.
     func dismissPrompt(expect: AgentPrompt) -> Dismiss {
-        guard let shown = AgentPrompt.screen(io.read(key)), shown.prompt.question == expect.question else { return .wrongPrompt }
+        guard let shown = AgentPrompt.screen(io.read(key)), shown.prompt.sameDialog(expect) else { return .wrongPrompt }
         guard status() == "blocked" else { return .notBlocked }
         io.keys(key, ["esc"])
         for _ in 0..<confirmReads {

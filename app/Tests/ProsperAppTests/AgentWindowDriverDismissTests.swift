@@ -26,6 +26,11 @@ final class AgentWindowDriverDismissTests: XCTestCase {
 
     func expect(_ question: String) -> AgentPrompt { AgentPrompt(question: question, context: [], options: []) }
 
+    /// The dialog as the phone saw it: the fixture's own parse (question, context, options).
+    func shown(_ screen: String = ControlSessionsTalkTests.permission) -> AgentPrompt {
+        AgentPrompt.screen(screen)!.prompt
+    }
+
     func keys(_ dch: ControlSessionsTalkTests.FakeDch) -> [[String]] { dch.lock.withLock { dch.keys } }
 
     func testTheFixtureParsesWithTheExpectedQuestion() {
@@ -39,12 +44,24 @@ final class AgentWindowDriverDismissTests: XCTestCase {
         XCTAssertEqual(keys(dch).count, 0, "no key over a different prompt")
     }
 
+    /// QA q1919 f1: every Bash permission dialog asks "Do you want to proceed?". A dialog for another command raised
+    /// since the phone saw one has the same question but is another dialog: no key, so no "No" to a command unseen.
+    func testTheSameQuestionOverAnotherCommandIsNotDismissed() {
+        let dch = blocked(after: "idle")
+        let other = ControlSessionsTalkTests.permission.replacingOccurrences(of: "rm -rf .build", with: "git push --force")
+        XCTAssertNotEqual(other, ControlSessionsTalkTests.permission)
+        XCTAssertEqual(shown(other).question, shown().question, "the generic question is shared")
+        dch.screen = other
+        XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .wrongPrompt)
+        XCTAssertEqual(keys(dch).count, 0, "no key over another command's dialog")
+    }
+
     /// No prompt parses (the composer, an empty read): no key.
     func testNoParsedPromptSendsNoKey() {
         for screen in ["> ", ""] {
             let dch = blocked(after: "idle")
             dch.screen = screen
-            XCTAssertEqual(driver(dch).dismissPrompt(expect: expect("Do you want to proceed?")), .wrongPrompt, "screen \(screen.debugDescription)")
+            XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .wrongPrompt, "screen \(screen.debugDescription)")
             XCTAssertEqual(keys(dch).count, 0)
         }
     }
@@ -54,7 +71,7 @@ final class AgentWindowDriverDismissTests: XCTestCase {
         for status in ["idle", "working", ""] {
             let dch = blocked(after: "idle")
             dch.status = status
-            XCTAssertEqual(driver(dch).dismissPrompt(expect: expect("Do you want to proceed?")), .notBlocked, "status \(status.debugDescription)")
+            XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .notBlocked, "status \(status.debugDescription)")
             XCTAssertEqual(keys(dch).count, 0)
         }
     }
@@ -62,21 +79,21 @@ final class AgentWindowDriverDismissTests: XCTestCase {
     /// One Esc, then the status stays blocked through every confirm read: unconfirmed, and no second Esc.
     func testUnconfirmedEscFails() {
         let dch = blocked(after: "blocked")
-        XCTAssertEqual(driver(dch).dismissPrompt(expect: expect("Do you want to proceed?")), .unconfirmed)
+        XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .unconfirmed)
         XCTAssertEqual(keys(dch), [["esc"]], "exactly one esc")
     }
 
     /// An empty status after the Esc (dch timed out) is not a confirm.
     func testAnEmptyStatusAfterTheEscIsNoConfirm() {
         let dch = blocked(after: "")
-        XCTAssertEqual(driver(dch).dismissPrompt(expect: expect("Do you want to proceed?")), .unconfirmed)
+        XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .unconfirmed)
         XCTAssertEqual(keys(dch), [["esc"]])
     }
 
     /// One Esc, then the status leaves blocked: dismissed.
     func testConfirmedDismiss() {
         let dch = blocked(after: "idle")
-        XCTAssertEqual(driver(dch).dismissPrompt(expect: expect("Do you want to proceed?")), .dismissed)
+        XCTAssertEqual(driver(dch).dismissPrompt(expect: shown()), .dismissed)
         XCTAssertEqual(keys(dch), [["esc"]], "exactly one esc")
     }
 
