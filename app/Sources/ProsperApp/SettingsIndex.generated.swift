@@ -107,6 +107,8 @@ let nativeSettingsIndex: [SettingsIndexEntry] = [
     SettingsIndexEntry(paneID: "account", paneTitle: "Account", section: "Devices"),
     SettingsIndexEntry(paneID: "account", paneTitle: "Account", section: "Account",
                        keywords: ["Sign out", "Delete account"]),
+    SettingsIndexEntry(paneID: "account", paneTitle: "Account", section: "Prosper Remote messages",
+                       keywords: ["Prosper Remote messages", "Default session"]),
     SettingsIndexEntry(paneID: "account", paneTitle: "Account", section: "Support Prosper",
                        keywords: ["Buy me a coffee", "GitHub Sponsors"]),
     SettingsIndexEntry(paneID: "sync", paneTitle: "Sync", section: ""),
