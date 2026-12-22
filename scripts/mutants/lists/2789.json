@@ -145,8 +145,8 @@
     {
       "name": "parked_layout_not_the_active_one",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "s.deleting(now.id).flatMap({ $0.activate(home.id) })",
-      "new": "s.deleting(now.id)",
+      "old": ".flatMap({ $0.activate(home.id) }) else { return false }",
+      "new": " else { return false }",
       "expect": "killed"
     },
     {
