@@ -245,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionXPCService.start(registry: extensions)
         // Opt-out usage analytics (default ON; gated on Preferences.analyticsEnabled).
         AnalyticsService.shared.start()
+        // #2779: Prosper Remote messages are routed and typed by ChannelDelivery (the client holds it weakly).
+        ChannelClient.shared.delivery = ChannelDelivery.shared
         // Apply any cached supporter status (fail-open to free) and refresh it best-effort.
         SupporterClient.shared.startup()
         // Self-heal a stale privileged-helper registration left by a Sparkle in-place

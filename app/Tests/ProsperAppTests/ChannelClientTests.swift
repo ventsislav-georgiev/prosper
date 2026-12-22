@@ -690,8 +690,8 @@ final class ChannelClientTests: XCTestCase {
 
     // MARK: - n1, n2
 
-    func testSettingsSectionStaysHiddenUntilDelivery() {
-        XCTAssertFalse(ChannelClient.settingsVisible, "hidden until P3b (#2779)")
+    func testSettingsSectionIsShownWithDelivery() {
+        XCTAssertTrue(ChannelClient.settingsVisible, "shown since P3b (#2779) delivers messages")
     }
 
     func testUnverifiedEnvelopeNeverEntersTheSeenRing() async {

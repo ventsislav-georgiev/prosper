@@ -125,7 +125,7 @@ struct AccountPane: View {
                 }
             }
 
-            // #2776 n1: hidden until P3b (#2779) delivers messages; ChannelClient.settingsVisible says when.
+            // #2776 n1: shown since P3b (#2779) delivers messages; ChannelClient.settingsVisible says when.
             if ChannelClient.settingsVisible { remoteSection }
 
             NeonSection("Account",
@@ -163,6 +163,8 @@ struct AccountPane: View {
                     .frame(width: 160)
                     .onSubmit { channel.defaultSession = defaultSession }
                     .onChange(of: defaultSession) { _, new in channel.defaultSession = new }
+                    // #2779: the phone's "Set as default" stores it too; the field shows the stored name on open.
+                    .onAppear { defaultSession = channel.defaultSession }
             }
         }
     }

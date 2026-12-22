@@ -94,9 +94,9 @@ final class ChannelClient: ObservableObject {
         "The Prosper server refused Prosper Remote messages for this Mac (HTTP \(status)). Turn the switch off and on to try again."
     }
 
-    /// #2776 n1: the Settings section stays hidden until P3b (#2779) adds delivery. The client and its switch-off launch
-    /// enroll still run; the switch stays off by default, so no pull loop runs.
-    static let settingsVisible = false
+    /// #2776 n1: the Settings section stayed hidden until P3b (#2779) added delivery (ChannelDelivery); now shown. The
+    /// switch still defaults off, so no pull loop runs until it is turned on.
+    static let settingsVisible = true
 
     // MARK: - Settings keys (Preferences.defaults; the switch defaults off)
 
