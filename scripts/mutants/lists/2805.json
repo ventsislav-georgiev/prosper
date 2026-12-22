@@ -1,0 +1,28 @@
+{
+  "entry": 2805,
+  "filter": "AgentModelStatusLineTests",
+  "mutants": [
+    {"name": "effort_model_ignored", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "if let otherEffort = other(said?.effortModel) {", "new": "if let otherEffort = other(nil) {", "expect": "killed"},
+    {"name": "own_effort_dropped", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "return (model, otherEffort ? nil : said?.effort)", "new": "return (model, nil)", "expect": "killed"},
+    {"name": "unknown_effort_model_dropped", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "if let otherEffort = other(said?.effortModel) {", "new": "if let otherEffort = other(said?.effortModel) ?? true as Bool? {", "expect": "killed"},
+    {"name": "effort_takes_the_newest_model", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "effortModel: $0.effortModel) }", "new": "effortModel: $0.model) }", "expect": "killed"},
+    {"name": "switched_effort_takes_the_answers_model", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "found.effortModel : newerEffortModel ?? found.model)", "new": "found.effortModel : found.model)", "expect": "killed"},
+    {"name": "switched_effort_with_no_model_line_unknown", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "found.effortModel : newerEffortModel ?? found.model)", "new": "found.effortModel : newerEffortModel)", "expect": "killed"},
+    {"name": "model_line_after_the_effort_counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "if newerEffort != nil, newerEffortModel == nil {", "new": "if newerEffortModel == nil {", "expect": "killed"},
+    {"name": "oldest_model_line_counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "if newerEffort != nil, newerEffortModel == nil {", "new": "if newerEffort != nil, set.model != nil {", "expect": "killed"},
+    {"name": "switches_alone_lose_the_effort_model", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "effortModel: newerEffortModel)", "new": "effortModel: nil)", "expect": "killed"},
+    {"name": "kept_effort_keeps_the_old_effort_model", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "kept.effortModel = p.model", "new": "", "expect": "killed"},
+    {"name": "effort_model_without_an_effort", "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+     "old": "s.effortModel = effort == nil ? nil : model", "new": "s.effortModel = model", "expect": "killed"}
+  ]
+}

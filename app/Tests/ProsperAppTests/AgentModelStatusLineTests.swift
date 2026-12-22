@@ -156,7 +156,7 @@ final class AgentModelStatusLineTests: XCTestCase {
             rows = list(f, rows, claude: claude("claude-opus-5-6", effort, at: at))
             XCTAssertEqual(shown(rows), "claude-opus-5-6 \(effort)")
             XCTAssertTrue(rows.first?.said == AgentTranscriptSaid(model: "claude-opus-5-6", effort: "low", modelAt: Self.base + 100,
-                                                                  effortAt: Self.base + 100), "the transcript's values stay its own")
+                                                                  effortAt: Self.base + 100, effortModel: "claude-opus-5-6"), "the transcript's values stay its own")
         }
         rows = list(f, rows, claude: claude("claude-opus-5-6", "max", at: 90))
         XCTAssertEqual(shown(rows), "claude-opus-5-6 high", "an older set is ignored")
@@ -186,7 +186,7 @@ final class AgentModelStatusLineTests: XCTestCase {
         rows = list(f, rows, claude: claude("claude-sonnet-5-1", "high", at: 90))
         XCTAssertEqual(shown(rows), "claude-sonnet-5-1 high")
         XCTAssertTrue(rows.first?.said == AgentTranscriptSaid(model: "claude-opus-5-6", effort: "low", modelAt: Self.base + 100,
-                                                              effortAt: Self.base + 100))
+                                                              effortAt: Self.base + 100, effortModel: "claude-opus-5-6"))
         f.set(Self.sid, [said("Set effort level to max", at: stamp(300))])
         rows = list(f, rows, claude: claude("claude-sonnet-5-1", "high", at: 200))
         XCTAssertEqual(shown(rows), "claude-sonnet-5-1 max")
@@ -287,6 +287,89 @@ final class AgentModelStatusLineTests: XCTestCase {
         let f = Files()
         f.set(Self.sid, [answer("claude-opus-5-6", "low", at: stamp(100)), said("Set effort level to max", at: stamp(300))])
         XCTAssertEqual(shown(list(f, claude: claude("claude-haiku-5", nil, at: 200))), "claude-haiku-5 max")
+    }
+
+    // MARK: - #2805: whose effort it is
+
+    /// The entry's case, over list answers: an answer with an effort, /model to one that has none, then its status set.
+    func testAStatusWithNoEffortDropsTheEffortOfTheModelBeforeASwitch() {
+        let f = Files()
+        let first = answer("claude-opus-5-6", "high", at: stamp(100))
+        f.set(Self.sid, [first])
+        let old = claude("claude-opus-5-6", "high", at: 90)
+        var rows = list(f, claude: old)
+        XCTAssertEqual(shown(rows), "claude-opus-5-6 high")
+        f.set(Self.sid, [first, said("Set model to `Haiku 5`", at: stamp(200))])
+        rows = list(f, rows, claude: old)
+        XCTAssertEqual(shown(rows), "claude-haiku-5 high", "no newer status set yet: as before")
+        XCTAssertTrue(rows.first?.said == AgentTranscriptSaid(model: "claude-haiku-5", effort: "high", modelAt: Self.base + 200,
+                                                              effortAt: Self.base + 100, effortModel: "claude-opus-5-6"))
+        let reads = f.reads
+        rows = list(f, rows, claude: claude("claude-haiku-5", nil, at: 201))
+        XCTAssertEqual(shown(rows), "claude-haiku-5 -")
+        XCTAssertEqual(f.reads, reads, "from the kept values, no file read")
+        XCTAssertEqual(rows.first.map { AgentSidebar.row($0, details: .all, now: 1).modelText }, "Haiku 5")
+        XCTAssertEqual(shown(list(f, rows, claude: claude("claude-haiku-5", "low", at: 300))), "claude-haiku-5 low")
+    }
+
+    /// Lines in file order, then one status set with no effort at 400 unless given.
+    func testAStatusWithNoEffortKeepsOnlyAnEffortOfItsOwnOrAnUnknownModel() {
+        let opus = answer("claude-opus-5-6", "high", at: stamp(100))
+        func model(_ name: String, _ s: Int) -> Data { said("Set model to `\(name)`", at: stamp(s)) }
+        func effort(_ level: String, _ s: Int) -> Data { said("Set effort level to \(level)", at: stamp(s)) }
+        let table: [(String, [Data], String, Int, String)] = [
+            ("/effort after /model is the new model's", [opus, model("Haiku 5", 200), effort("max", 300)], "claude-haiku-5", 400, "claude-haiku-5 max"),
+            ("/effort before /model is the old model's", [opus, effort("max", 200), model("Haiku 5", 300)], "claude-haiku-5", 400, "claude-haiku-5 -"),
+            ("/effort between two /model lines is the first one's", [opus, model("Sonnet 5.1", 200), effort("max", 250), model("Haiku 5", 300)],
+             "claude-sonnet-5-1", 400, "claude-sonnet-5-1 max"),
+            ("the same, status of the second", [opus, model("Sonnet 5.1", 200), effort("max", 250), model("Haiku 5", 300)],
+             "claude-haiku-5", 400, "claude-haiku-5 -"),
+            ("/effort after two /model lines is the last one's", [opus, model("Sonnet 5.1", 200), model("Haiku 5", 250), effort("max", 300)],
+             "claude-haiku-5", 400, "claude-haiku-5 max"),
+            ("/effort with no /model is the answer's", [opus, effort("max", 200)], "claude-opus-5-6", 400, "claude-opus-5-6 max"),
+            ("the same model", [opus], "claude-opus-5-6", 400, "claude-opus-5-6 high"),
+            ("the same model, dated", [opus, model("Opus 5.6", 200)], "claude-opus-5-6-20260101", 400, "claude-opus-5-6-20260101 high"),
+            ("an unknown effort model, the status's model", [effort("max", 200), model("Haiku 5", 300)], "claude-haiku-5", 400, "claude-haiku-5 max"),
+            ("an unknown effort model, another model", [effort("max", 200), model("Haiku 5", 300)], "claude-sonnet-5-1", 400, "claude-sonnet-5-1 -"),
+            ("no model anywhere", [effort("max", 200)], "claude-haiku-5", 400, "claude-haiku-5 max"),
+            ("/model and /effort alone", [model("Haiku 5", 200), effort("max", 300)], "claude-sonnet-5-1", 400, "claude-sonnet-5-1 -"),
+            ("/effort between two /model lines, no answer", [model("Sonnet 5.1", 200), effort("max", 250), model("Haiku 5", 300)],
+             "claude-haiku-5", 400, "claude-haiku-5 -"),
+            ("a restart to a third model", [opus, model("Haiku 5", 200)], "claude-sonnet-5-1", 400, "claude-sonnet-5-1 -"),
+            ("a restart back to the effort's model", [opus, model("Haiku 5", 200)], "claude-opus-5-6", 400, "claude-opus-5-6 high"),
+            ("a set between the answer and /model", [opus, model("Haiku 5", 300)], "claude-sonnet-5-1", 200, "claude-haiku-5 -"),
+            ("a set older than the effort", [opus, model("Haiku 5", 200)], "claude-haiku-5", 100, "claude-haiku-5 high"),
+        ]
+        for (why, lines, status, at, want) in table {
+            let f = Files()
+            f.set(Self.sid, lines)
+            XCTAssertEqual(shown(list(f, claude: claude(status, nil, at: at))), want, why)
+        }
+    }
+
+    /// #2468's kept values: an effort switch alone belongs to the known model; a read that finds nothing keeps the
+    /// effort's own model.
+    func testKeptValuesKeepTheModelOfTheEffort() {
+        let f = Files()
+        let first = [answer("claude-opus-5-6", "high", at: stamp(100)), said("Set model to `Haiku 5`", at: stamp(200))]
+        f.set(Self.sid, first)
+        let known = list(f)
+        f.set(Self.sid, [line(["type": "user", "message": ["content": "hi"]], stamp(250))])
+        let nothing = list(f, known)
+        XCTAssertEqual(nothing.first?.said?.effortModel, "claude-opus-5-6")
+        XCTAssertEqual(shown(list(f, nothing, claude: claude("claude-haiku-5", nil, at: 400))), "claude-haiku-5 -")
+        f.set(Self.sid, [said("Set effort level to max", at: stamp(300))])
+        let kept = list(f, known)
+        XCTAssertEqual(kept.first?.said?.effortModel, "claude-haiku-5")
+        XCTAssertEqual(shown(list(f, kept, claude: claude("claude-haiku-5", nil, at: 400))), "claude-haiku-5 max")
+        XCTAssertEqual(shown(list(f, kept, claude: claude("claude-opus-5-6", nil, at: 400))), "claude-opus-5-6 -")
+    }
+
+    /// An answer with no effort names no effort model.
+    func testNoEffortHasNoEffortModel() {
+        let f = Files()
+        f.set(Self.sid, [answer("claude-opus-5-6", nil, at: stamp(100))])
+        XCTAssertTrue(list(f).first?.said == AgentTranscriptSaid(model: "claude-opus-5-6", effort: nil, modelAt: Self.base + 100))
     }
 
     /// QA note n1 on #2797: wording for a 1M model this reader does not know leaves the badge old; the status corrects it.

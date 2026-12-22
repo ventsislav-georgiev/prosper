@@ -65,15 +65,18 @@ package struct AgentSessionPty: Equatable, Sendable {
 }
 
 /// #2799: the model and effort a transcript read found, each with its line's time in whole epoch seconds (nil: the line had
-/// no readable `timestamp`, so the value keeps winning over the status line's).
+/// no readable `timestamp`, so the value keeps winning over the status line's). #2805: `effortModel` is the model in force at
+/// the line the effort came from, which a later `/model` line does not change; nil when there is no effort or the read did
+/// not see that model.
 package struct AgentTranscriptSaid: Equatable, Sendable {
     package var model: String?
     package var effort: String?
     package var modelAt: Int?
     package var effortAt: Int?
+    package var effortModel: String?
 
-    package init(model: String?, effort: String?, modelAt: Int? = nil, effortAt: Int? = nil) {
-        (self.model, self.effort, self.modelAt, self.effortAt) = (model, effort, modelAt, effortAt)
+    package init(model: String?, effort: String?, modelAt: Int? = nil, effortAt: Int? = nil, effortModel: String? = nil) {
+        (self.model, self.effort, self.modelAt, self.effortAt, self.effortModel) = (model, effort, modelAt, effortAt, effortModel)
     }
 }
 

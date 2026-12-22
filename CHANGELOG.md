@@ -24,6 +24,8 @@ tag from the now-released section and put it on the new top draft.
   switch, without waiting for its next answer (needs AgentKit 0.4.56 or later). (#2799)
 - Agent Sessions: the model and effort badges update right after a `/model` or `/effort` switch again with Claude Code
   2.1.355. (#2797)
+- Agent Sessions: after a switch to a model that has no effort level, the badge no longer keeps the old model's effort
+  (needs AgentKit 0.4.56 or later). (#2805)
 - A new session or shell now starts even when a running session uses a newer dch than Prosper's. Restart, Resume, Stop,
   End and Message still wait for the newer dch. (#2803)
 - Agent control: an agent can open a session beside another one with `layout.beside`, without moving your focus,

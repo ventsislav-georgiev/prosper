@@ -15,6 +15,15 @@ struct AgentModelEffort: Equatable, Sendable {
     /// #2799: the `timestamp` of the line each value came from, in whole epoch seconds; nil when missing or unreadable.
     var modelAt: Int? = nil
     var effortAt: Int? = nil
+    /// #2805: the model in force at the line `effort` came from (AgentTranscriptSaid.effortModel).
+    var effortModel: String? = nil
+
+    /// The same values, with `model` as the one the effort was said for; nothing when there is no effort.
+    func withEffortModel(_ model: String?) -> AgentModelEffort {
+        var s = self
+        s.effortModel = effort == nil ? nil : model
+        return s
+    }
 
     /// #1372: bytes read per pass at most, back from the end; a line longer than `maxLine` is stepped over (its
     /// bytes are dropped, not kept) and the scan goes on before it.
@@ -76,25 +85,29 @@ struct AgentModelEffort: Equatable, Sendable {
         var skipping = false   // #1372: inside a line longer than maxLine, whose bytes are dropped up to its newline
         var newerModel: String?, newerEffort: String?   // #2464: from switch answers seen before (newer than) any answer
         var newerModelAt: Int?, newerEffortAt: Int?   // #2799: their lines' times
+        var newerEffortModel: String?   // #2805: the model of the first line older than newerEffort's that names one
         func take(_ line: Data) -> AgentModelEffort? {
             guard let o = object(line) else { return nil }
             if let found = answer(o) {
                 return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort,
                                         modelAt: newerModel == nil ? found.modelAt : newerModelAt,
                                         effortAt: newerEffort == nil ? found.effortAt : newerEffortAt)
+                    .withEffortModel(newerEffort == nil ? found.effortModel : newerEffortModel ?? found.model)
             }
             if let set = switched(o) {
                 if newerModel == nil, set.model != nil { newerModelAt = lineTime(o) }
                 if newerEffort == nil, set.effort != nil { newerEffortAt = lineTime(o) }
                 if newerModel == nil { newerModel = set.model }
                 if newerEffort == nil { newerEffort = set.effort }
+                if newerEffort != nil, newerEffortModel == nil { newerEffortModel = set.model }
             }
             return nil
         }
         // #2466: no assistant answer reached, but a switch was seen: its values alone (the other nil).
         func switchesAlone() -> AgentModelEffort? {
             newerModel == nil && newerEffort == nil ? nil
-                : AgentModelEffort(model: newerModel, effort: newerEffort, modelAt: newerModelAt, effortAt: newerEffortAt)
+                : AgentModelEffort(model: newerModel, effort: newerEffort, modelAt: newerModelAt, effortAt: newerEffortAt,
+                                   effortModel: newerEffortModel)
         }
         while end > floor {
             // end > floor here, so the difference is positive and at most `budget`.
@@ -149,6 +162,7 @@ struct AgentModelEffort: Equatable, Sendable {
         let effort = TranscriptKeys.str(o, "effort").flatMap { levels.contains($0) ? $0 : nil }
         let at = lineTime(o)
         return AgentModelEffort(model: model, effort: effort, modelAt: at, effortAt: effort == nil ? nil : at)
+            .withEffortModel(model)
     }
 
     /// #2799: a line's `timestamp` (ISO 8601, with or without a fraction) in whole epoch seconds, rounded down; nil when it
@@ -308,17 +322,22 @@ struct AgentModelEffort: Equatable, Sendable {
 
     /// #2799: the model and effort to show. Per field the status line's value wins when its set became current later than
     /// the transcript line's time (whole seconds; a tie, or a line with no readable time, keeps the transcript's), or when
-    /// the transcript has no value. An effort is never put beside another model than its own: a winning status model with no
-    /// effort drops an older effort of a different model, and a status effort does not fill in for a newer different model
-    /// whose line gave none. Models compare as the badge names them (`shortName`).
+    /// the transcript has no value. A status effort does not fill in for a newer different model whose line gave none.
+    /// #2805: a status set with no effort that is later than the transcript's effort drops that effort when it was said for
+    /// another model than the set's (`effortModel`), also when a `/model` line has named the set's model since; it never
+    /// drops one said for its own model (an older kit or Claude Code may leave the effort out). When the effort's model is
+    /// not known, it is dropped only when the status model wins over a different transcript model. Until such a set comes, an
+    /// effort from before a `/model` line stays beside the new model. Models compare as the badge names them (`shortName`).
     static func shown(_ said: AgentTranscriptSaid?, status: DchSessionMeta.Claude?) -> (model: String?, effort: String?) {
         guard let status else { return (said?.model, said?.effort) }
         func wins(_ value: String?, _ at: Int?) -> Bool { value == nil || at.map { status.at > $0 } ?? false }
         let modelWins = wins(said?.model, said?.modelAt)
-        let differs = said?.model.map { shortName($0) != shortName(status.model) } ?? false
+        func other(_ model: String?) -> Bool? { model.map { shortName($0) != shortName(status.model) } }
+        let differs = other(said?.model) ?? false
         let model = modelWins ? status.model : said?.model
         guard wins(said?.effort, said?.effortAt) else { return (model, said?.effort) }
         if let effort = status.effort { return (model, said?.effort == nil && differs && !modelWins ? nil : effort) }
+        if let otherEffort = other(said?.effortModel) { return (model, otherEffort ? nil : said?.effort) }
         return (model, modelWins && differs ? nil : said?.effort)
     }
 
@@ -335,12 +354,17 @@ struct AgentModelEffort: Equatable, Sendable {
             }
         }
         let found = read(size: size) { io.read(path, $0, $1) }
-        s.said = found.map { AgentTranscriptSaid(model: $0.model, effort: $0.effort, modelAt: $0.modelAt, effortAt: $0.effortAt) }
+        s.said = found.map { AgentTranscriptSaid(model: $0.model, effort: $0.effort, modelAt: $0.modelAt, effortAt: $0.effortAt,
+                                                 effortModel: $0.effortModel) }
         s.modelReadSize = size
-        // #2468: a switch-only read (model nil, effort set) keeps the known model too, with the switch's effort.
+        // #2468: a switch-only read (model nil, effort set) keeps the known model too, with the switch's effort, which
+        // was said for that model (#2805: the read saw no /model line).
         if found?.model == nil, let p = previous?.said, p.model != nil, let sid = row.claudeSessionID, previous?.claudeSessionID == sid {
             var kept = p
-            if let effort = found?.effort { (kept.effort, kept.effortAt) = (effort, found?.effortAt) }
+            if let effort = found?.effort {
+                (kept.effort, kept.effortAt) = (effort, found?.effortAt)
+                kept.effortModel = p.model
+            }
             s.said = kept
         }
         return s
