@@ -199,6 +199,40 @@ final class AgentModelSwitchTests: XCTestCase {
                        .failed(AgentModelSwitch.unconfirmed))
     }
 
+    /// #2797: the answer as Claude Code 2.1.355 writes it (a user line, message.content), for /model and /effort.
+    func testSwitchConfirmedByA355UserLineAfterTheSend() throws {
+        func object(_ s: String) throws -> [String: Any] {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any])
+        }
+        func user(_ content: String, sidechain: Bool = false) -> [String: Any] {
+            ["type": "user", "isSidechain": sidechain, "message": ["role": "user", "content": content]]
+        }
+        // Newer lines that are no answer: a person's message quoting a block, and a sidechain's block.
+        let noise = [user("I saw <local-command-stdout>Set model to sonnet</local-command-stdout>"),
+                     user("<local-command-stdout>Set model to sonnet</local-command-stdout>", sidechain: true)]
+        let model = try XCTUnwrap(AgentModelSwitch.Command.model("opus")), effort = try XCTUnwrap(AgentModelSwitch.Command.effort("high"))
+        let path = "/Users/example/t.jsonl"
+        let files = Files()
+        files.append([user("<command-name>/model</command-name>\n<command-args>opus</command-args>"),
+                      try object(AgentModelEffortTests.modelLine355)] + noise)
+        XCTAssertEqual(driver(Fake().io).switchTo(model, transcript: path, files: files.io),
+                       .answered(AgentModelSwitch.switched("Set model to `Opus 5.6` and saved as your default for new sessions")))
+        let level = Files()
+        level.append([try object(AgentModelEffortTests.effortLine355)] + noise)
+        XCTAssertEqual(driver(Fake().io).switchTo(effort, transcript: path, files: level.io),
+                       .answered(AgentModelSwitch.requestedText("high") + ". " + AgentModelSwitch.switched(
+                           "Set effort level to high (saved as your default for new sessions): Comprehensive implementation with extensive testing and documentation")))
+        // A refusal in the new form is Claude Code's answer too.
+        let refused = Files()
+        refused.append([user("<local-command-stdout>Model `Opus 5.6` is not available for your plan</local-command-stdout>")])
+        XCTAssertEqual(driver(Fake().io).switchTo(model, transcript: path, files: refused.io),
+                       .failed(AgentModelSwitch.refused("Model `Opus 5.6` is not available for your plan")))
+        // The noise alone answers nothing.
+        let none = Files()
+        none.append(noise)
+        XCTAssertEqual(driver(Fake().io).switchTo(model, transcript: path, files: none.io), .failed(AgentModelSwitch.unconfirmed))
+    }
+
     func testUnconfirmedOrRefusedSwitchSaysOpenInTerminalOrClaudeCodesText() throws {
         let c = try XCTUnwrap(AgentModelSwitch.Command.model("haiku"))
         let none = Fake()

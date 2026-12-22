@@ -145,19 +145,53 @@ struct AgentModelEffort: Equatable, Sendable {
         return AgentModelEffort(model: model, effort: effort)
     }
 
+    // MARK: - Local command lines (#2797)
+
+    static let stdoutOpen = "<local-command-stdout>", stdoutClose = "</local-command-stdout>"
+
+    /// #2797: the content of a main-thread line Claude Code wrote for a local command, in either form it has used; the one
+    /// place `switched` and `localAnswer` read it from. Up to 2.1.326 (the newest fixture): a `system` / `local_command`
+    /// line, `content` at the top level. 2.1.355 (captured 2026-12-22): a `user` line whose `message.content` is a string
+    /// that IS one `<local-command-stdout>` block (`isStdoutBlock`). nil for any other line.
+    /// shortcut: a person who sends exactly such a block and nothing else reads as Claude Code's answer (nothing captured
+    /// tells the two apart); the next assistant answer corrects the badge. Upgrade when a line field names its writer.
+    static func localCommand(_ o: [String: Any]) -> String? {
+        if TranscriptKeys.str(o, "type") == "system", TranscriptKeys.str(o, "subtype") == "local_command", mainThread(o),
+           let content = TranscriptKeys.str(o, "content") { return content }
+        if TranscriptKeys.str(o, "type") == "user", mainThread(o),
+           let content = TranscriptKeys.str(TranscriptKeys.obj(o, "message"), "content"), isStdoutBlock(content) { return content }
+        return nil
+    }
+
+    /// `s` starts with the stdout tag, ends with its closing tag, and holds neither again in between.
+    static func isStdoutBlock(_ s: String) -> Bool {
+        guard s.hasPrefix(stdoutOpen), s.hasSuffix(stdoutClose) else { return false }
+        let inner = s.dropFirst(stdoutOpen.count).dropLast(stdoutClose.count)
+        return !inner.contains(stdoutOpen) && !inner.contains(stdoutClose)
+    }
+
+    /// #2797: the id of a model Claude Code names by family and version: "Opus 5.6" -> "claude-opus-5-6". The inverse of
+    /// `shortName`, and checked by it: a name whose id does not shorten back to that very name is nil, so the badge is the
+    /// one an answer from that model gives, and other wording is never a guess. No model is listed here.
+    static func modelID(named name: String) -> String? {
+        let id = "claude-" + name.lowercased().replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: ".", with: "-")
+        return shortName(id) == name && id.utf8.count <= maxModelLength ? id : nil
+    }
+
     // MARK: - Switch answers in the tail (#2464)
 
     static let effortSaid = "Set effort level to ", modelSaid = "Set model to "
 
     /// #2464: Claude Code's answer to a `/effort` or `/model` typed in the session (by the person or by Prosper's menu):
-    /// a main-thread `system` / `local_command` line whose content starts with `<local-command-stdout>`, cleaned, then
-    /// "Set effort level to <level>..." (a known level) or "Set model to ... (claude-<id>)" (the first such group, passing
-    /// the id allowlist). An answer with a refusal word, an unknown level, no id or any other wording is nil.
+    /// a local command line (`localCommand`, both forms) whose content starts with `<local-command-stdout>`, cleaned, then
+    /// "Set effort level to <level>..." (a known level), "Set model to ... (claude-<id>)" (the first such group, passing
+    /// the id allowlist) or, with no such group, "Set model to `<Family version>`..." (#2797, `modelID(named:)`). An answer
+    /// with a refusal word, an unknown level, neither id nor such a name, or any other wording is nil.
     /// shortcut: the wording is Claude Code's undocumented stdout (operator screenshot: "Set effort level to high (saved as
-    /// your default)"; "Set model to" from #1469's rows); re-check on a live capture at a ClaudeCodeCompat bump.
+    /// your default)"; "Set model to" from #1469's rows; the backticked name captured on 2.1.355); re-check on a live
+    /// capture at a ClaudeCodeCompat bump.
     static func switched(_ o: [String: Any]) -> (model: String?, effort: String?)? {
-        guard TranscriptKeys.str(o, "type") == "system", TranscriptKeys.str(o, "subtype") == "local_command", mainThread(o),
-              let content = TranscriptKeys.str(o, "content"), content.hasPrefix("<local-command-stdout>"),
+        guard let content = localCommand(o), content.hasPrefix("<local-command-stdout>"),
               let text = clean(content) else { return nil }
         let flat = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").filter { !$0.isWhitespace }
         guard !AgentModelSwitch.refusalMarkers.contains(where: { flat.contains($0) }) else { return nil }
@@ -165,9 +199,15 @@ struct AgentModelEffort: Equatable, Sendable {
             let level = String(text.dropFirst(effortSaid.count).prefix { $0.isLetter })
             return levels.contains(level) ? (nil, level) : nil
         }
+        guard text.hasPrefix(modelSaid) else { return nil }
         // The first "(claude-...)" group: a later "(saved as your default)" is not the id.
-        guard text.hasPrefix(modelSaid), let open = text.range(of: "(claude-"),
-              let close = text[open.upperBound...].firstIndex(of: ")") else { return nil }
+        guard let open = text.range(of: "(claude-") else {
+            // #2797: no id: the name between the backticks right after "Set model to ".
+            let quoted = text.dropFirst(modelSaid.count).split(separator: "`", maxSplits: 2, omittingEmptySubsequences: false)
+            guard quoted.count == 3, quoted[0].isEmpty, let named = modelID(named: String(quoted[1])) else { return nil }
+            return (named, nil)
+        }
+        guard let close = text[open.upperBound...].firstIndex(of: ")") else { return nil }
         var id = String(text[text.index(after: open.lowerBound)..<close])
         // #2466: ONE trailing "[...]" (letters and digits only, e.g. "[1m") is not part of the id.
         if id.hasSuffix("]"), let lb = id.lastIndex(of: "["), lb > id.startIndex {
@@ -187,8 +227,8 @@ struct AgentModelEffort: Equatable, Sendable {
     static let answerWindow: UInt64 = 1 << 16
     static let maxAnswer = 300
 
-    /// #1469 (spec #1192 d): Claude Code's answer to a typed local command (/model, /effort), from the main-thread
-    /// `system` / `local_command` lines written after byte `after` of a file now `size` long: the newest one holding
+    /// #1469 (spec #1192 d): Claude Code's answer to a typed local command (/model, /effort), from the local
+    /// command lines (`localCommand`, both forms) written after byte `after` of a file now `size` long: the newest one holding
     /// `<local-command-stdout>` or `<local-command-stderr>`, cleaned (`clean`). nil when none is there yet. Bounded: at most
     /// `answerWindow` bytes, never before `after`; a line cut by the window's start is not read.
     static func localAnswer(after: UInt64, size: UInt64, read: (_ offset: UInt64, _ length: Int) -> Data?) -> String? {
@@ -199,11 +239,7 @@ struct AgentModelEffort: Equatable, Sendable {
         var lines = chunk.split(separator: 0x0A, omittingEmptySubsequences: false)
         if start > after, !lines.isEmpty { lines.removeFirst() }   // cut by the window
         for line in lines.reversed() {
-            guard !line.contains(0), String(data: Data(line), encoding: .utf8) != nil,
-                  let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
-                  TranscriptKeys.str(o, "type") == "system", TranscriptKeys.str(o, "subtype") == "local_command",
-                  !((TranscriptKeys.get(o, "isSidechain") as? NSNumber)?.boolValue ?? false),
-                  let content = TranscriptKeys.str(o, "content"),
+            guard let o = object(Data(line)), let content = localCommand(o),
                   content.contains("<local-command-stdout>") || content.contains("<local-command-stderr>"),
                   let text = clean(content) else { continue }
             return text

@@ -1,0 +1,125 @@
+{
+  "entry": 2797,
+  "filter": "AgentModelEffortTests|AgentModelSwitchTests",
+  "mutants": [
+    {
+      "name": "user_form_dropped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "if TranscriptKeys.str(o, \"type\") == \"user\", mainThread(o),",
+      "new": "if false, mainThread(o),",
+      "expect": "killed"
+    },
+    {
+      "name": "system_form_dropped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "if TranscriptKeys.str(o, \"type\") == \"system\", TranscriptKeys",
+      "new": "if false, TranscriptKeys",
+      "expect": "killed"
+    },
+    {
+      "name": "user_any_type",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "if TranscriptKeys.str(o, \"type\") == \"user\", mainThread(o),",
+      "new": "if mainThread(o),",
+      "expect": "killed"
+    },
+    {
+      "name": "user_sidechain_counts",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "if TranscriptKeys.str(o, \"type\") == \"user\", mainThread(o),",
+      "new": "if TranscriptKeys.str(o, \"type\") == \"user\",",
+      "expect": "killed"
+    },
+    {
+      "name": "user_block_unchecked",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "\"content\"), isStdoutBlock(content) { return content }",
+      "new": "\"content\") { return content }",
+      "expect": "killed"
+    },
+    {
+      "name": "block_text_before",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard s.hasPrefix(stdoutOpen), s.hasSuffix(stdoutClose) else",
+      "new": "guard s.contains(stdoutOpen), s.hasSuffix(stdoutClose) else",
+      "expect": "killed"
+    },
+    {
+      "name": "block_text_after",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard s.hasPrefix(stdoutOpen), s.hasSuffix(stdoutClose) else",
+      "new": "guard s.hasPrefix(stdoutOpen) else",
+      "expect": "killed"
+    },
+    {
+      "name": "block_opened_twice",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return !inner.contains(stdoutOpen) && !inner.contains(stdoutClose)",
+      "new": "return !inner.contains(stdoutClose)",
+      "expect": "killed"
+    },
+    {
+      "name": "block_closed_twice",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return !inner.contains(stdoutOpen) && !inner.contains(stdoutClose)",
+      "new": "return !inner.contains(stdoutOpen)",
+      "expect": "killed"
+    },
+    {
+      "name": "name_not_checked_by_badge",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return shortName(id) == name && id.utf8.count <= maxModelLength ? id : nil",
+      "new": "return id.utf8.count <= maxModelLength ? id : nil",
+      "expect": "killed"
+    },
+    {
+      "name": "name_length_unchecked",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return shortName(id) == name && id.utf8.count <= maxModelLength ? id : nil",
+      "new": "return shortName(id) == name ? id : nil",
+      "expect": "killed"
+    },
+    {
+      "name": "backticks_anywhere",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard quoted.count == 3, quoted[0].isEmpty, let named",
+      "new": "guard quoted.count == 3, let named",
+      "expect": "killed"
+    },
+    {
+      "name": "unclosed_backtick",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard quoted.count == 3, quoted[0].isEmpty, let named",
+      "new": "guard quoted.count >= 2, quoted[0].isEmpty, let named",
+      "expect": "killed"
+    },
+    {
+      "name": "name_dropped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return (named, nil)",
+      "new": "return nil",
+      "expect": "killed"
+    },
+    {
+      "name": "refusal_unchecked",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard !AgentModelSwitch.refusalMarkers.contains(where: { flat.contains($0) }) else { return nil }",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "local_answer_old_form_only",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "guard let o = object(Data(line)), let content = localCommand(o),",
+      "new": "guard let o = object(Data(line)), TranscriptKeys.str(o, \"type\") == \"system\", let content = localCommand(o),",
+      "expect": "killed"
+    },
+    {
+      "name": "older_answer_beats_switch",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+      "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)",
+      "new": "return found",
+      "expect": "killed"
+    }
+  ]
+}

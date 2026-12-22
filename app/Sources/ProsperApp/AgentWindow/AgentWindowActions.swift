@@ -768,7 +768,7 @@ struct AgentWindowDriver: Sendable {
 
     /// One `/model <alias>` or `/effort <level>` (spec #1192 P3), as `send`: only while dch says idle or done and the
     /// screen shows no prompt or plan (`refusal`); typed by dch's `--say --json` (1.88.0 types a leading "/" as keys),
-    /// whose result maps as a message's. Claude Code's answer: a main-thread local_command line written to
+    /// whose result maps as a message's. Claude Code's answer: a local command line (#2797: either form) written to
     /// `transcript` after the send (`files`), else the screen's line under the command's echo (`screenAnswer`).
     func switchTo(_ c: AgentModelSwitch.Command, transcript: String?, files: AgentModelEffort.IO) -> AgentWindowOutcome {
         let st = status()

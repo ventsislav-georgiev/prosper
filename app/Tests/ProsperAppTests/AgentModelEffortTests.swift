@@ -516,6 +516,112 @@ final class AgentModelEffortTests: XCTestCase {
         }
     }
 
+    // MARK: - #2797: the same answers as Claude Code 2.1.355 writes them
+
+    /// Two lines captured on 2.1.355 (2026-12-22), word for word (the capture left out isSidechain, uuid and the like).
+    static let modelLine355 = #"{"type":"user","timestamp":"2026-12-22T17:45:49.996Z","message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5.6` and saved as your default for new sessions</local-command-stdout>"}}"#
+    static let effortLine355 = #"{"type":"user","timestamp":"2026-12-22T17:48:50.623Z","message":{"role":"user","content":"<local-command-stdout>Set effort level to high (saved as your default for new sessions): Comprehensive implementation with extensive testing and documentation</local-command-stdout>"}}"#
+
+    private func captured(_ s: String) -> Data { Data((s + "\n").utf8) }
+
+    /// A 2.1.355 user line holding `content` as it is.
+    private func user355(_ content: Any, side: Any? = nil) -> Data {
+        var o: [String: Any] = ["type": "user", "message": ["role": "user", "content": content] as [String: Any]]
+        if let side { o["isSidechain"] = side }
+        return line(o)
+    }
+
+    private func said355(_ text: String) -> Data { user355("<local-command-stdout>\(text)</local-command-stdout>") }
+
+    func testCapturedModelAndEffortLinesOf355AreRead() {
+        let base = assistant("claude-a-5-5", effort: "medium")
+        let model = readPath(write(base + captured(Self.modelLine355)))
+        XCTAssertTrue(model?.model == "claude-opus-5-6" && model?.effort == "medium", "model only: \(String(describing: model))")
+        let effort = readPath(write(base + captured(Self.effortLine355)))
+        XCTAssertTrue(effort?.model == "claude-a-5-5" && effort?.effort == "high", "effort only: \(String(describing: effort))")
+        let both = readPath(write(base + captured(Self.modelLine355) + captured(Self.effortLine355)))
+        XCTAssertTrue(both?.model == "claude-opus-5-6" && both?.effort == "high")
+        // The badge is the one an answer from that model gives.
+        XCTAssertEqual(both?.model.map(AgentModelEffort.shortName), "Opus 5.6")
+        // No answer in the tail: the switch alone.
+        let alone = readPath(write(captured(Self.modelLine355)))
+        XCTAssertTrue(alone?.model == "claude-opus-5-6" && alone?.effort == nil)
+    }
+
+    func testTheNewerOfA355SwitchAndAnAnswerWins() {
+        let switches = captured(Self.modelLine355) + captured(Self.effortLine355)
+        let old = assistant("claude-a-5-5", effort: "medium"), next = assistant("claude-b-4-5", effort: "low")
+        let after = readPath(write(old + switches + next))
+        XCTAssertTrue(after?.model == "claude-b-4-5" && after?.effort == "low", "the answer is newer")
+        let before = readPath(write(old + next + switches))
+        XCTAssertTrue(before?.model == "claude-opus-5-6" && before?.effort == "high", "the switch is newer")
+        // Both forms in one file (Claude Code updated between two runs): the newest wins, whichever form it has.
+        let newLast = readPath(write(old + said("Set model to x (claude-b-4-5)") + said("Set effort level to low") + switches))
+        XCTAssertTrue(newLast?.model == "claude-opus-5-6" && newLast?.effort == "high")
+        let oldLast = readPath(write(old + switches + said("Set model to x (claude-b-4-5)") + said("Set effort level to low")))
+        XCTAssertTrue(oldLast?.model == "claude-b-4-5" && oldLast?.effort == "low")
+    }
+
+    func testOnlyAWholeMainThreadBlockOfAUserLineCounts() {
+        let base = assistant("claude-a-5-5", effort: "medium")
+        let block = "<local-command-stdout>Set effort level to high</local-command-stdout>"
+        XCTAssertTrue(readPath(write(base + user355(block)))?.effort == "high", "the block alone is read")
+        XCTAssertTrue(readPath(write(base + user355(block, side: false)))?.effort == "high", "isSidechain false is the main thread")
+        let ignored: [(String, Data)] = [
+            ("text before", user355("Why does it say " + block)),
+            ("text after", user355(block + " is what I see")),
+            ("text between two blocks", user355(block + " or " + block)),
+            ("opened twice", user355(block.replacingOccurrences(of: "high", with: "high <local-command-stdout>"))),
+            ("closed twice", user355(block + "</local-command-stdout>")),
+            ("not closed", user355("<local-command-stdout>Set effort level to high")),
+            ("stderr", user355("<local-command-stderr>Set effort level to high</local-command-stderr>")),
+            ("no tags", user355("Set effort level to high")),
+            ("content parts", user355([["type": "text", "text": block]])),
+            ("sidechain", user355(block, side: true)),
+            ("a sidechain flag that is no Bool", user355(block, side: "false")),
+            ("another type", line(["type": "attachment", "message": ["role": "user", "content": block]])),
+        ]
+        for (why, extra) in ignored {
+            let got = readPath(write(base + extra))
+            XCTAssertTrue(got?.model == "claude-a-5-5" && got?.effort == "medium", why)
+        }
+    }
+
+    func testARefusalOrUnknownWordingOf355ChangesNothing() {
+        let base = assistant("claude-a-5-5", effort: "medium")
+        for text in ["Set model to `Opus 5.6` failed: not available on your plan", "Model `Opus 5.6` is not available",
+                     "Set effort level to high failed: not supported by this model", "Set effort level to turbo (saved)",
+                     "Kept model as `Opus 5.6`", "Set model to Opus 5.6", "Set model to `Opus 5.6", "Set model to the `Opus 5.6` model",
+                     "Set model to ``", "Set model to `Opus`", "Set model to `Opus Plan Mode`", "Set model to `opus 5.6`",
+                     "Set model to `Opus 5.6 (1M context)`", "Set model to `Opus 5-6`", "Set model to `Opus-5.6`",
+                     "Set model to `Opus 5.6.1`", "Set model to `Opus 5.20260101`", "Set model to `Opus 5.x`", "Set model to `5.6`",
+                     "Set model to `\u{41E}pus 5.6`", "Set model to `M" + String(repeating: "m", count: 130) + " 5.6`"] {
+            let got = readPath(write(base + said355(text)))
+            XCTAssertTrue(got?.model == "claude-a-5-5" && got?.effort == "medium", text)
+        }
+    }
+
+    /// One rule, family plus version: a name becomes the id whose badge is that name.
+    func testAModelNameBecomesTheIdWithTheSameBadge() {
+        for (name, id) in [("Opus 5.6", "claude-opus-5-6"), ("Sonnet 5", "claude-sonnet-5"), ("Newfamily 12.3", "claude-newfamily-12-3")] {
+            XCTAssertTrue(AgentModelEffort.modelID(named: name) == id, name)
+            XCTAssertEqual(AgentModelEffort.shortName(id), name)
+            XCTAssertTrue(readPath(write(said355("Set model to \u{1B}[1m`\(name)`\u{1B}[22m")))?.model == id, name)
+        }
+        // An id in the answer is the exact one: it wins over the name.
+        XCTAssertTrue(readPath(write(said355("Set model to `Sonnet 4` (claude-sonnet-4-20250514)")))?.model == "claude-sonnet-4-20250514")
+    }
+
+    func testIdleRowShowsA355SwitchOnTheNextList() {
+        let before = assistant("claude-a-5-5", effort: "medium")
+        let c = Counting(files: [path: before])
+        let s = AgentModelEffort.resolve(session(.idle, path: path), previous: nil, io: c.io)
+        XCTAssertTrue(s.model == "claude-a-5-5" && s.effort == "medium")
+        c.set(path, before + captured(Self.modelLine355) + captured(Self.effortLine355))
+        let next = AgentModelEffort.resolve(session(.idle, path: path), previous: s, io: c.io)
+        XCTAssertTrue(next.model == "claude-opus-5-6" && next.effort == "high")
+    }
+
     func testIdleRowShowsTheSwitchOnTheNextList() {
         let before = assistant("claude-a-5-5", effort: "xhigh")
         let c = Counting(files: [path: before])
