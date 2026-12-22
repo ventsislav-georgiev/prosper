@@ -1077,7 +1077,7 @@ final class EngineHostTests: XCTestCase {
     /// - #2652 slice 4, AgentWindow (but its Xray*.swift files): the sidebar's
     ///   mode, hidden flag, collapsed sections and dragged width, the menu's sort and row-detail toggles, the groups edit,
     ///   the layouts save, the last new-session folder, and the terminal's text size (Command-0 and Command-plus/minus).
-    /// - #2652 slice 6, Control: settings.set's writable rows (31 setters in ControlSettings, listed per call site: under
+    /// - #2652 slice 6, Control: settings.set's writable rows (33 setters in ControlSettings, listed per call site: under
     ///   the 40 where one file-level entry would be clearer), the groups edit and sessionGroupColors (ControlSessionGroups).
     ///   ControlSettings' three Preferences.defaults sites (the trace log, the mixer's Hide inactive apps) are the row above's.
     /// - #2652 slice 5, AgentWindow's X-ray files: XrayPanel stores the drawer's state as the person changes it (24 call
@@ -1099,8 +1099,8 @@ final class EngineHostTests: XCTestCase {
         listed += Array(repeating: "AgentWindow/AgentTerminal.swift agentWindowTerminalFontSize", count: 2)
         // #2652 slice 6, Control: ctl's settings.set table writes through Preferences' setters (each writable row's
         // `set:` closure, one call site each), and sessions.groups' edit and its Automatic colours (ControlSessionGroups).
-        listed += ["agentEnabled", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
-                   "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
+        listed += ["agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP",
+                   "autocompleteEnabled", "completionLength", "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
                    "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
                    "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",
                    "improveAppearanceFromScreenshot", "layoutGap", "midlineCompletionsEnabled", "perfDiagnosticsEnabled",
