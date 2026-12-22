@@ -734,6 +734,19 @@ extension PaneLayout {
         return split(axis: r.width >= r.height ? .columns : .rows, target: target, minimum: minimum, in: area)
     }
 
+    /// #2789 (ctl layout.beside): `target` in a new pane after pane `id`, split along `id`'s longer side by `show`'s own
+    /// `.side` rule, with the focus and the recency as they were (the new pane was never focused, so it is in no
+    /// `recent`). A target already shown changes nothing. Refused as `split` is.
+    func beside(_ id: UUID, target: PaneTarget, minimum: CGSize, in area: CGRect) -> Result<PaneLayout, PaneRefusal> {
+        guard pane(showing: target) == nil else { return .success(self) }
+        return focus(id).flatMap { $0.show(target, placement: .side, minimum: minimum, in: area, splitsEnabled: true) }.map {
+            var out = $0
+            out.focused = focused
+            out.recent = recent
+            return out
+        }
+    }
+
     /// Walking the list (7.1, OQ-1): the next navigable row after the focused pane's (before it when
     /// `down` is false), skipping rows shown in ANOTHER pane. nil = the step is a no-op: never a wrap.
     /// A focused pane showing no row starts before the first (after the last) row.

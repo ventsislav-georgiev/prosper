@@ -6,7 +6,8 @@ import ProsperEngine
 import ProsperEngineKernel
 import UniformTypeIdentifiers
 
-/// #1809: Agent Sessions over the control channel: sessions.list/new/stop/restart/focus and layout.set. Every command
+/// #1809: Agent Sessions over the control channel: sessions.list/new/stop/restart/focus, layout.set and
+/// layout.beside (#2789). Every command
 /// takes the window's own path (the agent window is the superset): Stop and Restart the confirm strip's gate check and
 /// the model's `stopSession`/`restartSession` (the island controller's methods); New the New session form; Focus a
 /// sidebar pick (#1846: the keys stay put); layout.set the Layouts "+" (newLayout), a pick, Split Right and a pick. Work runs on demand only: no
@@ -32,6 +33,10 @@ enum ControlSessions {
         AgentsWindow.shared.show()
         return AgentsWindow.shared.model
     }
+
+    /// #2789: the window open for the person (a closed one keeps its model for a while, #1784). Read by layout.beside,
+    /// which never opens it.
+    static var windowOpen: @MainActor () -> Bool = { AgentsWindow.shared.isOpen }
 
     nonisolated static let agents = DCHControlSessions.agents   // #2738: sessions.new's, defined in the engine
     nonisolated static let layouts = ["side-by-side"]
@@ -310,6 +315,34 @@ enum ControlSessions {
         })
     }
 
+    // MARK: - layout.beside
+
+    /// #2789: `session` in a new pane beside `beside`'s, on screen as it is now: the window is never opened or fronted,
+    /// and the focused pane, the selection and the keys stay (AgentWindowModel.openBeside). `result` is {"shown", "reason"}:
+    /// `reason` null when shown, else a BesideRefusal code with nothing changed. `change` only when a pane was made: a call
+    /// that changed nothing has no notice, no log line and no undo.
+    static func beside(_ args: [String: ControlJSON], changes: ControlChanges = .shared) throws -> (result: ControlJSON, change: ControlChange?) {
+        let st = try store()
+        let s = try session(try required(args, "session"), in: st), other = try session(try required(args, "beside"), in: st)
+        guard s.key != other.key else { throw ControlError("session and beside are the same session") }
+        func answer(_ why: AgentWindowModel.BesideRefusal?) -> ControlJSON {
+            .object(["shown": .bool(why == nil), "reason": why.map { .string($0.rawValue) } ?? .null])
+        }
+        guard let m = model(), windowOpen() else { return (answer(.windowClosed), nil) }
+        switch m.openBeside(s.key, beside: other.key) {
+        case let .failure(why): return (answer(why), nil)
+        case .success(nil): return (answer(nil), nil)
+        case let .success(pane?):
+            let key = s.key, title = s.title
+            return (answer(nil), ControlChange(summary: "\(title) beside \(other.title)", result: answer(nil), verb: "opened beside \(other.title)",
+                                               object: title, undo: { [weak m, weak changes] in
+                guard m?.closeBeside(pane, showing: key) != true else { return }
+                changes?.presentFailure(command: "layout.beside", title: "\(OutsideText.shown(title, max: 60)): pane not closed",
+                                        why: "the pane or its layout was changed or closed since", session: nil)
+            }))
+        }
+    }
+
     // MARK: - sessions.history / sessions.resume (#1833)
 
     /// A History row's Resume: the island controller's own (the window's island when there is a window, its runner and
@@ -427,6 +460,13 @@ extension ControlRegistry {
             "layout": ControlArg(type: "string", required: true, allowed: ControlSessions.layouts),
             "left": name, "right": name,
         ]) { _, a in try ControlSessions.setLayout(a) })
+        // #2789: `.change` by hand: a call that changed nothing records nothing.
+        r.register(ControlCommand(name: "layout.beside", summary: "Open a session's pane beside another session's pane in Agent Sessions, split along that pane's longer side; the focused pane, the selection and the keys stay where they are, and the window is never opened. Replies {shown, reason}: shown true (reason null) when the session is on screen, already or now; else shown false, nothing changed, and reason is window-closed, splits-off (split panes are off), form-open (the New session form is open), zoomed (a pane is zoomed), beside-not-shown (no pane on screen shows the beside session), pane-cap (the layout has 6 panes), no-room (a pane would be under the minimum size) or layout-cap (the beside session is shown on its own, outside the saved layouts, so the two would be a new layout, and there are 9 already).",
+                                  args: ["session": name, "beside": name], mutates: true) { reg, a in
+            let (result, change) = try ControlSessions.beside(a, changes: reg.changes)
+            if let change { reg.changeLog?.record(command: "layout.beside", change: change, sender: reg.sender) }
+            return result
+        })
         // #1833: the History rows' Resume (#2738: sessions.history is DCHControlSessions').
         // #1877: awaited (reply(to:) calls runAsync) when it carries a message; ControlSessionsTalk.resume records the change.
         r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}.", args: [

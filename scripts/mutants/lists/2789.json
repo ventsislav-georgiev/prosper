@@ -1,0 +1,237 @@
+{
+  "entry": 2789,
+  "filter": "ControlSessionsBesideTests",
+  "mutants": [
+    {
+      "name": "focus_to_new_pane",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+      "old": "            out.focused = focused\n            out.recent = recent\n",
+      "new": "            out.recent = recent\n",
+      "expect": "killed"
+    },
+    {
+      "name": "recency_to_new_pane",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+      "old": "            out.focused = focused\n            out.recent = recent\n",
+      "new": "            out.focused = focused\n",
+      "expect": "killed"
+    },
+    {
+      "name": "splits_focused_pane",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+      "old": "        return focus(id).flatMap { $0.show(target,",
+      "new": "        return focus(focused).flatMap { $0.show(target,",
+      "expect": "killed"
+    },
+    {
+      "name": "axis_flipped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+      "old": "axis: r.width >= r.height ? .columns : .rows, target: target, minimum: minimum, in: area)",
+      "new": "axis: r.width >= r.height ? .rows : .columns, target: target, minimum: minimum, in: area)",
+      "expect": "killed"
+    },
+    {
+      "name": "selects_new_session",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            return .success(BesidePane(pane: made, ",
+      "new": "            select(.live(key))\n            return .success(BesidePane(pane: made, ",
+      "expect": "killed"
+    },
+    {
+      "name": "focus_asked_in_new_terminal",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            return .success(BesidePane(pane: made, ",
+      "new": "            runtimes[made].map { paneTerminal($0).focus() }\n            return .success(BesidePane(pane: made, ",
+      "expect": "killed"
+    },
+    {
+      "name": "new_pane_outranks_attached",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            focusedAt[made] = -1\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "splits_off_ignored",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }\n        guard !closed else { return .failure(.windowClosed) }\n",
+      "new": "        guard !closed else { return .failure(.windowClosed) }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "closed_model_ignored",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        guard !closed else { return .failure(.windowClosed) }\n        guard newSession == nil else",
+      "new": "        guard newSession == nil else",
+      "expect": "killed"
+    },
+    {
+      "name": "form_ignored",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        guard newSession == nil else { return .failure(.formOpen) }\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "zoom_ignored",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        guard layout.zoomed == nil else { return .failure(.zoomed) }\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "undrawn_pane_counts_as_shown",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }",
+      "new": "return .success(nil) }",
+      "expect": "killed"
+    },
+    {
+      "name": "single_view_refused_again",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "guard let host = layout.pane(showing: target(.live(other)))",
+      "new": "guard parked == nil, let host = layout.pane(showing: target(.live(other)))",
+      "expect": "killed"
+    },
+    {
+      "name": "layout_cap_ignored",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "                guard addLayout({ _ in l }) == nil else {\n                    focusedAt[made] = nil\n                    return .failure(.layoutCap)\n                }\n",
+      "new": "                _ = addLayout({ _ in l })\n",
+      "expect": "killed"
+    },
+    {
+      "name": "layout_cap_puts_a_notice",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "guard addLayout({ _ in l }) == nil else {",
+      "new": "guard unpark(l) else {",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_leaves_the_made_layout",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            autosave(out)\n            parked = home\n",
+      "new": "            parked = home\n",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_ignores_a_changed_layout",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "guard now == v.made, layoutRenaming",
+      "new": "guard layoutRenaming",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_ignores_an_open_rename",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "guard now == v.made, layoutRenaming != now.id, let s",
+      "new": "guard now == v.made, let s",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_counts_focus_as_a_change",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            now.focused = v.made.focused\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "parked_layout_lost",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            parked = home\n        }\n",
+      "new": "        }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "parked_layout_not_the_active_one",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "s.deleting(now.id).flatMap({ $0.activate(home.id) })",
+      "new": "s.deleting(now.id)",
+      "expect": "killed"
+    },
+    {
+      "name": "parked_layout_as_it_was_then",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            parked = home\n        }\n",
+      "new": "            parked = v.parked\n        }\n",
+      "expect": "killed"
+    },
+    {
+      "name": "cap_reads_as_no_room",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        case .failure(.cap): return .failure(.paneCap)\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "already_shown_refused",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }",
+      "new": "return .failure(.noRoom) }",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_ignores_the_session",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "guard !closed, layout.pane(showing: target(.live(key))) == pane, newSession",
+      "new": "guard !closed, newSession",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_ignores_the_form",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "newSession == nil || layout.focused != pane,\n",
+      "new": "true,\n",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_does_nothing",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "            parked = home\n        }\n        adopt(l)\n        return true\n",
+      "new": "            parked = home\n        }\n        return true\n",
+      "expect": "killed"
+    },
+    {
+      "name": "undo_is_silent",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "guard m?.closeBeside(pane, showing: key) != true else { return }",
+      "new": "guard m?.closeBeside(pane, showing: key) == nil else { return }",
+      "expect": "killed"
+    },
+    {
+      "name": "closed_window_ignored",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "guard let m = model(), windowOpen() else {",
+      "new": "guard let m = model() else {",
+      "expect": "killed"
+    },
+    {
+      "name": "window_open_seam_always_true",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "{ AgentsWindow.shared.isOpen }",
+      "new": "{ true }",
+      "expect": "killed"
+    },
+    {
+      "name": "same_session_allowed",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "        guard s.key != other.key else { throw ControlError(\"session and beside are the same session\") }\n",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "not_a_change",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "args: [\"session\": name, \"beside\": name], mutates: true)",
+      "new": "args: [\"session\": name, \"beside\": name], mutates: false)",
+      "expect": "killed"
+    },
+    {
+      "name": "change_not_logged",
+      "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+      "old": "            if let change { reg.changeLog?.record(command: \"layout.beside\", change: change, sender: reg.sender) }\n",
+      "new": "            _ = change\n",
+      "expect": "killed"
+    }
+  ]
+}

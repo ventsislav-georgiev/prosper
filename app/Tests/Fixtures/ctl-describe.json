@@ -488,6 +488,28 @@
     {
       "args" : {
         "properties" : {
+          "beside" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          },
+          "session" : {
+            "description" : "the session's dch name or shown title",
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "beside",
+          "session"
+        ],
+        "type" : "object"
+      },
+      "mutates" : true,
+      "name" : "layout.beside",
+      "summary" : "Open a session's pane beside another session's pane in Agent Sessions, split along that pane's longer side; the focused pane, the selection and the keys stay where they are, and the window is never opened. Replies {shown, reason}: shown true (reason null) when the session is on screen, already or now; else shown false, nothing changed, and reason is window-closed, splits-off (split panes are off), form-open (the New session form is open), zoomed (a pane is zoomed), beside-not-shown (no pane on screen shows the beside session), pane-cap (the layout has 6 panes), no-room (a pane would be under the minimum size) or layout-cap (the beside session is shown on its own, outside the saved layouts, so the two would be a new layout, and there are 9 already)."
+    },
+    {
+      "args" : {
+        "properties" : {
           "layout" : {
             "enum" : [
               "side-by-side"

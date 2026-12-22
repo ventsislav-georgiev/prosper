@@ -3106,6 +3106,85 @@ final class AgentWindowModel: ObservableObject {
         focusSelection()
     }
 
+    /// #2789: why `openBeside` put no pane on screen; the raw value is ctl layout.beside's `reason`.
+    enum BesideRefusal: String, Error, CaseIterable {
+        case splitsOff = "splits-off"
+        case windowClosed = "window-closed"
+        case formOpen = "form-open"
+        case zoomed
+        case besideNotShown = "beside-not-shown"
+        case paneCap = "pane-cap"
+        case noRoom = "no-room"
+        case layoutCap = "layout-cap"
+    }
+
+    /// #2789: the pane `openBeside` made, for its undo. `view`: it was made from the single-pane view, so the layout is the
+    /// call's own: that layout as made, and the one parked under the view; nil when the pane went into a saved layout.
+    struct BesidePane {
+        let pane: UUID
+        let view: (made: PaneLayout, parked: PaneLayout)?
+    }
+
+    /// #2789: session `key` in a new pane beside the pane that shows `other`, and nothing else moved: the focused pane,
+    /// the selection, the keys, a focus still pending and the New session form stay (no select, no focusSelection; adopt
+    /// asks for the keys only when the focus moved). The new pane; nil: a pane on screen shows the session already.
+    /// A refusal writes nothing, the notice line included. In a zoom the other panes are not on screen, so it is refused
+    /// even for a session the layout holds. From the single-pane view (`parked`) the view and the new pane are saved as a
+    /// new layout, as Open to the Side does: it keeps the view's id, so the shown pane keeps its runtime and terminal.
+    func openBeside(_ key: AgentSessionKey, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
+        guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
+        guard !closed else { return .failure(.windowClosed) }
+        guard newSession == nil else { return .failure(.formOpen) }
+        guard layout.zoomed == nil else { return .failure(.zoomed) }
+        let t = target(.live(key))
+        // In the layout but not drawn: the window is too small for its panes (3.4), so there is no room for it.
+        if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
+        guard let host = layout.pane(showing: target(.live(other))) else { return .failure(.besideNotShown) }
+        switch layout.beside(host, target: t, minimum: paneMinimum, in: CGRect(origin: .zero, size: paneArea.size)) {
+        case .failure(.cap): return .failure(.paneCap)
+        case .failure: return .failure(.noRoom)   // the pane exists and the target is in none: only the room is left
+        case let .success(l):
+            guard let made = l.pane(showing: t) else { return .failure(.noRoom) }   // never: beside just made it
+            let home = parked
+            // Last in line for a terminal client until the person focuses it: over the cap (11.3) it is the new pane that
+            // waits on Connect, never one that was attached.
+            focusedAt[made] = -1
+            if home != nil {
+                // Not unpark: it puts the cap in the notice line. The gate, the store and the id are good here: the cap only.
+                guard addLayout({ _ in l }) == nil else {
+                    focusedAt[made] = nil
+                    return .failure(.layoutCap)
+                }
+            } else {
+                adopt(l)
+            }
+            return .success(BesidePane(pane: made, view: home.map { (layout, $0) }))
+        }
+    }
+
+    /// #2789, layout.beside's undo: closes `b`'s pane while the active layout still has it with session `key` in it. False
+    /// (nothing changed): it was closed, retargeted, is the last pane, is in a layout left since, or the person has the
+    /// New session form open in it. A pane the person focused since hands the focus on, as Close Pane does; any other
+    /// close moves none. A saved layout is never deleted, however few panes it is left with (closedToOne is Close Pane's).
+    /// A layout the call made goes, and the single-pane view is back over the parked one as saved now; False too when the
+    /// person changed anything in it but the focus, is renaming it, or deleted the parked one.
+    func closeBeside(_ b: BesidePane, showing key: AgentSessionKey) -> Bool {
+        let pane = b.pane
+        guard !closed, layout.pane(showing: target(.live(key))) == pane, newSession == nil || layout.focused != pane,
+              case let .success(l) = layout.close(pane) else { return false }
+        if let v = b.view {
+            var now = layout
+            now.focused = v.made.focused
+            guard now == v.made, layoutRenaming != now.id, let s = layouts,
+                  let home = s.layouts.first(where: { $0.id == v.parked.id }),
+                  case let .success(out) = s.deleting(now.id).flatMap({ $0.activate(home.id) }) else { return false }
+            autosave(out)
+            parked = home
+        }
+        adopt(l)
+        return true
+    }
+
     /// QA #694 INFO-2: the human took the keys elsewhere (a sidebar mouse-down, a rename) before a
     /// focus asked for landed (a terminal still attaching, an input box not built yet): it never lands.
     func dropPendingFocus() {
