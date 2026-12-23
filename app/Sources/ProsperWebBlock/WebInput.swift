@@ -12,6 +12,9 @@ package enum WebInputResult: Equatable, Sendable {
     case gone
     /// The page did not take a key within 2 s: it hangs. The guards stay until it did.
     case unanswered(sent: Int)
+    /// The caller's question before a key said that the key could open a menu or a panel, or got no answer (the failure).
+    /// The key was not sent.
+    case withheld(WebReadFailure?, sent: Int)
     case refused(String)
 }
 
@@ -49,6 +52,14 @@ enum WebStroke {
         else if c != "\0", let code = Self.shifted.firstIndex(of: c) { self = .key(UInt16(code), String(c), .shift) }
         else { self = .text(String(c)) }
     }
+
+    /// Tab and Escape open nothing, whatever has the focus.
+    var mayOpenPanel: Bool {
+        switch self {
+        case .key(48, _, _), .key(53, _, _): false
+        case .key, .text: true
+        }
+    }
 }
 
 /// #2820: clicks, text and keys for one web view, which the person's keyboard never notices. The events go straight to
@@ -58,6 +69,9 @@ enum WebStroke {
 /// the person's input method: with a Japanese one on they compose, and they may disturb a composition that is open in
 /// another view.
 @MainActor package final class WebInput {
+    /// Asked before every key but Tab and Escape: could it open a menu or a panel on the person's screen?
+    package typealias Question = @MainActor () async -> Result<Bool, WebReadFailure>
+
     static let limit = 16 * 1024, piece = 200, quiet: Duration = .seconds(3)
 
     let guards = WebInputGuards()
@@ -111,10 +125,15 @@ enum WebStroke {
     }
 
     /// Text without key events. The caller checks first that the page has a focused element: otherwise the text is lost.
-    package func insert(_ text: String) async -> WebInputResult {
+    /// `replacing`: over all that is in the focused field; an empty text then empties it.
+    package func insert(_ text: String, replacing: Bool = false) async -> WebInputResult {
         if text.utf8.count > Self.limit { return .refused("more than 16 KB") }
         let all = Array(text)
         return await act {
+            if replacing {
+                if let stop = self.stopped() { return stop }
+                self.selectField(emptying: all.isEmpty)
+            }
             for start in stride(from: 0, to: all.count, by: Self.piece) {
                 if let stop = self.stopped() { return stop }
                 let part = all[start..<min(start + Self.piece, all.count)]
@@ -126,18 +145,38 @@ enum WebStroke {
         }
     }
 
-    package func press(_ key: WebKey) async -> WebInputResult { await act { await self.send([key.stroke]) } }
-
-    /// `asKeys`: a key down and up per letter, for a page that listens to keys.
-    package func type(_ text: String, asKeys: Bool) async -> WebInputResult {
-        guard asKeys else { return await insert(text) }
-        if text.utf8.count > Self.limit { return .refused("more than 16 KB") }
-        return await act { await self.send(text.map(WebStroke.init)) }
+    package func press(_ key: WebKey, opensPanel: Question? = nil) async -> WebInputResult {
+        await act { await self.send([key.stroke], opensPanel: opensPanel) }
     }
 
-    private func send(_ strokes: [WebStroke]) async -> WebInputResult {
+    /// `asKeys`: a key down and up per letter, for a page that listens to keys.
+    package func type(_ text: String, asKeys: Bool, replacing: Bool = false, opensPanel: Question? = nil) async -> WebInputResult {
+        guard asKeys, !text.isEmpty else { return await insert(text, replacing: replacing) }
+        if text.utf8.count > Self.limit { return .refused("more than 16 KB") }
+        return await act { await self.send(text.map(WebStroke.init), replacing: replacing, opensPanel: opensPanel) }
+    }
+
+    /// WebKit selects the content of the focused field only. The first letter follows in the same turn, so nothing of the
+    /// person comes in between.
+    private func selectField(emptying: Bool) {
+        view?.selectAll(nil)
+        if emptying { view?.deleteBackward(nil) }
+    }
+
+    private func send(_ strokes: [WebStroke], replacing: Bool = false, opensPanel: Question?) async -> WebInputResult {
         for stroke in strokes {
             if let stop = stopped() { return stop }
+            // Every time: the key before, or the page, may have moved the focus.
+            if stroke.mayOpenPanel, let opensPanel {
+                let answer = await opensPanel()
+                if let stop = stopped() { return stop }
+                switch answer {
+                case .success(false): break
+                case .success(true): return .withheld(nil, sent: sent)
+                case .failure(let failure): return .withheld(failure, sent: sent)
+                }
+            }
+            if replacing, sent == 0 { selectField(emptying: false) }
             switch stroke {
             case .text(let text): insertNow(text)
             case .key(let code, let characters, let flags): key(code, characters, flags)
@@ -171,12 +210,19 @@ enum WebStroke {
         return await steps()
     }
 
+    /// The person used the page within the last 3 s or still does, or an action runs: one that began now would answer `busy`.
+    package var isBusy: Bool {
+        guard let view else { return false }
+        held = held.filter { buttons() & (1 << $0) != 0 }
+        let recent = last.map { now() - $0 < Self.quiet } ?? false
+        if running || recent || !held.isEmpty || (composing && view.hasKeyboard) { return true }
+        return false
+    }
+
     private func begin() -> WebInputResult? {
         guard !ended, let view else { return .gone }
         if view.window == nil { return .refused("the page is in no window") }
-        held = held.filter { buttons() & (1 << $0) != 0 }
-        let recent = last.map { now() - $0 < Self.quiet } ?? false
-        if running || recent || !held.isEmpty || (composing && view.hasKeyboard) { return .busy }
+        if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
         guards.begin(view)
         return nil

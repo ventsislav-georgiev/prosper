@@ -1,0 +1,598 @@
+import AppKit
+import ProsperControl
+import ProsperEngineKernel
+import WebKit
+import XCTest
+@testable import ProsperWebBlock
+
+@MainActor private final class CommandHost: WebBlockHost {
+    var live: Set<String> = ["api", "api-qa"], placement = WebPlacement.shown
+    var placed: [String] = [], removed: [String] = []
+    func place(_ id: String, beside session: String) -> WebPlacement { placed.append("\(id) \(session)"); return placement }
+    func remove(_ id: String) { removed.append(id) }
+    func isLive(session: String) -> Bool { live.contains(session) }
+}
+
+@MainActor private final class CommandLog: ControlChangeLog {
+    var lines: [String] = [], undos: [(@MainActor () -> Void)?] = []
+    func sender(for session: String) -> String? { "title of \(session)" }
+    func record(command: String, change: ControlChange, sender: String?) {
+        lines.append("\(command) \(change.verb): \(change.summary) by \(sender ?? "nobody")")
+        undos.append(change.undo)
+    }
+}
+
+/// Says that it is on screen. It never is.
+@MainActor private final class SeenWindow: NSWindow {
+    override var isVisible: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { .visible }
+}
+
+@MainActor private final class CommandRig {
+    let blocks: WebBlocks, host = CommandHost(), log = CommandLog(), commands: WebBlockCommands, registry: ControlRegistry
+    let site: WebTestSite, server: WebTestServer, window: InputWindow, recorder = InputRecorder(frame: NSRect(x: 800, y: 0, width: 100, height: 600))
+    /// Added to the real clock of every page.
+    var later: Duration = .seconds(60)
+    /// Runs at every wait of an action on the page, before the wait.
+    var during: (@MainActor () async -> Void)?
+
+    init(blocks: WebBlocks, site: WebTestSite, server: WebTestServer) {
+        (self.blocks, self.site, self.server) = (blocks, site, server)
+        commands = WebBlockCommands(blocks: blocks, host: host)
+        var r = ControlRegistry()
+        r.changeLog = log
+        commands.register(into: &r)
+        registry = r
+        window = InputWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(recorder)
+        _ = window.makeFirstResponder(recorder)
+    }
+
+    func id(_ session: String = "api") -> String { commands.owners[session]?.id ?? "" }
+    func view(_ session: String = "api") -> WebBlockView? { blocks.view(for: id(session)) as? WebBlockView }
+
+    /// What the pane of the app does after an open. No event monitor is installed and the person's mouse is not read.
+    @discardableResult func show(_ session: String = "api") throws -> WebBlockView {
+        let view = try XCTUnwrap(view(session)), input = view.input
+        if view.superview == nil { window.contentView?.addSubview(view) }
+        input.guards.add = { _ in NSObject() }
+        input.guards.remove = { _ in }
+        input.buttons = { 0 }
+        input.now = { [weak self] in ContinuousClock.now + (self?.later ?? .zero) }
+        input.pause = { [weak self] wait in
+            if let during = self?.during { await during() }
+            try? await Task.sleep(for: wait)
+        }
+        return view
+    }
+
+    /// One line, as the control socket gets it.
+    func send(_ command: String, _ args: [String: Any] = [:], from: String? = "api") async throws -> ControlReply {
+        var line: [String: Any] = ["cmd": command, "args": args]
+        line["from"] = from
+        return await registry.reply(to: try JSONSerialization.data(withJSONObject: line))
+    }
+
+    /// The person lets go of the mouse over the page.
+    func personActs(_ session: String = "api") {
+        guard let view = view(session), let e = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 700, y: 20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0) else { return XCTFail("no event") }
+        view.mouseUp(with: e)
+    }
+}
+
+private extension ControlReply {
+    subscript(_ key: String) -> ControlJSON? { if case .object(let o)? = result { o[key] } else { nil } }
+    var nodes: [[String: ControlJSON]] {
+        guard case .array(let all)? = self["nodes"] else { return [] }
+        return all.compactMap { if case .object(let o) = $0 { o } else { nil } }
+    }
+    /// The ref of the node with that label or text.
+    func ref(_ name: String, line: UInt = #line) throws -> String {
+        let node = nodes.first { $0["label"] == .string(name) || $0["text"] == .string(name) }
+        guard case .string(let ref)? = node?["ref"] else { XCTFail("no node \(name) in \(self)", line: line); return "none" }
+        return ref
+    }
+}
+
+/// #2821: the web.* commands over real blocks, from the line of the control socket to the page and back.
+@MainActor final class WebCommandsTests: WebBlockTestCase {
+    /// The list and the date refuse every event themselves, so that not even a broken guard opens a menu on a real screen.
+    private static let page = """
+    <!doctype html><meta charset=utf-8><title>form</title>
+    <style>body{margin:8px}input,textarea,button,select,#ce{display:block;margin:4px 0;width:300px;height:26px}</style>
+    <p id=p>Some text</p><input id=i aria-label=Name><button id=b onclick="CLICKS++;out.textContent='Hello '+i.value">Greet</button><p id=out></p>
+    <textarea id=ta aria-label=Notes></textarea><div id=ce contenteditable aria-label=Rich></div><input id=pw type=password aria-label=Secret>
+    <select id=s aria-label=Color><option>red<option>blue</select><input id=d type=date aria-label=Day><input id=u type=file aria-label=File>
+    <input id=c type=checkbox aria-label=Tick><input id=no aria-label=Shy onfocus="this.blur()">
+    <button id=far style="margin-top:2000px" onclick="CLICKS++">Far</button>
+    <script>
+    var LOG=[],CLICKS=0;
+    for(const t of ['keydown','mousedown','click','input'])window.addEventListener(t,e=>{LOG.push(t+'@'+e.target.id);if([s,d].includes(e.target))e.preventDefault()},true);
+    </script>
+    """
+
+    private func rig(_ html: String = WebCommandsTests.page) throws -> CommandRig {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        let site = WebTestSite(), local = try server(site), proxy = try server(site), b = blocks(proxy.proxy)
+        site.page("/page", html)
+        site.page("/two", "<!doctype html><title>two</title><p>Second</p>")
+        let r = CommandRig(blocks: b, site: site, server: local)
+        addTeardownBlock { @MainActor in
+            r.during = nil
+            b.closeAll()
+            EngineHost.current.defaults.removeObject(forKey: key)
+        }
+        return r
+    }
+
+    /// The session's block shows the page, and a snapshot was taken.
+    private func opened(_ html: String = WebCommandsTests.page, line: UInt = #line) async throws -> (rig: CommandRig, view: WebBlockView, seen: ControlReply) {
+        let r = try rig(html), reply = try await r.send("web.open", ["url": r.server.url("/page")])
+        XCTAssertEqual(reply["state"], .string("loaded"), "\(reply)", line: line)
+        let view = try r.show(), seen = try await r.send("web.snapshot")
+        XCTAssertTrue(seen.ok, "\(seen)", line: line)
+        return (r, view, seen)
+    }
+
+    private func has(_ view: NSView?, _ expression: String, _ value: String, line: UInt = #line) async {
+        let met = await until(.seconds(5)) { await self.js(view, expression) == value }
+        let now = met ? "" : await js(view, expression)
+        XCTAssertTrue(met, "\(expression) is \(now)", line: line)
+    }
+
+    private func assertDone(_ reply: ControlReply, _ note: String = "", line: UInt = #line) {
+        XCTAssertEqual(reply["done"], .bool(true), "\(note) \(reply)", line: line)
+    }
+
+    private func assertRefused(_ reply: ControlReply, _ code: String, _ words: String = "", line: UInt = #line) {
+        XCTAssertFalse(reply.ok, "\(reply)", line: line)
+        XCTAssertEqual(reply.code, code, "\(reply)", line: line)
+        XCTAssertTrue(words.isEmpty || reply.error?.contains(words) == true, "\(reply)", line: line)
+    }
+
+    // MARK: the way through
+
+    func testOpenReadTypeClickAndClose() async throws {
+        let r = try rig(), none = try await r.send("web.snapshot"), noneToClose = try await r.send("web.close")
+        assertRefused(none, "gone", "web.open")
+        XCTAssertEqual(noneToClose["closed"], .bool(false))
+        let open = try await r.send("web.open", ["url": r.server.url("/page?token=1")])
+        XCTAssertEqual(open["shown"], .bool(true), "\(open)")
+        XCTAssertEqual(open["state"], .string("loaded"))
+        XCTAssertEqual(open["address"], .string("http://127.0.0.1:\(r.server.port)"))
+        XCTAssertEqual(open["strict"], .bool(false))
+        XCTAssertTrue(open["reason"] == nil && open["title"] != nil)
+        XCTAssertEqual(r.host.placed, ["\(r.id()) api"])
+        try r.show()
+        var seen = try await r.send("web.snapshot")
+        XCTAssertEqual(seen["title"], .string("form"))
+        XCTAssertEqual(seen["hidden"], .bool(true))
+        let typed = try await r.send("web.type", ["ref": seen.ref("Name"), "text": "Ada"])
+        assertDone(typed)
+        XCTAssertEqual(typed["loading"], .bool(false))
+        XCTAssertEqual(typed["address"], open["address"])
+        assertDone(try await r.send("web.click", ["ref": seen.ref("Greet")]))
+        await has(r.view(), "CLICKS", "1")
+        seen = try await r.send("web.snapshot")
+        _ = try seen.ref("Hello Ada")
+        let few = try await r.send("web.snapshot", ["max": 2])
+        XCTAssertEqual(few.nodes.count, 2)
+        XCTAssertEqual(few["truncated"], .bool(true))
+        XCTAssertEqual(r.recorder.saw, [])
+        XCTAssertEqual(r.recorder.lost, 0)
+        XCTAssertEqual(r.log.lines.count, 1, "only the open is a change for the person: \(r.log.lines)")
+        let id = r.id(), closed = try await r.send("web.close"), again = try await r.send("web.close"), after = try await r.send("web.snapshot")
+        XCTAssertEqual(closed["closed"], .bool(true))
+        XCTAssertEqual(again["closed"], .bool(false))
+        XCTAssertEqual(r.host.removed.first, id)
+        XCTAssertTrue(r.blocks.ids.isEmpty)
+        assertRefused(after, "gone")
+    }
+
+    func testReplaceStaysInTheField() async throws {
+        let (r, view, seen) = try await opened()
+        for (name, get, set) in [("Name", "i.value", "i.value="), ("Notes", "ta.value", "ta.value="), ("Rich", "ce.innerText.trim()", "ce.innerText=")] {
+            for keys in [false, true] {
+                _ = await js(view, "(\(set)'old words',1)")
+                assertDone(try await r.send("web.type", ["ref": seen.ref(name), "text": "new", "replace": true, "keys": keys]), name)
+                await has(view, get, "new")
+            }
+            assertDone(try await r.send("web.type", ["ref": seen.ref(name), "text": "", "replace": true]), name)
+            await has(view, get, "")
+            await has(view, "getSelection().toString().includes('Some')", "false")
+        }
+        await has(view, "p.textContent", "Some text")
+    }
+
+    func testTextKeysAndAKey() async throws {
+        let (r, view, seen) = try await opened()
+        assertDone(try await r.send("web.type", ["ref": seen.ref("Notes"), "text": "ab", "keys": true, "key": "enter"]))
+        await has(view, "ta.value==='ab\\n' && LOG.filter(e=>e==='keydown@ta').length", "3")
+        assertDone(try await r.send("web.type", ["key": "backspace"]))
+        await has(view, "ta.value", "ab")
+        assertDone(try await r.send("web.type", ["ref": seen.ref("Secret"), "text": "x"]))
+        await has(view, "pw.value", "x")
+    }
+
+    func testHiddenIsFalseOnScreen() async throws {
+        let (r, view, _) = try await opened()
+        let window = SeenWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        let shown = try await r.send("web.snapshot")
+        XCTAssertEqual(shown["hidden"], .bool(false), "\(shown["hidden"] as Any)")
+        view.isHidden = true
+        let hidden = try await r.send("web.snapshot")
+        XCTAssertEqual(hidden["hidden"], .bool(true))
+        view.removeFromSuperview()
+    }
+
+    // MARK: who, how many, whether
+
+    func testTwoSessionsNeverReachEachOthersBlock() async throws {
+        let (r, view, seen) = try await opened()
+        assertRefused(try await r.send("web.snapshot", from: "api-qa"), "gone")
+        let other = try await r.send("web.open", ["url": r.server.url("/page")], from: " api-qa ")
+        XCTAssertEqual(other["state"], .string("loaded"), "\(other)")
+        let theirs = try r.show("api-qa")
+        XCTAssertTrue(theirs !== view)
+        XCTAssertNotEqual(r.id(), r.id("api-qa"))
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Greet")], from: "api-qa"), "conflict")
+        let own = try await r.send("web.snapshot", from: "api-qa")
+        assertDone(try await r.send("web.type", ["ref": own.ref("Name"), "text": "qa"], from: "api-qa"))
+        await has(theirs, "i.value", "qa")
+        await has(view, "i.value+CLICKS", "0")
+        let closed = try await r.send("web.close", from: "api-qa")
+        XCTAssertEqual(closed["closed"], .bool(true))
+        XCTAssertTrue(r.view() === view)
+        for from in [nil, "", "API", "ap", "gone"] as [String?] {
+            for (command, args) in [("web.open", ["url": r.server.url("/page")]), ("web.snapshot", [:]), ("web.click", ["ref": "s1:e1"]), ("web.close", [:])] {
+                assertRefused(try await r.send(command, args, from: from), "invalid", "live")
+            }
+        }
+    }
+
+    func testAFifthBlockIsBusyAlsoWhileTheFourthLoads() async throws {
+        let r = try rig()
+        r.host.live = ["s1", "s2", "s3", "s4", "s5"]
+        r.blocks.loadLimit = .seconds(4)
+        for s in ["s1", "s2", "s3"] {
+            let open = try await r.send("web.open", ["url": r.server.url("/two")], from: s)
+            XCTAssertEqual(open["state"], .string("loaded"))
+        }
+        let never = r.server.url("/never"), fourth = Task { try await r.send("web.open", ["url": never], from: "s4") }
+        let runs = await until { r.blocks.ids.count == 4 }
+        XCTAssertTrue(runs)
+        assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s5"), "busy", "4")
+        XCTAssertEqual(r.host.placed.count, 4, "no place is asked for the fifth")
+        let own = try await r.send("web.open", ["url": r.server.url("/page")], from: "s1")
+        XCTAssertEqual(own["state"], .string("loaded"), "one of the four goes on")
+        let failed = try await fourth.value
+        XCTAssertEqual(failed["state"], .string("failed"), "\(failed)")
+        let fifth = try await r.send("web.open", ["url": r.server.url("/two")], from: "s5")
+        XCTAssertEqual(fifth["state"], .string("loaded"), "\(fifth)")
+    }
+
+    func testTheSwitchOffRefusesTheReadsToo() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Greet")
+        EngineHost.current.defaults.set(false, forKey: EngineSettings.Key.agentControlEnabled)
+        for (command, args) in [("web.open", ["url": r.server.url("/two")]), ("web.snapshot", [:]), ("web.click", ["ref": ref]),
+                                ("web.type", ["key": "tab"]), ("web.close", [:])] {
+            let reply = try await r.send(command, args)
+            XCTAssertEqual(reply.error, "agent control is off", command)
+        }
+        await has(view, "CLICKS+LOG.join()+document.title", "0form")
+    }
+
+    // MARK: the person
+
+    func testNothingMovesWhileThePersonUsesThePage() async throws {
+        let (r, view, seen) = try await opened(), far = try seen.ref("Far")
+        r.personActs()
+        assertRefused(try await r.send("web.click", ["ref": far]), "busy", "nothing was sent")
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Name"), "text": "x"]), "busy")
+        await has(view, "scrollY+LOG.join()", "0")
+        let read = try await r.send("web.snapshot")
+        XCTAssertTrue(read.ok, "reading changes nothing: \(read)")
+        r.later += .seconds(60)
+        assertDone(try await r.send("web.click", ["ref": far]))
+        await has(view, "scrollY>0 && CLICKS", "1")
+    }
+
+    func testThePersonStopsATextAndTheKeyAfterIt() async throws {
+        for (text, sent) in [(String(repeating: "b", count: 450), 200), ("abc", 3)] {
+            let (r, view, seen) = try await opened()
+            var acted = false
+            r.during = {
+                if acted { return }
+                let there = await self.js(view, "ta.value.length")
+                if there != "0", !acted { acted = true; r.personActs() }
+            }
+            let reply = try await r.send("web.type", ["ref": seen.ref("Notes"), "text": text, "key": "enter"])
+            XCTAssertEqual(reply.result, .object(["done": .bool(false), "interrupted": .bool(true), "sent": .number(Double(sent))]), "\(reply)")
+            await has(view, "ta.value.length", "\(sent)")
+        }
+    }
+
+    func testAFieldThatTakesNoFocusGetsNoText() async throws {
+        let (r, view, seen) = try await opened(), shy = try seen.ref("Shy")
+        assertRefused(try await r.send("web.type", ["ref": shy, "text": "x"]), "conflict", "focus")
+        r.commands.pause = { _ in r.personActs() }
+        let stopped = try await r.send("web.type", ["ref": shy, "text": "x"])
+        XCTAssertEqual(stopped["interrupted"], .bool(true), "\(stopped)")
+        await has(view, "no.value+LOG.includes('input@no')", "false")
+    }
+
+    func testThePaneClosesDuringAnAction() async throws {
+        let (r, _, seen) = try await opened(), id = r.id()
+        r.during = { r.blocks.close(id) }
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Notes"), "text": "abc"]), "gone")
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Greet")]), "gone")
+    }
+
+    // MARK: one command at a time
+
+    func testASecondCommandIsBusyAndAnOpenEndsTheFirst() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Notes"), two = r.server.url("/two")
+        var second: [ControlReply] = []
+        r.during = {
+            guard second.isEmpty else { return }
+            for (command, args) in [("web.snapshot", [:]), ("web.click", ["ref": ref]), ("web.type", ["key": "tab"]), ("web.close", [:])] {
+                if let reply = try? await r.send(command, args) { second.append(reply) }
+            }
+        }
+        assertDone(try await r.send("web.type", ["ref": ref, "text": "one"]))
+        XCTAssertEqual(second.map(\.code), ["busy", "busy", "busy", "busy"])
+        await has(view, "ta.value", "one")
+
+        var opens: Task<ControlReply, any Error>?
+        r.during = { if opens == nil { opens = Task { try await r.send("web.open", ["url": two]) } } }
+        assertRefused(try await r.send("web.type", ["ref": ref, "text": String(repeating: "c", count: 2000)]), "gone", "opened again")
+        let opened = try await opens?.value
+        XCTAssertEqual(opened?["state"], .string("loaded"), "\(String(describing: opened))")
+        let after = try await r.send("web.snapshot")
+        _ = try after.ref("Second")
+        assertRefused(try await r.send("web.click", ["ref": ref]), "conflict", "snapshot")
+    }
+
+    func testACallerThatGoesAwayStopsTheText() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Notes")
+        let caller = Task { try await r.send("web.type", ["ref": ref, "text": String(repeating: "c", count: 450), "key": "enter"]) }
+        r.during = {
+            let there = await self.js(view, "ta.value.length")
+            if there != "0" { caller.cancel() }
+        }
+        assertRefused(try await caller.value, "gone", "caller")
+        await has(view, "ta.value.length", "200")
+        r.during = nil
+        assertDone(try await r.send("web.type", ["key": "tab"]), "the block is free again")
+    }
+
+    // MARK: elements that cannot be used
+
+    func testACoveredHiddenReplacedOrOldElementIsAConflict() async throws {
+        let (r, view, seen) = try await opened(), greet = try seen.ref("Greet")
+        _ = await js(view, "(document.body.insertAdjacentHTML('beforeend','<div id=k role=dialog aria-label=Cookies style=\"position:fixed;inset:0;background:red\"></div>'),1)")
+        assertRefused(try await r.send("web.click", ["ref": greet]), "conflict", "Cookies")
+        _ = await js(view, "(k.remove(),b.style.display='none',1)")
+        assertRefused(try await r.send("web.click", ["ref": greet]), "conflict", "visible")
+        _ = await js(view, "(b.style.display='',b.replaceWith(b.cloneNode(true)),1)")
+        assertRefused(try await r.send("web.click", ["ref": greet]), "conflict", "replaced")
+        for ref in ["s0:e1", "nonsense", ""] { assertRefused(try await r.send("web.click", ["ref": ref]), "conflict", "snapshot") }
+        await has(view, "CLICKS", "0")
+    }
+
+    func testNothingOpensAMenuOnThePersonsScreen() async throws {
+        let (r, view, seen) = try await opened()
+        for name in ["Color", "Day", "File"] { assertRefused(try await r.send("web.click", ["ref": seen.ref(name)]), "invalid", "menu") }
+        for name in ["Color", "Day", "File", "Tick", "Greet"] {
+            assertRefused(try await r.send("web.type", ["ref": seen.ref(name), "text": "x"]), "invalid", "field")
+        }
+        for id in ["s", "d"] {
+            _ = await js(view, "(\(id).focus(),1)")
+            assertRefused(try await r.send("web.type", ["key": "backspace"]), "invalid", "menu")
+        }
+        await has(view, "LOG.length+CLICKS", "0")
+        assertDone(try await r.send("web.type", ["key": "tab"]))
+        assertDone(try await r.send("web.click", ["ref": seen.ref("Tick")]))
+        await has(view, "c.checked", "true")
+    }
+
+    /// Where the focus is counts, not where the caller thinks it is.
+    func testAKeyIsNotSentToAListThatGotTheFocus() async throws {
+        let (r, view, seen) = try await opened(), other = try server(r.site), list = "<select id=x><option>a</select>"
+        r.site.page("/inner", "<!doctype html>\(list)")
+        _ = await js(view, "(i.addEventListener('input',()=>s.focus()),1)")
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Name"), "text": "a", "key": "backspace"]), "conflict", "was not sent")
+        await has(view, "i.value+document.activeElement.id", "as")
+        _ = await js(view, """
+        (document.body.insertAdjacentHTML('afterbegin','<div id=h></div><iframe id=near src=/inner></iframe><iframe id=away src="\(other.url("/inner"))"></iframe>'),
+        h.attachShadow({mode:'open'}).innerHTML='\(list)<input id=t>',1)
+        """)
+        await has(view, "near.contentDocument.getElementById('x')!==null && away.contentDocument===null", "true")
+        for focus in ["near.contentDocument.getElementById('x')", "away", "h.shadowRoot.getElementById('x')"] {
+            _ = await js(view, "(\(focus).focus(),1)")
+            assertRefused(try await r.send("web.type", ["key": "backspace"]), "invalid", "was not sent")
+        }
+        _ = await js(view, "(h.shadowRoot.getElementById('t').focus(),1)")
+        assertDone(try await r.send("web.type", ["key": "backspace"]), "the control: a plain field there takes it")
+    }
+
+    // MARK: keys of a text
+
+    /// Two safeties against a broken guard: a list of two lines has no menu, and it refuses every event itself.
+    private static let moves = """
+    <!doctype html><meta charset=utf-8><title>moves</title>
+    <style>body{margin:8px}input,select,iframe{display:block;margin:4px 0;width:300px;height:26px}select{height:40px}</style>
+    <input id=i aria-label=Name><select id=s size=2><option>red<option>blue</select>
+    <input id=m aria-label=Moves oninput="if(value.length===2)s.focus()">
+    <input id=c1 aria-label=Code maxlength=1 oninput="c2.focus()"><input id=c2 maxlength=1 oninput="c3.focus()">
+    <input id=c3 maxlength=1 oninput="c4.focus()"><input id=c4 maxlength=1>
+    <input id=x aria-label=First><input id=y aria-label=Second>
+    <input id=f aria-label=Framed oninput="if(value.length===2)away.focus()"><iframe id=away></iframe>
+    <script>
+    var LOG=[];
+    for(const t of ['keydown','keypress','mousedown','click'])window.addEventListener(t,e=>{LOG.push(t+'@'+e.target.id);if(e.target===s)e.preventDefault()},true);
+    </script>
+    """
+
+    func testNoKeyOfATextReachesAListThatGotTheFocus() async throws {
+        let (r, view, seen) = try await opened(Self.moves), lists = "LOG.filter(e=>e.endsWith('@s')).length"
+        let tab = try await r.send("web.type", ["ref": seen.ref("Name"), "text": "Ada\t ", "keys": true])
+        assertRefused(tab, "conflict", "the focus is on a list, a picker or a frame that cannot be read")
+        assertRefused(tab, "conflict", "4 letters and keys were sent before")
+        await has(view, "[i.value,document.activeElement.id,\(lists)].join()", "Ada,s,0")
+
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Moves"), "text": "abcd", "keys": true, "key": "enter"]), "conflict", "2 letters and keys")
+        await has(view, "[m.value,document.activeElement.id,\(lists)].join()", "ab,s,0")
+
+        _ = await js(view, "(m.value='',1)")
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Moves"), "text": "ab", "key": "enter"]), "conflict", "2 letters and keys")
+        await has(view, "[m.value,document.activeElement.id,\(lists)].join()", "ab,s,0")
+    }
+
+    /// The page of the frame does nothing with a key, so here the keys may go where no question stops them.
+    func testNoKeyOfATextReachesAFrameThatCannotBeRead() async throws {
+        let (r, view, seen) = try await opened(Self.moves), other = try server(r.site)
+        r.site.page("/inner", "<!doctype html><p>nothing here</p>")
+        _ = await js(view, "(away.src='\(other.url("/inner"))',1)")
+        await has(view, "away.contentDocument===null", "true")
+        assertRefused(try await r.send("web.type", ["ref": seen.ref("Framed"), "text": "abcd", "keys": true]), "conflict", "2 letters and keys")
+        await has(view, "f.value+document.activeElement.id", "abaway")
+
+        _ = await js(view, "(f.value='',f.focus(),1)")
+        let result = await view.input.type("abcd", asKeys: true)
+        XCTAssertEqual(result, .done, "the control: without the question all four go out")
+        await has(view, "f.value+document.activeElement.id", "abaway")
+    }
+
+    func testKeysFollowTheFocusToAnotherTextField() async throws {
+        let (r, view, seen) = try await opened(Self.moves)
+        assertDone(try await r.send("web.type", ["ref": seen.ref("Code"), "text": "1234", "keys": true]))
+        await has(view, "[c1.value,c2.value,c3.value,c4.value].join()", "1,2,3,4")
+        assertDone(try await r.send("web.type", ["ref": seen.ref("First"), "text": "a\tb", "keys": true]))
+        await has(view, "[x.value,y.value].join()", "a,b")
+    }
+
+    func testAKeyThatWasNotSentSaysWhyAndHowManyWere() {
+        let rows: [(WebReadFailure?, Bool, String, String)] = [
+            (nil, true, "conflict", "the focus is on a list"), (nil, false, "invalid", "the focus is on a list"),
+            (.stale, true, "gone", "another page came"), (.unresponsive, true, "unresponsive", "hangs"), (.failed, true, "unavailable", "could not be read"),
+        ]
+        for (failure, hasRef, code, words) in rows {
+            for sent in [0, 3] {
+                let error = WebBlockCommands.withheld(failure, sent: sent, hasRef: hasRef)
+                XCTAssertEqual(error.code, code)
+                XCTAssertTrue(error.message.contains(words), error.message)
+                XCTAssertEqual(error.message.hasSuffix("; 3 letters and keys were sent before"), sent == 3, error.message)
+            }
+        }
+    }
+
+    // MARK: strict, place, undo
+
+    func testOnlyThePersonTurnsStrictOff() async throws {
+        let r = try rig(), url = r.server.url("/page")
+        func open(_ strict: Bool?) async throws -> ControlReply {
+            var args: [String: Any] = ["url": url]
+            args["strict"] = strict
+            return try await r.send("web.open", args)
+        }
+        for strict in [true, nil] as [Bool?] {
+            let reply = try await open(strict)
+            XCTAssertEqual(reply["state"], .string("loaded"), "\(reply)")
+            XCTAssertEqual(reply["strict"], .bool(true))
+        }
+        let view = r.view()
+        assertRefused(try await open(false), "invalid", "only the person")
+        XCTAssertTrue(view != nil && r.view() === view, "the page stays")
+        _ = try await r.send("web.close")
+        assertRefused(try await open(false), "invalid", "only the person")
+        let again = try await open(nil)
+        XCTAssertEqual(again["strict"], .bool(true))
+        r.commands.allowNormal("another")
+        assertRefused(try await open(false), "invalid")
+        r.commands.allowNormal(r.id())
+        let kept = try await open(nil), normal = try await open(false)
+        XCTAssertEqual(kept["strict"], .bool(true), "allowed is not asked for")
+        XCTAssertEqual(normal["strict"], .bool(false), "\(normal)")
+        XCTAssertEqual(r.blocks.state(of: r.id())?.isStrict, false)
+        _ = try await open(true)
+        assertRefused(try await open(false), "invalid", "only the person")
+    }
+
+    func testNotShownOrRefusedBuildsNothing() async throws {
+        let r = try rig(), long = r.server.url("/" + String(repeating: "a", count: 2048))
+        for (url, code) in [("", "invalid"), ("ftp://localhost/x", "invalid"), ("http://10.0.0.1/", "invalid"), (long, "too_large")] {
+            assertRefused(try await r.send("web.open", ["url": url]), code)
+        }
+        XCTAssertEqual(r.host.placed, [])
+        r.host.placement = .notShown(reason: "no-room")
+        let reply = try await r.send("web.open", ["url": r.server.url("/page"), "strict": true])
+        XCTAssertEqual(reply.result, .object(["shown": .bool(false), "reason": .string("no-room")]))
+        XCTAssertTrue(r.blocks.ids.isEmpty)
+        await settle()
+        XCTAssertEqual(r.server.connections, 0)
+        XCTAssertEqual(r.log.lines, [])
+    }
+
+    func testUndoClosesTheBlockItsOpenMadeAndNoOther() async throws {
+        let r = try rig(), url = r.server.url("/page")
+        for _ in 0..<2 { _ = try await r.send("web.open", ["url": url]) }
+        XCTAssertEqual(r.log.lines.first, "web.open opened: web page http://127.0.0.1:\(r.server.port) by title of api")
+        XCTAssertEqual(r.log.undos.map { $0 != nil }, [true, false], "the second made no block")
+        _ = try await r.send("web.close")
+        _ = try await r.send("web.open", ["url": url])
+        r.log.undos.first??()
+        XCTAssertEqual(r.blocks.ids, [r.id()], "an old undo leaves the new block")
+        r.log.undos.last??()
+        XCTAssertTrue(r.blocks.ids.isEmpty)
+        XCTAssertEqual(r.host.removed, [r.id(), r.id()])
+    }
+
+    func testAFailedOpenLeavesThePaneForTheNext() async throws {
+        let r = try rig(), dead = try server(), url = dead.url("/x")
+        dead.stop()
+        let failed = try await r.send("web.open", ["url": url])
+        XCTAssertEqual(failed["shown"], .bool(true), "\(failed)")
+        XCTAssertEqual(failed["state"], .string("failed"))
+        XCTAssertEqual(failed["address"], .string("http://127.0.0.1:\(dead.port)"))
+        XCTAssertTrue(failed["reason"] != nil)
+        XCTAssertEqual(r.host.removed, [])
+        assertRefused(try await r.send("web.snapshot"), "gone")
+        let closed = try await r.send("web.close")
+        XCTAssertEqual(closed["closed"], .bool(true), "the empty pane goes")
+        XCTAssertEqual(r.host.removed, [r.id()])
+    }
+
+    // MARK: the rest of the codes
+
+    func testArgumentsThatMakeNoSense() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Notes")
+        for args in [[:], ["ref": ref], ["ref": ref, "text": ""], ["text": "x"], ["ref": ref, "replace": true, "key": "tab"]] as [[String: Any]] {
+            assertRefused(try await r.send("web.type", args), "invalid")
+        }
+        for max in [0, 2001, 1.5, -1, 1e300] { assertRefused(try await r.send("web.snapshot", ["max": max]), "invalid", "2000") }
+        assertRefused(try await r.send("web.type", ["ref": ref, "text": String(repeating: "é", count: 8193)]), "too_large")
+        await has(view, "LOG.length", "0")
+    }
+
+    func testAPageThatHangsCrashedOrIsInNoWindow() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Greet")
+        r.commands.owners["api"]?.reader(of: view).limit = .seconds(1)
+        _ = await js(view, "(setTimeout(()=>{const e=Date.now()+3000;while(Date.now()<e);},50),1)")
+        try await Task.sleep(for: .milliseconds(300))
+        assertRefused(try await r.send("web.click", ["ref": ref]), "unresponsive")
+        _ = await js(view, "(window.addEventListener('keydown',()=>{const e=Date.now()+4000;while(Date.now()<e);}),1)")
+        assertRefused(try await r.send("web.type", ["key": "escape"]), "unresponsive", "1 letters and keys")
+        _ = await js(view, "1")
+        view.removeFromSuperview()
+        assertRefused(try await r.send("web.click", ["ref": ref]), "unavailable", "window")
+        view.guardian.webViewWebContentProcessDidTerminate(view)
+        assertRefused(try await r.send("web.snapshot"), "gone", "crashed")
+    }
+}

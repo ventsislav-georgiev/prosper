@@ -183,7 +183,7 @@ let package = Package(
         // #2793: the web block; the same declaration as app/Package.swift's.
         .target(
             name: "ProsperWebBlock",
-            dependencies: ["ProsperEngineKernel"],
+            dependencies: ["ProsperEngineKernel", "ProsperControl"],
             path: "app/Sources/ProsperWebBlock",
             linkerSettings: [
                 .linkedFramework("AppKit"),

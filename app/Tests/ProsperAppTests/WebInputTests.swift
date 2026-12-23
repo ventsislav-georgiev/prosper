@@ -275,6 +275,61 @@ import XCTest
         r.assertClean()
     }
 
+    // MARK: the question before a key
+
+    func testEveryKeyButTabAndEscapeIsAskedFor() async throws {
+        let r = try await rig()
+        var asked = 0
+        let question: WebInput.Question = { asked += 1; return .success(false) }
+        await focus(r, "ta")
+        assertDone(await r.input.type("a é\n\t", asKeys: true, opensPanel: question))
+        XCTAssertEqual(asked, 4)
+        await focus(r, "ta")
+        assertDone(await r.input.type("ab", asKeys: false, opensPanel: question))
+        for key in [WebKey.tab, .escape] { assertDone(await r.input.press(key, opensPanel: question)) }
+        XCTAssertEqual(asked, 4, "text is no key, and these two open nothing")
+        await focus(r, "ta")
+        for key in [WebKey.enter, .backspace, .left, .right, .up, .down] { assertDone(await r.input.press(key, opensPanel: question)) }
+        XCTAssertEqual(asked, 10)
+        r.assertClean()
+    }
+
+    func testWhatHappensWhileTheQuestionRuns() async throws {
+        let r = try await rig(), view = try XCTUnwrap(r.view)
+        /// Types four letters; `then` runs in the question before letter `at`.
+        func type(at: Int, replacing: Bool = false, _ then: @escaping WebInput.Question) async -> WebInputResult {
+            r.later += .seconds(60)
+            _ = await js(view, "(ta.value='old',1)")
+            await focus(r, "ta")
+            var asked = 0
+            return await r.input.type("abcd", asKeys: true, replacing: replacing) {
+                asked += 1
+                return asked == at ? await then() : .success(false)
+            }
+        }
+        let person: WebInput.Question = { view.mouseUp(with: r.mouse(.leftMouseUp)); return .success(true) }
+        let acted = await type(at: 3, person)
+        XCTAssertEqual(acted, .interrupted(sent: 2), "the person comes before the answer")
+        await has(r, "LOG.filter(e=>e.startsWith('keydown')).length", "2")
+        let replaced = await type(at: 3, replacing: true, person)
+        XCTAssertEqual(replaced, .interrupted(sent: 2))
+        await has(r, "ta.value", "ab")
+        let first = await type(at: 1, replacing: true, person)
+        XCTAssertEqual(first, .interrupted(sent: 0))
+        await has(r, "ta.value+(ta.selectionEnd-ta.selectionStart)", "old0", "a letter of the person would replace a selection")
+
+        let yes = await type(at: 3) { .success(true) }, none = await type(at: 1) { .success(true) }, failed = await type(at: 3) { .failure(.unresponsive) }
+        XCTAssertEqual([yes, none, failed], [.withheld(nil, sent: 2), .withheld(nil, sent: 0), .withheld(.unresponsive, sent: 2)])
+        await has(r, "LOG.filter(e=>e.startsWith('keydown')).length", "2")
+        r.assertClean()
+        let gone = await type(at: 3) {
+            _ = await r.blocks.open("a", r.server.url("/two"))
+            return .success(false)
+        }
+        XCTAssertEqual(gone, .gone)
+        r.assertClean()
+    }
+
     // MARK: the guards
 
     /// The app is not active here, so an unused key only passes NSApp.sendEvent, where a local monitor sees it.

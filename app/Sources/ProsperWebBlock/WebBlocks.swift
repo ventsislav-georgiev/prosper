@@ -164,6 +164,9 @@ public struct WebBlockState: Equatable, Sendable {
         return state
     }
 
+    /// #2821: the blocks and the opens that run.
+    package var ids: Set<String> { Set(blocks.keys).union(opening.keys) }
+
     public func view(for id: String) -> NSView? { blocks[id]?.view }
 
     /// #2820: clicks, text and keys for the block.

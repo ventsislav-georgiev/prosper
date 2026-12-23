@@ -5,15 +5,18 @@ import XCTest
 final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebInput.swift", "WebInputGuards.swift",
-                                "WebPageScript.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
+    private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebCommands.swift", "WebInput.swift", "WebInputGuards.swift",
+                                "WebPageCommands.swift", "WebPageScript.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebStrictCheck.swift"]
-    private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel"]
+    private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
             "enum WebOpenState",
             "struct WebBlockState", "let address", "let title", "let blockedHost", "let isLoading", "let isCrashed", "let isStrict",
             "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
+        ],
+        "WebCommands.swift": [   // #2821
+            "enum WebPlacement", "protocol WebBlockHost", "class WebBlockCommands", "init", "func allowNormal", "func register",
         ],
     ]
 
@@ -53,7 +56,7 @@ final class WebBlockTargetTests: XCTestCase {
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         for manifest in [app, root] {
             let own = try XCTUnwrap(manifest.firstMatch(of: /\.target\(\s*name: "ProsperWebBlock",\s*dependencies: \[([^\]]*)\]/))
-            XCTAssertEqual(String(own.1), #""ProsperEngineKernel""#)
+            XCTAssertEqual(String(own.1), #""ProsperEngineKernel", "ProsperControl""#)
             // Nobody but the rows names it as a dependency, so the umbrella cannot reach it through another component.
             let users = manifest.matches(of: /\.(?:target|executableTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
                 .filter { $0.2.contains(#""ProsperWebBlock""#) }.map { String($0.1) }

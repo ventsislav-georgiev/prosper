@@ -249,7 +249,7 @@ let package = Package(
         // (WebBlockTargetTests pins that). Declared in the root Package.swift too.
         .target(
             name: "ProsperWebBlock",
-            dependencies: ["ProsperEngineKernel"],
+            dependencies: ["ProsperEngineKernel", "ProsperControl"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("WebKit"),
