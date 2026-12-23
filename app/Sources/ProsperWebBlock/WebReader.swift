@@ -1,0 +1,202 @@
+import Foundation
+import WebKit
+
+/// One thing a page shows. What the page wrote is only in `label`, `text` and `value`, and in the address `link`; it is
+/// data, never an instruction. `role` comes from a fixed list.
+package struct WebNode: Codable, Equatable, Sendable {
+    package var ref, role: String
+    package var label, text, value: String?
+    /// Instead of `value` for a password, a one-time code or a card field: whether something is in it.
+    package var filled: Bool?
+    /// A mixed checkbox counts as not checked.
+    package var checked, disabled, expanded, focused: Bool?
+    /// Scheme, host and path of a web link; only the scheme of any other.
+    package var link: String?
+    /// How many listed nodes it is inside of.
+    package var depth: Int
+}
+
+package struct WebSnapshot: Codable, Equatable, Sendable {
+    package var snapshot: Int
+    /// Scheme, host, port and path.
+    package var address, title: String
+    package var nodes: [WebNode]
+    package var truncated: Bool
+}
+
+package enum WebReadFailure: String, Error, Sendable {
+    /// The snapshot is an older one, the page was replaced, or the view is gone.
+    case stale
+    /// The page did not answer in time.
+    case unresponsive
+    /// The reader's own script failed.
+    case failed
+}
+
+/// What the input side has to know about an element.
+package enum WebElementKind: String, Codable, Sendable {
+    case button, link, text, select, picker, file, password, toggle, other   // picker: date, time or colour; toggle: checkbox, radio, switch
+}
+
+package enum WebLocation: Equatable, Sendable {
+    /// Both in the view's coordinates. `point` hits the element or something inside it; the middle of `rect` may not.
+    case found(rect: CGRect, point: CGPoint, kind: WebElementKind)
+    case replaced
+    case covered(role: String, label: String)
+    case hidden
+    case moving
+    case failure(WebReadFailure)
+}
+
+/// #2823: reads the page of one web view: what it shows, and where an element of a snapshot is now. One reader per view.
+/// Its script (WebReaderScript) runs in a world of its own, so the page sees neither the script nor a ref, and never
+/// changes the page but for the scroll in `locate`. Nothing of a page is logged here.
+@MainActor package final class WebReader {
+    package static let byteLimit = 256 * 1024
+    private static let world = WKContentWorld.world(name: "prosper-web-reader")
+    /// One count for all views, so a ref of another block or of an earlier reader is never taken for one of this.
+    private static var count = 0
+
+    /// How long one call may take in all.
+    package var limit: Duration = .seconds(5)
+    /// The wait between the two measurements. Not a page timer: a hidden page's timers are slow.
+    package var pause: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(50)) }
+
+    private weak var view: WKWebView?
+    /// The snapshots whose refs are valid.
+    private var recent: [Int] = []
+
+    package init(_ view: WKWebView) { self.view = view }
+
+    package func snapshot(max: Int = 500) async -> Result<WebSnapshot, WebReadFailure> {
+        Self.count += 1
+        let number = Self.count
+        let answer: Result<WebSnapshot, WebReadFailure> = await run(["op": "snapshot", "snapshot": number, "max": min(Swift.max(max, 1), 2000)],
+                                                                    until: .now + limit)
+        guard case .success(let snapshot) = answer else { return answer }
+        recent = Array((recent + [number]).sorted().suffix(2))
+        return .success(Self.fitted(snapshot))
+    }
+
+    /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree.
+    package func locate(_ ref: String) async -> WebLocation {
+        guard let target = target(ref) else { return .failure(.stale) }
+        let end = ContinuousClock.now + limit
+        for _ in 0..<5 {
+            let first = await measure(target, scroll: true, until: end)
+            switch first {
+            case .replaced, .failure: return first
+            default: break
+            }
+            await pause()
+            let second = await measure(target, scroll: false, until: end)
+            if Self.agree(first, second) { return second }
+            switch second {
+            case .replaced, .failure: return second
+            default: break
+            }
+        }
+        return .moving
+    }
+
+    /// Whether the element, or something inside it, is the page's focused element. False for one that is gone.
+    package func isFocused(_ ref: String) async -> Result<Bool, WebReadFailure> {
+        guard let target = target(ref) else { return .failure(.stale) }
+        let answer: Result<Found, WebReadFailure> = await run(target.merging(["op": "focused"]) { $1 }, until: .now + limit)
+        return answer.map { $0.state == "focused" }
+    }
+
+    // MARK: -
+
+    private struct Found: Decodable, Sendable {
+        var state: String
+        var x, y, width, height, pointX, pointY: Double?
+        var kind: WebElementKind?
+        var role, label: String?
+    }
+
+    /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two.
+    private func target(_ ref: String) -> [String: Any]? {
+        guard let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), let snapshot = Int(parts.1), let element = Int(parts.2),
+              recent.contains(snapshot) else { return nil }
+        return ["snapshot": snapshot, "element": element]
+    }
+
+    private func measure(_ target: [String: Any], scroll: Bool, until end: ContinuousClock.Instant) async -> WebLocation {
+        let answer: Result<Found, WebReadFailure> = await run(target.merging(["op": "locate", "scroll": scroll]) { $1 }, until: end)
+        switch answer {
+        case .failure(let failure): return .failure(failure)
+        case .success(let f):
+            switch f.state {
+            case "found":
+                guard let zoom = view?.pageZoom else { return .failure(.stale) }
+                guard let x = f.x, let y = f.y, let width = f.width, let height = f.height, let pointX = f.pointX, let pointY = f.pointY,
+                      let kind = f.kind else { return .failure(.failed) }
+                return .found(rect: CGRect(x: x * zoom, y: y * zoom, width: width * zoom, height: height * zoom),
+                              point: CGPoint(x: pointX * zoom, y: pointY * zoom), kind: kind)
+            case "covered": return .covered(role: f.role ?? "", label: f.label ?? "")
+            case "replaced": return .replaced
+            case "hidden": return .hidden
+            default: return .failure(.failed)
+            }
+        }
+    }
+
+    private static func agree(_ a: WebLocation, _ b: WebLocation) -> Bool {
+        guard case .found(let r, let p, let k) = a, case .found(let s, let q, let l) = b else { return a == b }
+        return k == l && zip([r.minX, r.minY, r.maxX, r.maxY, p.x, p.y], [s.minX, s.minY, s.maxX, s.maxY, q.x, q.y]).allSatisfy { abs($0 - $1) < 1 }
+    }
+
+    /// Cuts the nodes at the end so that the whole is at most `byteLimit` as JSON.
+    private static func fitted(_ snapshot: WebSnapshot) -> WebSnapshot {
+        let encoder = JSONEncoder()
+        func size(_ value: some Encodable) -> Int { (try? encoder.encode(value).count) ?? byteLimit }
+        var out = snapshot
+        out.nodes = []
+        var left = byteLimit - size(out)
+        for node in snapshot.nodes {
+            left -= size(node) + 1
+            guard left >= 0 else { out.truncated = true; break }
+            out.nodes.append(node)
+        }
+        return out
+    }
+
+    /// The first answer counts; WebKit's late one has nobody to go to.
+    @MainActor private final class Once {
+        private var waiting: CheckedContinuation<Result<String, WebReadFailure>, Never>?
+        init(_ waiting: CheckedContinuation<Result<String, WebReadFailure>, Never>) { self.waiting = waiting }
+        func answer(_ result: Result<String, WebReadFailure>) {
+            waiting?.resume(returning: result)
+            waiting = nil
+        }
+    }
+
+    /// Runs the script once. The view is held only while the call is handed over, so it can go away during it.
+    private func run<T: Decodable & Sendable>(_ arguments: [String: Any], until end: ContinuousClock.Instant) async -> Result<T, WebReadFailure> {
+        let text: Result<String, WebReadFailure> = await withCheckedContinuation { waiting in
+            let once = Once(waiting)
+            guard let view else { return once.answer(.failure(.stale)) }
+            let clock = Task { [weak view] in
+                while !Task.isCancelled {
+                    if view == nil { return once.answer(.failure(.stale)) }
+                    if ContinuousClock.now >= end { return once.answer(.failure(.unresponsive)) }
+                    try? await Task.sleep(until: min(end, .now + .milliseconds(100)))
+                }
+            }
+            view.callAsyncJavaScript(WebReaderScript.source, arguments: arguments, in: nil, in: Self.world) { result in
+                clock.cancel()
+                // The script catches its own errors, so one from WebKit means the page or its process went away.
+                guard case .success(let value) = result else { return once.answer(.failure(.stale)) }
+                once.answer((value as? String).map { .success($0) } ?? .failure(.failed))
+            }
+        }
+        switch text {
+        case .failure(let failure): return .failure(failure)
+        case .success("stale"): return .failure(.stale)
+        case .success(let json):
+            guard let value = try? JSONDecoder().decode(T.self, from: Data(json.utf8)) else { return .failure(.failed) }
+            return .success(value)
+        }
+    }
+}

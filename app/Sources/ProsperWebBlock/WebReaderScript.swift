@@ -1,0 +1,382 @@
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, locate, focused), `snapshot`, `max`, `element` and
+/// `scroll`; it answers JSON, or "stale" / "failed".
+///
+/// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
+/// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
+/// method is taken from its prototype and never read off a page's node.
+///
+/// Names: a plain subset of the accessible name rules, first one that is not empty: aria-labelledby (visible text only),
+/// aria-label, <label>, a button input's value, alt, the content (button, link, heading, tab, option and the like),
+/// title, placeholder. Not done: names from CSS content, from a legend, caption or figcaption, and the values of
+/// controls inside a name.
+///
+/// Text is cleaned: bidi controls, zero-width characters (the joiners stay, scripts and emoji need them), soft hyphens and
+/// tag characters go; control characters and runs of white space become one space; a lone surrogate becomes U+FFFD.
+package enum WebReaderScript {
+    package static let source = #"""
+    try {
+      const START = performance.now();
+      const get = (C, k) => { const f = Object.getOwnPropertyDescriptor(C.prototype, k).get; return o => Reflect.apply(f, o, []); };
+      const fn = (C, k) => { const f = C.prototype[k]; return (o, ...a) => Reflect.apply(f, o, a); };
+      const type = get(Node, 'nodeType'), parent = get(Node, 'parentNode'), first = get(Node, 'firstChild'), next = get(Node, 'nextSibling');
+      const owner = get(Node, 'ownerDocument'), base = get(Node, 'baseURI'), rootOf = fn(Node, 'getRootNode'), textOf = get(Node, 'textContent');
+      const local = get(Element, 'localName'), space = get(Element, 'namespaceURI'), attribute = fn(Element, 'getAttribute');
+      const shadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
+      const rect = fn(Element, 'getBoundingClientRect'), rects = fn(Element, 'getClientRects');
+      const query = fn(Element, 'querySelector'), scrollTo = fn(Element, 'scrollIntoView');
+      const borderX = get(Element, 'clientLeft'), borderY = get(Element, 'clientTop');
+      const offsetW = get(HTMLElement, 'offsetWidth'), offsetH = get(HTMLElement, 'offsetHeight'), editable = get(HTMLElement, 'isContentEditable');
+      const data = get(CharacterData, 'data'), assigned = fn(HTMLSlotElement, 'assignedNodes'), host = get(ShadowRoot, 'host');
+      const top = get(Document, 'documentElement'), windowOf = get(Document, 'defaultView');
+      const inputType = get(HTMLInputElement, 'type'), chosen = get(HTMLSelectElement, 'selectedOptions');
+      const values = {input: get(HTMLInputElement, 'value'), textarea: get(HTMLTextAreaElement, 'value'), select: get(HTMLSelectElement, 'value')};
+      const labels = {input: get(HTMLInputElement, 'labels'), textarea: get(HTMLTextAreaElement, 'labels'), select: get(HTMLSelectElement, 'labels')};
+      const documents = {iframe: get(HTMLIFrameElement, 'contentDocument'), frame: get(HTMLFrameElement, 'contentDocument')};
+      const of = (root, inDocument, inShadow) => type(root) === 9 ? inDocument(root) : inShadow(root);
+      const activeIn = root => of(root, get(Document, 'activeElement'), get(ShadowRoot, 'activeElement'));
+      const at = (root, x, y) => of(root, r => fn(Document, 'elementFromPoint')(r, x, y), r => fn(ShadowRoot, 'elementFromPoint')(r, x, y));
+      const byID = (root, id) => type(root) === 9 ? fn(Document, 'getElementById')(root, id)
+        : type(root) === 11 ? fn(DocumentFragment, 'getElementById')(root, id) : null;
+
+      // The HTML name, 'svg-a' for a link in a drawing, '' for the rest: an <input> made as SVG is not an input.
+      const tag = el => {
+        const s = space(el), n = local(el);
+        return s === 'http://www.w3.org/1999/xhtml' ? n : s === 'http://www.w3.org/2000/svg' && n === 'a' ? 'svg-a' : '';
+      };
+      const attr = (el, k) => (attribute(el, k) ?? '').slice(0, 4000);
+      const has = (el, k) => attribute(el, k) !== null;
+      const frameDocument = el => documents[tag(el)]?.(el) ?? null;
+
+      const clean = s => s.replace(/[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu, '')
+        .replace(/\p{Cs}/gu, '\uFFFD').replace(/[\p{Cc}\s]+/gu, ' ');
+      const cut = (s, n) => s.length <= n ? s : s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
+      const field = (s, n = 500) => cut(clean(String(s).trimStart().slice(0, 4 * n)).trim(), n);
+      const address = (url, from) => {
+        try {
+          const u = new URL(url, from);
+          return /^https?:$/.test(u.protocol) ? cut(u.origin + u.pathname, 2000) : cut(u.protocol, 40);
+        } catch { return ''; }
+      };
+
+      // The work of one call is bounded in elements and in time; what is over it is left out and reported as truncated.
+      let left = 50000, stopped = false;
+      const spend = () => {
+        if (--left < 0 || (left % 64 === 0 && performance.now() - START > 400)) stopped = true;
+        return !stopped;
+      };
+
+      // MARK: the tree as it is drawn: shadow roots, slots and same-origin frames in place.
+
+      const summaryOf = details => query(details, ':scope > summary');
+      const closed = el => tag(el) === 'details' && !has(el, 'open');
+      const children = el => {   // [first child to follow by nextSibling, or null; a list, or null]
+        const frame = frameDocument(el), root = shadow(el);
+        if (frame) return [null, [top(frame)].filter(Boolean)];
+        if (closed(el)) return [null, [summaryOf(el)].filter(Boolean)];
+        if (root) return [first(root), null];
+        const given = tag(el) === 'slot' ? assigned(el) : [];
+        return given.length ? [null, given] : [first(el), null];
+      };
+      const up = el => {
+        const p = slotOf(el) ?? parent(el);
+        if (!p || type(p) === 1) return p;
+        if (type(p) === 11) return 'host' in p ? host(p) : null;
+        return windowOf(p)?.frameElement ?? null;
+      };
+      const chain = el => { const out = []; for (let e = el; e; e = up(e)) out.push(e); return out; };
+
+      // null: neither it nor anything inside it is visible.
+      const look = el => {
+        const name = tag(el);
+        if (['script', 'style', 'noscript', 'template'].includes(name) || attr(el, 'aria-hidden') === 'true') return null;
+        const s = getComputedStyle(el);
+        if (s.display === 'none' || parseFloat(s.opacity) === 0) return null;
+        const r = rect(el), empty = !(r.width > 0 && r.height > 0);
+        const clips = s.display !== 'contents' && s.overflow !== 'visible' && name !== 'html' && name !== 'body';
+        return {
+          visible: s.visibility === 'visible', shown: s.visibility === 'visible' && !empty,
+          inline: s.display === 'inline' || s.display === 'contents',
+          open: !(empty && (clips || name in documents)) && s.contentVisibility !== 'hidden' && !(name in documents && s.visibility !== 'visible'),
+        };
+      };
+
+      const range = new Range();
+      const drawn = node => { fn(Range, 'selectNodeContents')(range, node); const r = fn(Range, 'getBoundingClientRect')(range); return r.width > 0 && r.height > 0; };
+
+      // Not recursive, so depth costs no stack. enter answers false to stay out, else what leave gets back.
+      const walk = (root, on) => {
+        const stack = [];
+        const visit = node => {
+          const t = type(node);
+          if ((t !== 1 && t !== 3) || !spend()) return;
+          if (t === 3) {
+            const raw = data(node), text = raw.trimStart();
+            if (text === '') on.text(' ', null);
+            else if (stack.at(-1)?.seen.visible && drawn(node)) on.text((text.length < raw.length ? ' ' : '') + text.slice(0, 2000), stack.at(-1));
+            return;
+          }
+          const seen = look(node);
+          if (!seen) return;
+          const token = on.enter(node, seen);
+          if (token === false) return;
+          const [node1, list] = seen.open ? children(node) : [null, null];
+          stack.push({node, seen, token, next: node1, list, i: 0});
+        };
+        visit(root);
+        while (stack.length && !stopped && !on.done?.()) {
+          const f = stack.at(-1);
+          const child = f.list ? f.list[f.i++] : f.next;
+          if (!child) { stack.pop(); on.leave(f.node, f.seen, f.token); continue; }
+          if (!f.list) f.next = next(child);
+          visit(child);
+        }
+      };
+
+      // The visible text of an element. whole: nothing was cut and no control in it was skipped over.
+      const content = el => {
+        let text = '';
+        const gap = seen => { if (!seen.inline) text += ' '; };
+        walk(el, {
+          done: () => text.length > 3000,
+          text: piece => { text += piece; },
+          enter: (e, seen) => {
+            gap(seen);
+            const name = tag(e), own = e === el ? '' : field(name === 'img' ? attr(e, 'alt') : attr(e, 'aria-label'));
+            if (name === 'br') text += ' ';
+            if (own && seen.shown) text += own;
+            return own || name in values || name in documents ? false : null;
+          },
+          leave: (e, seen) => gap(seen),
+        });
+        const out = clean(text).trim();
+        return {text: cut(out, 500), whole: out.length <= 500 && text.length <= 3000};
+      };
+
+      // MARK: what an element is
+
+      const BY_CONTENT = new Set(['button', 'link', 'heading', 'option', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'treeitem',
+        'checkbox', 'radio', 'switch', 'clickable']);
+      const ROLES = new Set([...BY_CONTENT, 'textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton']);
+      ROLES.delete('clickable');
+      const BUTTONS = ['button', 'submit', 'reset', 'image'], PICKERS = ['date', 'time', 'datetime-local', 'month', 'week', 'color'];
+      const INPUTS = {checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox', file: 'file', password: 'password',
+        ...Object.fromEntries(BUTTONS.map(k => [k, 'button'])), ...Object.fromEntries(PICKERS.map(k => [k, k === 'color' ? 'color' : 'date']))};
+      const isEditor = el => space(el) === 'http://www.w3.org/1999/xhtml' && has(el, 'contenteditable') && editable(el);
+
+      const role = el => {
+        const name = tag(el), kind = name === 'input' ? inputType(el) : '';
+        if (kind === 'hidden') return '';
+        if (kind === 'password') return 'password';
+        const given = attr(el, 'role').toLowerCase().split(/\s+/).find(r => ROLES.has(r));
+        if (given) return given;
+        if (name === 'input') return INPUTS[kind] ?? 'textbox';
+        if (name === 'textarea' || isEditor(el)) return 'textbox';
+        if (name === 'select') return has(el, 'multiple') ? 'listbox' : 'combobox';
+        if (name === 'button') return 'button';
+        if (name === 'summary') { const d = parent(el); return d && type(d) === 1 && tag(d) === 'details' && summaryOf(d) === el ? 'button' : ''; }
+        if ((name === 'a' || name === 'svg-a') && (has(el, 'href') || has(el, 'xlink:href'))) return 'link';
+        if (/^h[1-6]$/.test(name)) return 'heading';
+        if (name === 'img') return attr(el, 'alt').trim() ? 'image' : '';
+        if (name in documents) return frameDocument(el) ? '' : 'frame';
+        if (name === 'html' || name === 'body') return '';
+        return has(el, 'onclick') || /^\s*\d/.test(attr(el, 'tabindex')) ? 'clickable' : '';
+      };
+
+      const kind = el => {
+        const name = tag(el), r = role(el), t = name === 'input' ? inputType(el) : '';
+        if (name === 'input') return t === 'password' || t === 'file' ? t : PICKERS.includes(t) ? 'picker' : BUTTONS.includes(t) ? 'button'
+          : t === 'checkbox' || t === 'radio' ? 'toggle' : t === 'range' ? 'other' : 'text';
+        if (name === 'textarea' || isEditor(el)) return 'text';
+        if (name === 'select') return 'select';
+        if (name === 'button') return 'button';
+        if (name === 'a' && r) return 'link';
+        return r === 'button' || r === 'link' ? r : ['checkbox', 'radio', 'switch'].includes(r) ? 'toggle' : 'other';
+      };
+
+      const named = (el, r, inside) => {
+        const name = tag(el), t = name === 'input' ? inputType(el) : '';
+        const root = rootOf(el), ids = attr(el, 'aria-labelledby').split(/\s+/).filter(Boolean).slice(0, 10);
+        const join = els => field(els.map(e => field(attr(e, 'aria-label')) || content(e).text).join(' '));
+        return join(ids.map(id => byID(root, id)).filter(Boolean)) || field(attr(el, 'aria-label'))
+          || (labels[name] ? join([...(labels[name](el) ?? [])].slice(0, 10)) : '')
+          || (BUTTONS.includes(t) && t !== 'image' ? field(values.input(el)) || {submit: 'Submit', reset: 'Reset'}[t] || '' : '')
+          || (name === 'img' || t === 'image' ? field(attr(el, 'alt')) : '')
+          || inside || field(attr(el, 'title')) || field(attr(el, 'placeholder'));
+      };
+
+      // A field whose value is never read out: only whether it has one.
+      const isSecret = (el, t) => t === 'password'
+        || attr(el, 'autocomplete').toLowerCase().split(/\s+/).some(k => k === 'one-time-code' || k.startsWith('cc-') || k.endsWith('-password'));
+
+      const active = () => {
+        let el = activeIn(document);
+        for (;;) {
+          const root = el && (shadow(el) ?? frameDocument(el)), inner = root && activeIn(root);
+          if (!inner) break;
+          el = inner;
+        }
+        return el && !(['html', 'body'].includes(tag(el)) && !editable(el)) ? el : null;
+      };
+
+      const describe = (el, r, focused) => {
+        const name = tag(el), t = name === 'input' ? inputType(el) : '', editor = isEditor(el);
+        const inside = BY_CONTENT.has(r) && !(name in values) && !editor ? content(el) : null;
+        // A container that only reacts to clicks says what is in it by its own nodes.
+        const big = r === 'clickable' && (!inside.whole || inside.text.length > 100);
+        const label = named(el, r, big ? '' : inside?.text ?? '');
+        const o = {role: r, label: label || undefined};
+        if (inside && !big && inside.text !== label) o.text = inside.text || undefined;
+        if (r === 'frame') o.text = 'frame not read';
+        if (name in values && !BUTTONS.includes(t) && !['checkbox', 'radio'].includes(t)) {
+          if (isSecret(el, t)) o.filled = values[name](el) !== '';
+          else o.value = field(name === 'select' ? [...chosen(el)].slice(0, 50).map(e => clean(attr(e, 'label') || textOf(e))).join(', ') : values[name](el));
+        } else if (editor) {
+          const written = content(el);
+          o.value = written.text;
+          o.quiet = written.whole;
+        } else if (!(name in values)) {
+          o.value = field(attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow')) || undefined;
+        }
+        if (t === 'checkbox' || t === 'radio') o.checked = get(HTMLInputElement, 'checked')(el) && !get(HTMLInputElement, 'indeterminate')(el);
+        else if (has(el, 'aria-checked')) o.checked = attr(el, 'aria-checked') === 'true';
+        if (matches(el, ':disabled') || attr(el, 'aria-disabled') === 'true') o.disabled = true;
+        if (has(el, 'aria-expanded')) o.expanded = attr(el, 'aria-expanded') === 'true';
+        else if (name === 'summary' && r) o.expanded = !closed(parent(el));
+        if (el === focused) o.focused = true;
+        if (name === 'a' || name === 'svg-a') o.link = address(attribute(el, 'href') ?? attribute(el, 'xlink:href') ?? '', base(el)) || undefined;
+        o.quiet ??= !!inside && !big && inside.whole;
+        return o;
+      };
+
+      // MARK: snapshot
+
+      const STORE = Symbol.for('snapshots');   // a symbol: an element's id is a property of the window here too
+      const store = globalThis[STORE] ??= new Map();
+
+      const takeSnapshot = () => {
+        const nodes = [], els = [], focused = active();
+        let size = 0, depth = 0, quiet = 0, run = null, truncated = false;
+        const add = (el, node, depth) => {
+          size += JSON.stringify(node).length;
+          if (nodes.length >= max || size > 256 * 1024) { truncated = stopped = true; return false; }
+          els.push(el);
+          nodes.push({ref: `s${snapshot}:e${els.length}`, ...node, depth});
+          return true;
+        };
+        const flush = () => {
+          const text = run ? field(run.text) : '';
+          if (text) add(run.el, {role: 'text', text}, run.depth);
+          run = null;
+        };
+        const blocks = [];   // the nearest element around that is not inline: a text's ref is that one
+        walk(top(document), {
+          text: (piece, frame) => {
+            if (quiet) return;
+            if (frame) run ??= {el: blocks.at(-1) ?? frame.node, text: '', depth};
+            if (run && run.text.length < 3000) run.text += piece;
+          },
+          enter: (el, seen) => {
+            const name = tag(el), own = seen.shown ? role(el) : '', r = quiet && own === 'image' ? '' : own;
+            if (!seen.inline || r) flush();
+            if (name === 'br' && run) run.text += ' ';
+            const token = {block: !seen.inline, listed: false, quiet: false};
+            if (r) {
+              const {quiet: whole, ...node} = describe(el, r, focused);
+              if (stopped && nodes.length < max) { truncated = true; return false; }
+              if (!add(el, node, depth) || name in values || r === 'frame' || r === 'image') return false;
+              token.listed = true;
+              token.quiet = whole;
+            } else if (name in values) return false;
+            if (token.block) blocks.push(el);
+            if (token.listed) depth++;
+            if (token.quiet) quiet++;
+            return token;
+          },
+          leave: (el, seen, token) => {
+            if (token.block || token.listed) flush();
+            if (token.block) blocks.pop();
+            if (token.listed) depth--;
+            if (token.quiet) quiet--;
+          },
+        });
+        if (!truncated) flush();
+        store.set(snapshot, els);
+        // The reader decides which two are valid. A few more stay, for calls that run at once or end late.
+        for (const n of [...store.keys()].sort((a, b) => b - a).slice(4)) store.delete(n);
+        return {snapshot, address: address(location.href), title: field(get(Document, 'title')(document)), nodes, truncated: truncated || stopped};
+      };
+
+      // MARK: where an element is
+
+      // From a frame's own coordinates to those around it. A frame turned by CSS is not covered, a scaled one is.
+      const mapping = frame => {
+        const r = rect(frame), s = getComputedStyle(frame), sx = r.width / (offsetW(frame) || 1), sy = r.height / (offsetH(frame) || 1);
+        return {x: r.x + (borderX(frame) + parseFloat(s.paddingLeft)) * sx, y: r.y + (borderY(frame) + parseFloat(s.paddingTop)) * sy, sx, sy};
+      };
+      const toTop = (el, r) => {
+        let box = {x: r.x, y: r.y, width: r.width, height: r.height};
+        for (let f = windowOf(owner(el))?.frameElement; f; f = windowOf(owner(f))?.frameElement) {
+          const m = mapping(f);
+          box = {x: m.x + box.x * m.sx, y: m.y + box.y * m.sy, width: box.width * m.sx, height: box.height * m.sy};
+        }
+        return box;
+      };
+      const hit = (x, y) => {
+        let el = at(document, x, y);
+        for (;;) {
+          const root = el && shadow(el), frame = el && frameDocument(el);
+          let inner = null;
+          if (root) inner = at(root, x, y);
+          else if (frame) { const m = mapping(el); x = (x - m.x) / m.sx; y = (y - m.y) / m.sy; inner = at(frame, x, y); }
+          if (!inner || inner === el || !chain(inner).includes(el)) return el;
+          el = inner;
+        }
+      };
+
+      const probe = (el, around) => {
+        const visible = around.every((e, i) => {
+          const seen = look(e), inner = around[i - 1];
+          return seen && (i === 0 ? seen.shown : seen.open && !(closed(e) && summaryOf(e) !== inner));
+        });
+        if (!visible) return {state: 'hidden'};
+        const box = toTop(el, rect(el)), parts = [...rects(el)].slice(0, 4).map(r => toTop(el, r));
+        const clip = r => {
+          const x = Math.max(r.x, 0), y = Math.max(r.y, 0);
+          return {x, y, width: Math.min(r.x + r.width, innerWidth) - x, height: Math.min(r.y + r.height, innerHeight) - y};
+        };
+        const spots = [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.1, .1], [.9, .1], [.1, .9], [.9, .9]];
+        const inBox = clip(box), points = [[inBox, .5, .5], ...parts.map(r => [clip(r), .5, .5]), ...spots.map(s => [inBox, ...s])];
+        let over = null;
+        for (const [r, fx, fy] of points) {
+          if (!(r.width > 0 && r.height > 0)) continue;
+          const x = r.x + r.width * fx, y = r.y + r.height * fy, there = hit(x, y);
+          if (there && chain(there).includes(el)) {
+            const v = visualViewport, k = v.scale;
+            return {state: 'found', kind: kind(el), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
+              pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
+          }
+          if (there && !around.includes(there)) over ??= there;
+        }
+        if (!over) return {state: 'hidden'};
+        // Named by the nearest thing around the hit that has a role and is not also around the element.
+        const own = chain(over).filter(e => !around.includes(e));
+        const dialog = e => tag(e) === 'dialog' || ['dialog', 'alertdialog'].includes(attr(e, 'role'));
+        const thing = own.find(e => role(e) || dialog(e)) ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : 'other');
+        return {state: 'covered', role: r, label: named(thing, r, content(thing).text)};
+      };
+
+      if (op === 'snapshot') return JSON.stringify(takeSnapshot());
+      const el = store.get(snapshot)?.[element - 1];
+      if (!el) return 'stale';
+      const around = chain(el);
+      if (around.at(-1) !== top(document)) return JSON.stringify({state: 'replaced'});
+      if (op === 'focused') { const a = active(); return JSON.stringify({state: a && chain(a).includes(el) ? 'focused' : 'not focused'}); }
+      let place = probe(el, around);
+      if (scroll && place.state !== 'found') {
+        scrollTo(el, {block: 'center', inline: 'center', behavior: 'instant'});
+        place = probe(el, around);
+      }
+      return JSON.stringify(place);
+    } catch { return 'failed'; }
+    """#
+}

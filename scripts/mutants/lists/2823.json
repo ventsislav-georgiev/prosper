@@ -1,0 +1,20 @@
+{
+ "entry": 2823,
+ "filter": "WebReaderSnapshotTests|WebReaderPlaceTests",
+ "mutants": [
+  {"name": "old_snapshots_stay_valid", "file": "app/Sources/ProsperWebBlock/WebReader.swift", "old": ".sorted().suffix(2))", "new": ".sorted().suffix(3))", "expect": "killed"},
+  {"name": "one_measurement_is_enough", "file": "app/Sources/ProsperWebBlock/WebReader.swift", "old": "if Self.agree(first, second) { return second }", "new": "if Self.agree(second, second) { return second }", "expect": "killed"},
+  {"name": "zoom_ignored", "file": "app/Sources/ProsperWebBlock/WebReader.swift", "old": "guard let zoom = view?.pageZoom else { return .failure(.stale) }", "new": "guard view != nil else { return .failure(.stale) }; let zoom: CGFloat = 1", "expect": "killed"},
+  {"name": "reply_not_cut_to_size", "file": "app/Sources/ProsperWebBlock/WebReader.swift", "old": "guard left >= 0 else {", "new": "guard left >= -byteLimit else {", "expect": "killed"},
+  {"name": "reader_holds_the_view", "file": "app/Sources/ProsperWebBlock/WebReader.swift", "old": "private weak var view: WKWebView?", "new": "private var view: WKWebView?", "expect": "killed"},
+  {"name": "secret_value_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (isSecret(el, t)) o.filled", "new": "if (isSecret(el, t) && t !== 'password') o.filled", "expect": "killed"},
+  {"name": "one_time_code_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "k === 'one-time-code' || ", "new": "", "expect": "killed"},
+  {"name": "aria_hidden_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": " || attr(el, 'aria-hidden') === 'true') return null;", "new": ") return null;", "expect": "killed"},
+  {"name": "transparent_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": " || parseFloat(s.opacity) === 0) return null;", "new": ") return null;", "expect": "killed"},
+  {"name": "link_keeps_its_query", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "u.origin + u.pathname", "new": "u.origin + u.pathname + u.search", "expect": "killed"},
+  {"name": "only_the_middle_is_tried", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const spots = [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.1, .1], [.9, .1], [.1, .9], [.9, .9]];", "new": "const spots = [[.5, .5]];", "expect": "killed"},
+  {"name": "cover_not_checked", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (there && chain(there).includes(el)) {", "new": "if (there) {", "expect": "killed"},
+  {"name": "work_not_bounded", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (--left < 0 || (left % 64 === 0 && performance.now() - START > 400)) stopped = true;", "new": "--left;", "expect": "killed"},
+  {"name": "properties_read_off_the_node", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "return o => Reflect.apply(f, o, []); };", "new": "return o => o[k]; };", "expect": "killed"}
+ ]
+}
