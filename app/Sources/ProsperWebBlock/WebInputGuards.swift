@@ -93,7 +93,7 @@ import WebKit
 
     /// WebKit answers Tab at the page's last field by asking the window for the next key view.
     static func tabIsOut(in window: NSWindow) -> Bool {
-        acting.allObjects.contains { g in g.view?.window === window && g.sent.contains { $0.downIsOut && $0.down?.keyCode == 48 } }
+        acting.allObjects.contains { g in g.view?.realWindow === window && g.sent.contains { $0.downIsOut && $0.down?.keyCode == 48 } }
     }
     private static let acting = NSHashTable<WebInputGuards>.weakObjects()
 }
@@ -112,22 +112,19 @@ private final class WebCommandSink: NSResponder {
 /// The window a web view names while WebKit is told that it has focus. WebKit asks "is the first responder of my window
 /// this view", once in a later turn. Only the view gives this answer: the real window, which routes the person's keys,
 /// never does. Never shown.
-final class WebStandInWindow: NSWindow {
+final class WebStandInWindow: WebPickerNet {
     private weak var told: NSView?
-    private weak var real: NSWindow?
     /// False during the call itself: WebKit would switch on secure input for a password field, and nothing switches it off.
     var saysKey = false
 
-    convenience init(for view: NSView, in real: NSWindow) {
-        self.init(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
-        isReleasedWhenClosed = false
-        (told, self.real) = (view, real)
+    convenience init(for view: NSView, in real: NSWindow, caught: @escaping @MainActor (String) -> Void = { _ in }) {
+        self.init(over: real, caught: caught)
+        told = view
     }
     override var firstResponder: NSResponder? { told }
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool { false }
-    override var isKeyWindow: Bool { saysKey && real?.isKeyWindow == true }
-    override var isVisible: Bool { real?.isVisible ?? false }
-    override var occlusionState: NSWindow.OcclusionState { real?.occlusionState ?? [] }
+    override var isKeyWindow: Bool { saysKey && super.isKeyWindow }
+    override var attachedSheet: NSWindow? { nil }
 }
 
 /// What the view has no public call for: the person composes text (an input method, an accent), pastes or drops
@@ -139,6 +136,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         const tell = text => webkit.messageHandlers.news.postMessage(text);
         window.addEventListener('compositionstart', e => { if (e.isTrusted) tell('composing'); }, true);
         window.addEventListener('compositionend', e => { if (e.isTrusted) tell('composed'); }, true);
+        for (const name of ['mouseup', 'keyup']) window.addEventListener(name, e => { if (e.isTrusted) tell(name); }, true);
         for (const name of ['paste', 'drop']) window.addEventListener(name, e => { if (e.isTrusted) tell('used'); }, true);
         if (window === top) {
           tell('document');
@@ -154,6 +152,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         case "document": input.documentChanged()
         case "composing": input.composition(true)
         case "used": input.personDid()
+        case let name? where name == "mouseup" || name == "keyup": input.answered(name)
         default: input.composition(false)
         }
     }

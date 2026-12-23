@@ -31,13 +31,36 @@ import WebKit
     /// The person uses the web view.
     var hasKeyboard: Bool { (super.window?.firstResponder as? NSView)?.isDescendant(of: self) == true }
 
-    package override var window: NSWindow? { standIn ?? super.window }
+    package override var window: NSWindow? {
+        guard let real = super.window else { return nil }
+        return standIn ?? net ?? real
+    }
+
+    /// The window the view is in. `window` is what WebKit is told.
+    package var realWindow: NSWindow? { super.window }
+
+    // MARK: no picker for an agent (#2844)
+
+    private var net: WebPickerNet?
+    var hasNet: Bool { net != nil }
+
+    func raiseNet(_ caught: @escaping @MainActor (String) -> Void) {
+        guard let real = super.window else { return }
+        if net == nil { net = WebPickerNet(over: real, caught: caught) }
+    }
+
+    func dropNet() { net = nil }
+
+    package override func viewWillMove(toWindow new: NSWindow?) {
+        if let new { net?.follow(new) }
+        super.viewWillMove(toWindow: new)
+    }
 
     /// Tells WebKit that it has focus while the first responder stays where it is, so the page gets focus and blur. Once,
     /// until the person used the view and left it. True: call `told()` a little later.
     func tell() -> Bool {
         guard !knowsFocus, !hasKeyboard, let real = super.window else { return false }
-        let window = WebStandInWindow(for: self, in: real)
+        let window = WebStandInWindow(for: self, in: real) { [weak self] in self?.input.took($0) }
         (standIn, knowsFocus) = (window, true)
         _ = super.becomeFirstResponder()
         window.saysKey = true
@@ -277,6 +300,7 @@ import WebKit
     /// WebKit sends loopback past every proxy: a page that hangs in a script can use it until its view goes.
     private func end(_ why: String) {
         view.guardian.block = nil
+        view.input.dropNet()
         committed = nil
         view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
         settle(.failed(why))

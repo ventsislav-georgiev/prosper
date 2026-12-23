@@ -1,0 +1,27 @@
+{
+  "entry": 2844,
+  "filter": "WebPickerNetTests",
+  "mutants": [
+    {"name": "m1_the_real_window_gets_the_picker", "file": "app/Sources/ProsperWebBlock/WebPickerNet.swift",
+     "old": "{ caught?(\"window\") }", "new": "{ caught?(\"window\"); real?.addChildWindow(childWin, ordered: place) }",
+     "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the row's window counts a child and shows none"},
+    {"name": "m2_the_color_well_gets_a_drawn_place", "file": "app/Sources/ProsperWebBlock/WebPickerNet.swift",
+     "old": "get { shelf?.contentView ?? super.contentView }", "new": "get { real?.contentView ?? super.contentView }",
+     "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the row's well opens no popover"},
+    {"name": "m3_webkit_never_hears_of_the_end", "file": "app/Sources/ProsperWebBlock/WebPickerNet.swift",
+     "old": "            (subview as? any NSPopoverDelegate)?.popoverDidClose?(Notification(name: NSPopover.didCloseNotification))\n", "new": "            _ = subview\n",
+     "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the person's own click on that field would open nothing"},
+    {"name": "m4_the_time_starts_at_the_click", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "raiseNet(until: type == .leftMouseUp ? \"mouseup\" : nil)", "new": "raiseNet()",
+     "expect": "killed", "filter": "WebPickerNetTests/testTheTimeStartsWhenTheHangingPageGetsTheEvent", "note": "a page that hangs longer than the time gets the click after it"},
+    {"name": "m5_the_window_counts_as_open", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            if let self, let view { endPicker(view) }\n", "new": "            _ = self\n",
+     "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the person's click on that text field would show no suggestions"},
+    {"name": "m6_the_release_leaves_a_net", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        dropNet()   // the release put it up again\n", "new": "",
+     "expect": "killed", "filter": "WebPickerNetTests/testThePersonComesWhileTheAgentsButtonIsDown", "note": "the person's own click would open nothing"},
+    {"name": "m7_the_page_misses_the_key_window", "file": "app/Sources/ProsperWebBlock/WebPickerNet.swift",
+     "old": "override var attachedSheet: NSWindow? { real }", "new": "override var attachedSheet: NSWindow? { nil }",
+     "expect": "killed", "filter": "WebPickerNetTests/testThePageWorksWhileTheNetIsUp", "note": "WebKit drops the news of a window that is not the view's"}
+  ]
+}

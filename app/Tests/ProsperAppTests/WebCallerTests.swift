@@ -97,6 +97,75 @@ import XCTest
         XCTAssertTrue(empty, "the block took the next command")
     }
 
+    /// #2844, from QA: the caller leaves while the button is down. The button gets no click (the page around it does: the release is beside it) and nothing stays pressed.
+    func testNoClickAfterTheCallerWentWithTheButtonDown() async throws {
+        let key = EngineSettings.Key.agentControlEnabled
+        EngineHost.current.defaults.removeObject(forKey: key)
+        let site = WebTestSite(), local = try server(site), proxy = try server(site), b = blocks(proxy.proxy), host = CallerHost()
+        site.page("/page", """
+        <!doctype html><meta charset=utf-8><title>form</title><button id=b aria-label=Greet style="width:200px;height:60px">x</button>
+        <script>var L=[];for(const t of ['mousedown','mouseup','click'])addEventListener(t,e=>L.push(t+'@'+(e.target.id||'page')),true)</script>
+        """)
+        let commands = WebBlockCommands(blocks: b, host: host)
+        var r = ControlRegistry()
+        commands.register(into: &r)
+        let server = ControlServer(path: tempDir("webcall").appendingPathComponent("c.sock").path, registry: r), path = server.path
+        XCTAssertTrue(server.start())
+        addTeardownBlock { @MainActor in
+            server.stop()
+            b.closeAll()
+            withExtendedLifetime(host) {}
+        }
+        let opened = try await send(path, "web.open", ["url": local.url("/page")])
+        guard case .string(let id)? = opened["block"] else { return XCTFail("no block in \(opened)") }
+        let owner = try XCTUnwrap(commands.owners[id]), view = try XCTUnwrap(b.view(for: owner.id) as? WebBlockView)
+        let window = InputWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(view)
+        view.input.guards.add = { _ in NSObject() }
+        view.input.guards.remove = { _ in }
+        view.input.buttons = { 0 }
+        view.input.now = { ContinuousClock.now + .seconds(60) }
+        func ref() async throws -> String {
+            guard case .array(let nodes)? = try await send(path, "web.snapshot", ["block": id])["nodes"] else { return "none" }
+            return nodes.compactMap { node -> String? in
+                guard case .object(let o) = node, o["label"] == .string("Greet"), case .string(let ref)? = o["ref"] else { return nil }
+                return ref
+            }.first ?? "none"
+        }
+
+        let click = try line("web.click", ["block": id, "ref": await ref()]), usual = view.input.pause
+        let caller = WebBox<Int32?>(nil), left = WebBox(false)
+        view.input.pause = { time in
+            if view.input.pressed, !left.value {
+                while caller.value == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                guard let fd = caller.value ?? nil else { return }
+                left.value = true
+                Darwin.close(fd)
+                // The server sees the closed socket on another thread.
+                let end = ContinuousClock.now + .seconds(5)
+                while !Task.isCancelled, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(5)) }
+            }
+            await usual(time)
+        }
+        caller.value = await Task.detached { Self.dial(path, click) }.value
+        _ = try XCTUnwrap(caller.value)
+        let over = await until { left.value && owner.running == nil }
+        XCTAssertTrue(over, "the caller left while the button was down, and the block is free")
+        XCTAssertFalse(view.input.pressed, "nothing stays pressed")
+        await settle()
+        let seen = await js(view, "L.join()")
+        XCTAssertTrue(seen.hasPrefix("mousedown@b"), seen)
+        XCTAssertFalse(seen.contains("click@b"), seen)
+
+        view.input.pause = usual
+        _ = await js(view, "(L=[],1)")
+        let next = try await send(path, "web.click", ["block": id, "ref": await ref()])
+        XCTAssertEqual(next["done"], .bool(true), "\(next)")
+        let whole = await until(.seconds(5)) { await self.js(view, "L.join()") == "mousedown@b,mouseup@b,click@b" }
+        XCTAssertTrue(whole, "the next click works")
+    }
+
     /// The caller closes its side with no byte, half a head and half a body sent: the test server closes its own then.
     func testTheTestServerClosesAConnectionThatEndsEarly() async throws {
         let port = try server().port

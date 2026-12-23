@@ -76,7 +76,7 @@ extension WebBlockCommands {
     // MARK: steps
 
     private func checkFree(_ page: WebPage) throws {
-        if page.view.window == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
+        if page.view.realWindow == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
         if page.input.isBusy { throw Self.busy("the person uses the page") }
     }
 
@@ -182,7 +182,7 @@ extension WebBlockCommands {
 extension WebPage {
     /// The person can see it, as far as macOS tells.
     var isOnScreen: Bool {
-        guard let window = view.window else { return false }
+        guard let window = view.realWindow else { return false }
         return window.isVisible && window.occlusionState.contains(.visible) && !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
     }
 }

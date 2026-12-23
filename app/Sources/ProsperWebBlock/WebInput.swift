@@ -98,9 +98,14 @@ enum WebStroke {
     /// the keyboard. No view can refuse that alone: the window may ask one of WebKit's own subviews for the next one. A
     /// change of the app's own in those milliseconds is refused too, unless it says that the person asked.
     package static func mayTakeKeyboard(_ responder: NSResponder?, personAsked: Bool) -> Bool {
-        if personAsked { return true }
         var view = responder as? NSView
-        if let window = view?.window, WebInputGuards.tabIsOut(in: window) { return false }
+        if personAsked {
+            while let v = view, !(v is WebBlockView) { view = v.superview }
+            // AppKit gives the keyboard only to a view that names this window.
+            (view as? WebBlockView)?.input.dropNet()
+            return true
+        }
+        if let window = (view as? WebBlockView)?.realWindow ?? view?.window, WebInputGuards.tabIsOut(in: window) { return false }
         while let v = view, !(v is WebBlockView) { view = v.superview }
         return view == nil
     }
@@ -221,27 +226,29 @@ enum WebStroke {
 
     private func begin() -> WebInputResult? {
         guard !ended, let view else { return .gone }
-        if view.window == nil { return .refused("the page is in no window") }
+        if view.realWindow == nil { return .refused("the page is in no window") }
         if isBusy { return .busy }
         (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
         guards.begin(view)
+        raiseNet()
         return nil
     }
 
     /// nil: the next step may go.
     private func stopped() -> WebInputResult? {
-        if ended || view?.window == nil || documents != startDocuments { return .gone }
+        if ended || view?.realWindow == nil || documents != startDocuments { return .gone }
         return events != startEvents || Task.isCancelled ? .interrupted(sent: sent) : nil
     }
 
     // MARK: events
 
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint) {
-        guard let view, let window = view.window,
+        guard let view, let window = view.realWindow,
               let e = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                                          eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0)
         else { return }
+        raiseNet(until: type == .leftMouseUp ? "mouseup" : nil)
         guards.arm(view)
         guards.sending = e
         switch type {
@@ -260,7 +267,7 @@ enum WebStroke {
     }
 
     private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) {
-        guard let view, let number = view.window?.windowNumber else { return }
+        guard let view, let number = view.realWindow?.windowNumber else { return }
         guards.arm(view)
         autoreleasepool {
             func event(_ type: NSEvent.EventType) -> NSEvent? {
@@ -269,6 +276,7 @@ enum WebStroke {
                                  charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
             }
             guard let down = event(.keyDown), let up = event(.keyUp) else { return }
+            raiseNet(until: "keyup")
             guards.sent.append(.init(down: down, up: up))
             view.keyDown(with: down)
             view.keyUp(with: up)
@@ -279,6 +287,62 @@ enum WebStroke {
         guard let view else { return }
         guards.arm(view)
         (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    // MARK: no picker on the person's screen (#2844)
+
+    /// A page that got a click or key may use it for 5.4 to 5.8 s (measured on macOS 27.2).
+    static let netTime: Duration = .seconds(7)
+    /// The wait for that time; the tests hold or end it here.
+    var netWait: @MainActor () async -> Void = { try? await Task.sleep(for: WebInput.netTime) }
+    /// "window" (a date, a time or suggestions) or "color", for each picker the net took. For the tests.
+    private(set) var caught: [String] = []
+    /// The event of the agent whose arrival in the page starts the time: a page that hangs gets it when it goes on.
+    private var netAwaits: String?
+    private var netClock: Task<Void, Never>?
+
+    /// WebKit still counts a window it could not show as open, and only updates it at the person's next click on that field.
+    /// The start of a live resize is the one public call that makes it end its pickers at once.
+    var endPicker: @MainActor (WebBlockView) -> Void = { $0.viewWillStartLiveResize(); $0.viewDidEndLiveResize() }
+
+    func took(_ kind: String) {
+        caught.append(kind)
+        guard kind == "window" else { return }   // the well hears of its end itself
+        Task { [weak self] in   // WebKit is in the middle of its own call
+            if let self, let view { endPicker(view) }
+        }
+    }
+
+    /// Up before every event of the agent, so that nothing the page opens with it gets on the screen.
+    private func raiseNet(until event: String? = nil) {
+        view?.raiseNet { [weak self] kind in self?.took(kind) }
+        netAwaits = event
+        startNetClock()
+    }
+
+    private func startNetClock() {
+        netClock?.cancel()
+        let wait = netWait
+        netClock = Task { [weak self] in
+            await wait()
+            if Task.isCancelled { return }
+            if let self, netAwaits == nil { dropNet() }
+        }
+    }
+
+    /// The page got this event, or another document came. Until then the net stays, however long that takes; an event that
+    /// ends where no script of ours runs leaves it up until the person's first event.
+    func answered(_ event: String) {
+        guard view?.hasNet == true, event == "document" || event == netAwaits else { return }
+        netAwaits = nil
+        startNetClock()
+    }
+
+    /// Before WebKit gets an event of the person, whose own click opens every picker; and at the end of the page.
+    func dropNet() {
+        netClock?.cancel()
+        (netClock, netAwaits) = (nil, nil)
+        view?.dropNet()
     }
 
     // MARK: from the view and the block
@@ -293,6 +357,7 @@ enum WebStroke {
         default: break
         }
         release()   // first, or it would end the person's own press
+        dropNet()   // the release put it up again
     }
 
     func composition(_ on: Bool) {
@@ -303,6 +368,7 @@ enum WebStroke {
     func personDid() {
         events += 1
         last = now()
+        dropNet()
     }
 
     /// A composition whose frame the page removed reports no end.
@@ -312,11 +378,13 @@ enum WebStroke {
     func documentChanged() {
         documents += 1
         composing = false
+        answered("document")
     }
 
     /// WebKit forgets its queue with the page process, so no event comes back.
     func processEnded() {
         crashed = true
         guards.lift()
+        dropNet()
     }
 }

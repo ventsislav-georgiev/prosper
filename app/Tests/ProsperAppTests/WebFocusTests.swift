@@ -139,6 +139,8 @@ import XCTest
     <iframe id=fr src=/inner></iframe><iframe id=frx src="OTHER/inner"></iframe>
     <object id=ob type="text/html" data=/inner width=200 height=60></object><object id=obx type="text/html" data="OTHER/inner" width=200 height=60></object>
     <embed id=em type="text/html" src=/inner width=200 height=60>
+    <div id=so><button id=sob>B</button><input id=soi type=button value=B><span><button id=sod>B</button></span><a id=soa href=#>A</a></div>
+    <div id=sc><button id=scb>B</button></div><div id=sw><button id=swb>B</button></div><div id=st><button id=stb>B</button></div>
     """
     private static let roots = """
     root(ropen,'open',`\(list)<input id=t>`);root(rclosed,'closed',`\(list)`);root(mine,'closed',`\(list)`);root(dates,'closed','<input id=x type=date>');
@@ -146,6 +148,8 @@ import XCTest
     root(outer,'open','<div id=in></div>');R.nested=root(R.outer.getElementById('in'),'closed',`\(list)`);
     {const r=deleg.attachShadow({mode:'closed',delegatesFocus:true});refuse(r);r.innerHTML=`\(list)`;R.deleg=r}
     root(hosttab,'closed',`\(list)<input id=t>`);
+    root(so,'open','<input type=color id=x><label for=x><slot></slot></label>');root(sc,'closed','<input type=color id=x><label for=x><slot></slot></label>');
+    root(sw,'open','<label><slot></slot><input type=date id=x></label>');root(st,'open','<input id=x><label for=x><slot></slot></label>');
     """
     private static let rows = [
         Row("nothing", "t.focus(),t.blur()", false), Row("text", "t.focus()", false), Row("number", "num.focus()", false), Row("text with a datalist", "listed.focus()", false),
@@ -171,6 +175,12 @@ import XCTest
         Row("frame of another origin", "frx.focus()", true),
         Row("list in an object", "ob.contentDocument.getElementById('x').focus()", true), Row("text in an object", "ob.contentDocument.getElementById('t').focus()", false),
         Row("object of another origin", "obx.focus()", true),
+        // #2844: the component's label passes the click of a button in its slot on; that of a link stays.
+        Row("button in a slot in a colour's label", "sob.focus()", true), Row("button input in that slot", "soi.focus()", true),
+        Row("button deeper in that slot", "sod.focus()", true), Row("link in that slot", "soa.focus()", false),
+        Row("button in a slot in a label around a date", "swb.focus()", true), Row("button in a slot in a text field's label", "stb.focus()", false),
+        // macOS 15 to 26 shows neither the slot nor the label.
+        Row("button in a slot in a colour's label, closed root", "scb.focus()", true, old: false),
         // An embed gives no document, so its text field counts too.
         Row("list in an embed", "window[4].document.getElementById('x').focus()", true),
     ]

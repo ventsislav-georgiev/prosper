@@ -6,8 +6,15 @@ import XCTest
 /// A window as #2791's pane will have it: it asks the engine before the web view may take the keyboard. Never shown.
 @MainActor final class InputWindow: NSWindow {
     var personAsks = false, refused = 0
+    /// Child windows it was asked to show. It shows none: #2844.
+    var children = 0
+    /// What it says about itself, for a row.
+    var saysVisible = false, saysKey = false
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    override var isVisible: Bool { saysVisible || super.isVisible }
+    override var isKeyWindow: Bool { saysKey || super.isKeyWindow }
+    override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) { children += 1 }
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         guard WebInput.mayTakeKeyboard(responder, personAsked: personAsks) else { refused += 1; return false }
         return super.makeFirstResponder(responder)
@@ -499,13 +506,14 @@ import XCTest
         var told = 0
         r.during = {
             XCTAssertTrue(r.window.firstResponder === r.recorder)
-            if view.window !== r.window { told += 1 }
+            if view.window?.firstResponder === view { told += 1 }
         }
         let point = await center(r, "i")
         assertDone(await r.input.click(at: point))
         assertDone(await r.input.click(at: point))
         XCTAssertEqual(told, 1, "once")
-        XCTAssertTrue(view.window === r.window)
+        XCTAssertTrue(view.window?.firstResponder === r.recorder)
+        XCTAssertTrue(view.realWindow === r.window)
         r.assertClean()
     }
 

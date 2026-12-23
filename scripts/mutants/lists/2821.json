@@ -49,7 +49,7 @@
      "old": "            // Every time: the key before, or the page, may have moved the focus.\n", "new": "            if replacing, sent == 0 { selectField(emptying: false) }\n",
      "expect": "killed", "filter": "WebInputTests/testWhatHappensWhileTheQuestionRuns", "note": "a letter of the person would replace the field's text"},
     {"name": "m16_a_text_field_counts_as_a_picker", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
-     "old": "return ['date', 'time',", "new": "return ['text', 'date', 'time',",
+     "old": "return PANELS.includes(type(el))", "new": "return type(el) === 'text' || PANELS.includes(type(el))",
      "expect": "killed", "filter": "WebCommandsTests/testKeysFollowTheFocusToAnotherTextField", "note": "the focus may move to another text field"},
     {"name": "m17_closed_roots_stay_hidden", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
      "old": "configuration.allowAccessingClosedShadowRoots = true", "new": "configuration.allowAccessingClosedShadowRoots = false",

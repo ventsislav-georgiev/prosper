@@ -30,18 +30,42 @@ import WebKit
     const get = (type, name, on) => Object.getOwnPropertyDescriptor(type.prototype, name).get.call(on);
     const attribute = (el, name) => Element.prototype.getAttribute.call(el, name);
     const HOSTS = \(WebReaderScript.hosts);
+    const PANELS = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'file'], BUTTONS = ['button', 'submit', 'reset', 'image'];
+    const type = el => get(HTMLInputElement, 'type', el), local = el => get(Element, 'localName', el), parent = el => get(Node, 'parentNode', el);
+    // WebKit names no slot of a closed root, so that one is looked up from the slot's side.
+    const slotOf = el => {
+      const own = get(Element, 'assignedSlot', el), around = own ? null : parent(el);
+      const root = around && get(Node, 'nodeType', around) === 1 && HOSTS.test(local(around)) ? get(Element, 'shadowRoot', around) : null;
+      if (!root) return own;
+      return [...DocumentFragment.prototype.querySelectorAll.call(root, 'slot')].find(s => HTMLSlotElement.prototype.assignedNodes.call(s).includes(el)) ?? null;
+    };
+    // A page's button in a slot: WebKit passes its click, a key's too, on to the control of a label in the component's root.
+    const passesOn = button => {
+      const own = Node.prototype.getRootNode.call(button);
+      for (let e = button; e;) {
+        const p = slotOf(e) ?? parent(e), kind = p && get(Node, 'nodeType', p);
+        if (kind === 11) { e = 'host' in p ? get(ShadowRoot, 'host', p) : null; continue; }
+        if (kind !== 1) return false;
+        e = p;
+        if (local(e) !== 'label' || Node.prototype.getRootNode.call(e) === own) continue;
+        const control = get(HTMLLabelElement, 'control', e), name = control && local(control);
+        if (name === 'select' || (name === 'input' && PANELS.includes(type(control)))) return true;
+      }
+      return false;
+    };
     try {
       let el = get(Document, 'activeElement', document);
       while (el) {
         const name = get(Element, 'localName', el), root = HOSTS.test(name) ? get(Element, 'shadowRoot', el) : null;
         if (name === 'select') return true;
         if (name === 'input') {
-          return ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'file'].includes(get(HTMLInputElement, 'type', el));
+          return PANELS.includes(type(el)) || (BUTTONS.includes(type(el)) && passesOn(el));
         }
+        if (name === 'button') return passesOn(el);
         if (['iframe', 'frame', 'object', 'embed'].includes(name)) {
           // An embed never gives its document away.
-          const type = name === 'iframe' ? HTMLIFrameElement : name === 'frame' ? HTMLFrameElement : name === 'object' ? HTMLObjectElement : null;
-          const inner = type && get(type, 'contentDocument', el);
+          const frame = name === 'iframe' ? HTMLIFrameElement : name === 'frame' ? HTMLFrameElement : name === 'object' ? HTMLObjectElement : null;
+          const inner = frame && get(frame, 'contentDocument', el);
           if (!inner) return true;
           el = get(Document, 'activeElement', inner);
         } else if (root) {
