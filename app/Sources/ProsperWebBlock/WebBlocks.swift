@@ -73,6 +73,9 @@ public struct WebBlockState: Equatable, Sendable {
     /// The tests hold a start here.
     package var startProxy: @MainActor (WebProxy) async throws -> WebProxy.Endpoint = { try await $0.start() }
     package var openFiles = WebOpenFiles.live
+    /// #2835: told of every `close`, also of an id that has no block (its load failed), and with nil of `closeAll`. For the
+    /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
+    package var onClose: @MainActor (String?) -> Void = { _ in }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
@@ -125,7 +128,7 @@ public struct WebBlockState: Equatable, Sendable {
             if case .refused(let reason) = address { return .refused(reason) }
             return .refused("not an address")
         }
-        if opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { close(id) }
+        if opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
         openCount += 1
         let mine = openCount
         opening[id] = mine
@@ -159,7 +162,7 @@ public struct WebBlockState: Equatable, Sendable {
             blocks[id] = block
         }
         let state = await block.load(target, within: loadLimit)
-        if state != .loaded, blocks[id] === block { close(id) }
+        if state != .loaded, blocks[id] === block { end(id) }
         note("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : "failed")")
         return state
     }
@@ -181,13 +184,19 @@ public struct WebBlockState: Equatable, Sendable {
 
     /// Ends the block's page and any open that runs for it.
     public func close(_ id: String) {
+        end(id)
+        onClose(id)
+    }
+
+    private func end(_ id: String) {
         opening[id] = nil
         blocks.removeValue(forKey: id)?.close()
     }
 
     /// Also stops the proxy; the next open starts a new one.
     public func closeAll() {
-        for id in Set(blocks.keys).union(opening.keys) { close(id) }
+        for id in ids { end(id) }
+        onClose(nil)
         strictCheck.stop()
         run?.proxy.stop()
         run = nil

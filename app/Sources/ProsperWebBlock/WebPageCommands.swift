@@ -8,7 +8,7 @@ extension WebBlockCommands {
     func snapshot(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let max = args.number("max") ?? 500
         guard (1...2000).contains(max), max == max.rounded() else { throw ControlError("max is a whole number from 1 to 2000", code: "invalid") }
-        return try await onPage(registry) { page in
+        return try await onPage(registry, args) { page in
             let answer = await page.reader.snapshot(max: Int(max))
             try self.check(page)
             switch answer {
@@ -25,7 +25,7 @@ extension WebBlockCommands {
 
     func click(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let ref = args.string("ref") ?? ""
-        return try await onPage(registry) { page in
+        return try await onPage(registry, args) { page in
             try self.checkFree(page)
             let (point, kind) = try await self.locate(ref, page)
             switch kind {
@@ -43,10 +43,13 @@ extension WebBlockCommands {
         let ref = args.string("ref"), text = args.string("text"), replace = args.bool("replace") == true, asKeys = args.bool("keys") == true
         let key = args.string("key").flatMap { name in WebKey.allCases.first { "\($0)" == name } }
         if let text, text.utf8.count > WebInput.limit { throw ControlError("the text is longer than 16 KB", code: "too_large") }
+        if let text, asKeys, text.utf8.count > Self.keysLimit {
+            throw ControlError("with keys: true the text is at most 4 KB: send it in parts, or without keys", code: "too_large")
+        }
         if replace, text == nil { throw ControlError("replace needs a text; an empty one empties the field", code: "invalid") }
         if text != nil, ref == nil { throw ControlError("text needs the ref of a field", code: "invalid") }
         if key == nil, text == nil || (text == "" && !replace) { throw ControlError("give a text, a key or both", code: "invalid") }
-        return try await onPage(registry) { page in
+        return try await onPage(registry, args) { page in
             try self.checkFree(page)
             var sent: Int?
             if let ref {

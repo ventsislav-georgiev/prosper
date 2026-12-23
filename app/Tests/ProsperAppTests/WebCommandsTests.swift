@@ -49,12 +49,14 @@ import XCTest
         _ = window.makeFirstResponder(recorder)
     }
 
-    func id(_ session: String = "api") -> String { commands.owners[session]?.id ?? "" }
-    func view(_ session: String = "api") -> WebBlockView? { blocks.view(for: id(session)) as? WebBlockView }
+    /// The block of the session's last open.
+    private var last: [String: String] = [:]
+    func id(_ session: String = "api") -> String { last[session] ?? "w-none" }
+    func view(_ session: String = "api", block: String? = nil) -> WebBlockView? { blocks.view(for: block ?? id(session)) as? WebBlockView }
 
     /// What the pane of the app does after an open. No event monitor is installed and the person's mouse is not read.
-    @discardableResult func show(_ session: String = "api") throws -> WebBlockView {
-        let view = try XCTUnwrap(view(session)), input = view.input
+    @discardableResult func show(_ session: String = "api", block: String? = nil) throws -> WebBlockView {
+        let view = try XCTUnwrap(view(session, block: block)), input = view.input
         if view.superview == nil { window.contentView?.addSubview(view) }
         input.guards.add = { _ in NSObject() }
         input.guards.remove = { _ in }
@@ -67,11 +69,40 @@ import XCTest
         return view
     }
 
-    /// One line, as the control socket gets it.
+    /// One line, as the control socket gets it. The commands on a page name the session's last block unless `args` has one.
     func send(_ command: String, _ args: [String: Any] = [:], from: String? = "api") async throws -> ControlReply {
+        let session = (from ?? "").trimmingCharacters(in: .whitespaces)
+        var args = args
+        if args["block"] == nil, command != "web.open", command != "web.list" { args["block"] = id(session) }
+        let reply = try await sendAsIs(command, args, from: from)
+        if command == "web.open", case .string(let id)? = reply["block"] { last[session] = id }
+        return reply
+    }
+
+    func sendAsIs(_ command: String, _ args: [String: Any], from: String? = "api") async throws -> ControlReply {
         var line: [String: Any] = ["cmd": command, "args": args]
         line["from"] = from
         return await registry.reply(to: try JSONSerialization.data(withJSONObject: line))
+    }
+
+    /// A block that shows `path`; its id.
+    func open(_ path: String = "/page", from: String = "api", _ more: [String: Any] = [:], line: UInt = #line) async throws -> String {
+        let reply = try await send("web.open", more.merging(["url": server.url(path)]) { a, _ in a }, from: from)
+        XCTAssertEqual(reply["state"], .string("loaded"), "\(reply)", line: line)
+        guard case .string(let id)? = reply["block"] else { XCTFail("no block in \(reply)", line: line); return "w-none" }
+        return id
+    }
+
+    /// web.list as {block: the rest}.
+    func list(from: String = "api") async throws -> [String: [String: ControlJSON]] {
+        let reply = try await send("web.list", from: from)
+        guard case .array(let all)? = reply["blocks"] else { XCTFail("no list in \(reply)"); return [:] }
+        var out: [String: [String: ControlJSON]] = [:]
+        for case .object(var o) in all {
+            guard case .string(let id)? = o.removeValue(forKey: "block") else { XCTFail("no id in \(o)"); continue }
+            out[id] = o
+        }
+        return out
     }
 
     /// The person lets go of the mouse over the page.
@@ -159,13 +190,15 @@ private extension ControlReply {
     func testOpenReadTypeClickAndClose() async throws {
         let r = try rig(), none = try await r.send("web.snapshot"), noneToClose = try await r.send("web.close")
         assertRefused(none, "gone", "web.open")
-        XCTAssertEqual(noneToClose["closed"], .bool(false))
+        assertRefused(noneToClose, "gone", "web.open")
         let open = try await r.send("web.open", ["url": r.server.url("/page?token=1")])
         XCTAssertEqual(open["shown"], .bool(true), "\(open)")
         XCTAssertEqual(open["state"], .string("loaded"))
         XCTAssertEqual(open["address"], .string("http://127.0.0.1:\(r.server.port)"))
         XCTAssertEqual(open["strict"], .bool(false))
         XCTAssertTrue(open["reason"] == nil && open["title"] != nil)
+        XCTAssertEqual(open["block"], .string(r.id()))
+        XCTAssertTrue(r.id().wholeMatch(of: /w-[a-z0-9]{6}/) != nil, r.id())
         XCTAssertEqual(r.host.placed, ["\(r.id()) api"])
         try r.show()
         var seen = try await r.send("web.snapshot")
@@ -187,8 +220,8 @@ private extension ControlReply {
         XCTAssertEqual(r.log.lines.count, 1, "only the open is a change for the person: \(r.log.lines)")
         let id = r.id(), closed = try await r.send("web.close"), again = try await r.send("web.close"), after = try await r.send("web.snapshot")
         XCTAssertEqual(closed["closed"], .bool(true))
-        XCTAssertEqual(again["closed"], .bool(false))
-        XCTAssertEqual(r.host.removed.first, id)
+        assertRefused(again, "gone")
+        XCTAssertEqual(r.host.removed, [id])
         XCTAssertTrue(r.blocks.ids.isEmpty)
         assertRefused(after, "gone")
     }
@@ -250,38 +283,115 @@ private extension ControlReply {
         XCTAssertEqual(closed["closed"], .bool(true))
         XCTAssertTrue(r.view() === view)
         for from in [nil, "", "API", "ap", "gone"] as [String?] {
-            for (command, args) in [("web.open", ["url": r.server.url("/page")]), ("web.snapshot", [:]), ("web.click", ["ref": "s1:e1"]), ("web.close", [:])] {
+            for (command, args) in [("web.open", ["url": r.server.url("/page")]), ("web.snapshot", [:]), ("web.click", ["ref": "s1:e1"]), ("web.close", [:]), ("web.list", [:])] {
                 assertRefused(try await r.send(command, args, from: from), "invalid", "live")
             }
         }
     }
 
-    func testAFifthBlockIsBusyAlsoWhileTheFourthLoads() async throws {
+    func testNoCommandReachesAnotherSessionsBlockAndTheErrorsAreEqual() async throws {
         let r = try rig()
-        r.host.live = ["s1", "s2", "s3", "s4", "s5"]
-        r.blocks.loadLimit = .seconds(4)
-        for s in ["s1", "s2", "s3"] {
-            let open = try await r.send("web.open", ["url": r.server.url("/two")], from: s)
-            XCTAssertEqual(open["state"], .string("loaded"))
+        var ids: [String: [String]] = [:]
+        for s in ["api", "api-qa"] { for _ in 0..<2 { ids[s, default: []].append(try await r.open(from: s)) } }
+        let closed = try await r.open()
+        _ = try await r.send("web.close", ["block": closed])
+        for (s, theirs) in [("api", ids["api-qa"] ?? []), ("api-qa", ids["api"] ?? [])] {
+            for (command, args) in [("web.open", ["url": r.server.url("/two")]), ("web.snapshot", [:]), ("web.click", ["ref": "s1:e1"]),
+                                    ("web.type", ["key": "enter"]), ("web.close", [:])] as [(String, [String: Any])] {
+                let unknown = try await r.sendAsIs(command, args.merging(["block": "w-000000"]) { a, _ in a }, from: s)
+                assertRefused(unknown, "gone", "web.list")
+                for id in theirs + [closed, "", s] {
+                    let reply = try await r.sendAsIs(command, args.merging(["block": id]) { a, _ in a }, from: s)
+                    XCTAssertEqual(reply, unknown, "\(command) on \(id)")
+                }
+                if command != "web.open" {
+                    let missing = try await r.sendAsIs(command, args, from: s)
+                    XCTAssertTrue(!missing.ok && missing.error?.contains("block") == true, "\(command) needs the block: \(missing)")
+                }
+            }
+            let own = try await r.list(from: s)
+            XCTAssertEqual(Set(own.keys), Set(ids[s] ?? []))
         }
-        let never = r.server.url("/never"), fourth = Task { try await r.send("web.open", ["url": never], from: "s4") }
-        let runs = await until { r.blocks.ids.count == 4 }
+        XCTAssertEqual(r.blocks.ids, Set(ids.values.joined()))
+        for id in r.blocks.ids { await has(r.view(block: id), "document.title+LOG.length", "form0") }
+    }
+
+    /// The ids in use and those of blocks that closed are passed over.
+    func testAnIdIsNeverGivenTwice() async throws {
+        let r = try rig()
+        var next = ["w-a", "w-a", "w-b", "w-a", "w-b", "w-c"]
+        r.commands.newID = { next.isEmpty ? UUID().uuidString : next.removeFirst() }
+        let a = try await r.open("/two"), b = try await r.open("/two")
+        _ = try await r.send("web.close", ["block": a])
+        let c = try await r.open("/two")
+        XCTAssertEqual([a, b, c], ["w-a", "w-b", "w-c"])
+    }
+
+    func testTheThirteenthIsBusyAlsoWhileTheTwelfthLoads() async throws {
+        let r = try rig()
+        r.host.live = ["s1", "s2", "s3"]
+        r.blocks.loadLimit = .seconds(6)
+        var mine: [String] = [], others: [String] = []
+        for _ in 0..<2 { mine.append(try await r.open("/two", from: "s1")) }
+        for _ in 0..<9 { others.append(try await r.open("/two", from: "s2")) }
+        let never = r.server.url("/never"), twelfth = Task { try await r.send("web.open", ["url": never], from: "s2") }
+        let runs = await until { r.blocks.ids.count == 12 }
         XCTAssertTrue(runs)
-        assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s5"), "busy", "4")
-        XCTAssertEqual(r.host.placed.count, 4, "no place is asked for the fifth")
-        let own = try await r.send("web.open", ["url": r.server.url("/page")], from: "s1")
-        XCTAssertEqual(own["state"], .string("loaded"), "one of the four goes on")
-        let failed = try await fourth.value
+        let full = try await r.send("web.open", ["url": r.server.url("/two")], from: "s1")
+        assertRefused(full, "busy", "12")
+        XCTAssertEqual(mine.map { full.error?.contains($0) }, [true, true], "\(full)")
+        XCTAssertFalse(others.contains { full.error?.contains($0) == true }, "no id of another session: \(full)")
+        assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s3"), "busy", "other sessions")
+        XCTAssertEqual(r.host.placed.count, 12, "no place is asked for the thirteenth")
+        _ = try await r.open(from: "s1", ["block": mine.first ?? ""])
+        let failed = try await twelfth.value
         XCTAssertEqual(failed["state"], .string("failed"), "\(failed)")
-        let fifth = try await r.send("web.open", ["url": r.server.url("/two")], from: "s5")
-        XCTAssertEqual(fifth["state"], .string("loaded"), "\(fifth)")
+        assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s3"), "busy", "other sessions")
+        _ = try await r.send("web.close", ["block": mine.last ?? ""], from: "s1")
+        _ = try await r.open("/two", from: "s3")
+        assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s1"), "busy")
+    }
+
+    func testTheListSaysWhatEachBlockIs() async throws {
+        let r = try rig(), none = try await r.send("web.list"), local = ControlJSON.string("http://127.0.0.1:\(r.server.port)")
+        XCTAssertEqual(none.result, .object(["blocks": .array([])]))
+        func row(_ title: String, _ state: String, loading: Bool = false, strict: Bool = false) -> [String: ControlJSON] {
+            ["address": local, "title": .string(title), "loading": .bool(loading), "strict": .bool(strict), "state": .string(state)]
+        }
+        r.blocks.loadLimit = .seconds(3)
+        let open = try await r.open("/two"), strict = try await r.open("/two", ["strict": true]), crashed = try await r.open("/two")
+        for id in [open, strict, crashed] { _ = await titled(r.blocks, id, "two") }
+        let view = try XCTUnwrap(r.view(block: crashed))
+        view.guardian.webViewWebContentProcessDidTerminate(view)
+        let never = r.server.url("/never"), last = Task { try await r.send("web.open", ["url": never]) }
+        let runs = await until { r.blocks.ids.count == 4 && r.blocks.state(of: r.host.placed.last?.components(separatedBy: " ").first ?? "") != nil }
+        XCTAssertTrue(runs)
+        var list = try await r.list()
+        XCTAssertEqual(list[open], row("two", "open"))
+        XCTAssertEqual(list[strict], row("two", "open", strict: true))
+        XCTAssertEqual(list[crashed]?["state"], .string("crashed"))
+        XCTAssertEqual(list[crashed]?["address"], local)
+        XCTAssertEqual(list.count, 4)
+        XCTAssertEqual(list.filter { ![open, strict, crashed].contains($0.key) }.map(\.value), [row("", "open", loading: true)])
+        _ = try await last.value
+        list = try await r.list()
+        XCTAssertEqual(list[r.id()], row("", "failed"))
+        for id in [crashed, r.id()] {
+            let again = try await r.open("/two", ["block": id])
+            XCTAssertEqual(again, id)
+            _ = await titled(r.blocks, id, "two")
+            list = try await r.list()
+            XCTAssertEqual(list[id], row("two", "open"))
+        }
+        let empty = try await r.send("web.list", from: "api-qa")
+        XCTAssertEqual(empty, none)
     }
 
     func testTheSwitchOffRefusesTheReadsToo() async throws {
         let (r, view, seen) = try await opened(), ref = try seen.ref("Greet")
         EngineHost.current.defaults.set(false, forKey: EngineSettings.Key.agentControlEnabled)
         for (command, args) in [("web.open", ["url": r.server.url("/two")]), ("web.snapshot", [:]), ("web.click", ["ref": ref]),
-                                ("web.type", ["key": "tab"]), ("web.close", [:])] {
+                                ("web.type", ["key": "tab"]), ("web.close", [:]), ("web.list", [:])] {
             let reply = try await r.send(command, args)
             XCTAssertEqual(reply.error, "agent control is off", command)
         }
@@ -334,6 +444,94 @@ private extension ControlReply {
         assertRefused(try await r.send("web.click", ["ref": seen.ref("Greet")]), "gone")
     }
 
+    func testAPaneThePersonClosedLeavesNothingBehind() async throws {
+        let r = try rig(), other = try await r.open("/two"), never = r.server.url("/never")
+        // Between two commands; after a failed load, when WebBlocks has no block any more; and while it loads.
+        let shown = try await r.open("/two")
+        r.blocks.close(shown)
+        r.blocks.loadLimit = .milliseconds(500)
+        let failed = try await r.send("web.open", ["url": never]), empty = r.id()
+        XCTAssertEqual(failed["state"], .string("failed"), "\(failed)")
+        var list = try await r.list()
+        XCTAssertEqual(Set(list.keys), [other, empty])
+        r.blocks.close(empty)
+        r.blocks.loadLimit = .seconds(20)
+        let loading = Task { try await r.send("web.open", ["url": never]) }
+        let runs = await until { r.blocks.ids.count == 2 }
+        XCTAssertTrue(runs)
+        for id in r.blocks.ids where id != other { r.blocks.close(id) }
+        assertRefused(try await loading.value, "gone")
+        for id in [shown, empty] { assertRefused(try await r.send("web.open", ["url": never, "block": id]), "gone", "web.list") }
+        list = try await r.list()
+        XCTAssertEqual(Array(list.keys), [other])
+        XCTAssertEqual(Array(r.commands.owners.keys), [other], "its place is free")
+        XCTAssertEqual(r.host.removed, [], "the app took the panes away itself")
+        r.blocks.closeAll()
+        XCTAssertTrue(r.commands.owners.isEmpty)
+    }
+
+    // MARK: several blocks at the same time
+
+    func testFourBlocksAreUsedAtTheSameTimeAndNothingLandsInAnother() async throws {
+        let r = try rig(), elsewhere = InputWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+        let person = InputRecorder(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        elsewhere.isReleasedWhenClosed = false
+        elsewhere.contentView?.addSubview(person)
+        XCTAssertTrue(elsewhere.makeFirstResponder(person))
+        // The first two get keys, the others pieces of text.
+        let texts = [String(repeating: "abc ", count: 20), String(repeating: "xyz ", count: 20), String(repeating: "1", count: 900), String(repeating: "2", count: 900)]
+        var ids: [String] = [], refs: [(field: String, button: String)] = []
+        for _ in texts {
+            let id = try await r.open()
+            try r.show(block: id)
+            let seen = try await r.send("web.snapshot", ["block": id])
+            ids.append(id)
+            refs.append((try seen.ref("Notes"), try seen.ref("Greet")))
+        }
+        var most = 0
+        r.during = { most = max(most, r.commands.owners.values.filter { $0.running != nil }.count) }
+        let work = zip(zip(ids, refs), texts.enumerated()).map { block, text in
+            Task { () -> [ControlReply] in
+                var replies = [try await r.send("web.type", ["block": block.0, "ref": block.1.field, "text": text.element, "keys": text.offset < 2])]
+                for _ in 0...text.offset { replies.append(try await r.send("web.click", ["block": block.0, "ref": block.1.button])) }
+                return replies
+            }
+        }
+        for one in work { for reply in try await one.value { assertDone(reply) } }
+        XCTAssertEqual(most, 4, "all four ran at the same time")
+        for (n, (id, text)) in zip(ids, texts).enumerated() {
+            await has(r.view(block: id), "ta.value", text)
+            await has(r.view(block: id), "[CLICKS,i.value,ce.innerText,pw.value].join('|')", "\(n + 1)|||")
+        }
+        for recorder in [r.recorder, person] {
+            XCTAssertEqual(recorder.saw, [])
+            XCTAssertEqual(recorder.lost, 0)
+        }
+        XCTAssertTrue(elsewhere.firstResponder === person)
+    }
+
+    func testOnlyTheSameBlockIsBusyAndOnlyItsOwnOpenEndsACommand() async throws {
+        let r = try rig(), other = try await r.open()
+        try r.show(block: other)
+        let there = try await r.send("web.snapshot", ["block": other]), name = try there.ref("Name")
+        let one = try await r.open(), view = try r.show(block: one), seen = try await r.send("web.snapshot", ["block": one]), ref = try seen.ref("Notes")
+        var replies: [ControlReply] = [], began = false
+        r.during = {
+            if began { return }
+            began = true
+            for (command, args) in [("web.snapshot", ["block": one]), ("web.type", ["block": other, "ref": name, "text": "there"]),
+                                    ("web.open", ["url": r.server.url("/two")])] as [(String, [String: Any])] {
+                if let reply = try? await r.send(command, args) { replies.append(reply) }
+            }
+        }
+        assertDone(try await r.send("web.type", ["block": one, "ref": ref, "text": "here", "keys": true]))
+        XCTAssertEqual(replies.map(\.code), ["busy", nil, nil], "\(replies)")
+        XCTAssertEqual(replies.dropFirst().first?["done"], .bool(true))
+        XCTAssertEqual(replies.last?["state"], .string("loaded"))
+        await has(view, "ta.value+i.value", "here")
+        await has(r.view(block: other), "ta.value+i.value", "there")
+    }
+
     // MARK: one command at a time
 
     func testASecondCommandIsBusyAndAnOpenEndsTheFirst() async throws {
@@ -350,7 +548,7 @@ private extension ControlReply {
         await has(view, "ta.value", "one")
 
         var opens: Task<ControlReply, any Error>?
-        r.during = { if opens == nil { opens = Task { try await r.send("web.open", ["url": two]) } } }
+        r.during = { if opens == nil { opens = Task { try await r.send("web.open", ["url": two, "block": r.id()]) } } }
         assertRefused(try await r.send("web.type", ["ref": ref, "text": String(repeating: "c", count: 2000)]), "gone", "opened again")
         let opened = try await opens?.value
         XCTAssertEqual(opened?["state"], .string("loaded"), "\(String(describing: opened))")
@@ -500,6 +698,7 @@ private extension ControlReply {
         func open(_ strict: Bool?) async throws -> ControlReply {
             var args: [String: Any] = ["url": url]
             args["strict"] = strict
+            if r.commands.owners[r.id()] != nil { args["block"] = r.id() }
             return try await r.send("web.open", args)
         }
         for strict in [true, nil] as [Bool?] {
@@ -510,19 +709,52 @@ private extension ControlReply {
         let view = r.view()
         assertRefused(try await open(false), "invalid", "only the person")
         XCTAssertTrue(view != nil && r.view() === view, "the page stays")
-        _ = try await r.send("web.close")
-        assertRefused(try await open(false), "invalid", "only the person")
-        let again = try await open(nil)
-        XCTAssertEqual(again["strict"], .bool(true))
-        r.commands.allowNormal("another")
+        r.commands.setStrict(false, for: "another")
         assertRefused(try await open(false), "invalid")
-        r.commands.allowNormal(r.id())
+        r.commands.setStrict(false, for: r.id())
         let kept = try await open(nil), normal = try await open(false)
         XCTAssertEqual(kept["strict"], .bool(true), "allowed is not asked for")
         XCTAssertEqual(normal["strict"], .bool(false), "\(normal)")
         XCTAssertEqual(r.blocks.state(of: r.id())?.isStrict, false)
         _ = try await open(true)
         assertRefused(try await open(false), "invalid", "only the person")
+        let another = try await r.open("/two")
+        XCTAssertEqual(r.blocks.state(of: another)?.isStrict, false, "what Claude asked for holds for its block only")
+    }
+
+    func testThePersonsStrictHoldsForTheNewBlocksOfTheSession() async throws {
+        let r = try rig(), url = r.server.url("/two")
+        func strict(_ id: String) -> Bool? { r.blocks.state(of: id)?.isStrict }
+        func refused(_ block: String?, line: UInt = #line) async throws {
+            var args: [String: Any] = ["url": url, "strict": false]
+            args["block"] = block
+            assertRefused(try await r.send("web.open", args), "invalid", "only the person", line: line)
+        }
+        let a = try await r.open("/two"), b = try await r.open("/two"), theirs = try await r.open("/two", from: "api-qa")
+        r.commands.setStrict(true, for: a)
+        XCTAssertEqual(strict(a), false, "the page on screen stays")
+        try await refused(a)
+        _ = try await r.open("/two", ["block": a])
+        XCTAssertEqual(strict(a), true)
+        _ = try await r.open("/two", ["block": b, "strict": false])
+        XCTAssertEqual(strict(b), false, "another open block stays as it is")
+        _ = try await r.open("/two", from: "api-qa", ["block": theirs, "strict": false])
+        let new = try await r.open("/two", from: "api-qa", ["strict": false])
+        XCTAssertEqual([strict(theirs), strict(new)], [false, false], "another session does not notice")
+
+        try await refused(nil)
+        let c = try await r.open("/two")
+        XCTAssertEqual(strict(c), true)
+        for id in [a, b, c] { _ = try await r.send("web.close", ["block": id]) }
+        try await refused(nil)
+        let d = try await r.open("/two"), e = try await r.open("/two")
+        XCTAssertEqual([strict(d), strict(e)], [true, true], "no close gets around it")
+
+        r.commands.setStrict(false, for: d)
+        try await refused(e)
+        _ = try await r.open("/two", ["block": d, "strict": false])
+        let f = try await r.open("/two")
+        XCTAssertEqual([strict(d), strict(e), strict(f)], [false, true, false], "off: this block and the new ones")
     }
 
     func testNotShownOrRefusedBuildsNothing() async throws {
@@ -534,24 +766,33 @@ private extension ControlReply {
         r.host.placement = .notShown(reason: "no-room")
         let reply = try await r.send("web.open", ["url": r.server.url("/page"), "strict": true])
         XCTAssertEqual(reply.result, .object(["shown": .bool(false), "reason": .string("no-room")]))
-        XCTAssertTrue(r.blocks.ids.isEmpty)
+        XCTAssertTrue(r.blocks.ids.isEmpty && r.commands.owners.isEmpty, "nothing is kept")
         await settle()
         XCTAssertEqual(r.server.connections, 0)
         XCTAssertEqual(r.log.lines, [])
     }
 
     func testUndoClosesTheBlockItsOpenMadeAndNoOther() async throws {
-        let r = try rig(), url = r.server.url("/page")
-        for _ in 0..<2 { _ = try await r.send("web.open", ["url": url]) }
+        let r = try rig(), one = try await r.open(), two = try await r.open()
+        _ = try await r.open("/two", ["block": one])
         XCTAssertEqual(r.log.lines.first, "web.open opened: web page http://127.0.0.1:\(r.server.port) by title of api")
-        XCTAssertEqual(r.log.undos.map { $0 != nil }, [true, false], "the second made no block")
-        _ = try await r.send("web.close")
-        _ = try await r.send("web.open", ["url": url])
+        XCTAssertEqual(r.log.undos.map { $0 != nil }, [true, true, false], "the third made no block")
         r.log.undos.first??()
-        XCTAssertEqual(r.blocks.ids, [r.id()], "an old undo leaves the new block")
+        XCTAssertEqual(r.blocks.ids, [two])
+        r.log.undos.first??()
+        XCTAssertEqual(r.host.removed, [one], "once")
+
+        // A failed load, then the same block again: the old Undo is not for the new page.
+        r.blocks.loadLimit = .milliseconds(500)
+        _ = try await r.send("web.open", ["url": r.server.url("/never")])
+        let three = r.id(), old = r.log.undos.last
+        r.blocks.loadLimit = .seconds(20)
+        _ = try await r.open("/two", ["block": three])
+        old??()
+        XCTAssertEqual(r.blocks.ids, [two, three])
         r.log.undos.last??()
-        XCTAssertTrue(r.blocks.ids.isEmpty)
-        XCTAssertEqual(r.host.removed, [r.id(), r.id()])
+        XCTAssertEqual(r.blocks.ids, [two])
+        XCTAssertEqual(r.host.removed, [one, three])
     }
 
     func testAFailedOpenLeavesThePaneForTheNext() async throws {
@@ -563,10 +804,14 @@ private extension ControlReply {
         XCTAssertEqual(failed["address"], .string("http://127.0.0.1:\(dead.port)"))
         XCTAssertTrue(failed["reason"] != nil)
         XCTAssertEqual(r.host.removed, [])
-        assertRefused(try await r.send("web.snapshot"), "gone")
+        assertRefused(try await r.send("web.snapshot"), "gone", "did not load")
+        let id = r.id(), again = try await r.open("/two", ["block": id])
+        XCTAssertEqual(again, id)
+        XCTAssertEqual(r.host.placed, ["\(id) api", "\(id) api"])
+        _ = try await r.send("web.open", ["url": url, "block": id])
         let closed = try await r.send("web.close")
         XCTAssertEqual(closed["closed"], .bool(true), "the empty pane goes")
-        XCTAssertEqual(r.host.removed, [r.id()])
+        XCTAssertEqual(r.host.removed, [id])
     }
 
     // MARK: the rest of the codes
@@ -578,12 +823,14 @@ private extension ControlReply {
         }
         for max in [0, 2001, 1.5, -1, 1e300] { assertRefused(try await r.send("web.snapshot", ["max": max]), "invalid", "2000") }
         assertRefused(try await r.send("web.type", ["ref": ref, "text": String(repeating: "é", count: 8193)]), "too_large")
+        assertRefused(try await r.send("web.type", ["ref": ref, "text": String(repeating: "é", count: 2049), "keys": true]), "too_large", "4 KB")
         await has(view, "LOG.length", "0")
+        assertDone(try await r.send("web.type", ["ref": ref, "text": String(repeating: "é", count: 2049)]), "the control: without keys it goes")
     }
 
     func testAPageThatHangsCrashedOrIsInNoWindow() async throws {
         let (r, view, seen) = try await opened(), ref = try seen.ref("Greet")
-        r.commands.owners["api"]?.reader(of: view).limit = .seconds(1)
+        r.commands.owners[r.id()]?.reader(of: view).limit = .seconds(1)
         _ = await js(view, "(setTimeout(()=>{const e=Date.now()+3000;while(Date.now()<e);},50),1)")
         try await Task.sleep(for: .milliseconds(300))
         assertRefused(try await r.send("web.click", ["ref": ref]), "unresponsive")

@@ -65,7 +65,7 @@
      "old": "guard opening[id] == mine else {", "new": "guard opening[id] == mine || openCount > 0 else {",
      "expect": "killed", "filter": "WebBlocksTests/testCloseDuringTheCompileOpensNothing", "note": "ruling 8: a block closed during the compile opens anyway"},
     {"name": "m18_a_failed_open_keeps_its_view", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "if state != .loaded, blocks[id] === block { close(id) }", "new": "if state == .unavailable, blocks[id] === block { close(id) }",
+     "old": "if state != .loaded, blocks[id] === block { end(id) }", "new": "if state == .unavailable, blocks[id] === block { end(id) }",
      "expect": "killed", "filter": "WebBlocksTests/testAPageThatNeverAnswersFailsAndLeavesNothing", "note": "ruling 8"},
     {"name": "m19_the_log_holds_the_path", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "\\(WebAddress.origin(target)) \\(state", "new": "\\(target.absoluteString) \\(state",

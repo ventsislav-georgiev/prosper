@@ -46,7 +46,7 @@ import XCTest
         let commands = WebBlockCommands(blocks: b, host: host)
         var r = ControlRegistry()
         commands.register(into: &r)
-        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.click", "web.close", "web.open", "web.snapshot", "web.type"])
+        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.click", "web.close", "web.list", "web.open", "web.snapshot", "web.type"])
         let server = ControlServer(path: tempDir("webcall").appendingPathComponent("c.sock").path, registry: r), path = server.path
         XCTAssertTrue(server.start())
         addTeardownBlock { @MainActor in
@@ -57,7 +57,8 @@ import XCTest
 
         let opened = try await send(path, "web.open", ["url": local.url("/page")])
         XCTAssertEqual(opened["state"], .string("loaded"), "\(opened)")
-        let owner = try XCTUnwrap(commands.owners["api"]), view = try XCTUnwrap(b.view(for: owner.id) as? WebBlockView)
+        guard case .string(let id)? = opened["block"] else { return XCTFail("no block in \(opened)") }
+        let owner = try XCTUnwrap(commands.owners[id]), view = try XCTUnwrap(b.view(for: owner.id) as? WebBlockView)
         // Never ordered in, never key. No event monitor is installed and the person's mouse is not read.
         let window = InputWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -67,7 +68,7 @@ import XCTest
         view.input.buttons = { 0 }
         view.input.now = { ContinuousClock.now + .seconds(60) }
 
-        let seen = try await send(path, "web.snapshot")
+        let seen = try await send(path, "web.snapshot", ["block": id])
         guard case .array(let nodes)? = seen["nodes"] else { return XCTFail("\(seen)") }
         let refs = nodes.compactMap { node -> String? in
             guard case .object(let o) = node, o["label"] == .string("Notes"), case .string(let ref)? = o["ref"] else { return nil }
@@ -75,7 +76,7 @@ import XCTest
         }
         let ref = try XCTUnwrap(refs.first)
 
-        let text = try line("web.type", ["ref": ref, "text": String(repeating: "c", count: 600), "keys": true])
+        let text = try line("web.type", ["block": id, "ref": ref, "text": String(repeating: "c", count: 600), "keys": true])
         let caller = await Task.detached { Self.dial(path, text) }.value
         let fd = try XCTUnwrap(caller)
         let some = await until { (Int(await self.js(view, "ta.value.length")) ?? 0) >= 5 }
@@ -90,7 +91,7 @@ import XCTest
         let later = await js(view, "ta.value.length")
         XCTAssertEqual(later, sent, "a letter came after the caller had gone")
 
-        let next = try await send(path, "web.type", ["ref": ref, "text": "", "replace": true])
+        let next = try await send(path, "web.type", ["block": id, "ref": ref, "text": "", "replace": true])
         XCTAssertEqual(next["done"], .bool(true), "\(next)")
         let empty = await until(.seconds(5)) { await self.js(view, "ta.value.length") == "0" }
         XCTAssertTrue(empty, "the block took the next command")
