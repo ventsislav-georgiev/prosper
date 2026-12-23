@@ -674,7 +674,7 @@ final class ControlSessionsTests: XCTestCase {
             for extra in [["model": "opus"], ["effort": "high"]] {
                 refused(try restart("cx", extra), "cx runs Codex: model and effort are Claude Code launch flags")
                 for name in ["sh", "unmapped"] {
-                    refused(try restart(name, extra), "\(name) does not run Claude Code: model and effort are its launch flags")
+                    refused(try restart(name, extra), "\(name) does not run Claude Code: model and effort are Claude Code launch flags")
                 }
                 st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
                 refused(try restart("api", extra), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")

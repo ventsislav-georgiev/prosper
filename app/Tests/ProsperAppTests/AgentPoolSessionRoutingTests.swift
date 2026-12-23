@@ -918,6 +918,7 @@ final class AgentPoolSessionRoutingTests: XCTestCase {
             let s = base.session("api", .idle, agent: "claude")
             var r = base.record("web")
             r.argv = ["claude"]
+            r.agent = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")
             c.store?.sessions = [s]
             c.store?.history = [r]
             let m = base.windowModel(c.store)

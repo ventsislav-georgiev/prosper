@@ -179,11 +179,10 @@ extension AgentIsland {
         var args: [String] { (model.map { ["--model", $0] } ?? []) + (effort.map { ["--effort", $0] } ?? []) }
     }
 
-    /// #2786: a record dch relaunches as a Codex, or (asked second) as a Claude Code: its command is one, or dch saw one in its shell.
+    /// #2786: a record dch relaunches as a Codex, or (asked second) one whose Claude conversation it resumes: without a saved
+    /// id dch runs the recorded command as it is, a new conversation, and drops --model and --effort without a word.
     static func recordRunsCodex(_ r: DchHistoryRecord) -> Bool { r.codex != nil || isInteractiveCodex(r.argv) }
-    static func recordRunsClaude(_ r: DchHistoryRecord) -> Bool {
-        r.agent?.kind == "claude" || isInteractiveClaude(r.argv)
-    }
+    static func recordResumesClaude(_ r: DchHistoryRecord) -> Bool { r.agent?.sessionID.isEmpty == false }
     /// The History tab lists this many records in all, the newest first, unless more
     /// are pinned: pinned ones are never capped, unpinned ones fill the rest.
     static let historyCap = 50

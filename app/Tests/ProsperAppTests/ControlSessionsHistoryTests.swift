@@ -363,12 +363,15 @@ final class ControlSessionsHistoryTests: XCTestCase {
 
     // MARK: - #2786: a model and an effort
 
+    private static let saved = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")
+
     /// Every combination, with and without dch's message and with the caller's own, reaches the controller's resume; none
     /// given is an empty launch. 1.295.0 is enough.
     @MainActor
     func testResumePassesTheModelAndEffortWithEveryKindOfMessage() throws {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
+        st.history[0].agent = Self.saved   // api
         st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
         m.sayFirst = { key, text, _, _ in self.said.append("\(key.name): \(text)") }
         let flags: [([String: String], String)] = [
@@ -395,21 +398,29 @@ final class ControlSessionsHistoryTests: XCTestCase {
     func testResumeRefusesAModelOrEffortNoClaudeWouldTake() throws {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
+        st.history[0].agent = Self.saved   // api
         st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
         var thread = base.record("cx"), typed = base.record("cx2"), inShell = base.record("sh")
         thread.argv = ["/bin/zsh"]
         thread.codex = DchHistoryRecord.Codex(threadID: "019a0000-aaaa-bbbb-cccc-0123456789ab", home: "/Users/example/.codex")
         typed.argv = ["codex"]
         inShell.argv = ["/bin/zsh"]
-        inShell.agent = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")
-        st.history += [thread, typed, inShell]
+        inShell.agent = Self.saved
+        // A claude command dch saved no conversation of: it would start a new one and drop the flags.
+        var fresh = base.record("fresh"), blank = base.record("blank")
+        fresh.argv = ["claude"]
+        blank.argv = ["claude"]
+        blank.agent = DchHistoryRecord.Agent(kind: "claude")
+        st.history += [thread, typed, inShell, fresh, blank]
         try withSeams(model: m) {
             for extra in [["model": "opus"], ["effort": "high"]] {
                 @MainActor func resume(_ id: String) throws { _ = try ControlSessions.resume(args(["id": id].merging(extra) { x, _ in x })) }
                 calls = []
                 refused(try resume("cx"), "cx runs Codex: model and effort are Claude Code launch flags")
                 refused(try resume("cx2"), "cx2 runs Codex: model and effort are Claude Code launch flags")
-                refused(try resume("web"), "web does not run Claude Code: model and effort are its launch flags")
+                for id in ["web", "fresh", "blank"] {
+                    refused(try resume(id), "\(id) has no saved Claude Code conversation: model and effort are Claude Code launch flags")
+                }
                 st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
                 refused(try resume("api"), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")
                 st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
@@ -421,8 +432,8 @@ final class ControlSessionsHistoryTests: XCTestCase {
                 XCTAssertEqual(calls.count, 1, "a Claude typed into a shell takes them")
             }
             calls = []
-            for id in ["cx", "cx2", "web"] { _ = try ControlSessions.resume(args(["id": id])) }
-            XCTAssertEqual(calls, ["cx false", "cx2 false", "web false"], "without the arguments nothing changed")
+            for id in ["cx", "cx2", "web", "fresh"] { _ = try ControlSessions.resume(args(["id": id])) }
+            XCTAssertEqual(calls, ["cx false", "cx2 false", "web false", "fresh false"], "without the arguments nothing changed")
         }
     }
 
@@ -431,6 +442,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
     func testABadModelOrEffortIsRefusedByName() throws {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
+        st.history[0].agent = Self.saved   // api
         st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
         let words = "Only A-Z a-z 0-9 ._:-[]"
         try withSeams(model: m) {

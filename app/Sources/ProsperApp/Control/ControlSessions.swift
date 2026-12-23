@@ -135,9 +135,10 @@ enum ControlSessions {
 
     /// #2786: why model and effort cannot go to `title`'s relaunch, nil when they can: they are Claude Code's launch flags,
     /// and the dch Prosper calls must know them.
-    static func launchRefusal(_ title: String, codex: Bool, claude: Bool, in st: AgentIslandStore) -> String? {
+    static func launchRefusal(_ title: String, codex: Bool, claude: Bool, without: String = "does not run Claude Code",
+                              in st: AgentIslandStore) -> String? {
         if codex { return "\(title) runs Codex: model and effort are Claude Code launch flags" }
-        guard claude else { return "\(title) does not run Claude Code: model and effort are its launch flags" }
+        guard claude else { return "\(title) \(without): model and effort are Claude Code launch flags" }
         guard let why = st.launchFlagsGate.refusal else { return nil }
         let found = st.shim == nil ? ", found \(st.controlDch.map { DchCommand.versionString($0.version) } ?? "none")" : ""
         return "Not run: model and effort (\(why)\(found))"
@@ -454,7 +455,8 @@ enum ControlSessions {
         if let why = historyRefusal(r, noMessage ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }
         if !launch.args.isEmpty {   // #2786
             guard !remote else { throw ControlError("model and effort go only to a session on this Mac") }
-            if let why = launchRefusal(r.title, codex: AgentIsland.recordRunsCodex(r), claude: AgentIsland.recordRunsClaude(r), in: st) {
+            if let why = launchRefusal(r.title, codex: AgentIsland.recordRunsCodex(r), claude: AgentIsland.recordResumesClaude(r),
+                                       without: "has no saved Claude Code conversation", in: st) {
                 throw ControlError(why)
             }
         }
