@@ -244,6 +244,18 @@ let package = Package(
                 .linkedFramework("Carbon"),              // #2750: TIS input sources, Apple Event consent
             ]
         ),
+        // #2793 (OQ-2778): the web block: the address check, the protections around a page, opening and closing. A root
+        // product outside the umbrella; ProsperApp does not link it yet. Never SwiftUI, ProsperApp or ProsperEngine
+        // (WebBlockTargetTests pins that). Declared in the root Package.swift too.
+        .target(
+            name: "ProsperWebBlock",
+            dependencies: ["ProsperEngineKernel"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("WebKit"),
+                .linkedFramework("Network"),   // the proxy endpoint
+            ]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
@@ -396,7 +408,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

@@ -1,0 +1,237 @@
+import AppKit
+import Network
+import ProsperEngineKernel
+import WebKit
+import XCTest
+@testable import ProsperWebBlock
+
+/// A value a completion handler or a later look fills in.
+@MainActor final class WebBox<T> {
+    var value: T
+    init(_ value: T) { self.value = value }
+}
+@MainActor final class WebWeak {
+    private(set) weak var object: AnyObject?
+    init(_ object: AnyObject?) { self.object = object }
+}
+
+/// A small HTTP server on 127.0.0.1, port picked by the system. As a proxy it answers every CONNECT and absolute address
+/// itself: it never resolves a name and never dials, so a made-up name such as page.example.test is "the internet".
+final class WebTestServer: @unchecked Sendable {
+    struct Request: Sendable {
+        var host = "", method = "", target = "", head = "", body = ""
+        var path: String { String(target.prefix { $0 != "?" }) }
+        func query(_ name: String) -> String {
+            URLComponents(string: "http://x" + target)?.queryItems?.first { $0.name == name }?.value ?? ""
+        }
+    }
+    struct Reply: Sendable {
+        var status = "200 OK", type = "text/plain", body = "ok", headers: [String] = []
+    }
+    typealias Handler = @Sendable (Request, @escaping @Sendable (Reply) -> Void) -> Void
+
+    private let queue = DispatchQueue(label: "web-test-server")
+    private let lock = NSLock()
+    private let listener: NWListener
+    private let handler: Handler
+    /// "user:password" the proxy asks for; nil asks nothing.
+    private let login: String?
+    private var _requests: [Request] = [], _connections = 0, live: [NWConnection] = []
+    let port: UInt16
+
+    var requests: [Request] { lock.withLock { _requests } }
+    /// Counted when accepted, so a connection without a byte counts too.
+    var connections: Int { lock.withLock { _connections } }
+    func saw(_ path: String) -> Int { requests.filter { $0.path == path }.count }
+    func url(_ path: String) -> String { "http://127.0.0.1:\(port)\(path)" }
+    var proxy: WebBlockProxy { proxy(user: nil, password: nil) }
+    func proxy(user: String?, password: String?) -> WebBlockProxy {
+        WebBlockProxy(endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!), user: user, password: password)
+    }
+
+    init(login: String? = nil, _ handler: @escaping Handler = { _, done in done(Reply()) }) throws {
+        (self.login, self.handler) = (login, handler)
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        let accept = Accept()
+        listener.newConnectionHandler = { accept.run?($0) }
+        listener.start(queue: queue)
+        guard ready.wait(timeout: .now() + 10) == .success, let p = listener.port?.rawValue else { throw CocoaError(.featureUnsupported) }
+        port = p
+        queue.sync {
+            accept.run = { [weak self] c in
+                guard let self else { return c.cancel() }
+                lock.withLock { _connections += 1; live.append(c) }
+                c.start(queue: queue)
+                read(c, Data(), host: "")
+            }
+        }
+    }
+    private final class Accept: @unchecked Sendable { var run: ((NWConnection) -> Void)? }
+
+    func stop() {
+        listener.cancel()
+        lock.withLock { live }.forEach { $0.cancel() }
+    }
+
+    private func read(_ c: NWConnection, _ have: Data, host: String) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, ended, error in
+            guard let self else { return }
+            let all = have + (data ?? Data())
+            guard let end = all.range(of: Data("\r\n\r\n".utf8)) else {
+                if !ended, error == nil, all.count < 1 << 20 { read(c, all, host: host) }
+                return
+            }
+            let head = String(decoding: all[..<end.lowerBound], as: UTF8.self), body = all[end.upperBound...]
+            let length = head.lowercased().firstMatch(of: /content-length: (\d+)/).flatMap { Int($0.1) } ?? 0
+            if body.count < length {
+                if !ended, error == nil { read(c, all, host: host) }
+                return
+            }
+            let words = head.split(separator: " ", maxSplits: 2).map(String.init)
+            guard words.count == 3 else { return c.cancel() }
+            var r = Request(host: host, method: words[0], target: words[1], head: head, body: String(decoding: body, as: UTF8.self))
+            if let login, host.isEmpty, !head.contains("Basic " + Data(login.utf8).base64EncodedString()) {
+                return send(c, Reply(status: "407 Proxy Authentication Required", headers: ["Proxy-Authenticate: Basic realm=\"test\""]))
+            }
+            if r.method == "CONNECT" {
+                c.send(content: Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8), completion: .contentProcessed { _ in })
+                return read(c, Data(), host: r.target)
+            }
+            if r.target.hasPrefix("http://") {
+                let rest = r.target.dropFirst(7)
+                r.host = String(rest.prefix { $0 != "/" })
+                r.target = "/" + rest.drop { $0 != "/" }.dropFirst()
+            }
+            lock.withLock { _requests.append(r) }
+            handler(r) { [weak self] in self?.send(c, $0) }
+        }
+    }
+
+    private func send(_ c: NWConnection, _ r: Reply) {
+        let head = ["HTTP/1.1 \(r.status)", "Content-Type: \(r.type)", "Content-Length: \(r.body.utf8.count)", "Cache-Control: no-store",
+                    "Access-Control-Allow-Origin: *", "Connection: close"] + r.headers
+        c.send(content: Data((head.joined(separator: "\r\n") + "\r\n\r\n" + r.body).utf8), completion: .contentProcessed { _ in c.cancel() })
+    }
+}
+
+/// The pages both the "internet" and the local server answer with.
+final class WebTestSite: @unchecked Sendable {
+    typealias Reply = WebTestServer.Reply
+    private let lock = NSLock()
+    private var pages: [String: String] = [:], held: [String: @Sendable (Reply) -> Void] = [:], waiting: [String: @Sendable (Reply) -> Void] = [:]
+
+    func page(_ path: String, _ html: String) { lock.withLock { pages[path] = html } }
+
+    func answer(_ r: WebTestServer.Request, _ done: @escaping @Sendable (Reply) -> Void) {
+        let u = r.query("u"), k = r.query("k")
+        if let html = lock.withLock({ pages[r.path] }) { return done(Reply(type: "text/html", body: html)) }
+        switch r.path {
+        case "/r": done(Reply(status: "302 Found", headers: ["Location: \(u)"]))
+        case "/w.js": done(Reply(type: "text/javascript", body: "fetch('\(u)',{mode:'no-cors'}).catch(()=>{})"))
+        case "/login": done(Reply(status: "401 Unauthorized", type: "text/html", body: "<title>sign in</title>", headers: ["WWW-Authenticate: Basic realm=\"test\""]))
+        case "/file": done(Reply(type: "application/octet-stream"))
+        case "/attached": done(Reply(type: "text/html", body: "<title>x</title>", headers: ["Content-Disposition: attachment; filename=x.html"]))
+        case "/never": break
+        // /hold answers with a redirect once /release came; /held answers once /hold came.
+        case "/hold":
+            let waiter = lock.withLock { () -> (@Sendable (Reply) -> Void)? in held[k] = done; return waiting.removeValue(forKey: k) }
+            waiter?(Reply())
+        case "/held":
+            let there = lock.withLock { () -> Bool in if held[k] != nil { return true }; waiting[k] = done; return false }
+            if there { done(Reply()) }
+        case "/release":
+            let holder = lock.withLock { held.removeValue(forKey: k) }
+            holder?(Reply(status: "307 Temporary Redirect", headers: ["Location: \(u)"]))
+            done(Reply())
+        default: done(Reply())
+        }
+    }
+}
+
+/// A web view with none of the protections, for the control rows: only the same proxy.
+@MainActor final class UnprotectedPage: NSObject, WKUIDelegate, WKScriptMessageHandler {
+    let view: WKWebView
+    var popups: [WKWebView] = [], frame: WKFrameInfo?
+
+    init(proxy: WebBlockProxy) {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = .nonPersistent()
+        c.websiteDataStore.proxyConfigurations = [proxy.configuration]
+        c.preferences.inactiveSchedulingPolicy = .none
+        view = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: c)
+        super.init()
+        view.uiDelegate = self
+        c.userContentController.add(self, name: "frame")
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        popups.append(WKWebView(frame: .zero, configuration: configuration))
+        return popups.last
+    }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { frame = message.frameInfo }
+    func load(_ url: String) { view.load(URLRequest(url: URL(string: url)!)) }
+    func end() {
+        view.stopLoading()
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+        popups = []
+    }
+}
+
+@MainActor class WebBlockTestCase: XCTestCase {
+    static let internet = "http://page.example.test"
+
+    /// Polls `met`; false after `limit`. Every wait of these rows is one of these, but for `settle`.
+    func until(_ limit: Duration = .seconds(15), _ met: @MainActor () async -> Bool) async -> Bool {
+        let end = ContinuousClock.now + limit
+        while ContinuousClock.now < end {
+            if await met() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return await met()
+    }
+
+    /// The one fixed wait, before a victim's zero is counted: nothing tells when a request that must not come is not coming.
+    /// 1.5 s, because the control rows' requests all arrive well inside a second on the same servers.
+    func settle() async { try? await Task.sleep(for: .milliseconds(1500)) }
+
+    func server(login: String? = nil, _ handler: @escaping WebTestServer.Handler = { _, done in done(.init()) }) throws -> WebTestServer {
+        let s = try WebTestServer(login: login, handler)
+        addTeardownBlock { s.stop() }
+        return s
+    }
+
+    func servers(_ names: [String]) throws -> [String: WebTestServer] {
+        try Dictionary(uniqueKeysWithValues: names.map { ($0, try server()) })
+    }
+
+    func server(_ site: WebTestSite) throws -> WebTestServer { try server { site.answer($0, $1) } }
+
+    func blocks(_ proxy: WebBlockProxy) -> WebBlocks {
+        let b = WebBlocks(host: EngineHost(storageRoot: tempDir("web"), tools: ToolLocator(dch: nil), defaults: scratchDefaults("web")), proxy: proxy)
+        b.note = { _ in }
+        return b
+    }
+
+    /// Waits for the title: WebKit reports it apart from the end of the load, at times just after it.
+    func titled(_ blocks: WebBlocks, _ id: String, _ title: String) async -> Bool {
+        await until(.seconds(5)) { blocks.state(of: id)?.title == title }
+    }
+
+    /// A window that is never ordered in.
+    func hiddenWindow(_ view: NSView?) -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        if let view { w.contentView?.addSubview(view) }
+        return w
+    }
+
+    /// The value of a JavaScript expression as text.
+    func js(_ view: NSView?, _ expression: String) async -> String {
+        guard let view = view as? WKWebView else { return "no view" }
+        do { return try await view.evaluateJavaScript("String(\(expression))") as? String ?? "no text" } catch { return "error \(error)" }
+    }
+}

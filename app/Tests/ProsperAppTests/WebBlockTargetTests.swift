@@ -1,0 +1,64 @@
+import Foundation
+import XCTest
+
+/// #2793: ProsperWebBlock's files, imports, public names and place in both manifests. Sources read as text only.
+final class WebBlockTargetTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebPageScript.swift", "WebRules.swift"]
+    private static let allowedImports: Set<String> = ["Foundation", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel"]
+    private static let publicNames: [String: [String]] = [
+        "WebBlocks.swift": [
+            "struct WebBlockProxy", "let endpoint", "init",
+            "enum WebOpenState",
+            "struct WebBlockState", "let address", "let title", "let blockedHost", "let isLoading", "let isCrashed",
+            "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
+        ],
+    ]
+
+    private func sources() throws -> [String: String] {
+        let dir = Self.appDir.appendingPathComponent("Sources/ProsperWebBlock")
+        var out: [String: String] = [:]
+        for f in try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) where f.pathExtension == "swift" {
+            out[f.lastPathComponent] = try String(contentsOf: f, encoding: .utf8).replacing(#/(?m)(^|\s)\/\/[^\n]*/#, with: "")
+        }
+        return out
+    }
+
+    func testTheTargetsFilesImportsAndPublicNames() throws {
+        let sources = try sources()
+        XCTAssertEqual(sources.keys.sorted(), Self.files)
+        var publics: [String: [String]] = [:]
+        for (name, text) in sources {
+            XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(Self.allowedImports), [], name)
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|private\(set\))\s+)*(let|var|func|init|struct|enum|class|protocol|extension|typealias)\b\s*(\w*)/) {
+                publics[name, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
+            }
+        }
+        XCTAssertEqual(publics, Self.publicNames)
+    }
+
+    /// The protections use public API only: an undocumented switch can vanish in any macOS update without an error.
+    func testNoUndocumentedSwitch() throws {
+        for (name, text) in try sources() {
+            for word in ["perform(", "setValue(", "NSSelectorFromString", "Selector(", "value(forKey"] {
+                XCTAssertFalse(text.contains(word), "\(name) contains \(word)")
+            }
+        }
+    }
+
+    func testBothManifestsDeclareItOutsideTheUmbrellaAndTheApp() throws {
+        let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
+        for manifest in [app, root] {
+            let own = try XCTUnwrap(manifest.firstMatch(of: /\.target\(\s*name: "ProsperWebBlock",\s*dependencies: \[([^\]]*)\]/))
+            XCTAssertEqual(String(own.1), #""ProsperEngineKernel""#)
+            // Nobody but the rows names it as a dependency, so the umbrella cannot reach it through another component.
+            let users = manifest.matches(of: /\.(?:target|executableTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
+                .filter { $0.2.contains(#""ProsperWebBlock""#) }.map { String($0.1) }
+            XCTAssertEqual(users, [])
+            XCTAssertTrue(manifest.contains(/name: "ProsperEngine",\s*dependencies: \[/), "the umbrella was read")
+        }
+        XCTAssertTrue(root.contains(#".library(name: "ProsperWebBlock", targets: ["ProsperWebBlock"])"#))
+    }
+}

@@ -4,7 +4,7 @@ import XCTest
 /// #2703 (docs/prosper-as-library.md section 3 step 9, OQ-252): the repo-root Package.swift is the manifest a host
 /// depends on by URL; app/Package.swift stays the app's. These rows read both manifests (and both Package.resolved
 /// files) as text and pin that the root one declares the same engine targets with the same dependencies and linked
-/// frameworks, exactly the thirteen library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore; #2688: ProsperStats; #2761: ProsperExtensions, ProsperExtensionsMac, ProsperExtensionKit), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
+/// frameworks, exactly the fourteen library products (#2646: ProsperControl; #2742: ProsperLedger; #2741: ProsperCore; #2688: ProsperStats; #2761: ProsperExtensions, ProsperExtensionsMac, ProsperExtensionKit; #2793: ProsperWebBlock), none of the app's heavy dependencies, and the app's libghostty pin. #2731: CLua and LuaRuntime by path, for ProsperExtensions only.
 final class RootManifestTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -16,6 +16,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperEngine", "ProsperControl",   // #2646
         "ProsperExtensions",   // #2687 (OQ-257): in both manifests; #2761: a root product
         "ProsperExtensionsMac",   // #2749: in both manifests; #2761: a root product
+        "ProsperWebBlock",   // #2793: in both manifests, a root product
     ]
     /// The app's other Prosper* targets, which are not engine targets.
     private static let appOnlyProsperTargets: Set<String> = ["ProsperExtensionBrokerCore", "ProsperHelperProtocol"]
@@ -27,6 +28,7 @@ final class RootManifestTests: XCTestCase {
         "ProsperCore",   // #2741 (OQ-258)
         "ProsperStats",   // #2688: StatsCore and SMCKit, not in the umbrella
         "ProsperExtensions", "ProsperExtensionsMac", "ProsperExtensionKit",   // #2761 (plan #2734 phase 3)
+        "ProsperWebBlock",   // #2793, not in the umbrella
     ]
 
     private func text(_ url: URL) throws -> String {

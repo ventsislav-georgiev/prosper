@@ -49,6 +49,9 @@ let package = Package(
         .library(name: "ProsperExtensions", targets: ["ProsperExtensions"]),
         .library(name: "ProsperExtensionsMac", targets: ["ProsperExtensionsMac"]),
         .library(name: "ProsperExtensionKit", targets: ["ProsperExtensionKit"]),
+        // #2793 (OQ-2778): the web block, a page of this Mac or the internet in a guarded web view. Not in the umbrella:
+        // a host that does not name it never links WebKit through this package.
+        .library(name: "ProsperWebBlock", targets: ["ProsperWebBlock"]),
     ],
     dependencies: [
         // The same exact pin as app/Package.swift (the fork's Contents/Resources bundle lookup; see the note there).
@@ -175,6 +178,17 @@ let package = Package(
                 .linkedFramework("IOKit"),               // #2750: power assertions, battery, the lid read
                 .linkedFramework("Network"),             // #2750: NetworkRoute (NWPathMonitor)
                 .linkedFramework("Carbon"),              // #2750: TIS input sources, Apple Event consent
+            ]
+        ),
+        // #2793: the web block; the same declaration as app/Package.swift's.
+        .target(
+            name: "ProsperWebBlock",
+            dependencies: ["ProsperEngineKernel"],
+            path: "app/Sources/ProsperWebBlock",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("WebKit"),
+                .linkedFramework("Network"),   // the proxy endpoint
             ]
         ),
         // #2688: the ProsperStats product's targets; the same declarations as app/Package.swift's. SMCKit reads the SMC
