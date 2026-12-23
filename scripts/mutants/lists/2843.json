@@ -19,9 +19,12 @@
      "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedPageThatWaitsSendsNothingAndTakesNoInput", "note": "a snapshot of the empty page instead of stale"},
     {"name": "m6_the_first_drawing_is_not_seen", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "if key == \"underPageBackgroundColor\" {", "new": "if key == \"none\" {",
-     "expect": "killed", "filter": "WebEndedViewsTests/testAPageThatIsDrawnLongAfterItsCommitIsHeld", "note": "the observer starts there, not at the commit"},
+     "expect": "killed", "filter": "WebEndedViewsTests/testAPageThatIsDrawnLateAndStillLoadsIsHeld", "note": "the observer starts there, not at the commit"},
     {"name": "m7_every_window_starts_the_time_again", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "guard hasCommitted, !isObserved, super.window", "new": "guard hasCommitted, super.window",
-     "expect": "killed", "filter": "WebEndedViewsTests/testTheTimeStartsWithTheFirstWindowThatShowsAPage", "note": "the observer starts once"}
+     "expect": "killed", "filter": "WebEndedViewsTests/testTheTimeStartsWithTheFirstWindowThatShowsAPage", "note": "the observer starts once"},
+    {"name": "m8_the_end_of_the_load_is_not_noted", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        (webView as? WebBlockView)?.pageFinished()\n", "new": "",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAPageThatIsDrawnLateWithoutANewColorIsHeld", "note": "not every page reports its first drawing by the color"}
   ]
 }

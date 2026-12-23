@@ -40,7 +40,10 @@ import XCTest
         let ask = "const x=new XMLHttpRequest;x.open('GET','/loop',false);x.send()"
         site.page("/loops", "<title>loops</title>x<script>setTimeout(()=>{while(true){\(ask)}},150)</script>")
         site.page("/loops-at-once", "<title>loops</title>x<script>while(true){\(ask)}</script>")
-        site.page("/slow", "<title>slow</title>x<script>const e=Date.now()+1000;while(Date.now()<e);</script>")
+        let slow = "<title>slow</title>\(String(repeating: "word ", count: 200))<script>const e=Date.now()+1000;while(Date.now()<e);</script>"
+        site.page("/slow", slow)
+        site.page("/slow-same-color", "<meta name=color-scheme content='light dark'>" + slow)
+        site.page("/slow-and-loading", slow + "<img src='/hold?k=never'>")
         addTeardownBlock { @MainActor in
             b.closeAll()
             WebEndedViews.now = { .now }
@@ -271,13 +274,39 @@ import XCTest
     }
 
     /// WebKit starts the observer when it first draws the page, and a page can hang from its commit until long after.
-    func testAPageThatIsDrawnLongAfterItsCommitIsHeld() async throws {
+    func testAPageThatIsDrawnLongAfterItsCommitIsHeld() async throws { try await drawnLate("/slow") }
+
+    /// WebKit reports no color for this one, so only the load's end tells.
+    func testAPageThatIsDrawnLateWithoutANewColorIsHeld() async throws { try await drawnLate("/slow-same-color") }
+
+    /// Drawn, but its load goes on: only the color tells.
+    func testAPageThatIsDrawnLateAndStillLoadsIsHeld() async throws {
+        let (_, local, b) = try setup()
+        waitLonger()
+        let (view, window, open) = await openInWindow(b, "a", local.url("/hold?k=1"))
+        let asked = await until { local.saw("/hold") == 1 }
+        XCTAssertTrue(asked)
+        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=1&u=/slow-and-loading"))))
+        let committed = await until { b.state(of: "a")?.address.isEmpty == false }
+        XCTAssertTrue(committed)
+        older()
+        XCTAssertEqual((view.object as? WebBlockView)?.awaitsScreenTime, false, "the commit is long ago")
+        let drawn = await until { (view.object as? WebBlockView)?.awaitsScreenTime == true }
+        XCTAssertTrue(drawn)
+        XCTAssertEqual(b.state(of: "a")?.isLoading, true)
+        XCTAssertEqual(window.contentView?.subviews.count, 1)
+        b.close("a")
+        XCTAssertTrue(isHeld(view))
+        _ = await open.value
+    }
+
+    private func drawnLate(_ page: String) async throws {
         let (_, local, b) = try setup()
         waitLonger()
         let (view, window, open) = await openInWindow(b, "a", local.url("/hold?k=1"))
         let asked = await until { local.saw("/hold") == 1 }   // so it is in the window before the commit
         XCTAssertTrue(asked)
-        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=1&u=/slow"))))
+        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=1&u=\(page)"))))
         let committed = await until { b.state(of: "a")?.address.isEmpty == false }
         XCTAssertTrue(committed)
         XCTAssertTrue(b.view(for: "a").map { ($0 as? WKWebView)?.isLoading == true } == true, "it hangs")

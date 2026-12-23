@@ -98,6 +98,10 @@ import WebKit
         observerStarts(surely: false)
     }
 
+    /// From the guard. The first drawing comes right after the load's end when the page hung until then, and not every page
+    /// reports it by its color.
+    func pageFinished() { observerStarts(surely: false) }
+
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard super.window != nil else { return }
@@ -105,7 +109,9 @@ import WebKit
         observerStarts(surely: true)
     }
 
-    /// The one public sign of the first drawing: WebKit reports this color in the same call that starts the observer.
+    /// The one public sign of the first drawing: WebKit reports this color in the same call that starts the observer, but only
+    /// when the color changes. So a page that keeps it (color-scheme "light dark"), is drawn more than 2 s after its commit
+    /// and is closed at that drawing while it goes on loading, is not held.
     package override nonisolated func didChangeValue(forKey key: String) {
         super.didChangeValue(forKey: key)
         if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true) } }
@@ -415,7 +421,10 @@ import WebKit
         (webView as? WebBlockView)?.pageCommitted()   // also when the block is gone
         block?.didCommit()
     }
-    package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { block?.finished(navigation) }
+    package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        (webView as? WebBlockView)?.pageFinished()
+        block?.finished(navigation)
+    }
     package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
     package func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
     package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { block?.processEnded() }
