@@ -43,7 +43,6 @@ import XCTest
         let slow = "<title>slow</title>\(String(repeating: "word ", count: 200))<script>const e=Date.now()+1000;while(Date.now()<e);</script>"
         site.page("/slow", slow)
         site.page("/slow-same-color", "<meta name=color-scheme content='light dark'>" + slow)
-        site.page("/still-loads", "<meta name=color-scheme content='light dark'><title>loads</title>x<img src='/hold?k=never'>")
         addTeardownBlock { @MainActor in
             b.closeAll()
             WebEndedViews.now = { .now }
@@ -279,24 +278,22 @@ import XCTest
     /// WebKit reports no color for this one, so only the load's end tells.
     func testAPageThatIsDrawnLateWithoutANewColorIsHeld() async throws { try await drawnLate("/slow-same-color") }
 
-    /// Drawn, but its load goes on: only the color tells. WebKit does not report it at every drawing, so the row does.
+    /// A page whose drawing comes late while its load goes on: only the color tells. When WebKit reports it depends on the
+    /// page and the look of the Mac, so this page never answers, and the row says when it committed and when it was drawn.
     func testTheReportedColorStartsTheTimeOfAPageThatStillLoads() async throws {
         let (_, local, b) = try setup()
         waitLonger()
         let (view, window, open) = await openInWindow(b, "a", local.url("/hold?k=1"))
         let asked = await until { local.saw("/hold") == 1 }
         XCTAssertTrue(asked)
-        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=1&u=/still-loads"))))
-        let loads = await until { local.requests.contains { $0.target == "/hold?k=never" } }
-        XCTAssertTrue(loads)
-        try await Task.sleep(for: .milliseconds(300))   // its own drawing is over
-        older()
-        autoreleasepool {
-            let shown = view.object as? WebBlockView
-            XCTAssertEqual(shown?.awaitsScreenTime, false, "the commit is long ago")
-            shown?.willChangeValue(forKey: "underPageBackgroundColor")
-            shown?.didChangeValue(forKey: "underPageBackgroundColor")
-            XCTAssertEqual(shown?.awaitsScreenTime, true)
+        try autoreleasepool {
+            let shown = try XCTUnwrap(view.object as? WebBlockView)
+            shown.pageCommitted()
+            older()
+            XCTAssertFalse(shown.awaitsScreenTime, "the commit is long ago")
+            shown.willChangeValue(forKey: "underPageBackgroundColor")
+            shown.didChangeValue(forKey: "underPageBackgroundColor")
+            XCTAssertTrue(shown.awaitsScreenTime)
         }
         XCTAssertEqual(b.state(of: "a")?.isLoading, true)
         XCTAssertEqual(window.contentView?.subviews.count, 1)
