@@ -17,6 +17,13 @@ import XCTest
     /// From here on every moment is `by` later, so what was noted before is that much older.
     private func older(_ by: Duration = .seconds(3)) { WebEndedViews.now = { .now + by } }
 
+    /// Before a view that goes at once: only the clock of `older` moves, and a view let go of milliseconds after its start can
+    /// meet the Mac's real answer about Screen Time, which ends the whole test run.
+    private func reallyOlder() async {
+        try? await Task.sleep(for: .seconds(1))   // the answers took 1 to 30 ms
+        older()
+    }
+
     private func isHeld(_ view: WebWeak) -> Bool { WebEndedViews.all.contains { $0 === view.object } }
 
     private func assertGoesAtOnce(_ view: WebWeak, _ note: String = "", line: UInt = #line) async {
@@ -162,7 +169,7 @@ import XCTest
             var b: WebBlocks? = blocks(proxy.proxy)
             _ = await b?.open("a", local.url("/one"))
             let weak = WebWeak(b?.view(for: "a")), window = hiddenWindow(b?.view(for: "a"))
-            if old { older() }
+            if old { await reallyOlder() }
             b = nil
             let out = await until(.seconds(1)) { window.contentView?.subviews.isEmpty == true }
             XCTAssertTrue(out)
@@ -186,7 +193,7 @@ import XCTest
                 let loops = await until { local.saw("/loop") > 50 }
                 XCTAssertTrue(loops, "the control: \(note)")
                 try await Task.sleep(for: .milliseconds(200))   // the first page is drawn by now
-                older()
+                await reallyOlder()
                 if all { b.closeAll() } else { b.close("a") }
                 await assertGoesAtOnce(view, note)
                 try await Task.sleep(for: .milliseconds(200))   // its process ends just after the view
@@ -242,7 +249,7 @@ import XCTest
         waitLonger()
         for id in ["late", "again"] { _ = await b.open(id, local.url("/one")) }
         let late = WebWeak(b.view(for: "late")), again = WebWeak(b.view(for: "again")), first = hiddenWindow(b.view(for: "again"))
-        older()
+        await reallyOlder()
         b.view(for: "again")?.removeFromSuperview()
         let windows = [hiddenWindow(b.view(for: "late")), hiddenWindow(b.view(for: "again")), first]
         b.close("late")
@@ -265,7 +272,7 @@ import XCTest
             _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=\(back)&u=/one"))))
             let state = await open.value
             XCTAssertEqual(state, .loaded)
-            older()
+            await reallyOlder()
             if back, let view = b.view(for: "a") { window.contentView?.addSubview(view) }
             b.close("a")
             if back { XCTAssertTrue(isHeld(view), "its page came into a window just now") } else { await assertGoesAtOnce(view) }
@@ -336,7 +343,7 @@ import XCTest
                 }
                 XCTAssertEqual(b.state(of: "a")?.isCrashed, true, note)
                 XCTAssertEqual(window.contentView?.subviews.count, 1, note)
-                if old { older() }
+                if old { await reallyOlder() }
                 if opens { _ = await b.open("a", local.url("/two")) } else { b.close("a") }
                 if old { await assertGoesAtOnce(view, note) } else { XCTAssertTrue(isHeld(view), note) }
             }
@@ -348,7 +355,7 @@ import XCTest
         waitLonger()
         for id in ["old", "new"] { _ = await b.open(id, local.url("/one")) }
         let old = WebWeak(b.view(for: "old")), new = WebWeak(b.view(for: "new")), first = hiddenWindow(b.view(for: "old"))
-        older()
+        await reallyOlder()
         let second = hiddenWindow(b.view(for: "new"))
         b.closeAll()
         XCTAssertTrue(isHeld(new))
