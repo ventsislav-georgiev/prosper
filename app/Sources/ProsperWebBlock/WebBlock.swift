@@ -110,8 +110,9 @@ import WebKit
     }
 
     /// The one public sign of the first drawing: WebKit reports this color in the same call that starts the observer, but only
-    /// when the color changes. So a page that keeps it (color-scheme "light dark"), is drawn more than 2 s after its commit
-    /// and is closed at that drawing while it goes on loading, is not held.
+    /// when the color changes, and sometimes just before the commit instead. So a page that is drawn more than 2 s after its
+    /// commit and is closed at that drawing while it goes on loading may not be held. Holding every page that loads would
+    /// let one that hangs go on sending.
     package override nonisolated func didChangeValue(forKey key: String) {
         super.didChangeValue(forKey: key)
         if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true) } }
