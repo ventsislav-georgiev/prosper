@@ -301,7 +301,7 @@ final class DchSessionServerBindTests: XCTestCase {
         s.pathChanged()
         XCTAssertTrue(eventually { s.isRunning && portHeld(port) }, "the address came back and nothing bound")
         XCTAssertEqual(s.boundAddress, "127.0.0.1")
-        XCTAssertTrue(onMain { s.bindStatus == nil })
+        XCTAssertTrue(onMain { s.bindStatus == nil }, s.bindStatus ?? "nil")
     }
 
     /// stop() ends the path watch and start() makes one again; a second start() keeps it.
