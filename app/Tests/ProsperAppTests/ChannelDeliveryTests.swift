@@ -31,6 +31,10 @@ final class ChannelDeliveryTests: XCTestCase {
         /// Per session name: (from time, state); nil = ended.
         var timelines: [String: [(at: TimeInterval, state: AgentState?)]] = [:]
         var titles: [String: String] = [:]
+        /// #2809: per session name, dch's startup question word on the list: (from time, word); nil = none named.
+        var words: [String: [(at: TimeInterval, word: DchListRow.Prompt?)]] = [:]
+        /// #2809: a dismissal leaves the session blocked (another prompt comes up behind it).
+        var staysBlocked = false
         var said: [Said] = []
         var sayAnswer: @MainActor (String, ControlChanges) throws -> ControlSessionsTalk.Said = { _, _ in .delivered }
         /// A say into one of these names waits until `release`.
@@ -59,7 +63,8 @@ final class ChannelDeliveryTests: XCTestCase {
         }
         func key(_ name: String) -> AgentSessionKey { AgentSessionKey(dir: Self.dir, name: name) }
         func session(_ name: String, _ st: AgentState) -> AgentSession {
-            AgentSession(key: key(name), alias: titles[name] ?? "", activity: 0, state: st, agents: 0)
+            AgentSession(key: key(name), alias: titles[name] ?? "", activity: 0, state: st, agents: 0,
+                         prompt: words[name]?.last(where: { $0.at <= t })?.word)
         }
         var live: [AgentSession] {
             timelines.keys.sorted().compactMap { n in state(n, at: t).map { session(n, $0) } }
@@ -94,7 +99,7 @@ final class ChannelDeliveryTests: XCTestCase {
                 },
                 dismiss: { [unowned self] s, p in
                     self.dismissed.append(p)
-                    if self.dismissAnswer == .dismissed { self.add(s.name, at: self.t + 1, .idle) }
+                    if self.dismissAnswer == .dismissed, !self.staysBlocked { self.add(s.name, at: self.t + 1, .idle) }
                     return self.dismissAnswer
                 },
                 prompt: { [unowned self] _ in
@@ -323,6 +328,104 @@ final class ChannelDeliveryTests: XCTestCase {
             XCTAssertEqual(reason(sink), "prompt_dismiss_failed")
             XCTAssertEqual(sink.receipts.last?["detail"] as? String, answer.rawValue)
             XCTAssertEqual(w.dismissed.count, 1)
+        }
+    }
+
+    // MARK: - Startup questions (#2809)
+
+    static let trustDetail = "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."
+    static let switchDetail = "Claude asks \"Switch model?\" and waits for your answer on the Mac."
+    static let startup: [(word: DchListRow.Prompt, detail: String)] = [(.trust, trustDetail), (.modelSwitch, switchDetail)]
+    static let question = AgentPrompt(question: "Do you want to proceed?", context: ["line"],
+                                      options: [AgentPromptOption(digit: 1, label: "Yes", hint: nil),
+                                                AgentPromptOption(digit: 2, label: "No", hint: "esc")])
+
+    /// Not delivered with the exact reason and detail; nothing dismissed, typed or interrupted; the id is finished.
+    func assertRefused(_ w: World, _ sink: Sink, _ detail: String, _ what: String, line: UInt = #line) {
+        XCTAssertTrue(w.dismissed.isEmpty && w.said.isEmpty && w.interrupts.isEmpty, "no key: \(what)", line: line)
+        XCTAssertEqual(sink.receipts.count, 1, what, line: line)
+        XCTAssertEqual(status(sink), "not_delivered", what, line: line)
+        XCTAssertEqual(reason(sink), "prompt_dismiss_failed", what, line: line)
+        XCTAssertEqual(sink.receipts.last?["detail"] as? String, detail, what, line: line)
+        XCTAssertEqual(sink.finishedIDs, ["m_1"], what, line: line)
+    }
+
+    func testStartupQuestionThatParsesIsPostedNeverDismissed() async {
+        for (word, detail) in Self.startup {
+            let (w, d, sink) = rig(["api": .blocked])
+            w.words["api"] = [(0, word)]
+            w.promptReads = [.reading, .prompt(Self.question)]
+            await run(d, sink, msg(session: "api"))
+            XCTAssertEqual(sink.posts.map(\.kind), ["prompt", "receipt"], "\(word)")
+            XCTAssertEqual(sink.posts.first?.body["question"] as? String, "Do you want to proceed?")
+            XCTAssertEqual((sink.posts.first?.body["options"] as? [[String: Any]])?.count, 2)
+            assertRefused(w, sink, detail, "\(word)")
+        }
+    }
+
+    func testStartupQuestionThatDoesNotParsePostsItsLines() async {
+        for (word, detail) in Self.startup {
+            let (w, d, sink) = rig(["api": .blocked])
+            w.words["api"] = [(0, word)]
+            w.promptReads = [.lines(["a line", "another"])]
+            await run(d, sink, msg(session: "api"))
+            XCTAssertEqual(sink.posts.map(\.kind), ["prompt", "receipt"], "\(word)")
+            XCTAssertEqual(sink.posts.first?.body["lines"] as? [String], ["a line", "another"])
+            assertRefused(w, sink, detail, "\(word)")
+        }
+    }
+
+    func testStartupQuestionNeverReadNamesTheQuestion() async {
+        for (word, detail) in Self.startup {
+            let (w, d, sink) = rig(["api": .blocked])
+            w.words["api"] = [(0, word)]
+            w.promptReads = [.reading]
+            await run(d, sink, msg(session: "api"))
+            XCTAssertEqual(sink.posts.map(\.kind), ["receipt"], "nothing was read, so nothing is posted")
+            assertRefused(w, sink, detail, "\(word)")
+        }
+    }
+
+    /// The word goes while the prompt is read: that message is still refused (what was read may be the question); the
+    /// next message finds no word and is dismissed and typed as today.
+    func testWordGoneOnTheNextListRefusesThisMessageAndDeliversTheNext() async {
+        let (w, d, sink) = rig(["api": .blocked])
+        w.words["api"] = [(0, .trust), (1, nil)]
+        w.promptReads = [.reading, .prompt(Self.question)]
+        await run(d, sink, msg(session: "api"))
+        XCTAssertEqual(w.t, 2, "the list changed during the read")
+        assertRefused(w, sink, Self.trustDetail, "word gone")
+        await run(d, sink, msg("m_2", seq: 2, session: "api"))
+        XCTAssertEqual(w.dismissed, [Self.question])
+        XCTAssertEqual(w.said.count, 1)
+        XCTAssertEqual(status(sink), "delivered")
+    }
+
+    /// A startup question after an ordinary prompt was dismissed: no second dismissal (as today), the detail names it.
+    func testStartupQuestionAfterADismissalNamesTheQuestion() async {
+        let rows: [(DchListRow.Prompt?, String)] = [(.trust, Self.trustDetail), (.modelSwitch, Self.switchDetail), (nil, "another prompt came up")]
+        for (word, detail) in rows {
+            let (w, d, sink) = rig(["api": .blocked])
+            w.set("api", [(0, .blocked), (2, .blocked), (100, .idle)])
+            w.words["api"] = [(0, nil), (2, word)]
+            w.staysBlocked = true
+            w.promptReads = [.prompt(Self.question)]
+            await run(d, sink, msg(session: "api"))
+            XCTAssertEqual(w.dismissed.count, 1, detail)
+            XCTAssertTrue(w.said.isEmpty, detail)
+            XCTAssertEqual(reason(sink), "prompt_dismiss_failed")
+            XCTAssertEqual(sink.receipts.last?["detail"] as? String, detail)
+        }
+    }
+
+    /// The word on a row that is not blocked changes nothing.
+    func testWordOnAnIdleOrDoneRowIsTypedAsToday() async {
+        for state in [AgentState.idle, .done] {
+            let (w, d, sink) = rig(["api": state])
+            w.words["api"] = [(0, .trust)]
+            await run(d, sink, msg(session: "api"))
+            XCTAssertEqual(w.said.count, 1)
+            XCTAssertEqual(status(sink), "delivered")
         }
     }
 

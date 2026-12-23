@@ -473,23 +473,29 @@ final class ChannelDelivery: ChannelDelivering {
                 // Row 7: one retry, 10 s after the first failure; the loop reads the state again (it may have settled).
                 if interrupts < Self.maxInterrupts { await env.sleep(Self.interruptRetry) }
             case .blocked:
+                // #2809: dch names a startup question (folder trust, model switch): posted as any prompt, never dismissed.
+                let asks = ControlSessionsTalk.startupQuestion(s)
                 guard !dismissed else {
-                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: "another prompt came up", session: s)
+                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: asks ?? "another prompt came up", session: s)
                 }
                 let read = await readPrompt(s)
                 guard alive(job) else { return nil }
                 switch read {
                 case .notBlocked: continue
                 case .reading:
-                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: "the prompt could not be read", session: s)
+                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: asks ?? "the prompt could not be read", session: s)
                 case .lines(let lines):
                     job.sink.post("prompt", body: Self.promptBody(m, s, lines: lines))
-                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: "no prompt could be parsed", session: s)
+                    return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: asks ?? "no prompt could be parsed", session: s)
                 case .prompt(let p):
                     job.sink.post("prompt", body: Self.promptBody(m, s, prompt: p))
+                    if let asks {
+                        return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: asks, session: s)
+                    }
                     dismissed = true
                     let result: AgentWindowDriver.Dismiss
-                    // Q1919: the prompt exactly as parsed and posted (dismissPrompt compares sameDialog).
+                    // Q1919: the prompt exactly as parsed and posted (dismissPrompt compares sameDialog). #2809: it checks
+                    // the newest list for a startup question that came up since `s`, and throws the same detail.
                     do { result = try await env.dismiss(s, p) } catch {
                         return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: Self.message(error), session: s)
                     }

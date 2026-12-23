@@ -1,0 +1,19 @@
+{
+ "entry": 2809,
+ "filter": "ChannelDeliveryTests|ControlSessionsTalkTests",
+ "mutants": [
+  {"name": "row_question_dismissed", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "                    if let asks {\n", "new": "                    if let asks, asks.isEmpty {\n", "expect": "killed"},
+  {"name": "row_refused_before_the_post", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "                    job.sink.post(\"prompt\", body: Self.promptBody(m, s, prompt: p))\n", "new": "                    if asks == nil { job.sink.post(\"prompt\", body: Self.promptBody(m, s, prompt: p)) }\n", "expect": "killed"},
+  {"name": "row_other_reason", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "reason: \"prompt_dismiss_failed\", detail: asks, session: s)", "new": "reason: \"busy\", detail: asks, session: s)", "expect": "killed"},
+  {"name": "lines_detail_unnamed", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "detail: asks ?? \"no prompt could be parsed\"", "new": "detail: \"no prompt could be parsed\"", "expect": "killed"},
+  {"name": "reading_detail_unnamed", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "detail: asks ?? \"the prompt could not be read\"", "new": "detail: \"the prompt could not be read\"", "expect": "killed"},
+  {"name": "second_detail_unnamed", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "detail: asks ?? \"another prompt came up\"", "new": "detail: \"another prompt came up\"", "expect": "killed"},
+  {"name": "newest_not_checked", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "if let asks = startupQuestion(st.sessions.first { $0.key == key } ?? s) {", "new": "if let asks = startupQuestion(st.sessions.first { $0.key == key } ?? s), asks.isEmpty {", "expect": "killed"},
+  {"name": "newest_is_the_callers_row", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "startupQuestion(st.sessions.first { $0.key == key } ?? s)", "new": "startupQuestion(s)", "expect": "killed"},
+  {"name": "newest_any_session", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "startupQuestion(st.sessions.first { $0.key == key } ?? s)", "new": "startupQuestion(st.sessions.first ?? s)", "expect": "killed"},
+  {"name": "newest_missing_row_passes", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "startupQuestion(st.sessions.first { $0.key == key } ?? s)", "new": "st.sessions.first(where: { $0.key == key }).flatMap({ startupQuestion($0) })", "expect": "killed"},
+  {"name": "trust_not_a_question", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "case .trust: return \"Claude asks \\\"\\(AgentIsland.trustText)\\\" and waits for your answer on the Mac.\"", "new": "case .trust: return nil", "expect": "killed"},
+  {"name": "switch_not_a_question", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "case .modelSwitch: return \"Claude asks \\\"\\(AgentIsland.modelSwitchText)\\\" and waits for your answer on the Mac.\"", "new": "case .modelSwitch: return nil", "expect": "killed"},
+  {"name": "trust_named_as_switch", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "Claude asks \\\"\\(AgentIsland.trustText)\\\"", "new": "Claude asks \\\"\\(AgentIsland.modelSwitchText)\\\"", "expect": "killed"}
+ ]
+}

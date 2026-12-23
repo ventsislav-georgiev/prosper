@@ -435,6 +435,83 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
     }
 
+    /// #2809: the newest list is asked right before the driver runs, whatever the caller's row says: a startup question
+    /// there refuses (the click path is not reached, no key); none there is dismissed as before.
+    @MainActor
+    func testInProcessDismissNeverSendsEscOntoAStartupQuestion() async throws {
+        let expect = try XCTUnwrap(AgentPrompt.screen(Self.permission)?.prompt)
+        let words: [(DchListRow.Prompt, String)] = [
+            (.trust, "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."),
+            (.modelSwitch, "Claude asks \"Switch model?\" and waits for your answer on the Mac."),
+        ]
+        for (word, detail) in words {
+            let older = base.session("ask", .blocked)
+            var named = older
+            named.prompt = word
+            let other = base.session("other", .blocked)
+            let dch = FakeDch()
+            dch.screen = Self.permission
+            dch.status = "blocked"
+            dch.after = "idle"
+            let st = base.store([other, named])
+            try await withSeams(st, dch: dch) { _ in
+                await refusedAsync({ try await ControlSessionsTalk.dismissPrompt(session: older, expect: expect) }, detail)
+                st.sessions = [other]
+                await refusedAsync({ try await ControlSessionsTalk.dismissPrompt(session: named, expect: expect) }, detail)
+                XCTAssertEqual(acted, [], "the click path is not reached")
+                XCTAssertEqual(dch.keys, [], "no key")
+                st.sessions = [other, older]
+                let d = try await ControlSessionsTalk.dismissPrompt(session: named, expect: expect)
+                XCTAssertEqual(d, .dismissed, "the newest list names no question")
+                XCTAssertEqual(dch.keys, [["esc"]])
+            }
+        }
+    }
+
+    /// #2809: the channel over the live dismissal: the word comes up after the prompt is read and posted, before the Esc.
+    /// The receipt has the question's detail and no key goes out; with no word the same run sends its one Esc and types.
+    @MainActor
+    func testChannelStartupQuestionBetweenTheReadAndTheEscSendsNoKey() async throws {
+        let expect = try XCTUnwrap(AgentPrompt.screen(Self.permission)?.prompt)
+        let rows: [(DchListRow.Prompt?, String?)] = [
+            (.trust, "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."),
+            (.modelSwitch, "Claude asks \"Switch model?\" and waits for your answer on the Mac."), (nil, nil),
+        ]
+        for (word, detail) in rows {
+            let ask = base.session("ask", .blocked), st = base.store([ask])
+            let dch = FakeDch()
+            dch.screen = Self.permission
+            dch.status = "blocked"
+            dch.after = "idle"
+            await withSeams(st, dch: dch) { _ in
+                let live = ChannelDelivery.Env.live
+                var env = live
+                env.prompt = { _ in .prompt(expect) }
+                env.dismiss = { s, p in
+                    st.sessions = [ask].map { var n = $0; n.prompt = word; return n }
+                    return try await live.dismiss(s, p)
+                }
+                env.say = { _, text, _ in dch.said.append(text); return .delivered }
+                env.interrupt = { _, _ in XCTFail("no interrupt") }
+                env.waitIdle = { _, _ in
+                    st.sessions = [self.base.session("ask", .idle)]
+                    return .reached
+                }
+                env.sleep = { _ in }
+                let sink = ChannelDeliveryTests.Sink(), d = ChannelDelivery(env: env)
+                d.accept(ChannelMessage(id: "m_1", seq: 1, kind: "send", clientID: "c", createdAt: 1_800_000_000, text: "hello",
+                                        session: "ask", setDefault: false, originTS: 1_800_000_000), sink: sink)
+                await d.settled()
+                XCTAssertEqual(sink.posts.map(\.kind), ["prompt", "receipt"])
+                XCTAssertEqual(sink.receipts.last?["status"] as? String, detail == nil ? "delivered" : "not_delivered")
+                XCTAssertEqual(sink.receipts.last?["reason"] as? String, detail == nil ? nil : "prompt_dismiss_failed")
+                XCTAssertEqual(sink.receipts.last?["detail"] as? String, detail)
+                XCTAssertEqual(dch.keys, detail == nil ? [["esc"]] : [])
+                XCTAssertEqual(dch.said.count, detail == nil ? 1 : 0)
+            }
+        }
+    }
+
     // MARK: - sessions.interrupt
 
     /// Esc only while the list says working, through the driver (which presses it only with no prompt on screen).

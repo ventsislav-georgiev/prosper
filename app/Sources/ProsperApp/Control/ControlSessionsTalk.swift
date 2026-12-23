@@ -127,13 +127,26 @@ enum ControlSessionsTalk {
 
     // MARK: - Prompt dismissal (#2782, the emergency channel only; no ctl command)
 
+    /// #2809: Claude's startup question by dch's word (`prompt`), as the receipt's detail; nil: none named. Esc answers both
+    /// (on the folder trust one it ends the session), so they are the person's. Our words, never dch's text.
+    static func startupQuestion(_ s: AgentSession) -> String? {
+        switch s.prompt {
+        case .trust: return "Claude asks \"\(AgentIsland.trustText)\" and waits for your answer on the Mac."
+        case .modelSwitch: return "Claude asks \"\(AgentIsland.modelSwitchText)\" and waits for your answer on the Mac."
+        case nil: return nil
+        }
+    }
+
     /// #2774 3.3: the channel's one key onto a prompt, through the human-click path (`act`, humanAction) as say: the
     /// window's `refusal` first (a row lock, Claude not in front), a held session is `busy`; then the driver's
     /// dismissPrompt, waited on for at most `bound`. No outcome in time is `unconfirmed` (the Esc may have gone out).
+    /// #2809: a startup question on the newest list (the caller's `s` may be older) is refused last, right before the driver
+    /// runs: the one way to the driver's dismissal, so no caller can send Esc onto one the list names.
     static func dismissPrompt(session s: AgentSession, expect: AgentPrompt) async throws -> AgentWindowDriver.Dismiss {
         let st = try ControlSessions.store()
         if let e = refusalError(s, in: st) { throw e }
         let key = s.key, once = Once<AgentWindowOutcome>()
+        if let asks = startupQuestion(st.sessions.first { $0.key == key } ?? s) { throw ControlError(asks, code: ControlRefusal.blocked) }
         let ok = act(s, { AgentWindowDriver(key: key, io: $0).dismissPrompt(expect: expect).outcome }) { once.give($0) }
         guard ok else { throw ControlError(AgentWindowText.busy, code: ControlRefusal.busy) }
         let sleep = Self.sleep, bound = Self.bound
