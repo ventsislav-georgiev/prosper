@@ -61,8 +61,8 @@
   {
    "name": "busy_ignored",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "guard resumeRecord(r, noMessage) else { throw ControlError(busy) }",
-   "new": "_ = resumeRecord(r, noMessage)",
+   "old": "guard resumeRecord(r, noMessage, launch) else { throw ControlError(busy) }",
+   "new": "_ = resumeRecord(r, noMessage, launch)",
    "expect": "killed"
   },
   {

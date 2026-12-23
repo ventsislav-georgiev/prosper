@@ -28,7 +28,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
         ControlSessions.showWindow = { nil }
         calls = []
         started = true
-        ControlSessions.resumeRecord = { r, quiet in self.calls.append("\(r.name) \(quiet)"); return self.started }
+        ControlSessions.resumeRecord = { r, quiet, launch in self.calls.append((["\(r.name) \(quiet)"] + launch.args).joined(separator: " ")); return self.started }
         try body()
     }
 
@@ -225,6 +225,11 @@ final class ControlSessionsHistoryTests: XCTestCase {
             XCTAssertEqual(ch.result, .string("api"))
             refused(try ControlSessions.resume(args(["id": "host-a:api"])), "api is busy: try again")
             XCTAssertEqual(verbs.calls.count, 1, "running: not run again")
+            for extra in [["model": "opus"], ["effort": "high"]] {   // #2786: dch refuses both for host:name
+                refused(try ControlSessions.resume(args(["id": "host-a:docs"].merging(extra) { x, _ in x })),
+                        "model and effort go only to a session on this Mac")
+            }
+            XCTAssertEqual(verbs.calls.count, 1, "refused: nothing ran")
             verbs.answer = false
             refused(try ControlSessions.resume(args(["id": "host-a:docs"])), "Docs is busy: try again")
         }
@@ -266,7 +271,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
         ControlSessions.islandStore = { nil }
         ControlSessions.showWindow = { nil }
         calls = []; said = []; pending = nil; started = true
-        ControlSessions.resumeRecord = { r, quiet in self.calls.append("\(r.name) \(quiet)"); return self.started }
+        ControlSessions.resumeRecord = { r, quiet, launch in self.calls.append((["\(r.name) \(quiet)"] + launch.args).joined(separator: " ")); return self.started }
         // A lost outcome ends a row in seconds (the sleep is cancelled once an outcome lands).
         ControlSessionsTalk.resumeBound = 2
         m.sayFirst = { key, text, _, then in self.said.append("\(key.name): \(text)"); self.pending = then }
@@ -353,6 +358,95 @@ final class ControlSessionsHistoryTests: XCTestCase {
             let bad = await registry.reply(to: Data(#"{"cmd":"sessions.resume","args":{"id":"nope"}}"#.utf8))
             XCTAssertEqual(bad, .failure("no History record nope (sessions.history lists them)"))
             XCTAssertEqual(changes.entries.count, 1, "a refusal records nothing")
+        }
+    }
+
+    // MARK: - #2786: a model and an effort
+
+    /// Every combination, with and without dch's message and with the caller's own, reaches the controller's resume; none
+    /// given is an empty launch. 1.295.0 is enough.
+    @MainActor
+    func testResumePassesTheModelAndEffortWithEveryKindOfMessage() throws {
+        let st = historyStore(), m = base.windowModel(st)
+        defer { m.close() }
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        m.sayFirst = { key, text, _, _ in self.said.append("\(key.name): \(text)") }
+        let flags: [([String: String], String)] = [
+            ([:], ""), (["model": "opus"], " --model opus"), (["effort": "high"], " --effort high"),
+            (["model": "claude-opus-5-6", "effort": "max"], " --model claude-opus-5-6 --effort max"),
+        ]
+        try withSeams(model: m) {
+            for (extra, words) in flags {
+                let a = ["id": "api"].merging(extra) { x, _ in x }
+                calls = []; said = []
+                _ = try ControlSessions.resume(args(a))
+                _ = try ControlSessions.resume(args(a, noMessage: true))
+                XCTAssertEqual(said, [])
+                _ = try ControlSessions.resume(args(a.merging(["message": "hello"]) { x, _ in x }))
+                XCTAssertEqual(calls, ["api false" + words, "api true" + words, "api true" + words])
+                XCTAssertEqual(said, ["api-2: hello"], "the message still goes")
+            }
+        }
+    }
+
+    /// A Codex record (by its thread, by its command), a shell, another dch and a dch shim are refused with nothing run;
+    /// the same records resume without the arguments. A Claude that dch saw in a shell takes them.
+    @MainActor
+    func testResumeRefusesAModelOrEffortNoClaudeWouldTake() throws {
+        let st = historyStore(), m = base.windowModel(st)
+        defer { m.close() }
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        var thread = base.record("cx"), typed = base.record("cx2"), inShell = base.record("sh")
+        thread.argv = ["/bin/zsh"]
+        thread.codex = DchHistoryRecord.Codex(threadID: "019a0000-aaaa-bbbb-cccc-0123456789ab", home: "/Users/example/.codex")
+        typed.argv = ["codex"]
+        inShell.argv = ["/bin/zsh"]
+        inShell.agent = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")
+        st.history += [thread, typed, inShell]
+        try withSeams(model: m) {
+            for extra in [["model": "opus"], ["effort": "high"]] {
+                @MainActor func resume(_ id: String) throws { _ = try ControlSessions.resume(args(["id": id].merging(extra) { x, _ in x })) }
+                calls = []
+                refused(try resume("cx"), "cx runs Codex: model and effort are Claude Code launch flags")
+                refused(try resume("cx2"), "cx2 runs Codex: model and effort are Claude Code launch flags")
+                refused(try resume("web"), "web does not run Claude Code: model and effort are its launch flags")
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
+                refused(try resume("api"), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+                st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(SessionBackendTests.actionVerbs))
+                refused(try resume("api"), "Not run: model and effort (not offered by the dch shim)")
+                st.shim = nil
+                XCTAssertEqual(calls, [], "a refusal runs nothing")
+                try resume("sh")
+                XCTAssertEqual(calls.count, 1, "a Claude typed into a shell takes them")
+            }
+            calls = []
+            for id in ["cx", "cx2", "web"] { _ = try ControlSessions.resume(args(["id": id])) }
+            XCTAssertEqual(calls, ["cx false", "cx2 false", "web false"], "without the arguments nothing changed")
+        }
+    }
+
+    /// A bad value of each kind names its argument, before the record is even looked up; 128 bytes is fine.
+    @MainActor
+    func testABadModelOrEffortIsRefusedByName() throws {
+        let st = historyStore(), m = base.windowModel(st)
+        defer { m.close() }
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        let words = "Only A-Z a-z 0-9 ._:-[]"
+        try withSeams(model: m) {
+            for (bad, why) in [("", "Type a model name"), ("two words", words), ("a\u{07}b", words), ("opus\n", words), (" opus", words),
+                               (String(repeating: "a", count: 129), "Too long: 128 max"), ("-x", "Cannot start with -")] {
+                refused(try ControlSessions.resume(args(["id": "api", "model": bad])), "argument 'model': \(why)")
+            }
+            for bad in ["", "turbo", "high low", "-x"] {
+                refused(try ControlSessions.resume(args(["id": "api", "effort": bad])),
+                        "argument 'effort': must be one of low, medium, high, xhigh, max")
+            }
+            refused(try ControlSessions.resume(["id": .string("api"), "model": .number(1)]), "argument 'model' must be a string")
+            XCTAssertEqual(calls, [])
+            let longest = String(repeating: "a", count: 128)
+            _ = try ControlSessions.resume(args(["id": "api", "model": longest]))
+            XCTAssertEqual(calls, ["api false --model \(longest)"])
         }
     }
 }

@@ -27,6 +27,8 @@ tag from the now-released section and put it on the new top draft.
   "Queued…", and Prosper no longer cancels a restart because of that wait (up to 4 hours in all). (#2812)
 - Agent Sessions: when a resumed session's Claude exits before it gets the resume message, the row says so instead of
   "claude resumed". (#2812)
+- `ctl sessions.restart` and `sessions.resume` take an optional `model` and `effort` for a Claude Code session on this
+  Mac: it comes back on them at once, with nothing typed into it. Needs dch 1.295.0 or later. (#2786)
 
 ## v2.208.0
 

@@ -124,7 +124,7 @@ final class ControlSessionsTests: XCTestCase {
         let m = base.windowModel(st)
         defer { m.close() }
         var calls: [String] = [], started = true
-        m.restartSession = { calls.append("restart \($0.name)"); return started }
+        m.restartSession = { calls.append((["restart \($0.name)"] + $1.args).joined(separator: " ")); return started }
         m.stopSession = { calls.append("stop \($0.name)"); return started }
         try withSeams(model: m) {
             let stop = try ControlSessions.run(.stop, args(["name": "api"]))
@@ -643,5 +643,51 @@ final class ControlSessionsTests: XCTestCase {
         let list = await send(#"{"cmd":"sessions.list"}"#)
         XCTAssertTrue(list.ok)
         XCTAssertEqual(list.result.map { rows($0) }?["api"]?["state"], .string("Idle"))
+    }
+
+    // MARK: - #2786: sessions.restart with a model and an effort
+
+    /// Each combination reaches the window's Restart seam; none given is an empty launch. Refused with nothing run: a Codex,
+    /// a shell, a dch before 1.295.0, a dch shim and a bad value.
+    @MainActor
+    func testRestartTakesAModelAndEffortForAClaudeOnly() throws {
+        var old = base.session("old", .idle), unmapped = base.session("unmapped", .idle)
+        old.claudeSessionID = "0b7c2f3e-1111-2222-3333-444455556666"   // an older dch's row: no `agent`, a mapped Claude
+        unmapped.claudeSessionID = ""
+        let st = base.store([base.session("api", .idle, agent: "claude"), base.session("cx", .idle, agent: "codex"),
+                             base.session("sh", .idle, agent: ""), old, unmapped])
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        let m = base.windowModel(st)
+        defer { m.close() }
+        var calls: [String] = []
+        m.restartSession = { calls.append((["\($0.name)"] + $1.args).joined(separator: " ")); return true }
+        func restart(_ name: String, _ extra: [String: String]) throws {
+            _ = try ControlSessions.run(.restart, args(["name": name].merging(extra) { x, _ in x }))
+        }
+        try withSeams(model: m) {
+            try restart("api", [:])
+            try restart("api", ["model": "claude-opus-5-6"])
+            try restart("api", ["effort": "low"])
+            try restart("old", ["model": "opus", "effort": "xhigh"])
+            XCTAssertEqual(calls, ["api", "api --model claude-opus-5-6", "api --effort low", "old --model opus --effort xhigh"])
+            calls = []
+            for extra in [["model": "opus"], ["effort": "high"]] {
+                refused(try restart("cx", extra), "cx runs Codex: model and effort are Claude Code launch flags")
+                for name in ["sh", "unmapped"] {
+                    refused(try restart(name, extra), "\(name) does not run Claude Code: model and effort are its launch flags")
+                }
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
+                refused(try restart("api", extra), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+                st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(SessionBackendTests.actionVerbs))
+                refused(try restart("api", extra), "Not run: model and effort (not offered by the dch shim)")
+                st.shim = nil
+            }
+            refused(try restart("api", ["model": "two words"]), "argument 'model': Only A-Z a-z 0-9 ._:-[]")
+            refused(try restart("api", ["effort": ""]), "argument 'effort': must be one of low, medium, high, xhigh, max")
+            XCTAssertEqual(calls, [], "a refusal runs nothing")
+            try restart("cx", [:]); try restart("sh", [:])
+            XCTAssertEqual(calls, ["cx", "sh"], "without the arguments nothing changed")
+        }
     }
 }

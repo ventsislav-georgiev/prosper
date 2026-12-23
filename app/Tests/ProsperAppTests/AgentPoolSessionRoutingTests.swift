@@ -1,4 +1,5 @@
 import Combine
+import ProsperControl
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
@@ -874,5 +875,71 @@ final class AgentPoolSessionRoutingTests: XCTestCase {
         XCTAssertEqual(restartedCodex(agent: "codex", version: [1, 189, 0], on: false), base, "rule 3: plain codex, routing off")
         XCTAssertEqual(restartedCodex(agent: "claude", version: [1, 189, 0], on: true), base)
         XCTAssertEqual(restartedCodex(agent: "codex", version: [1, 188, 0], on: true), base)
+    }
+
+    // MARK: - #2786: ctl's model and effort in the argv
+
+    private static let launches: [(AgentIsland.ClaudeLaunch, [String])] = [
+        (.init(), []), (.init(model: "opus"), ["--model", "opus"]), (.init(effort: "high"), ["--effort", "high"]),
+        (.init(model: "opus", effort: "high"), ["--model", "opus", "--effort", "high"]),
+    ]
+
+    /// The builders: the flags last, `--as` and `--no-message` where they were; none given is the argv of before.
+    func testLaunchFlagsEndTheRestartAndReviveArgv() {
+        let r = record("api", argv: ["claude"])
+        for (launch, words) in Self.launches {
+            XCTAssertEqual(AgentIsland.restartArgs("api", launch: launch), ["--restart", "api", "--include-agents", "-f", "--json"] + words)
+            XCTAssertEqual(AgentIsland.reviveArgs(r, live: [], records: [], launch: launch), ["--revive", "api", "--json"] + words)
+            XCTAssertEqual(AgentIsland.reviveArgs(r, live: ["api"], records: [], noMessage: true, launch: launch),
+                           ["--revive", "api", "--as", "api-2", "--no-message", "--json"] + words)
+        }
+    }
+
+    /// The island's Resume: the pool's --env words that `prepare` adds stay after the flags.
+    func testResumeKeepsTheRoutingWordsAfterTheLaunchFlags() {
+        for (launch, words) in Self.launches {
+            let rec = Recorder(), pool = Pool()
+            let c = controller(rec, routing: pool.routing, version: [1, 295, 0])
+            let r = record("api", argv: ["claude"])
+            c.store?.history = [r]
+            _ = launchedEnv(c, rec, key: r.id) { XCTAssertTrue(c.resume(r, launch: launch), "the Resume started") }
+            XCTAssertEqual(rec.args.last, ["--revive", "api", "--json"] + words + Self.poolFlags)
+        }
+    }
+
+    /// ctl through the window's own Restart and the default resume seam, down to the runner: the same argv as the island's.
+    func testCtlRestartAndResumeReachTheRunnerWithTheLaunchFlags() {
+        let base = AgentWindowD1Tests()
+        let saved = (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow)
+        defer { (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow) = saved }
+        for (launch, words) in Self.launches {
+            let rec = Recorder()
+            let c = controller(rec, routing: nil, version: [1, 295, 0])
+            let s = base.session("api", .idle, agent: "claude")
+            var r = base.record("web")
+            r.argv = ["claude"]
+            c.store?.sessions = [s]
+            c.store?.history = [r]
+            let m = base.windowModel(c.store)
+            defer { m.close() }
+            m.island = { c }
+            ControlSessions.model = { m }
+            ControlSessions.islandStore = { nil }
+            ControlSessions.showWindow = { nil }
+            var extra: [String: ControlJSON] = [:]
+            if let v = launch.model { extra["model"] = .string(v) }
+            if let v = launch.effort { extra["effort"] = .string(v) }
+            var restart = extra, resume = extra
+            restart["name"] = .string("api")
+            resume["id"] = .string("web")
+            _ = launchedEnv(c, rec, key: s.key) {
+                do { _ = try ControlSessions.run(.restart, restart) } catch { XCTFail("restart: \(error)") }
+            }
+            XCTAssertEqual(rec.args.last, ["--restart", "api", "--include-agents", "-f", "--json"] + words)
+            _ = launchedEnv(c, rec, key: r.id) {
+                do { _ = try ControlSessions.resume(resume) } catch { XCTFail("resume: \(error)") }
+            }
+            XCTAssertEqual(rec.args.last, ["--revive", "web", "--json"] + words)
+        }
     }
 }

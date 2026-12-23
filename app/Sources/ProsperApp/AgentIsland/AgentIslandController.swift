@@ -570,9 +570,10 @@ final class AgentIslandController {
     /// free `<name>-N`. A busy row refuses (the runner never queues).
     /// #669: `noMessage` is the row's Resume (no message), on its own 1.27.0 gate.
     /// #908: false when nothing started.
+    /// #2786: `launch`, ctl's model and effort; ControlSessions.launch checked them and the dch.
     /// #1935: `failed` runs on main when the job ends and the row does not read "Resumed…" (an error, a cancel).
     @discardableResult
-    func resume(_ r: DchHistoryRecord, noMessage: Bool = false, failed: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
+    func resume(_ r: DchHistoryRecord, noMessage: Bool = false, launch: AgentIsland.ClaudeLaunch = .init(), failed: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         guard let store, case .ok(let dch) = noMessage ? store.reviveNoMessageGate : store.resumeGate else { return false }
         let live = Set(store.sessions.filter { $0.key.dir == r.key.dir }.map(\.name))
         let records = Set(store.history.filter { $0.key.dir == r.key.dir && $0.key != r.key }.map(\.name))
@@ -585,7 +586,7 @@ final class AgentIslandController {
         // #1219 step 2 (OQ-135 A): dch hands --revive's env to the revived command, so a local record resumes with a
         // new session's env for its command (the pool's routing among the contributors); another machine's record does not.
         let command = AgentWindowModel.isRemote(r) ? nil : r.argv
-        let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: exact)
+        let args = AgentIsland.reviveArgs(r, live: live, records: records, noMessage: noMessage, exact: exact, launch: launch)
         // #1499: dch runs a login shell for --revive and takes its env, so an rc file's ANTHROPIC_* would win over the
         // routing above; 1.94.0's --env/--unset apply after it. Local only (dch refuses host:name); built on the runner's queue.
         var prepare: (@Sendable () -> (args: [String]?, out: Data))?
@@ -843,8 +844,8 @@ final class AgentIslandController {
     /// (refuseBusy). The island's own call stays silent, as before.
     @discardableResult
     /// #2060: `force` false: a group's Restart stale agents (only the session's stale agents restart).
-    func restart(_ s: AgentSession, sayBusy: Bool = false, force: Bool = true) -> Bool {
-        guard let store, case .ok(let dch) = store.restartGate, let args = AgentIsland.restartArgs(s.name, force: force) else { return false }
+    func restart(_ s: AgentSession, sayBusy: Bool = false, force: Bool = true, launch: AgentIsland.ClaudeLaunch = .init()) -> Bool {
+        guard let store, case .ok(let dch) = store.restartGate, let args = AgentIsland.restartArgs(s.name, force: force, launch: launch) else { return false }
         let key = s.key
         // #990 (QA #665 INFO-3): an answer, key sequence or Always allow check in flight holds the session: refused, never queued.
         if inFlight.contains(key) {

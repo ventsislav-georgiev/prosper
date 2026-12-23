@@ -169,6 +169,21 @@ extension AgentIsland {
     static let reviveEnvMinimum = [1, 94, 0]
     /// #2031: `--codex-drop-provider` and `--codex-config K=V` on --revive and --restart --include-agents, dch 1.189.0.
     static let codexReviveMinimum = [1, 189, 0]
+    /// #2786: `--model M` and `--effort E` on --revive and --restart --include-agents, dch 1.295.0: the control dch alone.
+    static let launchFlagsMinimum = [1, 295, 0]
+
+    /// #2786: what a Restart or Resume relaunches Claude on, as dch's launch flags. Empty (every caller but ctl): the
+    /// argv is what it was, dch keeps the last effort and Claude its conversation's model.
+    struct ClaudeLaunch: Equatable, Sendable {
+        var model: String?, effort: String?
+        var args: [String] { (model.map { ["--model", $0] } ?? []) + (effort.map { ["--effort", $0] } ?? []) }
+    }
+
+    /// #2786: a record dch relaunches as a Codex, or (asked second) as a Claude Code: its command is one, or dch saw one in its shell.
+    static func recordRunsCodex(_ r: DchHistoryRecord) -> Bool { r.codex != nil || isInteractiveCodex(r.argv) }
+    static func recordRunsClaude(_ r: DchHistoryRecord) -> Bool {
+        r.agent?.kind == "claude" || isInteractiveClaude(r.argv)
+    }
     /// The History tab lists this many records in all, the newest first, unless more
     /// are pinned: pinned ones are never capped, unpinned ones fill the rest.
     static let historyCap = 50
@@ -395,9 +410,9 @@ extension AgentIsland {
     /// #714: an aside record by its file; it comes back under its name (or `--as`).
     /// #719: `exact` (dch 1.28.2): `<file>.json`, this one record file.
     static func reviveArgs(_ r: DchHistoryRecord, live: Set<String>, records: Set<String>,
-                           noMessage: Bool = false, exact: Bool = false) -> [String]? {
+                           noMessage: Bool = false, exact: Bool = false, launch: ClaudeLaunch = ClaudeLaunch()) -> [String]? {
         // #1320 (QA #535 INFO a): recordArg's plain target when `<file>.json` is another session's name.
-        let tail = (noMessage ? ["--no-message"] : []) + ["--json"], arg = r.recordArg(exact: exact, taken: live.union(records))
+        let tail = (noMessage ? ["--no-message"] : []) + ["--json"] + launch.args, arg = r.recordArg(exact: exact, taken: live.union(records))
         guard let new = reviveAs(r, live: live, records: records) else { return named("--revive", [arg], tail) }
         return named("--revive", [arg], ["--as", new] + tail)
     }
@@ -574,8 +589,9 @@ extension AgentIsland {
 
     /// An explicit row click: `-f`, so a current agent restarts too.
     /// #2060: `force` false (a group's Restart stale agents): only the session's stale agents restart.
-    static func restartArgs(_ name: String, force: Bool = true) -> [String]? {
-        named("--restart", [name], ["--include-agents"] + (force ? ["-f"] : []) + ["--json"])
+    /// #2786: `launch`, ctl's model and effort, last.
+    static func restartArgs(_ name: String, force: Bool = true, launch: ClaudeLaunch = ClaudeLaunch()) -> [String]? {
+        named("--restart", [name], ["--include-agents"] + (force ? ["-f"] : []) + ["--json"] + launch.args)
     }
     /// No `-f`: only stale agents restart.
     static let restartAllArgs = ["--restart", "--all", "--include-agents", "--json"]

@@ -53,7 +53,10 @@ extension AgentWindowD1Tests {
         var records: [(verb: AgentWindowVerb, record: DchHistoryRecord)] = []
         var started = true
         func wire(_ m: AgentWindowModel) {
-            m.restartSession = { self.all.append((.restart, $0)); return self.started }
+            m.restartSession = { s, launch in
+                XCTAssertEqual(launch.args, [], "#2786: the window's own Restart passes no model or effort")
+                self.all.append((.restart, s)); return self.started
+            }
             m.stopSession = { self.all.append((.stop, $0)); return self.started }
             m.killSession = { self.all.append((.kill, $0)); return self.started }
             m.resume = { self.records.append((.resume, $0)) }

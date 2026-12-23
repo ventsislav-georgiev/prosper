@@ -101,14 +101,46 @@ enum ControlSessions {
     /// The confirm strip's answer without the question (AgentWindowModel.confirm): the menu's gate, then the model's
     /// seam (the island controller's restart/stop with sayBusy); no window: the controller itself, the seam's default.
     static func run(_ verb: AgentWindowVerb, _ args: [String: ControlJSON]) throws -> ControlChange {
+        let launch = try Self.launch(args)   // #2786: none for a stop (its command takes no such argument)
         let st = try store(), s = try session(try required(args, "name"), in: st), m = model()
         if let why = AgentWindowControls.notRun(AgentWindowControls.menu(s, store: st), verb) { throw ControlError(why) }
         let restart = verb == .restart
-        let started = if let m { restart ? m.restartSession(s) : m.stopSession(s) }
-            else { restart ? AgentIslandController.shared.restart(s, sayBusy: true) : AgentIslandController.shared.stop(s, sayBusy: true) }
+        // #1996: dch's `agent` decides; a row without one (an older dch) is a Claude when dch mapped it.
+        if !launch.args.isEmpty, let why = launchRefusal(s.title, codex: AgentIsland.runsCodex(s, records: []),
+                                                         claude: s.agent.map { $0 == "claude" } ?? (s.claudeSessionID?.isEmpty == false), in: st) {
+            throw ControlError(why)
+        }
+        let started = if let m { restart ? m.restartSession(s, launch) : m.stopSession(s) }
+            else { restart ? AgentIslandController.shared.restart(s, sayBusy: true, launch: launch) : AgentIslandController.shared.stop(s, sayBusy: true) }
         guard started else { throw ControlError(st.actions[s.key] ?? "\(s.title) is busy: try again") }
         // Neither has an inverse: undo nil, so the notice shows no Undo.
         return ControlChange(summary: s.title, result: .string(s.name), verb: restart ? "restarted" : "stopped", object: s.title)
+    }
+
+    /// #2786: sessions.restart's and sessions.resume's model and effort, checked before anything runs: the model by the
+    /// Default model setting's own rule (within dch's: one printable word of at most 128 bytes, no leading -), the effort by
+    /// sessions.effort's levels. Read as sent: an empty or padded value is refused, never dropped or trimmed.
+    static func launch(_ args: [String: ControlJSON]) throws -> AgentIsland.ClaudeLaunch {
+        func word(_ key: String, _ refusal: (String) -> String?) throws -> String? {
+            guard let v = args[key] else { return nil }
+            guard case .string(let s) = v else { throw ControlError("argument '\(key)' must be a string") }
+            if let why = refusal(s) { throw ControlError("argument '\(key)': \(why)") }
+            return s
+        }
+        let levels = DCHControlSessions.effortLevels
+        return AgentIsland.ClaudeLaunch(
+            model: try word("model") { AgentIsland.modelRefusal($0) },
+            effort: try word("effort") { levels.contains($0) ? nil : "must be one of " + levels.joined(separator: ", ") })
+    }
+
+    /// #2786: why model and effort cannot go to `title`'s relaunch, nil when they can: they are Claude Code's launch flags,
+    /// and the dch Prosper calls must know them.
+    static func launchRefusal(_ title: String, codex: Bool, claude: Bool, in st: AgentIslandStore) -> String? {
+        if codex { return "\(title) runs Codex: model and effort are Claude Code launch flags" }
+        guard claude else { return "\(title) does not run Claude Code: model and effort are its launch flags" }
+        guard let why = st.launchFlagsGate.refusal else { return nil }
+        let found = st.shim == nil ? ", found \(st.controlDch.map { DchCommand.versionString($0.version) } ?? "none")" : ""
+        return "Not run: model and effort (\(why)\(found))"
     }
 
     // MARK: - sessions.focus
@@ -347,8 +379,8 @@ enum ControlSessions {
 
     /// A History row's Resume: the island controller's own (the window's island when there is a window, its runner and
     /// gates); false when nothing started (busy). Tests replace it.
-    static var resumeRecord: @MainActor (DchHistoryRecord, _ noMessage: Bool) -> Bool = {
-        (ControlSessions.model()?.island() ?? AgentIslandController.shared).resume($0, noMessage: $1)
+    static var resumeRecord: @MainActor (DchHistoryRecord, _ noMessage: Bool, _ launch: AgentIsland.ClaudeLaunch) -> Bool = {
+        (ControlSessions.model()?.island() ?? AgentIslandController.shared).resume($0, noMessage: $1, launch: $2)
     }
 
     /// The History rows: this Mac's records (the store the window and the island read), then another Mac's records as
@@ -402,6 +434,7 @@ enum ControlSessions {
     /// No undo: a resume is not reversible. #1877: `said` gets the message's outcome on main, only when one was sent:
     /// nil when delivered, else the error naming the resume (ControlSessionsTalk.resume awaits it).
     static func resume(_ args: [String: ControlJSON], said: (@MainActor (_ failure: String?) -> Void)? = nil) throws -> ControlChange {
+        let launch = try Self.launch(args)   // #2786: before anything runs
         let st = try store(), id = try required(args, "id")
         let hits = records(st).filter { recordID($0) == id }
         guard hits.count < 2 else { throw ControlError("\(hits.count) History records are \(id): resume it from Agent Sessions") }
@@ -419,6 +452,12 @@ enum ControlSessions {
         }
         let noMessage = message != nil || args["noMessage"] == .bool(true)
         if let why = historyRefusal(r, noMessage ? .resumeNoMessage : .resume, in: st) { throw ControlError(why) }
+        if !launch.args.isEmpty {   // #2786
+            guard !remote else { throw ControlError("model and effort go only to a session on this Mac") }
+            if let why = launchRefusal(r.title, codex: AgentIsland.recordRunsCodex(r), claude: AgentIsland.recordRunsClaude(r), in: st) {
+                throw ControlError(why)
+            }
+        }
         let busy = "\(r.title) is busy: try again"
         var name = r.name
         if remote {
@@ -432,7 +471,7 @@ enum ControlSessions {
             let live = Set(st.sessions.filter { $0.key.dir == r.key.dir }.map(\.name))
             let taken = Set(st.history.filter { $0.key.dir == r.key.dir && $0.key != r.key }.map(\.name))
             name = AgentIsland.reviveAs(r, live: live, records: taken) ?? r.name
-            guard resumeRecord(r, noMessage) else { throw ControlError(busy) }
+            guard resumeRecord(r, noMessage, launch) else { throw ControlError(busy) }
             if let message {
                 let key = AgentSessionKey(dir: r.key.dir, name: name), title = r.title, revived = name
                 let codex = !AgentIsland.isInteractiveClaude(r.argv)   // the guard above: else a Codex
@@ -469,10 +508,11 @@ extension ControlRegistry {
         })
         // #1833: the History rows' Resume (#2738: sessions.history is DCHControlSessions').
         // #1877: awaited (reply(to:) calls runAsync) when it carries a message; ControlSessionsTalk.resume records the change.
-        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}.", args: [
+        r.register(ControlCommand(name: "sessions.resume", summary: "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. \(DCHControlSessions.launchNote)", args: [
             "id": ControlArg(type: "string", required: true, summary: "the record's id from sessions.history"),
             "noMessage": ControlArg(type: "boolean", summary: "Resume (no message): dch types no carry-on message"),
             "message": ControlArg(type: "string", summary: "your first message once it is up, instead of dch's (a Claude or Codex session on this Mac only)"),
+            "model": DCHControlSessions.launchModel, "effort": DCHControlSessions.launchEffort,
         ], mutates: true, run: { _, _ in throw ControlError("sessions.resume waits for its outcome: send it through the control channel") },
            runAsync: { reg, a in try await ControlSessionsTalk.resume(a, changes: reg.changes, sender: reg.sender) }))
     }

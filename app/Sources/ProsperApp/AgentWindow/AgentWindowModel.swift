@@ -1853,7 +1853,10 @@ final class AgentWindowModel: ObservableObject {
     @Published private(set) var remoteResumeText: [AgentSessionKey: String] = [:]
     /// #829: Restart agent, Stop and Kill: the island's controller methods (its gates, runner
     /// keys, busy refusal and row texts). True: the job started.
-    var restartSession: (AgentSession) -> Bool = { AgentIslandController.shared.restart($0, sayBusy: true) }
+    /// #2786: a Restart's `launch` is ctl's model and effort; the window's own passes none.
+    lazy var restartSession: (AgentSession, AgentIsland.ClaudeLaunch) -> Bool = { [weak self] s, launch in
+        self?.island().restart(s, sayBusy: true, launch: launch) ?? false
+    }
     var stopSession: (AgentSession) -> Bool = { AgentIslandController.shared.stop($0, sayBusy: true) }
     var killSession: (AgentSession) -> Bool = { AgentIslandController.shared.kill($0) }
     /// #829 G4: Rename's `dch -m`, on the island's controller (its runner key and the row's dir env).
@@ -4265,7 +4268,7 @@ final class AgentWindowModel: ObservableObject {
             return
         }
         switch c.verb {
-        case .restart: _ = restartSession(s)
+        case .restart: _ = restartSession(s, .init())
         case .stop: _ = stopSession(s)   // #831 B1: the pane goes Ended, then its record by resolve (4.5)
         case .kill: _ = killSession(s)
         case .resume, .resumeNoMessage, .pin, .remove, .rename, .switchTo: break

@@ -624,6 +624,12 @@ final class AgentIslandStore: ObservableObject {
         shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveFileMinimum)
     }
 
+    /// #2786: 1.295.0: Restart and Resume take a model and an effort. Only the dch Prosper calls reads the flags, so no
+    /// live master counts; a shim has no such flag.
+    var launchFlagsGate: DchCommand.Gate {
+        shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: [], minimum: AgentIsland.launchFlagsMinimum)
+    }
+
     /// #669: Resume (no message)'s gate, 1.27.0; refused, its controls do not show (Resume stays).
     var reviveNoMessageGate: DchCommand.Gate {
         shimGate("revive") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveNoMessageMinimum)

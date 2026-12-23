@@ -25,7 +25,7 @@ final class ControlRemoteTests: XCTestCase {
              ControlSessions.resumeRecord) = saved
         }
         // This Mac's resume is never reached from here: another Mac's goes through the window's verb seam.
-        ControlSessions.resumeRecord = { _, _ in XCTFail("this Mac's resume"); return false }
+        ControlSessions.resumeRecord = { _, _, _ in XCTFail("this Mac's resume"); return false }
         ControlSessions.model = { model }
         ControlSessions.islandStore = { nil }
         ControlSessions.showWindow = { XCTFail("the window is never shown here"); return nil }

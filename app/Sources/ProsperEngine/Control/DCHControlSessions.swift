@@ -26,6 +26,11 @@ package enum DCHControlSessions {
     /// the same value; a row pins it). The engine refuses a longer title whole; Prosper's port cuts it, as the field does.
     package static let renameMaxBytes = 599
 
+    /// #2786: sessions.restart's and sessions.resume's optional model and effort (sessions.resume is registered by the app).
+    package static let launchModel = ControlArg(type: "string", summary: "the model Claude relaunches on, an alias or a full id (opus, claude-opus-5-6); when absent the conversation keeps its model")
+    package static let launchEffort = ControlArg(type: "string", allowed: effortLevels, summary: "the effort Claude relaunches at; when absent the effort it last ran at stays")
+    package static let launchNote = "The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They need dch 1.295.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+
     /// The commands, each once, through `port`. Names, summaries, args and `mutates` moved as text from
     /// ControlRegistry.registerSessions and registerSessionsTalk (PA:Control; Fixtures/ctl-describe.json pins them).
     package static func register(_ r: inout ControlRegistry, port: any DCHControlPort) {
@@ -42,8 +47,8 @@ package enum DCHControlSessions {
         ]) { reg, a in try await port.new(a, reg) })
         r.register(awaited(name: "sessions.stop", summary: "Stop a session (its agent is paused, the session ends; no undo).",
                            args: ["name": name]) { _, a in try await port.stop(a) })
-        r.register(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo).",
-                           args: ["name": name]) { _, a in try port.restart(a) })
+        r.register(.change(name: "sessions.restart", summary: "Restart a session's agent on the same conversation (no undo). \(launchNote)",
+                           args: ["name": name, "model": launchModel, "effort": launchEffort]) { _, a in try port.restart(a) })
         // #1833: the History rows (sessions.resume, their Resume, stays the app's).
         r.register(ControlCommand(name: "sessions.history",
                                   summary: "List History records: id, name, cwd, ended, status, age, pinned, host, codex thread, and whether Resume runs.",
