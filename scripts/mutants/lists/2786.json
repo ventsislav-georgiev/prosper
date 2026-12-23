@@ -2,8 +2,8 @@
  "entry": 2786,
  "filter": "ControlSessionsHistoryTests|ControlSessionsTests|ControlDescribeGoldenTests|AgentWindowD1Tests|AgentPoolSessionRoutingTests",
  "mutants": [
-  {"name": "minimum_one_lower", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "static let launchFlagsMinimum = [1, 295, 0]", "new": "static let launchFlagsMinimum = [1, 294, 0]", "expect": "killed"},
-  {"name": "minimum_one_higher", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "static let launchFlagsMinimum = [1, 295, 0]", "new": "static let launchFlagsMinimum = [1, 295, 1]", "expect": "killed"},
+  {"name": "minimum_one_lower", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "static let launchFlagsMinimum = [1, 296, 0]", "new": "static let launchFlagsMinimum = [1, 295, 0]", "expect": "killed"},
+  {"name": "minimum_one_higher", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "static let launchFlagsMinimum = [1, 296, 0]", "new": "static let launchFlagsMinimum = [1, 296, 1]", "expect": "killed"},
   {"name": "model_dropped", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "(model.map { [\"--model\", $0] } ?? [])", "new": "[String]()", "expect": "killed"},
   {"name": "effort_dropped", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "(effort.map { [\"--effort\", $0] } ?? [])", "new": "[String]()", "expect": "killed"},
   {"name": "revive_without_flags", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "[\"--no-message\"] : []) + [\"--json\"] + launch.args", "new": "[\"--no-message\"] : []) + [\"--json\"]", "expect": "killed"},

@@ -899,7 +899,7 @@ final class AgentPoolSessionRoutingTests: XCTestCase {
     func testResumeKeepsTheRoutingWordsAfterTheLaunchFlags() {
         for (launch, words) in Self.launches {
             let rec = Recorder(), pool = Pool()
-            let c = controller(rec, routing: pool.routing, version: [1, 295, 0])
+            let c = controller(rec, routing: pool.routing, version: [1, 296, 0])
             let r = record("api", argv: ["claude"])
             c.store?.history = [r]
             _ = launchedEnv(c, rec, key: r.id) { XCTAssertTrue(c.resume(r, launch: launch), "the Resume started") }
@@ -914,7 +914,7 @@ final class AgentPoolSessionRoutingTests: XCTestCase {
         defer { (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow) = saved }
         for (launch, words) in Self.launches {
             let rec = Recorder()
-            let c = controller(rec, routing: nil, version: [1, 295, 0])
+            let c = controller(rec, routing: nil, version: [1, 296, 0])
             let s = base.session("api", .idle, agent: "claude")
             var r = base.record("web")
             r.argv = ["claude"]

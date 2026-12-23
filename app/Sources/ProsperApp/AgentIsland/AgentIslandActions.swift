@@ -176,8 +176,8 @@ extension AgentIsland {
     static let reviveEnvMinimum = [1, 94, 0]
     /// #2031: `--codex-drop-provider` and `--codex-config K=V` on --revive and --restart --include-agents, dch 1.189.0.
     static let codexReviveMinimum = [1, 189, 0]
-    /// #2786: `--model M` and `--effort E` on --revive and --restart --include-agents, dch 1.295.0: the control dch alone.
-    static let launchFlagsMinimum = [1, 295, 0]
+    /// #2786: `--model M` and `--effort E` on --revive and --restart --include-agents, dch 1.296.0: the control dch alone.
+    static let launchFlagsMinimum = [1, 296, 0]
 
     /// #2786: what a Restart or Resume relaunches Claude on, as dch's launch flags. Empty (every caller but ctl): the
     /// argv is what it was, dch keeps the last effort and Claude its conversation's model.

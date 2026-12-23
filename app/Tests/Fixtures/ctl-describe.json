@@ -1148,7 +1148,7 @@
       },
       "mutates" : true,
       "name" : "sessions.restart",
-      "summary" : "Restart a session's agent on the same conversation (no undo). The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.295.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+      "summary" : "Restart a session's agent on the same conversation (no undo). The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
     },
     {
       "args" : {
@@ -1188,7 +1188,7 @@
       },
       "mutates" : true,
       "name" : "sessions.resume",
-      "summary" : "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.295.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+      "summary" : "Resume a History record, optionally without dch's message or with your own (no undo). Without a message the reply is the name it revives as; with one it waits (up to 60 s) for the message: {name, delivered: true}, an error naming the resume and why the message was not sent, or {name, delivered: \"unknown\", note}. The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
     },
     {
       "args" : {

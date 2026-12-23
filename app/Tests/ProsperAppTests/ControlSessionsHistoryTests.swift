@@ -366,13 +366,13 @@ final class ControlSessionsHistoryTests: XCTestCase {
     private static let saved = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")
 
     /// Every combination, with and without dch's message and with the caller's own, reaches the controller's resume; none
-    /// given is an empty launch. 1.295.0 is enough.
+    /// given is an empty launch. 1.296.0 is enough.
     @MainActor
     func testResumePassesTheModelAndEffortWithEveryKindOfMessage() throws {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
         st.history[0].agent = Self.saved   // api
-        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
         m.sayFirst = { key, text, _, _ in self.said.append("\(key.name): \(text)") }
         let flags: [([String: String], String)] = [
             ([:], ""), (["model": "opus"], " --model opus"), (["effort": "high"], " --effort high"),
@@ -399,7 +399,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
         st.history[0].agent = Self.saved   // api
-        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
         var thread = base.record("cx"), typed = base.record("cx2"), inShell = base.record("sh")
         thread.argv = ["/bin/zsh"]
         thread.codex = DchHistoryRecord.Codex(threadID: "019a0000-aaaa-bbbb-cccc-0123456789ab", home: "/Users/example/.codex")
@@ -421,9 +421,9 @@ final class ControlSessionsHistoryTests: XCTestCase {
                 for id in ["web", "fresh", "blank"] {
                     refused(try resume(id), "\(id) has no saved Claude Code conversation: model and effort are Claude Code launch flags")
                 }
-                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
-                refused(try resume("api"), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")
-                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 9])
+                refused(try resume("api"), "Not run: model and effort (needs dch 1.296.0, found 1.295.9)")
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
                 st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(SessionBackendTests.actionVerbs))
                 refused(try resume("api"), "Not run: model and effort (not offered by the dch shim)")
                 st.shim = nil
@@ -443,7 +443,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
         let st = historyStore(), m = base.windowModel(st)
         defer { m.close() }
         st.history[0].agent = Self.saved   // api
-        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
         let words = "Only A-Z a-z 0-9 ._:-[]"
         try withSeams(model: m) {
             for (bad, why) in [("", "Type a model name"), ("two words", words), ("a\u{07}b", words), ("opus\n", words), (" opus", words),

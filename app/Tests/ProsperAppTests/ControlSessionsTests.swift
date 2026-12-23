@@ -648,7 +648,7 @@ final class ControlSessionsTests: XCTestCase {
     // MARK: - #2786: sessions.restart with a model and an effort
 
     /// Each combination reaches the window's Restart seam; none given is an empty launch. Refused with nothing run: a Codex,
-    /// a shell, a dch before 1.295.0, a dch shim and a bad value.
+    /// a shell, a dch before 1.296.0, a dch shim and a bad value.
     @MainActor
     func testRestartTakesAModelAndEffortForAClaudeOnly() throws {
         var old = base.session("old", .idle), unmapped = base.session("unmapped", .idle)
@@ -656,7 +656,7 @@ final class ControlSessionsTests: XCTestCase {
         unmapped.claudeSessionID = ""
         let st = base.store([base.session("api", .idle, agent: "claude"), base.session("cx", .idle, agent: "codex"),
                              base.session("sh", .idle, agent: ""), old, unmapped])
-        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
         let m = base.windowModel(st)
         defer { m.close() }
         var calls: [String] = []
@@ -676,9 +676,9 @@ final class ControlSessionsTests: XCTestCase {
                 for name in ["sh", "unmapped"] {
                     refused(try restart(name, extra), "\(name) does not run Claude Code: model and effort are Claude Code launch flags")
                 }
-                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 294, 9])
-                refused(try restart("api", extra), "Not run: model and effort (needs dch 1.295.0, found 1.294.9)")
-                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 0])
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 295, 9])
+                refused(try restart("api", extra), "Not run: model and effort (needs dch 1.296.0, found 1.295.9)")
+                st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 296, 0])
                 st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(SessionBackendTests.actionVerbs))
                 refused(try restart("api", extra), "Not run: model and effort (not offered by the dch shim)")
                 st.shim = nil

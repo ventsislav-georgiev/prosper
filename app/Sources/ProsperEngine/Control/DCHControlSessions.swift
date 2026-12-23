@@ -29,7 +29,7 @@ package enum DCHControlSessions {
     /// #2786: sessions.restart's and sessions.resume's optional model and effort (sessions.resume is registered by the app).
     package static let launchModel = ControlArg(type: "string", summary: "the model Claude relaunches on, an alias or a full id (opus, claude-opus-5-6); when absent the conversation keeps its model")
     package static let launchEffort = ControlArg(type: "string", allowed: effortLevels, summary: "the effort Claude relaunches at; when absent the effort it last ran at stays")
-    package static let launchNote = "The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.295.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
+    package static let launchNote = "The optional model and effort go to the relaunched Claude Code as launch flags: nothing is typed into it and no settings file changes. They stay part of the session's command: a later plain restart uses them again. They need dch 1.296.0 or later and a Claude Code session on this Mac; otherwise the call is refused and nothing runs."
 
     /// The commands, each once, through `port`. Names, summaries, args and `mutates` moved as text from
     /// ControlRegistry.registerSessions and registerSessionsTalk (PA:Control; Fixtures/ctl-describe.json pins them).
