@@ -897,7 +897,7 @@
       },
       "mutates" : true,
       "name" : "sessions.effort",
-      "summary" : "Switch a Claude session's effort (only while idle or done; undo switches back). A refusal carries code: relaunching or busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there)."
+      "summary" : "Switch a Claude session's effort (only while idle or done; undo switches back). A refusal carries code: relaunching (its agent is restarting, resuming or queued for a restart, which can take many minutes: retry once it is up), busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there)."
     },
     {
       "args" : {
@@ -1035,7 +1035,7 @@
       },
       "mutates" : true,
       "name" : "sessions.model",
-      "summary" : "Switch a Claude session's model (only while idle or done; undo switches back). A refusal carries code: relaunching or busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there)."
+      "summary" : "Switch a Claude session's model (only while idle or done; undo switches back). A refusal carries code: relaunching (its agent is restarting, resuming or queued for a restart, which can take many minutes: retry once it is up), busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there)."
     },
     {
       "args" : {

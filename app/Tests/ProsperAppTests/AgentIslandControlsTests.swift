@@ -582,7 +582,7 @@ final class AgentIslandControlsTests: XCTestCase {
 
     /// A phase is running text, never a result; the master pass is neither.
     func testPhasesAreRunningTextOnly() throws {
-        let words = ["preparing": "Preparing…", "pausing": "Pausing…", "exiting": "Exiting…", "relaunching": "Relaunching…", "resuming": "Resuming…",
+        let words = ["preparing": "Preparing…", "pausing": "Pausing…", "queued": "Queued…", "exiting": "Exiting…", "relaunching": "Relaunching…", "resuming": "Resuming…",
                      "starting": "Starting…", "ending": "Ending…"]
         for (p, t) in words {
             let o = DchJSONLine(name: "a", phase: p)
@@ -6109,6 +6109,17 @@ final class AgentIslandControlsTests: XCTestCase {
                            "Not resumed: its Claude is not running; the resume message wasn't sent", reason)
             XCTAssertEqual(resumeTally(out), "1 failed", reason)
         }
+    }
+
+    /// #2812: dch 1.294.0's --revive answers claude_exited when the session ended before the resume message (dch.c:18685,
+    /// :19255): a failure in the tally, and the row does not repeat its "claude resumed".
+    func testAClaudeThatExitedBeforeTheResumeMessageIsNotResumed() {
+        let out = #"{"name":"api","as":"api","result":"failed","reason":"claude_exited","detail":"revived as api in /Users/example/p, claude resumed S; resume message NOT sent (it exited and the session ended)","session_id":"S","agent":"claude","running":false}"#
+        XCTAssertEqual(AgentIsland.rowText(result(out, status: 1), name: "api", .resume),
+                       "Not resumed: its Claude exited before the resume message")
+        XCTAssertEqual(resumeTally(out), "1 failed")
+        let stop = DchJSONLine(name: "api", result: "failed", reason: "claude_exited", detail: "api: the session ended", running: false)
+        XCTAssertEqual(AgentIsland.finalText(stop, .stop), "the session ended", "a Stop's or Restart's keeps dch's detail")
     }
 
     /// No "running" (dch before 1.58.0): withdrawn and draft_left alone count, as before #886.

@@ -23,6 +23,10 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of blocks under their agent: a renamed block shows its new name, a folded section shows when a
   block in it waits for you, Command-J opens the folded section it jumps into, and a block under its agent no longer
   offers Move to group, because its place comes from the agent. (#2811)
+- Restarting many agents: dch 1.294 and later relaunch only a few at a time. A session that waits its turn shows
+  "Queued…", and Prosper no longer cancels a restart because of that wait (up to 4 hours in all). (#2812)
+- Agent Sessions: when a resumed session's Claude exits before it gets the resume message, the row says so instead of
+  "claude resumed". (#2812)
 
 ## v2.208.0
 

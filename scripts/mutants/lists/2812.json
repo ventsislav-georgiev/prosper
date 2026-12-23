@@ -1,0 +1,26 @@
+{
+ "entry": 2812,
+ "filter": "AgentIslandRestartQueueTests|AgentIslandControlsTests/testPhasesAreRunningTextOnly|AgentIslandControlsTests/testAClaudeThatExitedBeforeTheResumeMessageIsNotResumed|ControlSessionsEditTests/testEveryRunningTextIsRelaunchingOrBusy",
+ "mutants": [
+  {"name": "no_queued_word", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "\"pausing\", queuedPhase, \"exiting\"", "new": "\"pausing\", \"exiting\"", "expect": "killed"},
+  {"name": "queued_is_busy", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "[AgentIsland.restartingText, \"Queued\\u{2026}\", ", "new": "[AgentIsland.restartingText, ", "expect": "killed"},
+  {"name": "bound_runs_while_queued", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "job.idleOff = !job.waiting.isEmpty", "new": "job.idleOff = false", "expect": "killed"},
+  {"name": "bound_never_rearmed", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if rearm { arm(job, bound: bound) }\n", "new": "        _ = rearm\n", "expect": "killed"},
+  {"name": "cancel_at_the_next_line", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if rearm { arm(job, bound: bound) }\n", "new": "        if rearm { cancel(job) }\n", "expect": "killed"},
+  {"name": "rearm_with_the_runners_bound", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if rearm { arm(job, bound: bound) }\n", "new": "        if rearm { arm(job, bound: self.bound) }\n", "expect": "killed"},
+  {"name": "wait_never_ends", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "                job.waiting.remove(o.name)\n", "new": "", "expect": "killed"},
+  {"name": "any_line_ends_every_wait", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "                job.waiting.remove(o.name)\n", "new": "                job.waiting.removeAll()\n", "expect": "killed"},
+  {"name": "only_lines_with_the_word", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "line.contains(AgentIsland.queuedPhase) || lock.withLock({ !job.waiting.isEmpty })", "new": "line.contains(AgentIsland.queuedPhase)", "expect": "killed"},
+  {"name": "the_reason_queued_is_a_wait", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "if o.phase == AgentIsland.queuedPhase {", "new": "if o.phase == AgentIsland.queuedPhase || o.reason == AgentIsland.queuedPhase {", "expect": "killed"},
+  {"name": "part_of_a_line_counts", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "                queue.add(chunk)\n", "new": "                queue.add(chunk)\n                queue.flush()\n", "expect": "killed"},
+  {"name": "queued_job_keeps_the_short_ceiling", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard self.lock.withLock({ job.queued }) else", "new": "guard self.lock.withLock({ job.queued && false }) else", "expect": "killed"},
+  {"name": "every_job_gets_the_long_ceiling", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard self.lock.withLock({ job.queued }) else", "new": "guard self.lock.withLock({ job.queued || true }) else", "expect": "killed"},
+  {"name": "long_ceiling_only_while_waiting", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard self.lock.withLock({ job.queued }) else", "new": "guard self.lock.withLock({ !job.waiting.isEmpty }) else", "expect": "killed"},
+  {"name": "queued_job_has_no_ceiling", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "            DispatchQueue.global(qos: .utility).asyncAfter(deadline: late) { [weak self] in self?.cancel(job) }\n", "new": "            _ = late\n", "expect": "killed"},
+  {"name": "long_ceiling_from_the_first", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "asyncAfter(deadline: late)", "new": "asyncAfter(deadline: late + self.ceiling)", "expect": "killed"},
+  {"name": "long_ceiling_value", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "queuedCeiling: TimeInterval = 4 * 3600", "new": "queuedCeiling: TimeInterval = 40 * 3600", "expect": "killed"},
+  {"name": "a_second_limit_signals_again", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard !job.signalled, !job.exited, let pid = job.pid", "new": "guard !job.exited, let pid = job.pid", "expect": "killed", "note": "the filter's rows run the signal seam only (a recorder), never a real process"},
+  {"name": "claude_exited_reads_resumed", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "case \"claude_exited\" where o.isFinal && o.result == \"failed\" && resume && o.running == false:", "new": "case \"claude_exited\" where false:", "expect": "killed"},
+  {"name": "claude_exited_of_a_stop", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "o.result == \"failed\" && resume && o.running == false:\n            // #2812", "new": "o.result == \"failed\" && o.running == false:\n            // #2812", "expect": "killed"}
+ ]
+}

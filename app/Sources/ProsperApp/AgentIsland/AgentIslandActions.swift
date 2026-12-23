@@ -653,14 +653,18 @@ extension AgentIsland {
         return o
     }
 
-    /// A phase as a row's running text: "Preparing…" (#2802: dch waits on a new claude binary's first launch), "Pausing…", "Exiting…", "Relaunching…",
-    /// "Resuming…", "Starting…", "Ending…"; nil for a result or the master pass.
+    /// A phase as a row's running text: "Preparing…" (#2802: dch waits on a new claude binary's first launch), "Pausing…",
+    /// "Queued…" (#2812: dch 1.294.0 holds the paused agent until fewer others relaunch, however long that takes),
+    /// "Exiting…", "Relaunching…", "Resuming…", "Starting…", "Ending…"; nil for a result or the master pass.
     static func phaseText(_ o: DchJSONLine) -> String? {
         guard o.isPhase, let p = o.phase, phaseWords.contains(p) else { return nil }
         return p.prefix(1).uppercased() + p.dropFirst() + "…"
     }
 
-    static let phaseWords = ["preparing", "pausing", "exiting", "relaunching", "resuming", "starting", "ending"]
+    static let phaseWords = ["preparing", "pausing", queuedPhase, "exiting", "relaunching", "resuming", "starting", "ending"]
+
+    /// #2812: dch's phase of a paused agent that waits its turn; DchActionRunner's limits read it too.
+    static let queuedPhase = "queued"
 
     /// The texts a row shows while a job runs; a dir job clears any left when it ends.
     static var runningTexts: Set<String> {
@@ -723,6 +727,9 @@ extension AgentIsland {
             // #950 (QA 816): dch's detail says "claude resumed" here, but with running false its agent does not
             // run and the tally counts a failure: the row says the same.
             return "Not resumed: its Claude is not running; the resume message wasn't sent"
+        case "claude_exited" where o.isFinal && o.result == "failed" && resume && o.running == false:
+            // #2812: dch 1.294.0's detail says "claude resumed" here too (dch.c:19255 at v1.294.0), as #950's.
+            return "Not resumed: its Claude exited before the resume message"
         case "not_foreground":
             return notInFrontText
         case "claude_unreadable":
@@ -1744,6 +1751,7 @@ extension AgentIsland {
 /// any row of its dir exclude each other. A busy request is refused, never queued.
 /// #672: the bound is an idle bound, the longest silence allowed; each output chunk
 /// restarts it, so a long `--all` batch that keeps reporting is never cut off.
+/// #2812: it does not run while a session waits in dch's restart queue (its newest line is the phase "queued").
 final class DchActionRunner: @unchecked Sendable {
     /// A revive waits up to dch's DCH_AGENT_STEP_MS (60 s) per agent step.
     static let bound: TimeInterval = 300
@@ -1756,6 +1764,9 @@ final class DchActionRunner: @unchecked Sendable {
     /// The longest real action, Restart all or Stop all, waits up to DCH_AGENT_TIMEOUT_MS (10 min) for
     /// its agents to pause, then DCH_AGENT_STEP_MS (60 s) per step: about 14 min; this is about 4x that.
     static let ceiling: TimeInterval = 3600
+    /// #2812: the ceiling, also from the start, of a job that printed "queued" at least once: dch relaunches at most
+    /// three agents at a time over all its processes and sets the wait no limit of its own.
+    static let queuedCeiling: TimeInterval = 4 * 3600
     /// #591 r2 (QA #462 M2): the one runner the island's buttons and the phone's
     /// verbs share, so a phone job and an island job on one row or dir exclude each other.
     static let shared = DchActionRunner()
@@ -1780,6 +1791,9 @@ final class DchActionRunner: @unchecked Sendable {
         var signalled = false
         var lastOutput = DispatchTime.now()   // #672: the idle bound counts from here
         var killed: Set<String> = []   // #750: DchActionResult.killed
+        var waiting: Set<String> = []   // #2812: the sessions whose newest line is the phase "queued"
+        var queued = false   // #2812: one was, at least once
+        var idleOff = false   // #2812: the idle bound ran out while one waited; the line that ends the last wait re-arms it
     }
 
     private let lock = NSLock()
@@ -1795,14 +1809,17 @@ final class DchActionRunner: @unchecked Sendable {
     private var parked: [(dir: String, job: Job, finish: @Sendable () -> Void)] = []
     private let bound: TimeInterval
     private let ceiling: TimeInterval
+    private let queuedCeiling: TimeInterval
     private let launch: LaunchExit
     private let signal: @Sendable (pid_t) -> Void
 
     init(bound: TimeInterval = DchActionRunner.bound, ceiling: TimeInterval = DchActionRunner.ceiling,
+         queuedCeiling: TimeInterval = DchActionRunner.queuedCeiling,
          launch: Launch? = nil, launchExit: LaunchExit? = nil,
          signal: @escaping @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGTERM) }) {
         self.bound = bound
         self.ceiling = ceiling
+        self.queuedCeiling = queuedCeiling
         // A `launch` seam never reports an exit: its job is reaped when it returns, as before #1380.
         if let launchExit {
             self.launch = launchExit
@@ -1866,7 +1883,8 @@ final class DchActionRunner: @unchecked Sendable {
             if kill { kills[key] = job } else { for k in keys { jobs[k] = job } }
             return true
         }) else { return false }
-        let launch = launch, lines = LineSplitter(onLine)
+        let launch = launch, lines = LineSplitter(onLine), limit = bound ?? self.bound
+        let queue = LineSplitter { [weak self] in self?.noteQueue($0, job, bound: limit) }
         DispatchQueue.global(qos: .utility).async { [self] in
             let prepared: (args: [String]?, out: Data) = prepare?() ?? (args, Data())
             let pre = prepared.out
@@ -1886,6 +1904,7 @@ final class DchActionRunner: @unchecked Sendable {
                 if let late { self.signal(late) }
             }, { chunk in
                 self.lock.withLock { job.lastOutput = .now() }
+                queue.add(chunk)
                 lines.add(chunk)
             }, { self.lock.withLock { job.exited = true } }) } ?? (status: 0, out: Data())
             lines.flush()
@@ -1923,20 +1942,51 @@ final class DchActionRunner: @unchecked Sendable {
             if !parks { done(result) }
             resume.forEach { $0() }
         }
-        arm(job, bound: bound ?? self.bound)
+        arm(job, bound: limit)
         // #990: the same one-SIGTERM cancel as the idle bound; after the reap it signals nothing.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + ceiling) { [weak self] in self?.cancel(job) }
+        // #2812: a job that has printed "queued" by then ends at queuedCeiling instead.
+        let begun = DispatchTime.now(), late = begun + queuedCeiling
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: begun + ceiling) { [weak self] in
+            guard let self else { return }
+            guard self.lock.withLock({ job.queued }) else { return self.cancel(job) }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: late) { [weak self] in self?.cancel(job) }
+        }
         return true
+    }
+
+    /// #2812: one complete output line: "queued" starts its session's wait, that session's next phase or result ends it.
+    /// JSON is decoded only for a line that holds the word, or while a session waits.
+    private func noteQueue(_ line: String, _ job: Job, bound: TimeInterval) {
+        guard line.contains(AgentIsland.queuedPhase) || lock.withLock({ !job.waiting.isEmpty }),
+              let o = AgentIsland.jsonLine(line) else { return }
+        let rearm = lock.withLock { () -> Bool in
+            if o.phase == AgentIsland.queuedPhase {
+                job.waiting.insert(o.name)
+                job.queued = true
+            } else {
+                job.waiting.remove(o.name)
+            }
+            guard job.idleOff, job.waiting.isEmpty else { return false }
+            job.idleOff = false
+            return true
+        }
+        if rearm { arm(job, bound: bound) }
     }
 
     /// #672: fires `bound` after the last output; output since re-arms it, else
     /// it cancels. After the reap the silence runs out and that cancel signals
     /// nothing (claimSignal), which ends the chain.
+    /// #2812: while a session waits in the queue it does neither; noteQueue re-arms it.
     private func arm(_ job: Job, bound: TimeInterval) {
         let due = lock.withLock { job.lastOutput + bound }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: due) { [weak self] in
             guard let self else { return }
-            if self.lock.withLock({ job.lastOutput + bound > due }) { self.arm(job, bound: bound) } else { self.cancel(job) }
+            let (off, more) = self.lock.withLock { () -> (Bool, Bool) in
+                job.idleOff = !job.waiting.isEmpty
+                return (job.idleOff, job.lastOutput + bound > due)
+            }
+            if off { return }
+            if more { self.arm(job, bound: bound) } else { self.cancel(job) }
         }
     }
 
@@ -1964,7 +2014,7 @@ final class DchActionRunner: @unchecked Sendable {
     }
 }
 
-/// Output chunks into lines for `DchActionRunner.start`'s `onLine`. Bytes are
+/// Output chunks into lines for `DchActionRunner.start`'s `onLine` and its noteQueue. Bytes are
 /// buffered until a newline, so a multi-byte character split across chunks
 /// decodes whole. Touched only on the job's thread.
 private final class LineSplitter: @unchecked Sendable {

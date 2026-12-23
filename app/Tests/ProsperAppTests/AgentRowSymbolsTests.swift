@@ -127,7 +127,7 @@ extension AgentWindowD1Tests {
     /// the open PRs' count (`count`) or the line without it (`none`); the chips never fit (long names). #1345 round 2:
     /// measured at the row's real line two (`rowColumn`, 134.8 / 164.4 / 195.0 at 0.7 / 0.85 / 1.0: the chip's column
     /// and its gap are beside it now; was TIP's 162.4 / 197.2 / 232.0). At 999 the quiet states keep the count at every
-    /// scale (Done and Idle at 0.7; also Ending, Exiting and Working at 0.85; seven states at 1.0); from 9999 almost every
+    /// scale (Done and Idle at 0.7; also Ending, Exiting, Pausing, Queued and Working at 0.85; eight states at 1.0); from 9999 almost every
     /// state drops it; 99999 drops it everywhere but Idle at 0.85 and 1.0. A `cut` cell's last step is drawn in less than
     /// it needs (its unrounded ideal over rowColumn, as ViewThatFits compares). What shows is read by pixels (the ladder
     /// renders exactly as the wanted step, not as the other); every other cell fits uncut; the row's height is the same in
@@ -145,13 +145,13 @@ extension AgentWindowD1Tests {
         // The state texts that DROP the open count, per (digits, scale); every other state keeps it.
         // #1791: re-cut from the BADGE1268C-FIT prints after #1776 (the agents and shells groups lost their pill padding, sz(4)
         // each side, so every detail line is sz(8) narrower than the #1360 cut assumed): the count now keeps in more cells.
-        let ending = "Ending\u{2026}", exiting = "Exiting\u{2026}", pausing = "Pausing\u{2026}", sending = "Sending\u{2026}"
+        let ending = "Ending\u{2026}", exiting = "Exiting\u{2026}", pausing = "Pausing\u{2026}", queued = "Queued\u{2026}", sending = "Sending\u{2026}"
         let starting = "Starting\u{2026}", stopping = "Stopping\u{2026}", preparing = "Preparing\u{2026}", restarting = "Restarting\u{2026}", resuming = "Resuming\u{2026}"
         let needs = "Needs input"
         let drops: [Int: [CGFloat: Set<String>]] = [
             999: [0.7: all.subtracting(calm).subtracting(["Working", ending, exiting]),
-                  0.85: all.subtracting(calm).subtracting(["Working", ending, exiting, pausing]),
-                  1.0: all.subtracting(calm).subtracting(["Working", ending, exiting, pausing, sending, starting, stopping])],
+                  0.85: all.subtracting(calm).subtracting(["Working", ending, exiting, pausing, queued]),
+                  1.0: all.subtracting(calm).subtracting(["Working", ending, exiting, pausing, queued, sending, starting, stopping])],
             9_999: [0.7: all.subtracting(calm), 0.85: all.subtracting(calm), 1.0: all.subtracting(calm).subtracting(["Working"])],
             99_999: [0.7: all, 0.85: all.subtracting(["Idle"]), 1.0: all.subtracting(calm)],
         ]
@@ -159,7 +159,7 @@ extension AgentWindowD1Tests {
         let cuts: [String: [CGFloat: Set<String>]] = [
             "999": [0.7: [first], 0.85: [first], 1.0: [first]],
             "9999": [0.7: [needs, relaunching, first], 0.85: [relaunching, first], 1.0: [first]],
-            "99999": [0.7: [needs, pausing, preparing, relaunching, restarting, resuming, sending, starting, stopping, first],
+            "99999": [0.7: [needs, pausing, queued, preparing, relaunching, restarting, resuming, sending, starting, stopping, first],
                       0.85: [needs, preparing, relaunching, restarting, resuming, stopping, first],
                       1.0: [needs, preparing, relaunching, restarting, resuming, first]],
             "99999+": [0.7: all.subtracting(calm), 0.85: all.subtracting(calm), 1.0: all.subtracting(calm).subtracting(["Working", exiting])],

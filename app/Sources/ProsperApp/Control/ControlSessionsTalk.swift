@@ -276,8 +276,9 @@ enum ControlSessionsTalk {
 /// carries next to its unchanged text (ControlError.code, the reply's `code`), so a script that acts on many sessions
 /// can tell "retry shortly" from "will not work". Defined once here; the describe summaries of sessions.model and sessions.effort name them.
 enum ControlRefusal {
-    /// The row shows a relaunch's running text (Restarting, Relaunching, Resuming, Starting), or dch says its Claude or
-    /// Codex is relaunching, whoever started it (#2802, `restarting`): retry once it is up.
+    /// The row shows a relaunch's running text (Restarting, Queued, Relaunching, Resuming, Starting), or dch says its Claude or
+    /// Codex is relaunching, whoever started it (#2802, `restarting`): retry once it is up (#2812: queued behind other
+    /// restarts, that can take many minutes).
     static let relaunching = "relaunching"
     /// Any other running text on the row (Preparing, Pausing, Exiting, Stopping, Ending, Sending...), or the window's one
     /// in-flight action (AgentWindowText.busy): retry in a moment.
@@ -289,8 +290,8 @@ enum ControlRefusal {
     /// Claude is not in front, and no relaunch shows on the row.
     static let notInFront = "not_in_front"
 
-    /// The running texts of a relaunch: the session's Claude is on its way back up.
-    static let relaunchTexts: Set<String> = [AgentIsland.restartingText, "Relaunching\u{2026}", AgentIsland.resumingText,
+    /// The running texts of a relaunch: the session's Claude is on its way back up, or waits its turn for it (Queued).
+    static let relaunchTexts: Set<String> = [AgentIsland.restartingText, "Queued\u{2026}", "Relaunching\u{2026}", AgentIsland.resumingText,
                                              "Starting\u{2026}"]
 
     /// A row lock's code (`lock` is one of AgentIsland.runningTexts, AgentWindowControls.lock's answer).

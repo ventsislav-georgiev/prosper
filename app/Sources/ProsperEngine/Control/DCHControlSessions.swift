@@ -73,10 +73,10 @@ package enum DCHControlSessions {
         r.register(awaited(name: "sessions.rename", summary: "Rename a session (its shown title; undo puts the old title back).", args: [
             "name": name, "to": ControlArg(type: "string", required: true, summary: "the new title"),
         ]) { _, a in try await port.rename(a) })
-        r.register(.change(name: "sessions.model", summary: "Switch a Claude session's model (only while idle or done; undo switches back). A refusal carries code: relaunching or busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there).", args: [
+        r.register(.change(name: "sessions.model", summary: "Switch a Claude session's model (only while idle or done; undo switches back). A refusal carries code: relaunching (its agent is restarting, resuming or queued for a restart, which can take many minutes: retry once it is up), busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there).", args: [
             "name": name, "model": ControlArg(type: "string", required: true, allowed: DCHControlSessions.modelAliases),
         ]) { _, a in try port.switchSession(a, model: true) })
-        r.register(.change(name: "sessions.effort", summary: "Switch a Claude session's effort (only while idle or done; undo switches back). A refusal carries code: relaunching or busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there).", args: [
+        r.register(.change(name: "sessions.effort", summary: "Switch a Claude session's effort (only while idle or done; undo switches back). A refusal carries code: relaunching (its agent is restarting, resuming or queued for a restart, which can take many minutes: retry once it is up), busy (retry in a moment), working (retry when the turn ends), blocked (a question waits for the person) or not_in_front (Claude is suspended or not running there).", args: [
             "name": name, "effort": ControlArg(type: "string", required: true, allowed: DCHControlSessions.effortLevels),
         ]) { _, a in try port.switchSession(a, model: false) })
         let id = ControlArg(type: "string", required: true, summary: "the History record's id (sessions.history)")

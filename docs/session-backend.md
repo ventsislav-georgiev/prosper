@@ -286,7 +286,7 @@ A dch shim's action verbs print these same lines (and its error object for a ref
 `--group-set`, `--say`) prints one JSON object per line (`DchJSONLine`, `AgentIsland/AgentIslandActions.swift:80-106`):
 
 ```
-{"name": "api", "phase": "pausing"}                 // progress; phases: pausing exiting relaunching resuming starting ending
+{"name": "api", "phase": "pausing"}                 // progress; phases: pausing queued exiting relaunching resuming starting ending
 {"name": "api", "phase": "master", "result": "ok"}   // a master-only step (master move)
 {"name": "api", "result": "ok", "as": "api-2", "session_id": "...", "agent": "claude"}
 {"name": "api", "result": "failed", "reason": "pinned", "detail": "api: pinned, unpin it first"}
