@@ -11,6 +11,9 @@ import ProsperWebBlock
     func run(_ command: String, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON
     func view(for id: String) -> NSView?
     func state(of id: String) -> WebBlockState?
+    /// Whether its next open is strict; nil: no such block.
+    func opensStrict(_ id: String) -> Bool?
+    func setStrict(_ on: Bool, for id: String)
     func close(_ id: String)
     func closeAll()
 }
@@ -18,11 +21,13 @@ import ProsperWebBlock
 /// The engine itself.
 @MainActor final class AgentWebBlocks: AgentWebEngine {
     let blocks: WebBlocks
+    private let commands: WebBlockCommands
     private var registry = ControlRegistry()
 
     init(_ blocks: WebBlocks, host: any WebBlockHost) {
         self.blocks = blocks
-        WebBlockCommands(blocks: blocks, host: host).register(into: &registry)
+        commands = WebBlockCommands(blocks: blocks, host: host)
+        commands.register(into: &registry)
     }
 
     func run(_ command: String, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
@@ -31,6 +36,8 @@ import ProsperWebBlock
     }
     func view(for id: String) -> NSView? { blocks.view(for: id) }
     func state(of id: String) -> WebBlockState? { blocks.state(of: id) }
+    func opensStrict(_ id: String) -> Bool? { commands.opensStrict(id) }
+    func setStrict(_ on: Bool, for id: String) { commands.setStrict(on, for: id) }
     func close(_ id: String) { blocks.close(id) }
     func closeAll() { blocks.closeAll() }
 }
@@ -55,6 +62,8 @@ import ProsperWebBlock
         var asked = ""
         /// nil: the first load has not begun, or the last one failed.
         var state: WebBlockState?
+        /// #2850: what the next open of the page will be, which the Strict switch shows; nil: the engine has no such block (yet).
+        var opensStrict: Bool?
         /// The commands that run on it.
         var running = 0
         /// Which view it has: an open can make a new one.
@@ -66,6 +75,11 @@ import ProsperWebBlock
         }
         var isLoading: Bool { phase == .loading || phase == .page && state?.isLoading == true }
         var isStrict: Bool { state?.isStrict == true }
+        /// Said while the switch and the page on screen differ.
+        var strictNote: String? {
+            guard let state, let opensStrict, state.isStrict != opensStrict else { return nil }
+            return opensStrict ? "strict from the next open" : "normal from the next open"
+        }
         // What a page wrote or chose, on one line: no control or direction character, and cut.
         var address: String { OutsideText.shown(state.map { $0.address.isEmpty ? asked : $0.address } ?? asked, max: 200) }
         var title: String {
@@ -90,7 +104,8 @@ import ProsperWebBlock
     private var formClosed: AnyCancellable?
     private(set) var engine: (any AgentWebEngine)?
 
-    // The rows replace these two.
+    // The rows replace these.
+    var listedDirs: @MainActor () -> [String] = { AgentIslandController.shared.listedDirs }
     var isOn: @MainActor () -> Bool = { EngineSettings.current.agentBrowserPane }
     var makeEngine: @MainActor (any WebBlockHost) -> any AgentWebEngine = { AgentWebBlocks(WebBlocks(host: EngineHost.current), host: $0) }
 
@@ -111,6 +126,7 @@ import ProsperWebBlock
         }
         let engine = self.engine ?? makeEngine(self)
         self.engine = engine
+        endPagesOfNamesake(registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         var url = "", id: String?
         if case .string(let s)? = args["url"] { url = WebAddress.origin(URL(string: s)) }
         if case .string(let s)? = args["block"] { id = s }
@@ -167,6 +183,25 @@ import ProsperWebBlock
     /// The commands' own source of the sessions; two of one name in different folders: neither, as for the sender's name.
     func isLive(session: String) -> Bool { live(session) != nil }
 
+    /// Only a list that has come says so, and only of a session in a folder it reads. The island off or a session that restarts
+    /// right now: not known, so no. Asked by key: a live session of the same name in another folder is another one.
+    func hasEnded(session: String) -> Bool {
+        guard let store = try? ControlSessions.store(), store.listed else { return false }
+        let keys = pages.keys.filter { $0.name == session }, dirs = listedDirs()
+        return !keys.isEmpty && keys.allSatisfy { key in
+            dirs.contains(key.dir) && !store.sessions.contains { $0.key == key }
+                && ![key, AgentSessionKey(dir: key.dir, name: "")].contains { AgentIsland.runningTexts.contains(store.actions[$0] ?? "") }
+        }
+    }
+
+    /// The engine knows a session by its name only. A live one in another folder than that of the pages under its name is another
+    /// session, so those pages, with their sign-ins, end before its command reaches the engine. Not known which: nothing ends, and
+    /// the engine refuses the command.
+    private func endPagesOfNamesake(_ name: String) {
+        guard let key = live(name)?.key else { return }
+        for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { close($0.id) } }
+    }
+
     private func live(_ name: String) -> AgentSession? {
         let hits = (try? ControlSessions.store())?.sessions.filter { $0.name == name } ?? []
         return hits.count == 1 ? hits.first : nil
@@ -214,6 +249,12 @@ import ProsperWebBlock
         pages[key]?.front = id
     }
 
+    /// The Strict switch. It counts from the next open; the session's new pages follow it, its other open ones do not.
+    func setStrict(_ on: Bool, for id: String) {
+        engine?.setStrict(on, for: id)
+        refresh()
+    }
+
     /// A tab's close button.
     func close(_ id: String) {
         engine?.close(id)
@@ -241,6 +282,7 @@ import ProsperWebBlock
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
                 now[key]?.tabs[i].state = engine?.state(of: id)
+                now[key]?.tabs[i].opensStrict = engine?.opensStrict(id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
             }
         }

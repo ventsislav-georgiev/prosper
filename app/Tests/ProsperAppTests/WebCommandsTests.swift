@@ -11,6 +11,8 @@ import XCTest
     func place(_ id: String, beside session: String) -> WebPlacement { placed.append("\(id) \(session)"); return placement }
     func remove(_ id: String) { removed.append(id) }
     func isLive(session: String) -> Bool { live.contains(session) }
+    var ended: Set<String> = []
+    func hasEnded(session: String) -> Bool { ended.contains(session) }
 }
 
 @MainActor private final class CommandLog: ControlChangeLog {
@@ -350,6 +352,53 @@ private extension ControlReply {
         _ = try await r.send("web.close", ["block": mine.last ?? ""], from: "s1")
         _ = try await r.open("/two", from: "s3")
         assertRefused(try await r.send("web.open", ["url": r.server.url("/two")], from: "s1"), "busy")
+    }
+
+    // MARK: places of ended sessions (#2850)
+
+    /// Twelve blocks, three of them of a session that is gone.
+    func testNoPlaceIsFreedForAnOpenThatIsRefused() async throws {
+        let r = try rig(), url = r.server.url("/two")
+        r.host.live = ["s1", "s2", "gone"]
+        let mine = try await r.open("/two", from: "s1")
+        for _ in 0..<3 { _ = try await r.open("/two", from: "gone") }
+        for _ in 0..<8 { _ = try await r.open("/two", from: "s2") }
+        r.host.live = ["s1", "s2"]
+        assertRefused(try await r.send("web.open", ["url": url], from: "s1"), "busy", "12")
+        XCTAssertEqual(r.host.removed, [], "not live is not enough: the host may not know")
+
+        r.host.ended = ["gone"]
+        assertRefused(try await r.send("web.open", ["url": "http://10.0.0.1/"], from: "s1"), "invalid")
+        r.commands.setStrict(true, for: mine)
+        assertRefused(try await r.send("web.open", ["url": url, "strict": false], from: "s1"), "invalid", "only the person")
+        r.commands.setStrict(false, for: mine)
+        r.host.placement = .notShown(reason: "no-room")
+        let hidden = try await r.send("web.open", ["url": url], from: "s1")
+        XCTAssertEqual(hidden["shown"], .bool(false), "\(hidden)")
+        r.host.placement = .shown
+        _ = try await r.open("/two", from: "s1", ["block": mine])
+        XCTAssertEqual(r.host.removed, [], "an open in a block that is there needs no place")
+    }
+
+    func testAnEndedSessionGivesOnePlaceAnOpenTheOldestFirstAndNoBusyOne() async throws {
+        let r = try rig(), url = r.server.url("/two")
+        r.host.live = ["s1", "gone"]
+        var old: [String] = []
+        for _ in 0..<3 { old.append(try await r.open("/two", from: "gone")) }
+        for _ in 0..<9 { _ = try await r.open("/two", from: "s1") }
+        (r.host.live, r.host.ended) = (["s1"], ["gone"])
+        let first = try XCTUnwrap(old.first)
+        r.commands.owners[first]?.running = WebRun()
+        _ = try await r.open("/two", from: "s1")
+        XCTAssertEqual(r.host.removed, Array(old.dropFirst().prefix(1)), "a command runs on the first")
+        XCTAssertEqual(r.blocks.ids.count, 12)
+        r.commands.owners[first]?.running = nil
+        _ = try await r.open("/two", from: "s1")
+        XCTAssertEqual(r.host.removed.last, first)
+        _ = try await r.open("/two", from: "s1")
+        XCTAssertEqual(Set(r.host.removed), Set(old))
+        assertRefused(try await r.send("web.open", ["url": url], from: "s1"), "busy", "12")
+        XCTAssertEqual(r.host.removed.count, 3, "none of a live session")
     }
 
     func testTheListSaysWhatEachBlockIs() async throws {
@@ -711,9 +760,12 @@ private extension ControlReply {
         XCTAssertTrue(view != nil && r.view() === view, "the page stays")
         r.commands.setStrict(false, for: "another")
         assertRefused(try await open(false), "invalid")
+        XCTAssertEqual(r.commands.opensStrict(r.id()), true)
         r.commands.setStrict(false, for: r.id())
-        let kept = try await open(nil), normal = try await open(false)
-        XCTAssertEqual(kept["strict"], .bool(true), "allowed is not asked for")
+        XCTAssertEqual(r.commands.opensStrict(r.id()), false)
+        XCTAssertEqual(r.blocks.state(of: r.id())?.isStrict, true, "the page on screen stays")
+        let next = try await open(nil), normal = try await open(false)
+        XCTAssertEqual(next["strict"], .bool(false), "what the switch shows")
         XCTAssertEqual(normal["strict"], .bool(false), "\(normal)")
         XCTAssertEqual(r.blocks.state(of: r.id())?.isStrict, false)
         _ = try await open(true)
@@ -733,6 +785,7 @@ private extension ControlReply {
         let a = try await r.open("/two"), b = try await r.open("/two"), theirs = try await r.open("/two", from: "api-qa")
         r.commands.setStrict(true, for: a)
         XCTAssertEqual(strict(a), false, "the page on screen stays")
+        XCTAssertEqual([a, b, theirs, "w-none"].map { r.commands.opensStrict($0) }, [true, false, false, nil])
         try await refused(a)
         _ = try await r.open("/two", ["block": a])
         XCTAssertEqual(strict(a), true)

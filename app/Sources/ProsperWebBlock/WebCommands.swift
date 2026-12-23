@@ -19,6 +19,14 @@ public enum WebPlacement: Equatable, Sendable {
     func remove(_ id: String)
     /// `session`: the exact name.
     func isLive(session: String) -> Bool
+    /// #2850: `session` ended for sure, so a new block may take the place of one of its own. Not the opposite of `isLive`,
+    /// which is false too for a name that two sessions have: false whenever the host does not know.
+    func hasEnded(session: String) -> Bool
+}
+
+extension WebBlockHost {
+    /// A host that does not say keeps every block.
+    public func hasEnded(session: String) -> Bool { false }
 }
 
 /// #2821: the web.* commands for the agent sessions of a host. #2835: a session has as many blocks as it opens, `most` in
@@ -51,18 +59,17 @@ public enum WebPlacement: Equatable, Sendable {
 
     /// The person's switch on the pane of block `id`, and only the person's. The page on screen stays as it is.
     /// On: the next open of this block is strict, every new block of its session too, and no command makes them normal.
-    /// Off: the next open of this block that says strict: false is normal, and the session's new blocks may be; its other
-    /// blocks stay as they are.
+    /// Off: the next open of this block and the session's new blocks are normal unless Claude asks for strict; its other blocks
+    /// stay as they are.
     public func setStrict(_ on: Bool, for id: String) {
         guard let owner = owners[id] else { return }
-        owner.mayBeNormal = !on
-        if on {
-            owner.strict = true
-            strictSessions.insert(owner.session)
-        } else {
-            strictSessions.remove(owner.session)
-        }
+        owner.strict = on
+        if on { strictSessions.insert(owner.session) } else { strictSessions.remove(owner.session) }
     }
+
+    /// #2850: whether the next open of block `id` is strict when it does not say; the page on screen can differ
+    /// (`WebBlockState.isStrict`). nil: no such block.
+    public func opensStrict(_ id: String) -> Bool? { owners[id]?.strict }
 
     /// All of them, the reads too, are refused while the person has agent control off: `mutates`.
     public func register(into registry: inout ControlRegistry) {
@@ -111,11 +118,16 @@ public enum WebPlacement: Equatable, Sendable {
         if case .refused(let reason) = WebAddress(url) { throw ControlError(reason, code: "invalid") }
         let known = args.string("block") == nil ? nil : try own(registry, args)
         let strict = args.bool("strict") ?? known?.strict ?? strictSessions.contains(session)
-        if !strict, known.map({ $0.strict && !$0.mayBeNormal }) ?? strictSessions.contains(session) {
+        if !strict, known?.strict ?? strictSessions.contains(session) {
             throw ControlError(known == nil ? "new blocks of your session are strict, and only the person can turn that off"
                                             : "this block is strict, and only the person can turn that off", code: "invalid")
         }
-        if known == nil, blocks.ids.union(owners.keys).count >= Self.most { throw full(for: session) }
+        // Its place is freed only further down, when nothing refuses the open any more.
+        var leaving: WebOwner?
+        if known == nil, blocks.ids.union(owners.keys).count >= Self.most {
+            leaving = firstOfEnded()
+            if leaving == nil { throw full(for: session) }
+        }
         guard let host else { throw ControlError("the app shows no web blocks now", code: "unavailable") }
         let owner = known ?? WebOwner(id: freshID(), session: session)
         if case .notShown(let reason) = host.place(owner.id, beside: session) {
@@ -123,13 +135,13 @@ public enum WebPlacement: Equatable, Sendable {
             if known != nil { reply["block"] = .string(owner.id) }
             return .object(reply)
         }
+        if let leaving { end(leaving.id) }
         if known == nil {
             openedCount += 1
             owner.number = openedCount
             owners[owner.id] = owner
         }
 
-        if args.bool("strict") != nil { owner.mayBeNormal = false }
         (owner.strict, owner.address) = (strict, WebAddress.origin(url))
         if !blocks.ids.contains(owner.id) { (owner.life, owner.isUnrecorded) = (owner.life + 1, true) }
         // No wait from the count to here, so no other open comes in between.
@@ -157,6 +169,11 @@ public enum WebPlacement: Equatable, Sendable {
             let id = newID()
             if !blocks.ids.contains(id), given.insert(id).inserted { return id }
         }
+    }
+
+    /// #2850: the block that was opened first of those whose session ended and on which nothing runs.
+    private func firstOfEnded() -> WebOwner? {
+        owners.values.filter { $0.running == nil && host?.hasEnded(session: $0.session) == true }.min { $0.number < $1.number }
     }
 
     private func full(for session: String) -> ControlError {
@@ -274,8 +291,8 @@ public enum WebPlacement: Equatable, Sendable {
     var number = 0
     /// Scheme, host and port the last open asked for.
     var address = ""
-    /// `strict`: how the next open is, unless it says. `mayBeNormal`: the person allowed it, until the next open that says which.
-    var strict = false, mayBeNormal = false
+    /// How the next open is, unless it asks for strict. Only the person makes it false again.
+    var strict = false
     /// Goes up when an open makes the block again after a failed load. `isUnrecorded`: this one is not in the change log yet.
     var life = 0, isUnrecorded = false
     var running: WebRun?

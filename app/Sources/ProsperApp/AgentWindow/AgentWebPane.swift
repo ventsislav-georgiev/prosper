@@ -23,6 +23,7 @@ struct AgentWebPane: View {
     static let emptyDetail = "Pages Claude opens in this session show up here."
     static let endedText = "session ended"
     static let usingText = "Claude is using this page"
+    static let strictHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened and for new pages of this session, not for the page on screen."
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,6 +108,10 @@ struct AgentWebPane: View {
             Spacer(minLength: 0)
             if ended, !compact { Text(Self.endedText).lineLimit(1) }
             if tab.running > 0 { Text(Self.usingText).foregroundStyle(Neon.blue).lineLimit(1) }
+            if let note = tab.strictNote { Text(note).lineLimit(1) }
+            if let strict = Self.strict(tab, pages) {
+                Toggle("Strict", isOn: strict).toggleStyle(.switch).controlSize(.mini).fixedSize().help(Self.strictHelp)
+            }
             if alone { closeButton(tab) }   // no tab row, and the last pane of a layout cannot be closed
         }
         .font(Neon.font(11))
@@ -114,6 +119,11 @@ struct AgentWebPane: View {
         .padding(.horizontal, sz(10))
         .frame(height: sz(24))
         .modifier(AgentPaneProbe(kind: "webLine"))
+    }
+
+    /// The Strict switch of a tab: none before the engine has the block.
+    static func strict(_ tab: AgentWebPages.Tab, _ pages: AgentWebPages) -> Binding<Bool>? {
+        tab.opensStrict.map { on in Binding(get: { on }, set: { pages.setStrict($0, for: tab.id) }) }
     }
 
     private func closeButton(_ tab: AgentWebPages.Tab) -> some View {

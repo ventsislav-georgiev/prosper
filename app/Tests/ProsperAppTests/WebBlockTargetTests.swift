@@ -16,7 +16,7 @@ final class WebBlockTargetTests: XCTestCase {
             "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
         ],
         "WebCommands.swift": [   // #2821
-            "enum WebPlacement", "protocol WebBlockHost", "class WebBlockCommands", "init", "func setStrict", "func register",
+            "enum WebPlacement", "protocol WebBlockHost", "func hasEnded", "class WebBlockCommands", "init", "func setStrict", "func opensStrict", "func register",
         ],
     ]
 

@@ -39,6 +39,8 @@ import XCTest
     }
     func view(for id: String) -> NSView? { views[id] }
     func state(of id: String) -> WebBlockState? { states[id] }
+    func opensStrict(_ id: String) -> Bool? { states[id]?.isStrict }
+    func setStrict(_ on: Bool, for id: String) {}
     func close(_ id: String) { closed.append(id); (views[id], states[id]) = (nil, nil) }
     func closeAll() { all += 1; (views, states) = ([:], [:]) }
 }
@@ -70,6 +72,7 @@ import XCTest
             self.stub = engine
             return engine
         }
+        pages.listedDirs = { ["/tmp/dch-test"] }
         AgentWebPages.shared = pages
         ControlSessions.model = { [unowned self] in self.shown }
         ControlSessions.windowOpen = { [unowned self] in self.shown != nil }
@@ -490,9 +493,9 @@ import XCTest
         return view
     }
 
-    private func reply(_ command: String, _ args: [String: ControlJSON]) async throws -> [String: ControlJSON] {
+    private func reply(_ command: String, _ args: [String: ControlJSON] = [:], from: String = "api") async throws -> [String: ControlJSON] {
         var r = ControlRegistry.standard()
-        r.from = "api"
+        r.from = from
         let run = try XCTUnwrap(r.commands[command]?.runAsync)
         guard case .object(let o) = try await run(r, args) else { return [:] }
         return o
@@ -548,6 +551,188 @@ import XCTest
         XCTAssertEqual(clicks, "1")
         XCTAssertEqual([site.saw("/a"), site.saw("/b")], [1, 1], "no reload")
         win.contentView = nil
+    }
+
+    /// The real engine over a test server.
+    private func realServer() throws -> WebTestServer {
+        let site = WebTestSite()
+        site.page("/a", Self.page)
+        let s = try server(site)
+        pages.makeEngine = { [unowned self] in AgentWebBlocks(self.blocks(s.proxy), host: $0) }
+        return s
+    }
+
+    private func block(_ url: String, _ more: [String: ControlJSON] = [:], from: String = "api", line: UInt = #line) async throws -> String {
+        let r = try await reply("web.open", more.merging(["url": .string(url)]) { a, _ in a }, from: from)
+        XCTAssertEqual(r["state"], .string("loaded"), "\(r)", line: line)
+        guard case .string(let id)? = r["block"] else { XCTFail("no block in \(r)", line: line); return "w-none" }
+        return id
+    }
+
+    private func code(_ body: @MainActor () async throws -> Void) async -> String {
+        do { try await body(); return "no refusal" } catch { return (error as? ControlError)?.code ?? "\(error)" }
+    }
+
+    private func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
+        if let v = view as? V { return v }
+        for sub in view.subviews { if let v = find(type, in: sub) { return v } }
+        return nil
+    }
+
+    // MARK: - The Strict switch (#2850)
+
+    /// The switch shows the next open, the lock the page on screen, and the line says when they differ.
+    func testTheStrictSwitch() async throws {
+        let site = try realServer(), url = site.url("/a")
+        let l = base.paneLayout([web("api")]), d = base.layoutSuite()
+        d.set(try PaneLayoutStore(layouts: [l], active: l.id, mru: [l.id]).encode(), forKey: "agentWindowLayouts")
+        let (win, host) = base.focusWindow(window([], layouts: d))
+        func tab(_ id: String) -> AgentWebPages.Tab? { tabs()?.tabs.first { $0.id == id } }
+        func check(_ id: String, now: Bool, next: Bool, _ note: String?, line: UInt = #line) {
+            XCTAssertEqual(tab(id)?.isStrict, now, line: line)
+            XCTAssertEqual(tab(id)?.opensStrict, next, line: line)
+            XCTAssertEqual(tab(id)?.strictNote, note, line: line)
+            XCTAssertEqual(tab(id).flatMap { AgentWebPane.strict($0, pages) }?.wrappedValue, next, line: line)
+        }
+        let a = try await block(url)
+        let there = await shows(host) { self.find(NSSwitch.self, in: host)?.state == .off }
+        XCTAssertTrue(there, "no switch on the line")
+        find(NSSwitch.self, in: host)?.performClick(nil)
+        check(a, now: false, next: true, "strict from the next open")
+        let on = await shows(host) { self.find(NSSwitch.self, in: host)?.state == .on }
+        XCTAssertTrue(on)
+
+        _ = try await block(url, ["block": .string(a)])
+        check(a, now: true, next: true, nil)
+        let b = try await block(url)
+        check(b, now: true, next: true, nil)
+        AgentWebPane.strict(try XCTUnwrap(tab(b)), pages)?.wrappedValue = false
+        check(b, now: true, next: false, "normal from the next open")
+        check(a, now: true, next: true, nil)
+        let c = try await block(url)
+        check(c, now: false, next: false, nil)
+        _ = try await block(url, ["block": .string(b)])
+        check(b, now: false, next: false, nil)
+        XCTAssertTrue(AgentWebPane.strict(AgentWebPages.Tab(id: "w-1"), pages) == nil, "the engine has no such block yet")
+        win.contentView = nil
+    }
+
+    // MARK: - Ended sessions (#2850)
+
+    func testOnlyASessionThatSurelyEndedHasEnded() async throws {
+        let m = window([base.paneTarget("api")]), store = try XCTUnwrap(m.store), key = base.paneKey("api")
+        try await open()
+        XCTAssertFalse(pages.hasEnded(session: "api"), "live")
+        let other = base.session("api", .idle, dir: "/tmp/dch-other"), db = base.session("db", .idle)
+        store.sessions = [base.session("api", .idle), other]
+        XCTAssertFalse(pages.isLive(session: "api"))
+        XCTAssertFalse(pages.hasEnded(session: "api"), "two of one name")
+        store.sessions = [db]
+        XCTAssertTrue(pages.hasEnded(session: "api"))
+        XCTAssertFalse(pages.hasEnded(session: "api-qa"), "no page is its own")
+        store.sessions = [db, other]
+        XCTAssertTrue(pages.hasEnded(session: "api"), "a namesake in another folder is another session")
+        store.actions[key] = AgentIsland.restartingText
+        XCTAssertFalse(pages.hasEnded(session: "api"), "it restarts")
+        store.actions[key] = nil
+        store.actions[AgentSessionKey(dir: key.dir, name: "")] = AgentIsland.restartingText
+        XCTAssertFalse(pages.hasEnded(session: "api"), "its folder restarts")
+        store.actions = [:]
+        pages.listedDirs = { ["/tmp/dch-other"] }
+        XCTAssertFalse(pages.hasEnded(session: "api"), "its folder is not read any more")
+        pages.listedDirs = { ["/tmp/dch-test"] }
+        XCTAssertTrue(pages.hasEnded(session: "api"))
+        ControlSessions.model = { nil }
+        let unread = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        ControlSessions.islandStore = { unread }
+        XCTAssertFalse(pages.hasEnded(session: "api"), "the list has not come")
+        ControlSessions.islandStore = { nil }
+        XCTAssertFalse(pages.hasEnded(session: "api"), "the island is off")
+    }
+
+    /// Twelve pages are open: the thirteenth takes the place of the ended session, and its tab and pane go.
+    func testThePageOfAnEndedSessionGivesItsPlace() async throws {
+        let url = try realServer().url("/a"), m = window([base.paneTarget("api"), base.paneTarget("api-qa")])
+        _ = try await block(url, from: "api-qa")
+        for _ in 0..<11 { _ = try await block(url) }
+        try XCTUnwrap(m.store).sessions = [base.session("api", .idle)]
+        XCTAssertTrue(names(m.layout).contains("api-qa*"))
+        let new = try await block(url)
+        XCTAssertTrue(tabs("api-qa") == nil)
+        XCTAssertFalse(names(m.layout).contains("api-qa*"))
+        XCTAssertEqual(tabs()?.tabs.count, 12)
+        XCTAssertEqual(tabs()?.tabs.last?.id, new)
+    }
+
+    /// A new session of the same name in another folder: whatever it asks first, the old pages with their sign-ins are gone.
+    func testANamesakeInAnotherFolderGetsNoPages() async throws {
+        let url = try realServer().url("/a"), m = window([base.paneTarget("api"), base.paneTarget("db")]), store = try XCTUnwrap(m.store)
+        for command in ["web.list", "web.snapshot", "web.open"] {
+            store.sessions = [base.session("api", .idle), base.session("db", .idle)]
+            let old = try await block(url), view = WebWeak(pages.engine?.view(for: old))
+            store.sessions = [base.session("api", .idle, dir: "/tmp/dch-other"), base.session("db", .idle)]
+            if command == "web.list" {
+                let all = try await reply(command)
+                XCTAssertEqual(all["blocks"], .array([]))
+            } else {
+                let said = await code { _ = try await self.reply(command, ["block": .string(old)].merging(command == "web.open" ? ["url": .string(url)] : [:]) { a, _ in a }) }
+                XCTAssertEqual(said, "gone", command)
+            }
+            XCTAssertTrue(pages.pages.isEmpty, command)
+            XCTAssertTrue(pages.engine?.view(for: old) == nil, command)
+            XCTAssertEqual(names(m.layout), ["api", "db"], command)
+            let gone = await until { view.object == nil }
+            XCTAssertTrue(gone, command)
+        }
+    }
+
+    /// The same session back in its folder has its pages; while nobody knows the sessions nothing ends.
+    func testTheSameSessionBackKeepsItsPages() async throws {
+        let url = try realServer().url("/a"), m = window([base.paneTarget("api"), base.paneTarget("db")]), store = try XCTUnwrap(m.store)
+        let a = try await block(url), view = pages.engine?.view(for: a), was = (ControlSessions.model, ControlSessions.islandStore)
+        func refused(_ why: String, line: UInt = #line) async {
+            let said = await code { _ = try await self.reply("web.list") }
+            XCTAssertEqual(said, "invalid", why, line: line)
+            XCTAssertEqual(tabs()?.tabs.map(\.id), [a], why, line: line)
+        }
+        store.sessions = [base.session("db", .idle)]
+        await refused("not listed")
+        store.sessions = [base.session("api", .idle), base.session("api", .idle, dir: "/tmp/dch-other")]
+        await refused("two of one name")
+        let unread = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        ControlSessions.model = { nil }
+        ControlSessions.islandStore = { unread }
+        await refused("the list has not come")
+        ControlSessions.islandStore = { nil }
+        await refused("the island is off")
+        (ControlSessions.model, ControlSessions.islandStore) = was
+        store.sessions = [base.session("api", .idle), base.session("db", .idle)]
+        guard case .array(let all)? = try await reply("web.list")["blocks"] else { return XCTFail("no list") }
+        XCTAssertEqual(all.count, 1)
+        XCTAssertTrue(view != nil && pages.engine?.view(for: a) === view, "the same page")
+    }
+
+    // MARK: - The end
+
+    /// The switch goes off while a page loads.
+    func testOffDuringAnOpenLeavesNothing() async throws {
+        let url = try realServer().url("/never"), m = window([base.paneTarget("api")])
+        let run = Task { await self.code { _ = try await self.reply("web.open", ["url": .string(url)]) } }
+        let loads = await until { self.tabs()?.tabs.first.flatMap { self.pages.engine?.view(for: $0.id) } != nil }
+        XCTAssertTrue(loads)
+        let engine = WebWeak(pages.engine)
+        on = false
+        pages.switched(on: false)
+        let said = await run.value
+        XCTAssertEqual(said, "gone")
+        XCTAssertTrue(pages.pages.isEmpty)
+        XCTAssertEqual(names(m.layout), ["api"])
+        XCTAssertTrue(pages.engine == nil)
+        let gone = await until { engine.object == nil }
+        XCTAssertTrue(gone)
+        let after = await refusal { _ = try await self.reply("web.list") }
+        XCTAssertEqual(after, AgentWebPages.off)
+        XCTAssertTrue(pages.engine == nil, "nor does a later command make one")
     }
 
     /// The app lets go of the pages: nothing of them is left.

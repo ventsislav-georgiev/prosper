@@ -1,0 +1,27 @@
+{
+  "entry": 2850,
+  "filter": "WebCommandsTests|AgentWebPagesTests",
+  "mutants": [
+    {"name": "m1_off_leaves_the_block_strict", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        owner.strict = on\n", "new": "        if on { owner.strict = true }\n",
+     "expect": "killed", "filter": "WebCommandsTests/testOnlyThePersonTurnsStrictOff", "note": "the switch would say normal and the next open would be strict"},
+    {"name": "m2_a_busy_block_gives_its_place", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "owners.values.filter { $0.running == nil && host?", "new": "owners.values.filter { host?",
+     "expect": "killed", "filter": "WebCommandsTests/testAnEndedSessionGivesOnePlaceAnOpenTheOldestFirstAndNoBusyOne", "note": "a page would end under a command"},
+    {"name": "m3_the_newest_goes_first", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": ".min { $0.number < $1.number }", "new": ".max { $0.number < $1.number }",
+     "expect": "killed", "filter": "WebCommandsTests/testAnEndedSessionGivesOnePlaceAnOpenTheOldestFirstAndNoBusyOne", "note": "the order of the places"},
+    {"name": "m4_the_place_is_freed_too_early", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "            if leaving == nil { throw full(for: session) }\n", "new": "            if leaving == nil { throw full(for: session) }\n            if let leaving { end(leaving.id) }\n",
+     "expect": "killed", "filter": "WebCommandsTests/testNoPlaceIsFreedForAnOpenThatIsRefused", "note": "an open with no place beside its session would end a page"},
+    {"name": "m5_a_namesake_gets_the_pages", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "where other.name == name && other != key {", "new": "where other.name == name && other != key && name.isEmpty {",
+     "expect": "killed", "filter": "AgentWebPagesTests/testANamesakeInAnotherFolderGetsNoPages", "note": "another session would get the pages with their sign-ins"},
+    {"name": "m6_a_list_that_has_not_come_ends_pages", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "ControlSessions.store(), store.listed else", "new": "ControlSessions.store() else",
+     "expect": "killed", "filter": "AgentWebPagesTests/testOnlyASessionThatSurelyEndedHasEnded", "note": "not known would count as ended"},
+    {"name": "m7_the_line_has_no_note", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "state.isStrict != opensStrict else { return nil }", "new": "state.isStrict && !opensStrict else { return nil }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testTheStrictSwitch", "note": "nothing would say that the switch counts later"}
+  ]
+}

@@ -15,7 +15,7 @@
      "old": "let own = owners.values.filter { $0.session == session }.sorted", "new": "let own = owners.values.sorted",
      "expect": "killed", "filter": "WebCommandsTests/testTheThirteenthIsBusyAlsoWhileTheTwelfthLoads", "note": "only the caller's own ids"},
     {"name": "m5_a_new_block_gets_around_the_persons_strict", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "            strictSessions.insert(owner.session)\n", "new": "            _ = owner.session\n",
+     "old": "if on { strictSessions.insert(owner.session) }", "new": "if on { _ = owner.session }",
      "expect": "killed", "filter": "WebCommandsTests/testThePersonsStrictHoldsForTheNewBlocksOfTheSession", "note": "the person's strict is the session's too"},
     {"name": "m6_claudes_strict_spreads", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        (owner.strict, owner.address) = (strict, WebAddress.origin(url))\n", "new": "        (owner.strict, owner.address) = (strict, WebAddress.origin(url))\n        if strict { strictSessions.insert(session) }\n",

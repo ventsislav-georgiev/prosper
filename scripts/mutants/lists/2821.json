@@ -15,7 +15,7 @@
      "old": "            return .object(reply)\n", "new": "            if reason.isEmpty { return .object(reply) }\n",
      "expect": "killed", "filter": "WebCommandsTests/testNotShownOrRefusedBuildsNothing", "note": "a page nobody sees is loaded"},
     {"name": "m5_the_agent_turns_strict_off", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "known.map({ $0.strict && !$0.mayBeNormal })", "new": "known.map({ $0.strict && !$0.mayBeNormal && $0.life == 0 })",
+     "old": "if !strict, known?.strict ??", "new": "if !strict, known.map({ $0.strict && $0.life == 0 }) ??",
      "expect": "killed", "filter": "WebCommandsTests/testOnlyThePersonTurnsStrictOff", "note": "a command turns strict off"},
     {"name": "m6_an_old_undo_closes_the_new_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "if let self, let owner, owner.life == life {", "new": "if let self, let owner, owner.life >= life {",

@@ -336,6 +336,8 @@ ProsperApp ctl sessions.say --json '{"name":"project","text":"Run the tests"}'
 ProsperApp ctl sessions.wait --json '{"name":"project","changed":true}'
 ```
 
+Claude can also open web pages beside its session, once you turn that on: [the browser pane](docs/browser-pane.md).
+
 The [Prosper agent kit](https://github.com/ventsislav-georgiev/prosper-agentkit) installs these rules for Claude Code, so an agent learns the commands without being told.
 
 ---
