@@ -27,7 +27,7 @@ tag from the now-released section and put it on the new top draft.
   answers those two. Restart all counts such sessions as "need input", not as failed. (#2802)
 - Prosper Remote: an emergency message to a session that waits on "Trust this folder?" or "Switch model?" no longer
   presses Esc there, which could end the session. The question goes to the phone and the message is reported as not
-  delivered. (#2809)
+  delivered. The same holds for Claude's own menus, such as "Resume from summary". (#2809, #2810)
 - Bundled dch is 1.292.0. (#2802)
 
 ## v2.207.0

@@ -531,6 +531,18 @@ extension AgentPrompt {
     /// to cancel'"); exact here: the cross-thread variant fails to the context card.
     package static let codexFooter = "Press enter to confirm or esc to cancel"
 
+    /// #2810: the hints under Claude Code's own menus ("Resume from summary" / "Resume full session as-is"), lowercase.
+    package static let confirmFooter = "enter to confirm · esc to cancel"
+
+    /// #2810: a footer that holds every hint of `confirmFooter` as a whole hint between " · ", in any case, order and
+    /// position, whatever other hints are beside them. `codexFooter` is one sentence with no " · ", so it is none.
+    package static func isConfirmFooter(_ line: String) -> Bool {
+        func hints(_ s: String) -> Set<String> {
+            Set(s.components(separatedBy: " · ").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+        }
+        return hints(confirmFooter).isSubset(of: hints(line))
+    }
+
     /// #2000: the approval titles of the dch samples (exec, apply_patch, network). Any other overlay: context card.
     package static func isCodexTitle(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)

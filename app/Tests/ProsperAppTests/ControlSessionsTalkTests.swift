@@ -512,6 +512,45 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
     }
 
+    /// #2810: the channel over the live dismissal, dch naming no question: Claude Code's own menu is posted, no key goes
+    /// out and the receipt says why; the same menu with one of the two hints gets its one Esc and the message is typed.
+    @MainActor
+    func testChannelLeavesAConfirmMenuToThePerson() async throws {
+        let rows: [(String, Bool)] = [("enter to confirm · esc to cancel", true), ("Enter to confirm · Esc to cancel", true),
+                                      ("Enter to confirm · Tab to amend · Esc to cancel", true), ("Esc to cancel · Tab to amend", false)]
+        for (footer, left) in rows {
+            let ask = base.session("ask", .blocked), st = base.store([ask])
+            let dch = FakeDch()
+            dch.screen = AgentWindowDriverDismissTests.menu(footer)
+            dch.status = "blocked"
+            dch.after = "idle"
+            let expect = try XCTUnwrap(AgentPrompt.screen(dch.screen)?.prompt, footer)
+            await withSeams(st, dch: dch) { _ in
+                var env = ChannelDelivery.Env.live
+                env.prompt = { _ in .prompt(expect) }
+                env.say = { _, text, _ in dch.said.append(text); return .delivered }
+                env.interrupt = { _, _ in XCTFail("no interrupt") }
+                env.waitIdle = { _, _ in
+                    st.sessions = [self.base.session("ask", .idle)]
+                    return .reached
+                }
+                env.sleep = { _ in }
+                let sink = ChannelDeliveryTests.Sink(), d = ChannelDelivery(env: env)
+                d.accept(ChannelMessage(id: "m_1", seq: 1, kind: "send", clientID: "c", createdAt: 1_800_000_000, text: "hello",
+                                        session: "ask", setDefault: false, originTS: 1_800_000_000), sink: sink)
+                await d.settled()
+                XCTAssertEqual(sink.posts.map(\.kind), ["prompt", "receipt"], footer)
+                XCTAssertEqual(sink.posts.first?.body["question"] as? String, "How do you want to resume?")
+                XCTAssertEqual(sink.receipts.last?["status"] as? String, left ? "not_delivered" : "delivered", footer)
+                XCTAssertEqual(sink.receipts.last?["reason"] as? String, left ? "prompt_dismiss_failed" : nil, footer)
+                XCTAssertEqual(sink.receipts.last?["detail"] as? String,
+                               left ? "Claude shows a menu that waits for your answer on the Mac." : nil, footer)
+                XCTAssertEqual(dch.keys, left ? [] : [["esc"]], footer)
+                XCTAssertEqual(dch.said.count, left ? 0 : 1, footer)
+            }
+        }
+    }
+
     // MARK: - sessions.interrupt
 
     /// Esc only while the list says working, through the driver (which presses it only with no prompt on screen).

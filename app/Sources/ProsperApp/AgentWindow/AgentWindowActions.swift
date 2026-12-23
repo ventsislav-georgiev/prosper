@@ -733,6 +733,8 @@ struct AgentWindowDriver: Sendable {
     /// What `dismissPrompt` came to. The raw values are the channel's words for them.
     enum Dismiss: String, Equatable, Sendable {
         case dismissed, wrongPrompt = "wrong_prompt", notBlocked = "not_blocked", unconfirmed
+        /// #2810: one of Claude Code's own menus (`AgentPrompt.isConfirmFooter`): the person's, no key went out.
+        case confirmMenu = "confirm_menu"
 
         /// As the human-click path carries it (`act` runs an AgentWindowOutcome): dismissed is `.done`, else `.failed(raw)`.
         var outcome: AgentWindowOutcome { self == .dismissed ? .done : .failed(rawValue) }
@@ -751,9 +753,11 @@ struct AgentWindowDriver: Sendable {
     /// prompt raised since the phone saw it is never dismissed, even one with the same generic question ("Do you want
     /// to proceed?" over another command): `wrongPrompt`, as for an empty or unparsed read. dch's status is asked last, right before the key, and must be blocked (`notBlocked`). Then
     /// one Esc, confirmed by the status leaving blocked within the confirm reads; an empty status (dch timed out) tells
-    /// nothing. Not a ctl command: only ControlSessionsTalk.dismissPrompt (the channel's delivery) calls it.
+    /// nothing. #2810: a screen whose footer is a Claude Code menu's (`isConfirmFooter`) is left to the person, on that same
+    /// read: what Esc does there is not known. Not a ctl command: only ControlSessionsTalk.dismissPrompt (the channel's delivery) calls it.
     func dismissPrompt(expect: AgentPrompt) -> Dismiss {
         guard let shown = AgentPrompt.screen(io.read(key)), shown.prompt.sameDialog(expect) else { return .wrongPrompt }
+        if let footer = shown.footer, AgentPrompt.isConfirmFooter(footer) { return .confirmMenu }
         guard status() == "blocked" else { return .notBlocked }
         io.keys(key, ["esc"])
         for _ in 0..<confirmReads {

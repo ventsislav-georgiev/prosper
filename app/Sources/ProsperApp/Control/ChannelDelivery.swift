@@ -500,7 +500,8 @@ final class ChannelDelivery: ChannelDelivering {
                         return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: Self.message(error), session: s)
                     }
                     guard result == .dismissed else {
-                        return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: result.rawValue, session: s)
+                        let why = result == .confirmMenu ? ControlSessionsTalk.menuQuestion : result.rawValue   // #2810
+                        return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: why, session: s)
                     }
                     if await env.waitIdle(job.key, Self.settleWait) == .ended { return gone(m, job: job) }
                 }

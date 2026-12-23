@@ -331,6 +331,20 @@ final class ChannelDeliveryTests: XCTestCase {
         }
     }
 
+    /// #2810: a menu the driver left to the person: our sentence, not the case's word, on the same receipt.
+    func testAMenuLeftToThePersonIsNotDeliveredWithOurSentence() async {
+        let (w, d, sink) = rig(["api": .blocked])
+        w.promptReads = [.prompt(Self.question)]
+        w.dismissAnswer = .confirmMenu
+        await run(d, sink, msg(session: "api"))
+        XCTAssertEqual(sink.posts.map(\.kind), ["prompt", "receipt"])
+        XCTAssertEqual(w.dismissed.count, 1)
+        XCTAssertTrue(w.said.isEmpty && w.interrupts.isEmpty)
+        XCTAssertEqual(status(sink), "not_delivered")
+        XCTAssertEqual(reason(sink), "prompt_dismiss_failed")
+        XCTAssertEqual(sink.receipts.last?["detail"] as? String, "Claude shows a menu that waits for your answer on the Mac.")
+    }
+
     // MARK: - Startup questions (#2809)
 
     static let trustDetail = "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."

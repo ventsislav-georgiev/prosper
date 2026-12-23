@@ -137,6 +137,9 @@ enum ControlSessionsTalk {
         }
     }
 
+    /// #2810: the receipt's detail for a menu the driver leaves to the person (`Dismiss.confirmMenu`).
+    static let menuQuestion = "Claude shows a menu that waits for your answer on the Mac."
+
     /// #2774 3.3: the channel's one key onto a prompt, through the human-click path (`act`, humanAction) as say: the
     /// window's `refusal` first (a row lock, Claude not in front), a held session is `busy`; then the driver's
     /// dismissPrompt, waited on for at most `bound`. No outcome in time is `unconfirmed` (the Esc may have gone out).

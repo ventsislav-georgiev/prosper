@@ -1,0 +1,18 @@
+{
+ "entry": 2810,
+ "filter": "ChannelDeliveryTests|ControlSessionsTalkTests|AgentWindowDriverDismissTests",
+ "mutants": [
+  {"name": "menu_not_checked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift", "old": "if let footer = shown.footer, AgentPrompt.isConfirmFooter(footer) { return .confirmMenu }", "new": "if let footer = shown.footer, footer.isEmpty { return .confirmMenu }", "expect": "killed"},
+  {"name": "any_footer_is_a_menu", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift", "old": "if let footer = shown.footer, AgentPrompt.isConfirmFooter(footer) { return .confirmMenu }", "new": "if shown.footer != nil { return .confirmMenu }", "expect": "killed"},
+  {"name": "menu_before_the_dialog", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift", "old": "shown.prompt.sameDialog(expect) else { return .wrongPrompt }\n        if let footer = shown.footer", "new": "shown.prompt.sameDialog(expect) || shown.footer.map(AgentPrompt.isConfirmFooter) == true else { return .wrongPrompt }\n        if let footer = shown.footer", "expect": "killed"},
+  {"name": "menu_word", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift", "old": "case confirmMenu = \"confirm_menu\"", "new": "case confirmMenu", "expect": "killed"},
+  {"name": "footer_exact_line_only", "file": "app/Sources/ProsperDCH/SessionReads/AgentPromptParse.swift", "old": "return hints(confirmFooter).isSubset(of: hints(line))", "new": "return hints(confirmFooter) == hints(line)", "expect": "killed"},
+  {"name": "footer_one_hint_is_enough", "file": "app/Sources/ProsperDCH/SessionReads/AgentPromptParse.swift", "old": "return hints(confirmFooter).isSubset(of: hints(line))", "new": "return !hints(confirmFooter).isDisjoint(with: hints(line))", "expect": "killed"},
+  {"name": "footer_part_of_a_hint", "file": "app/Sources/ProsperDCH/SessionReads/AgentPromptParse.swift", "old": "return hints(confirmFooter).isSubset(of: hints(line))", "new": "return hints(confirmFooter).allSatisfy { line.lowercased().contains($0) }", "expect": "killed"},
+  {"name": "footer_case_matters", "file": "app/Sources/ProsperDCH/SessionReads/AgentPromptParse.swift", "old": "Set(s.components(separatedBy: \" · \").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })", "new": "Set(s.components(separatedBy: \" · \").map { $0.trimmingCharacters(in: .whitespaces) })", "expect": "killed"},
+  {"name": "footer_hints_not_trimmed", "file": "app/Sources/ProsperDCH/SessionReads/AgentPromptParse.swift", "old": "Set(s.components(separatedBy: \" · \").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })", "new": "Set(s.components(separatedBy: \" · \").map { $0.lowercased() })", "expect": "killed"},
+  {"name": "menu_detail_is_the_raw_word", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "let why = result == .confirmMenu ? ControlSessionsTalk.menuQuestion : result.rawValue", "new": "let why = result.rawValue", "expect": "killed"},
+  {"name": "menu_detail_for_every_failure", "file": "app/Sources/ProsperApp/Control/ChannelDelivery.swift", "old": "let why = result == .confirmMenu ? ControlSessionsTalk.menuQuestion : result.rawValue", "new": "let why = ControlSessionsTalk.menuQuestion", "expect": "killed"},
+  {"name": "menu_sentence", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "\"Claude shows a menu that waits for your answer on the Mac.\"", "new": "\"Claude shows a menu.\"", "expect": "killed"}
+ ]
+}
