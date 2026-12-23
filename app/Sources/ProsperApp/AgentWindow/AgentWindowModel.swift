@@ -537,6 +537,8 @@ final class AgentWindowModel: ObservableObject {
             if layout.focused != oldValue.focused, oldValue.panes.contains(where: { $0.id == oldValue.focused && $0.target != nil }) {
                 folderPane = oldValue.focused
             }
+            // #2848: a browser pane takes the focus: a focus still pending on the terminal it left never lands.
+            if layout.focused != oldValue.focused, webOwner(layout.focused) != nil { runtimes[oldValue.focused]?.terminal?.dropPendingFocus() }
             // #1645: the old focused pane's terminal view outlives a focus switch now (AgentPaneTerminalColumn), so it no
             // longer drops the keys by leaving the window: it gives them up here, before adopt's focusSelection asks the
             // new pane's (pending until that one is live). Read before syncRuntimes can drop a closed pane's runtime.
@@ -568,6 +570,11 @@ final class AgentWindowModel: ObservableObject {
     private(set) var layouts: PaneLayoutStore?
     /// Counts blob writes (tests: a change writes once, a publish that changes nothing writes nothing).
     private(set) var layoutWrites = 0
+    /// #2848: a session's browser pane is in no saved layout any more: closed, its layout deleted, or something else put in
+    /// it. Once for each session, from `autosave` alone; the parked layout is a saved one. Never for a switch, a zoom, the
+    /// island off or a window that closes: the saved layouts keep the pane then. It runs in the middle of the change that
+    /// took the pane, so it must not change the layout; closeWebPane does nothing from here (the pane is gone already).
+    var webPaneGone: ((AgentSessionKey) -> Void)?
     /// #1538: the active layout set aside while the single-pane view shows a session outside a made layout; nil otherwise.
     /// The single-pane view is not a layout: never stored, never counted against the 9, no Layouts row is active.
     private(set) var parked: PaneLayout?
@@ -937,6 +944,7 @@ final class AgentWindowModel: ObservableObject {
     private func closedToOne() {
         guard AgentPaneLayout.splitsEnabled, parked == nil, layout.panes.count == 1 else { return }
         let left = layout.panes.first?.target
+        if left?.webOwner != nil { return }   // #2848: a browser pane left alone keeps its layout, and so its pages
         guard deleteLayout(layout.id) == nil, let id = Self.rowID(left) else { return }
         if case let .success(l) = layoutMade ? lockedShowing(id) : showing(id), l != layout { adopt(l); autosave() }   // #1895 (R1894 i2): saved at once
     }
@@ -2328,9 +2336,16 @@ final class AgentWindowModel: ObservableObject {
         case let .session(d, n)?: row(.live(AgentSessionKey(dir: d, name: n)))?.title ?? n
         case let .history(d, id, _)?: row(.history(AgentSessionKey(dir: d, name: id)))?.title ?? id
         case let .remote(_, n)?: n
+        case let .web(d, n)?: webTitle(AgentSessionKey(dir: d, name: n))
         case nil: "Empty"
         }
     }
+
+    /// #2848: the session whose browser pane `pane` is; nil for any other pane.
+    func webOwner(_ pane: UUID) -> AgentSessionKey? { layout.panes.first { $0.id == pane }?.target?.webOwner }
+
+    /// #2848: a browser pane's title: its session's as the sidebar shows it now (so a rename is followed), else its name.
+    func webTitle(_ key: AgentSessionKey) -> String { "\(row(.live(key))?.title ?? key.name) browser" }
 
     /// 8.1 ⌃Tab: the MRU pair, the layout active before this one. One layout: a no-op (.noSuchLayout), nothing written.
     @discardableResult
@@ -2364,6 +2379,7 @@ final class AgentWindowModel: ObservableObject {
         layouts = n
         layoutWrites += 1
         Preferences.setAgentWindowLayouts(n, in: d)
+        if let webPaneGone { s.webOwners.subtracting(n.webOwners).forEach(webPaneGone) }   // #2848
     }
 
     /// Follows `store` (nil: the island is off). Called on open and whenever the
@@ -2428,12 +2444,13 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// 3.5, phase A: the RAW mapping of a pane target to its sidebar row, never through resolve. A remote pane has none.
+    /// #2848: nor has a browser pane.
     nonisolated static func rowID(_ t: PaneTarget?) -> AgentSidebar.RowID? {
         switch t {
         case let .session(dir, name)?: .live(AgentSessionKey(dir: dir, name: name))
         case let .history(dir, id, _)?: .history(AgentSessionKey(dir: dir, name: id))
         case let .remote(h, n)?: .remote(host: h, name: n)
-        case nil: nil
+        case .web?, nil: nil
         }
     }
 
@@ -2721,7 +2738,7 @@ final class AgentWindowModel: ObservableObject {
         switch c {
         case let .live(s)?: .live(s.key)
         case let .history(r)?: .history(r.id)
-        case .notRunning?, .removed?, nil: nil
+        case .notRunning?, .removed?, .web?, nil: nil
         }
     }
 
@@ -3021,7 +3038,13 @@ final class AgentWindowModel: ObservableObject {
     func paneDragToken(_ pane: UUID) -> String? {
         guard AgentPaneLayout.splitsEnabled, let p = layout.panes.first(where: { $0.id == pane }) else { return nil }
         guard let t = p.target else { return layout.panes.count > 1 ? Self.emptyPaneToken(pane) : nil }
+        if t.webOwner != nil { return layout.panes.count > 1 ? Self.emptyPaneToken(pane) : nil }   // #2848: no row either
         return Self.rowID(t).flatMap(Self.dragToken)
+    }
+
+    /// #2848: the browser pane `token` drags: it has no row, so its own id is its payload, as an empty pane's.
+    private func webPane(_ token: String) -> UUID? {
+        layout.panes.first { $0.target?.webOwner != nil && Self.emptyPaneToken($0.id) == token }?.id
     }
 
     /// #1927: an empty pane's drag payload, matched only against this layout's empty panes (drop(_:into:at:in:)).
@@ -3068,11 +3091,14 @@ final class AgentWindowModel: ObservableObject {
         guard let token, layout.order.contains(pane) else { return true }
         let area = CGRect(origin: .zero, size: paneArea.size)
         let planned: Result<PaneLayout, PaneRefusal>
-        if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {
+        if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id ?? webPane(token) {
+            let mine = layout.panes.first { $0.id == source }?.target   // nil: an empty pane
             if AgentPaneLayout.splitsEnabled, case let .edge(side) = zone {   // as move(_:into:zone:)
-                planned = layout.split(pane, side: side, target: nil, moving: source, minimum: paneMinimum, in: area)
+                planned = layout.split(pane, side: side, target: mine, moving: source, minimum: paneMinimum, in: area)
             } else if let t = layout.panes.first(where: { $0.id == pane })?.target {
                 planned = layout.put(t, in: source)
+            } else if let mine {
+                planned = layout.fill(mine, in: pane)   // #2848: a browser pane onto an empty one
             } else {
                 return false   // two empty panes, or its own: nothing to swap
             }
@@ -3110,6 +3136,7 @@ final class AgentWindowModel: ObservableObject {
         if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {
             return move(source, into: pane, zone: dropZone(at: p, in: size))   // #1927
         }
+        if let web = webPane(token) { return move(web, into: pane, zone: dropZone(at: p, in: size)) }   // #2848
         guard let id = rows.first(where: { Self.dragToken($0.id) == token })?.id else { return false }
         return drop(id, into: pane, zone: dropZone(at: p, in: size))
     }
@@ -3117,16 +3144,20 @@ final class AgentWindowModel: ObservableObject {
     /// #1927: empty pane `source` dropped on pane `pane`, as a session pane's header drag: the centre swaps the two
     /// (`pane`'s session goes into `source`, `pane` is left empty), an edge closes `source` and splits `pane` on that side
     /// with a new empty pane. The pane the drop lands in takes the focus; a refusal is the split verbs' notice.
+    /// #2848: a browser pane moves the same way, its target with it; onto an empty pane's centre it moves there (fill).
     @discardableResult
     func move(_ source: UUID, into pane: UUID, zone: PaneDropZone) -> Bool {
         dragHints.hover = nil
         guard !closed, parked == nil, AgentPaneLayout.splitsEnabled, layout.order.contains(pane) else { return false }
+        let mine = layout.panes.first { $0.id == source }?.target
         let moved: Result<PaneLayout, PaneRefusal>
         if case let .edge(side) = zone {
-            moved = layout.split(pane, side: side, target: nil, moving: source, minimum: paneMinimum,
+            moved = layout.split(pane, side: side, target: mine, moving: source, minimum: paneMinimum,
                                  in: CGRect(origin: .zero, size: paneArea.size))
         } else if let t = layout.panes.first(where: { $0.id == pane })?.target, case let .success(put) = layout.put(t, in: source) {
             moved = put.focus(pane)
+        } else if let mine {
+            moved = layout.fill(mine, in: pane).flatMap { $0.focus(pane) }
         } else {
             moved = layout.focus(pane)   // two empty panes, or its own: nothing to swap
         }
@@ -3229,11 +3260,19 @@ final class AgentWindowModel: ObservableObject {
     /// even for a session the layout holds. From the single-pane view (`parked`) the view and the new pane are saved as a
     /// new layout, as Open to the Side does: it keeps the view's id, so the shown pane keeps its runtime and terminal.
     func openBeside(_ key: AgentSessionKey, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
+        openPane(target(.live(key)), beside: other)
+    }
+
+    /// #2848: `key`'s browser pane beside the pane that shows the session itself, by openBeside's own rules and refusals.
+    func openWebPane(of key: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
+        openPane(.web(dir: key.dir, name: key.name), beside: key)
+    }
+
+    private func openPane(_ t: PaneTarget, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
         guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
         guard !closed else { return .failure(.windowClosed) }
         guard newSession == nil else { return .failure(.formOpen) }
         guard layout.zoomed == nil else { return .failure(.zoomed) }
-        let t = target(.live(key))
         // In the layout but not drawn: the window is too small for its panes (3.4), so there is no room for it.
         if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
         guard let host = layout.pane(showing: target(.live(other))) else { return .failure(.besideNotShown) }
@@ -3269,7 +3308,45 @@ final class AgentWindowModel: ObservableObject {
     func closeBeside(_ b: BesidePane, showing key: AgentSessionKey) -> Bool {
         let pane = b.pane
         guard !closed, layout.pane(showing: target(.live(key))) == pane, newSession == nil || layout.focused != pane,
-              case var .success(l) = layout.close(pane) else { return false }
+              undoPane(b) else { return false }
+        return true
+    }
+
+    /// #2848: openWebPane's undo, by closeBeside's own rules. A browser pane of the session in another layout stays.
+    func closeBeside(_ b: BesidePane, webOf key: AgentSessionKey) -> Bool {
+        guard !closed, webOwner(b.pane) == key, newSession == nil || layout.focused != b.pane else { return false }
+        return undoPane(b)
+    }
+
+    /// #2848: `key`'s last page is gone: its browser pane closes in every layout. The focus moves only when it had it. An
+    /// only pane goes empty. A session left alone is shown on its own as after Close Pane, but in the pane it is in, so its
+    /// terminal stays attached. False, nothing changed: no layout holds the pane, or the New session form is open in it.
+    @discardableResult
+    func closeWebPane(of key: AgentSessionKey) -> Bool {
+        // Asked of the saved layouts: from webPaneGone the pane is out of them while `layout` may still hold it.
+        guard !closed, layouts?.webOwners.contains(key) == true, newSession == nil || webOwner(layout.focused) != key else { return false }
+        dragEnded()   // R900-5a-1: the drag's save lands before the store is read
+        let t = PaneTarget.web(dir: key.dir, name: key.name)
+        if offEmptied?.target == t { offEmptied?.target = nil }   // the island off emptied it in memory only
+        if var s = layouts {
+            for i in s.layouts.indices where s.layouts[i].id != layout.id { s.layouts[i] = s.layouts[i].without(t) ?? s.layouts[i] }
+            parked = parked.map { $0.without(t) ?? $0 }
+            autosave(s)
+        }
+        guard var l = layout.without(t) else { autosave(); return true }
+        if AgentPaneLayout.splitsEnabled, store != nil, parked == nil, layoutRenaming != l.id, l.panes.count == 1,
+           Self.rowID(l.panes.first?.target) != nil, case let .success(out)? = layouts?.deleting(l.id), let home = out.activeLayout {
+            parked = home   // before the save, which tells webPaneGone
+            autosave(out)
+            l.name = nil
+        }
+        adopt(l)
+        return true
+    }
+
+    /// closeBeside's close, once the pane is known to be the one the call opened.
+    private func undoPane(_ b: BesidePane) -> Bool {
+        guard case var .success(l) = layout.close(b.pane) else { return false }
         // #2807: a zoom the person made on another pane since stays. Still focused is what keeps zoomed == focused (7.4).
         if l.panes.count > 1, layout.zoomed == l.focused { l.zoomed = l.focused }
         if let v = b.view {
@@ -3551,7 +3628,7 @@ final class AgentWindowModel: ObservableObject {
         }
         guard let p = folderPane, let target = layout.panes.first(where: { $0.id == p })?.target else { return nil }
         switch target {
-        case .remote, .history: return nil   // another Mac's, or no live session: the fallback
+        case .remote, .history, .web: return nil   // another Mac's, or no live session: the fallback
         case let .session(dir, name):
             guard let s = store?.sessions.first(where: { $0.key == AgentSessionKey(dir: dir, name: name) }) else { return nil }
             return AgentNewSession.FocusedFolder(live: runtimes[p]?.transcript.cwd, start: s.cwd)
@@ -4070,6 +4147,7 @@ final class AgentWindowModel: ObservableObject {
         case .resumeNoMessage: shell = false
         default: return false
         }
+        guard webOwner(layout.focused) == nil else { return false }   // #2848: no key starts a shell over a browser pane
         guard newSession == nil, selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }
         guard shellLoading?.pane != layout.focused, store?.verbGate("create").isOK == true else { return true }
         focusPane(layout.focused)
@@ -4453,6 +4531,7 @@ final class AgentWindowModel: ObservableObject {
         }
         var taken = Set(focusedLive.map { [$0.key] } ?? [])
         var room = Self.attachCap - 1, refused: Set<UUID> = []
+        if webOwner(layout.focused) != nil { room += 1 }   // #2848: a focused browser pane has no client, so none loses its place
         let index = Dictionary(uniqueKeysWithValues: layout.order.enumerated().map { ($1, $0) })
         let ranked = runtimes.values.sorted {
             (focusedAt[$0.pane] ?? 0, -(index[$0.pane] ?? 0)) > (focusedAt[$1.pane] ?? 0, -(index[$1.pane] ?? 0))

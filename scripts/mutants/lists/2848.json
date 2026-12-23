@@ -1,0 +1,30 @@
+{
+  "entry": 2848,
+  "filter": "AgentWebPaneTests",
+  "mutants": [
+    {"name": "m1_the_browser_pane_is_its_session", "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+     "old": "case let .web(d, n): .web(dir: d, name: n)\n", "new": "case let .web(d, n): .local(dir: d, name: n)\n",
+     "expect": "killed", "filter": "AgentWebPaneTests/testASessionAndItsBrowserPaneAreTwo", "note": "the two could not be in one layout"},
+    {"name": "m2_a_lone_browser_pane_loses_its_layout", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if left?.webOwner != nil { return }", "new": "        if false { return }",
+     "expect": "killed", "filter": "AgentWebPaneTests/testOnePaneLeft", "note": "Close Pane on the session would close the pages"},
+    {"name": "m3_told_on_every_save", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "s.webOwners.subtracting(n.webOwners).forEach(webPaneGone)", "new": "s.webOwners.forEach(webPaneGone)",
+     "expect": "killed", "filter": "AgentWebPaneTests/testNothingElseEndsThePages", "note": "a focus change would close the pages"},
+    {"name": "m4_a_late_focus_lands_in_the_terminal", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "webOwner(layout.focused) != nil { runtimes[oldValue.focused]?.terminal?.dropPendingFocus() }", "new": "webOwner(layout.focused) != nil { }",
+     "expect": "killed", "filter": "AgentWebPaneTests/testAPendingFocusIsDroppedWhenTheBrowserPaneIsFocused", "note": "the keys would go to a pane without the focus"},
+    {"name": "m5_return_starts_a_shell_over_it", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        guard webOwner(layout.focused) == nil else { return false }", "new": "        guard true else { return false }",
+     "expect": "killed", "filter": "AgentWebPaneTests/testFocusedItIsNoSession", "note": "Return on the browser pane is not the empty pane's"},
+    {"name": "m6_the_last_page_leaves_the_other_layouts", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "{ s.layouts[i] = s.layouts[i].without(t) ?? s.layouts[i] }", "new": "{ _ = i }",
+     "expect": "killed", "filter": "AgentWebPaneTests/testThePaneInTwoLayouts", "note": "an empty browser pane would wait in another layout"},
+    {"name": "m7_focused_it_takes_a_clients_place", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if webOwner(layout.focused) != nil { room += 1 }", "new": "        if false { room += 1 }",
+     "expect": "killed", "filter": "AgentWebPaneTests/testItTakesNoTerminalClientsPlace", "note": "a click on it would detach the fourth session"},
+    {"name": "m8_focused_it_is_the_empty_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if let key = model.webOwner(id), !focused || (model.newSession == nil && model.launchKey == nil) {", "new": "if let key = model.webOwner(id), !focused {",
+     "expect": "killed", "filter": "AgentWebPaneTests/testItIsDrawnFocusedOrNot", "note": "a focus switch would show the empty card"}
+  ]
+}

@@ -21,10 +21,16 @@ enum PaneTarget: Hashable {
     /// #822 P3: a remote session (Terminal only).
     case remote(host: String, name: String)
 
+    /// #2848: the browser pane of a local session, its pages as tabs. The pages live outside the layout, never saved here.
+    /// Not a session: nothing that asks for a session (its state, a terminal, X-ray, a sidebar row) reads this one.
+    case web(dir: String, name: String)
+
     /// The session a target stands for, for the no-duplicates rule (3.2): `.session(d, n)` and the name's
-    /// own `.history(d, n)` are one session (#580: that record's id equals the live key).
+    /// own `.history(d, n)` are one session (#580: that record's id equals the live key). #2848: a session's browser pane is
+    /// its own, so both can be in one layout.
     enum Identity: Hashable {
         case local(dir: String, name: String)
+        case web(dir: String, name: String)
         case remote(host: String, name: String)
     }
 
@@ -32,6 +38,7 @@ enum PaneTarget: Hashable {
         switch self {
         case let .session(d, n), let .history(d, n, _): .local(dir: d, name: n)
         case let .remote(h, n): .remote(host: h, name: n)
+        case let .web(d, n): .web(dir: d, name: n)
         }
     }
 
@@ -40,7 +47,13 @@ enum PaneTarget: Hashable {
         case let .session(d, n): ["session", d, n]
         case let .history(d, id, _): ["history", d, id]
         case let .remote(h, n): ["remote", h, n]
+        case let .web(d, n): ["web", d, n]
         }
+    }
+
+    /// #2848: the session whose browser pane this is; nil for every other target.
+    var webOwner: AgentSessionKey? {
+        if case let .web(d, n) = self { AgentSessionKey(dir: d, name: n) } else { nil }
     }
 
     static func == (a: PaneTarget, b: PaneTarget) -> Bool { a.fields == b.fields }
@@ -157,12 +170,12 @@ enum PaneRefusal: Error, Equatable {
 // MARK: - 8.2 The blob's leaf and split shapes
 
 extension Pane: Codable {
-    private enum Key: String, CodingKey { case pane, session, history, remote }
+    private enum Key: String, CodingKey { case pane, session, history, remote, web }
     private struct Local: Codable { var dir: String; var name: String }
     private struct Record: Codable { var dir: String; var id: String; var seen: TimeInterval? }
     private struct Remote: Codable { var host: String; var name: String }
 
-    /// {"pane": id, "session"|"history"|"remote": {...}}. No target key, an unknown kind, or a known kind
+    /// {"pane": id, "session"|"history"|"remote"|"web": {...}}. No target key, an unknown kind, or a known kind
     /// this build cannot read is an empty pane (8.2).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -173,6 +186,8 @@ extension Pane: Codable {
             target = .history(dir: r.dir, id: r.id, seen: r.seen)
         } else if let r = try? c.decode(Remote.self, forKey: .remote) {
             target = .remote(host: r.host, name: r.name)
+        } else if let w = try? c.decode(Local.self, forKey: .web) {
+            target = .web(dir: w.dir, name: w.name)   // #2848: an older build does not know the key and reads an empty pane
         } else {
             target = nil
         }
@@ -185,6 +200,7 @@ extension Pane: Codable {
         case let .session(d, n)?: try c.encode(Local(dir: d, name: n), forKey: .session)
         case let .history(d, id, seen)?: try c.encode(Record(dir: d, id: id, seen: seen), forKey: .history)
         case let .remote(h, n)?: try c.encode(Remote(host: h, name: n), forKey: .remote)
+        case let .web(d, n)?: try c.encode(Local(dir: d, name: n), forKey: .web)
         case nil: break
         }
     }
@@ -408,6 +424,15 @@ extension PaneLayout {
         return .success(out)
     }
 
+    /// #2848: the layout without the pane that shows `target`, a zoom on another pane kept (as closeBeside, #2807); the
+    /// only pane goes empty instead. nil: no pane shows it.
+    func without(_ target: PaneTarget) -> PaneLayout? {
+        guard let id = pane(showing: target) else { return nil }
+        guard case var .success(l) = close(id) else { return try? replace(id, target: nil).get() }
+        if l.panes.count > 1, zoomed == l.focused { l.zoomed = l.focused }
+        return l
+    }
+
     /// Focuses a pane. While zoomed the zoom moves to it (7.4, OQ-2).
     func focus(_ id: UUID) -> Result<PaneLayout, PaneRefusal> {
         guard order.contains(id) else { return .failure(.noSuchPane) }
@@ -617,6 +642,8 @@ enum PaneContent: Equatable {
     case history(DchHistoryRecord)
     case notRunning(AgentSessionKey)
     case removed(PaneTarget)
+    /// #2848: the browser pane of a session, running or not.
+    case web(AgentSessionKey)
 }
 
 /// The last live sight of a pane's `.session` target (4.1a). Never persisted.
@@ -670,6 +697,8 @@ enum AgentPaneLayout {
         case let .remote(host, name):
             // shortcut: no remote list exists before #822 P3, so a remote pane is never live; P3 adds the list.
             return .notRunning(AgentSessionKey(dir: "@" + host, name: name))
+        case let .web(dir, name):
+            return .web(AgentSessionKey(dir: dir, name: name))   // whatever became of the session: its pages stay
         }
     }
 
@@ -913,6 +942,9 @@ struct PaneLayoutStore: Hashable {
 
     /// The active layout (decode() and every operation keep `active` among `layouts`; the first as a fallback).
     var activeLayout: PaneLayout? { layouts.first { $0.id == active } ?? layouts.first }
+
+    /// #2848: the sessions with a browser pane in any layout.
+    var webOwners: Set<AgentSessionKey> { Set(layouts.flatMap(\.panes).compactMap { $0.target?.webOwner }) }
 
     /// #901 B3 step 1: the longest layout name, in characters (8.1 is silent; a Layouts row and the band show it).
     static let maxNameLength = 64

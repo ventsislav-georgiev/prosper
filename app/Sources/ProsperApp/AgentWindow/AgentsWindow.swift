@@ -4514,7 +4514,10 @@ struct AgentPaneArea: View {
     /// terminal views (was: the branch below swapped for both, a new view, surface and dch attach each, #1615's remount).
     @ViewBuilder func pane(_ id: UUID, compact: Bool) -> some View {
         let focused = id == model.layout.focused
-        if AgentPaneLayout.splitsEnabled, let r = model.runtimes[id],
+        // #2848: one view focused or not, so a focus switch never makes its content anew; the New session form covers it.
+        if let key = model.webOwner(id), !focused || (model.newSession == nil && model.launchKey == nil) {
+            AgentWebPane(model: model, pane: id, title: model.webTitle(key), focused: focused, compact: compact)
+        } else if AgentPaneLayout.splitsEnabled, let r = model.runtimes[id],
            let shown = AgentPaneTerminalColumn.shown(model, r, focused: focused) {
             AgentPaneTerminalColumn(model: model, runtime: r, transcript: r.transcript, shown: shown, focused: focused,
                                     scrolls: scrolls, compact: compact).equatable()   // #2125
@@ -4558,6 +4561,7 @@ struct AgentPaneArea: View {
     /// 13: the pane's name for its container: the row's title, the record's, the gone target's name; "Empty" for none.
     func title(_ id: UUID) -> String {
         switch model.runtimes[id]?.content {
+        case let .web(k)?: model.webTitle(k)
         case let .live(s)?: model.row(.live(s.key))?.title ?? s.key.name
         case let .history(r)?: model.row(.history(r.id))?.title ?? r.id.name
         case let .notRunning(k)?: k.name
@@ -5486,13 +5490,13 @@ struct AgentPanePlaceholder: View {
         switch c {
         case let .notRunning(k)?: "\(k.name) isn't running"
         case let .removed(t)?: "\(name(t)) was removed from History"
-        case .live?, .history?, nil: nil
+        case .live?, .history?, .web?, nil: nil   // #2848: a browser pane has its own view (AgentWebPane)
         }
     }
 
     static func name(_ t: PaneTarget) -> String {
         switch t {
-        case let .session(_, name), let .remote(_, name): name
+        case let .session(_, name), let .remote(_, name), let .web(_, name): name
         case let .history(_, id, _): id
         }
     }
