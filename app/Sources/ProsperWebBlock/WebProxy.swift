@@ -24,10 +24,10 @@ package final class WebProxy: Sendable {
         /// The longest time without a byte, either way, while the far end does not take a write. The page's end has no such
         /// limit: a paused video stops reading for as long as the person likes.
         ///
-        /// A far end that reads slowly shows it only in steps of about half its receive buffer, because it tells of free
-        /// room no sooner (measured with a Mac at the far end: 640 KB by default, 2 MB with a 4 MB buffer). So one that reads
-        /// less than 5 to 17 KB/s is cut here too, and with one end over, less than 21 to 69 KB/s (`halfOpen`). A slow
-        /// network is not: there each packet that arrives counts.
+        /// Writes finish in steps of about 512 KB or more, and of about half the far end's receive buffer when that is larger
+        /// (measured over loopback: 640 KB by default, 2 MB with a 4 MB buffer). So an upload slower than about 4 to 17 KB/s
+        /// is cut here too, and with one end over, slower than about 17 to 69 KB/s (`halfOpen`), whatever makes it slow: the
+        /// far end or the network. Not measured on a real slow network.
         package var stuckWrite = 120.0
         /// `connections`: a tunnel has two files and a refused connection that lingers one, so 256 can take 768 of the 1,024 of
         /// WebOpenFiles. The app keeps the 256 it had without the proxy.
