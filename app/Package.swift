@@ -245,7 +245,7 @@ let package = Package(
             ]
         ),
         // #2793 (OQ-2778): the web block: the address check, the protections around a page, opening and closing. A root
-        // product outside the umbrella; ProsperApp does not link it yet. Never SwiftUI, ProsperApp or ProsperEngine
+        // product outside the umbrella, linked by ProsperApp (#2791). Never SwiftUI, ProsperApp or ProsperEngine
         // (WebBlockTargetTests pins that). Declared in the root Package.swift too.
         .target(
             name: "ProsperWebBlock",
@@ -303,6 +303,8 @@ let package = Package(
                 "ProsperExtensions",
                 // #2749: the extension host's Mac layer (plan #2745 phase 4).
                 "ProsperExtensionsMac",
+                // #2791: the web block behind the browser pane.
+                "ProsperWebBlock",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",

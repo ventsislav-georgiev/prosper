@@ -265,6 +265,9 @@ extension EngineSettings {
     /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
     var perfDiagnosticsEnabled: Bool { store.bool(forKey: Key.perfDiagnosticsEnabled) }
 
+    /// #2791: "Browser pane for Claude": web.* and its panes (AgentWebPages). Off by default; ctl cannot set it.
+    var agentBrowserPane: Bool { store.bool(forKey: Key.agentBrowserPane) }
+
     /// Login item intent (LaunchAtLogin owns the registration); on when unset.
     var launchAtLogin: Bool {
         if store.object(forKey: Key.launchAtLogin) == nil { return true }

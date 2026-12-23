@@ -90,6 +90,7 @@ package struct EngineSettings {
         // #2652 slice 6: the Control folder's settings (ctl's settings table, its agent-control gate, perf, sensors, X-ray).
         package static let agentControlEnabled = "agentControlEnabled"   // #1808
         package static let perfDiagnosticsEnabled = "perfDiagnosticsEnabled"   // #2079
+        package static let agentBrowserPane = "agentBrowserPane"   // #2791
         package static let launchAtLogin = "launchAtLogin"
         package static let showMenuBarIcon = "showMenuBarIcon"
         package static let showDockIcon = "showDockIcon"

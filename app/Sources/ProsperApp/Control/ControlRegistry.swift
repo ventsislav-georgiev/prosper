@@ -46,6 +46,7 @@ extension ControlRegistry {
         ControlRegistry.registerRemote(&r)
         ControlRegistry.registerKits(&r)
         ControlRegistry.registerPerf(&r)
+        ControlRegistry.registerWeb(&r)   // #2791: web.*, refused until the person turns the browser pane on
         r.register(ControlTextViewer.command)
         return r
     }

@@ -584,8 +584,12 @@ final class AgentWindowModel: ObservableObject {
     /// empty (it takes the pick); every change of it is saved at once (autosave); the single-pane view never is.
     var layoutMade: Bool {
         guard AgentPaneLayout.splitsEnabled, let s = layouts else { return false }
-        return parked != nil || layout.panes.count >= 2 || s.layouts.count >= 2
+        return parked != nil || layout.panes.count >= 2 || s.layouts.count >= 2 || Self.isLoneWeb(layout)
     }
+
+    /// #2791: a browser pane alone in its layout. The only layout too is then set aside by a pick (layoutMade), so its pages
+    /// go on, and the Layouts section shows, the way back to it.
+    private static func isLoneWeb(_ l: PaneLayout) -> Bool { l.panes.count == 1 && l.panes.first?.target?.webOwner != nil }
 
     /// #901 B3 step 2 (decision c): the pane bind(nil) emptied in memory and the target it had; nil while the island is on.
     private var offEmptied: (layout: UUID, pane: UUID, target: PaneTarget?)?
@@ -2314,6 +2318,7 @@ final class AgentWindowModel: ObservableObject {
     /// `sections` for the titles): a refresh that changes none of them gives the same rows.
     var layoutRows: [LayoutRow]? {
         guard AgentPaneLayout.splitsEnabled, let s = layouts, (parked ?? layout).panes.count >= 2 || s.layouts.count >= 2
+                || Self.isLoneWeb(parked ?? layout)
         else { return nil }
         let counts = attention?.layouts ?? [:]   // step 5: inactive layouts only (the map skips the active one)
         let busy = working ?? []
@@ -2346,6 +2351,9 @@ final class AgentWindowModel: ObservableObject {
 
     /// #2848: a browser pane's title: its session's as the sidebar shows it now (so a rename is followed), else its name.
     func webTitle(_ key: AgentSessionKey) -> String { "\(row(.live(key))?.title ?? key.name) browser" }
+
+    /// #2791: the browser pane's session is not listed any more. The island off: not known, so no.
+    func webEnded(_ key: AgentSessionKey) -> Bool { store.map { s in !s.sessions.contains { $0.key == key } } ?? false }
 
     /// 8.1 ⌃Tab: the MRU pair, the layout active before this one. One layout: a no-op (.noSuchLayout), nothing written.
     @discardableResult
@@ -2908,6 +2916,7 @@ final class AgentWindowModel: ObservableObject {
     private func lockedShowing(_ id: AgentSidebar.RowID) -> Result<PaneLayout, PaneRefusal> {
         let t = target(id), home = parked ?? layout
         let area = CGRect(origin: .zero, size: paneArea.size)
+        if parked != nil, focusedTarget == t { return .success(layout) }   // #2791: the selected row again moves nowhere
         if home.pane(showing: t) != nil {
             let out = home.show(t, placement: .focused, minimum: paneMinimum, in: area, splitsEnabled: true)
             if case .success = out { parked = nil }

@@ -99,6 +99,7 @@ final class AgentsWindow {
         let model = AgentWindowModel(lastLive: lastLive, layouts: EngineHost.current.defaults)
         model.interaction.controller = island
         model.bind(island.store)
+        AgentWebPages.shared.attach(model)   // #2791
         island.onStoreChanged = { [weak model, weak island] in model?.bind(island?.store) }
         island.onHoldChanged = { [weak model] in model?.interaction.holdChanged() }
         let win = build(model)
@@ -4516,7 +4517,7 @@ struct AgentPaneArea: View {
         let focused = id == model.layout.focused
         // #2848: one view focused or not, so a focus switch never makes its content anew; the New session form covers it.
         if let key = model.webOwner(id), !focused || (model.newSession == nil && model.launchKey == nil) {
-            AgentWebPane(model: model, pane: id, title: model.webTitle(key), focused: focused, compact: compact)
+            AgentWebPane(model: model, pane: id, session: key, title: model.webTitle(key), ended: model.webEnded(key), focused: focused, compact: compact)
         } else if AgentPaneLayout.splitsEnabled, let r = model.runtimes[id],
            let shown = AgentPaneTerminalColumn.shown(model, r, focused: focused) {
             AgentPaneTerminalColumn(model: model, runtime: r, transcript: r.transcript, shown: shown, focused: focused,

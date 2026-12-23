@@ -50,6 +50,12 @@ final class InfoPlistDocumentTypesTests: XCTestCase {
         XCTAssertTrue(p["UTImportedTypeDeclarations"] == nil, "the system declares Markdown; routing goes by file name")
     }
 
+    /// #2791: plain http in web views only. Any other key here would loosen the requests of the app itself.
+    func testOnlyWebContentIsFreeOfTransportSecurity() throws {
+        let security = try XCTUnwrap(try plist()["NSAppTransportSecurity"] as? [String: Any])
+        XCTAssertEqual(security as NSDictionary, ["NSAllowsArbitraryLoadsInWebContent": true])
+    }
+
     func testPlistLints() throws {
         let lint = Process()
         lint.executableURL = URL(fileURLWithPath: "/usr/bin/plutil")

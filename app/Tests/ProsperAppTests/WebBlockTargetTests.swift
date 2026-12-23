@@ -51,16 +51,16 @@ final class WebBlockTargetTests: XCTestCase {
         }
     }
 
-    func testBothManifestsDeclareItOutsideTheUmbrellaAndTheApp() throws {
+    func testBothManifestsDeclareItOutsideTheUmbrella() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
-        for manifest in [app, root] {
+        for (manifest, want) in [(app, ["ProsperApp"]), (root, [])] {   // #2791; the root manifest has no app target
             let own = try XCTUnwrap(manifest.firstMatch(of: /\.target\(\s*name: "ProsperWebBlock",\s*dependencies: \[([^\]]*)\]/))
             XCTAssertEqual(String(own.1), #""ProsperEngineKernel", "ProsperControl""#)
-            // Nobody but the rows names it as a dependency, so the umbrella cannot reach it through another component.
+            // Only the app names it as a dependency, so the umbrella cannot reach it through another component.
             let users = manifest.matches(of: /\.(?:target|executableTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
                 .filter { $0.2.contains(#""ProsperWebBlock""#) }.map { String($0.1) }
-            XCTAssertEqual(users, [])
+            XCTAssertEqual(users, want)
             XCTAssertTrue(manifest.contains(/name: "ProsperEngine",\s*dependencies: \[/), "the umbrella was read")
         }
         XCTAssertTrue(root.contains(#".library(name: "ProsperWebBlock", targets: ["ProsperWebBlock"])"#))

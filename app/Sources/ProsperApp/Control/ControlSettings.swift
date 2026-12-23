@@ -176,6 +176,10 @@ enum ControlSettings {
             .bool("perfDiagnosticsEnabled", "Record performance diagnostics", "General", false,
                   get: { EngineSettings.current.perfDiagnosticsEnabled },
                   set: { Preferences.perfDiagnosticsEnabled = $0; PerfRecorder.shared.apply() }),
+            // #2791: no set: web pages for agents are the person's to allow, so an agent cannot turn them on for itself.
+            .bool("agentBrowserPane", AgentWebPages.setting, "General", false,
+                  summary: "web.* and the browser pane beside a session; only a person turns it on, in Settings",
+                  get: { EngineSettings.current.agentBrowserPane }, set: nil),
         ] as [ControlSetting])
         // Shortcuts
         r.append(contentsOf: [

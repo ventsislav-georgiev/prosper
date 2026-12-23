@@ -753,6 +753,9 @@ enum Preferences {
         set { defaults.set(newValue, forKey: agentControlKey) }
     }
 
+    /// #2791: "Browser pane for Claude", written by its switch in Settings alone; per Mac, not in SyncedKeys.
+    static let agentBrowserPaneKey = EngineSettings.Key.agentBrowserPane
+
     /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
     static let perfDiagnosticsKey = EngineSettings.Key.perfDiagnosticsEnabled
     static var perfDiagnosticsEnabled: Bool {

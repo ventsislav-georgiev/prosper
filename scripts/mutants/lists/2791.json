@@ -1,0 +1,33 @@
+{
+  "entry": 2791,
+  "filter": "AgentWebPagesTests",
+  "mutants": [
+    {"name": "m1_the_switch_is_not_asked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        guard isOn() else {", "new": "        guard isOn() || !isOn() else {",
+     "expect": "killed", "filter": "AgentWebPagesTests/testOffEveryCommandNamesTheSwitchAndNoEngineIsMade", "note": "web.* would run with the switch off"},
+    {"name": "m2_a_further_page_comes_to_the_front", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        if mine.front == nil { mine.front = id }", "new": "        mine.front = id",
+     "expect": "killed", "filter": "AgentWebPagesTests/testEveryOpenIsATabAndTheFrontOneAndTheFocusStay", "note": "Claude would change the tab the person looks at"},
+    {"name": "m3_a_pane_that_goes_leaves_its_pages", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        for tab in gone.tabs { engine?.close(tab.id) }", "new": "        for tab in gone.tabs.dropFirst() { engine?.close(tab.id) }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testAPaneThatGoesEndsItsPagesOnceAndMovesNothingElse", "note": "a page nobody sees would live on"},
+    {"name": "m4_the_last_page_leaves_the_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        if mine.tabs.isEmpty { closePane(key) }", "new": "        if mine.tabs.isEmpty { opened[key] = nil }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testWebCloseEndsTheTabThenThePane", "note": "an empty browser pane would stay"},
+    {"name": "m5_another_sessions_command_shows_here", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "key.name == registry.from?.trimmingCharacters(in: .whitespacesAndNewlines)", "new": "!key.name.isEmpty",
+     "expect": "killed", "filter": "AgentWebPagesTests/testTheTabSaysThatACommandRuns", "note": "the page would say it is used by a refused command"},
+    {"name": "m6_the_late_pane_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        late.insert(key)   // it may be in other layouts too\n        if let m { closeLate(m) }", "new": "        if let m { late.insert(key); closeLate(m) }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testThePaneOfPagesThatEndedWithNoWindowGoesWithTheNext", "note": "pages that ended without a window would leave an empty pane"},
+    {"name": "m7_a_lone_browser_pane_loses_its_layout", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "s.layouts.count >= 2 || Self.isLoneWeb(layout)", "new": "s.layouts.count >= 2",
+     "expect": "killed", "filter": "AgentWebPagesTests/testABrowserPaneAloneOutlivesASidebarPick", "note": "a pick would replace the pane and end its pages"},
+    {"name": "m8_the_poll_runs_off_screen", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "guard refresh != nil, let window, Self.onScreen(window) else {", "new": "guard refresh != nil, window != nil else {",
+     "expect": "killed", "filter": "AgentWebPagesTests/testThePollRunsOnlyOnScreen", "note": "a hidden window would be asked twice a second"},
+    {"name": "m9_a_new_window_is_not_compared", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "for key in pages.keys where !owners.contains(key) { paneGone(key) }", "new": "for key in pages.keys where owners.isEmpty { paneGone(key) }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testANewWindowEndsThePagesThatHaveNoPane", "note": "pages without a pane would live on"}
+  ]
+}

@@ -1613,6 +1613,8 @@ private struct GeneralPane: View {
     @State private var hasAccessibility = PermissionsManager.isAccessibilityTrusted()
     /// #1808: on by default (operator ruling); Preferences.agentControlEnabled reads the same key.
     @AppStorage(Preferences.agentControlKey, store: Preferences.defaults) private var agentControl = true
+    /// #2791: off by default; off closes every page and browser pane.
+    @AppStorage(Preferences.agentBrowserPaneKey, store: Preferences.defaults) private var browserPane = false
     /// #2079: off by default; a flip installs or removes the run-loop recorder live.
     @AppStorage(Preferences.perfDiagnosticsKey, store: Preferences.defaults) private var perfDiagnostics = false
 
@@ -1718,6 +1720,12 @@ private struct GeneralPane: View {
                 NeonRow("Let agents control Prosper",
                         subtitle: "Allow agents on this Mac to change Prosper's state.") {
                     Toggle("", isOn: $agentControl).labelsHidden()
+                }
+                NeonRow("Browser pane for Claude", subtitle: AgentWebPages.settingDetail) {
+                    Toggle("", isOn: Binding(
+                        get: { browserPane },
+                        set: { browserPane = $0; AgentWebPages.shared.switched(on: $0) }))
+                        .labelsHidden()
                 }
             }
 

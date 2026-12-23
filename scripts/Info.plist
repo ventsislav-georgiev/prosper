@@ -33,6 +33,13 @@
 	     Browserosaurus, Finicky) ship LSUIElement and still appear there. -->
 	<key>LSUIElement</key>
 	<true/>
+	<!-- #2791: pages in the browser pane load over plain http too. For web views only: the own requests of the app keep
+	     App Transport Security, so no other key belongs in this dictionary (InfoPlistDocumentTypesTests). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<!-- Lets Prosper register as a default web browser so a Lua extension can
 	     intercept opened links (host API §O url-dispatcher). Inert until the user
 	     sets Prosper default via host.url.set_default_browser; opened URLs arrive as
