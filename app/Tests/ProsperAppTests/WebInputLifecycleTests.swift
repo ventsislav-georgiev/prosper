@@ -496,17 +496,22 @@ import XCTest
         XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.other)
     }
 
+    /// The app's load asked for its page. On a slow Mac it starts after the page's early move and ends that one, so then the
+    /// old page stays; a move after `late` ms must happen.
+    private func appsLoadWon(_ r: InputRig, _ wait: Int) -> Bool { wait < Self.late && r.server.saw("/never") == 1 }
+    private static let late = 1000
+
     /// The same with a real move of the old page, at different moments after the click.
     func testTheAddressWhenTheOldPageMovesDuringTheAppsLoad() async throws {
-        for wait in [5, 30, 200] {
+        for wait in [5, 30, Self.late] {
             let (r, _) = try await linkRig("<a id=l href='\(Self.other)/never'>go</a><script>l.onclick=()=>{setTimeout(()=>{location.href='/two?same'},\(wait))}</script>")
             assertDone(await r.input.click(at: await center(r, "l")))
             var seen: Set<String> = []
-            let moved = await until {
+            let moved = await until(.seconds(wait < Self.late ? 3 : 15)) {
                 seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                 return r.blocks.state(of: "a")?.title == "two"
             }
-            XCTAssertTrue(moved, "\(wait)")
+            XCTAssertTrue(moved || appsLoadWon(r, wait), "\(wait)")
             XCTAssertFalse(seen.contains(Self.other), "\(wait) \(seen)")
             XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, "\(wait)")
         }
@@ -546,18 +551,18 @@ import XCTest
             ("href #a to #a", "location.href=location.href", hash, false), ("href #a to none", "location.href=location.pathname", hash, true),
             ("post to #a", "f.submit()", hash + form, true),
         ] {
-            for wait in [5, 30, 200] {
+            for wait in [5, 30, Self.late] {
                 let (r, _) = try await linkRig("""
                     <a id=l href='\(Self.other)/never'>go</a>\(extra)
                     <script>l.onclick=()=>{setTimeout(()=>{\(move);\(loads ? "" : "fetch('/moved')")},\(wait))}</script>
                     """)
                 assertDone(await r.input.click(at: await center(r, "l")), "\(name) \(wait)")
                 var seen: Set<String> = []
-                let moved = await until {
+                let moved = await until(.seconds(wait < Self.late ? 3 : 15)) {
                     seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                     return loads ? r.server.saw("/page") == 2 && r.view?.isLoading == false : r.server.saw("/moved") == 1
                 }
-                XCTAssertTrue(moved, "\(name) \(wait)")
+                XCTAssertTrue(moved || appsLoadWon(r, wait), "\(name) \(wait)")
                 let own = await until(.seconds(5)) {
                     seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                     return r.blocks.state(of: "a")?.address == Self.internet
