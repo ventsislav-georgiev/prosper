@@ -103,6 +103,8 @@ import ProsperWebBlock
     private var late: Set<AgentSessionKey> = []
     private var formClosed: AnyCancellable?
     private(set) var engine: (any AgentWebEngine)?
+    /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
+    private(set) var personCloses = false
 
     // The rows replace these.
     var listedDirs: @MainActor () -> [String] = { AgentIslandController.shared.listedDirs }
@@ -199,7 +201,7 @@ import ProsperWebBlock
     /// the engine refuses the command.
     private func endPagesOfNamesake(_ name: String) {
         guard let key = live(name)?.key else { return }
-        for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { close($0.id) } }
+        for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { end($0.id) } }
     }
 
     private func live(_ name: String) -> AgentSession? {
@@ -225,19 +227,25 @@ import ProsperWebBlock
     /// Those that still cannot close stay for the next time.
     private func closeLate(_ m: AgentWindowModel) {
         guard let owners = m.layouts?.webOwners else { return }
-        for key in late where pages[key] != nil || !owners.contains(key) || m.closeWebPane(of: key) { late.remove(key) }
+        for key in late where pages[key] != nil || !owners.contains(key) || keys(m, { m.closeWebPane(of: key) }) { late.remove(key) }
     }
+
+    /// #2849: a pane that closes for any other reason than the person's own act gives the keyboard to no other pane.
+    private func keys(_ m: AgentWindowModel, _ body: () -> Bool) -> Bool { personCloses ? body() : m.keepingKeys(body) }
 
     /// Runs in the middle of a layout change: it ends the pages and nothing else.
     private func paneGone(_ key: AgentSessionKey) {
         opened[key] = nil
+        let was = personCloses
+        personCloses = ControlSessions.model()?.keysStay != true
+        defer { personCloses = was }
         guard let gone = pages.removeValue(forKey: key) else { return }
         for tab in gone.tabs { engine?.close(tab.id) }
     }
 
     private func closePane(_ key: AgentSessionKey) {
         let mine = opened.removeValue(forKey: key), m = ControlSessions.model()
-        if let m, let mine, Set(m.layout.order).subtracting([mine.pane.pane]) == mine.beside { _ = m.closeBeside(mine.pane, webOf: key) }
+        if let m, let mine, Set(m.layout.order).subtracting([mine.pane.pane]) == mine.beside { _ = keys(m) { m.closeBeside(mine.pane, webOf: key) } }
         late.insert(key)   // it may be in other layouts too
         if let m { closeLate(m) }
     }
@@ -257,7 +265,13 @@ import ProsperWebBlock
 
     /// A tab's close button.
     func close(_ id: String) {
-        engine?.close(id)
+        personCloses = true
+        defer { personCloses = false }
+        end(id)
+    }
+
+    private func end(_ id: String) {
+        engine?.close(id)   // does not call `remove`: only the commands do
         remove(id)
     }
 

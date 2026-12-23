@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import SwiftUI
 import ProsperShortcuts
+import ProsperWebBlock
 
 /// SwiftUI wrapper around an AppKit shortcut recorder. Click to record, then
 /// press the desired combo (at least one modifier required). Reports the new
@@ -152,7 +153,7 @@ final class RecorderView: NSView {
 
     /// The key monitor's body: a row hands it a built event as a value, never a posted one.
     func handle(_ event: NSEvent) -> NSEvent? {
-        guard recording else { return event }
+        guard recording, !WebInput.isAgents(event) else { return event }   // #2849: a key Claude pressed in a page
         // Escape cancels recording without changing the binding, then goes on to
         // the host: in the runner's "Assign Shortcut…" alert the whole point of
         // Escape is to dismiss it, and swallowing the key left the dialog up with

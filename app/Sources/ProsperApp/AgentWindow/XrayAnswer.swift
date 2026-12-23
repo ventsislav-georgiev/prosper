@@ -447,11 +447,11 @@ struct XrayAnswerKeys: NSViewRepresentable {
             (back, field) = (nil, nil)
             guard let b else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                guard let w = b.window, !b.isHiddenOrHasHiddenAncestor else { return }
+                guard let w = AgentWebKeys.window(of: b), !b.isHiddenOrHasHiddenAncestor else { return }
                 let r = w.firstResponder
                 let stranded = r == nil || r === w || r === w.contentView || (r as? NSView)?.window == nil
                     || f.map { self.holds(r, $0) } == true
-                if stranded { w.makeFirstResponder(b) }
+                if stranded { AgentWebKeys.back(to: b) }
             } }
         }
     }

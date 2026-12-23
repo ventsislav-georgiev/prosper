@@ -95,7 +95,7 @@ import WebKit
     static func tabIsOut(in window: NSWindow) -> Bool {
         acting.allObjects.contains { g in g.view?.realWindow === window && g.sent.contains { $0.downIsOut && $0.down?.keyCode == 48 } }
     }
-    private static let acting = NSHashTable<WebInputGuards>.weakObjects()
+    static let acting = NSHashTable<WebInputGuards>.weakObjects()
 }
 
 /// One step in the guarded chain: a command or key of the agent goes nowhere from here, everything else goes on.

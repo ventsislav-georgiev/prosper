@@ -7,6 +7,7 @@
 // the font/metrics so the field grows with the global UI size.
 
 import AppKit
+import ProsperWebBlock
 import SwiftUI
 
 /// AppKit owns first-responder timing inside a menu-bar popover. SwiftUI can
@@ -247,7 +248,8 @@ private struct AutofocusingVolumeTextField: NSViewRepresentable {
         private func startMonitoringEscape() {
             guard escapeMonitor == nil else { return }
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, self.isActive, event.keyCode == 53 else { return event }
+                guard let self else { return event }
+                guard self.isActive, MixerEscape.takes(event) else { return event }
                 self.finish(self.onCancel)
                 return nil
             }
@@ -265,4 +267,9 @@ private struct AutofocusingVolumeTextField: NSViewRepresentable {
             action()
         }
     }
+}
+
+/// The Escape that ends the editor. #2849: one Claude pressed in a page of the Agent Sessions window is not the person's.
+enum MixerEscape {
+    @MainActor static func takes(_ event: NSEvent) -> Bool { event.keyCode == 53 && !WebInput.isAgents(event) }
 }

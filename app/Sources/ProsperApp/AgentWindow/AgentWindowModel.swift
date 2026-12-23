@@ -539,6 +539,8 @@ final class AgentWindowModel: ObservableObject {
             }
             // #2848: a browser pane takes the focus: a focus still pending on the terminal it left never lands.
             if layout.focused != oldValue.focused, webOwner(layout.focused) != nil { runtimes[oldValue.focused]?.terminal?.dropPendingFocus() }
+            // #2849: a page gives the keyboard back when its pane loses the focus, or shows something else.
+            if layout.focused != oldValue.focused || webOwner(layout.focused) == nil { webKeys?.drop() }
             // #1645: the old focused pane's terminal view outlives a focus switch now (AgentPaneTerminalColumn), so it no
             // longer drops the keys by leaving the window: it gives them up here, before adopt's focusSelection asks the
             // new pane's (pending until that one is live). Read before syncRuntimes can drop a closed pane's runtime.
@@ -701,6 +703,8 @@ final class AgentWindowModel: ObservableObject {
     /// reads and writes this). Set by a click (`mouseDown`), Tab, Pick Another and the pane focus actions; a publish, an
     /// autosave or an attention change never sets it (R6.9). Not @Published: nothing draws it.
     var keyFocus: PaneKeys.KeyFocus = .sidebar
+    /// #2849: the window's hand on the keyboard of the pages; nil: no window.
+    weak var webKeys: AgentWebKeys?
 
     /// #900 B2 step 4 (7.2, R900-2): the sidebar hidden by ⌃⌘S; read from `Preferences.agentWindowSidebarHidden` (a
     /// Bool, nothing else) when the model is made and written on every toggle. Drawn only through `sidebarShown`.
@@ -1404,7 +1408,7 @@ final class AgentWindowModel: ObservableObject {
     /// #2303 seam: the window whose keys Stats takes (the focused pane's terminal's, else any pane's; tests set it).
     lazy var statsKeysWindow: () -> NSWindow? = { [weak self] in
         guard let self else { return nil }
-        return self.runtimes[self.layout.focused]?.terminal?.view?.window
+        return self.webKeys?.pagesWindow ?? self.runtimes[self.layout.focused]?.terminal?.view?.window
             ?? self.runtimes.values.lazy.compactMap { $0.terminal?.view?.window }.first
     }
     /// #2303: who had the keys when Stats opened (a hidden terminal, the composer); given back on close.
@@ -1413,6 +1417,7 @@ final class AgentWindowModel: ObservableObject {
     /// #2303: the hidden panes give up the keys while Stats covers them, so no menu command (Paste) reaches a terminal
     /// under it. A field editor stands for its field.
     private func takeStatsKeys() {
+        defer { webKeys?.drop() }   // #2849: the keys are Stats' now, also when that page ends under it
         guard let w = statsKeysWindow(), let r = w.firstResponder, r !== w else { return }
         if let t = r as? NSTextView, t.isFieldEditor { statsKeys = t.delegate as? NSView } else { statsKeys = r }
         w.makeFirstResponder(nil)
@@ -1423,9 +1428,9 @@ final class AgentWindowModel: ObservableObject {
     private func giveStatsKeysBack() {
         let back = statsKeys
         statsKeys = nil
-        guard let v = back as? NSView, let w = v.window else { return }
+        guard let v = back as? NSView, let w = AgentWebKeys.window(of: v) else { return }
         let now = w.firstResponder
-        if now == nil || now === w || now === w.contentView { w.makeFirstResponder(v) }
+        if now == nil || now === w || now === w.contentView { AgentWebKeys.back(to: v) }
     }
 
     /// #2303: a row's Stats item: that session's level, under the group the sidebar shows it in (else Ungrouped). Not a
@@ -1555,7 +1560,7 @@ final class AgentWindowModel: ObservableObject {
         newGroup = nil
         let back = newGroupKeys
         newGroupKeys = nil
-        if let v = back as? NSView, let w = v.window { w.makeFirstResponder(v) } else if let w = back as? NSWindow { w.makeFirstResponder(nil) }
+        if let v = back as? NSView { AgentWebKeys.back(to: v) } else if let w = back as? NSWindow { w.makeFirstResponder(nil) }
     }
 
     /// #2422: the History filter's text ("": no filter) and its field under the History header; this window's only (no
@@ -1596,7 +1601,7 @@ final class AgentWindowModel: ObservableObject {
         historyFilterTakesKeys = false
         historyFilterOpen = false
         filterHistory("")
-        if let v = back as? NSView, let w = v.window { w.makeFirstResponder(v) }
+        if let v = back as? NSView { AgentWebKeys.back(to: v) }
     }
 
     /// #2422: the field lost the keys (a click elsewhere): an empty one closes; one with text stays, filtering.
@@ -2889,6 +2894,10 @@ final class AgentWindowModel: ObservableObject {
     /// field is editing. Only the human's actions call it, never a selection the model makes itself.
     @discardableResult
     func focusSelection() -> Bool {
+        // #2849: a browser pane has no terminal; the page in front takes the keys, under the same conditions.
+        if webOwner(layout.focused) != nil {
+            return !keysStay && !typingName && newSession == nil && webKeys?.give() == true
+        }
         // #887 (QA #747 INFO-4): the New session form covers the pane, so its session takes no input meanwhile.
         // #1862 n170: inside keepingKeys (an agent's pane change) no terminal takes the keys.
         guard !keysStay, renaming == nil, newSession == nil, !focusedEnded,
@@ -2907,6 +2916,12 @@ final class AgentWindowModel: ObservableObject {
         let held = (keyFocus, keysStay)
         keysStay = true
         defer { (keyFocus, keysStay) = held }
+        return try body()
+    }
+
+    /// #2849: an agent's layout change: while a page has the keyboard, or lost it to an agent, no terminal gets it.
+    func keepingPageKeys<T>(_ body: () throws -> T) rethrows -> T {
+        if webKeys?.isPages == true { return try keepingKeys(body) }
         return try body()
     }
 
@@ -3342,7 +3357,18 @@ final class AgentWindowModel: ObservableObject {
             parked = parked.map { $0.without(t) ?? $0 }
             autosave(s)
         }
-        guard var l = layout.without(t) else { autosave(); return true }
+        guard var l = layout.without(t) else {
+            // #2849: nothing is left to go back to under the single-pane view (the only layout, one pane): the view is the
+            // layout now, so its session is saved and the next picks are.
+            if let home = parked, layoutRows == nil, store != nil, layoutRenaming != home.id,
+               case let .success(out)? = layouts?.storing(layout)?.deleting(home.id) {
+                autosave(out)
+                parked = nil
+            } else {
+                autosave()
+            }
+            return true
+        }
         if AgentPaneLayout.splitsEnabled, store != nil, parked == nil, layoutRenaming != l.id, l.panes.count == 1,
            Self.rowID(l.panes.first?.target) != nil, case let .success(out)? = layouts?.deleting(l.id), let home = out.activeLayout {
             parked = home   // before the save, which tells webPaneGone
@@ -3611,7 +3637,7 @@ final class AgentWindowModel: ObservableObject {
     /// P1b: the form opened while the keys were in the selected session (its terminal or input box) or asked for it.
     private var newSessionTookKeys = false
     private var sessionHasKeys: Bool {
-        if terminal.focusPending || interaction.composerFocusPending { return true }
+        if terminal.focusPending || interaction.composerFocusPending || webKeys?.pageHasKeys == true { return true }
         let views: [NSView?] = [terminal.view, interaction.composer]
         return views.contains { v in v.map { $0.window?.firstResponder === $0 } ?? false }
     }

@@ -332,7 +332,7 @@ enum ControlSessions {
         let left = try session(try required(args, "left"), in: st), right = try session(try required(args, "right"), in: st)
         guard left.key != right.key else { throw ControlError("left and right are the same session") }
         guard AgentPaneLayout.splitsEnabled else { throw ControlError("split panes are off in this build") }
-        if let r = m.newLayout() { throw ControlError(r.notice ?? "no new layout: \(r)") }
+        if let r = m.keepingPageKeys({ m.newLayout() }) { throw ControlError(r.notice ?? "no new layout: \(r)") }
         let made = m.layout.id
         m.select(.live(left.key))
         let split = m.perform(.split(.columns))

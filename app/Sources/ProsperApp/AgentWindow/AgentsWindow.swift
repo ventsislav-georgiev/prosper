@@ -2,6 +2,7 @@ import ProsperExtensionsMac
 import ProsperClipboard
 import AppKit
 import ProsperTerminal
+import ProsperWebBlock
 import ProsperDCH
 import ProsperEngineKernel
 import Combine
@@ -243,6 +244,7 @@ final class AgentsWindow {
         NotificationCenter.default.addObserver(win, selector: #selector(AgentsNSWindow.xrayGateOpened), name: XrayPanels.gateOpened, object: nil)   // #2068: removed when the window is freed
         // 4.2 Pick Another: the sidebar gets the keys (called on the main actor, from a button's action).
         model.focusSidebar = { [weak win] in   // the model set keyFocus = .sidebar already
+            win?.webKeys?.drop()   // #2849: given up, so the page's end changes nothing for the sidebar
             win?.makeFirstResponder(nil)
         }
         win.title = title
@@ -287,7 +289,7 @@ final class AgentsWindow {
         XrayPanels.shared.follows.focus(nil, window: ObjectIdentifier(old), dch: nil)   // #2045 QA n1: the old window's pane follow lets go
         win.level = old.level
         win.collectionBehavior = old.collectionBehavior
-        if let responder, responder.window === win { win.makeFirstResponder(responder) }   // the terminal keeps the keys
+        if let responder, AgentWebKeys.window(of: responder) === win { AgentWebKeys.back(to: responder) }   // the terminal (#2849: or the page) keeps the keys
         if shown {
             win.order(.above, relativeTo: old.windowNumber)
             if main { win.makeMain() }
@@ -382,7 +384,15 @@ final class AgentsWindow {
 /// #822: so does the terminal, except the window's own shortcuts (`route`).
 /// #845: a row click, Return and Right (on an unfolded section) move the keyboard into the session.
 final class AgentsNSWindow: NSWindow {
-    weak var model: AgentWindowModel?
+    weak var model: AgentWindowModel? {
+        didSet {
+            if model != nil, webKeys == nil { webKeys = AgentWebKeys(self) }
+            model?.webKeys = webKeys
+        }
+    }
+    /// #2849: the keyboard between this window and the pages in its browser panes; there with the first model.
+    private(set) var webKeys: AgentWebKeys?
+    var pageHasKeys: Bool { AgentWebKeys.page(of: firstResponder) != nil }
     /// #1937: the Return (36), keypad Enter (76) or Escape (53) that answered the card and is still down: its auto-repeats are taken
     /// (they would go into the terminal and submit its prompt) until its keyUp, a resign key, or the end of the window.
     /// #2264 n1: also the Backspace (51), Forward Delete (117), Return or keypad Enter that ran a History card key (`.card`),
@@ -465,8 +475,18 @@ final class AgentsNSWindow: NSWindow {
 
     @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         responderAsks += 1
-        return super.makeFirstResponder(responder)
+        // #2849: a page never takes the keyboard by itself. Asked before super, always: AppKit gives the keyboard only to a
+        // view that names this window, and around an agent's action a page names another one until it is asked here.
+        guard WebInput.mayTakeKeyboard(responder, personAsked: webKeys?.personAsks(for: responder) == true) else { return false }
+        let took = super.makeFirstResponder(responder)
+        webKeys?.moved()
+        return took
     }
+
+    /// #2849: Tab past the last field of a page (Shift-Tab before the first) stays in the page: the next key view can be
+    /// another pane's terminal.
+    override func selectKeyView(following view: NSView) { if AgentWebKeys.page(of: view) == nil { super.selectKeyView(following: view) } }
+    override func selectKeyView(preceding view: NSView) { if AgentWebKeys.page(of: view) == nil { super.selectKeyView(preceding: view) } }
 
     /// 7.6, pure: the pane a mouse-down at `p` (the pane area's coordinates, outside data) only focuses: one whose frame
     /// holds `p` and that is not `focused`. nil: the click passes (on the focused pane, outside every frame, a point
@@ -570,10 +590,12 @@ final class AgentsNSWindow: NSWindow {
         case pass
     }
 
-    enum ResponderKind { case text, terminal, other }
+    /// #2849: `page`: a web page of a browser pane has the keyboard. It gets every key that is no chord of the window.
+    enum ResponderKind { case text, terminal, page, other }
 
     var responderKind: ResponderKind {
         if firstResponder is NSText { return .text }
+        if pageHasKeys { return .page }
         return firstResponder is AgentTerminalHostView ? .terminal : .other
     }
 
@@ -606,6 +628,7 @@ final class AgentsNSWindow: NSWindow {
         guard event.type == .keyDown else { return .pass }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = chordLetter(event)
+        let terminalMode = terminalMode && responder != .page   // #2849: no chord typed in a page acts on a terminal
         if mods.contains(.command), key == "w" { return .close }
         if renaming { return .pass }
         if key == "n", mods == [.command] || mods == [.command, .shift] {   // #847: from every responder, the form's fields too
@@ -636,7 +659,7 @@ final class AgentsNSWindow: NSWindow {
             default: if event.keyCode == 29 { return terminalMode ? .font(0) : .pass }
             }
             if event.keyCode == 126 || event.keyCode == 125 {
-                return responder == .text ? .pass : .session(event.keyCode == 126 ? -1 : 1)
+                return responder == .text || responder == .page ? .pass : .session(event.keyCode == 126 ? -1 : 1)
             }
         }
         if mods == [.command, .shift], key == "g" { return terminalMode ? .findNext(false) : .pass }
@@ -656,6 +679,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if webKeys?.takes(event) == true { return true }   // #2849
         if style != .standard, Self.isMinimizeChord(event) { minimize(self); return true }
         if let model, takesConfirmKey(event, model) { return true }   // #1930
         // #2303: while Stats is open its keys come first, and no pane or sidebar route runs under it (menus still do).
@@ -718,7 +742,7 @@ final class AgentsNSWindow: NSWindow {
     var hiddenPaneHasKeys: Bool {
         if firstResponder is NSText { return true }
         guard let v = firstResponder as? NSView else { return false }
-        return sequence(first: v, next: \.superview).contains { $0 is AgentTerminalHostView }
+        return pageHasKeys || sequence(first: v, next: \.superview).contains { $0 is AgentTerminalHostView }   // #2849: a page too
     }
 
     /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
@@ -733,6 +757,7 @@ final class AgentsNSWindow: NSWindow {
     @discardableResult func perform(pane a: PaneAction) -> Bool {
         lastPerformed = .pane(a)
         guard let model else { return false }
+        webKeys?.personActs()
         if a == .nextNeedsYou { return model.nextNeedsYou() }
         if case .layout(let n) = a { model.switchLayout(number: n); return true }   // #1726: the Layout menu's list, as ⌃N (layoutKey)
         return model.perform(a)   // #1659: a close of the form's pane cancels the form inside the model
@@ -749,6 +774,10 @@ final class AgentsNSWindow: NSWindow {
     @discardableResult func perform(_ r: KeyRoute) -> Bool {
         lastPerformed = .key(r)
         guard let model else { return false }
+        switch r {
+        case .pass, .sidebar, .card, .swallow: break   // no chord that does something
+        default: webKeys?.personActs()
+        }
         switch r {
         case .close: performClose(nil)
         case .session(let d): model.move(d)
@@ -825,6 +854,7 @@ final class AgentsNSWindow: NSWindow {
             let c = ShortcutStore.drawerCombo(for: chord)
             guard c.carbonModifiers != 0, c.menuModifierMask == mods, drawerKeyMatches(c, chord, event, key) else { continue }
             if c.chord == AgentsDrawerChord.redoChord, responder == .text { return .pass }
+            if c.chord == AgentsDrawerChord.redoChord, responder == .page { return .pass }   // #2849
             return route(of: chord)
         }
         return nil
@@ -1152,6 +1182,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if webKeys?.takes(event) == true { return }   // #2849: first, so that no card, route or drawer sees the key
         if let model, takesConfirmKey(event, model) { return }   // #1930: before the dividers, the routes and the responder
         if Self.cancelsXrayDrag(event, model?.xrayDrag) { return }   // #2459: Esc drops a drawer header drag (nothing placed)
         // #2521: Esc in Quake hides it; a click outside it hides it once that click is delivered (the defer)
@@ -1197,7 +1228,7 @@ final class AgentsNSWindow: NSWindow {
             if left || !inSidebar { focusing = Self.mouseDown(model, at: p, in: r.size) }
             // #822: a sidebar click takes the keys from the terminal, so the arrows select again;
             // #845: from the input box too (a row's click then moves them in again, on mouse-up).
-            if left, inSidebar, responderKind == .terminal || firstResponder is AgentComposerTextView { makeFirstResponder(nil) }
+            if left, inSidebar, responderKind == .terminal || responderKind == .page || firstResponder is AgentComposerTextView { webKeys?.drop(); makeFirstResponder(nil) }
             if left, inSidebar { model.dropPendingFocus() }   // QA #694 INFO-2: a row's click asks again, on mouse-up
         }
         // R1196-1: `focusing` is true only for a down on an unfocused pane, which needs two panes shown: the gate on.
@@ -1210,11 +1241,11 @@ final class AgentsNSWindow: NSWindow {
             Self.route(event, responder: responderKind, sidebarFocused: sidebarFocused, terminalMode: m.paneHasTerminal,
                        renaming: m.typingName, form: m.newSession != nil)
         }
-        if AgentPaneLayout.splitsEnabled, let model, Self.layoutKey(event, model, responder: responderKind) { return }
+        if AgentPaneLayout.splitsEnabled, let model, Self.layoutKey(event, model, responder: responderKind) { webKeys?.personActs(); return }
         if event.type == .keyDown, event.keyCode == 48, responderKind != .terminal { sidebarFocused = false }   // Tab: focus moves on
         if let model, routed == .some(.sidebar), Self.handle(event, model) { return }
         if case .card? = routed, let routed, perform(routed) { holdCardKey(routed, event); return }   // #2264
-        super.sendEvent(event)
+        if let webKeys { webKeys.clicking(event) { super.sendEvent(event) } } else { super.sendEvent(event) }   // #2849
     }
 
     /// #901 B3 step 3 (8.1, 12.1): ⌃1…⌃9 switch to layout N and ⌃Tab to the previous one (the MRU pair), from every

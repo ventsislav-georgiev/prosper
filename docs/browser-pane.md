@@ -15,6 +15,9 @@ A page opens only when there is a place for it: Agent Sessions is open, the sess
 - Each session has one browser pane. Each page in it is a tab. A new page does not come to the front by itself unless it is the first one.
 - The line over the page shows its address without the path, a lock when the page on screen is strict, "Claude is using this page" while a command runs, and the last host the page was blocked from.
 - You cannot type an address. Claude opens the pages.
+- The first click in a pane that is not in use only moves the keyboard to its page, as in a terminal pane. The next click is the page's.
+- A page never takes the keyboard by itself, and neither does Claude. While a page has it, the page gets every key except the window's own shortcuts.
+- When the page you type in crashes, or Claude closes it, your keys go nowhere until you click or use a shortcut. So nothing you typed for the page ends up in a terminal.
 - The x closes a page. Closing the pane closes all of its pages.
 - When the session ends, its pages stay until you close them, until another session needs the place (see Limits), or until a session of the same name in another session folder uses the browser pane.
 - After Prosper restarts, the pane is there but empty.
