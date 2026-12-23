@@ -48,13 +48,26 @@ import WebKit
 
     package override func becomeFirstResponder() -> Bool {
         standIn = nil
-        input.guards.restoreChain()   // from here on the keys are the person's
         return super.becomeFirstResponder()
     }
 
     package override func resignFirstResponder() -> Bool {
         knowsFocus = false
+        input.keyboardLeft()
         return super.resignFirstResponder()
+    }
+
+    /// Set while an action ran once; not `input`, which must not be made while the view is built or freed.
+    weak var guards: WebInputGuards?
+
+    /// AppKit sets it when the view moves to another superview.
+    package override var nextResponder: NSResponder? { didSet { guards?.viewMoved() } }
+
+    /// Every load of the app carries its mark, see WebBlockGuard.
+    @discardableResult package override func load(_ request: URLRequest) -> WKNavigation? {
+        var marked = request
+        marked.timeoutInterval = WebBlockGuard.appsTimeout
+        return super.load(marked)
     }
 
     package override func mouseDown(with event: NSEvent) { input.noted(event); super.mouseDown(with: event) }
@@ -186,9 +199,17 @@ import WebKit
         settle(.failed(refused ? "blocked \(blockedHost ?? "a download")" : "the page could not be loaded (\(e.domain) \(e.code))"))
     }
 
-    /// The app loads a clicked link itself; its cancelled navigation answers nothing.
+    /// The app loads what the page asked for; the page's cancelled navigation answers nothing. Until that load starts
+    /// view.url is its address, not that of what the old page commits.
     func replaced(by navigation: WKNavigation?) {
+        asked = navigation
+        isAsking = navigation != nil
         if newest != nil { newest = navigation }
+    }
+
+    /// The page's own move, allowed after the app's load, takes that load's place. A fragment does not.
+    func pageMoves(to url: URL) {
+        if view.backForwardList.currentItem.map({ Self.page($0.url) != Self.page(url) }) ?? true { isAsking = false }
     }
 
     func blocked(_ url: URL?) {
@@ -224,11 +245,13 @@ import WebKit
     /// Links, forms, scripts, redirects and frames. A page never moves the block to the other kind, and the target is
     /// never handed to another view.
     ///
-    /// #2820: `.allow` lets macOS open an installed app that claims the host of a clicked link, instead of the page
+    /// #2820: `.allow` lets macOS open an installed app that claims the host a page moves to, instead of the page
     /// (WebKit's NavigationState.mm tryInterceptNavigation; the public policies have no "but not in an app"). It asks when
-    /// the page moves to another host or wants a new window, never for a load the app starts. So such a link is loaded
-    /// here by the app, and a new window, which no page gets anyway, is refused before macOS is asked. Not covered: a
-    /// script or form that moves the page to another host.
+    /// the page moves to another host or wants a new window, never for a load the app starts nor for back and forward.
+    /// So every GET of the page to another host (link, script, form, a redirect of these) is cancelled and the same request
+    /// loaded by the app, and so is a link that wants a new window; every other new window is refused. A location.replace
+    /// to another host thus leaves one more back entry. Known limit: a POST to another host is allowed and may reach an
+    /// installed app. WebKit does not hand us its body, and refusing it would break sign-in and payment forms.
     package func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                          decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
@@ -245,15 +268,30 @@ import WebKit
             block?.blocked(url)
             return decisionHandler(.cancel)
         }
-        guard let target = action.targetFrame else { return decisionHandler(.cancel) }
-        if target.isMainFrame, action.navigationType == .linkActivated, action.request.httpMethod == "GET",
-           url.flatMap(WebAddress.host(of:)) != webView.backForwardList.currentItem.flatMap({ WebAddress.host(of: $0.url) }) {
-            decisionHandler(.cancel)
-            let load = webView.load(action.request)
-            block?.replaced(by: load)
-            return
+        guard action.request.httpMethod == "GET", isPagesOwnMove(action, in: webView) else {
+            if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) { block?.pageMoves(to: url) }
+            return decisionHandler(action.targetFrame == nil ? .cancel : .allow)
         }
-        decisionHandler(.allow)
+        decisionHandler(.cancel)
+        let load = webView.load(action.request)
+        block?.replaced(by: load)
+    }
+
+    /// The timeout of the app's own loads, and their mark: WebKit keeps it on the request through every redirect, and a
+    /// page cannot set one. Remembering that a load of the app runs would not do: a page that is still there can move to
+    /// another host in that time, and that looks like a redirect of the load. A page's reload repeats the app's request
+    /// with the mark, so the mark counts only for a plain load. Not 60, which every other request has.
+    static let appsTimeout: TimeInterval = 60.25
+
+    private func isAppsLoad(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
+    }
+
+    /// The page moves to another host, or a link of it wants a new window.
+    private func isPagesOwnMove(_ action: WKNavigationAction, in webView: WKWebView) -> Bool {
+        guard let target = action.targetFrame else { return action.navigationType == .linkActivated }
+        if !target.isMainFrame || action.navigationType == .backForward || isAppsLoad(action) { return false }
+        return action.request.url.flatMap(WebAddress.host(of:)) != webView.backForwardList.currentItem.flatMap { WebAddress.host(of: $0.url) }
     }
 
     package func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

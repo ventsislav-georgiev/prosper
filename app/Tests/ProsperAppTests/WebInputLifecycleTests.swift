@@ -57,6 +57,38 @@ import XCTest
         XCTAssertTrue(free)
     }
 
+    /// A composition whose frame the page removed reports no end; it ends when the view gives up the keyboard.
+    func testACompositionEndsWithTheKeyboard() async throws {
+        let r = try await rig()
+        r.personTakesTheWebView()
+        r.input.composition(true)
+        r.later += .seconds(60)
+        let composing = await r.input.insert("")
+        XCTAssertEqual(composing, .busy)
+        XCTAssertTrue(r.window.makeFirstResponder(r.recorder))
+        r.personTakesTheWebView()
+        assertDone(await r.input.insert(""))
+    }
+
+    /// Only a drop is tried: a paste would read the person's clipboard. The page script treats both alike.
+    func testADropByThePersonCountsAsTheirs() async throws {
+        let r = try await rig(), view = try XCTUnwrap(r.view)
+        let board = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.webdrop.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("dropped", forType: .string)
+        assertDone(await r.input.insert(""))
+        let drag = WebDrag(board, at: view.convert(await center(r, "ta"), to: nil))
+        _ = view.draggingEntered(drag)
+        let ready = await until(.seconds(5)) { view.draggingUpdated(drag) != [] }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(view.prepareForDragOperation(drag))
+        XCTAssertTrue(view.performDragOperation(drag))
+        await has(r, "ta.value", "dropped")
+        let noted = await until(.seconds(5)) { await r.input.insert("") == .busy }
+        XCTAssertTrue(noted)
+    }
+
     func testASecondActionIsBusyWhileOneRuns() async throws {
         let r = try await rig()
         await focus(r, "ta")
@@ -119,11 +151,44 @@ import XCTest
             r.during = { waits += 1; if waits == 2 { r.blocks.close("a") } }   // the first wait is the one for the focus
             let result = await r.input.type(String(repeating: "c", count: 450), asKeys: keys)
             XCTAssertEqual(result, .gone)
-            XCTAssertEqual(r.added, 1)
-            XCTAssertEqual(r.removed, 1)
-            XCTAssertTrue(r.input.guards.sent.isEmpty)
+            let lifted = await until { r.added == r.removed && r.input.guards.answered }
+            XCTAssertTrue(lifted)
+            XCTAssertGreaterThan(r.added, 0)
             let after = await r.input.press(.enter)
             XCTAssertEqual(after, .gone)
+        }
+    }
+
+    /// The page holds the keydown for a second and the block closes meanwhile. The action answers at once; the unused
+    /// Enter comes back later and is still dropped. Nothing of the engine holds the closed view: `held` does here, as a pane
+    /// might. Without that the view goes, and WebKit's queue with it.
+    func testCloseWhileThePageHoldsAKeyKeepsTheMonitor() async throws {
+        for held in [true, false] {
+            let hang = "addEventListener('keydown',()=>{const e=Date.now()+1000;while(Date.now()<e);})"
+            let r = try await rig("<!doctype html><title>input</title><body><script>var LOG=[];\(hang)</script>")
+            let keys = r.useTheRealMonitor(self), weak = WebWeak(r.view)
+            var view = held ? r.view : nil
+            var closed: ContinuousClock.Instant?
+            r.during = {
+                guard closed == nil, r.input.guards.keyIsOut else { return }
+                closed = ContinuousClock.now
+                r.blocks.close("a")
+            }
+            let result = await r.input.press(.enter)
+            XCTAssertEqual(result, .gone)
+            let start = try XCTUnwrap(closed)
+            XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), "at once")
+            if held { XCTAssertLessThan(r.removed, r.added, "the key can still come back") }
+            let lifted = await until { r.added == r.removed }
+            XCTAssertTrue(lifted)
+            if held { XCTAssertEqual(keys.dropped, [36], "it did come back") }
+            await settle()
+            XCTAssertEqual(keys.leaked, [], "held \(held)")
+            XCTAssertEqual(r.recorder.saw, [])
+            XCTAssertTrue(view == nil || view?.nextResponder == nil)
+            view = nil
+            let freed = await until { weak.object == nil }
+            XCTAssertTrue(freed, "held \(held)")
         }
     }
 
@@ -189,8 +254,8 @@ import XCTest
         let r = try await rig("<!doctype html><title>input</title><body><script>var LOG=[];onkeydown=()=>{const e=Date.now()+5000;while(Date.now()<e);}</script>")
         let result = await r.input.type("ab", asKeys: true)
         XCTAssertEqual(result, .unanswered(sent: 1))
-        XCTAssertEqual(r.removed, 0, "the key can still come back")
-        let lifted = await until { r.removed == 1 }
+        XCTAssertEqual(r.added - r.removed, 1, "the key can still come back")
+        let lifted = await until { r.added == r.removed }
         XCTAssertTrue(lifted)
         r.assertClean()
     }
@@ -204,30 +269,71 @@ import XCTest
     }
 }
 
+/// What the person drags over the page.
+@MainActor private final class WebDrag: NSObject, @preconcurrency NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard, draggingLocation: NSPoint
+    init(_ board: NSPasteboard, at point: NSPoint) { (draggingPasteboard, draggingLocation) = (board, point) }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+}
+
 /// #2820: what a click may lead to. Two made-up hosts, both answered by the test proxy; no real link is ever tried.
 @MainActor final class WebInputPageTests: WebInputTestCase {
     /// Passes everything to the guard and writes down what it answered.
     private final class Spy: NSObject, WKNavigationDelegate {
         let real: WebBlockGuard
         private(set) var answers: [String] = []
+        var answered: ((WKWebView, String) -> Void)?
         init(_ real: WebBlockGuard) { self.real = real }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            let kind = action.navigationType == .linkActivated ? "link" : action.navigationType == .other ? "load" : "form"
+            let kind = switch action.navigationType {
+            case .linkActivated: "link"
+            case .other: "load"
+            case .backForward: "back"
+            case .reload: "reload"
+            default: "form"
+            }
             let n = answers.count
             answers.append("")
             real.webView(webView, decidePolicyFor: action) { policy in
                 self.answers[n] = "\(kind) \(action.request.url?.host() ?? "")\(action.request.url?.path() ?? "") \(policy == .allow ? "allow" : "cancel")"
                 decisionHandler(policy)
             }
+            answered?(webView, answers[n])
         }
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { real.webView(webView, didStartProvisionalNavigation: navigation) }
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { real.webView(webView, didCommit: navigation) }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { real.webView(webView, didFinish: navigation) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { real.webView(webView, didFail: navigation, withError: error) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            real.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+            real.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler)
+        }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { real.webViewWebContentProcessDidTerminate(webView) }
     }
 
-    private static let other = "http://other.example.test"
+    private nonisolated static let other = "http://other.example.test"
 
-    private func linkRig(_ body: String) async throws -> (InputRig, Spy) {
-        let site = WebTestSite(), proxy = try server(site), b = blocks(proxy.proxy)
+    /// `extra` answers first; nil leaves the request to the site.
+    private func linkRig(_ body: String, extra: @escaping @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { _ in nil }) async throws -> (InputRig, Spy) {
+        let site = WebTestSite(), proxy = try server { q, done in if let own = extra(q) { done(own) } else { site.answer(q, done) } }, b = blocks(proxy.proxy)
         site.page("/page", "<!doctype html><title>links</title><style>a,button{display:block;width:300px;height:40px}</style><body>\(body)<script>var LOG=[]</script>")
         site.page("/two", "<title>two</title>")
         let opened = await b.open("a", Self.internet + "/page")
@@ -261,35 +367,214 @@ import XCTest
         XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.other)
     }
 
-    func testALinkToANewWindowIsRefusedBeforeMacOSIsAsked() async throws {
-        let (r, spy) = try await linkRig("<a id=l target=_blank href='\(Self.other)/two'>two</a>")
-        assertDone(await r.input.click(at: await center(r, "l")))
-        let asked = await until { spy.answers.count == 1 }
-        XCTAssertTrue(asked)
-        XCTAssertEqual(spy.answers, ["link other.example.test/two cancel"])
-        XCTAssertEqual(r.server.saw("/two"), 0)
-        XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet)
+    func testAClickedLinkToANewWindowIsLoadedInThisBlock() async throws {
+        for host in [Self.other, Self.internet] {
+            let (r, spy) = try await linkRig("<a id=l target=_blank href='\(host)/two'>two</a>")
+            assertDone(await r.input.click(at: await center(r, "l")))
+            let two = await titled(r.blocks, "a", "two"), name = try XCTUnwrap(URL(string: host)?.host())
+            XCTAssertTrue(two)
+            XCTAssertEqual(spy.answers, ["link \(name)/two cancel", "load \(name)/two allow"])
+            XCTAssertEqual(r.server.saw("/two"), 1)
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, host)
+        }
     }
 
-    func testAScriptAndAFormGoTheirOwnWay() async throws {
-        for (name, body, answer) in [("script", "<button id=l onclick=\"location.href='\(Self.other)/two'\">go</button>", "load other.example.test/two allow"),
-                                     ("form", "<form method=post action='\(Self.other)/two'><button id=l>go</button></form>", "form other.example.test/two allow")] {
+    func testEveryOtherNewWindowIsRefusedBeforeMacOSIsAsked() async throws {
+        for (name, body, kind) in [("script", "<button id=l onclick=\"window.open('\(Self.other)/two')\">go</button>", ""),
+                                   ("form", "<form target=_blank action='\(Self.other)/two'><button id=l>go</button></form>", "form"),
+                                   ("post", "<form target=_blank method=post action='\(Self.other)/two'><button id=l>go</button></form>", "form")] {
+            let (r, spy) = try await linkRig(body)
+            assertDone(await r.input.click(at: await center(r, "l")), name)
+            await settle()
+            // WebKit asks createWebViewWith for a window.open, not the policy, and macOS never (WebPageProxy::createNewPage).
+            XCTAssertEqual(spy.answers, kind.isEmpty ? [] : ["\(kind) other.example.test/two cancel"], name)
+            XCTAssertEqual(r.server.saw("/two"), 0, name)
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, name)
+        }
+    }
+
+    /// Every GET of the page to another host is loaded by the app; the body of a POST is not handed to us, so that one goes.
+    func testAScriptAndAFormToAnotherHost() async throws {
+        let other = "other.example.test/two"
+        for (name, body, answers, back) in [
+            ("script", "<button id=l onclick=\"location.href='\(Self.other)/two'\">go</button>", ["load \(other) cancel", "load \(other) allow"], 1),
+            ("replace", "<button id=l onclick=\"location.replace('\(Self.other)/two')\">go</button>", ["load \(other) cancel", "load \(other) allow"], 1),
+            ("get", "<form action='\(Self.other)/two'><button id=l>go</button></form>", ["form \(other) cancel", "load \(other) allow"], 1),
+            ("post", "<form method=post action='\(Self.other)/two'><button id=l>go</button></form>", ["form \(other) allow"], 1),
+        ] {
             let (r, spy) = try await linkRig(body)
             assertDone(await r.input.click(at: await center(r, "l")), name)
             let two = await titled(r.blocks, "a", "two")
             XCTAssertTrue(two, name)
-            XCTAssertEqual(spy.answers, [answer], name)
+            XCTAssertEqual(spy.answers, answers, name)
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.other, name)
+            XCTAssertTrue(r.blocks.state(of: "a")?.blockedHost == nil, name)
+            XCTAssertEqual(r.view?.backForwardList.backList.count, back, name)
+        }
+    }
+
+    func testBackForwardAndReloadAreLeftAlone() async throws {
+        let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/two'>two</a>")
+        assertDone(await r.input.click(at: await center(r, "l")))
+        var there = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(there)
+        let count = spy.answers.count
+        r.view?.goBack()
+        there = await titled(r.blocks, "a", "links")
+        XCTAssertTrue(there)
+        r.view?.goForward()
+        there = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(there)
+        _ = await js(r.view, "(location.reload(),1)")
+        let all = await until { spy.answers.count >= count + 3 }
+        XCTAssertTrue(all)
+        await settle()
+        XCTAssertEqual(Array(spy.answers.dropFirst(count)),
+                       ["back page.example.test/page allow", "back other.example.test/two allow", "reload other.example.test/two allow"])
+        XCTAssertEqual(r.view?.backForwardList.backList.count, 1)
+    }
+
+    /// A reload repeats the app's own request, with the app's mark; its redirect is still the page's.
+    func testAPagesReloadThatIsSentToAnotherHost() async throws {
+        let turn = Turn()
+        let (r, spy) = try await linkRig("x") { q in
+            guard q.path == "/flip" else { return nil }
+            return turn.next() == 1 ? .init(type: "text/html", body: "<title>flip</title>") : .init(status: "302 Found", headers: ["Location: \(Self.other)/two"])
+        }
+        let opened = await r.blocks.open("a", Self.internet + "/flip"), count = spy.answers.count
+        XCTAssertEqual(opened, .loaded)
+        _ = await js(r.view, "(location.reload(),1)")
+        let two = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(two)
+        XCTAssertEqual(Array(spy.answers.dropFirst(count)),
+                       ["reload page.example.test/flip allow", "reload other.example.test/two cancel", "load other.example.test/two allow"])
+    }
+    private final class Turn: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func next() -> Int { lock.withLock { n += 1; return n } }
+    }
+
+    /// The app's load of one host hangs and the page, still there, moves to a third: that is no redirect of the app's load.
+    func testAPageThatMovesDuringALoadOfTheApp() async throws {
+        let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/never'>two</a>")
+        assertDone(await r.input.click(at: await center(r, "l")))
+        let asked = await until { r.server.saw("/never") == 1 }
+        XCTAssertTrue(asked)
+        _ = await js(r.view, "(location.href='http://third.example.test/two',1)")
+        let two = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(two)
+        XCTAssertEqual(spy.answers, ["link other.example.test/never cancel", "load other.example.test/never allow",
+                                     "load third.example.test/two cancel", "load third.example.test/two allow"])
+        XCTAssertEqual(r.blocks.state(of: "a")?.address, "http://third.example.test")
+    }
+
+    /// The address is the page on screen or empty, never the page the app only asks for. The commit is told by the
+    /// delegate call WebKit makes, in the moment before the app's load starts, which no page can hit on purpose.
+    func testTheAddressWhileTheReplyToAClickedLinkIsHeldBack() async throws {
+        let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/hold?k=1'>two</a>")
+        var early: String?
+        spy.answered = { view, answer in
+            guard answer.hasPrefix("link") else { return }
+            r.view?.guardian.webView(view, didCommit: nil)
+            early = r.blocks.state(of: "a")?.address
+            // A move within the page does not end the app's load.
+            guard let page = URL(string: Self.internet + "/page#x") else { return }
+            r.view?.guardian.block?.pageMoves(to: page)
+            r.view?.guardian.webView(view, didCommit: nil)
+            early? += r.blocks.state(of: "a")?.address ?? "none"
+        }
+        XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet)
+        assertDone(await r.input.click(at: await center(r, "l")))
+        let waits = await until { r.server.saw("/hold") == 1 }
+        XCTAssertTrue(waits)
+        XCTAssertEqual(early, "")
+        XCTAssertNotEqual(r.blocks.state(of: "a")?.address, Self.other, "nothing of it is shown yet")
+        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: r.server.url("/release?k=1&u=\(Self.other)/two"))))
+        let there = await titled(r.blocks, "a", "two")
+        XCTAssertTrue(there)
+        XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.other)
+    }
+
+    /// The same with a real move of the old page, at different moments after the click.
+    func testTheAddressWhenTheOldPageMovesDuringTheAppsLoad() async throws {
+        for wait in [5, 30, 200] {
+            let (r, _) = try await linkRig("<a id=l href='\(Self.other)/never'>go</a><script>l.onclick=()=>{setTimeout(()=>{location.href='/two?same'},\(wait))}</script>")
+            assertDone(await r.input.click(at: await center(r, "l")))
+            var seen: Set<String> = []
+            let moved = await until {
+                seen.insert(r.blocks.state(of: "a")?.address ?? "none")
+                return r.blocks.state(of: "a")?.title == "two"
+            }
+            XCTAssertTrue(moved, "\(wait)")
+            XCTAssertFalse(seen.contains(Self.other), "\(wait) \(seen)")
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, "\(wait)")
+        }
+    }
+
+    /// Two hosts that redirect to each other: one load of the app, so WebKit's own limit ends it.
+    func testTwoHostsThatRedirectToEachOtherEndAsInAPlainWebView() async throws {
+        let home = Self.internet
+        let loop: @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { q in
+            q.path != "/loop" ? nil : .init(status: "302 Found", headers: ["Location: \(q.host.hasPrefix("other") ? home : Self.other)/loop"])
+        }
+        let site = WebTestSite(), net = try server { q, done in if let own = loop(q) { done(own) } else { site.answer(q, done) } }
+        site.page("/page", "<title>page</title>")
+        let plain = UnprotectedPage(proxy: net.proxy)
+        plain.load(Self.internet + "/page")
+        let up = await until { plain.view.title == "page" }
+        XCTAssertTrue(up)
+        _ = await js(plain.view, "(location.href='\(Self.other)/loop',1)")
+        let over = await until { net.saw("/loop") > 1 && !plain.view.isLoading }
+        XCTAssertTrue(over)
+        plain.end()
+
+        let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/loop'>two</a>", extra: loop)
+        assertDone(await r.input.click(at: await center(r, "l")))
+        let ended = await until { r.server.saw("/loop") > 1 && r.view?.isLoading == false }
+        XCTAssertTrue(ended)
+        await settle()
+        XCTAssertEqual(r.server.saw("/loop"), net.saw("/loop"), "21 requests on macOS 27.2")
+        XCTAssertEqual(spy.answers.filter { $0.hasSuffix("cancel") }, ["link other.example.test/loop cancel"])
+        XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet)
+    }
+
+    /// A click to another site carries the Lax cookie and not the Strict one, though the app loads the request.
+    func testAClickToAnotherSiteCarriesTheLaxCookieOnly() async throws {
+        let bank = "http://bank.example.org"   // page and other.example.test are one site
+        for body in ["<a id=l href='\(bank)/to'>to</a>", "<button id=l onclick=\"location.href='\(bank)/to'\">to</button>"] {
+            let (r, _) = try await linkRig(body) { q in
+                switch q.path {
+                case "/set": .init(type: "text/html", body: "<title>set</title>", headers: ["Set-Cookie: strict=1; SameSite=Strict; Path=/", "Set-Cookie: lax=1; SameSite=Lax; Path=/"])
+                case "/to": .init(type: "text/html", body: "<title>to</title>")
+                default: nil
+                }
+            }
+            let set = await r.blocks.open("a", bank + "/set"), typed = await r.blocks.open("a", bank + "/to")
+            XCTAssertEqual([set, typed], [.loaded, .loaded])
+            let cookies = { r.server.requests.last { $0.path == "/to" }?.head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("cookie:") } ?? "none" }
+            XCTAssertTrue(cookies().contains("strict=1") && cookies().contains("lax=1"), "the control: \(cookies())")
+            let back = await r.blocks.open("a", Self.internet + "/page")
+            XCTAssertEqual(back, .loaded)
+            assertDone(await r.input.click(at: await center(r, "l")))
+            let to = await until { r.server.saw("/to") == 2 }
+            XCTAssertTrue(to)
+            XCTAssertTrue(cookies().contains("lax=1") && !cookies().contains("strict=1"), "\(body) \(cookies())")
         }
     }
 
     /// A link clicked before the first load ended: the block's answer follows the load the app made of it.
     func testAFirstLoadThatEndsInAClickedLinkIsLoaded() async throws {
-        let site = WebTestSite(), proxy = try server(site), b = blocks(proxy.proxy)
-        site.page("/page", "<a id=l href='\(Self.other)/two'>two</a><script>l.click()</script><img src=/never>")
-        site.page("/two", "<title>two</title>")
-        let opened = await b.open("a", Self.internet + "/page")
-        XCTAssertEqual(opened, .loaded)
-        XCTAssertEqual(b.state(of: "a")?.address, Self.other)
-        b.closeAll()
+        for move in ["l.click()", "location.href=l.href", "location.href='/two'"] {
+            let site = WebTestSite(), proxy = try server(site), b = blocks(proxy.proxy)
+            site.page("/page", "<a id=l href='\(Self.other)/two'>two</a><script>\(move)</script><img src=/never>")
+            site.page("/two", "<title>two</title>")
+            let opened = await b.open("a", Self.internet + "/page")
+            XCTAssertEqual(opened, .loaded, move)
+            let there = await titled(b, "a", "two")
+            XCTAssertTrue(there, move)
+            XCTAssertEqual(b.state(of: "a")?.address, move.contains("'/two'") ? Self.internet : Self.other, move)
+            b.closeAll()
+        }
     }
 }

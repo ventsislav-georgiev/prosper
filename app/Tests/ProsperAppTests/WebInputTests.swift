@@ -36,8 +36,24 @@ import XCTest
     }
 }
 
+/// The keys WebKit sent through the app again.
+@MainActor final class InputKeysBack {
+    var dropped: [UInt16] = [], seen: [UInt16] = []
+    /// Seen, but not dropped.
+    var leaked: [UInt16] {
+        var left = dropped
+        return seen.filter { code in
+            guard let i = left.firstIndex(of: code) else { return true }
+            left.remove(at: i)
+            return false
+        }
+    }
+}
+
 @MainActor final class InputRig {
     let box = InputBox(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    /// Key views before and after the web view: where a Tab that leaves the page would go.
+    let before = InputRecorder(frame: NSRect(x: 800, y: 0, width: 10, height: 10)), after = InputRecorder(frame: NSRect(x: 820, y: 0, width: 10, height: 10))
     let blocks: WebBlocks, window: InputWindow, recorder: InputRecorder, input: WebInput, site: WebTestSite, server: WebTestServer
     weak var view: WebBlockView?
     var added = 0, removed = 0, handler: WebInputGuards.Handler?
@@ -57,7 +73,8 @@ import XCTest
         recorder = InputRecorder(frame: NSRect(x: 800, y: 0, width: 100, height: 600))
         window.contentView = box
         box.addSubview(view)
-        box.addSubview(recorder)
+        for other in [recorder, before, after] { box.addSubview(other) }
+        (before.nextKeyView, view.nextKeyView, after.nextKeyView, recorder.nextKeyView) = (view, after, recorder, before)
         XCTAssertTrue(window.makeFirstResponder(recorder))
         input.guards.add = { [weak self] h in self?.added += 1; self?.handler = h; return NSObject() }
         input.guards.remove = { [weak self] _ in self?.removed += 1; self?.handler = nil }
@@ -69,22 +86,52 @@ import XCTest
         }
     }
 
+    /// The person clicks into the page.
+    func personTakesTheWebView() {
+        window.personAsks = true
+        XCTAssertTrue(window.makeFirstResponder(view))
+        window.personAsks = false
+    }
+
+    /// The real local monitor under the guards, and a second one that watches. Which runs first is not fixed.
+    func useTheRealMonitor(_ test: XCTestCase) -> InputKeysBack {
+        let keys = InputKeysBack()
+        _ = NSApplication.shared
+        let watch = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in keys.seen.append(e.keyCode); return e }
+        test.addTeardownBlock { @MainActor in if let watch { NSEvent.removeMonitor(watch) } }
+        input.guards.add = { [weak self] h in
+            self?.added += 1
+            return NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+                let out = h(e)
+                if out == nil { keys.dropped.append(e.keyCode) }
+                return out
+            }
+        }
+        input.guards.remove = { [weak self] in self?.removed += 1; NSEvent.removeMonitor($0) }
+        return keys
+    }
+
     /// No monitor is left, the view's own chain is back and the keyboard never moved.
-    func assertClean(line: UInt = #line) {
+    func assertClean(webViewIsFirst: Bool = false, line: UInt = #line) {
         XCTAssertEqual(added, removed, "a monitor is left", line: line)
         if let view { XCTAssertTrue(view.nextResponder === view.superview, "the chain is not the normal one", line: line) }
-        XCTAssertTrue(window.firstResponder === recorder, line: line)
-        XCTAssertEqual(recorder.lost, 0, line: line)
-        XCTAssertEqual(recorder.saw, [], line: line)
+        XCTAssertTrue(window.firstResponder === (webViewIsFirst ? view : recorder), "\(String(describing: window.firstResponder))", line: line)
+        XCTAssertEqual(recorder.lost, webViewIsFirst ? 1 : 0, line: line)
+        XCTAssertEqual(recorder.saw + before.saw + after.saw, [], line: line)
     }
 
     func mouse(_ type: NSEvent.EventType) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: NSPoint(x: 700, y: 20), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
     }
-    func letter(_ type: NSEvent.EventType = .keyDown) -> NSEvent {
+    func letter(_ type: NSEvent.EventType = .keyDown, _ text: String = "x", code: UInt16 = 7) -> NSEvent {
         NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                         windowNumber: window.windowNumber, context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)!
+                         windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    }
+    /// A key of the person.
+    func person(_ text: String, code: UInt16) {
+        view?.keyDown(with: letter(.keyDown, text, code: code))
+        view?.keyUp(with: letter(.keyUp, text, code: code))
     }
 }
 
@@ -232,23 +279,77 @@ import XCTest
 
     /// The app is not active here, so an unused key only passes NSApp.sendEvent, where a local monitor sees it.
     func testTheRealMonitorDropsAKeyThatComesBack() async throws {
-        let r = try await rig(), dropped = WebBox(0)
-        _ = NSApplication.shared
-        r.input.guards.add = { h in
-            NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
-                let out = h(e)
-                if out == nil { dropped.value += 1 }
-                return out
-            }
-        }
-        r.input.guards.remove = { NSEvent.removeMonitor($0) }
+        let r = try await rig(), keys = r.useTheRealMonitor(self)
         await focus(r, "body")
         assertDone(await r.input.type("x", asKeys: true))
-        XCTAssertEqual(dropped.value, 1, "dropped before the action answered")
+        XCTAssertEqual(keys.dropped, [7], "dropped before the action answered")
         await focus(r, "i")
         assertDone(await r.input.type("x", asKeys: true))
-        XCTAssertEqual(dropped.value, 1, "the page used this one")
+        XCTAssertEqual(keys.dropped, [7], "the page used this one")
+        XCTAssertEqual(keys.leaked, [])
         r.assertClean()
+    }
+
+    /// With an input method the up can be done before the down.
+    func testTheGuardsWaitForTheDownAndTheUp() async throws {
+        let r = try await rig(), guards = r.input.guards
+        var down: NSEvent? = autoreleasepool { r.letter() }
+        guards.sent = [.init(down: down, up: nil)]
+        XCTAssertFalse(guards.answered)
+        XCTAssertTrue(guards.keyIsOut)
+        down = nil
+        XCTAssertTrue(guards.answered && !guards.keyIsOut)
+        let up = autoreleasepool { r.letter(.keyUp) }
+        guards.sent = [.init(down: nil, up: up)]
+        XCTAssertTrue(!guards.answered && !guards.keyIsOut, "a command is the person's now")
+        guards.sent = []
+        _ = up
+    }
+
+    /// The app's own changes are free but for the time an agent's Tab is out in that window.
+    func testOnlyATabThatIsOutHoldsTheKeyboard() async throws {
+        let r = try await rig(), elsewhere = NSView(), window = hiddenWindow(elsewhere)
+        for (key, free) in [(WebKey.right, true), (.tab, false)] {
+            await focus(r, "ta")
+            var out = 0
+            r.during = {
+                guard r.input.guards.keyIsOut else { return }
+                out += 1
+                XCTAssertEqual(WebInput.mayTakeKeyboard(r.after, personAsked: false), free, "\(key)")
+                XCTAssertTrue(WebInput.mayTakeKeyboard(r.after, personAsked: true))
+                XCTAssertTrue(WebInput.mayTakeKeyboard(elsewhere, personAsked: false), "another window")
+            }
+            assertDone(await r.input.press(key))
+            XCTAssertGreaterThan(out, 0)
+            XCTAssertTrue(WebInput.mayTakeKeyboard(r.after, personAsked: false))
+        }
+        XCTAssertTrue(elsewhere.window === window)
+        r.assertClean()
+    }
+
+    /// WebKit asks the window for the next key view when Tab leaves the page's last field.
+    func testTheAgentsTabAtTheLastFieldMovesNoKeyboard() async throws {
+        for webViewIsFirst in [false, true] {
+            for recalculated in [false, true] {
+                let r = try await rig(), view = try XCTUnwrap(r.view)
+                if recalculated { r.window.recalculateKeyViewLoop() }
+                if webViewIsFirst { r.personTakesTheWebView() }
+                for turn in 1...3 {
+                    await focus(r, "ce")
+                    assertDone(await r.input.press(.tab))
+                    await has(r, "document.activeElement.id", "", "the page's field is left, turn \(turn)")
+                    XCTAssertTrue(r.window.firstResponder === (webViewIsFirst ? view : r.recorder), "first \(webViewIsFirst), recalculated \(recalculated), turn \(turn), after \(r.window.firstResponder === r.after)")
+                    r.assertClean(webViewIsFirst: webViewIsFirst)
+                }
+                XCTAssertEqual(r.box.commands, [])
+                if recalculated { continue }
+                // The control: the person's own Tab moves on.
+                await focus(r, "ce")
+                r.person("\t", code: 48)
+                let moved = await until(.seconds(5)) { r.window.firstResponder === r.after }
+                XCTAssertTrue(moved, "the control did not move, so this row proves nothing")
+            }
+        }
     }
 
     func testTheMonitorDropsTheAgentsObjectsAndNothingElse() async throws {
@@ -269,38 +370,72 @@ import XCTest
         r.assertClean()
     }
 
-    func testNothingIsGuardedWhileThePersonHasTheWebView() async throws {
-        let r = try await rig(), view = try XCTUnwrap(r.view)
-        r.window.personAsks = true
-        XCTAssertTrue(r.window.makeFirstResponder(view))
-        await focus(r, "ta")
-        var normal = true
-        r.during = { normal = normal && view.nextResponder === view.superview && view.window === r.window }
-        assertDone(await r.input.type("x", asKeys: true))
-        assertDone(await r.input.insert("y"))
-        await has(r, "ta.value", "xy")
-        XCTAssertTrue(normal, "the person's own unused keys go their normal way")
-        XCTAssertEqual(r.added, 0)
-        XCTAssertTrue(r.window.firstResponder === view)
+    /// The window of a clicked page need not be the key window: the person may type elsewhere. So the agent's keys stay
+    /// guarded, and the person's own go their normal way, also in the middle of an action.
+    func testWithTheWebViewAsFirstResponderOnlyTheAgentsKeysAreDropped() async throws {
+        let r = try await rig(), view = try XCTUnwrap(r.view), keys = r.useTheRealMonitor(self)
+        r.personTakesTheWebView()
+        for key in [WebKey.enter, .down, .escape, .tab] {
+            await focus(r, "body")
+            assertDone(await r.input.press(key), "\(key)")
+        }
+        XCTAssertTrue(keys.dropped.contains(36) && keys.dropped.contains(125), "\(keys.dropped)")
+        XCTAssertEqual(keys.leaked, [])
+        XCTAssertEqual(r.box.commands, [])
+        r.assertClean(webViewIsFirst: true)
+
+        await focus(r, "body")
+        var typed = false
+        r.during = {
+            guard !typed, r.input.guards.keyIsOut else { return }
+            typed = true
+            r.person("\u{1b}", code: 53)
+            r.person("x", code: 7)
+            // The action waits here, so all of this passes the guards.
+            let through = await self.until(.seconds(5)) { r.box.commands == ["cancelOperation:"] && keys.leaked.contains(7) }
+            XCTAssertTrue(through, "\(r.box.commands) \(keys.leaked)")
+            XCTAssertFalse(view.nextResponder === view.superview, "the guards are on")
+        }
+        let escape = await r.input.type("zz", asKeys: true)
+        XCTAssertEqual(escape, .interrupted(sent: 1))
+        XCTAssertTrue(typed)
+        XCTAssertFalse(keys.leaked.contains(6), "the agent's z")
+        r.assertClean(webViewIsFirst: true)
     }
 
-    /// The person clicks into the web view in the middle of an action: from then on the chain is theirs.
-    func testTheChainIsBackAsSoonAsThePersonTakesTheWebView() async throws {
+    /// The person clicks into the web view in the middle of an action: the agent's key that is out stays the agent's.
+    func testTheGuardsStayWhenThePersonTakesTheWebView() async throws {
         let r = try await rig(), view = try XCTUnwrap(r.view)
-        await focus(r, "ta")
+        await focus(r, "body")
         var taken = false
         r.during = {
-            guard !taken, r.input.guards.sent.last != nil else { return }
+            guard !taken, r.input.guards.keyIsOut else { return }
             taken = true
-            r.window.personAsks = true
+            r.personTakesTheWebView()
             XCTAssertFalse(view.nextResponder === view.superview)
-            XCTAssertTrue(r.window.makeFirstResponder(view))
-            XCTAssertTrue(view.nextResponder === view.superview)
         }
-        assertDone(await r.input.type("xy", asKeys: true))
+        assertDone(await r.input.press(.escape))
         XCTAssertTrue(taken)
-        XCTAssertTrue(view.nextResponder === view.superview)
-        XCTAssertEqual(r.added, r.removed)
+        XCTAssertEqual(r.box.commands, [])
+        r.assertClean(webViewIsFirst: true)
+    }
+
+    func testAMoveToAnotherSuperviewKeepsTheGuards() async throws {
+        let r = try await rig(), view = try XCTUnwrap(r.view), other = InputBox(frame: r.box.frame)
+        r.box.addSubview(other)
+        await focus(r, "body")
+        var moved = false
+        r.during = {
+            guard !moved else { return }
+            moved = true
+            other.addSubview(view)
+            XCTAssertTrue(view.superview === other)
+            XCTAssertFalse(view.nextResponder === other, "guarded at once")
+        }
+        assertDone(await r.input.press(.escape))
+        XCTAssertTrue(moved)
+        XCTAssertEqual(r.box.commands + other.commands, [])
+        r.assertClean()   // the chain leads to the new superview
     }
 
     /// Only the web view answers WebKit's question; the window that routes the person's keys never names it.

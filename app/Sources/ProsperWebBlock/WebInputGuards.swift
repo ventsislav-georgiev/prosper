@@ -1,17 +1,25 @@
 import AppKit
 import WebKit
 
-/// #2820: what keeps an agent's keys from the person while the web view is not first responder. Measured in #2793a:
-/// WebKit sends a key the page did not use through the app again, as the same object, and Escape as a command up the
-/// responder chain. So a local monitor drops the agent's own events, and the view's chain ends in an object that drops
-/// commands. Always both.
+/// #2820: what keeps an agent's keys from the person. Measured in #2793a: WebKit sends a key the page did not use
+/// through the app again, as the same object, and Escape as a command up the responder chain. So a local monitor drops
+/// the agent's own events, and the view's chain goes through an object that drops commands. Always both, also while the
+/// web view is first responder: the person's own events and commands pass.
 ///
-/// When they go: WebKit queues the down and the up of a key, holds each until the page answered it, sends an unused down
-/// back in that same call, and never the up (WebPageProxy::keyEventHandlingCompleted, WebViewImpl::doneWithKeyEvent). So
-/// once nobody holds the up any more, its down can no longer come back.
+/// Whose a command is: WebKit works on one key event at a time and lets go of each when the page answered it. It runs a
+/// key down's commands, and asks for the next key view, before it lets go of that down; an unused down it makes the app's
+/// current event and sends once, in that same call; an up never (WebPageProxy::keyEventHandlingCompleted,
+/// WebViewImpl::doneWithKeyEvent). The agent has one key out at a time and what the person types meanwhile waits behind
+/// it. So while somebody but the app itself holds the agent's down, a command is the agent's, and after that the down
+/// cannot come back. The up says nothing about the down: with the web view as first responder both go through the input
+/// method, and the up can be done first. The one mistake left is a person's key that a hanging page has not answered
+/// after 3 s, when an agent may start: its command is dropped, never the other way round.
 @MainActor final class WebInputGuards {
     typealias Handler = (NSEvent) -> NSEvent?
-    struct Sent { weak var down: NSEvent?; weak var up: NSEvent? }
+    @MainActor struct Sent {
+        weak var down: NSEvent?, up: NSEvent?
+        var downIsOut: Bool { down.map { $0 !== NSApp?.currentEvent } ?? false }
+    }
 
     var add: (@escaping Handler) -> Any? = { NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp], handler: $0) }
     var remove: (Any) -> Void = { NSEvent.removeMonitor($0) }
@@ -19,13 +27,17 @@ import WebKit
     var sent: [Sent] = []
     /// The mouse event the view gets right now.
     var sending: NSEvent?
-    private static let sink = WebCommandSink()   // the view's pointer to it is not a strong one, so it stays for good
+    /// The view's pointer to it is not a strong one; the view owns the guards, so it is there as long as the view.
+    private let sink = WebCommandSink()
     private weak var view: WebBlockView?
     private weak var chain: NSResponder?
     private var monitor: Any?, active = false, waiting = false
 
+    /// WebKit still works on a key down of the agent.
+    var keyIsOut: Bool { sent.contains { $0.downIsOut } }
+
     var answered: Bool {
-        sent.removeAll { $0.up == nil }
+        sent.removeAll { $0.up == nil && !$0.downIsOut }
         return sent.isEmpty
     }
 
@@ -36,24 +48,35 @@ import WebKit
         arm(view)
     }
 
-    /// Before every event. When the person holds the web view as first responder nothing is guarded.
+    /// Before every event. The monitor is not put on again before each key: local monitors run in no fixed order (macOS
+    /// 27.2: one added earlier or later saw the key first in some runs), so another monitor of the app can see a key that
+    /// comes back before it is dropped here.
     func arm(_ view: WebBlockView) {
         self.view = view
-        if view.hasKeyboard { return restoreChain() }
+        (sink.guards, view.guards) = (self, self)
+        Self.acting.add(self)
         if monitor == nil { monitor = add { [weak self] e in self?.isMine(e) == true ? nil : e } }
-        if view.nextResponder !== Self.sink {
+        if view.nextResponder !== sink {
             chain = view.nextResponder
-            view.nextResponder = Self.sink
+            sink.nextResponder = chain
+            view.nextResponder = sink
         }
     }
 
+    /// AppKit gave the view a new next responder.
+    func viewMoved() {
+        if let view, monitor != nil { arm(view) }
+    }
+
+    /// Also for a closed block, and when the view is gone: its page can still hold a key, and an unused one comes back when
+    /// the page lets go.
     func end() {
         active = false
-        if view?.guardian.block == nil || answered { return lift() }
+        if answered { return lift() }
         if waiting { return }
         waiting = true
-        Task {   // holds the guards, not the view: they go with the view too
-            while view?.guardian.block != nil, monitor != nil, active || !answered { try? await Task.sleep(for: .milliseconds(50)) }
+        Task {   // holds the guards, not the view
+            while monitor != nil, active || !answered { try? await Task.sleep(for: .milliseconds(50)) }
             waiting = false
             lift()
         }
@@ -63,21 +86,27 @@ import WebKit
         if let monitor { remove(monitor) }
         monitor = nil
         sent = []
-        restoreChain()
+        guard let view, view.nextResponder === sink else { return }
+        view.nextResponder = view.superview == nil ? nil : chain ?? view.superview
+        sink.nextResponder = nil
     }
 
-    func restoreChain() {
-        guard let view, view.nextResponder === Self.sink else { return }
-        view.nextResponder = view.superview == nil ? nil : chain ?? view.superview
+    /// WebKit answers Tab at the page's last field by asking the window for the next key view.
+    static func tabIsOut(in window: NSWindow) -> Bool {
+        acting.allObjects.contains { g in g.view?.window === window && g.sent.contains { $0.downIsOut && $0.down?.keyCode == 48 } }
     }
+    private static let acting = NSHashTable<WebInputGuards>.weakObjects()
 }
 
-/// The end of the guarded chain: a command or key that arrives here goes nowhere.
+/// One step in the guarded chain: a command or key of the agent goes nowhere from here, everything else goes on.
 private final class WebCommandSink: NSResponder {
-    override func doCommand(by selector: Selector) {}
-    override func insertText(_ insertString: Any) {}
-    override func keyDown(with event: NSEvent) {}
-    override func keyUp(with event: NSEvent) {}
+    weak var guards: WebInputGuards?
+    private var next: NSResponder? { guards?.keyIsOut == true ? nil : nextResponder }
+
+    override func doCommand(by selector: Selector) { next?.doCommand(by: selector) }
+    override func insertText(_ insertString: Any) { next?.insertText(insertString) }
+    override func keyDown(with event: NSEvent) { if guards?.isMine(event) != true { nextResponder?.keyDown(with: event) } }
+    override func keyUp(with event: NSEvent) { if guards?.isMine(event) != true { nextResponder?.keyUp(with: event) } }
 }
 
 /// The window a web view names while WebKit is told that it has focus. WebKit asks "is the first responder of my window
@@ -101,8 +130,8 @@ final class WebStandInWindow: NSWindow {
     override var occlusionState: NSWindow.OcclusionState { real?.occlusionState ?? [] }
 }
 
-/// What the view has no public call for: the person composes text (an input method, an accent), and another document is
-/// shown. Its script runs in a world of its own, which the page cannot reach.
+/// What the view has no public call for: the person composes text (an input method, an accent), pastes or drops
+/// something, and another document is shown. Its script runs in a world of its own, which the page cannot reach.
 final class WebPageNews: NSObject, WKScriptMessageHandler {
     @MainActor static let world = WKContentWorld.world(name: "prosper-input")
     @MainActor static var script: WKUserScript {
@@ -110,6 +139,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         const tell = text => webkit.messageHandlers.news.postMessage(text);
         window.addEventListener('compositionstart', e => { if (e.isTrusted) tell('composing'); }, true);
         window.addEventListener('compositionend', e => { if (e.isTrusted) tell('composed'); }, true);
+        for (const name of ['paste', 'drop']) window.addEventListener(name, e => { if (e.isTrusted) tell('used'); }, true);
         if (window === top) {
           tell('document');
           window.addEventListener('pageshow', e => { if (e.isTrusted && e.persisted) tell('document'); }, true);
@@ -123,6 +153,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         switch message.body as? String {
         case "document": input.documentChanged()
         case "composing": input.composition(true)
+        case "used": input.personDid()
         default: input.composition(false)
         }
     }

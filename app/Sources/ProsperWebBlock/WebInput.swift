@@ -53,6 +53,10 @@ enum WebStroke {
 
 /// #2820: clicks, text and keys for one web view, which the person's keyboard never notices. The events go straight to
 /// the view, never through the window or the app, and WebInputGuards stops what WebKit sends back. One action at a time.
+///
+/// Known limits: text a service or a menu puts into the page is not noted as the person's. Keys, not `insert`, go through
+/// the person's input method: with a Japanese one on they compose, and they may disturb a composition that is open in
+/// another view.
 @MainActor package final class WebInput {
     static let limit = 16 * 1024, piece = 200, quiet: Duration = .seconds(3)
 
@@ -76,9 +80,13 @@ enum WebStroke {
 
     /// For the `makeFirstResponder` of a window that shows a block: false when WebKit asks for the keyboard on its own.
     /// A web view must not refuse it itself: then the window becomes first responder and the person's keys go nowhere.
+    /// Also false for every view of the window while an agent's Tab is out, or a Tab past the page's last field would move
+    /// the keyboard. No view can refuse that alone: the window may ask one of WebKit's own subviews for the next one. A
+    /// change of the app's own in those milliseconds is refused too, unless it says that the person asked.
     package static func mayTakeKeyboard(_ responder: NSResponder?, personAsked: Bool) -> Bool {
         if personAsked { return true }
         var view = responder as? NSView
+        if let window = view?.window, WebInputGuards.tabIsOut(in: window) { return false }
         while let v = view, !(v is WebBlockView) { view = v.superview }
         return view == nil
     }
@@ -143,6 +151,7 @@ enum WebStroke {
                 polls += 1
                 await pause(.milliseconds(5))
             }
+            if ended { return .gone }   // closing can end the wait
         }
         return .done
     }
@@ -205,12 +214,12 @@ enum WebStroke {
     }
 
     private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) {
-        guard let view, let window = view.window else { return }
+        guard let view, let number = view.window?.windowNumber else { return }
         guards.arm(view)
         autoreleasepool {
             func event(_ type: NSEvent.EventType) -> NSEvent? {
                 NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                                 windowNumber: window.windowNumber, context: nil, characters: characters,
+                                 windowNumber: number, context: nil, characters: characters,
                                  charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
             }
             guard let down = event(.keyDown), let up = event(.keyUp) else { return }
@@ -231,8 +240,7 @@ enum WebStroke {
     /// Before WebKit gets an event of this view. The agent's own do not count.
     func noted(_ event: NSEvent) {
         if guards.isMine(event) { return }
-        events += 1
-        last = now()
+        personDid()
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: held.insert(max(0, min(event.buttonNumber, 31)))
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
@@ -243,9 +251,16 @@ enum WebStroke {
 
     func composition(_ on: Bool) {
         composing = on
+        personDid()
+    }
+
+    func personDid() {
         events += 1
         last = now()
     }
+
+    /// A composition whose frame the page removed reports no end.
+    func keyboardLeft() { composing = false }
 
     /// Another document is shown.
     func documentChanged() {
