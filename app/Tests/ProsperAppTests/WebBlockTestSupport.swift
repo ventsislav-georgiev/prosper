@@ -80,16 +80,17 @@ final class WebTestServer: @unchecked Sendable {
 
     private func read(_ c: NWConnection, _ have: Data, host: String) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, ended, error in
-            guard let self else { return }
+            guard let self else { return c.cancel() }
             let all = have + (data ?? Data())
             guard let end = all.range(of: Data("\r\n\r\n".utf8)) else {
-                if !ended, error == nil, all.count < 1 << 20 { read(c, all, host: host) }
+                // Closed here too, or a caller that left early stays in CLOSE_WAIT until the row ends.
+                if !ended, error == nil, all.count < 1 << 20 { read(c, all, host: host) } else { c.cancel() }
                 return
             }
             let head = String(decoding: all[..<end.lowerBound], as: UTF8.self), body = all[end.upperBound...]
             let length = head.lowercased().firstMatch(of: /content-length: (\d+)/).flatMap { Int($0.1) } ?? 0
             if body.count < length {
-                if !ended, error == nil { read(c, all, host: host) }
+                if !ended, error == nil { read(c, all, host: host) } else { c.cancel() }
                 return
             }
             let words = head.split(separator: " ", maxSplits: 2).map(String.init)

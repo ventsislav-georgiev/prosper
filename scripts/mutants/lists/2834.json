@@ -1,0 +1,27 @@
+{
+  "entry": 2834,
+  "filter": "ControlCallerTests",
+  "mutants": [
+    {"name": "m1_a_half_closed_caller_is_gone", "file": "app/Sources/ProsperControl/ControlServer.swift",
+     "old": "filter: Int16(EVFILT_WRITE)", "new": "filter: Int16(EVFILT_READ)",
+     "expect": "killed", "filter": "ControlCallerTests/testAHalfClosedCallerGetsTheWholeReply", "note": "the ctl command line always closes its sending side"},
+    {"name": "m2_every_command_ends", "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+     "old": "if cmd.endsWithCaller, let caller {", "new": "if let caller {",
+     "expect": "killed", "filter": "ControlCallerTests/testAnyOtherCommandFinishesWithoutItsCaller", "note": "sessions.new must not be cut in half"},
+    {"name": "m3_the_watch_never_ends", "file": "app/Sources/ProsperControl/ControlServer.swift",
+     "old": "defer { watch?.end() }", "new": "defer { _ = watch }",
+     "expect": "killed", "filter": "ControlCallerTests/testACallerThatGoesAsTheCommandEnds", "note": "a kqueue stays open per command"},
+    {"name": "m4_on_by_default", "file": "app/Sources/ProsperControl/ControlRegistry.swift",
+     "old": "public var endsWithCaller = false", "new": "public var endsWithCaller = true",
+     "expect": "killed", "filter": "ControlCallerTests/testACommandFinishesWithoutItsCallerUnlessItSaysSo", "note": "a host's commands must stay as they are"},
+    {"name": "m5_the_web_commands_do_not_ask", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "command.endsWithCaller = true", "new": "command.endsWithCaller = false",
+     "expect": "killed", "filter": "WebCallerTests/testNoLetterArrivesAfterTheCallerWent", "note": "the text goes on in the page the person looks at"},
+    {"name": "m6_nobody_cancels", "file": "app/Sources/ProsperControl/ControlServer.swift",
+     "old": "{ task.cancel() }", "new": "{ _ = task }",
+     "expect": "killed", "filter": "ControlCallerTests/testAGoneCallerEndsItsCommand", "note": "seen, but nothing stops"},
+    {"name": "m7_the_queue_stays_open", "file": "app/Sources/ProsperControl/ControlServer.swift",
+     "old": "source.setCancelHandler { Darwin.close(events) }", "new": "source.setCancelHandler {}",
+     "expect": "killed", "filter": "ControlCallerTests/testACallerThatGoesAsTheCommandEnds", "note": "one file number lost per command"}
+  ]
+}

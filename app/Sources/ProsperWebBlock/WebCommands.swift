@@ -47,9 +47,11 @@ public enum WebPlacement: Equatable, Sendable {
     public func register(into registry: inout ControlRegistry) {
         func add(_ name: String, _ summary: String, _ args: [String: ControlArg],
                  _ run: @escaping @MainActor @Sendable (ControlRegistry, [String: ControlJSON]) async throws -> ControlJSON) {
-            registry.register(ControlCommand(name: name, summary: summary, args: args, mutates: true,
-                                             run: { _, _ in throw ControlError("\(name) waits for the page: send it through the control channel") },
-                                             runAsync: run))
+            var command = ControlCommand(name: name, summary: summary, args: args, mutates: true,
+                                         run: { _, _ in throw ControlError("\(name) waits for the page: send it through the control channel") },
+                                         runAsync: run)
+            command.endsWithCaller = true
+            registry.register(command)
         }
         add("web.open", "Open a web page in your session's own block, beside your session where the person sees it: {shown, state: loaded or failed, reason, address, title, strict}, or {shown: false, reason} when there is no place for it and nothing was loaded.", [
             "url": ControlArg(type: "string", required: true, summary: "http or https, at most 2 KB: localhost, 127.0.0.1, ::1 or a host name with a dot"),

@@ -5,7 +5,7 @@ import ProsperEngineKernel
 // registry, the request and reply types, the server and the CLI client; Foundation and the kernel only. Prosper's own
 // commands (`ControlRegistry.standard()` and every handler) stay in ProsperApp. Public: what a host needs to serve its
 // own commands (ControlJSON, ControlError, ControlArg, ControlCommand, ControlRegistry's init and register, and
-// ControlServer's init, start and stop; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
+// ControlServer's init, start and stop; #2834: ControlCommand's endsWithCaller; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
 // changeLog, offMessage and, to read, sender; #2740: registerDescribe, and register reports a refused duplicate);
 // everything else is `package` (ProsperControlTargetTests pins the list).
 
@@ -135,6 +135,10 @@ public struct ControlCommand: Sendable {
     package let run: @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON
     /// #1834: a command that awaits its answer (a dch read): run on main in place of `run`; nil for the rest.
     package var runAsync: (@MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON)? = nil
+    /// #2834: true: the command ends with its caller. When the caller closes its socket or its process dies, the server
+    /// cancels the task `runAsync` runs in; the command has to notice that (`Task.isCancelled`) and clean up. False, the
+    /// default: it finishes, whoever still listens.
+    public var endsWithCaller = false
 
     public init(name: String, summary: String, args: [String: ControlArg], mutates: Bool,
                 run: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON,
@@ -257,7 +261,9 @@ public struct ControlRegistry: Sendable {
     }
 
     /// Parse one request line, check it, run its command on main. Never throws: every failure is an error reply.
-    package func reply(to line: Data) async -> ControlReply {
+    /// `caller`: the connected socket the line came from, for a command that ends with its caller (#2834). It stays the
+    /// server's: nothing here closes it, and nothing here knows it any more when this returns.
+    package func reply(to line: Data, caller: Int32? = nil) async -> ControlReply {
         guard let req = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
             return .failure("bad request: expected one JSON line {\"cmd\": \"...\", \"args\": {...}}")
         }
@@ -266,7 +272,11 @@ public struct ControlRegistry: Sendable {
         do {
             try cmd.validate(args)
             let registry = self
-            let result = try await Self.run(cmd, registry, args, from: req.from)
+            let result = if cmd.endsWithCaller, let caller {
+                try await ControlCallerWatch.run(caller) { try await Self.run(cmd, registry, args, from: req.from) }
+            } else {
+                try await Self.run(cmd, registry, args, from: req.from)
+            }
             return ControlReply(ok: true, result: result, error: nil)
         } catch let e as ControlError {
             return .failure(e.message, code: e.code)

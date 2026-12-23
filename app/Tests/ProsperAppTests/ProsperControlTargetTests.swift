@@ -21,7 +21,7 @@ final class ProsperControlTargetTests: XCTestCase {
     /// The public declarations, per file in source order: what a host needs to serve its own commands.
     static let publicAPI = [
         "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "let code", "init",
-                                  "struct ControlArg", "init", "struct ControlCommand", "init", "protocol ControlChangeLog",
+                                  "struct ControlArg", "init", "struct ControlCommand", "var endsWithCaller", "init", "protocol ControlChangeLog",
                                   "struct ControlRegistry", "var changeLog", "var sender", "var from", "var offMessage", "init",
                                   "func register", "func registerDescribe"],   // #2740: describe, for a host's registry
         // #2728: the change helper, so a host builds its state-changing commands as Prosper does

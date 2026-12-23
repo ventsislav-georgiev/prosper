@@ -115,7 +115,8 @@ public final class ControlServer: @unchecked Sendable {
         }
     }
 
-    /// One request per connection: peer check, bounded read, reply, close. Owns `c`.
+    /// One request per connection: peer check, bounded read, reply, close. Owns `c`; from the request on the reply task
+    /// does, and only it closes it. A watch (#2834) has ended by the time `reply` returns.
     private func serve(_ c: Int32) {
         lock.withLock { _served += 1 }
         let fl = fcntl(c, F_GETFL)
@@ -136,7 +137,7 @@ public final class ControlServer: @unchecked Sendable {
         case .success(let line):
             let registry = registry
             Task.detached(priority: .utility) {
-                let reply = await registry.reply(to: line)
+                let reply = await registry.reply(to: line, caller: c)
                 Self.writeAll(c, reply.line)
                 Darwin.close(c)
             }
@@ -223,5 +224,51 @@ public final class ControlServer: @unchecked Sendable {
         withUnsafeMutableBytes(of: &a.sun_path) { $0.copyBytes(from: bytes) }
         a.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         return withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+    }
+}
+
+/// #2834: tells when the caller of one running command is gone. A caller that only closed its sending side, as the ctl
+/// command line always does after its request, is still there: EVFILT_READ reports an end for both, EVFILT_WRITE only once
+/// the other end is closed. EV_CLEAR, because an idle socket is always writable: a DispatchSourceWrite would fire without
+/// pause. So this costs one event at the start, and then nothing until the caller goes.
+///
+/// Who owns which number: the socket is the server's, which closes it after `end`; the kqueue is the source's, which
+/// closes it after its last event. An event that comes late reads the kqueue only, never the socket's number.
+final class ControlCallerWatch: @unchecked Sendable {
+    private let socket: Int32, events: Int32
+    private let source: DispatchSourceRead
+
+    /// Runs `work` in a task that is cancelled when the peer of `socket` goes away, also if it went before this. With no
+    /// watch (no file number left) the work runs to its end.
+    static func run(_ socket: Int32, _ work: @escaping @Sendable () async throws -> ControlJSON) async throws -> ControlJSON {
+        let task = Task { try await work() }
+        let watch = ControlCallerWatch(socket) { task.cancel() }
+        defer { watch?.end() }
+        return try await task.value
+    }
+
+    private init?(_ socket: Int32, gone: @escaping @Sendable () -> Void) {
+        let events = kqueue()
+        guard events >= 0 else { return nil }
+        guard Self.change(events, socket, EV_ADD | EV_CLEAR) else { Darwin.close(events); return nil }
+        (self.socket, self.events) = (socket, events)
+        source = DispatchSource.makeReadSource(fileDescriptor: events, queue: .global(qos: .utility))
+        source.setEventHandler {
+            var event = kevent(), now = timespec()
+            if kevent(events, nil, 0, &event, 1, &now) == 1, event.flags & UInt16(EV_EOF) != 0 { gone() }
+        }
+        source.setCancelHandler { Darwin.close(events) }
+        source.resume()
+    }
+
+    /// Once, while the socket is still open.
+    private func end() {
+        _ = Self.change(events, socket, EV_DELETE)
+        source.cancel()
+    }
+
+    private static func change(_ events: Int32, _ socket: Int32, _ flags: Int32) -> Bool {
+        var change = kevent(ident: UInt(socket), filter: Int16(EVFILT_WRITE), flags: UInt16(flags), fflags: 0, data: 0, udata: nil)
+        return kevent(events, &change, 1, nil, 0, nil) == 0
     }
 }
