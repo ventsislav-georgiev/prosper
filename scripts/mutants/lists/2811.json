@@ -2,7 +2,8 @@
  "entry": 2811,
  "filter": "AgentWindowBlocksTests",
  "mutants": [
-  {"name": "alias_loses_to_the_block_title", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "guard s.alias.isEmpty, let own = s.block?.title,", "new": "guard let own = s.block?.title,", "expect": "killed"},
+  {"name": "alias_loses_to_the_block_title", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "guard s.alias.isEmpty || s.alias == s.harness, let own = s.block?.title,", "new": "guard let own = s.block?.title,", "expect": "killed"},
+  {"name": "harness_name_reads_as_a_rename", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "guard s.alias.isEmpty || s.alias == s.harness, let own = s.block?.title,", "new": "guard s.alias.isEmpty, let own = s.block?.title,", "expect": "killed"},
   {"name": "child_menu_offers_move", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "move: row.block == nil ? AgentWindowControls.moveToGroupMenu(s, store: store) : [])", "new": "move: AgentWindowControls.moveToGroupMenu(s, store: store))", "expect": "killed"},
   {"name": "child_drop_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "              row.block == nil,   // #2811: its place comes from its agent\n", "new": "", "expect": "killed"},
   {"name": "child_drag_lights_a_group", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "        guard !dragHints.groupless else { return }   // #2811: no light, no unfold\n", "new": "", "expect": "killed"},

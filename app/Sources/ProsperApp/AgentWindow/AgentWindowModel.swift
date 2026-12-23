@@ -320,9 +320,10 @@ enum AgentSidebar {
     }
 
     /// #2811: the title of a block's row under its agent, and of all that reads that row (the pane title, its switcher, a
-    /// layout's name): the alias a rename gave the session, else the block's own title, else the session's.
+    /// layout's name): the alias a rename gave the session, else the block's own title, else the session's. An alias that
+    /// is the harness title is no rename: DchCommand.parseListJSON fills an empty one with it (QA q1971).
     static func blockTitle(_ s: AgentSession) -> String {
-        guard s.alias.isEmpty, let own = s.block?.title, !own.isEmpty else { return s.title }
+        guard s.alias.isEmpty || s.alias == s.harness, let own = s.block?.title, !own.isEmpty else { return s.title }
         return own
     }
 

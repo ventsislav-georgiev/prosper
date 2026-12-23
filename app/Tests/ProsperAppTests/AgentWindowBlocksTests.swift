@@ -314,6 +314,20 @@ final class AgentWindowBlocksTests: XCTestCase {
         }
     }
 
+    /// QA q1971: dch's own list, where an empty alias is filled with the Claude or Codex session's name: no rename.
+    func testAHarnessNameIsNoRename() throws {
+        for (alias, title, want) in [("", "Changes", "Changes"), ("Mine", "Changes", "Mine"), ("", "", "Fix the build")] {
+            let json = """
+            [{"name":"view","alias":"\(alias)","harness":"Fix the build","activity_epoch":1,"state":"idle",
+              "block":{"type":"review","title":"\(title)","beside":"api"}}]
+            """
+            let row = try XCTUnwrap(DchCommand.parseListJSON(Data(json.utf8)).first)
+            let s = DchListMapping.session(row, dir: "/tmp/dch-test")
+            XCTAssertEqual(s.harness, "Fix the build")
+            XCTAssertEqual(rows(s, agent: d1.session("api", .idle)).last?.title, want, "alias '\(alias)', title '\(title)'")
+        }
+    }
+
     /// api (its block "view"), "alone" (a block with no listed agent) and an empty group, on a dch that sets groups.
     private func groupRig(on: Bool = true) -> (AgentWindowModel, AgentIslandStore) {
         let all = [d1.session("api", .idle), block("view", of: "api"), block("alone", of: "gone")].map { var s = $0; s.group = ""; s.groupManual = ""; return s }
