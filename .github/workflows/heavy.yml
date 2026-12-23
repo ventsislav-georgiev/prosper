@@ -118,8 +118,8 @@ jobs:
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5, restore half
         with:
           # Own key family: tests build debug, release.yml and cache-warm.yml build
-          # release, so their tree is no starting point. Saved on main, so later
-          # pushes hit it; the restore-key drops only the image version (#443).
+          # release, so their tree is no starting point. The restore-key drops the image
+          # version (#443) and so takes main's newest tree, which test.yml saves per push.
           # Split restore/save: the combined action saves only on a green job, so
           # every red run rebuilt cold (~4.5 min); the save step below runs always.
           path: app/.build
@@ -230,7 +230,9 @@ jobs:
         # mid-build would freeze a partial tree under the real key, and every
         # later run is then an exact hit that skips its own save. Shard 1 only: both
         # trees are the same build, and two saves would race for one key.
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped' }}
+        # Only when nothing at all was restored (#2841): test.yml keeps just two of these trees, and one more
+        # from every night would push the release tree out of the repo's 10 GB again.
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-matched-key == '' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5, save half
         with:
           path: app/.build
