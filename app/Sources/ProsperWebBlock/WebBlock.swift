@@ -6,6 +6,9 @@ import WebKit
 /// a WKWebView without one asks macOS to open what it cannot load in another app (WebKit, NavigationState.mm).
 @MainActor package final class WebBlockView: WKWebView {
     package let guardian: WebBlockGuard
+    /// #2820: the agent's hands.
+    package private(set) lazy var input = WebInput(self)
+    private var standIn: WebStandInWindow?, knowsFocus = false
 
     init(guardian: WebBlockGuard, configuration: WKWebViewConfiguration) {
         self.guardian = guardian
@@ -14,10 +17,59 @@ import WebKit
         uiDelegate = guardian
         allowsLinkPreview = false   // a preview loads the link in a view of its own
         isInspectable = false
+        let news = WebPageNews()
+        news.view = self
+        configuration.userContentController.addUserScript(WebPageNews.script)
+        configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "news")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: the keyboard (#2820)
+
+    /// The person uses the web view.
+    var hasKeyboard: Bool { (super.window?.firstResponder as? NSView)?.isDescendant(of: self) == true }
+
+    package override var window: NSWindow? { standIn ?? super.window }
+
+    /// Tells WebKit that it has focus while the first responder stays where it is, so the page gets focus and blur. Once,
+    /// until the person used the view and left it. True: call `told()` a little later.
+    func tell() -> Bool {
+        guard !knowsFocus, !hasKeyboard, let real = super.window else { return false }
+        let window = WebStandInWindow(for: self, in: real)
+        (standIn, knowsFocus) = (window, true)
+        _ = super.becomeFirstResponder()
+        window.saysKey = true
+        return true
+    }
+
+    func told() { standIn = nil }
+
+    package override func becomeFirstResponder() -> Bool {
+        standIn = nil
+        input.guards.restoreChain()   // from here on the keys are the person's
+        return super.becomeFirstResponder()
+    }
+
+    package override func resignFirstResponder() -> Bool {
+        knowsFocus = false
+        return super.resignFirstResponder()
+    }
+
+    package override func mouseDown(with event: NSEvent) { input.noted(event); super.mouseDown(with: event) }
+    package override func mouseUp(with event: NSEvent) { input.noted(event); super.mouseUp(with: event) }
+    package override func rightMouseDown(with event: NSEvent) { input.noted(event); super.rightMouseDown(with: event) }
+    package override func rightMouseUp(with event: NSEvent) { input.noted(event); super.rightMouseUp(with: event) }
+    package override func otherMouseDown(with event: NSEvent) { input.noted(event); super.otherMouseDown(with: event) }
+    package override func otherMouseUp(with event: NSEvent) { input.noted(event); super.otherMouseUp(with: event) }
+    package override func scrollWheel(with event: NSEvent) { input.noted(event); super.scrollWheel(with: event) }
+    package override func keyDown(with event: NSEvent) { input.noted(event); super.keyDown(with: event) }
+    /// AppKit offers a Command key to every view of the window, so only the one with the keyboard counts it.
+    package override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if hasKeyboard { input.noted(event) }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 /// #2793: one open block: a view, its store and the state the pane shows. Its kind never changes.
@@ -134,6 +186,11 @@ import WebKit
         settle(.failed(refused ? "blocked \(blockedHost ?? "a download")" : "the page could not be loaded (\(e.domain) \(e.code))"))
     }
 
+    /// The app loads a clicked link itself; its cancelled navigation answers nothing.
+    func replaced(by navigation: WKNavigation?) {
+        if newest != nil { newest = navigation }
+    }
+
     func blocked(_ url: URL?) {
         blockedHost = url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
     }
@@ -141,6 +198,7 @@ import WebKit
     func processEnded() {
         crashed = true
         committed = nil
+        view.input.processEnded()
         settle(.failed("the page crashed"))
     }
 }
@@ -164,7 +222,13 @@ import WebKit
     }
 
     /// Links, forms, scripts, redirects and frames. A page never moves the block to the other kind, and the target is
-    /// never handed to another view. Not checked yet: a clicked link to a host that an installed app claims (#2820).
+    /// never handed to another view.
+    ///
+    /// #2820: `.allow` lets macOS open an installed app that claims the host of a clicked link, instead of the page
+    /// (WebKit's NavigationState.mm tryInterceptNavigation; the public policies have no "but not in an app"). It asks when
+    /// the page moves to another host or wants a new window, never for a load the app starts. So such a link is loaded
+    /// here by the app, and a new window, which no page gets anyway, is refused before macOS is asked. Not covered: a
+    /// script or form that moves the page to another host.
     package func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                          decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
@@ -180,6 +244,14 @@ import WebKit
         guard WebAddress(url).kind == kind else {
             block?.blocked(url)
             return decisionHandler(.cancel)
+        }
+        guard let target = action.targetFrame else { return decisionHandler(.cancel) }
+        if target.isMainFrame, action.navigationType == .linkActivated, action.request.httpMethod == "GET",
+           url.flatMap(WebAddress.host(of:)) != webView.backForwardList.currentItem.flatMap({ WebAddress.host(of: $0.url) }) {
+            decisionHandler(.cancel)
+            let load = webView.load(action.request)
+            block?.replaced(by: load)
+            return
         }
         decisionHandler(.allow)
     }

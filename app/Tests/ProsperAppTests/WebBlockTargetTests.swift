@@ -5,9 +5,9 @@ import XCTest
 final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebPageScript.swift", "WebProxy.swift",
-                                "WebProxyAddress.swift", "WebProxyRequest.swift", "WebReader.swift", "WebReaderScript.swift",
-                                "WebRules.swift"]
+    private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebInput.swift", "WebInputGuards.swift",
+                                "WebPageScript.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
+                                "WebReader.swift", "WebReaderScript.swift", "WebRules.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [

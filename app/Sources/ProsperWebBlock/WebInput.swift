@@ -1,0 +1,261 @@
+import AppKit
+import WebKit
+
+package enum WebInputResult: Equatable, Sendable {
+    /// Every event was handed to the page. What the page made of it is the caller's to read.
+    case done
+    /// The person used the page within the last 3 s or still does, or another action runs. Nothing was sent.
+    case busy
+    /// The person began to use the page, or the caller was cancelled. `sent`: whole clicks, keys or characters.
+    case interrupted(sent: Int)
+    /// The block closed, its page crashed or another document came; nothing more was sent.
+    case gone
+    /// The page did not take a key within 2 s: it hangs. The guards stay until it did.
+    case unanswered(sent: Int)
+    case refused(String)
+}
+
+/// No Command, Control or Option key: the app's own menu would act on it.
+package enum WebKey: CaseIterable, Sendable {
+    case enter, tab, escape, backspace, left, right, up, down
+
+    var stroke: WebStroke {
+        switch self {
+        case .enter: .key(36, "\r", [])
+        case .tab: .key(48, "\t", [])
+        case .escape: .key(53, "\u{1b}", [])
+        case .backspace: .key(51, "\u{7f}", [])
+        case .left: .key(123, "\u{F702}", [.function, .numericPad])
+        case .right: .key(124, "\u{F703}", [.function, .numericPad])
+        case .up: .key(126, "\u{F700}", [.function, .numericPad])
+        case .down: .key(125, "\u{F701}", [.function, .numericPad])
+        }
+    }
+}
+
+enum WebStroke {
+    case key(UInt16, String, NSEvent.ModifierFlags)
+    case text(String)
+
+    /// US key codes: the index is the code, NUL stands for a key without a character here.
+    private static let plain = Array("asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\0 `")
+    private static let shifted = Array("ASDFHGZXCV\0BQWERYT!@#$^%+(&_*)}OU{IP\0LJ\"K:|<?NM>\0\0~")
+
+    /// A character no plain or shifted US key makes goes in as text, the way the character palette sends it.
+    init(_ c: Character) {
+        if c.isNewline { self = WebKey.enter.stroke }
+        else if c == "\t" { self = WebKey.tab.stroke }
+        else if c != "\0", let code = Self.plain.firstIndex(of: c) { self = .key(UInt16(code), String(c), []) }
+        else if c != "\0", let code = Self.shifted.firstIndex(of: c) { self = .key(UInt16(code), String(c), .shift) }
+        else { self = .text(String(c)) }
+    }
+}
+
+/// #2820: clicks, text and keys for one web view, which the person's keyboard never notices. The events go straight to
+/// the view, never through the window or the app, and WebInputGuards stops what WebKit sends back. One action at a time.
+@MainActor package final class WebInput {
+    static let limit = 16 * 1024, piece = 200, quiet: Duration = .seconds(3)
+
+    let guards = WebInputGuards()
+    var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
+    /// Every wait of an action.
+    var pause: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// The mouse buttons that are down: a menu can swallow the button's way up.
+    var buttons: () -> Int = { NSEvent.pressedMouseButtons }
+
+    private weak var view: WebBlockView?
+    private var running = false, crashed = false, sent = 0
+    /// Closing a block, or dropping it, takes it from the guardian.
+    private var ended: Bool { crashed || view?.guardian.block == nil }
+    private(set) var pressed = false
+    private var documents = 0, startDocuments = 0
+    /// The person's own events in this view.
+    private var events = 0, startEvents = 0, last: ContinuousClock.Instant?, held: Set<Int> = [], composing = false
+
+    init(_ view: WebBlockView) { self.view = view }
+
+    /// For the `makeFirstResponder` of a window that shows a block: false when WebKit asks for the keyboard on its own.
+    /// A web view must not refuse it itself: then the window becomes first responder and the person's keys go nowhere.
+    package static func mayTakeKeyboard(_ responder: NSResponder?, personAsked: Bool) -> Bool {
+        if personAsked { return true }
+        var view = responder as? NSView
+        while let v = view, !(v is WebBlockView) { view = v.superview }
+        return view == nil
+    }
+
+    // MARK: actions
+
+    /// `point` is in the view's own coordinates: from the top left, y down.
+    package func click(at point: NSPoint) async -> WebInputResult {
+        if let view, !(point.x.isFinite && point.y.isFinite && view.bounds.contains(point)) { return .refused("outside the page") }
+        return await act {
+            for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                if let stop = self.stopped() {
+                    if stop != .gone { self.release() }
+                    return stop
+                }
+                self.mouse(type, at: point)
+                self.pressed = type == .leftMouseDown
+                if type != .leftMouseUp { await self.pause(.milliseconds(20)) }
+            }
+            return .done
+        }
+    }
+
+    /// Text without key events. The caller checks first that the page has a focused element: otherwise the text is lost.
+    package func insert(_ text: String) async -> WebInputResult {
+        if text.utf8.count > Self.limit { return .refused("more than 16 KB") }
+        let all = Array(text)
+        return await act {
+            for start in stride(from: 0, to: all.count, by: Self.piece) {
+                if let stop = self.stopped() { return stop }
+                let part = all[start..<min(start + Self.piece, all.count)]
+                self.insertNow(String(part))
+                self.sent += part.count
+                await self.pause(.milliseconds(5))
+            }
+            return .done
+        }
+    }
+
+    package func press(_ key: WebKey) async -> WebInputResult { await act { await self.send([key.stroke]) } }
+
+    /// `asKeys`: a key down and up per letter, for a page that listens to keys.
+    package func type(_ text: String, asKeys: Bool) async -> WebInputResult {
+        guard asKeys else { return await insert(text) }
+        if text.utf8.count > Self.limit { return .refused("more than 16 KB") }
+        return await act { await self.send(text.map(WebStroke.init)) }
+    }
+
+    private func send(_ strokes: [WebStroke]) async -> WebInputResult {
+        for stroke in strokes {
+            if let stop = stopped() { return stop }
+            switch stroke {
+            case .text(let text): insertNow(text)
+            case .key(let code, let characters, let flags): key(code, characters, flags)
+            }
+            sent += 1
+            // One key at a time: what WebKit still queues could not be stopped any more.
+            var polls = 0
+            while !guards.answered {
+                if ended { return .gone }
+                if polls == 400 || Task.isCancelled { return .unanswered(sent: sent) }
+                polls += 1
+                await pause(.milliseconds(5))
+            }
+        }
+        return .done
+    }
+
+    // MARK: one action
+
+    private func act(_ steps: @MainActor () async -> WebInputResult) async -> WebInputResult {
+        if let no = begin() { return no }
+        defer {
+            running = false
+            guards.end()
+        }
+        if view?.tell() == true {
+            await pause(.milliseconds(80))   // WebKit reads the answer in a later turn; the measured time (#2793a)
+            view?.told()
+        }
+        return await steps()
+    }
+
+    private func begin() -> WebInputResult? {
+        guard !ended, let view else { return .gone }
+        if view.window == nil { return .refused("the page is in no window") }
+        held = held.filter { buttons() & (1 << $0) != 0 }
+        let recent = last.map { now() - $0 < Self.quiet } ?? false
+        if running || recent || !held.isEmpty || (composing && view.hasKeyboard) { return .busy }
+        (running, sent, startDocuments, startEvents) = (true, 0, documents, events)
+        guards.begin(view)
+        return nil
+    }
+
+    /// nil: the next step may go.
+    private func stopped() -> WebInputResult? {
+        if ended || view?.window == nil || documents != startDocuments { return .gone }
+        return events != startEvents || Task.isCancelled ? .interrupted(sent: sent) : nil
+    }
+
+    // MARK: events
+
+    private func mouse(_ type: NSEvent.EventType, at point: NSPoint) {
+        guard let view, let window = view.window,
+              let e = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                         eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0)
+        else { return }
+        guards.arm(view)
+        guards.sending = e
+        switch type {
+        case .leftMouseDown: view.mouseDown(with: e)
+        case .leftMouseUp: view.mouseUp(with: e)
+        default: view.mouseMoved(with: e)
+        }
+        guards.sending = nil
+    }
+
+    /// Lets the button go beside the page, so what was pressed is not clicked.
+    private func release() {
+        guard pressed else { return }
+        pressed = false
+        mouse(.leftMouseUp, at: NSPoint(x: -10, y: -10))
+    }
+
+    private func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags) {
+        guard let view, let window = view.window else { return }
+        guards.arm(view)
+        autoreleasepool {
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                 windowNumber: window.windowNumber, context: nil, characters: characters,
+                                 charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            }
+            guard let down = event(.keyDown), let up = event(.keyUp) else { return }
+            guards.sent.append(.init(down: down, up: up))
+            view.keyDown(with: down)
+            view.keyUp(with: up)
+        }
+    }
+
+    private func insertNow(_ text: String) {
+        guard let view else { return }
+        guards.arm(view)
+        (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    // MARK: from the view and the block
+
+    /// Before WebKit gets an event of this view. The agent's own do not count.
+    func noted(_ event: NSEvent) {
+        if guards.isMine(event) { return }
+        events += 1
+        last = now()
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: held.insert(max(0, min(event.buttonNumber, 31)))
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
+        default: break
+        }
+        release()   // first, or it would end the person's own press
+    }
+
+    func composition(_ on: Bool) {
+        composing = on
+        events += 1
+        last = now()
+    }
+
+    /// Another document is shown.
+    func documentChanged() {
+        documents += 1
+        composing = false
+    }
+
+    /// WebKit forgets its queue with the page process, so no event comes back.
+    func processEnded() {
+        crashed = true
+        guards.lift()
+    }
+}
