@@ -13,6 +13,10 @@
 /// Secret, so only `filled` is given: passwords, one-time codes, card fields, what is drawn as dots, and every input that was
 /// a password field when a call met it. A limit: one the page switched to text before the first call that met it reads as text.
 ///
+/// #2826: a checkbox or radio that is not shown itself is listed when one of its labels is: that is how most drawn
+/// switches are made, and a click on the label switches it, also when it is display:none. A known gap: a file, date,
+/// colour or text field or a list that is invisible under a drawn button stays out, label or not.
+///
 /// The page can notice a call: WebKit runs a script given to it as if the person had acted, so afterwards the page reads
 /// navigator.userActivation.hasBeenActive as true. Measured: isActive was never true for the page's own code after a call,
 /// and sound still did not start.
@@ -31,6 +35,7 @@ package enum WebReaderScript {
       const local = get(Element, 'localName'), space = get(Element, 'namespaceURI'), attribute = fn(Element, 'getAttribute');
       const shadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
       const rect = fn(Element, 'getBoundingClientRect'), rects = fn(Element, 'getClientRects');
+      const nearest = fn(Element, 'closest'), queryAll = fn(Element, 'querySelectorAll'), contains = fn(Node, 'contains');
       const query = fn(Element, 'querySelector'), scrollTo = fn(Element, 'scrollIntoView');
       const borderX = get(Element, 'clientLeft'), borderY = get(Element, 'clientTop');
       const offsetW = get(HTMLElement, 'offsetWidth'), offsetH = get(HTMLElement, 'offsetHeight'), editable = get(HTMLElement, 'isContentEditable');
@@ -47,6 +52,7 @@ package enum WebReaderScript {
       const at = (root, x, y) => of(root, r => fn(Document, 'elementFromPoint')(r, x, y), r => fn(ShadowRoot, 'elementFromPoint')(r, x, y));
       const byID = (root, id) => type(root) === 9 ? fn(Document, 'getElementById')(root, id)
         : type(root) === 11 ? fn(DocumentFragment, 'getElementById')(root, id) : null;
+      const labelsUnder = root => of(root, r => fn(Document, 'querySelectorAll')(r, 'label'), r => fn(ShadowRoot, 'querySelectorAll')(r, 'label'));
 
       // The HTML name, 'svg-a' for a link in a drawing, '' for the rest: an <input> made as SVG is not an input.
       const tag = el => {
@@ -101,6 +107,14 @@ package enum WebReaderScript {
       };
       const chain = el => { const out = []; for (let e = el; e; e = up(e)) out.push(e); return out; };
 
+      // Cut to nothing by its own clip or clip-path, as the usual "for screen readers only" styles do.
+      const isCut = s => {
+        const [t, r, b, l] = /^rect\((.*)\)$/.exec(s.clip)?.[1].split(/[, ]+/).map(parseFloat) ?? [];
+        const [c, d = c, e = c, f = d] = /^inset\(([\d.% a-z]+)/.exec(s.clipPath)?.[1].split('round')[0].trim().split(' ')
+          .map(k => k.endsWith('%') ? parseFloat(k) : 0) ?? [];
+        return (['absolute', 'fixed'].includes(s.position) && (r <= l || b <= t)) || c + e >= 100 || d + f >= 100;
+      };
+
       // null: neither it nor anything inside it is visible.
       const look = el => {
         const name = tag(el);
@@ -113,7 +127,43 @@ package enum WebReaderScript {
           visible: s.visibility === 'visible', shown: s.visibility === 'visible' && !empty,
           inline: s.display === 'inline' || s.display === 'contents', masked: s.webkitTextSecurity !== 'none',
           open: !(empty && (clips || name in documents)) && s.contentVisibility !== 'hidden' && !(name in documents && s.visibility !== 'visible'),
+          tiny: r.width <= 1 || r.height <= 1, away: () => (clips && (r.width <= 1 || r.height <= 1)) || isCut(s),
         };
+      };
+
+      // MARK: a checkbox or radio that only its label shows
+
+      const isBox = el => tag(el) === 'input' && ['checkbox', 'radio'].includes(inputType(el));
+      // Whether nothing around an element hides it. Kept for all it passes, so many boxes in one place cost one way up.
+      const reached = new Map();
+      const isReached = el => {
+        const met = [];
+        let ok = true;
+        for (let e = el; e && ok; e = up(e)) {
+          if (reached.has(e)) { ok = reached.get(e); break; }
+          met.push(e);
+          const p = up(e), seen = p && look(p);
+          if (p) ok = !!seen?.open && !seen.away() && !(closed(p) && summaryOf(p) !== e);
+        }
+        for (const e of met) reached.set(e, ok);
+        return ok;
+      };
+      const isSeen = (el, seen = look(el)) => !!seen?.shown && !seen.tiny && !seen.away() && isReached(el);
+      // Read once for a whole root: input.labels looks through all of it for each input.
+      const labelsOf = new Map();
+      const shownLabels = (el, hidden) => {
+        const root = rootOf(el);
+        let known = labelsOf.get(root);
+        if (!known) {
+          labelsOf.set(root, known = new Map());
+          let n = 0;
+          for (const label of labelsUnder(root)) {
+            if (++n % 64 === 0 && performance.now() - START > 400) { stopped = true; break; }
+            const c = tag(label) === 'label' ? controlOf(label) : null;
+            if (c) known.has(c) ? known.get(c).push(label) : known.set(c, [label]);
+          }
+        }
+        return (known.get(el) ?? []).slice(0, 10).filter(l => !(hidden && contains(hidden, l)) && isSeen(l));
       };
 
       const range = new Range();
@@ -136,9 +186,10 @@ package enum WebReaderScript {
           }
           meet(node);
           const seen = look(node);
-          if (!seen) return;
+          if (!seen) { on.unseen?.(node); return; }
           const token = on.enter(node, seen);
           if (token === false) return;
+          if (!seen.open) on.unseen?.(node);
           const [node1, list] = seen.open ? children(node) : [null, null];
           stack.push({node, seen, token, next: node1, list, i: 0});
         };
@@ -291,13 +342,25 @@ package enum WebReaderScript {
         };
         const blocks = [];   // the nearest element around that is not inline: a text's ref is that one
         walk(top(document), {
+          // The boxes in a hidden part whose label is outside it. No style or layout is asked for the rest of that part.
+          unseen: part => {
+            for (const el of isBox(part) ? [part] : queryAll(part, 'input[type=checkbox],input[type=radio]')) {
+              if (!spend()) break;
+              if (!isBox(el) || nearest(el, '[aria-hidden=true]') || !shownLabels(el, part).length) continue;
+              flush();
+              const {quiet: _, ...node} = describe(el, role(el), focused);
+              if (stopped && nodes.length < max) truncated = true;
+              if (stopped || !add(el, node, depth)) break;
+            }
+          },
           text: (piece, frame) => {
             if (quiet) return;
             if (frame) run ??= {el: blocks.at(-1) ?? frame.node, text: '', depth};
             if (run && run.text.length < 3000) run.text += piece;
           },
           enter: (el, seen) => {
-            const name = tag(el), own = seen.shown ? role(el) : '', r = quiet && own === 'image' ? '' : own;
+            const name = tag(el), shown = isBox(el) && !isSeen(el, seen) ? shownLabels(el).length > 0 : seen.shown;
+            const own = shown ? role(el) : '', r = quiet && own === 'image' ? '' : own;
             if (!seen.inline || r) flush();
             if (name === 'br' && run) run.text += ' ';
             const token = {block: !seen.inline, listed: false, quiet: false};
@@ -387,7 +450,11 @@ package enum WebReaderScript {
         return out;
       };
 
-      const probe = (el, around) => {
+      // What keeps a click from the label around it, besides controls: WebKit passes none on from these.
+      const stops = e => isClickable(e) || ['label', 'details'].includes(tag(e)) || has(e, 'usemap');
+
+      // asked: the box that was asked for, when el is its label. Then only a click that switches it and does nothing else will do.
+      const probe = (el, around, asked = el) => {
         const visible = around.every((e, i) => {
           const seen = look(e), inner = around[i - 1];
           return seen && (i === 0 ? seen.shown : seen.open && !(closed(e) && summaryOf(e) !== inner));
@@ -404,7 +471,7 @@ package enum WebReaderScript {
         const points = [...(role(el) ? [...middles, ...text] : [...text, ...middles]), ...spots.map(s => [inBox, ...s])];
         const found = (x, y) => {
           const v = visualViewport, k = v.scale;
-          return {state: 'found', kind: kind(el), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
+          return {state: 'found', kind: kind(asked), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
             pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
         };
         // A label and its control: a click on one is a click on the other. Not for a list or a slider: a label only focuses those.
@@ -415,7 +482,7 @@ package enum WebReaderScript {
           const x = r.x + r.width * fx, y = r.y + r.height * fy, there = hit(x, y);
           if (there && chain(there).includes(el)) {
             const way = chain(there), between = way.slice(0, way.indexOf(el));
-            const inner = between.find(e => isControl(e) && !same(e)), clickable = between.find(isClickable);
+            const inner = between.find(e => isControl(e) && !same(e)) ?? (asked === el ? null : between.find(stops)), clickable = between.find(isClickable);
             if (!inner && !clickable) return found(x, y);
             // A click on something clickable inside a link or button still does what the link or button does, and wrappers
             // like that are common. A mere clickable has no action of its own to count on: the inner one may be another.
@@ -433,7 +500,10 @@ package enum WebReaderScript {
         // Named by the nearest thing around the hit that has a role and is not also around the element.
         const own = chain(over).filter(e => !around.includes(e));
         const dialog = e => tag(e) === 'dialog' || ['dialog', 'alertdialog'].includes(attr(e, 'role'));
-        const thing = control ?? own.find(e => role(e) || dialog(e)) ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : tag(thing) in documents ? 'frame' : 'other');
+        // The control of a label that is in the way; not when that is the one asked for.
+        const other = e => { const c = labelled(e); return c === el || c === asked ? null : c; };
+        const near = own.find(e => role(e) || other(e) || dialog(e));
+        const thing = control ?? (near && other(near)) ?? near ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : tag(thing) in documents ? 'frame' : 'other');
         return {state: 'covered', role: r, label: named(thing, r, content(thing).text)};
       };
 
@@ -446,11 +516,29 @@ package enum WebReaderScript {
       meet(el);
       const frame = around.findIndex((e, i) => i > 0 && tag(e) in documents);
       if (frame > 0 && around.slice(frame).some(turns)) return JSON.stringify({state: 'turned'});
-      let place = probe(el, around);
-      if (scroll && place.state !== 'found') {
-        scrollTo(el, {block: 'center', inline: 'center', behavior: 'instant'});
-        place = probe(el, around);
-      }
+      // The first that gives a point; else the first that is covered.
+      const best = list => {
+        let place = {state: 'hidden'};
+        for (const e of list) {
+          const p = probe(e, chain(e), el);
+          if (p.state === 'found') return p;
+          if (place.state === 'hidden') place = p;
+        }
+        return place;
+      };
+      const find = list => {
+        let place = best(list);
+        for (const e of scroll ? list : []) {
+          if (place.state === 'found') break;
+          scrollTo(e, {block: 'center', inline: 'center', behavior: 'instant'});
+          place = best(list);
+        }
+        return place;
+      };
+      const drawnBy = isBox(el) && !isSeen(el) ? shownLabels(el) : [];
+      let place = find(drawnBy.length ? drawnBy : [el]);
+      // One that has a box, but where nobody can get to: far left of the page, or cut off by what is around it.
+      if (place.state === 'hidden' && isBox(el) && !drawnBy.length) place = find(shownLabels(el));
       return JSON.stringify(place);
     } catch { return 'failed'; }
     """#

@@ -126,6 +126,48 @@ import XCTest
         ])
     }
 
+    /// #2826: a box that is not shown itself is listed as a shown one is, when a label of it is shown.
+    func testABoxThatOnlyItsLabelShows() async throws {
+        let forReaders = "style='position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)'"
+        try await check([
+            ("<label><input type=checkbox checked>Wifi</label>", ["checkbox 'Wifi' checked", "text text=Wifi"]),
+            ("<label><input type=checkbox checked style='opacity:0'>Wifi</label>", ["checkbox 'Wifi' checked", "text text=Wifi"]),
+            ("<label>Wifi <input type=checkbox role=switch \(forReaders)></label>", ["text text=Wifi", "switch 'Wifi' not-checked"]),
+            ("<label><input type=checkbox disabled style='display:none'>Wifi</label>", ["checkbox 'Wifi' not-checked disabled", "text text=Wifi"]),
+            ("One <input type=checkbox id=a1 style='visibility:hidden'> two <label for=a1>three</label>", ["text text=One", "checkbox 'three' not-checked", "text text=two three"]),
+            ("<label for=a2>Far</label><div style='display:none'><b>no</b><input type=checkbox id=a2 checked><input type=checkbox></div><button>End</button>",
+             ["text text=Far", "checkbox 'Far' checked", "button 'End'"]),
+            ("<input type=radio name=r id=a3 checked style='opacity:0'><label for=a3>A</label><input type=radio name=r id=a4 style='opacity:0'><label for=a4>B</label>",
+             ["radio 'A' checked", "text text=A", "radio 'B' not-checked", "text text=B"]),
+            ("<label style='position:relative;display:inline-block;width:60px;height:34px'><input type=checkbox style='opacity:0;width:0;height:0'></label>", ["checkbox not-checked"]),
+            // Hidden with its label, without one, or left out for all readers by the page.
+            ("<div style='display:none'><input type=checkbox id=b1><label for=b1>Pin</label></div>", []),
+            ("<div style='opacity:0'><label><input type=checkbox>Pin</label></div>", []),
+            ("<div style='height:0;overflow:hidden'><label><input type=checkbox>Pin</label></div>", []),
+            ("<details><summary>More</summary><label><input type=checkbox style='opacity:0'>Pin</label></details>", ["button 'More' not-expanded"]),
+            ("<input type=checkbox id=b2 style='display:none'><label for=b2 style='display:none'>Pin</label>", []),
+            ("<input type=checkbox id=b3 style='display:none'><details><summary>More</summary><label for=b3>Pin</label></details>", ["button 'More' not-expanded"]),
+            ("<input type=checkbox id=b4 style='display:none'><label for=b4 \(forReaders)>Pin</label>", ["text text=Pin"]),
+            ("<input type=checkbox id=b5 style='display:none'><div \(forReaders)><label for=b5>Pin</label></div>", ["text text=Pin"]),
+            ("<input type=checkbox id=b6 style='display:none'><div style='opacity:0'><p><label for=b6>Pin</label></p></div>", []),
+            ("<input type=checkbox aria-label=Pin style='opacity:0'><input type=checkbox aria-label=Pin \(forReaders)>", []),
+            ("<label><input type=checkbox aria-hidden=true style='opacity:0'>Pin</label>", ["text text=Pin"]),
+            // The known gap.
+            ("<label><input type=file style='display:none'>Upload</label>", ["text text=Upload"]),
+            ("<label><input style='opacity:0'>Name</label>", ["text text=Name"]),
+            ("<label><select style='opacity:0'><option>1</select>Size</label>", ["text text=Size"]),
+        ])
+    }
+
+    /// Hidden boxes cost next to nothing, and do not use up the bound on the work.
+    func testAPageWithManyHiddenBoxes() async throws {
+        let p = try await page("<div id=d style='display:none'></div><input type=checkbox id=c style='opacity:0'><label for=c>Last</label>")
+        await run(p, "d.innerHTML='<label><input type=checkbox>x</label>'.repeat(10000)+'<i></i>'.repeat(90000)")
+        let s = try await taken(p)
+        XCTAssertEqual(s.nodes.map(Self.line), ["checkbox 'Last' not-checked", "text text=Last"])
+        XCTAssertFalse(s.truncated)
+    }
+
     func testWhatIsDrawnAsDotsIsNotRead() async throws {
         let dots = "style='-webkit-text-security:disc'"
         try await check([

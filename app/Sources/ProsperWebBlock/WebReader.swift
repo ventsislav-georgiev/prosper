@@ -40,7 +40,8 @@ package enum WebElementKind: String, Codable, Sendable {
 
 package enum WebLocation: Equatable, Sendable {
     /// Both in the view's coordinates. `point` hits the element, something inside it, or the label or control that
-    /// belongs to it; the middle of `rect` may not.
+    /// belongs to it; the middle of `rect` may not. For a checkbox or radio that only its label shows, `rect` is the
+    /// box of that label and `point` is on it.
     case found(rect: CGRect, point: CGPoint, kind: WebElementKind)
     case replaced
     case covered(role: String, label: String)

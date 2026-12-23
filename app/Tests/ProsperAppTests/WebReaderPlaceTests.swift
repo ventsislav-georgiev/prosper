@@ -239,21 +239,116 @@ import XCTest
             (card("<button disabled \(all)>Off</button>"), "covered: button Off"),
             (card("<div contenteditable aria-label=Note \(all)></div>"), "covered: textbox Note"),
         ]
+        try await clicks(rows, site) { node, name in node.label == name || node.text == name }
+    }
+
+    private func clicks(_ rows: [(String, String)], _ site: WebTestSite = WebTestSite(), _ asked: (WebNode, String) -> Bool) async throws {
         let p = try await page("<script>let done=new Set();const did=n=>{done.add(n);return false}</script>" + rows.enumerated().map {
             "<div style='position:relative;width:300px;height:100px'>\($0.element.0.replacingOccurrences(of: "=X", with: "=x\($0.offset)").replacingOccurrences(of: ">X", with: ">x\($0.offset)"))</div>"
         }.joined(), site: site)
         let s = try await taken(p, max: 2000)
         for (i, row) in rows.enumerated() {
-            guard let ref = s.nodes.first(where: { $0.label == "x\(i)" || $0.text == "x\(i)" })?.ref else { XCTFail("not listed: \(row.0)"); continue }
+            guard let ref = s.nodes.first(where: { asked($0, "x\(i)") })?.ref else { XCTFail("not listed: \(row.0)"); continue }
             let got: String
             switch await p.reader.locate(ref) {
             case .found(_, let q, _):
-                got = "found: " + (await js(p.view, "(()=>{done.clear();document.elementFromPoint(\(q.x),\(q.y)).click();return [...done].sort().join(' ')})()"))
+                got = "found: " + (await js(p.view, """
+                (()=>{done.clear();const x=\(q.x),y=\(q.y);let e=document.elementFromPoint(x,y);
+                for(let r=e.shadowRoot;r;r=e.shadowRoot){const n=r.elementFromPoint(x,y);if(!n||n===e)break;e=n}
+                e.click();return [...done].sort().join(' ')})()
+                """))
             case .covered(let role, let label): got = "covered: \(role) \(label)"
             case let other: got = "\(other)"
             }
             XCTAssertEqual(got, row.1, row.0)
         }
+    }
+
+    /// #2826: boxes that are not shown themselves, on copies of the usual patterns. "found: box" is a click that switches the
+    /// box and does nothing else.
+    func testAClickAtThePointSwitchesADrawnBox() async throws {
+        let full = "position:absolute;box-sizing:border-box;margin:0;left:0;top:0;width:100%;height:100%;", all = "style='\(full)'"
+        let forReaders = "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0;"
+        func box(_ id: String, _ style: String, _ more: String = "", type: String = "checkbox", did: String = "box") -> String {
+            "<input type=\(type) id=\(id) style='\(style)' onchange=\"did('\(did)')\" \(more)>"
+        }
+        func act(_ name: String) -> String { "onclick=\"did('\(name)')\"" }
+        let track = "<div style='width:44px;height:24px;background:#0a0'></div>", gone = "display:none"
+        let rows: [(String, String)] = [
+            // Bootstrap's switch is the input itself, drawn by its own style.
+            ("<div style='padding-left:40px'>" + box("d0", "appearance:none;width:32px;height:16px;border:1px solid;margin-left:-40px", "role=switch") + "<label for=d0>X</label></div>", "found: box"),
+            // Under a drawn track, with no size of its own.
+            ("<label style='position:relative;display:inline-block;width:60px;height:34px'>" + box("d1", "opacity:0;width:0;height:0", "aria-label=X") + "<span style='\(full)background:#0a0'></span></label>", "found: box"),
+            // Material: over the drawing, the label beside it, and all of it in the label.
+            ("<div style='position:relative;width:40px;height:40px'>" + box("d2", full + "opacity:0") + "<div style='\(full)background:#0a0;pointer-events:none'></div></div><label for=d2>X</label>", "found: box"),
+            ("<label style='position:relative;display:block;width:200px;height:40px'>X" + box("d3", full + "opacity:0") + "</label>", "found: box"),
+            // Tailwind.
+            ("<label style='position:relative;display:inline-flex'>" + box("d4", forReaders) + track + "<span>X</span></label>", "found: box"),
+            ("<label for=d5>X</label><div style='height:50px'></div><div>" + box("d5", forReaders) + "</div>", "found: box"),
+            // Radios: the second is chosen, the first is let go without a change event.
+            (box("d6", forReaders, "name=g checked", type: "radio", did: "one") + "<label for=d6>One</label> "
+                + box("d6b", forReaders, "name=g", type: "radio", did: "two") + "<label for=d6b>X</label>", "found: two"),
+            ("<label>" + box("d7", gone) + "X</label>", "found: box"),
+            ("<label>" + box("d8", "visibility:hidden") + "X</label>", "found: box"),
+            // Hidden by a wrapper.
+            ("<span style='opacity:0'>" + box("d9", "") + "</span><label for=d9>X</label>", "found: box"),
+            ("<div style='display:none'><p>" + box("d10", "") + "</p></div><label for=d10>X</label>", "found: box"),
+            ("<div style='height:0;overflow:hidden'>" + box("d11", "") + "</div><label for=d11>X</label>", "found: box"),
+            ("<div style='\(forReaders)'>" + box("d12", "") + "</div><label for=d12>X</label>", "found: box"),
+            // Cut away at its full size, under something else; and moved off the page.
+            (box("d13", "position:absolute;left:0;top:40px;clip-path:inset(50%)") + "<div role=dialog aria-label=Over style='position:absolute;left:0;top:30px;width:60px;height:60px'></div><label for=d13>X</label>", "found: box"),
+            (box("d14", "position:absolute;left:0;top:40px;clip:rect(0,0,0,0)") + "<div role=dialog aria-label=Over style='position:absolute;left:0;top:30px;width:60px;height:60px'></div><label for=d14>X</label>", "found: box"),
+            (box("d15", "position:absolute;left:-9999px") + "<label for=d15>X</label>", "found: box"),
+            ("<label>" + box("d16", gone, "disabled") + "X</label>", "found: "),
+            ("<div id=root></div><script>root.attachShadow({mode:'open'}).innerHTML=`<label>" + box("d17", gone) + "X</label>`</script>", "found: box"),
+            // Not on a link or a part that reacts to clicks itself.
+            ("<label style='display:inline-block'>X <a href='#' \(act("link"))>the long terms of use</a> ok" + box("d18", gone) + "</label>", "found: box"),
+            ("<label \(all)>" + box("d19", gone, "aria-label=X") + "<a href='#' \(act("link")) \(all)>Terms</a></label>", "covered: link Terms"),
+            ("<label \(all)>" + box("d20", gone, "aria-label=X") + "<span \(act("inner")) \(all)>Remove</span></label>", "covered: clickable Remove"),
+            ("<label \(all)>" + box("d21", gone, "aria-label=X") + "<label id=plain for=none \(all)>Plain</label></label>", "covered: other Plain"),
+            ("<label \(all)>" + box("d22", gone, "aria-label=X") + "<details id=open open \(all)><summary style='display:none'></summary>Words</details></label>", "covered: other Words"),
+            // The first label is full of a link, the second is good.
+            (box("d23", gone, "aria-label=X") + "<label for=d23><a href='#' \(act("link"))>Terms</a></label><br><label for=d23>Yes</label>", "found: box"),
+            // Something over the label.
+            (box("d24", gone, "aria-label=X") + "<label for=d24>Yes</label>" + box("d24b", gone) + "<label for=d24b \(all)>Other</label>", "covered: checkbox Other"),
+            (box("d25", gone, "aria-label=X") + "<label for=d25>Yes</label><div role=dialog aria-label=Cookies \(all)></div>", "covered: dialog Cookies"),
+            // Another control's label over a shown element.
+            ("<button aria-label=X>b</button>" + box("d26", "") + "<label for=d26 \(all)>Delete</label>", "covered: checkbox Delete"),
+        ]
+        try await clicks(rows) { node, name in
+            (["checkbox", "radio", "switch"].contains(node.role) || node.role == "button") && (node.label == name || node.label?.hasPrefix(name + " ") == true)
+        }
+        // Why a label or details inside the label is no good place: WebKit does not pass such a click on.
+        let p = try await page("<label>" + box("i", gone).replacingOccurrences(of: "did('box')", with: "document.title='on'")
+            + "<label id=a for=none>a</label><details open><summary>s</summary><b id=b>b</b></details><b id=c>c</b></label>")
+        for (id, title) in [("a", "page"), ("b", "page"), ("c", "on")] {
+            let got = await js(p.view, "(\(id).click(),document.title)")
+            XCTAssertEqual(got, title, id)
+        }
+    }
+
+    func testTheRectOfADrawnBoxIsItsLabelsBox() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html("<input type=checkbox id=i style='display:none'><label for=i style='position:absolute;left:50px;top:40px;width:100px;height:30px'>Wifi</label>"))
+        let p = try await page("<iframe id=f src=/inner style='position:absolute;left:10px;top:20px;width:300px;height:200px;border:0;transform-origin:0 0;transform:scale(.5)'></iframe>", site: site)
+        let s = try await taken(p), box = try XCTUnwrap(s.nodes.first { $0.role == "checkbox" }?.ref)
+        let place = try found(await p.reader.locate(box))
+        XCTAssertEqual(place.rect, CGRect(x: 35, y: 40, width: 50, height: 15))
+        XCTAssertTrue(place.rect.contains(place.point), "\(place.point)")
+        XCTAssertEqual(place.kind, .toggle)
+        await run(p, "f.style.transform='rotate(180deg)'")
+        var other = await p.reader.locate(box)
+        XCTAssertEqual(other, .turned)
+        await run(p, "f.style.transform='';frames[0].document.querySelector('label').style.display='none'")
+        other = await p.reader.locate(box)
+        XCTAssertEqual(other, .hidden)
+    }
+
+    func testItScrollsToTheLabelOfADrawnBox() async throws {
+        let p = try await page("<input type=checkbox id=c style='display:none'><div style='height:5000px'></div><label for=c>Far</label><div style='height:5000px'></div>")
+        let s = try await taken(p), box = try XCTUnwrap(s.nodes.first { $0.role == "checkbox" }?.ref)
+        let place = try found(await p.reader.locate(box))
+        XCTAssertTrue(p.view.bounds.contains(place.point), "\(place.point)")
     }
 
     func testCoveredPartlyCoveredAndHidden() async throws {
