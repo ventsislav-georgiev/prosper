@@ -188,11 +188,11 @@ enum WebStroke {
             }
             sent += 1
             // One key at a time: what WebKit still queues could not be stopped any more.
-            var polls = 0
+            // By the clock: on a busy Mac 400 waits of 5 ms took more than 5 s.
+            let end = ContinuousClock.now + .seconds(2)
             while !guards.answered {
                 if ended { return .gone }
-                if polls == 400 || Task.isCancelled { return .unanswered(sent: sent) }
-                polls += 1
+                if ContinuousClock.now >= end || Task.isCancelled { return .unanswered(sent: sent) }
                 await pause(.milliseconds(5))
             }
             if ended { return .gone }   // closing can end the wait
