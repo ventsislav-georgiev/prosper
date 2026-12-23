@@ -448,14 +448,15 @@ final class WebProxyTests: XCTestCase {
         try await gone(r)
     }
 
-    /// Three times the limit in all; then it stops reading.
+    /// Three times the limit in all; then it stops reading. 1 MB at a time: the proxy sees it only once per half receive
+    /// buffer, up to 2 MB.
     func testAFarEndThatReadsSlowlyIsNotCut() async throws {
         let r = try await rig { $0.stuckWrite = 0.8 }
         let (c, s) = try await tunnel(r)
-        c.send(Data(count: 20 << 20))
+        c.send(Data(count: 40 << 20))
         for _ in 0..<12 {
-            let got = await s.read(256 << 10)
-            XCTAssertEqual(got.count, 256 << 10)
+            let got = await s.read(1 << 20)
+            XCTAssertEqual(got.count, 1 << 20)
             try await pause(0.2)
         }
         XCTAssertEqual(r.proxy.openConnections, 1)

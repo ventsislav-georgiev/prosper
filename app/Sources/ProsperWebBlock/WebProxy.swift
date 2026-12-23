@@ -22,6 +22,11 @@ package final class WebProxy: Sendable {
         package var halfOpen = 30.0
         /// The longest time without a byte, either way, while the far end does not take a write. The page's end has no such
         /// limit: a paused video stops reading for as long as the person likes.
+        ///
+        /// A far end that reads slowly shows it only in steps of about half its receive buffer, because it tells of free
+        /// room no sooner (measured with a Mac at the far end: 640 KB by default, 2 MB with a 4 MB buffer). So one that reads
+        /// less than 5 to 17 KB/s is cut here too, and with one end over, less than 21 to 69 KB/s (`halfOpen`). A slow
+        /// network is not: there each packet that arrives counts.
         package var stuckWrite = 120.0
         package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, addresses = 8
         package init() {}
