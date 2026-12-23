@@ -1820,8 +1820,10 @@ struct DchControlOps: Sendable {
     /// pin's line after its argument (a forget's after the record's name): all read under
     /// `name`. A failed line is the result even when an ok one follows it (answer(named:)
     /// reads the last), so a partial run never reads as done; an unpin's not_found is no failure.
+    /// #2813: a cancelled job that did not answer for every target reads cancelled, whatever it did answer.
     static func edited(_ r: DchActionResult, _ targets: [String], to name: String, _ verb: AgentIsland.Verb) -> DchActionResult {
         var r = targets.reduce(r) { renamed($0, $1, to: name) }
+        if r.stopped, r.json.filter({ $0.name == name && $0.isFinal }).count < targets.count { r.json = [] }
         if let f = r.json.first(where: { $0.name == name && $0.isFinal && $0.failed && !AgentIsland.unpinGone($0, verb) }) {
             r.json = [f]
         }
@@ -2101,11 +2103,12 @@ struct DchControlOps: Sendable {
     }
 
     /// Every job's output as one: the first non-zero exit, lines in job order.
-    /// #750 (QA #576 INFO-3): the sessions a Kill ended in any of them.
+    /// #750 (QA #576 INFO-3): the sessions a Kill ended in any of them. #2813: the first cancelled job's cause.
     /// ponytail: by name, so a killed name also failing in another dir reads killed there; key by dir if that matters.
     static func merged(_ rs: [DchActionResult]) -> DchActionResult {
         DchActionResult(status: rs.first { $0.status != 0 }?.status ?? 0, json: rs.flatMap(\.json),
-                        text: rs.flatMap(\.text), stopped: rs.contains { $0.stopped }, killed: Set(rs.flatMap(\.killed)))
+                        text: rs.flatMap(\.text), stopped: rs.contains { $0.stopped },
+                        cancelledBy: rs.first { $0.stopped }?.cancelledBy, killed: Set(rs.flatMap(\.killed)))
     }
 
     /// QA #462 H1: a result that leaves the session done: ok, or a skip with no
@@ -2118,7 +2121,7 @@ struct DchControlOps: Sendable {
     /// AgentIsland.rowText reads it; no result is ok only on exit 0. All ok: ok
     /// {"names"} in request order (a revive's under its `as` name). Else one error,
     /// "<name>: <rowText>" per failed name joined by "; " (a cancelled job's names
-    /// carry rowText's cancelled text).
+    /// carry rowText's cancelled text; #2813: but those dch gave a result for before its exit read it).
     /// #719: an unpin dch finds nothing for (1.28.2's not_found) is ok: the record went.
     /// `record`: a revive's, for the by-hand hint's CLAUDE_CONFIG_DIR.
     /// #861: a revive that came back withdrawn or draft_left is ok under its `as` name, its
@@ -2128,10 +2131,10 @@ struct DchControlOps: Sendable {
     static func answer(named: [(String, DchActionResult)], _ verb: AgentIsland.Verb, record: DchHistoryRecord? = nil) -> Data {
         var ok: [String] = [], lines: [String] = [], failed = false
         for (n, r) in named {
-            let last = r.json.last { $0.name == n && ($0.isFinal || $0.isMaster) }
-            let unsent = !r.stopped && last.map { AgentIsland.resumedUnsent($0, verb) } == true
+            let last = AgentIsland.lastResult(r, n, verb)
+            let unsent = last.map { AgentIsland.resumedUnsent($0, verb) } == true
             let killed = AgentIsland.killedHere(r, n)
-            if killed || unsent || !r.stopped && last.map({ isOK($0) || AgentIsland.unpinGone($0, verb) }) ?? (r.status == 0) {
+            if killed || unsent || last.map({ isOK($0) || AgentIsland.unpinGone($0, verb) }) ?? (!r.stopped && r.status == 0) {
                 ok.append(last?.revivedAs.flatMap { $0.isEmpty ? nil : $0 } ?? n)
                 if !unsent && !killed { continue }
             } else {

@@ -126,12 +126,14 @@ extension DchJSONLine {
 
 /// One finished long verb. `json`: its NDJSON objects in order; `text`: every
 /// other non-empty line, trimmed (stderr's human text; all of --spawn's).
-/// `stopped`: the bound expired and the runner sent its one SIGTERM.
+/// `stopped`: the runner cancelled the job and sent its one SIGTERM; `cancelledBy`: what for.
 struct DchActionResult: Equatable, Sendable {
     let status: Int32
     var json: [DchJSONLine] = []
     var text: [String] = []
     var stopped = false
+    /// #2813: what ended a `stopped` job, set by the runner; the first cause stays.
+    var cancelledBy: DchCancelCause?
     /// #750 (QA #576 INFO-2): a dir-wide Stop's or Restart's: the sessions a Kill ended (dch
     /// said "killed: ") while it ran, set by the runner. Their failed lines read "killed".
     var killed: Set<String> = []
@@ -139,6 +141,11 @@ struct DchActionResult: Equatable, Sendable {
     var line: String { text.last ?? "" }
     /// QA #449 L1: the reason behind a failure no result names.
     var dchLine: String? { text.last { $0.hasPrefix("dch: ") } }
+}
+
+/// #2813: why DchActionRunner cancelled a job, each limit with the seconds that applied to it.
+enum DchCancelCause: Equatable, Sendable {
+    case silence(TimeInterval), ceiling(TimeInterval), asked
 }
 
 extension AgentIsland {
@@ -790,21 +797,56 @@ extension AgentIsland {
         r.dchLine.map { "failed: \($0)" } ?? "failed (exit \(r.status))"
     }
 
+    /// #2813: the one text of a job the runner cancelled (`r.stopped`): the limit that ended it, then `counts`, if any.
+    /// `minutes`: the verb's silence limit, for a result that carries no cause.
+    static func cancelledText(_ what: String, _ r: DchActionResult, minutes: Int, counts: String = "") -> String {
+        let why = switch r.cancelledBy {
+        case .silence(let s): ": no answer in \(Int(s / 60))m"
+        case .ceiling(let s): " after \(Int(s / 3600)) h"
+        case .asked: ""
+        case nil: ": no answer in \(minutes)m"
+        }
+        return "\(what) cancelled\(why)" + (counts.isEmpty ? "" : ": \(counts)")
+    }
+
+    /// `name`'s last result (for --restart the agent's, else the master pass's). #2813: a cancelled job's counts only when
+    /// it ended the session's part: not `wasInterrupted`, and no master pass that went well, as the agent's comes after it.
+    static func lastResult(_ r: DchActionResult, _ name: String, _ verb: Verb) -> DchJSONLine? {
+        let last = r.json.last { $0.name == name && ($0.isFinal || $0.isMaster) }
+        guard r.stopped, let o = last else { return last }
+        return wasInterrupted(o, verb) || (o.isMaster && !o.failed) ? nil : o
+    }
+
+    /// #2813: the job's SIGTERM cut this session short: result "interrupted", or a revive's "failed" with that reason,
+    /// unless its Claude is back and only the resume message was cut.
+    static func wasInterrupted(_ o: DchJSONLine, _ verb: Verb) -> Bool {
+        o.result == "interrupted" || (o.failed && o.reason == "interrupted" && !resumedUnsent(o, verb))
+    }
+
+    /// #2813: a cancelled job's results without the sessions its SIGTERM interrupted: they did not fail.
+    static func withoutInterrupted(_ r: DchActionResult, _ verb: Verb) -> DchActionResult {
+        guard r.stopped else { return r }
+        var r = r
+        r.json.removeAll { wasInterrupted($0, verb) }
+        return r
+    }
+
     /// A one-row job's text: its last result for `name` (for --restart the
     /// agent's, else the master pass's), else the exit.
     /// QA #453 L2: a failed master pass reads dch's "dch: " line (its detail only points at stderr).
     /// QA #453 L3: a Resume that did not start reads its exec line, "dch: <as>: …", as spawnText does.
     /// #584: a Message with no line for its name failed, whatever the exit.
+    /// #2813: a cancelled job's row reads the result dch gave before its exit; none, or an interrupted one: cancelled.
     static func rowText(_ r: DchActionResult, name: String, _ verb: Verb) -> String {
         // #991 (QA #579 INFO-3): a Kill ended the session while the job ran: it reads killed, as the row does.
         if killedHere(r, name) { return killedText }
-        if r.stopped { return "\(verb.rawValue) cancelled: no answer in \(verb.minutes)m" }
-        if let f = r.json.last(where: { $0.name == name && ($0.isFinal || $0.isMaster) }) {
+        if let f = lastResult(r, name, verb) {
             let started = f.revivedAs.flatMap { $0.isEmpty ? nil : $0 } ?? f.name
             let exec = f.isFinal && f.reason == "not_started" && nameRefusal(f, verb) == nil
                 ? r.text.last { $0.hasPrefix("dch: \(started): ") } : nil
             return (f.isMaster && f.failed ? r.dchLine : exec).map { "\(verb.rawValue) failed: \($0)" } ?? finalText(f, verb)
         }
+        if r.stopped { return cancelledText(verb.rawValue, r, minutes: verb.minutes) }
         return r.status == 0 && verb != .message ? verb.done : "\(verb.rawValue) \(failedText(r))"
     }
 
@@ -816,26 +858,27 @@ extension AgentIsland {
     /// Restart all's one line: the masters moved to this dch, the agents
     /// restarted, failed, waiting on a question (#2802: `needsInput`) and skipped (not_claude and current are no skip), else
     /// "all agents current". A non-zero exit no result explains reads as failed.
+    /// #2813: a cancelled one says so, then the counts of the results that arrived (interrupted sessions left out).
     static func restartAllSummary(_ r: DchActionResult) -> String {
-        if r.stopped { return "Restart all cancelled: no answer in \(Verb.restart.minutes)m" }
-        let cut = cutByKill(r), killed = cut.killed, r = cut.rest   // #750 (QA #576 INFO-3)
+        let cut = cutByKill(r), killed = cut.killed, r = withoutInterrupted(cut.rest, .restart)   // #750 (QA #576 INFO-3)
         let masters = r.json.filter(\.isMaster), agents = r.json.filter(\.isFinal), all = masters + agents
         let moved = masters.filter { $0.result == "ok" }
         let restarted = agents.filter { $0.result == "ok" }.count
         let asks = agents.filter { needsInput($0, .restart) }.count
         let failed = all.filter { $0.failed && !needsInput($0, .restart) }.count
         let skipped = all.filter { $0.result == "skipped" && !needsInput($0, .restart) && !["not_claude", "current"].contains($0.reason ?? "") }.count
-        let other = r.status != 0 && failed + killed + asks == 0 ? failedText(r) : nil
-        guard !moved.isEmpty || restarted + killed + failed + asks > 0 else {
+        let other = r.status != 0 && !r.stopped && failed + killed + asks == 0 ? failedText(r) : nil
+        guard r.stopped || !moved.isEmpty || restarted + killed + failed + asks > 0 else {
             if let other { return "Restart all \(other)" }
             return "all agents current" + (skipped > 0 ? " (\(skipped) skipped)" : "")
         }
         let dch = moved.last?.detail.flatMap { $0.isEmpty ? nil : $0 } ?? "restarted"
-        return [moved.isEmpty ? nil : "\(moved.count) session\(moved.count == 1 ? "" : "s") \(dch)",
+        let line = [moved.isEmpty ? nil : "\(moved.count) session\(moved.count == 1 ? "" : "s") \(dch)",
                 restarted > 0 ? "\(restarted) agent\(restarted == 1 ? "" : "s") restarted" : nil,
                 killed > 0 ? "\(killed) ended" : nil, failed > 0 ? "\(failed) failed" : nil,
                 asks > 0 ? "\(asks) \(needInput(asks))" : nil, skipped > 0 ? "\(skipped) skipped" : nil, other]
             .compactMap { $0 }.joined(separator: ", ")
+        return r.stopped ? cancelledText("Restart all", r, minutes: Verb.restart.minutes, counts: line) : line
     }
 
     /// #2802: a session dch left alone because a prompt there (a folder trust, a model switch, any dialog) waits for the
@@ -852,9 +895,10 @@ extension AgentIsland {
     /// #749 (QA #572 INFO-R5): a failed session a Kill ended (`r.killed`) counts as "killed".
     /// #861: a revive whose message was not sent (`resumedUnsent`) counts as resumed, and says so.
     /// #886 (QA #728 INFO-3): right after the resumed count, so it never reads as the failed ones'.
+    /// #2813: cancelled: as restartAllSummary; Clear unpinned's names the limit alone.
     static func tally(_ r: DchActionResult, _ verb: Verb, title: String, empty: String) -> String {
-        if r.stopped { return "\(title) cancelled: no answer in \(verb.minutes)m" }
-        let cut = cutByKill(r), k = cut.killed, r = cut.rest
+        if r.stopped, verb == .clear { return cancelledText(title, r, minutes: verb.minutes) }
+        let cut = cutByKill(r), k = cut.killed, r = withoutInterrupted(cut.rest, verb)
         let c = counts(r)
         let asks = r.json.filter { needsInput($0, verb) }, asksFailed = asks.filter(\.failed).count   // #2802
         let other = r.status != 0 && c.failed + k + asks.count == 0 ? failedText(r) : nil
@@ -870,6 +914,7 @@ extension AgentIsland {
             .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
             + (dashed > 0 ? ["\(dashed) session\(dashed == 1 ? " has a name" : "s have names") dch can no longer start"] : [])
             + (idShaped > 0 ? ["\(idShaped) session\(idShaped == 1 ? " has a name shaped like a session id" : "s have names shaped like session ids"), which dch can no longer start"] : [])
+        if r.stopped { return cancelledText(title, r, minutes: verb.minutes, counts: parts.joined(separator: ", ")) }
         if parts.isEmpty { return other.map { "\(title) \($0)" } ?? empty }
         return (parts + [other].compactMap { $0 }).joined(separator: ", ")
     }
@@ -1006,7 +1051,7 @@ extension AgentIsland {
     }
 
     private static func messageCounts(_ r: DchActionResult, names: [String]) -> String {
-        if r.stopped { return "Message all cancelled: no answer in \(Verb.message.minutes)m" }
+        if r.stopped { return cancelledText("Message all", r, minutes: Verb.message.minutes) }
         let asked = Set(names)
         var last: [String: String] = [:]
         for o in r.json where o.isFinal && asked.contains(o.name) { last[o.name] = o.result }
@@ -1069,7 +1114,7 @@ extension AgentIsland {
     /// and the row's own record may hold another since the read.
     static func editFailure(_ r: DchActionResult, name: String, _ verb: Verb, bare: Bool = false) -> String? {
         let what = "\(verb.rawValue) \(name)"
-        if r.stopped { return "\(what) cancelled: no answer in \(verb.minutes)m" }
+        if r.stopped { return cancelledText(what, r, minutes: verb.minutes) }
         // #719: an unpin that finds nothing (dch 1.28.2: not_found, exit 1): the record went; the re-read drops its row.
         let failed = r.json.filter { $0.isFinal && $0.failed && !unpinGone($0, verb) }
         let own = r.json.first { $0.isFinal }
@@ -1165,7 +1210,7 @@ extension AgentIsland {
     /// A Kill's row text: "Killed", "Already ended", else why not.
     static let killedText = "Ended"
     static func killText(_ r: DchActionResult) -> String {
-        if r.stopped { return "End cancelled: no answer in \(Int(DchActionRunner.bound / 60))m" }
+        if r.stopped { return cancelledText("End", r, minutes: Int(DchActionRunner.bound / 60)) }
         if killed(r) { return killedText }
         if killGone(r) { return alreadyEndedText }
         return r.line.isEmpty ? "End failed (exit \(r.status))" : "End failed: \(r.line)"
@@ -1803,6 +1848,7 @@ final class DchActionRunner: @unchecked Sendable {
         var yields = false   // #744: a Stop or Restart, which a Kill may cut through
         var pid: pid_t?
         var cancelled = false
+        var cause: DchCancelCause?   // #2813: the first cancel's
         var signalled = false
         var lastOutput = DispatchTime.now()   // #672: the idle bound counts from here
         var killed: Set<String> = []   // #750: DchActionResult.killed
@@ -1928,6 +1974,7 @@ final class DchActionRunner: @unchecked Sendable {
                 if kill { kills[key] = nil } else { for k in keys { jobs[k] = nil } }
                 job.pid = nil   // reaped: never signalled again (the pid may be reused)
                 result.stopped = job.cancelled
+                result.cancelledBy = job.cause
                 // #750 (QA #576 INFO-2): a Kill that worked marks the dir's Stop all or Restart all it
                 // cut through, in the same lock as its reap (a row's own job reads no tally); #991: a parked one too.
                 if kill, AgentIsland.killed(result) {
@@ -1963,8 +2010,8 @@ final class DchActionRunner: @unchecked Sendable {
         let begun = DispatchTime.now(), late = begun + queuedCeiling
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: begun + ceiling) { [weak self] in
             guard let self else { return }
-            guard self.lock.withLock({ job.queued }) else { return self.cancel(job) }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: late) { [weak self] in self?.cancel(job) }
+            guard self.lock.withLock({ job.queued }) else { return self.cancel(job, .ceiling(self.ceiling)) }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: late) { [weak self, limit = self.queuedCeiling] in self?.cancel(job, .ceiling(limit)) }
         }
         return true
     }
@@ -2001,7 +2048,7 @@ final class DchActionRunner: @unchecked Sendable {
                 return (job.idleOff, job.lastOutput + bound > due)
             }
             if off { return }
-            if more { self.arm(job, bound: bound) } else { self.cancel(job) }
+            if more { self.arm(job, bound: bound) } else { self.cancel(job, .silence(bound)) }
         }
     }
 
@@ -2010,11 +2057,12 @@ final class DchActionRunner: @unchecked Sendable {
     /// second one can leave agents paused. The idle bound expiring cancels too.
     func cancel(_ key: AgentSessionKey) {
         guard let job = lock.withLock({ jobs[key] }) else { return }
-        cancel(job)
+        cancel(job, .asked)
     }
 
-    private func cancel(_ job: Job) {
+    private func cancel(_ job: Job, _ cause: DchCancelCause) {
         let pid = lock.withLock { () -> pid_t? in
+            if job.cause == nil { job.cause = cause }
             job.cancelled = true
             return claimSignal(job)
         }

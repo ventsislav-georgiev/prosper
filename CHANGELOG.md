@@ -29,6 +29,8 @@ tag from the now-released section and put it on the new top draft.
   "claude resumed". (#2812)
 - `ctl sessions.restart` and `sessions.resume` take an optional `model` and `effort` for a Claude Code session on this
   Mac: it comes back on them at once, with nothing typed into it. Needs dch 1.295.0 or later. (#2786)
+- When a restart, stop or resume of many sessions runs into its time limit, Prosper says which limit ended it (for
+  example "cancelled after 4 h") and still shows what was done before that, on the Mac and on the phone. (#2813)
 
 ## v2.208.0
 

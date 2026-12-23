@@ -743,7 +743,7 @@ final class AgentIslandMessageTests: XCTestCase {
         reads.signal()
         settle { store.actions[dir] != "Sending\u{2026}" }
         XCTAssertEqual(p.args, [], "nothing launched after the reads")
-        XCTAssertEqual(store.actions[dir], "Message all cancelled: no answer in 1m")
+        XCTAssertEqual(store.actions[dir], "Message all cancelled", "#2813: asked for, no limit ran out")
         XCTAssertFalse(c.runner.isBusy(dir), "reaped")
     }
 

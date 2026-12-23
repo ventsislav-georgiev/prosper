@@ -46,7 +46,7 @@ final class AgentIslandRestartQueueTests: XCTestCase {
         }
         func phase(_ name: String, _ phase: String) { say(raw: #"{"name":"\#(name)","phase":"\#(phase)"}"# + "\n") }
         func result(_ name: String, _ result: String, _ reason: String = "", _ detail: String = "") {
-            say(raw: #"{"name":"\#(name)","result":"\#(result)","reason":"\#(reason)","detail":"\#(detail)","session_id":"","agent":"claude"}"# + "\n")
+            say(raw: AgentIslandRestartQueueTests.line(name, result, reason, detail) + "\n")
         }
         func exit(_ code: Int32 = 0) {
             lock.withLock { status = code }
@@ -242,5 +242,202 @@ final class AgentIslandRestartQueueTests: XCTestCase {
         XCTAssertFalse(runner.isBusy(p.key))
         XCTAssertEqual(p.all.map(\.stopped), [true])
         XCTAssertEqual(p.all.last?.json.last { $0.isFinal }?.result, "interrupted")
+    }
+
+    // MARK: - #2813: what ended a cancelled job, and the results dch gave before its exit
+
+    private static func line(_ name: String, _ result: String, _ reason: String = "", _ detail: String = "") -> String {
+        #"{"name":"\#(name)","result":"\#(result)","reason":"\#(reason)","detail":"\#(detail)","session_id":"","agent":"claude"}"#
+    }
+    private static func master(_ name: String, _ result: String) -> String {
+        #"{"name":"\#(name)","phase":"master","result":"\#(result)","reason":"","detail":"restarted on dch 1.294.0","session_id":""}"#
+    }
+
+    /// A finished job of `lines`; `cause` nil: nobody cancelled it.
+    private func job(_ cause: DchCancelCause?, _ lines: [String] = [], status: Int32 = 1) -> DchActionResult {
+        var r = AgentIsland.actionResult(status: status, output: Data(lines.joined(separator: "\n").utf8), stopped: cause != nil)
+        r.cancelledBy = cause
+        return r
+    }
+    private func ok(_ names: [String]) -> Data { DchFrame.encode(DchFrame.ok, json: ["names": names]) }
+    private func resumeTally(_ r: DchActionResult) -> String {
+        AgentIsland.tally(r, .resume, title: "Resume interrupted", empty: "nothing to resume")
+    }
+
+    private static let hour = DchCancelCause.ceiling(DchActionRunner.ceiling)
+    private static let fourHours = DchCancelCause.ceiling(DchActionRunner.queuedCeiling)
+    private static let quiet = DchCancelCause.silence(DchActionRunner.restartBound)
+
+    /// The runner records each cause with the seconds that applied; a later cancel never replaces the first.
+    func testTheRunnerRecordsWhatEndedTheJobAndTheFirstCauseStays() {
+        func cause(_ p: Proc, _ why: String) -> DchCancelCause? {
+            p.exit(1)
+            XCTAssertEqual(p.done.wait(timeout: .now() + 5), .success, why)
+            XCTAssertEqual(p.sent.count, 1, "\(why): one SIGTERM")
+            XCTAssertEqual(p.all.map(\.stopped), [true], why)
+            return p.all.last?.cancelledBy
+        }
+        let quiet = Proc(), quietRunner = quiet.start(bound: bound)
+        XCTAssertEqual(quiet.signalled.wait(timeout: .now() + 10), .success)
+        quietRunner.cancel(quiet.key)
+        XCTAssertEqual(cause(quiet, "silence, then asked"), .silence(bound))
+
+        let long = Proc(), longRunner = long.start(bound: 60, ceiling: bound, queuedCeiling: 50)
+        XCTAssertEqual(long.signalled.wait(timeout: .now() + 10), .success)
+        longRunner.cancel(long.key)
+        XCTAssertEqual(cause(long, "ceiling, then asked"), .ceiling(bound))
+
+        let queued = Proc(), queuedRunner = queued.start(bound: 60, ceiling: bound, queuedCeiling: bound * 2)
+        queued.phase("api", "queued")
+        XCTAssertEqual(queued.signalled.wait(timeout: .now() + 10), .success)
+        XCTAssertTrue(queuedRunner.isBusy(queued.key))
+        XCTAssertEqual(cause(queued, "the longer ceiling"), .ceiling(bound * 2))
+
+        let asked = Proc(), askedRunner = asked.start(bound: bound, ceiling: bound * 1.5)
+        askedRunner.cancel(asked.key)
+        pastTheBound()
+        XCTAssertEqual(cause(asked, "asked, then both limits"), .asked)
+    }
+
+    func testAJobNobodyCancelledHasNoCause() {
+        let p = Proc(), runner = p.start(bound: 60)
+        p.result("api", "ok")
+        p.exit()
+        XCTAssertEqual(p.done.wait(timeout: .now() + 5), .success)
+        XCTAssertFalse(runner.isBusy(p.key))
+        XCTAssertEqual(p.all.map(\.stopped), [false])
+        XCTAssertTrue(p.all.last?.cancelledBy == nil)
+    }
+
+    /// Through the runner: a result before the ceiling and an interrupted one after its SIGTERM.
+    func testAResultBeforeTheCeilingIsKept() throws {
+        let p = Proc(), runner = p.start(bound: 60, ceiling: bound)
+        p.result("api", "ok")
+        XCTAssertEqual(p.signalled.wait(timeout: .now() + 10), .success)
+        p.result("api-qa", "interrupted", "signal", "api-qa: interrupted")
+        p.exit(1)
+        XCTAssertEqual(p.done.wait(timeout: .now() + 5), .success)
+        XCTAssertFalse(runner.isBusy(p.key))
+        let r = try XCTUnwrap(p.all.last)
+        XCTAssertEqual(AgentIsland.rowText(r, name: "api", .restart), "Restarted")
+        XCTAssertEqual(AgentIsland.rowText(r, name: "api-qa", .restart), "Restart cancelled after 0 h")
+        XCTAssertEqual(AgentIsland.restartAllSummary(r), "Restart all cancelled after 0 h: 1 agent restarted")
+    }
+
+    /// Each cause's words, on a row, for all, and in the texts that only name the limit.
+    func testEachCauseHasItsWords() {
+        for (cause, words) in [(Self.quiet, "cancelled: no answer in 15m"), (Self.hour, "cancelled after 1 h"),
+                               (Self.fourHours, "cancelled after 4 h"), (DchCancelCause.asked, "cancelled")] {
+            let r = job(cause)
+            XCTAssertEqual(AgentIsland.rowText(r, name: "api", .restart), "Restart \(words)")
+            XCTAssertEqual(AgentIsland.restartAllSummary(r), "Restart all \(words)")
+            XCTAssertEqual(AgentIsland.tally(r, .stop, title: "Stop all", empty: "nothing stopped"), "Stop all \(words)")
+            XCTAssertEqual(AgentIsland.messageTally(r, names: ["api"]), "Message all \(words)")
+            XCTAssertEqual(AgentIsland.killText(r), "End \(words)")
+            XCTAssertEqual(AgentIsland.editFailure(r, name: "api", .pin), "Pin api \(words)")
+            XCTAssertEqual(DchControlOps.answer(named: [("api", r)], .restart), DchControlOps.error("api: Restart \(words)"))
+            XCTAssertEqual(DchControlOps.answer(all: [r], .restart), DchControlOps.error("Restart all \(words)"))
+            XCTAssertEqual(DchControlOps.answer(cleared: [r]), DchControlOps.error("Clear unpinned \(words)"))
+        }
+        // Clear and Message all name the limit alone, results or not.
+        let done = job(Self.hour, [Self.line("api", "ok")])
+        XCTAssertEqual(DchControlOps.answer(cleared: [done]), DchControlOps.error("Clear unpinned cancelled after 1 h"))
+        XCTAssertEqual(AgentIsland.messageTally(done, names: ["api"]), "Message all cancelled after 1 h")
+    }
+
+    /// One session: a result that is not "interrupted" is read as if nobody had cancelled the job, on the row and the phone.
+    func testACancelledRowReadsTheResultDchGave() {
+        let failed = Self.line("api", "failed", "not_idle", "api: NOT restarted")
+        for lines in [[Self.line("api", "ok")], [failed], [Self.line("api", "skipped", "not_claude", "api: no claude")],
+                      [Self.master("api", "ok"), Self.line("api", "ok")], [Self.master("api", "failed")]] {
+            let cut = job(Self.hour, lines), whole = job(nil, lines)
+            XCTAssertEqual(AgentIsland.rowText(cut, name: "api", .restart), AgentIsland.rowText(whole, name: "api", .restart), "\(lines)")
+            XCTAssertEqual(DchControlOps.answer(named: [("api", cut)], .restart), DchControlOps.answer(named: [("api", whole)], .restart), "\(lines)")
+        }
+        XCTAssertEqual(DchControlOps.answer(named: [("api", job(Self.hour, [Self.line("api", "ok")]))], .restart), ok(["api"]))
+        XCTAssertEqual(DchControlOps.answer(named: [("api", job(Self.hour, [failed]))], .restart), DchControlOps.error("api: NOT restarted"))
+        // Interrupted, another session's result, a phase, or the master pass alone (its agent's result never came): cancelled, exit 0 too.
+        for lines in [[Self.line("api", "interrupted", "signal", "api: interrupted")], [Self.line("api-qa", "ok")],
+                      [#"{"name":"api","phase":"pausing"}"#], [Self.master("api", "ok")],
+                      [Self.master("api", "ok"), Self.line("api", "interrupted", "signal")]] {
+            let r = job(Self.hour, lines, status: 0)
+            XCTAssertEqual(AgentIsland.rowText(r, name: "api", .restart), "Restart cancelled after 1 h", "\(lines)")
+            XCTAssertEqual(DchControlOps.answer(named: [("api", r)], .restart), DchControlOps.error("api: Restart cancelled after 1 h"), "\(lines)")
+        }
+    }
+
+    /// A revive its SIGTERM reached before Claude ran is "failed" with the reason "interrupted": cancelled, on the row and the
+    /// phone. With its Claude back and only the resume message cut, it resumed.
+    func testACancelledResumeReadsCancelledUnlessItsClaudeIsBack() {
+        func revive(_ running: Bool?) -> DchActionResult {
+            job(.silence(DchActionRunner.bound), [#"{"name":"api","as":"api","result":"failed","reason":"interrupted","detail":"revived as api in /Users/example/p, but claude was not started: a signal came first","session_id":"S""#
+                + (running.map { ",\"running\":\($0)" } ?? "") + "}"])
+        }
+        for running in [nil, false] {
+            XCTAssertEqual(AgentIsland.rowText(revive(running), name: "api", .resume), "Resume cancelled: no answer in 5m")
+            XCTAssertEqual(DchControlOps.answer(named: [("api", revive(running))], .resume), DchControlOps.error("api: Resume cancelled: no answer in 5m"))
+        }
+        XCTAssertEqual(AgentIsland.rowText(revive(true), name: "api", .resume), "Resumed; the resume message wasn't sent")
+        XCTAssertEqual(resumeTally(revive(true)), "Resume interrupted cancelled: no answer in 5m: 1 resumed (1 resume message not sent)")
+    }
+
+    /// A named request over several sessions is ok only when each one is.
+    func testACancelledNamedRequestIsOkOnlyWhenEveryNameIs() {
+        let r = job(Self.hour, [Self.line("api", "ok"), Self.line("api-qa", "interrupted", "signal")])
+        XCTAssertEqual(DchControlOps.answer(named: [("api", r), ("api-qa", r)], .stop), DchControlOps.error("api-qa: Stop cancelled after 1 h"))
+        let both = job(Self.hour, [Self.line("api", "ok"), Self.line("api-qa", "ok")])
+        XCTAssertEqual(DchControlOps.answer(named: [("api", both), ("api-qa", both)], .stop), ok(["api", "api-qa"]))
+    }
+
+    /// Many sessions: the limit, then the counts of what arrived; the interrupted ones are no failures. The phone: an error.
+    func testACancelledAllKeepsTheCounts() {
+        let done = (0..<18).map { Self.line("api-\($0)", "ok") }
+        let cut = ["x", "y"].map { Self.line($0, "interrupted", "signal", "\($0): interrupted") }
+        let failed = Self.line("z", "failed", "not_idle", "z: NOT restarted")
+        let r = job(Self.fourHours, done + cut)
+        XCTAssertEqual(AgentIsland.restartAllSummary(r), "Restart all cancelled after 4 h: 18 agents restarted")
+        XCTAssertEqual(DchControlOps.answer(all: [r], .restart), DchControlOps.error("Restart all cancelled after 4 h: 18 agents restarted"))
+        XCTAssertEqual(AgentIsland.restartAllSummary(job(Self.fourHours, done + [failed])),
+                       "Restart all cancelled after 4 h: 18 agents restarted, 1 failed")
+        XCTAssertEqual(resumeTally(r), "Resume interrupted cancelled after 4 h: 18 resumed")
+        XCTAssertEqual(resumeTally(job(Self.hour, [failed] + cut)), "Resume interrupted cancelled after 1 h: 1 failed")
+        // A revive the signal reached before its Claude started is "failed" with the reason "interrupted".
+        XCTAssertEqual(resumeTally(job(Self.hour, [Self.line("api", "ok"), Self.line("x", "failed", "interrupted")])),
+                       "Resume interrupted cancelled after 1 h: 1 resumed")
+        // Nothing to count: the limit alone, never "all agents current" or the exit code.
+        for lines in [cut, [Self.line("api", "skipped", "current")]] {
+            XCTAssertEqual(AgentIsland.restartAllSummary(job(Self.hour, lines)), "Restart all cancelled after 1 h")
+        }
+        XCTAssertEqual(resumeTally(job(Self.hour, cut)), "Resume interrupted cancelled after 1 h")
+        // A session a Kill ended meanwhile counts as ended, its interrupted line included.
+        var killed = r
+        killed.killed = ["x"]
+        XCTAssertEqual(AgentIsland.restartAllSummary(killed), "Restart all cancelled after 4 h: 18 agents restarted, 1 ended")
+        // Two dirs, one of them cancelled: its limit, the results of both.
+        XCTAssertEqual(DchControlOps.answer(all: [job(nil, [Self.line("web", "ok")], status: 0), job(Self.hour, [Self.line("api", "ok")] + cut)], .restart),
+                       DchControlOps.error("Restart all cancelled after 1 h: 2 agents restarted"))
+    }
+
+    /// Not cancelled: interrupted sessions still count as failed, and the exit code still shows.
+    func testTheTextsOfAJobNobodyCancelledStay() {
+        let lines = [Self.line("api", "ok"), Self.line("x", "interrupted", "signal", "x: interrupted")]
+        XCTAssertEqual(AgentIsland.restartAllSummary(job(nil, lines)), "1 agent restarted, 1 failed")
+        XCTAssertEqual(resumeTally(job(nil, lines)), "1 resumed, 1 failed")
+        XCTAssertEqual(AgentIsland.rowText(job(nil, lines), name: "x", .restart), "interrupted")
+        XCTAssertEqual(AgentIsland.rowText(job(nil, [Self.master("api", "ok")], status: 0), name: "api", .restart), "Restarted")
+        XCTAssertEqual(AgentIsland.restartAllSummary(job(nil)), "Restart all failed (exit 1)")
+        XCTAssertEqual(AgentIsland.restartAllSummary(job(nil, status: 0)), "all agents current")
+        XCTAssertEqual(DchControlOps.answer(named: [("api", job(nil, status: 0))], .restart), ok(["api"]))
+    }
+
+    /// A History row's pin over two records, cancelled after the first one's answer: not done.
+    func testACancelledPinOfTwoRecordsIsDoneOnlyWithBothAnswers() {
+        let targets = ["api.json", "api.1.json"], one = Self.line("api.json", "ok")
+        func answer(_ r: DchActionResult) -> Data {
+            DchControlOps.answer(named: [("api", DchControlOps.edited(r, targets, to: "api", .pin))], .pin)
+        }
+        XCTAssertEqual(answer(job(Self.hour, [one])), DchControlOps.error("api: Pin cancelled after 1 h"))
+        XCTAssertEqual(answer(job(Self.hour, [one, Self.line("api.1.json", "ok")])), ok(["api"]))
+        XCTAssertEqual(answer(job(nil, [one], status: 0)), ok(["api"]), "not cancelled: as before")
     }
 }

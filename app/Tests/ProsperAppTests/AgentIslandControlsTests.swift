@@ -1054,7 +1054,7 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(res.done.wait(timeout: .now() + 0.2), .timedOut, "no result before it exits")
         f.release.signal()
         XCTAssertEqual(res.done.wait(timeout: .now() + 5), .success)
-        XCTAssertEqual(res.all, [DchActionResult(status: 143, text: ["a: stopping"], stopped: true)])
+        XCTAssertEqual(res.all, [DchActionResult(status: 143, text: ["a: stopping"], stopped: true, cancelledBy: .asked)])
         runner.cancel(k)
         XCTAssertEqual(f.sent, [4242], "a reaped job is never signalled")
     }
@@ -1142,7 +1142,7 @@ final class AgentIslandControlsTests: XCTestCase {
                                  args: ["-c", "trap 'echo got term; exit 7' TERM; echo started; while :; do /bin/sleep 0.1; done"],
                                  env: { [:] }, done: res.add))
         XCTAssertEqual(res.done.wait(timeout: .now() + 10), .success)
-        XCTAssertEqual(res.all.last, DchActionResult(status: 7, text: ["started", "got term"], stopped: true),
+        XCTAssertEqual(res.all.last, DchActionResult(status: 7, text: ["started", "got term"], stopped: true, cancelledBy: .silence(2)),
                        "SIGTERM (not SIGKILL): the child's trap ran and its exit code came back")
     }
 
@@ -7203,8 +7203,9 @@ extension AgentIslandControlsTests {
         XCTAssertEqual(res.done.wait(timeout: .now() + 15), .success)
         XCTAssertEqual(sent.all.count, 1, "exactly one SIGTERM: only the ceiling sends it")
         XCTAssertEqual(res.all.map(\.stopped), [true])
+        XCTAssertEqual(res.all.map(\.cancelledBy), [.ceiling(0.2)], "#2813: not the silence limit")
         if let r = res.all.last {
-            XCTAssertEqual(AgentIsland.rowText(r, name: "a", .restart), "Restart cancelled: no answer in 15m")
+            XCTAssertEqual(AgentIsland.rowText(r, name: "a", .restart), "Restart cancelled after 0 h", "the 0.2 s that applied")
         }
         XCTAssertEqual(DchActionRunner.ceiling, 3600)
     }

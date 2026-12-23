@@ -237,6 +237,28 @@ final class AgentWindowRemoteArmTests: XCTestCase {
         XCTAssertTrue(m.remoteResumeText[rec.record.id]?.contains("\u{202E}") == false)
     }
 
+    /// #2813: a cancelled remote Resume names the limit that ended it (its silence limit is 11 minutes, not the local 5),
+    /// or the result the host gave before.
+    @MainActor
+    func testACancelledRemoteResumeNamesItsOwnLimitOrItsResult() throws {
+        let history = #"""
+        [{"name":"docs","alias":"","cwd":"/Users/example/docs","ended":1799999500,"end":"exit 1","file":"docs","host":"host-a","stale":false}]
+        """#
+        let rec = try XCTUnwrap(AgentSidebar.parseRemoteHistory(Data(history.utf8))?.first)
+        let (m, _, _) = rows.model(Lister("[]"), sessions: [])
+        defer { m.close() }
+        func text(_ cause: DchCancelCause, _ out: String = "") -> String? {
+            var res = AgentIsland.actionResult(status: 143, output: Data(out.utf8), stopped: true)
+            res.cancelledBy = cause
+            m.remoteResumed(rec.record.id, name: "docs", arg: "docs.json", res)
+            return m.remoteResumeText[rec.record.id]
+        }
+        XCTAssertEqual(text(.silence(AgentWindowModel.remoteReviveBound)), "Resume cancelled: no answer in 11m")
+        XCTAssertEqual(text(.ceiling(DchActionRunner.ceiling)), "Resume cancelled after 1 h")
+        XCTAssertEqual(text(.ceiling(DchActionRunner.ceiling), #"{"name":"docs.json","result":"ok","reason":"","detail":"","session_id":""}"# + "\n"),
+                       "Resumed")
+    }
+
     // MARK: #902 remote panes in splits (spec 15 C; 11.2's remote column, 11.3, R2.4, R6.4, R6.11)
 
     /// #902: the local "web" focused, the listed remote "api" beside it (a restored layout: nothing picked).

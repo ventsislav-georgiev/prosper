@@ -4205,9 +4205,7 @@ final class AgentWindowModel: ObservableObject {
 
     /// #1324 (c): the result in the island's words; then the list and History are read again at once.
     func remoteResumed(_ key: AgentSessionKey, name: String, arg: String, _ res: DchActionResult) {
-        remoteResumeText[key] = res.stopped
-            ? "\(AgentIsland.Verb.resume.rawValue) cancelled: no answer in \(Int(Self.remoteReviveBound / 60))m"
-            : OutsideText.shown(AgentIsland.rowText(DchControlOps.renamed(res, arg, to: name), name: name, .resume))   // R1330-s1: the other machine's text
+        remoteResumeText[key] = OutsideText.shown(AgentIsland.rowText(DchControlOps.renamed(res, arg, to: name), name: name, .resume))   // R1330-s1: the other machine's text
         remoteAt = nil
         remoteHistoryAt = nil
         remoteGap = Self.remoteEvery

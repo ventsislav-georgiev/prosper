@@ -944,13 +944,16 @@ final class DchControlFramesTests: XCTestCase {
         XCTAssertEqual(Self.decode(answered(Self.ran("a", as: "a-2", "prompt", running: 1), all: false)).type, DchFrame.error)
     }
 
-    /// #861 QA #728 INFO-4: a revive the bound cut is cancelled, even when its last line said the message was not sent.
-    func testACancelledReviveWithAnUnsentLineIsStillCancelled() {
+    /// #861 QA #728 INFO-4, #2813: a revive the bound cut after dch said it resumed, its message not sent: the phone reads
+    /// that result for the one session; an all-request stays cancelled, with the count.
+    func testACancelledReviveWithAnUnsentLineKeepsItsResult() {
         for running in [nil, true] as [Any?] {
             let r = AgentIsland.actionResult(status: 143, output: Data(Self.ran("a", as: "a", "withdrawn", running: running).utf8), stopped: true)
             let named = Self.decode(DchControlOps.answer(named: [("a", r)], .resume))
-            XCTAssertEqual(message(named), "a: Resume cancelled: no answer in 5m", "\(String(describing: running))")
-            XCTAssertEqual(message(Self.decode(DchControlOps.answer(all: r, .resume))), "Resume cancelled: no answer in 5m")
+            XCTAssertEqual(names(named), ["a"], "\(String(describing: running))")
+            XCTAssertEqual((named.json as? [String: Any])?["message"] as? String, "a: Resumed; the resume message wasn't sent")
+            XCTAssertEqual(message(Self.decode(DchControlOps.answer(all: r, .resume))),
+                           "Resume cancelled: no answer in 5m: 1 resumed (1 resume message not sent)")
         }
     }
 
@@ -1074,10 +1077,10 @@ final class DchControlFramesTests: XCTestCase {
 
     func testACancelledJobRepliesTheCancelledText() {
         let line = AgentIsland.jsonLine(Self.ok("a"))!
-        let named = DchControlOps.answer(named: [("a", DchActionResult(status: 0, json: [line], stopped: true))], .restart)
+        let named = DchControlOps.answer(named: [("a", DchActionResult(status: 0, stopped: true))], .restart)
         XCTAssertEqual(message(Self.decode(named)), "a: Restart cancelled: no answer in 15m")
         let all = DchControlOps.answer(all: DchActionResult(status: 0, json: [line], stopped: true), .resume)
-        XCTAssertEqual(message(Self.decode(all)), "Resume cancelled: no answer in 5m")
+        XCTAssertEqual(message(Self.decode(all)), "Resume cancelled: no answer in 5m: 1 resumed")
     }
 
     // MARK: - r2: Remote Terminal's one dir (QA #462 H2)

@@ -24,6 +24,8 @@ DerivedData/
 .vscode/
 .idea/
 *.swp
+*.orig
+*.rej
 
 # OMC state (local orchestration only)
 .omc/state/

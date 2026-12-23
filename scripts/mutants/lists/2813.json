@@ -1,0 +1,33 @@
+{
+ "entry": 2813,
+ "filter": "AgentIslandRestartQueueTests|AgentWindowRemoteArmTests/testACancelledRemoteResumeNamesItsOwnLimitOrItsResult",
+ "mutants": [
+  {"name": "a_later_cause_wins", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "if job.cause == nil { job.cause = cause }", "new": "job.cause = cause", "expect": "killed"},
+  {"name": "no_cause_in_the_result", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "                result.cancelledBy = job.cause\n", "new": "", "expect": "killed"},
+  {"name": "silence_is_asked", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "self.cancel(job, .silence(bound))", "new": "self.cancel(job, .asked)", "expect": "killed"},
+  {"name": "short_ceiling_named_the_long_one", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "self.cancel(job, .ceiling(self.ceiling))", "new": "self.cancel(job, .ceiling(self.queuedCeiling))", "expect": "killed"},
+  {"name": "long_ceiling_named_the_short_one", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "limit = self.queuedCeiling]", "new": "limit = self.ceiling]", "expect": "killed"},
+  {"name": "asked_is_silence", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        cancel(job, .asked)\n", "new": "        cancel(job, .silence(bound))\n", "expect": "killed"},
+  {"name": "minutes_of_the_verb", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "case .silence(let s): \": no answer in \\(Int(s / 60))m\"", "new": "case .silence: \": no answer in \\(minutes)m\"", "expect": "killed"},
+  {"name": "ceiling_in_minutes", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "\\(Int(s / 3600)) h", "new": "\\(Int(s / 60)) h", "expect": "killed"},
+  {"name": "no_counts", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "(counts.isEmpty ? \"\" : \": \\(counts)\")", "new": "(counts.isEmpty ? \"\" : \"\")", "expect": "killed"},
+  {"name": "row_reads_interrupted", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "wasInterrupted(o, verb) || (o.isMaster && !o.failed) ? nil : o", "new": "(o.isMaster && !o.failed) ? nil : o", "expect": "killed"},
+  {"name": "row_reads_the_master_pass", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "wasInterrupted(o, verb) || (o.isMaster && !o.failed) ? nil : o", "new": "wasInterrupted(o, verb) ? nil : o", "expect": "killed"},
+  {"name": "failed_master_pass_dropped", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "(o.isMaster && !o.failed) ? nil : o", "new": "o.isMaster ? nil : o", "expect": "killed"},
+  {"name": "row_rules_without_a_cancel", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard r.stopped, let o = last else { return last }", "new": "guard let o = last else { return last }", "expect": "killed"},
+  {"name": "cancelled_row_reads_the_exit", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if r.stopped { return cancelledText(verb.rawValue, r, minutes: verb.minutes) }\n", "new": "", "expect": "killed"},
+  {"name": "interrupted_left_out_uncancelled", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        guard r.stopped else { return r }\n", "new": "", "expect": "killed"},
+  {"name": "interrupted_counts_as_failed", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        o.result == \"interrupted\" || (o.failed && o.reason", "new": "        (o.failed && o.reason", "expect": "killed"},
+  {"name": "interrupted_revive_counts_as_failed", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": " || (o.failed && o.reason == \"interrupted\" && !resumedUnsent(o, verb))\n", "new": "\n", "expect": "killed"},
+  {"name": "cut_message_reads_cancelled", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "o.reason == \"interrupted\" && !resumedUnsent(o, verb))\n", "new": "o.reason == \"interrupted\")\n", "expect": "killed"},
+  {"name": "cancelled_all_reads_the_exit", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "let other = r.status != 0 && !r.stopped && ", "new": "let other = r.status != 0 && ", "expect": "killed"},
+  {"name": "cancelled_all_reads_current", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "guard r.stopped || !moved.isEmpty", "new": "guard !moved.isEmpty", "expect": "killed"},
+  {"name": "cancelled_restart_all_reads_done", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "return r.stopped ? cancelledText(\"Restart all\", r, minutes: Verb.restart.minutes, counts: line) : line", "new": "return line", "expect": "killed"},
+  {"name": "cancelled_tally_reads_done", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if r.stopped { return cancelledText(title, r, minutes: verb.minutes, counts: parts.joined(separator: \", \")) }\n", "new": "", "expect": "killed"},
+  {"name": "clear_counts_too", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "        if r.stopped, verb == .clear { return cancelledText(title, r, minutes: verb.minutes) }\n", "new": "", "expect": "killed"},
+  {"name": "phone_ok_on_exit_0", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "old": "?? (!r.stopped && r.status == 0)", "new": "?? (r.status == 0)", "expect": "killed"},
+  {"name": "phone_all_is_ok", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "old": "guard !r.stopped, r.status == 0 || !unsent.isEmpty || !dashed.isEmpty,", "new": "guard r.stopped || r.status == 0 || !unsent.isEmpty || !dashed.isEmpty,", "expect": "killed"},
+  {"name": "merged_drops_the_cause", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "old": "cancelledBy: rs.first { $0.stopped }?.cancelledBy, ", "new": "cancelledBy: rs.first?.cancelledBy, ", "expect": "killed"},
+  {"name": "half_a_pin_is_done", "file": "app/Sources/ProsperApp/Server/DchConnection.swift", "old": "        if r.stopped, r.json.filter({ $0.name == name && $0.isFinal }).count < targets.count { r.json = [] }\n", "new": "", "expect": "killed"}
+ ]
+}
