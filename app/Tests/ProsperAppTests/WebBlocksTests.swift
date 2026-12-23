@@ -341,7 +341,8 @@ import XCTest
         b.closeAll()
     }
 
-    func testTheProxyGetsItsUserNameAndPasswordAndAsksNobody() async throws {
+    /// Never without them: macOS then shows its own "Proxy Authentication Required" on the screen, whatever the delegate answers.
+    func testTheProxyGetsItsUserNameAndPassword() async throws {
         let site = WebTestSite(), proxy = try server(login: "prosper:word") { site.answer($0, $1) }
         site.page("/one", "<title>one</title>")
         let known = blocks(proxy.proxy(user: "prosper", password: "word"))
@@ -350,10 +351,5 @@ import XCTest
         let one = await titled(known, "a", "one")
         XCTAssertTrue(one)
         known.closeAll()
-        let count = proxy.saw("/one"), unknown = blocks(proxy.proxy)
-        unknown.loadLimit = .seconds(3)
-        _ = await unknown.open("a", Self.internet + "/one")
-        XCTAssertEqual(proxy.saw("/one"), count, "without them the page is not served")
-        unknown.closeAll()
     }
 }
