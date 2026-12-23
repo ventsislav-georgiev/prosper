@@ -18,7 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.209.0 *(unreleased)*
+## v2.210.0 *(unreleased)*
+
+- Bundled dch is 1.297.0. X-ray's live view of a very large transcript (over 272 MB) no longer holds back the last line
+  until the next one is written. (#2829)
+
+## v2.209.0
 
 - Agent Sessions, preview of blocks under their agent: a renamed block shows its new name, a folded section shows when a
   block in it waits for you, Command-J opens the folded section it jumps into, and a block under its agent no longer
