@@ -105,6 +105,13 @@ on:
 permissions:
   contents: write
 
+# One release at a time (#2827): each run downloads the published feeds, adds its item and uploads them, so two at once
+# can overwrite each other's. A running release is never cancelled. GitHub keeps only ONE run waiting per group: a third
+# tag cancels the waiting second, which then needs a rerun. A dry run touches no Release and has a group of its own.
+concurrency:
+  group: ${{ inputs.windows_dry_run && format('release-dry-run-{0}', github.run_id) || 'release' }}
+  cancel-in-progress: false
+
 jobs:
   release:
     # xcode-27 (arm64, preview image) ships Xcode 27.0 = Swift 6.4, so the
