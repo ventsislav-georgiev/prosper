@@ -97,7 +97,7 @@
      "old": "        isAsking = navigation != nil\n", "new": "",
      "expect": "killed", "filter": "WebInputPageTests/testTheAddressWhileTheReplyToAClickedLinkIsHeldBack", "note": "fix round, QA's re-read"},
     {"name": "m32_the_address_stays_empty", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "!isAppsLoad(action) { block?.pageMoves(to: url) }", "new": "!isAppsLoad(action) { _ = url }",
+     "old": "block?.pageMoves(to: url, loadsAnew: action.navigationType == .reload || action.request.httpMethod != \"GET\")", "new": "_ = url",
      "expect": "killed", "filter": "WebInputPageTests/testTheAddressWhenTheOldPageMovesDuringTheAppsLoad", "note": "fix round, QA's re-read"},
     {"name": "m33_a_fragment_ends_the_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "Self.page($0.url) != Self.page(url) }", "new": "$0.url != url }",
@@ -107,6 +107,18 @@
      "expect": "killed", "filter": "WebInputTests/testTheGuardsWaitForTheDownAndTheUp", "note": "fix round 3"},
     {"name": "m35_a_close_that_ends_the_wait_is_done", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "            if ended { return .gone }   // closing can end the wait\n", "new": "",
-     "expect": "killed", "filter": "WebInputLifecycleTests/testCloseWhileThePageHoldsAKeyKeepsTheMonitor", "note": "fix round 2"}
+     "expect": "killed", "filter": "WebInputLifecycleTests/testCloseWhileThePageHoldsAKeyKeepsTheMonitor", "note": "fix round 2"},
+    {"name": "m36_a_frame_clicks_by_itself", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        c.preferences.javaScriptCanOpenWindowsAutomatically = false\n", "new": "",
+     "expect": "killed", "filter": "WebInputPageTests/testAFrameThatClicksItsOwnLinkMovesNothing", "note": "review r2, finding 1"},
+    {"name": "m37_every_move_within_the_page_keeps_the_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "loadsAnew || url.fragment == nil || ", "new": "loadsAnew || ",
+     "expect": "killed", "filter": "WebInputPageTests/testTheAddressWhenTheOldPageLoadsItselfAgainDuringTheAppsLoad", "note": "review r2, finding 2: href and replace"},
+    {"name": "m38_a_reload_of_a_fragment_keeps_the_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "action.navigationType == .reload || action.request.httpMethod != \"GET\"", "new": "action.request.httpMethod != \"GET\"",
+     "expect": "killed", "filter": "WebInputPageTests/testTheAddressWhenTheOldPageLoadsItselfAgainDuringTheAppsLoad", "note": "review r2, finding 2: reload #a"},
+    {"name": "m39_a_post_to_a_fragment_keeps_the_asking", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "action.navigationType == .reload || action.request.httpMethod != \"GET\"", "new": "action.navigationType == .reload",
+     "expect": "killed", "filter": "WebInputPageTests/testTheAddressWhenTheOldPageLoadsItselfAgainDuringTheAppsLoad", "note": "review r2, finding 2: post to #a"}
   ]
 }

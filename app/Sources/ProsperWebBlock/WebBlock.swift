@@ -119,6 +119,8 @@ import WebKit
         c.allowsAirPlayForMediaPlayback = false
         c.mediaTypesRequiringUserActionForPlayback = .audio
         c.preferences.isElementFullscreenEnabled = false
+        // On by default on macOS: a frame could then click its own _blank or _top link, unasked, and move the whole block.
+        c.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The first load runs before a pane shows the view; the default would stop a page that is in no window.
         c.preferences.inactiveSchedulingPolicy = .throttle
         return c
@@ -207,9 +209,12 @@ import WebKit
         if newest != nil { newest = navigation }
     }
 
-    /// The page's own move, allowed after the app's load, takes that load's place. A fragment does not.
-    func pageMoves(to url: URL) {
-        if view.backForwardList.currentItem.map({ Self.page($0.url) != Self.page(url) }) ?? true { isAsking = false }
+    /// The page's own move, allowed after the app's load, takes that load's place. Only a move to a fragment of the same page
+    /// commits nothing and leaves the asking on; `loadsAnew`: a reload or a POST, which load the page whatever the fragment.
+    func pageMoves(to url: URL, loadsAnew: Bool = false) {
+        if loadsAnew || url.fragment == nil || view.backForwardList.currentItem.map({ Self.page($0.url) != Self.page(url) }) ?? true {
+            isAsking = false
+        }
     }
 
     func blocked(_ url: URL?) {
@@ -269,7 +274,9 @@ import WebKit
             return decisionHandler(.cancel)
         }
         guard action.request.httpMethod == "GET", isPagesOwnMove(action, in: webView) else {
-            if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) { block?.pageMoves(to: url) }
+            if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) {
+                block?.pageMoves(to: url, loadsAnew: action.navigationType == .reload || action.request.httpMethod != "GET")
+            }
             return decisionHandler(action.targetFrame == nil ? .cancel : .allow)
         }
         decisionHandler(.cancel)

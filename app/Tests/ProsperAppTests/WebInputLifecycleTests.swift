@@ -512,6 +512,62 @@ import XCTest
         }
     }
 
+    /// A frame that clicks its own link, with nobody near it, moves nothing; a clicked link still loads here. Not a row: a
+    /// frame of the page's own host with target=_top may move the page, as in every browser.
+    func testAFrameThatClicksItsOwnLinkMovesNothing() async throws {
+        for (target, host) in [("_blank", Self.other), ("_top", Self.other), ("_blank", Self.internet)] {
+            let (r, _) = try await linkRig("<a id=l target=_blank href='\(Self.other)/two'>two</a><div id=d></div>") { q in
+                q.path != "/frame" ? nil : .init(type: "text/html", body: """
+                    <a id=k target=\(target) href='http://third.example.test/third'>x</a>
+                    <script>setTimeout(()=>{k.click();fetch('/clicked')},300)</script>
+                    """)
+            }
+            _ = await js(r.view, "(d.innerHTML=\"<iframe src='\(host)/frame'></iframe>\",1)")
+            let clicked = await until { r.server.saw("/clicked") + r.server.saw("/third") > 0 }
+            XCTAssertTrue(clicked, "\(target) \(host)")
+            await settle()
+            XCTAssertEqual(r.server.saw("/third"), 0, "\(target) \(host)")
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, "\(target) \(host)")
+            XCTAssertEqual(r.blocks.state(of: "a")?.title, "links", "\(target) \(host)")
+            guard r.server.saw("/third") == 0 else { continue }
+            assertDone(await r.input.click(at: await center(r, "l")), "\(target) \(host)")
+            let two = await titled(r.blocks, "a", "two")
+            XCTAssertTrue(two, "\(target) \(host)")
+            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.other, "\(target) \(host)")
+        }
+    }
+
+    /// The old page loads its own address again during the app's load: a real load, but for a move to a fragment.
+    func testTheAddressWhenTheOldPageLoadsItselfAgainDuringTheAppsLoad() async throws {
+        let hash = "<script>if(!location.hash)location.hash='a'</script>", form = "<form id=f method=post action='/page#a'></form>"
+        for (name, move, extra, loads) in [
+            ("href", "location.href=location.href", "", true), ("replace", "location.replace(location.href)", "", true),
+            ("reload", "location.reload()", "", true), ("reload #a", "location.reload()", hash, true),
+            ("href #a to #a", "location.href=location.href", hash, false), ("href #a to none", "location.href=location.pathname", hash, true),
+            ("post to #a", "f.submit()", hash + form, true),
+        ] {
+            for wait in [5, 30, 200] {
+                let (r, _) = try await linkRig("""
+                    <a id=l href='\(Self.other)/never'>go</a>\(extra)
+                    <script>l.onclick=()=>{setTimeout(()=>{\(move);\(loads ? "" : "fetch('/moved')")},\(wait))}</script>
+                    """)
+                assertDone(await r.input.click(at: await center(r, "l")), "\(name) \(wait)")
+                var seen: Set<String> = []
+                let moved = await until {
+                    seen.insert(r.blocks.state(of: "a")?.address ?? "none")
+                    return loads ? r.server.saw("/page") == 2 && r.view?.isLoading == false : r.server.saw("/moved") == 1
+                }
+                XCTAssertTrue(moved, "\(name) \(wait)")
+                let own = await until(.seconds(5)) {
+                    seen.insert(r.blocks.state(of: "a")?.address ?? "none")
+                    return r.blocks.state(of: "a")?.address == Self.internet
+                }
+                XCTAssertTrue(own, "\(name) \(wait) \(seen)")
+                XCTAssertFalse(seen.contains(Self.other), "\(name) \(wait) \(seen)")
+            }
+        }
+    }
+
     /// Two hosts that redirect to each other: one load of the app, so WebKit's own limit ends it.
     func testTwoHostsThatRedirectToEachOtherEndAsInAPlainWebView() async throws {
         let home = Self.internet
