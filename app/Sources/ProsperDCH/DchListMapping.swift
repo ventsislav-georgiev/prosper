@@ -16,7 +16,7 @@ package enum DchListMapping {
                      activity: TimeInterval(row.activityEpoch), state: AgentState(dch: row.state), agents: row.agents,
                      meta: row.meta, version: row.version, metaEpoch: row.metaEpoch, autoAllowed: row.autoAllowed,
                      cwd: row.cwd, harness: row.harness, wireState: row.state, subagents: row.subagents,
-                     viewing: row.viewing, relaunch: row.relaunch, prompt: row.prompt,
+                     viewing: row.viewing, relaunch: row.relaunch, prompt: row.prompt, block: row.block,
                      shells: row.shells ?? [], agent: row.agent, group: row.group,
                      groupManual: row.groupManual, questions: row.questions, schedules: row.schedules)
     }

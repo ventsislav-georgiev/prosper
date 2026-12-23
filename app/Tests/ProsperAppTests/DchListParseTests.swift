@@ -43,6 +43,41 @@ final class DchListParseTests: XCTestCase {
         }
     }
 
+    /// #2790: `block` (dch 1.293): an object with a type is a block, its `title` and `beside` "" when not given; nil for
+    /// null, no key, another JSON type and an empty or unprintable type, with the rest of the row read as without it.
+    func testBlockDecodesAnObjectWithATypeOnly() {
+        func row(_ keys: String) -> DchListRow? {
+            DchCommand.parseListJSON(Data(#"[{"name":"api-view","alias":"","activity_epoch":1,"state":"idle"\#(keys)}]"#.utf8)).first
+        }
+        let full = row(#","block":{"type":"review","title":"Changes","beside":"api"}"#)?.block
+        XCTAssertEqual(full?.type, "review")
+        XCTAssertEqual(full?.title, "Changes")
+        XCTAssertEqual(full?.beside, "api")
+        for given in [#"{"type":"review","title":"","beside":""}"#, #"{"type":"review"}"#, #"{"type":"review","title":1,"beside":null}"#] {
+            let b = row(#","block":\#(given)"#)?.block
+            XCTAssertEqual(b?.type, "review", given)
+            XCTAssertEqual(b?.title, "", given)
+            XCTAssertEqual(b?.beside, "", given)
+        }
+        let bare = row("")
+        XCTAssertTrue(bare != nil && bare?.block == nil, "an older dch: no key")
+        for value in ["null", #""review""#, "1", "true", #"["review"]"#, "{}", #"{"type":""}"#, #"{"type":" "}"#, #"{"type":7}"#,
+                      #"{"type":"\u0007","title":"x"}"#] {
+            XCTAssertEqual(row(#","block":\#(value)"#), bare, "\(value): the row as without the key")
+        }
+    }
+
+    /// #2790: the block's type and title are outside text: no control or format character, at most 120 characters. The
+    /// session name in `beside` is only matched, so it stays whole.
+    func testBlockTextIsCleanedAndCapped() {
+        let long = String(repeating: "a", count: 200)
+        let b = DchListRow.Block(json: ["type": "re\u{1B}view\u{202E}", "title": long, "beside": long])
+        XCTAssertEqual(b?.type, "review")
+        XCTAssertEqual(b?.title.count, 120)
+        XCTAssertEqual(b?.beside, long)
+        XCTAssertEqual(DchListRow.Block(type: long)?.type.count, 120)
+    }
+
     /// `dch -l` labels a session with its alias, else the Claude Code session name
     /// running inside it. The phone shows the same, so an empty alias falls back to
     /// `harness` and only then to the raw socket name.

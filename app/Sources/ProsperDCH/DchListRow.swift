@@ -92,19 +92,41 @@ package struct DchListRow: Equatable, Sendable {
     /// #2802: the Claude Code startup question on screen: its folder trust, or a resumed conversation's model switch.
     package enum Prompt: String, Equatable, Sendable { case trust, modelSwitch = "model_switch" }
 
+    /// #2790: dch 1.293's `block`: a session a program spawned with --block; nil for an ordinary session (null), an older dch
+    /// (no key), another JSON type and an empty type.
+    package var block: Block? = nil
+
+    /// #2790: `type` and `title` are outside text, cleaned here (OutsideText.shown, 120), so every place that draws them has
+    /// the clean one; `beside` is a session name, matched and never drawn, so it stays as dch gave it ("" when not given).
+    package struct Block: Equatable, Sendable {
+        package let type: String, title: String, beside: String
+        package static let maxText = 120
+
+        package init?(type: String, title: String = "", beside: String = "") {
+            func text(_ s: String) -> String { OutsideText.shown(s, max: Self.maxText).trimmingCharacters(in: .whitespaces) }
+            (self.type, self.title, self.beside) = (text(type), text(title), beside)
+            if self.type.isEmpty { return nil }
+        }
+
+        package init?(json: Any?) {
+            guard let o = json as? [String: Any], let type = o["type"] as? String else { return nil }
+            self.init(type: type, title: o["title"] as? String ?? "", beside: o["beside"] as? String ?? "")
+        }
+    }
+
     /// #2689: the memberwise init, spelled out so ProsperApp (another module) builds a row as before.
     package init(name: String, alias: String, activityEpoch: Int, state: String, agents: Int, meta: DchSessionMeta? = nil,
                  metaEpoch: Int = 0, version: String = "", autoAllowed: DchAutoAllowed? = nil, cwd: String = "",
                  harness: String = "", model: String = "", effort: String = "", subagents: [DchSubagent]? = nil,
                  viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil,
-                 relaunch: Relaunch? = nil, prompt: Prompt? = nil, group: String? = nil,
+                 relaunch: Relaunch? = nil, prompt: Prompt? = nil, block: Block? = nil, group: String? = nil,
                  groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.name, self.alias, self.activityEpoch, self.state, self.agents) = (name, alias, activityEpoch, state, agents)
         (self.meta, self.metaEpoch, self.version, self.autoAllowed, self.cwd) = (meta, metaEpoch, version, autoAllowed, cwd)
         (self.harness, self.model, self.effort, self.subagents, self.viewing) = (harness, model, effort, subagents, viewing)
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
-        (self.relaunch, self.prompt) = (relaunch, prompt)
+        (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
     }
     /// #2159: the cap on `schedules`, as maxQuestions.
     package static let maxSchedules = 9_999

@@ -25,6 +25,8 @@ struct ControlSetting {
     let defaultValue: ControlJSON
     let get: @MainActor () -> ControlJSON
     let set: (@MainActor (ControlJSON) -> Void)?
+    /// #2790: what the setting does, for one with no control in Settings; nil: its title says it.
+    var summary: String? = nil
 
     var typeName: String {
         switch kind {
@@ -60,6 +62,7 @@ struct ControlSetting {
             "key": .string(key), "title": .string(title), "section": .string(section), "type": .string(typeName),
             "value": get(), "default": defaultValue, "writable": .bool(set != nil),
         ]
+        if let summary { o["summary"] = .string(summary) }
         switch kind {
         case .bool: break
         case .number(let r, _): o["min"] = .number(r.lowerBound); o["max"] = .number(r.upperBound)
@@ -71,12 +74,12 @@ struct ControlSetting {
 }
 
 extension ControlSetting {
-    static func bool(_ key: String, _ title: String, _ section: String, _ def: Bool,
+    static func bool(_ key: String, _ title: String, _ section: String, _ def: Bool, summary: String? = nil,
                      get: @escaping @MainActor () -> Bool, set: (@MainActor (Bool) -> Void)?) -> ControlSetting {
         var write: (@MainActor (ControlJSON) -> Void)?
         if let set { write = { v in if case .bool(let b) = v { set(b) } } }
         return ControlSetting(key: key, title: title, section: section, kind: .bool, defaultValue: .bool(def),
-                              get: { .bool(get()) }, set: write)
+                              get: { .bool(get()) }, set: write, summary: summary)
     }
 
     static func number(_ key: String, _ title: String, _ section: String, _ def: Double, _ range: ClosedRange<Double>,
@@ -295,6 +298,11 @@ enum ControlSettings {
                            kind: .choice([""] + AgentIsland.effortLevels), defaultValue: .string(""),
                            get: { .string(EngineSettings.current.agentIslandDefaultEffort) },
                            set: { if case .string(let e) = $0 { setDefaultEffort(e) } }),
+            // #2790: a preview, so no control in Settings.
+            .bool("agentBlocks", "Blocks under their agent", "Agent Sessions", false,
+                  summary: "Preview: draw blocks under their agent in Agent Sessions.",
+                  get: { EngineSettings.current.agentBlocks },
+                  set: { Preferences.agentBlocks = $0; AgentIslandController.shared.rowDetailsChanged() }),
         ] as [ControlSetting])
         return r
     }

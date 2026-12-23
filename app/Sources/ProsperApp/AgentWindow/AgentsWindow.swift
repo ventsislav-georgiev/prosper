@@ -2837,7 +2837,7 @@ struct AgentSidebarRowView: View, Equatable {
 
     /// The row's one accessibility label (#1379: Mini's tooltip and label too).
     var accessibilityWords: String {
-        ([row.title, row.record?.pinned == true ? "pinned" : nil,
+        ([row.block?.words, row.title, row.record?.pinned == true ? "pinned" : nil,
           AgentPaneLayout.splitsEnabled && inView ? "in view" : nil, row.detail, row.agentKind?.rawValue,
           show.modelWords(model: row.model, effort: row.effort)] + row.countWords
          + [ageShown ? AgentIsland.ago(row.age) : nil]).compactMap { $0 }.joined(separator: ", ")
@@ -2914,6 +2914,9 @@ struct AgentSidebarRowView: View, Equatable {
         .accessibilityActions { prActions; countActions }   // #2228
     }
 
+    /// #2790: a block's one step in from its agent's row (Full only: Mini's rail has no room).
+    static let blockIndent: CGFloat = 14
+
     var fullBody: some View {
         HStack(alignment: .firstTextBaseline, spacing: sz(8)) {
             stateMark
@@ -2932,6 +2935,7 @@ struct AgentSidebarRowView: View, Equatable {
                     .modifier(AgentSidebarRowProbe(kind: "chipColumn", title: row.title))
             }
         }
+        .padding(.leading, row.block == nil ? 0 : sz(Self.blockIndent))   // #2790
         .padding(.horizontal, sz(10)).padding(.vertical, sz(7))
         .frame(maxWidth: .infinity, alignment: .leading)
         .coordinateSpace(.named(agentSidebarRowSpace))
@@ -3214,18 +3218,18 @@ struct AgentDigitChip: View {
 extension AgentSidebarRowView {
     /// The state mark's slot (#1371: moved out of `body` unchanged, the island's session row draws it too).
     var stateMark: some View {
-        Self.stateMark(row.state, kind: row.agentKind, pinned: row.record?.pinned == true, pin: ink(.quiet), inks: inks)
+        Self.stateMark(row.state, kind: row.agentKind, block: row.block != nil, pinned: row.record?.pinned == true, pin: ink(.quiet), inks: inks)
     }
 
     /// #1661: the mark itself, by state; a Layouts row draws it too (its layout's working or idle), so its name starts at
     /// the session names' x. #2150: `kind` picks the agent's mark (AgentGlyph.mark); nil keeps the state's own glyph.
-    static func stateMark(_ state: AgentState?, kind: AgentSidebar.AgentKind? = nil, pinned: Bool = false, pin: Color = .clear,
+    static func stateMark(_ state: AgentState?, kind: AgentSidebar.AgentKind? = nil, block: Bool = false, pinned: Bool = false, pin: Color = .clear,
                           inks: Inks? = nil) -> some View {
         Group {   // #829 G7: a pinned History record's glyph, in the same slot
             if pinned {
                 Image(systemName: "pin.fill").font(Neon.font(9, weight: .bold)).foregroundStyle(pin)
             } else {
-                AgentStateGlyph(mark: AgentGlyph.mark(state, kind: kind), size: 11,
+                AgentStateGlyph(mark: AgentGlyph.mark(state, kind: kind, block: block), size: 11,
                                 ink: inks.map { state?.color ?? $0.mark }   // #1452 b: off, AgentState's own colours
                                      ?? (state == nil ? Neon.faded(Neon.textSecondary, 0.6) : agentGlyphColor(state)))
             }

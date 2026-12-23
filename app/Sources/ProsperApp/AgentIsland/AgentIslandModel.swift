@@ -803,6 +803,7 @@ enum AgentIsland {
                              wireState: edit ? "idle" : p.wireState, pty: ptys[row.name],
                              subagents: edit ? nil : p.subagents, viewing: edit ? nil : p.viewing,
                              relaunch: edit ? nil : p.relaunch, prompt: edit ? nil : p.prompt,   // #2802
+                             block: edit ? nil : p.block,   // #2790
                              shells: edit ? [] : p.shells, agent: p.agent,
                              group: p.group, groupManual: p.groupManual, questions: edit ? nil : counts[row.name]?.questions,
                              schedules: edit ? nil : counts[row.name]?.schedules)

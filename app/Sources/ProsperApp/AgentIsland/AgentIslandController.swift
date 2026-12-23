@@ -358,6 +358,7 @@ final class AgentIslandController {
                                  sort: EngineSettings.current.agentIslandSort)
         store?.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
         store?.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
+        store?.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
         store?.sessionGroups = Self.groups
         store?.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         store?.groupTabs = EngineSettings.current.agentIslandSidekickTabs
@@ -469,6 +470,7 @@ final class AgentIslandController {
         store.sort = EngineSettings.current.agentIslandSort
         store.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
         store.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
+        store.agentBlocks = EngineSettings.current.agentBlocks   // #2790: the same
         store.sessionGroups = Self.groups
         store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         store.groupTabs = EngineSettings.current.agentIslandSidekickTabs

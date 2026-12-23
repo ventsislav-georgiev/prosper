@@ -167,6 +167,28 @@ final class DchListMappingTests: XCTestCase {
         }
     }
 
+    /// #2790: the library's mapping and the app's (a poll and a follow line) both carry `block`; a Text Viewer edit session
+    /// gets none from the app.
+    func testBothMappingsCarryTheBlockButNotForAnEditSession() {
+        let json = Data("""
+        [{"name":"api","alias":"","activity_epoch":1,"state":"working","block":null},
+         {"name":"api-view","alias":"","activity_epoch":1,"state":"idle","block":{"type":"review","title":"Changes","beside":"api"}},
+         {"name":"edit-notes-0123456789abcdef","alias":"","activity_epoch":1,"state":"idle","block":{"type":"review","title":"","beside":"api"}}]
+        """.utf8)
+        let view = DchListRow.Block(type: "review", title: "Changes", beside: "api")
+        let library = DchCommand.parseListJSON(json).map { DchListMapping.session($0, dir: Self.dir) }
+        XCTAssertEqual(library.map(\.block), [nil, view, DchListRow.Block(type: "review", beside: "api")])
+        let polled = AgentIsland.list(dirs: [Self.dir], keeping: [], run: { args, _ in args == ["--ls-json"] ? json : nil },
+                                      modelIO: Self.noReads, known: AgentKnownCounts())
+        let followed = AgentIsland.followed(json, dir: Self.dir, keeping: [], modelIO: Self.noReads, known: AgentKnownCounts())
+        for (way, got) in [("poll", polled), ("follow", followed ?? [])] {
+            XCTAssertEqual(got.map(\.block), [nil, view, nil], way)
+        }
+        // The phone's list frame says nothing of it.
+        let rows = DchCommand.parseListJSON(json)
+        XCTAssertEqual(DchFrame.listPayload(rows), DchFrame.listPayload(rows.map { var r = $0; r.block = nil; return r }))
+    }
+
     // MARK: Prosper.app's mapping, unchanged
 
     /// The app's mapping (a follow line, a poll) gives the same sessions as its 9dc49ef0 body, field by field, with a

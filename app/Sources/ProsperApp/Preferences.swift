@@ -359,6 +359,7 @@ enum Preferences {
         static let agentIslandSidekickPatternUpdated = EngineSettings.Key.agentIslandSidekickPatternUpdated
         static let agentIslandSessionGroups = EngineSettings.Key.agentIslandSessionGroups   // #1757: JSON [SessionGroup], per Mac
         static let agentIslandHideEmptyGroups = EngineSettings.Key.agentIslandHideEmptyGroups   // #2106: Bool, per Mac
+        static let agentBlocks = EngineSettings.Key.agentBlocks   // #2790: Bool, per Mac
         static let agentIslandSessionGroupsUpdated = EngineSettings.Key.agentIslandSessionGroupsUpdated   // #1756: ms, per Mac
         static let agentIslandDchGroupsAdoptChecked = EngineSettings.Key.agentIslandDchGroupsAdoptChecked   // #1788: Bool, per Mac
         static let agentIslandSessionGroupAutoColors = EngineSettings.Key.agentIslandSessionGroupAutoColors   // #2061: [id: "#RRGGBB"], per Mac
@@ -1276,6 +1277,12 @@ enum Preferences {
     static var agentIslandHideEmptyGroups: Bool {
         get { EngineSettings(store: defaults).agentIslandHideEmptyGroups }
         set { defaults.set(newValue, forKey: Keys.agentIslandHideEmptyGroups) }
+    }
+
+    /// #2790: the preview switch (settings.set only, no control in Settings): Agent Sessions draws a block under its agent.
+    static var agentBlocks: Bool {
+        get { EngineSettings(store: defaults).agentBlocks }
+        set { defaults.set(newValue, forKey: Keys.agentBlocks) }
     }
 
     /// #1757: the session groups in order. Until a list is stored it reads as the one Sidekicks group with the #571

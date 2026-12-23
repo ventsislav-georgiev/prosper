@@ -163,7 +163,7 @@ final class ControlSettingsTests: XCTestCase {
     /// #1831: the writable set is pinned to a literal list; a setting that becomes (or stops being) writable fails here.
     func testWritableKeySetIsThePinnedLiteralList() {
         let pinned = [
-            "agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
+            "agentBlocks", "agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
             "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
             "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
             "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",

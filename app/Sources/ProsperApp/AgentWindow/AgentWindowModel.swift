@@ -88,6 +88,8 @@ enum AgentSidebar {
         var effort: String?
         /// #2002 (gap 3): the live row's agent marker; nil for a shell, History and remote rows.
         var agentKind: AgentKind?
+        /// #2790: this row is a block drawn under its agent (`nested`); nil for every other row, a block with no agent too.
+        var block: BlockChild?
 
         /// #1203: "Opus 4.7 · high", "Opus 4.7", or "" when the model is unknown.
         var modelText: String { model.map { m in effort.map { "\(m) · \($0)" } ?? m } ?? "" }
@@ -102,6 +104,15 @@ enum AgentSidebar {
         var countHelp: [Count: String] { shells.isEmpty ? [:] : [.shells: AgentSidebar.shellList(shells)] }
         /// The counts in words for VoiceOver, the open PRs too (whether their chips or their count shows).
         var countWords: [String] { (counts + (prCount > 0 ? [(Count.open, prCount)] : [])).map { $0.0.words($0.1) } }
+    }
+
+    /// #2790: a block's row under its agent. `own`: the section is its own group's, so the group's
+    /// "\u{22EF}" reaches it, as it does with the switch off; false in every other section (its agent brought it there).
+    struct BlockChild: Equatable {
+        let type: String, agent: String, own: Bool
+        static let symbol = "square.split.2x1"
+        /// What VoiceOver says first.
+        var words: String { "Block, \(type), of \(agent)" }
     }
 
     /// #1115: a count drawn as an SF Symbol plus a number (they follow the theme colour and the UI scale; an
@@ -200,8 +211,9 @@ enum AgentSidebar {
     /// #1759: a session group's section folds by its id, never its name; the stored fold set keeps this string form.
     static func groupFold(_ id: String) -> String { "group:" + id }
     /// #2060: a group section's live sessions, the rows its header's "\u{22EF}" acts on; nil for any other section.
+    /// #2790: not a block that only its agent brought into the section.
     static func groupSessions(_ section: Section) -> [AgentSession]? {
-        section.id.hasPrefix("group:") ? section.rows.compactMap(\.session) : nil
+        section.id.hasPrefix("group:") ? section.rows.filter { $0.block?.own != false }.compactMap(\.session) : nil
     }
     /// #2061: a group section's colour (`colors`: AgentWindowModel.groupColors); nil for any other section.
     static func groupColor(_ section: Section, _ colors: [String: String]) -> Color? {
@@ -229,7 +241,10 @@ enum AgentSidebar {
                          groups: [SessionGroup], details: AgentIslandRowDetails, now: TimeInterval,
                          actions: [AgentSessionKey: String] = [:], remote: [Remote] = [],
                          remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
-                         historyQuery: String = "") -> [Section] {
+                         historyQuery: String = "", blocks: Bool = false) -> [Section] {
+        // #2790: the blocks with a listed agent come out before the split, so nothing below places an agent by them.
+        let all = sessions, pulled = blocks && all.contains { $0.block != nil } ? nested(all) : nil
+        let sessions = pulled?.rest ?? all
         let needs = sessions.filter(needsYou).sorted(by: before)
         let rest = AgentIsland.split(AgentIsland.sorted(sessions.filter { !needsYou($0) }, by: sort), groups: groups)
         var out: [Section] = []
@@ -241,6 +256,7 @@ enum AgentSidebar {
         for g in rest.groups where !(hideEmptyGroups && g.sessions.isEmpty) {
             out.append(Section(title: g.group.name, rows: g.sessions.map(live), id: groupFold(g.group.id)))
         }
+        if let pulled { out = nesting(out, pulled.children, groups: groups, row: live) }   // #2790
         // #836: grouped under their host (host, then name), after the local live rows.
         add(otherMachinesTitle, remote.sorted { ($0.host, $0.name) < ($1.host, $1.name) }.map(row))
         // #1324 (a): after the local records (unchanged), each host's, capped per host as dch's picker does (50 names).
@@ -250,7 +266,7 @@ enum AgentSidebar {
         // #2422: a filter's text keeps each name's newest record that matches, BEFORE the cap (an old record past it is
         // found), then caps as before; `total` counts what the History could list with no filter and no cap.
         let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let liveHere = Set(sessions.map(\.key))
+        let liveHere = Set(all.map(\.key))
         var total = 0
         func shown(_ records: [DchHistoryRecord], host: String?, live: Set<AgentSessionKey>) -> [DchHistoryRecord] {
             guard !query.isEmpty else { return AgentIsland.cappedHistory(records, live: live) }
@@ -267,6 +283,46 @@ enum AgentSidebar {
         return out
     }
 
+    /// #2790: `children`: each block whose `beside` names a listed session of its own dir that is no block, by that agent,
+    /// in name order; `rest`: every other session in the order given (a block with no agent is an ordinary row).
+    static func nested(_ sessions: [AgentSession]) -> (rest: [AgentSession], children: [AgentSessionKey: [AgentSession]]) {
+        let agents = Set(sessions.lazy.filter { $0.block == nil }.map(\.key))
+        var rest: [AgentSession] = [], children: [AgentSessionKey: [AgentSession]] = [:]
+        for s in sessions {
+            if let b = s.block, case let agent = AgentSessionKey(dir: s.key.dir, name: b.beside), agents.contains(agent) {
+                children[agent, default: []].append(s)
+            } else {
+                rest.append(s)
+            }
+        }
+        return (rest, children.mapValues { AgentIsland.sorted($0, by: .name) })
+    }
+
+    /// #2790: the live sections with each agent's blocks directly after its row, whatever section that is.
+    static func nesting(_ sections: [Section], _ children: [AgentSessionKey: [AgentSession]], groups: [SessionGroup],
+                        row: (AgentSession) -> Row) -> [Section] {
+        // Where each block would be on its own, for BlockChild.own (a group's menu only; Needs you has none).
+        var home: [AgentSessionKey: String] = [:]
+        for g in AgentIsland.split(children.values.flatMap { $0 }.filter { !needsYou($0) }, groups: groups).groups {
+            for s in g.sessions { home[s.key] = groupFold(g.group.id) }
+        }
+        return sections.map { section in
+            let rows = section.rows.flatMap { r -> [Row] in
+                guard let key = r.session?.key, let blocks = children[key] else { return [r] }
+                return [r] + blocks.map { child(row($0), of: OutsideText.shown(r.title, max: DchListRow.Block.maxText), own: home[$0.key] == section.id) }
+            }
+            return Section(title: section.title, rows: rows, id: section.id, total: section.total)
+        }
+    }
+
+    /// #2790: a block's ordinary row as its agent's child: the block's title, its own state, text and age; no model slot,
+    /// agent marker, counts or PR chips.
+    static func child(_ r: Row, of agent: String, own: Bool) -> Row {
+        guard let b = r.session?.block else { return r }
+        return Row(id: r.id, title: b.title.isEmpty ? r.title : b.title, state: r.state, detail: r.detail, age: r.age, prs: [],
+                   session: r.session, block: BlockChild(type: b.type, agent: agent, own: own))
+    }
+
     /// Needs you's order, and AgentIsland.sorted's `.activity` one: state, newest activity, then name and dir.
     static func before(_ a: AgentSession, _ b: AgentSession) -> Bool {
         if a.state != b.state { return a.state < b.state }
@@ -280,16 +336,24 @@ enum AgentSidebar {
     /// you, and Sessions / Sidekicks / groups under `.activity`; `.name` never reads activity), that section's rows are
     /// sorted again by `before`, the order `sections` gives them (membership never moves on activity: it is state, group
     /// and pattern); nil (build) when such a section holds a row with no session or two rows that tie (a key twice).
+    /// #2790: a block under its agent is no part of that order: it goes back behind its agent's row wherever that lands, in
+    /// the order it had (by name, which activity never moves).
     static func reaged(_ sections: [Section], sessions: [AgentSession], sort: AgentIslandSort,
                        now: TimeInterval) -> [Section]? {
         let live = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [Section] = []
         for section in sections {
             let ordered = section.id == needsYouTitle || sort == .activity
-            var rows: [Row] = [], turned = false
+            var rows: [Row] = [], turned = false, blocks: [RowID: [Row]] = [:]
             for var r in section.rows {
                 if let k = r.session?.key {
                     guard let s = live[k] else { return nil }
+                    if r.block != nil {   // #2790: `rows` holds no block, so its last is the agent
+                        guard let agent = rows.last?.id else { return nil }
+                        (r.session, r.age) = (s, AgentIsland.age(of: s, now: now))
+                        blocks[agent, default: []].append(r)
+                        continue
+                    }
                     if ordered, let p = rows.last?.session, !before(p, s) { turned = true }
                     r.session = s
                     r.age = AgentIsland.age(of: s, now: now)
@@ -305,6 +369,7 @@ enum AgentSidebar {
                 guard zip(pairs, pairs.dropFirst()).allSatisfy({ before($0.0.0, $0.1.0) }) else { return nil }
                 rows = pairs.map { $0.1 }
             }
+            if !blocks.isEmpty { rows = rows.flatMap { [$0] + (blocks[$0.id] ?? []) } }   // #2790
             out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total))
         }
         return out
@@ -1817,6 +1882,7 @@ final class AgentWindowModel: ObservableObject {
     private(set) var sectionBuilds = 0
     /// #1634: what the last refresh read, the sessions apart (only their activity may move without a build).
     private struct SidebarInputs: Equatable {
+        let blocks: Bool   // #2790: the switch: a flip rebuilds
         let history: [DchHistoryRecord], sort: AgentIslandSort, groups: [SessionGroup], details: AgentIslandRowDetails
         let actions: [AgentSessionKey: String], remote: [AgentSidebar.Remote], remoteHistory: [AgentSidebar.RemoteRecord]
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
@@ -2121,8 +2187,11 @@ final class AgentWindowModel: ObservableObject {
 
     /// ⌘J's pick (nextNeedsYou's): the Needs you rows after the focused pane's session, wrapping, the first blocked one,
     /// else the first done one; nil: no other live session needs you. Reads only.
+    /// #2790: a block under its agent counts by its own state, in whatever section its agent is.
     func nextNeedingYou() -> AgentSidebar.RowID? {
-        let rows = sections.first { $0.id == AgentSidebar.needsYouTitle }?.rows ?? []
+        let rows = sections.flatMap { s in
+            s.rows.filter { r in r.block == nil ? s.id == AgentSidebar.needsYouTitle : r.session.map(AgentSidebar.needsYou) ?? false }
+        }
         let mine = layout.panes.first { $0.id == layout.focused }?.target
         let after = rows.firstIndex { target($0.id) == mine }.map { Array(rows[($0 + 1)...] + rows[..<$0]) } ?? rows
         guard let next = after.first(where: { $0.state == .blocked }) ?? after.first, case .live = next.id else { return nil }
@@ -2533,7 +2602,7 @@ final class AgentWindowModel: ObservableObject {
         let w = AgentPaneLayout.splitsEnabled ? Set(sessions.lazy.filter { $0.state == .working }.map(\.key)) : nil
         if w != working { working = w }
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
-        let inputs = SidebarInputs(history: history, sort: sort, groups: groups, details: details,
+        let inputs = SidebarInputs(blocks: store?.agentBlocks ?? false, history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteSessions,
                                    remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
                                    historyQuery: historyQuery)
@@ -2556,7 +2625,7 @@ final class AgentWindowModel: ObservableObject {
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
                                         details: details, now: t, actions: inputs.actions, remote: remoteSessions,
                                         remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
-                                        historyQuery: historyQuery)
+                                        historyQuery: historyQuery, blocks: inputs.blocks)
         }
         built = (sessions, inputs)
         publishing = (sessions, history)

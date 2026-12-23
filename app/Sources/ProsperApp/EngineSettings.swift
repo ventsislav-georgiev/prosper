@@ -162,6 +162,9 @@ extension EngineSettings {
     /// #2106: Hide empty groups; off when unset.
     var agentIslandHideEmptyGroups: Bool { store.bool(forKey: Key.agentIslandHideEmptyGroups) }
 
+    /// #2790: the preview switch: Agent Sessions draws a block under its agent; off when unset.
+    var agentBlocks: Bool { store.bool(forKey: Key.agentBlocks) }
+
     /// #606: what New session runs, as typed; "" = unset (inferred, else claude).
     var agentIslandNewSessionCommand: String { store.string(forKey: Key.agentIslandNewSessionCommand) ?? "" }
 

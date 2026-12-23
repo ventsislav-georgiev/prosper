@@ -19,8 +19,10 @@ enum AgentGlyph {
 
     enum Mark: Equatable { case text(String), symbol(String), spinner }
 
-    static func mark(_ state: AgentState?, kind: AgentSidebar.AgentKind?) -> Mark {
+    /// #2790: `block`, a block's row under its agent: its symbol where the agent's marker stands, by the same rule.
+    static func mark(_ state: AgentState?, kind: AgentSidebar.AgentKind?, block: Bool = false) -> Mark {
         guard let state else { return .text("\u{25CB}") }   // a History row's hollow dot
+        if block, state != .blocked { return .symbol(AgentSidebar.BlockChild.symbol) }
         guard let kind, state != .blocked else { return .text(state.glyph) }
         switch kind {
         case .claude: return state == .working ? .spinner : .text(rest)

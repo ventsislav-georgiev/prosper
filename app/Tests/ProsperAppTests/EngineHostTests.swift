@@ -239,6 +239,7 @@ final class EngineHostTests: XCTestCase {
             (K.agentIslandShowState, "agentIslandShowState"), (K.agentIslandShowAge, "agentIslandShowAge"),
             (K.agentIslandShowShortcut, "agentIslandShowShortcut"), (K.agentIslandSort, "agentIslandSort"),
             (K.agentIslandSidekickTabs, "agentIslandSidekickTabs"), (K.agentIslandHideEmptyGroups, "agentIslandHideEmptyGroups"),
+            (K.agentBlocks, "agentBlocks"),   // #2790
             (K.agentIslandDchGroupsAdoptChecked, "agentIslandDchGroupsAdoptChecked"),
             (K.agentIslandNewSessionCommand, "agentIslandNewSessionCommand"), (K.agentIslandAutoAllow, "agentIslandAutoAllow"),
             (K.agentIslandFollowsTheme, "agentIslandFollowsTheme"), (K.agentIslandShowPlanUsage, "agentIslandShowPlanUsage"),
@@ -305,6 +306,7 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(e.agentIslandSort, .name, "#1913: unset sorts by name")
         XCTAssertFalse(e.agentIslandSidekickTabs)
         XCTAssertFalse(e.agentIslandHideEmptyGroups)
+        XCTAssertFalse(e.agentBlocks, "#2790: off when unset")
         XCTAssertFalse(e.agentIslandDchGroupsAdoptChecked)
         XCTAssertEqual(e.agentIslandNewSessionCommand, "")
         XCTAssertFalse(e.agentIslandAutoAllow)
@@ -425,7 +427,7 @@ final class EngineHostTests: XCTestCase {
         flipped.defaultEffort = "high"
         s.set("activity", forKey: "agentIslandSort")
         for k in ["agentIslandSidekickTabs", "agentIslandHideEmptyGroups", "agentIslandDchGroupsAdoptChecked",
-                  "agentIslandAutoAllow", "agentIslandFollowsTheme"] { s.set(true, forKey: k) }
+                  "agentIslandAutoAllow", "agentIslandFollowsTheme", "agentBlocks"] { s.set(true, forKey: k) }
         s.set(false, forKey: "agentIslandShowPlanUsage")
         s.set("headroom wrap claude", forKey: "agentIslandNewSessionCommand")
         XCTAssertEqual(e.agentIslandSessions, "remote")
@@ -435,6 +437,7 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(e.agentIslandSort, .activity)
         XCTAssertTrue(e.agentIslandSidekickTabs)
         XCTAssertTrue(e.agentIslandHideEmptyGroups)
+        XCTAssertTrue(e.agentBlocks)
         XCTAssertTrue(e.agentIslandDchGroupsAdoptChecked)
         XCTAssertTrue(e.agentIslandAutoAllow)
         XCTAssertTrue(e.agentIslandFollowsTheme)
@@ -1099,7 +1102,7 @@ final class EngineHostTests: XCTestCase {
         listed += Array(repeating: "AgentWindow/AgentTerminal.swift agentWindowTerminalFontSize", count: 2)
         // #2652 slice 6, Control: ctl's settings.set table writes through Preferences' setters (each writable row's
         // `set:` closure, one call site each), and sessions.groups' edit and its Automatic colours (ControlSessionGroups).
-        listed += ["agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP",
+        listed += ["agentBlocks", "agentEnabled", "agentIslandDefaultEffort", "agentIslandDefaultModel", "agentTemperature", "agentTopP",
                    "autocompleteEnabled", "completionLength", "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
                    "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
                    "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",

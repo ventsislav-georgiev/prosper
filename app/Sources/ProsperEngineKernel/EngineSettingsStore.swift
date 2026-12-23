@@ -64,6 +64,7 @@ package struct EngineSettings {
         package static let agentIslandSort = "agentIslandSort"   // #571
         package static let agentIslandSidekickTabs = "agentIslandSidekickTabs"   // #571
         package static let agentIslandHideEmptyGroups = "agentIslandHideEmptyGroups"   // #2106
+        package static let agentBlocks = "agentBlocks"   // #2790
         package static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788
         package static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
         package static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751

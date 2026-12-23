@@ -308,6 +308,8 @@ final class AgentIslandStore: ObservableObject {
     /// #2106: Settings' Hide empty groups (Preferences.agentIslandHideEmptyGroups): the sidebar leaves out a group with no
     /// sessions. Set by the controller just before sessionGroups, whose publish the window rebuilds on (as groupColors).
     var hideEmptyGroups = false
+    /// #2790: Preferences.agentBlocks: the sidebar draws a block under its agent. Set as hideEmptyGroups is.
+    var agentBlocks = false
     /// The one Sidekicks group's pattern, the #571 single-pattern form (rows and single-pattern callers).
     var sidekickPattern: String {
         get { sessionGroups.first?.pattern ?? "" }
