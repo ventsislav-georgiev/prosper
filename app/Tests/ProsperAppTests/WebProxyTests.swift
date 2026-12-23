@@ -38,12 +38,15 @@ final class WebProxyTests: XCTestCase {
         }
         func text(_ n: Int) async -> String { String(decoding: await read(n), as: UTF8.self) }
         func rest() async -> String { String(decoding: await read(.max), as: UTF8.self) }
+        func head() async -> String {
+            while buffer.range(of: Data("\r\n\r\n".utf8)) == nil, let d = await piece(15) { buffer += d }
+            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else { return "" }
+            defer { buffer = Data(buffer[end.upperBound...]) }
+            return String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
+        }
         /// The status line's number; the rest of the head is consumed.
         func status() async -> Int {
-            while buffer.range(of: Data("\r\n\r\n".utf8)) == nil, let d = await piece(15) { buffer += d }
-            guard let end = buffer.range(of: Data("\r\n\r\n".utf8)) else { return 0 }
-            let words = String(decoding: buffer[..<end.lowerBound], as: UTF8.self).split(separator: " ")
-            buffer = Data(buffer[end.upperBound...])
+            let words = await head().split(separator: " ")
             return words.count > 1 ? Int(words[1]) ?? 0 : 0
         }
     }
@@ -272,14 +275,20 @@ final class WebProxyTests: XCTestCase {
 
     // MARK: who and what may ask
 
-    func testWithoutTheCredentialThereIsOnly407() async throws {
-        let r = try await rig()
-        let wrong = "Proxy-Authorization: Basic " + Data("\(r.at.username):wrong".utf8).base64EncodedString() + "\r\n"
-        for h in ["CONNECT page.test:443 HTTP/1.1\r\n\r\n", "CONNECT page.test:443 HTTP/1.1\r\n\(wrong)\r\n", "GET / HTTP/1.1\r\n\r\n"] {
+    /// #2832: 407 only when none was sent. A second 407 behind a wrong one makes macOS ask the person for a password.
+    func testWithoutTheCredentialThereIsOnly407AndAWrongOneGets403() async throws {
+        let r = try await rig(), ask = "CONNECT page.test:443 HTTP/1.1\r\n"
+        func basic(_ s: String) -> String { "Proxy-Authorization: Basic " + Data(s.utf8).base64EncodedString() + "\r\n" }
+        let right = basic("\(r.at.username):\(r.at.password)")
+        for (h, expected) in [(ask, 407), ("GET / HTTP/1.1\r\n", 407),
+                              (ask + basic("\(r.at.username):wrong"), 403), (ask + basic("wrong:\(r.at.password)"), 403),
+                              (ask + "Proxy-Authorization:\r\n", 403), (ask + "proxy-authorization: Bearer x\r\n", 403),
+                              (ask + right + right, 403), ("GET / HTTP/1.1\r\n" + basic("a:b"), 403)] {
             let c = client(r.at)
-            c.send(h)
-            let status = await c.status(), after = await c.rest()
-            XCTAssertEqual(status, 407, h)
+            c.send(h + "\r\n")
+            let head = await c.head(), after = await c.rest()
+            XCTAssertTrue(head.hasPrefix("HTTP/1.1 \(expected) "), "\(h): \(head)")
+            XCTAssertEqual(head.lowercased().contains("proxy-authenticate"), expected == 407, h)
             XCTAssertEqual(after, "")
         }
         XCTAssertEqual(r.world.asked, [])
@@ -606,6 +615,27 @@ final class WebProxyTests: XCTestCase {
         let next = await ask("page.test:80", r)
         XCTAssertEqual(next, 200)
         idle.forEach { $0.c.cancel() }
+    }
+
+    /// #2832, with made-up limits: this process's own is never changed.
+    func testTheFileLimitIsRaisedTo1024AndNeverLoweredOrAboveTheHardOne() {
+        final class Limit: @unchecked Sendable { var now: rlimit?, writes: [rlimit] = []; init(_ n: rlimit?) { now = n } }
+        let none = rlim_t(Int64.max)   // RLIM_INFINITY
+        for (soft, hard, expected) in [(256, none, 1024), (256, 1024, 1024), (256, 512, 512), (1023, none, 1024),
+                                       (1024, none, nil), (4096, none, nil), (none, none, nil), (512, 512, nil)] as [(rlim_t, rlim_t, rlim_t?)] {
+            let l = Limit(rlimit(rlim_cur: soft, rlim_max: hard))
+            let files = WebOpenFiles(read: { l.now }, write: { l.writes.append($0); l.now = $0 })
+            files.raise()
+            files.raise()
+            XCTAssertEqual(l.writes.map(\.rlim_cur), expected.map { [$0] } ?? [], "\(soft) of \(hard)")
+            XCTAssertTrue(l.writes.allSatisfy { $0.rlim_max == hard }, "the hard limit stays")
+        }
+        let unread = Limit(nil)
+        WebOpenFiles(read: { unread.now }, write: { unread.writes.append($0) }).raise()
+        XCTAssertEqual(unread.writes.count, 0)
+        var real = rlimit()
+        XCTAssertEqual(getrlimit(RLIMIT_NOFILE, &real), 0)
+        XCTAssertEqual(WebOpenFiles.live.read()?.rlim_cur, real.rlim_cur)
     }
 
     func testAFailureOnOneConnectionLeavesTheOtherAlone() async throws {

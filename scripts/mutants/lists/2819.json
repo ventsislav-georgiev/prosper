@@ -5,7 +5,7 @@
   {"name": "range-172-too-narrow", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "Range(\"172.16.0.0\", 12)", "new": "Range(\"172.16.0.0\", 13)", "expect": "killed"},
   {"name": "mapped-not-unwrapped", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "Range(\"::ffff:0:0\", 96), ", "new": "", "expect": "killed"},
   {"name": "own-not-unwrapped", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "($0.address.inner ?? $0.address) == plain || $0.contains(plain) || $0.contains(self)", "new": "$0.contains(self)", "expect": "killed"},
-  {"name": "credential-ignored", "file": "app/Sources/ProsperWebBlock/WebProxyRequest.swift", "old": "guard given == [authorization] else { return .failure(.credential) }", "new": "_ = given", "expect": "killed"},
+  {"name": "credential-ignored", "file": "app/Sources/ProsperWebBlock/WebProxyRequest.swift", "old": "guard given == [authorization] else { return .failure(given.isEmpty ? .credential : .forbidden) }", "new": "_ = given", "expect": "killed"},
   {"name": "numeric-host-taken", "file": "app/Sources/ProsperWebBlock/WebProxyRequest.swift", "old": "return !hex && !last.utf8.allSatisfy { (48...57).contains($0) }", "new": "return !hex", "expect": "killed"},
   {"name": "checks-skipped", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "WebProxyAddress.choose(left, own: own, most: core.limits.addresses)[...]", "new": "left.prefix(own.isEmpty ? 8 : 9)", "expect": "killed"},
   {"name": "own-unknown-goes-on", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "guard let own = core.parts.own() else { return refuse(403, \"own addresses unknown\") }", "new": "let own = core.parts.own() ?? []", "expect": "killed"},

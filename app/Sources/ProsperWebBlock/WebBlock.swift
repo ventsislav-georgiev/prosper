@@ -172,14 +172,27 @@ import WebKit
         answer?(state)
     }
 
-    /// Ends the page. The rule list and the guard, closed from here on, stay on the view: the page runs until the empty one
-    /// replaces it, and something may still hold the view.
     package func close() {
+        end("the block was closed, or opened again")
+        view.removeFromSuperview()
+    }
+
+    /// #2832: ends the page, but the block stays as a crashed one, and its empty view where it is.
+    func proxyDied() {
+        crashed = true
+        view.input.processEnded()
+        end("the proxy ended")
+    }
+
+    /// Ends the page. The rule list and the guard, closed from here on, stay on the view: the page runs until the empty one
+    /// replaces it, and something may still hold the view. Until then, and for what WebKit sends without the page, the store
+    /// has no way out: the proxy's port may belong to another program soon.
+    private func end(_ why: String) {
         view.guardian.block = nil
         committed = nil
-        settle(.failed("the block was closed, or opened again"))
+        view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
+        settle(.failed(why))
         view.stopLoading()
-        view.removeFromSuperview()
         view.loadHTMLString("", baseURL: nil)   // a view somebody still holds runs no page
     }
 

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 import os
@@ -28,6 +29,8 @@ package final class WebProxy: Sendable {
         /// less than 5 to 17 KB/s is cut here too, and with one end over, less than 21 to 69 KB/s (`halfOpen`). A slow
         /// network is not: there each packet that arrives counts.
         package var stuckWrite = 120.0
+        /// `connections`: a tunnel has two files and a refused connection that lingers one, so 256 can take 768 of the 1,024 of
+        /// WebOpenFiles. The app keeps the 256 it had without the proxy.
         package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, addresses = 8
         package init() {}
     }
@@ -52,6 +55,32 @@ package final class WebProxy: Sendable {
     package var openConnections: Int { core.queue.sync { core.peers.count } }
 
     deinit { core.queue.async { [core] in core.end() } }
+}
+
+/// #2832: how many files this process may have open. An app gets 256, and a tunnel takes two: near 120 tunnels nothing in the
+/// app could open a file or a socket any more.
+package struct WebOpenFiles: Sendable {
+    /// The most that is safe: select() breaks on a file number of 1,024 and more.
+    static let enough: rlim_t = 1024
+    var read: @Sendable () -> rlimit?
+    var write: @Sendable (rlimit) -> Void
+
+    package static let live = WebOpenFiles(read: {
+        var now = rlimit()
+        return getrlimit(RLIMIT_NOFILE, &now) == 0 ? now : nil
+    }, write: { new in
+        var new = new
+        setrlimit(RLIMIT_NOFILE, &new)   // refused: the old limit stays, and the proxy works with fewer pages
+    })
+
+    /// Never lowers the soft limit and never goes above the hard one. Programs the app starts afterwards inherit it.
+    func raise() {
+        guard var now = read() else { return }
+        let wanted = min(Self.enough, now.rlim_max)
+        guard now.rlim_cur < wanted else { return }
+        now.rlim_cur = wanted
+        write(now)
+    }
 }
 
 /// Everything below runs on `queue`.

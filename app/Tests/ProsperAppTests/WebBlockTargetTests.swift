@@ -11,7 +11,6 @@ final class WebBlockTargetTests: XCTestCase {
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
-            "struct WebBlockProxy", "let endpoint", "init",
             "enum WebOpenState",
             "struct WebBlockState", "let address", "let title", "let blockedHost", "let isLoading", "let isCrashed", "let isStrict",
             "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
@@ -33,7 +32,7 @@ final class WebBlockTargetTests: XCTestCase {
         var publics: [String: [String]] = [:]
         for (name, text) in sources {
             XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(Self.allowedImports), [], name)
-            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|private\(set\))\s+)*(let|var|func|init|struct|enum|class|protocol|extension|typealias)\b\s*(\w*)/) {
+            for m in text.matches(of: /\b(?:public|open)\s+(?:(?:static|final|convenience|private\(set\))\s+)*(let|var|func|init|struct|enum|class|protocol|extension|typealias)\b\s*(\w*)/) {
                 publics[name, default: []].append(m.2.isEmpty ? String(m.1) : "\(m.1) \(m.2)")
             }
         }

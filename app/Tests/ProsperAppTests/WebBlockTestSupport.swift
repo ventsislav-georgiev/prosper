@@ -44,9 +44,10 @@ final class WebTestServer: @unchecked Sendable {
     var connections: Int { lock.withLock { _connections } }
     func saw(_ path: String) -> Int { requests.filter { $0.path == path }.count }
     func url(_ path: String) -> String { "http://127.0.0.1:\(port)\(path)" }
-    var proxy: WebBlockProxy { proxy(user: nil, password: nil) }
-    func proxy(user: String?, password: String?) -> WebBlockProxy {
-        WebBlockProxy(endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!), user: user, password: password)
+    /// With the login the server asks for, so no row can load a page through a proxy that asks for another one.
+    var proxy: WebBlockProxy {
+        let words = (login ?? "nobody:asks").split(separator: ":", maxSplits: 1).map(String.init)
+        return WebBlockProxy(endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!), user: words[0], password: words[1])
     }
 
     init(login: String? = nil, _ handler: @escaping Handler = { _, done in done(Reply()) }) throws {
@@ -115,6 +116,68 @@ final class WebTestServer: @unchecked Sendable {
         let head = ["HTTP/1.1 \(r.status)", "Content-Type: \(r.type)", "Content-Length: \(r.body.utf8.count)", "Cache-Control: no-store",
                     "Access-Control-Allow-Origin: *", "Connection: close"] + r.headers
         c.send(content: Data((head.joined(separator: "\r\n") + "\r\n\r\n" + r.body).utf8), completion: .contentProcessed { _ in c.cancel() })
+    }
+}
+
+/// What a WebBlocks of a row starts its own proxies from (#2832): every name leads to `site`, nothing is looked up.
+final class WebTestProxies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _listeners: [NWListener] = [], _fails = false
+    private let site: UInt16
+
+    init(to site: WebTestServer) { self.site = site.port }
+
+    /// One for every start that got that far.
+    var listeners: [NWListener] { lock.withLock { _listeners } }
+    var fails: Bool {
+        get { lock.withLock { _fails } }
+        set { lock.withLock { _fails = newValue } }
+    }
+    var parts: WebProxyParts {
+        WebProxyParts(listen: { [self] in
+            if fails { throw CocoaError(.featureUnsupported) }
+            let l = try WebProxyParts.loopbackListener()
+            lock.withLock { _listeners.append(l) }
+            return l
+        }, resolve: { _, done in done([WebProxyAddress("198.51.100.1")].compactMap { $0 }) }, own: { [] },
+        dial: { [site] _, _ in NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: site), using: .tcp) })
+    }
+}
+
+/// Another program that got the port of a dead proxy: it counts who comes and never answers.
+final class WebTestStranger: @unchecked Sendable {
+    private let lock = NSLock(), queue = DispatchQueue(label: "web-test-stranger")
+    private var came: [NWConnection] = [], listener: NWListener?
+    var connections: Int { lock.withLock { came.count } }
+
+    /// False while the port is still taken.
+    func take(_ port: UInt16) async -> Bool {
+        let p = NWParameters.tcp
+        p.allowLocalEndpointReuse = true
+        p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: port))
+        guard let l = try? NWListener(using: p) else { return false }
+        l.newConnectionHandler = { [weak self] c in
+            guard let self else { return c.cancel() }
+            lock.withLock { came.append(c) }
+            c.start(queue: queue)
+        }
+        let ready = await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+            l.stateUpdateHandler = { state in
+                switch state {
+                case .ready: l.stateUpdateHandler = nil; k.resume(returning: true)
+                case .waiting, .failed: l.stateUpdateHandler = nil; k.resume(returning: false)
+                default: break
+                }
+            }
+            l.start(queue: queue)
+        }
+        if ready { listener = l } else { l.cancel() }
+        return ready
+    }
+
+    func stop() {
+        listener?.cancel()
+        lock.withLock { came }.forEach { $0.cancel() }
     }
 }
 
@@ -210,9 +273,21 @@ final class WebTestSite: @unchecked Sendable {
 
     func server(_ site: WebTestSite) throws -> WebTestServer { try server { site.answer($0, $1) } }
 
+    private var host: EngineHost {
+        EngineHost(storageRoot: tempDir("web"), tools: ToolLocator(dch: nil), defaults: scratchDefaults("web"))
+    }
+
     func blocks(_ proxy: WebBlockProxy) -> WebBlocks {
-        let b = WebBlocks(host: EngineHost(storageRoot: tempDir("web"), tools: ToolLocator(dch: nil), defaults: scratchDefaults("web")), proxy: proxy)
+        let b = WebBlocks(host: host, proxy: proxy)
         b.note = { _ in }
+        return b
+    }
+
+    /// With a proxy of its own (#2832). The process's file limit is left alone.
+    func blocks(_ parts: WebProxyParts) -> WebBlocks {
+        let b = WebBlocks(host: host, parts: parts)
+        b.note = { _ in }
+        b.openFiles = WebOpenFiles(read: { nil }, write: { _ in })
         return b
     }
 

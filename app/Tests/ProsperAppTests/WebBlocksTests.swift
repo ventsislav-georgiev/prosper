@@ -2,16 +2,26 @@ import AppKit
 import Network
 import WebKit
 import XCTest
+import os
 @testable import ProsperWebBlock
 
 /// #2793: opening and closing. Every page comes from the row's own servers.
 @MainActor final class WebBlocksTests: WebBlockTestCase {
-    /// Holds a rule compile until the row lets it go.
+    /// Holds rule compiles and proxy starts until the row lets them go; open from then on, so nothing waits for ever.
     @MainActor private final class Gate {
-        var waiting: CheckedContinuation<Void, Never>?
-        var entered = 0
-        func pass() async { entered += 1; await withCheckedContinuation { waiting = $0 } }
-        func open() { waiting?.resume(); waiting = nil }
+        private var held: [CheckedContinuation<Void, Never>] = [], isOpen = false
+        private(set) var entered = 0
+        var holds: Bool { !held.isEmpty }
+        func pass() async {
+            entered += 1
+            if !isOpen { await withCheckedContinuation { held.append($0) } }
+        }
+        func open() {
+            isOpen = true
+            let all = held
+            held = []
+            all.forEach { $0.resume() }
+        }
     }
 
     private func setup() throws -> (site: WebTestSite, local: WebTestServer, proxy: WebTestServer, blocks: WebBlocks) {
@@ -109,7 +119,7 @@ import XCTest
         let (_, local, _, b) = try setup(), gate = Gate(), real = b.rules.compile
         b.rules.compile = { await gate.pass(); return try await real($0, $1, $2) }
         let open = Task { await b.open("a", local.url("/one")) }
-        let entered = await until { gate.waiting != nil }
+        let entered = await until { gate.holds }
         XCTAssertTrue(entered)
         b.close("a")
         gate.open()
@@ -245,10 +255,8 @@ import XCTest
                     await end.run(&b, view)
                     XCTAssertTrue(view.navigationDelegate === view.guardian && view.uiDelegate === view.guardian, name)
                     asked = await until(.milliseconds(300)) { answers.value.contains { isTarget($0.url) } }
-                    if b != nil || !target.hasPrefix("http") {   // a dropped one ends with the page's first own move
-                        let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
-                        XCTAssertTrue(empty, "\(name): the page runs on")
-                    }
+                    let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
+                    XCTAssertTrue(empty, "\(name): the page runs on")
                     XCTAssertEqual(Set(answers.value.filter { $0.allowed }.map { $0.url?.absoluteString ?? "none" }).subtracting(["about:blank"]), [], name)
                     view.stopLoading()
                     b?.closeAll()
@@ -327,7 +335,228 @@ import XCTest
         guard case .failed = await open.value else { return XCTFail("a closed load must fail") }
     }
 
-    // MARK: the proxy
+    // MARK: its own proxy (#2832)
+
+    private func ownSetup() throws -> (site: WebTestSite, local: WebTestServer, net: WebTestServer, proxies: WebTestProxies, blocks: WebBlocks) {
+        let site = WebTestSite(), local = try server(site), net = try server(site), proxies = WebTestProxies(to: net)
+        site.page("/one", "<title>one</title>")
+        site.page("/asks", "<title>asks</title><script>setInterval(()=>fetch('/tick').catch(()=>{}),50)</script>")
+        return (site, local, net, proxies, blocks(proxies.parts))
+    }
+
+    private func isOver(_ l: NWListener?) -> Bool { l.map { $0.state == .cancelled } ?? false }
+
+    func testTheFirstOpensShareOneStartAndLaterOnesUseIt() async throws {
+        let (_, local, net, proxies, b) = try ownSetup(), gate = Gate(), steps = WebBox<[String]>([])
+        let looks = OSAllocatedUnfairLock(initialState: 0)
+        b.openFiles = WebOpenFiles(read: { looks.withLock { $0 += 1 }; return nil }, write: { _ in })
+        b.startProxy = { steps.value.append("start"); await gate.pass(); return try await $0.start() }
+        XCTAssertEqual(proxies.listeners.count, 0, "nothing starts before an open")
+        let x = Task { await b.open("a", Self.internet + "/one") }, y = Task { await b.open("b", local.url("/one")) }
+        let entered = await until { gate.holds }
+        XCTAssertTrue(entered)
+        XCTAssertEqual(looks.withLock { $0 }, 1, "the file limit comes before the start")
+        await settle()
+        XCTAssertEqual(gate.entered, 1)
+        XCTAssertTrue(b.view(for: "a") == nil && b.view(for: "b") == nil, "both wait")
+        XCTAssertEqual(net.connections + local.connections, 0)
+        gate.open()
+        let states = [await x.value, await y.value]
+        XCTAssertEqual(states, [.loaded, .loaded])
+        let again = await b.open("a", Self.internet + "/one"), third = await b.open("c", Self.internet + "/one")
+        XCTAssertEqual([again, third], [.loaded, .loaded])
+        XCTAssertEqual(net.saw("/one"), 3, "the internet pages came through it")
+        XCTAssertEqual(steps.value, ["start"])
+        XCTAssertEqual(proxies.listeners.count, 1)
+        b.closeAll()
+        let stopped = await until { self.isOver(proxies.listeners.last) }
+        XCTAssertTrue(stopped)
+        let after = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(after, .loaded)
+        XCTAssertEqual(proxies.listeners.count, 2, "a new one after closeAll")
+        b.closeAll()
+    }
+
+    func testAStartThatFailsOpensNothingAndTheNextOneWorks() async throws {
+        let (_, local, net, proxies, b) = try ownSetup()
+        proxies.fails = true
+        let far = await b.open("a", Self.internet + "/one"), near = await b.open("b", local.url("/one"))
+        XCTAssertEqual([far, near], [.unavailable, .unavailable])
+        XCTAssertTrue(b.view(for: "a") == nil && b.view(for: "b") == nil)
+        XCTAssertEqual(net.connections + local.connections, 0)
+        proxies.fails = false
+        let good = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(good, .loaded)
+        b.closeAll()
+    }
+
+    func testACloseOrANewerOpenDuringTheStart() async throws {
+        let (_, local, net, proxies, b) = try ownSetup(), gate = Gate()
+        b.startProxy = { await gate.pass(); return try await $0.start() }
+        let closed = Task { await b.open("a", Self.internet + "/one") }, older = Task { await b.open("b", local.url("/never")) }
+        let entered = await until { gate.holds }
+        XCTAssertTrue(entered)
+        await settle()   // both wait for the start by now
+        b.close("a")
+        let newer = Task { await b.open("b", local.url("/one")) }
+        await Task.yield()
+        gate.open()
+        guard case .failed = await closed.value, case .failed = await older.value else { return XCTFail("the older opens must fail") }
+        let state = await newer.value
+        XCTAssertEqual(state, .loaded)
+        XCTAssertTrue(b.view(for: "a") == nil)
+        XCTAssertEqual(net.connections + local.saw("/never"), 0)
+        XCTAssertEqual(gate.entered, 1)
+        b.closeAll()
+
+        // closeAll: that proxy never listens, and the next open has another one.
+        let second = Gate(), before = proxies.listeners.count
+        b.startProxy = { await second.pass(); return try await $0.start() }
+        let running = Task { await b.open("a", Self.internet + "/one") }
+        let waits = await until { second.holds }
+        XCTAssertTrue(waits)
+        b.closeAll()
+        second.open()
+        guard case .failed = await running.value else { return XCTFail("a closed open must fail") }
+        XCTAssertEqual(proxies.listeners.count, before)
+        b.startProxy = { try await $0.start() }
+        let next = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(next, .loaded)
+        b.closeAll()
+    }
+
+    func testAProxyThatDiesBeforeTheFirstBlockIsBuilt() async throws {
+        let (_, local, net, proxies, b) = try ownSetup(), gate = Gate()
+        var lines: [String] = []
+        b.note = { lines.append($0) }
+        b.startProxy = { let at = try await $0.start(); await gate.pass(); return at }
+        let open = Task { await b.open("a", Self.internet + "/one") }
+        let started = await until { gate.holds }
+        XCTAssertTrue(started)
+        proxies.listeners.last?.cancel()
+        let told = await until { !lines.isEmpty }
+        XCTAssertTrue(told)
+        gate.open()
+        guard case .failed = await open.value else { return XCTFail("its proxy is gone") }
+        XCTAssertTrue(b.view(for: "a") == nil && b.state(of: "a") == nil)
+        XCTAssertEqual(net.connections + local.connections, 0)
+        b.startProxy = { try await $0.start() }
+        let next = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(next, .loaded)
+        XCTAssertEqual(proxies.listeners.count, 2)
+        b.closeAll()
+    }
+
+    /// The stranger never answers: one that answered 407 would bring up a dialog on this screen.
+    func testADeadProxyEndsEveryBlockAndNothingComesToItsPortAgain() async throws {
+        let (_, local, net, proxies, b) = try ownSetup(), stranger = WebTestStranger()
+        addTeardownBlock { stranger.stop() }
+        let still = await b.open("still", Self.internet + "/one"), asks = await b.open("asks", Self.internet + "/asks")
+        let near = await b.open("near", local.url("/asks"))
+        XCTAssertEqual([still, asks, near], [.loaded, .loaded, .loaded])
+        let ticks = await until { net.saw("/tick") > 5 && local.saw("/tick") > 5 }
+        XCTAssertTrue(ticks)
+        let ids = ["still", "asks", "near"], views = ids.map { b.view(for: $0) as? WebBlockView }
+        let running = Task { await b.open("runs", Self.internet + "/never") }
+        let asked = await until { net.saw("/never") == 1 }
+        XCTAssertTrue(asked)
+        let listener = try XCTUnwrap(proxies.listeners.last), port = try XCTUnwrap(listener.port?.rawValue)
+        listener.cancel()
+        let ended = await until { ids.allSatisfy { b.state(of: $0)?.isCrashed == true } }
+        XCTAssertTrue(ended)
+        let took = await until { await stranger.take(port) }
+        XCTAssertTrue(took)
+        let failed = await running.value
+        XCTAssertEqual(failed, .failed("the proxy ended"))
+        XCTAssertTrue(b.view(for: "runs") == nil)
+        XCTAssertEqual(ids.map { b.state(of: $0)?.address }, ["", "", ""])
+        let empty = await until { views.allSatisfy { $0?.url?.absoluteString == "about:blank" && $0?.isLoading == false } }
+        XCTAssertTrue(empty)
+        let before = net.requests.count + local.requests.count
+
+        // Whatever WebKit still has of the old page asks through its store, and so does this page.
+        let conf = WKWebViewConfiguration()
+        conf.websiteDataStore = try XCTUnwrap(views.last??.configuration.websiteDataStore)
+        let late = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: conf), end = LoadError()
+        late.navigationDelegate = end
+        late.load(URLRequest(url: try XCTUnwrap(URL(string: Self.internet + "/late"))))
+        await settle()
+        XCTAssertEqual(stranger.connections, 0)
+        XCTAssertNotEqual(end.code, NSURLErrorCannotFindHost, "the name was looked up: the page went out without a proxy")
+        XCTAssertEqual(net.requests.count + local.requests.count, before)
+        late.stopLoading()
+        let poke = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: port), using: .tcp)
+        poke.start(queue: .global())
+        let counts = await until { stranger.connections == 1 }
+        XCTAssertTrue(counts, "the stranger does count")
+        poke.cancel()
+
+        let again = await b.open("asks", Self.internet + "/one")
+        XCTAssertEqual(again, .loaded)
+        XCTAssertEqual(b.state(of: "asks")?.isCrashed, false)
+        XCTAssertEqual(b.state(of: "still")?.isCrashed, true, "only the one that was opened again")
+        XCTAssertFalse(b.view(for: "asks") === views[1])
+        XCTAssertEqual(proxies.listeners.count, 2)
+        b.closeAll()
+    }
+
+    @MainActor private final class LoadError: NSObject, WKNavigationDelegate {
+        var code = 0
+        func webView(_ w: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: any Error) { code = (error as NSError).code }
+        func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) { decisionHandler(.allow) }
+    }
+
+    /// The first proxy's death is already on its way to the main queue when closeAll and a new open come.
+    func testTheDeathOfAnOlderProxyDoesNotTouchTheNewer() async throws {
+        let (_, _, _, proxies, b) = try ownSetup()
+        var lines: [String] = []
+        let first = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(first, .loaded)
+        b.note = { lines.append($0) }
+        proxies.listeners.last?.cancel()
+        usleep(500_000)   // on purpose: the main queue is held, the proxy's own is not
+        b.closeAll()
+        let next = await b.open("a", Self.internet + "/one")
+        XCTAssertEqual(next, .loaded)
+        await settle()
+        XCTAssertEqual(b.state(of: "a")?.isCrashed, false)
+        XCTAssertEqual(proxies.listeners.count, 2)
+        XCTAssertFalse(lines.contains { $0.contains("proxy ended") }, "\(lines)")
+        b.closeAll()
+    }
+
+    /// The open that runs holds WebBlocks, so it goes on to its answer; then everything goes.
+    func testWebBlocksDroppedWhileTheProxyStarts() async throws {
+        let net = try server(), proxies = WebTestProxies(to: net), gate = Gate()
+        var b: WebBlocks? = blocks(proxies.parts)
+        b?.startProxy = { await gate.pass(); return try await $0.start() }
+        let dropped = WebWeak(b), open = Task { [b] in await b?.open("a", Self.internet + "/one") }
+        let entered = await until { gate.holds }
+        XCTAssertTrue(entered)
+        b = nil
+        gate.open()
+        let state = await open.value
+        XCTAssertEqual(state, .loaded)
+        let gone = await until { dropped.object == nil && self.isOver(proxies.listeners.last) }
+        XCTAssertTrue(gone, "blocks \(dropped.object == nil), listeners \(proxies.listeners.map(\.state))")
+    }
+
+    /// One view is let go of, the other one held, as a pane may.
+    func testWebBlocksDroppedWithOpenBlocksStopsTheProxyAndEndsThePages() async throws {
+        let proxies = WebTestProxies(to: try server())
+        var b: WebBlocks? = blocks(proxies.parts)
+        _ = await b?.open("a", Self.internet + "/one")
+        _ = await b?.open("b", Self.internet + "/one")
+        let dropped = WebWeak(b), view = WebWeak(b?.view(for: "a")), held = try XCTUnwrap(b?.view(for: "b") as? WebBlockView)
+        XCTAssertTrue(view.object != nil)
+        b = nil
+        let gone = await until { dropped.object == nil && view.object == nil && self.isOver(proxies.listeners.last) }
+        XCTAssertTrue(gone, "blocks \(dropped.object == nil), view \(view.object == nil), listeners \(proxies.listeners.map(\.state))")
+        let empty = await until { held.url?.absoluteString == "about:blank" && !held.isLoading }
+        XCTAssertTrue(empty, "the held page runs on")
+    }
+
+    // MARK: a proxy of the test
 
     func testAProxyThatIsDownStopsTheInternetAndNotALocalPage() async throws {
         let (_, local, _, _) = try setup(), gone = try server()
@@ -345,7 +574,7 @@ import XCTest
     func testTheProxyGetsItsUserNameAndPassword() async throws {
         let site = WebTestSite(), proxy = try server(login: "prosper:word") { site.answer($0, $1) }
         site.page("/one", "<title>one</title>")
-        let known = blocks(proxy.proxy(user: "prosper", password: "word"))
+        let known = blocks(proxy.proxy)
         let opened = await known.open("a", Self.internet + "/one")
         XCTAssertEqual(opened, .loaded)
         let one = await titled(known, "a", "one")

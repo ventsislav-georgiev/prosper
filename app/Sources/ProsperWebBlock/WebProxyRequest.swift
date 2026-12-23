@@ -8,14 +8,15 @@ struct WebProxyRequest: Equatable {
         case malformed = 400, forbidden = 403, credential = 407
     }
 
-    /// The credential comes first: without it a caller learns nothing about the rest of its request.
+    /// The credential comes first: without it a caller learns nothing about the rest of its request. 407 only when none was
+    /// sent, which WebKit always does first; a wrong one gets 403, because a second 407 makes macOS ask the person (#2832).
     static func parse(_ head: Data, authorization: String) -> Result<WebProxyRequest, Refusal> {
         let lines = String(decoding: head, as: UTF8.self).components(separatedBy: "\r\n")
         let given = lines.dropFirst().compactMap { line -> String? in
             guard let colon = line.firstIndex(of: ":"), line[..<colon].lowercased() == "proxy-authorization" else { return nil }
             return line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        guard given == [authorization] else { return .failure(.credential) }
+        guard given == [authorization] else { return .failure(given.isEmpty ? .credential : .forbidden) }
         let parts = (lines.first ?? "").split(separator: " ", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "CONNECT", parts[2] == "HTTP/1.1",
               let colon = parts[1].lastIndex(of: ":"), colon != parts[1].startIndex,

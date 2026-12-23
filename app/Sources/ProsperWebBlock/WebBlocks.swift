@@ -4,20 +4,33 @@ import ProsperEngineKernel
 import WebKit
 import os
 
-/// The proxy every block's requests go through. Required: without one there is no block. WebKit sends loopback
-/// requests past it (#2800), so a local page works even while the proxy is down.
-public struct WebBlockProxy: Sendable {
-    public let endpoint: NWEndpoint
-    private let user: String?, password: String?
+/// The proxy every block's requests go through. WebKit sends loopback requests past it (#2800). It always has a user and a
+/// password: a page behind a proxy that asks for one nobody gave makes macOS itself ask the person, in a dialog.
+package struct WebBlockProxy: Sendable {
+    package let endpoint: NWEndpoint
+    private let user: String, password: String
 
-    public init(endpoint: NWEndpoint, user: String? = nil, password: String? = nil) {
+    package init(endpoint: NWEndpoint, user: String, password: String) {
         (self.endpoint, self.user, self.password) = (endpoint, user, password)
     }
 
+    init(_ at: WebProxy.Endpoint) {
+        self.init(endpoint: .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(integerLiteral: at.port)),
+                  user: at.username, password: at.password)
+    }
+
     package var configuration: ProxyConfiguration {
+        let c = Self.through(endpoint)
+        c.applyCredential(username: user, password: password)
+        return c
+    }
+
+    /// For a page that is over: port 0, which no program can have. Its own proxy's port may soon belong to another one.
+    package static var nowhere: ProxyConfiguration { through(.hostPort(host: .ipv4(.loopback), port: .any)) }
+
+    private static func through(_ endpoint: NWEndpoint) -> ProxyConfiguration {
         var c = ProxyConfiguration(httpCONNECTProxy: endpoint)
         c.allowFailover = false   // a proxy that is down or says no ends the request; it never goes out directly
-        if let user { c.applyCredential(username: user, password: password ?? "") }
         return c
     }
 }
@@ -28,7 +41,7 @@ public enum WebOpenState: Equatable, Sendable {
     case failed(String)
     /// The address is not one a block may open. Nothing changed: a block already open under the id keeps its page.
     case refused(String)
-    /// The protections could not be built, so nothing was loaded.
+    /// The protections could not be built or their proxy did not start, so nothing was loaded. The next open tries again.
     case unavailable
 }
 
@@ -40,30 +53,61 @@ public struct WebBlockState: Equatable, Sendable {
     /// The host of the last page the block refused to go to.
     public let blockedHost: String?
     public let isLoading: Bool
+    /// The page's process or the proxy (#2832) ended. The page is gone; the next open builds a new view.
     public let isCrashed: Bool
     /// Opened with `strict`; also while it is crashed.
     public let isStrict: Bool
 }
 
 /// #2793 (docs/prosper-as-library.md 2.1): the web blocks of a host app, by id. A block opens a page of this Mac or of the
-/// internet, signed out, with the protections of WebRules, WebPageScript and WebBlockGuard.
+/// internet, signed out, with the protections of WebRules, WebPageScript, WebBlockGuard and WebProxy.
+///
+/// #2832: the proxy is its own. The first open that builds a block starts it; closeAll() and letting go of WebBlocks stop it.
+/// When it dies every open block ends with it, because a new one has another port and password.
 @MainActor public final class WebBlocks {
     package let rules: WebRules
     let strictCheck = WebStrictCheck()
     package var loadLimit: Duration = .seconds(20)
     /// Every line goes through here, with a host and port at most.
     package var note: (String) -> Void
-    private let proxy: WebBlockProxy
+    /// The tests hold a start here.
+    package var startProxy: @MainActor (WebProxy) async throws -> WebProxy.Endpoint = { try await $0.start() }
+    package var openFiles = WebOpenFiles.live
+    /// A test's own proxy in the place of ours.
+    private let given: WebBlockProxy?
+    private let parts: WebProxyParts
+    /// The proxy that starts or serves.
+    private var run: Run?
+    private var runCount = 0
     private var blocks: [String: WebBlock] = [:]
     /// The open that runs for an id. An older one finds another number here and stops.
     private var opening: [String: Int] = [:]
     private var openCount = 0
 
-    public init(host: EngineHost, proxy: WebBlockProxy) {
-        self.proxy = proxy
+    /// `id` is another one for every start, so late news of an older proxy is told from that of this one.
+    private struct Run: Sendable {
+        let id: Int, proxy: WebProxy, start: Task<WebProxy.Endpoint?, Never>
+    }
+
+    public convenience init(host: EngineHost) { self.init(host: host, parts: .live) }
+    package convenience init(host: EngineHost, parts: WebProxyParts) { self.init(host: host, given: nil, parts: parts) }
+    package convenience init(host: EngineHost, proxy: WebBlockProxy) { self.init(host: host, given: proxy, parts: .live) }
+
+    private init(host: EngineHost, given: WebBlockProxy?, parts: WebProxyParts) {
+        (self.given, self.parts) = (given, parts)
         rules = WebRules(storageRoot: host.storageRoot)
         let logger = host.log.logger(category: "web-block")
         note = { logger.notice("\($0, privacy: .public)") }
+    }
+
+    /// Somebody may still hold a view, so its page ends here too, and before the proxy: then nothing asks at its old port.
+    deinit {
+        let blocks = Array(self.blocks.values), proxy = run?.proxy
+        guard !blocks.isEmpty || proxy != nil else { return }
+        Task { @MainActor in
+            for block in blocks { block.close() }
+            proxy?.stop()
+        }
     }
 
     /// Opens `url` in block `id` and answers after the first load or 20 s. A block that shows a page of the same kind goes
@@ -105,6 +149,12 @@ public struct WebBlockState: Equatable, Sendable {
                 note("web block: the rule list did not compile, nothing opened")
                 return .unavailable
             }
+            let proxy = await runningProxy()
+            if opening[id] != mine { return .failed("the block was closed, or opened again") }
+            guard let proxy else {
+                note("web block: the proxy did not start, nothing opened")
+                return .unavailable
+            }
             block = WebBlock(kind: kind, rules: list, proxy: proxy, strict: strict)
             blocks[id] = block
         }
@@ -132,8 +182,42 @@ public struct WebBlockState: Equatable, Sendable {
         blocks.removeValue(forKey: id)?.close()
     }
 
+    /// Also stops the proxy; the next open starts a new one.
     public func closeAll() {
         for id in Set(blocks.keys).union(opening.keys) { close(id) }
         strictCheck.stop()
+        run?.proxy.stop()
+        run = nil
+    }
+
+    // MARK: the proxy (#2832)
+
+    /// Starts it when there is none; opens at the same time share the start. nil: it did not start.
+    private func runningProxy() async -> WebBlockProxy? {
+        if let given { return given }
+        let run = self.run ?? beginRun()
+        if let at = await run.start.value { return WebBlockProxy(at) }
+        if self.run?.id == run.id { self.run = nil }
+        return nil
+    }
+
+    private func beginRun() -> Run {
+        openFiles.raise()
+        runCount += 1
+        let id = runCount
+        let proxy = WebProxy(parts: parts, onDeath: { [weak self] in MainActor.assumeIsolated { self?.proxyDied(id) } })
+        let new = Run(id: id, proxy: proxy, start: Task { [startProxy] in try? await startProxy(proxy) })
+        run = new
+        return new
+    }
+
+    /// Its port may belong to another program soon, one that asks for a password: then macOS asks the person. So every page
+    /// ends now, local ones too, and every open that runs fails.
+    private func proxyDied(_ id: Int) {
+        guard run?.id == id else { return }
+        run = nil
+        opening = [:]
+        note("web block: the proxy ended, and every open block with it")
+        for block in blocks.values { block.proxyDied() }
     }
 }

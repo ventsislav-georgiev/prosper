@@ -150,10 +150,15 @@ final class WebProxyRuleTests: XCTestCase {
             XCTAssertEqual(parse(l), .failure(.malformed), l)
         }
         for l in ["CONNECT [::1]:443 HTTP/1.1", "CONNECT 127.0.0.1:80 HTTP/1.1", "CONNECT ::1:80 HTTP/1.1"] { XCTAssertEqual(parse(l), .failure(.forbidden), l) }
-        for h in [[], ["Proxy-Authorization: Basic bad"], ["Proxy-Authorization: good"], ["Authorization: Basic good"], ["Proxy-Authorization:"],
-                  ["Proxy-Authorization: Basic good", "Proxy-Authorization: Basic bad"]] {
-            XCTAssertEqual(parse("CONNECT a.test:80 HTTP/1.1", h), .failure(.credential), "\(h)")
-            XCTAssertEqual(parse("nonsense", h), .failure(.credential), "\(h)")
+        // #2832: none sent, or a wrong one.
+        let none = [[], ["Authorization: Basic good"]]
+        let wrong = [["Proxy-Authorization: Basic bad"], ["Proxy-Authorization: good"], ["Proxy-Authorization:"],
+                     ["Proxy-Authorization: Basic good", "Proxy-Authorization: Basic bad"]]
+        for (headers, refusal) in [(none, WebProxyRequest.Refusal.credential), (wrong, .forbidden)] {
+            for h in headers {
+                XCTAssertEqual(parse("CONNECT a.test:80 HTTP/1.1", h), .failure(refusal), "\(h)")
+                XCTAssertEqual(parse("nonsense", h), .failure(refusal), "\(h)")
+            }
         }
     }
 
