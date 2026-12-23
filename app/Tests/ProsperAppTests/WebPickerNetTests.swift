@@ -167,25 +167,135 @@ import XCTest
         XCTAssertTrue(ended)
     }
 
+    /// Hangs in the handler of each event until `goOn` with that key.
+    private static let hanging = """
+    <!doctype html><title>input</title><body><button id=b>B</button><script>
+    function hang(k){const x=new XMLHttpRequest();x.open('GET','/held?k='+k,false);x.send()}
+    </script>
+    """
+    private func hangs(_ server: WebTestServer, _ key: String) async -> Bool {
+        await until { server.requests.contains { $0.target == "/held?k=\(key)" } }
+    }
+    private func goOn(_ site: WebTestSite, _ key: String) {
+        site.answer(.init(host: "", method: "GET", target: "/hold?k=\(key)", head: "", body: "")) { _ in }
+    }
+
+    /// Counts the questions; each one still goes to the page.
+    @MainActor private final class Questions {
+        var asked = 0
+        func count(_ input: WebInput) {
+            let ask = input.netAsk
+            input.netAsk = { [self] view, answered in
+                asked += 1
+                ask(view, answered)
+            }
+        }
+    }
+
     /// A page that hangs gets the click when it goes on, and only then its time starts.
     func testTheTimeStartsWhenTheHangingPageGetsTheEvent() async throws {
-        let r = try await rig("<!doctype html><title>input</title><body><button id=b>B</button><script>var LOG=[];onmousedown=()=>{const e=Date.now()+3000;while(Date.now()<e);}</script>")
-        let view = try XCTUnwrap(r.view)
-        r.input.netWait = { try? await Task.sleep(for: .milliseconds(100)) }
-        let start = ContinuousClock.now
+        let r = try await rig(Self.hanging + "<script>onmousedown=()=>hang('down');onkeydown=()=>hang('key')</script>")
+        let view = try XCTUnwrap(r.view), clock = Clock(), questions = Questions()
+        clock.hold(r.input)
+        questions.count(r.input)
         assertDone(await r.input.click(at: await center(r, "b")))
-        try await Task.sleep(for: .milliseconds(1500))
-        XCTAssertTrue(view.hasNet, "its time is over, but the page has not had the click")
+        let down = await hangs(r.server, "down")
+        XCTAssertTrue(down)
+        clock.over = true
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(questions.asked, 0, "its time is over, but the page has not had the click")
+        XCTAssertTrue(view.hasNet)
+        goOn(r.site, "down")
         let ended = await until { !view.hasNet }
         XCTAssertTrue(ended)
-        XCTAssertGreaterThan(ContinuousClock.now - start, .milliseconds(2500))
+        XCTAssertEqual(questions.asked, 1)
 
-        _ = await js(view, "(onkeydown=onmousedown,b.focus(),1)")
+        clock.over = false
+        await focus(r, "b")
         let key = await r.input.press(.enter)
         XCTAssertEqual(key, .unanswered(sent: 1))
-        XCTAssertTrue(view.hasNet, "the page has not had the key")
+        clock.over = true
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(questions.asked, 1, "the page has not had the key")
+        XCTAssertTrue(view.hasNet)
+        goOn(r.site, "key")
         let over = await until { !view.hasNet }
         XCTAssertTrue(over)
+        XCTAssertEqual(questions.asked, 2)
+    }
+
+    /// The page has the click and its handler is busy for longer than the time: it may open a picker at its end.
+    func testABusyClickHandlerKeepsTheNetUntilItEnds() async throws {
+        let r = try await rig(Self.hanging + "<script>b.onclick=()=>hang('click')</script>")
+        let view = try XCTUnwrap(r.view), clock = Clock(), questions = Questions()
+        clock.hold(r.input)
+        questions.count(r.input)
+        assertDone(await r.input.click(at: await center(r, "b")))
+        let busy = await hangs(r.server, "click")
+        XCTAssertTrue(busy)
+        clock.over = true
+        let asked = await until { questions.asked == 1 || !view.hasNet }
+        XCTAssertTrue(asked)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(view.hasNet, "the time is over, but the handler is not")
+        let stopped = await stops(view, r.window)
+        XCTAssertTrue(stopped)
+        goOn(r.site, "click")
+        let ended = await until { !view.hasNet }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(questions.asked, 1)
+    }
+
+    func testAnOldAnswerDropsNothing() async throws {
+        let (r, view, clock) = try await held(), point = await center(r, "b")
+        var answers: [@MainActor () -> Void] = []
+        r.input.netAsk = { _, answered in answers.append(answered) }
+        assertDone(await r.input.click(at: point))
+        clock.over = true
+        let first = await until { answers.count == 1 }
+        XCTAssertTrue(first)
+        XCTAssertTrue(view.hasNet, "no answer yet")
+        clock.over = false
+        assertDone(await r.input.click(at: point), "a new action while the question is out")
+        answers.first?()
+        XCTAssertTrue(view.hasNet, "during the new wait")
+        clock.over = true
+        let second = await until { answers.count == 2 }
+        XCTAssertTrue(second)
+        answers.first?()
+        XCTAssertTrue(view.hasNet, "during the new question")
+        answers.last?()
+        XCTAssertFalse(view.hasNet)
+    }
+
+    /// A scroll opens no picker, and the page may still answer the agent's click.
+    func testThePersonsScrollLeavesTheNetAndTheirClickDropsIt() async throws {
+        let (r, view, clock) = try await held(), point = await center(r, "b")
+        let made = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -1, wheel2: 0, wheel3: 0)   // never posted
+        let wheel = try XCTUnwrap(made.flatMap { NSEvent(cgEvent: $0) })
+        assertDone(await r.input.click(at: point))
+        view.scrollWheel(with: wheel)
+        XCTAssertTrue(view.hasNet)
+        XCTAssertTrue(r.input.isBusy, "it still counts as the person's use")
+        view.mouseDown(with: r.mouse(.leftMouseDown))
+        XCTAssertFalse(view.hasNet)
+        view.mouseUp(with: r.mouse(.leftMouseUp))
+
+        r.later += .seconds(60)
+        var came = false
+        r.during = {
+            guard r.input.pressed, !came else { return }
+            came = true
+            view.scrollWheel(with: wheel)
+        }
+        let result = await r.input.click(at: point)
+        XCTAssertEqual(result, .interrupted(sent: 0))
+        XCTAssertTrue(came)
+        XCTAssertTrue(view.hasNet, "the page has the press")
+        clock.over = true
+        let ended = await until { !view.hasNet }
+        XCTAssertTrue(ended, "it goes with its time")
+        await has(r, "CLICKS", "1")
     }
 
     func testTwoBlocksDoNotShareANet() async throws {
@@ -244,9 +354,12 @@ import XCTest
         XCTAssertTrue(view.window == nil)
     }
 
-    func testADroppedViewIsFreedWithItsNet() async throws {
-        let site = WebTestSite(), local = try server(site), proxy = try server(site), clock = Clock()
-        site.page("/page", Self.page)
+    func testADroppedViewIsFreedWithItsNet() async throws { try await checkFreed(asks: false) }
+    func testADroppedViewIsFreedWhileTheQuestionIsOut() async throws { try await checkFreed(asks: true) }
+
+    private func checkFreed(asks: Bool) async throws {
+        let site = WebTestSite(), local = try server(site), proxy = try server(site), clock = Clock(), questions = Questions()
+        site.page("/page", asks ? Self.hanging + "<script>onclick=()=>hang('click')</script>" : Self.page)
         var b: WebBlocks? = blocks(proxy.proxy)
         _ = await b?.open("a", local.url("/page"))
         let view = WebWeak(b?.view(for: "a")), window = hiddenWindow(b?.view(for: "a"))
@@ -255,13 +368,21 @@ import XCTest
             input.guards.add = { _ in NSObject() }
             input.guards.remove = { _ in }
             clock.hold(input)
+            questions.count(input)
             assertDone(await input.click(at: NSPoint(x: 20, y: 20)))
-            XCTAssertEqual((view.object as? WebBlockView)?.hasNet, true)
         }
+        if asks {
+            let busy = await hangs(local, "click")
+            XCTAssertTrue(busy)
+            clock.over = true
+            let asked = await until { questions.asked == 1 }
+            XCTAssertTrue(asked)
+        }
+        XCTAssertEqual((view.object as? WebBlockView)?.hasNet, true)
         b = nil
         window.contentView = nil
         let freed = await until { view.object == nil }
         XCTAssertTrue(freed)
-        XCTAssertFalse(clock.over)
+        XCTAssertEqual(clock.over, asks)
     }
 }

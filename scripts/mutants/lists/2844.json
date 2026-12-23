@@ -13,15 +13,21 @@
      "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the person's own click on that field would open nothing"},
     {"name": "m4_the_time_starts_at_the_click", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "raiseNet(until: type == .leftMouseUp ? \"mouseup\" : nil)", "new": "raiseNet()",
-     "expect": "killed", "filter": "WebPickerNetTests/testTheTimeStartsWhenTheHangingPageGetsTheEvent", "note": "a page that hangs longer than the time gets the click after it"},
+     "expect": "killed", "filter": "WebPickerNetTests/testTheTimeStartsWhenTheHangingPageGetsTheEvent", "note": "the page is asked before it has the click, and may answer between the press and the release"},
     {"name": "m5_the_window_counts_as_open", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "            if let self, let view { endPicker(view) }\n", "new": "            _ = self\n",
      "expect": "killed", "filter": "WebPickerNetTests/testAClickAndAKeyOpenNothingAlsoLater", "note": "the person's click on that text field would show no suggestions"},
     {"name": "m6_the_release_leaves_a_net", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
-     "old": "        dropNet()   // the release put it up again\n", "new": "",
+     "old": "        if !scrolls { dropNet() }   // the release put it up again\n", "new": "",
      "expect": "killed", "filter": "WebPickerNetTests/testThePersonComesWhileTheAgentsButtonIsDown", "note": "the person's own click would open nothing"},
     {"name": "m7_the_page_misses_the_key_window", "file": "app/Sources/ProsperWebBlock/WebPickerNet.swift",
      "old": "override var attachedSheet: NSWindow? { real }", "new": "override var attachedSheet: NSWindow? { nil }",
-     "expect": "killed", "filter": "WebPickerNetTests/testThePageWorksWhileTheNetIsUp", "note": "WebKit drops the news of a window that is not the view's"}
+     "expect": "killed", "filter": "WebPickerNetTests/testThePageWorksWhileTheNetIsUp", "note": "WebKit drops the news of a window that is not the view's"},
+    {"name": "m8_the_time_alone_drops_the_net", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "            netAsk(view) { [weak self] in\n                if let self, netRound == round { dropNet() }\n            }\n", "new": "            _ = (view, round)\n            dropNet()\n",
+     "expect": "killed", "filter": "WebPickerNetTests/testABusyClickHandlerKeepsTheNetUntilItEnds", "note": "a click handler busy for longer than the time opens its picker on the screen"},
+    {"name": "m9_an_old_answer_drops_the_net", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "if let self, netRound == round { dropNet() }", "new": "if let self, round > 0 { dropNet() }",
+     "expect": "killed", "filter": "WebPickerNetTests/testAnOldAnswerDropsNothing", "note": "the answer to the click before ends the net of the next one"}
   ]
 }

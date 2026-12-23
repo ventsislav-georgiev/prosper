@@ -291,15 +291,24 @@ enum WebStroke {
 
     // MARK: no picker on the person's screen (#2844)
 
-    /// A page that got a click or key may use it for 5.4 to 5.8 s (measured on macOS 27.2).
-    static let netTime: Duration = .seconds(7)
+    /// How long a page may use a click or key that it got. A timer or a wait of its own has about 5 s; an answer to a fetch
+    /// that the page began with the click counts as the click for 10 s (WebKit's
+    /// `maximumIntervalForUserGestureForwardingForFetch`; on macOS 27.2 a picker opened at 9.7 s and none at 10.5 s).
+    static let netTime: Duration = .seconds(11)
     /// The wait for that time; the tests hold or end it here.
     var netWait: @MainActor () async -> Void = { try? await Task.sleep(for: WebInput.netTime) }
+    /// Asks the page for nothing, after that time: a script that is still busy with the click has no limit, and WebKit answers
+    /// only after it. Also called back when the call fails. WebKit does not hold the view for it. The tests hold it here.
+    var netAsk: @MainActor (WebBlockView, @escaping @MainActor () -> Void) -> Void = { view, answered in
+        view.evaluateJavaScript("0", in: nil, in: WebPageNews.world) { _ in answered() }
+    }
     /// "window" (a date, a time or suggestions) or "color", for each picker the net took. For the tests.
     private(set) var caught: [String] = []
     /// The event of the agent whose arrival in the page starts the time: a page that hangs gets it when it goes on.
     private var netAwaits: String?
     private var netClock: Task<Void, Never>?
+    /// One for each start of the time: the answer to a question of an earlier one drops nothing.
+    private var netRound = 0
 
     /// WebKit still counts a window it could not show as open, and only updates it at the person's next click on that field.
     /// The start of a live resize is the one public call that makes it end its pickers at once.
@@ -322,23 +331,27 @@ enum WebStroke {
 
     private func startNetClock() {
         netClock?.cancel()
-        let wait = netWait
+        netRound += 1
+        let wait = netWait, round = netRound
         netClock = Task { [weak self] in
             await wait()
             if Task.isCancelled { return }
-            if let self, netAwaits == nil { dropNet() }
+            guard let self, let view, netAwaits == nil else { return }
+            netAsk(view) { [weak self] in
+                if let self, netRound == round { dropNet() }
+            }
         }
     }
 
     /// The page got this event, or another document came. Until then the net stays, however long that takes; an event that
-    /// ends where no script of ours runs leaves it up until the person's first event.
+    /// ends where no script of ours runs leaves it up until the person's first click or key.
     func answered(_ event: String) {
         guard view?.hasNet == true, event == "document" || event == netAwaits else { return }
         netAwaits = nil
         startNetClock()
     }
 
-    /// Before WebKit gets an event of the person, whose own click opens every picker; and at the end of the page.
+    /// Before WebKit gets a click or key of the person, whose own click opens every picker; and at the end of the page.
     func dropNet() {
         netClock?.cancel()
         (netClock, netAwaits) = (nil, nil)
@@ -350,14 +363,16 @@ enum WebStroke {
     /// Before WebKit gets an event of this view. The agent's own do not count.
     func noted(_ event: NSEvent) {
         if guards.isMine(event) { return }
-        personDid()
+        // A scroll opens no picker, and the page may still answer the agent's click.
+        let scrolls = event.type == .scrollWheel
+        personDid(dropsNet: !scrolls)
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: held.insert(max(0, min(event.buttonNumber, 31)))
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
         default: break
         }
         release()   // first, or it would end the person's own press
-        dropNet()   // the release put it up again
+        if !scrolls { dropNet() }   // the release put it up again
     }
 
     func composition(_ on: Bool) {
@@ -365,10 +380,10 @@ enum WebStroke {
         personDid()
     }
 
-    func personDid() {
+    func personDid(dropsNet: Bool = true) {
         events += 1
         last = now()
-        dropNet()
+        if dropsNet { dropNet() }
     }
 
     /// A composition whose frame the page removed reports no end.
