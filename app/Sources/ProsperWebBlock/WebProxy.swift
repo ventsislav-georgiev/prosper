@@ -18,8 +18,11 @@ package final class WebProxy: Sendable {
 
     package struct Limits: Sendable {
         package var head = 10.0, lookup = 10.0, dial = 10.0, linger = 1.0
-        /// Once one end of a tunnel is over: the longest time without a byte. With both open there is no limit.
+        /// Once one end of a tunnel is over: the longest time without a byte. With both open only `stuckWrite` counts.
         package var halfOpen = 30.0
+        /// The longest time without a byte, either way, while the far end does not take a write. The page's end has no such
+        /// limit: a paused video stops reading for as long as the person likes.
+        package var stuckWrite = 120.0
         package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, addresses = 8
         package init() {}
     }
@@ -122,8 +125,10 @@ final class WebProxyPeer: @unchecked Sendable {
     private var server: NWConnection?
     private var head = Data(), left: ArraySlice<WebProxyAddress> = [], port: UInt16 = 0
     private var closed = false, dialled = false, finished = 0
-    /// `oneEnded()`: from then on `lastByte` counts.
+    /// `lastByte` counts from `oneEnded()` on, and while `stuck` runs.
     private var ending = false, lastByte = DispatchTime.now()
+    /// Runs only while a write to the far end is pending.
+    private var stuck: (any DispatchSourceTimer)?
     /// The connections with a write that was not taken yet.
     private var writing: Set<ObjectIdentifier> = []
     /// Goes up with every wait, so an answer to an earlier one (a late lookup, a second state) finds itself out of date.
@@ -134,6 +139,7 @@ final class WebProxyPeer: @unchecked Sendable {
     func close() {
         guard !closed else { return }
         closed = true; step += 1
+        stuck?.cancel(); stuck = nil
         // `cancel` waits for a write that was not taken yet: its socket would stay open for as long as the far side does not read.
         for c in [client, server].compactMap({ $0 }) {
             if writing.contains(ObjectIdentifier(c)) { c.forceCancel() } else { c.cancel() }
@@ -267,15 +273,31 @@ final class WebProxyPeer: @unchecked Sendable {
         }
     }
 
+    /// While the far end does not take a write, the page's end is not read, so its close is not seen; and a far end that lives
+    /// answers the keepalive probes. Nothing but this ends such a tunnel. With one end over too, the shorter limit comes first.
+    private func limitWrite() {
+        let t = DispatchSource.makeTimerSource(queue: core.queue), limit = core.limits.stuckWrite
+        t.setEventHandler { [weak self] in
+            guard let self, let t = self.stuck else { return }
+            let end = self.lastByte + limit
+            if end > .now() { t.schedule(deadline: end) } else { self.close() }
+        }
+        t.schedule(deadline: .now() + limit)
+        stuck = t
+        t.activate()
+    }
+
     /// One context for the whole stream: a `.finalMessage` would wait for ever behind unfinished `.defaultMessage` pieces.
     private func send(_ data: Data, to c: NWConnection, last: Bool = false, _ then: @escaping @Sendable (WebProxyPeer) -> Void) {
-        let id = ObjectIdentifier(c)
+        let id = ObjectIdentifier(c), far = c === server
         writing.insert(id)
+        if far { limitWrite() }
         c.send(content: data.isEmpty ? nil : data, contentContext: .defaultStream, isComplete: last,
                completion: .contentProcessed { [weak self] error in
             guard let self, !self.closed else { return }
             self.lastByte = .now()
             self.writing.remove(id)
+            if far { self.stuck?.cancel(); self.stuck = nil }
             if error != nil { self.close() } else { then(self) }
         })
     }

@@ -32,6 +32,10 @@
   {"name": "vpn-mask-taken", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "pointToPoint: i.ifa_flags & UInt32(IFF_POINTOPOINT) != 0", "new": "pointToPoint: false", "expect": "killed"},
   {"name": "cut-mask-read-past-its-end", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "start + $0 < length ?", "new": "length > 0 ?", "expect": "killed"},
   {"name": "addresses-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "most: core.limits.addresses)", "new": "most: .max)", "expect": "killed"},
-  {"name": "one-kind-takes-every-place", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "max(most / 2, most - v6)", "new": "max(0, most - v6)", "expect": "killed"}
+  {"name": "one-kind-takes-every-place", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "max(most / 2, most - v6)", "new": "max(0, most - v6)", "expect": "killed"},
+  {"name": "stuck-write-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if far { limitWrite() }", "new": "", "expect": "killed"},
+  {"name": "stuck-write-at-the-page-too", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "far = c === server\n", "new": "far = server != nil\n", "expect": "killed"},
+  {"name": "stuck-write-ignores-bytes", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if end > .now() { t.schedule(deadline: end) } else { self.close() }", "new": "_ = (end, t); self.close()", "expect": "killed"},
+  {"name": "stuck-timer-outlives-its-write", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if far { self.stuck?.cancel(); self.stuck = nil }", "new": "", "expect": "killed"}
  ]
 }

@@ -161,6 +161,7 @@ package struct WebProxyParts: Sendable {
     }
 
     /// Keepalive: an end that is gone without a word (sleep, another network) is noticed after about two minutes.
+    /// An end that lives but does not read answers the probes: that is for `Limits.stuckWrite`.
     private static func tcp() -> NWParameters {
         let o = NWProtocolTCP.Options()
         o.noDelay = true

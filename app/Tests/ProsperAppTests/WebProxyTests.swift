@@ -363,7 +363,7 @@ final class WebProxyTests: XCTestCase {
     }
 
     func testAnIdleTunnelWithBothEndsOpenHasNoLimit() async throws {
-        let r = try await rig { $0.halfOpen = 0.2 }
+        let r = try await rig { $0.halfOpen = 0.2; $0.stuckWrite = 0.2 }
         let (c, s) = try await tunnel(r)
         c.send("ping")
         let ping = await s.text(4)
@@ -398,6 +398,125 @@ final class WebProxyTests: XCTestCase {
         s.c.forceCancel()
         try await gone(r)
         c.c.cancel()
+    }
+
+    // MARK: a far end that lives but does not read
+
+    /// The page's end as a plain socket: it sends until nothing more is taken and closes. What it sent, and the close behind
+    /// it, then wait in the system for the proxy to read them.
+    private func pageThatSendsAndCloses(_ r: Rig) async throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var on: Int32 = 1, to = sockaddr_in()
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        to.sin_family = sa_family_t(AF_INET); to.sin_port = r.at.port.bigEndian; to.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let connected = withUnsafePointer(to: &to) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        XCTAssertEqual(connected, 0)
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        let ask = Array(head("page.test:443", r.at).utf8), block = [UInt8](repeating: 0, count: 65536)
+        XCTAssertEqual(send(fd, ask, ask.count, 0), ask.count)
+        var answer = [UInt8](repeating: 0, count: 200), got = 0
+        try await until("it is a tunnel") {   // asked again after the first yes
+            if got <= 0 { got = recv(fd, &answer, 200, 0) }
+            return got > 0
+        }
+        XCTAssertTrue(String(decoding: answer, as: UTF8.self).contains(" 200 "))
+        var sent = 0, full = 0
+        while full < 10, sent < 64 << 20 {
+            let n = send(fd, block, block.count, 0)
+            if n > 0 { sent += n; full = 0 } else { full += 1; try await pause(0.02) }
+        }
+        XCTAssertEqual(full, 10, "the far end took everything")
+    }
+
+    /// The second proxy has the real limit, far away: its tunnel shows that nothing else ends this one.
+    func testAStuckUploadOfAPageThatClosedEnds() async throws {
+        let r = try await rig { $0.stuckWrite = 1 }, unlimited = try await rig { $0.halfOpen = 0.2 }
+        try await pageThatSendsAndCloses(unlimited)
+        try await pageThatSendsAndCloses(r)
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        try await gone(r)
+        XCTAssertEqual(unlimited.proxy.openConnections, 1)
+    }
+
+    func testAStuckUploadOfAnOpenPageEnds() async throws {
+        let r = try await rig { $0.stuckWrite = 0.5 }
+        let (c, _) = try await tunnel(r)
+        c.send(Data(count: 20 << 20))
+        try await gone(r)
+    }
+
+    /// Three times the limit in all; then it stops reading.
+    func testAFarEndThatReadsSlowlyIsNotCut() async throws {
+        let r = try await rig { $0.stuckWrite = 0.8 }
+        let (c, s) = try await tunnel(r)
+        c.send(Data(count: 20 << 20))
+        for _ in 0..<12 {
+            let got = await s.read(256 << 10)
+            XCTAssertEqual(got.count, 256 << 10)
+            try await pause(0.2)
+        }
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        try await gone(r)
+    }
+
+    /// The same write is pending all the time; what the far end sends keeps the tunnel.
+    func testAStuckUploadIsNotCutWhileTheFarEndSends() async throws {
+        let r = try await rig { $0.stuckWrite = 0.8 }
+        let (c, s) = try await tunnel(r)
+        c.send(Data(count: 20 << 20))
+        for _ in 0..<12 { s.send("a"); try await pause(0.2) }
+        let got = await c.text(12)
+        XCTAssertEqual(got, String(repeating: "a", count: 12))
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        try await gone(r)
+    }
+
+    /// A paused video. Once the page closes, the write to it fails: neither limit is near.
+    func testAPageThatDoesNotReadIsNotCutAndItsCloseIsSeen() async throws {
+        let r = try await rig { $0.stuckWrite = 0.3 }
+        let (c, s) = try await tunnel(r)
+        s.send(Data(count: 20 << 20))
+        try await pause(1.5)
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        c.c.cancel()
+        try await gone(r)
+    }
+
+    func testStopDuringAStuckUpload() async throws {
+        let r = try await rig { $0.stuckWrite = 1 }
+        let (c, _) = try await tunnel(r)
+        c.send(Data(count: 20 << 20))
+        try await pause(0.4)
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        r.proxy.stop()
+        XCTAssertEqual(r.proxy.openConnections, 0)
+        try await gone(r)
+        try await pause(1)   // past the limit: no timer is left to find anything
+        XCTAssertEqual(r.proxy.openConnections, 0)
+    }
+
+    func testADroppedOwnerDuringAStuckUpload() async throws {
+        let server = try await Server(queue), world = World(server.port)
+        defer { server.listener.cancel() }
+        world.name("page.test", ["198.51.100.1"])
+        var limits = WebProxy.Limits()
+        limits.stuckWrite = 1
+        var proxy: WebProxy? = WebProxy(parts: world.parts(), limits: limits)
+        let started = try await proxy?.start(), at = try XCTUnwrap(started)
+        let c = client(at)
+        c.send(head("page.test:443", at))
+        let status = await c.status(), s = try await server.next()
+        XCTAssertEqual(status, 200)
+        c.send(Data(count: 20 << 20))
+        try await pause(0.4)
+        XCTAssertEqual(proxy?.openConnections, 1)
+        proxy = nil
+        try await until("its sockets are closed") { sockets { mine, far in mine == at.port || far == server.port }.isEmpty }
+        try await pause(1)
+        s.c.cancel()
     }
 
     func testAClientGoneDuringItsLookupOrADialLeavesNothing() async throws {
