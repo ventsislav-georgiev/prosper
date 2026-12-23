@@ -181,10 +181,11 @@ package enum WebLocation: Equatable, Sendable {
     private func run<T: Decodable & Sendable>(_ arguments: [String: Any], until end: ContinuousClock.Instant) async -> Result<T, WebReadFailure> {
         let text: Result<String, WebReadFailure> = await withCheckedContinuation { waiting in
             let once = Once(waiting)
-            guard let view else { return once.answer(.failure(.stale)) }
+            guard let view, !WebEndedViews.has(view) else { return once.answer(.failure(.stale)) }
             let clock = Task { [weak view] in
                 while !Task.isCancelled {
-                    if view == nil { return once.answer(.failure(.stale)) }
+                    // An ended view is still there for a while (#2843).
+                    if view.map(WebEndedViews.has) ?? true { return once.answer(.failure(.stale)) }
                     if ContinuousClock.now >= end { return once.answer(.failure(.unresponsive)) }
                     try? await Task.sleep(until: min(end, .now + .milliseconds(100)))
                 }

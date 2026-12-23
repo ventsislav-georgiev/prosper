@@ -85,6 +85,37 @@ import WebKit
     }
 }
 
+/// #2843: holds a view for a while after its end, so that its last release does not meet the Mac's answer about Screen Time.
+///
+/// WebKit gives a view Screen Time observers when an http or https page commits, whatever the public configuration says.
+/// The answer comes milliseconds later on a queue of WebKit's; the view's dealloc, not its way out of the window, removes
+/// the observers on the main thread. An answer that comes after that dealloc began and before the removal makes Apple's
+/// code raise an NSInternalInconsistencyException, which ends the app when the release runs in a main-queue block
+/// (measured on macOS 27.2.1). A change of the Screen Time settings in the very moment of a later release could still do
+/// that: no public API prevents it.
+///
+/// Nothing bounds the number but the time: each one was an open view until `time` ago. When the app quits they go with it.
+@MainActor enum WebEndedViews {
+    /// The answers took 1 to 30 ms. A page that commits just as it is ended gets its observers a little after the end.
+    static let time: Duration = .seconds(2)
+    private(set) static var all: [WKWebView] = []
+    /// The tests hold a view longer, or let it go, here.
+    static var wait: @MainActor () async -> Void = { try? await Task.sleep(for: time) }
+
+    /// The caller ended the page before.
+    static func hold(_ view: WKWebView) {
+        if has(view) { return }
+        all.append(view)
+        let id = ObjectIdentifier(view)   // the task must not hold the view: it could let go of it on another thread
+        Task {
+            await wait()
+            all.removeAll { ObjectIdentifier($0) == id }
+        }
+    }
+
+    static func has(_ view: WKWebView) -> Bool { all.contains { $0 === view } }
+}
+
 /// #2793: one open block: a view, its store and the state the pane shows. Its kind and `isStrict` never change.
 @MainActor package final class WebBlock {
     package let kind: WebBlockKind
@@ -175,6 +206,7 @@ import WebKit
     package func close() {
         end("the block was closed, or opened again")
         view.removeFromSuperview()
+        WebEndedViews.hold(view)
     }
 
     /// #2832: ends the page, but the block stays as a crashed one, and its empty view where it is.

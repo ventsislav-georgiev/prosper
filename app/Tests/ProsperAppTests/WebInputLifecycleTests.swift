@@ -160,8 +160,8 @@ import XCTest
     }
 
     /// The page holds the keydown for a second and the block closes meanwhile. The action answers at once; the unused
-    /// Enter comes back later and is still dropped. Nothing of the engine holds the closed view: `held` does here, as a pane
-    /// might. Without that the view goes, and WebKit's queue with it.
+    /// Enter comes back later and is still dropped. The engine holds the closed view for 2 s (#2843), so the key comes back
+    /// in both rounds; `held` holds it for longer, as a pane might.
     func testCloseWhileThePageHoldsAKeyKeepsTheMonitor() async throws {
         for held in [true, false] {
             let hang = "addEventListener('keydown',()=>{const e=Date.now()+1000;while(Date.now()<e);})"

@@ -34,7 +34,7 @@ import WebKit
         }
     }
 
-    /// Ends a running check without a yes and frees its view.
+    /// Ends a running check without a yes and lets go of its view.
     func stop() { end(false) }
 
     private func begin() {
@@ -55,6 +55,7 @@ import WebKit
     private func end(_ yes: Bool) {
         passed = passed || yes
         clock?.cancel()
+        if let view { WebEndedViews.hold(view) }   // its address is https, so it has the observers too
         (clock, view) = (nil, nil)
         let all = waiting
         waiting = []

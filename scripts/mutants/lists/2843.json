@@ -1,0 +1,21 @@
+{
+  "entry": 2843,
+  "filter": "WebEndedViewsTests",
+  "mutants": [
+    {"name": "m1_a_closed_view_does_not_wait", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        view.removeFromSuperview()\n        WebEndedViews.hold(view)\n", "new": "        view.removeFromSuperview()\n",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedViewIsHeldForItsTimeAndThenFreed", "note": "the release may meet the Screen Time answer"},
+    {"name": "m2_an_ended_view_is_never_let_go", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            all.removeAll { ObjectIdentifier($0) == id }\n", "new": "            _ = id\n",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedViewIsHeldForItsTimeAndThenFreed", "note": "a leak of the view and its page process"},
+    {"name": "m3_the_wait_is_too_short", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "static let time: Duration = .seconds(2)", "new": "static let time: Duration = .milliseconds(20)",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedViewIsHeldForItsTimeAndThenFreed", "note": "the time is the way around"},
+    {"name": "m4_the_strict_checks_view_does_not_wait", "file": "app/Sources/ProsperWebBlock/WebStrictCheck.swift",
+     "old": "        if let view { WebEndedViews.hold(view) }", "new": "        ",
+     "expect": "killed", "filter": "WebEndedViewsTests/testTheViewOfTheStrictCheckWaitsToo", "note": "its page is https and ends right after its commit"},
+    {"name": "m5_an_ended_view_is_read", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "            guard let view, !WebEndedViews.has(view) else { return once.answer(.failure(.stale)) }\n            let clock", "new": "            guard let view else { return once.answer(.failure(.stale)) }\n            let clock",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedPageThatWaitsSendsNothingAndTakesNoInput", "note": "a snapshot of the empty page instead of stale"}
+  ]
+}
