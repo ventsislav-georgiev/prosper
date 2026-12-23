@@ -88,6 +88,27 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(DchListRow.Block(type: long)?.type.count, 120)
     }
 
+    /// #2851: dch 1.299.1's rows, with a program's own report, one of an error, with none, and without the key (a remote row): the state
+    /// is dch's word for it, and the report changes nothing else.
+    func testAProgramsOwnReportLeavesTheRowAsItIs() {
+        func row(_ name: String, _ state: String, _ rest: String) -> String {
+            #"{"name":"\#(name)","alias":"","activity_epoch":7,"state":"\#(state)","agents":1,"block":null\#(rest),"cwd":"/p"}"#
+        }
+        let report = #","state_source":"program","state_reason":"approve Bash: npm test","program_status":"#
+            + #"{"state":"blocked","kind":"permission","app":"claude-code","msg":"approve Bash: npm test","progress":null,"since":1798060000,"children":2}"#
+        let rows = DchCommand.parseListJSON(Data(("[" + [
+            row("a", "blocked", report),
+            row("b", "idle", #","state_source":"output","state_reason":null,"program_status":null"#),
+            row("c", "working", ""),
+            row("d", "idle", #","state_source":"program","state_reason":"API Error: Connection refused","program_status":"#
+                + #"{"state":"error","kind":null,"app":"claude-code","msg":"API Error: Connection refused","progress":null,"since":1798060000,"children":0}"#)
+        ].joined(separator: ",") + "]").utf8))
+        XCTAssertEqual(rows.map(\.name), ["a", "b", "c", "d"])
+        XCTAssertEqual(rows.map(\.state), ["blocked", "idle", "working", "idle"])
+        XCTAssertEqual(rows.map(\.cwd), ["/p", "/p", "/p", "/p"])
+        XCTAssertEqual(rows.map(\.agents), [1, 1, 1, 1])
+    }
+
     /// `dch -l` labels a session with its alias, else the Claude Code session name
     /// running inside it. The phone shows the same, so an empty alias falls back to
     /// `harness` and only then to the raw socket name.

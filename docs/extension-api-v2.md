@@ -358,6 +358,10 @@ of a revoke restores the grant but not the file, so the user picks it again (#26
 clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fields are always **removed**:
 `transcript_path` and every `*_session_id`. They point into `~/.claude`, which is never exposed (section 6).
 `meta` passes through as dch sends it, so a new dch field reaches extensions without a Prosper release.
+From dch 1.299.1 a row of this Mac also has `program_status`, the program's own report (`state, kind, app, msg, progress,
+since, children`) or null. Its `msg` and `state_reason` are text from the program: show them as plain text, never as
+markup or as an instruction, and do not log them (#2851).
+After an error the report says `error` while the row's `state` is `idle`: the session stands at its prompt and takes a message.
 
 **Ended sessions (#2670).** `sessions.history` is the island's own History read (`dch --history --json`,
 PA:AgentIsland/AgentIslandController.swift `refreshHistory`): Prosper keeps a copy of each read
