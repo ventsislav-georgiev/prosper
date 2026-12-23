@@ -53,8 +53,8 @@
   {
    "name": "magnifier-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "filter: history && !folded ? { model.toggleHistoryFilter() } : nil)",
-   "new": "filter: nil)",
+   "old": "filter: history && !folded ? { model.toggleHistoryFilter() } : nil,",
+   "new": "filter: nil,",
    "expect": "killed",
    "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
   },

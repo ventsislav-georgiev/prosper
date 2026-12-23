@@ -1,0 +1,22 @@
+{
+ "entry": 2811,
+ "filter": "AgentWindowBlocksTests",
+ "mutants": [
+  {"name": "alias_loses_to_the_block_title", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "guard s.alias.isEmpty, let own = s.block?.title,", "new": "guard let own = s.block?.title,", "expect": "killed"},
+  {"name": "child_menu_offers_move", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "move: row.block == nil ? AgentWindowControls.moveToGroupMenu(s, store: store) : [])", "new": "move: AgentWindowControls.moveToGroupMenu(s, store: store))", "expect": "killed"},
+  {"name": "child_drop_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "              row.block == nil,   // #2811: its place comes from its agent\n", "new": "", "expect": "killed"},
+  {"name": "child_drag_lights_a_group", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "        guard !dragHints.groupless else { return }   // #2811: no light, no unfold\n", "new": "", "expect": "killed"},
+  {"name": "child_drag_marks_headers", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "let on = hints.active && !hints.groupless   // #2811", "new": "let on = hints.active", "expect": "killed"},
+  {"name": "every_drag_groupless", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false", "new": "self?.rows.contains { Self.dragToken($0.id) == token } ?? false", "expect": "killed"},
+  {"name": "groupless_outlives_the_drag", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "        if group != nil { group = nil }\n        groupless = false\n", "new": "        if group != nil { group = nil }\n", "expect": "killed"},
+  {"name": "done_child_marks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "blockWaits: rows.contains { $0.block != nil && $0.state == .blocked })   // #2811", "new": "blockWaits: rows.contains { $0.block != nil && ($0.state == .blocked || $0.state == .done) })", "expect": "killed"},
+  {"name": "ordinary_row_marks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "blockWaits: rows.contains { $0.block != nil && $0.state == .blocked })   // #2811", "new": "blockWaits: rows.contains { $0.state == .blocked })", "expect": "killed"},
+  {"name": "reage_drops_the_mark", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "blockWaits: section.blockWaits))   // #2811: a state never moves here", "new": "blockWaits: false))", "expect": "killed"},
+  {"name": "unfolded_header_marks", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "var hiddenBlockWaits: Bool { collapsed && blockWaits }", "new": "var hiddenBlockWaits: Bool { blockWaits }", "expect": "killed"},
+  {"name": "header_draws_no_mark", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "                if hiddenBlockWaits {   // #2811", "new": "                if false {   // #2811", "expect": "killed"},
+  {"name": "header_words_missing", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "                    .accessibilityLabel(words)\n", "new": "                    .accessibilityLabel(\"\\(title), \\(countText)\")\n", "expect": "killed"},
+  {"name": "list_not_wired", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift", "old": "blockWaits: section.blockWaits)   // #2811", "new": "blockWaits: false)", "expect": "killed"},
+  {"name": "jump_leaves_the_fold", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "isCollapsed(s.id) { setCollapsed(s.id, false) }\n        if let p = shown(layout)", "new": "isCollapsed(s.id) { }\n        if let p = shown(layout)", "expect": "killed"},
+  {"name": "agent_jump_unfolds", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift", "old": "if !keysStay, let s = sections.first(where:", "new": "if let s = sections.first(where:", "expect": "killed"}
+ ]
+}

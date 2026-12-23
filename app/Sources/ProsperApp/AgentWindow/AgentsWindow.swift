@@ -1956,7 +1956,8 @@ struct AgentSidebarList: View, Equatable {
                                            edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
                                            answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
                                            history: Self.historyHeader(section, model: model),   // #2421
-                                           filter: history && !folded ? { model.toggleHistoryFilter() } : nil)
+                                           filter: history && !folded ? { model.toggleHistoryFilter() } : nil,
+                                           blockWaits: section.blockWaits)   // #2811
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
                     }
@@ -2650,6 +2651,11 @@ struct AgentSectionHeader: View {
     var filter: (() -> Void)? = nil
     /// #2422: "3" or, filtering, "2 of 60".
     var countText: String { total.map { "\(count) of \($0)" } ?? "\(count)" }
+    /// #2811: AgentSidebar.Section.blockWaits: folded, the header draws the blocked mark beside the count and says so.
+    var blockWaits = false
+    var hiddenBlockWaits: Bool { collapsed && blockWaits }
+    /// The header's one accessibility label.
+    var words: String { "\(title), \(countText)" + (hiddenBlockWaits ? ", a block needs you" : "") }
     /// Tests: handed the History header's run on each header build (nil in the product).
     static var historyRunProbe: ((@escaping (AgentSidebarVerb) -> Void) -> Void)?
     /// StableMenuProbe.bodies key.
@@ -2704,7 +2710,7 @@ struct AgentSectionHeader: View {
                 Button(action: toggle) { content }
                     .buttonStyle(.plain)
                     .help(collapsed ? "Show \(title)" : "Hide \(title)")
-                    .accessibilityLabel("\(title), \(countText)")
+                    .accessibilityLabel(words)
                     .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
             } else {
                 content
@@ -2768,6 +2774,10 @@ struct AgentSectionHeader: View {
                 NeonSectionLabel(title: title, size: 9.5,
                                  tint: title == AgentSidebar.needsYouTitle ? AgentState.blocked.color : nil, bar: color)
                 Text(verbatim: countText).font(Neon.font(9.5, weight: .medium).monospacedDigit()).foregroundStyle(Neon.faded(Neon.textSecondary, 0.8))
+                if hiddenBlockWaits {   // #2811: a row's own blocked mark, in a box lower than the title's line (no taller header)
+                    AgentStateGlyph(mark: AgentGlyph.mark(.blocked, kind: nil, block: true), size: 11, ink: agentGlyphColor(.blocked))
+                        .frame(height: sz(9)).accessibilityHidden(true)
+                }
             }
             .opacity(typing ? 0 : 1).modifier(AgentHeaderRenameHidden(renaming: typing))   // #2166: the field lies over them
             Spacer(minLength: 0)
@@ -4645,6 +4655,15 @@ final class AgentDragHints: ObservableObject {
     struct VerdictKey: Hashable { let token: String; let pane: UUID; let zone: PaneDropZone }
     var verdicts: [VerdictKey: Bool] = [:]
 
+    /// #2811: the model's answer, asked once per drag: this token's row is one no group takes (a block under its agent).
+    var refusesGroups: (String) -> Bool = { _ in false }
+    /// #2811: the drag in flight is such a row's: no group header marks, no section lights or unfolds.
+    private(set) var groupless = false
+
+    func begin(_ token: String) {
+        groupless = refusesGroups(token)
+        begin()
+    }
     func begin() { if !active { active = true } }
     /// Every end of the drag: dropped anywhere, cancelled (Esc), dropped outside the window or on another app.
     func end() {
@@ -4652,6 +4671,7 @@ final class AgentDragHints: ObservableObject {
         if active { active = false }
         if hover != nil { hover = nil }
         if group != nil { group = nil }
+        groupless = false
     }
 }
 
@@ -4771,13 +4791,14 @@ struct AgentGroupDropHint: View {
     static var probe: ((String, Bool) -> Void)?
 
     var body: some View {
-        let _ = Self.probe?(title, hints.active)
+        let on = hints.active && !hints.groupless   // #2811
+        let _ = Self.probe?(title, on)
         RoundedRectangle(cornerRadius: sz(5))
             .strokeBorder(Neon.blue.opacity(0.55), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)]))
             .background(RoundedRectangle(cornerRadius: sz(5)).fill(Neon.blue.opacity(0.08)))
             .padding(.top, sz(6)).padding(.horizontal, sz(2))   // around the title line, not the header's top gap
-            .opacity(hints.active ? 1 : 0)
-            .animation(AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12), value: hints.active)
+            .opacity(on ? 1 : 0)
+            .animation(AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12), value: on)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -4860,7 +4881,7 @@ final class AgentRowDragSourceView: NSView, NSDraggingSource {
         Self.live?.ended()   // shortcut: one drag at a time (AppKit's own rule); a stale one ends first
         self.hints = hints
         Self.live = self
-        hints?.begin()
+        hints?.begin(token)
     }
 
     func ended() {
@@ -5045,6 +5066,7 @@ struct AgentGroupDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) { model.groupDropOver(section) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
         model.groupDropOver(section)
+        if model.dragHints.groupless { return AgentPaneDropDelegate.refused }   // #2811
         return AgentPaneDropDelegate.proposal
     }
     func dropExited(info: DropInfo) { model.groupDropExit(section) }

@@ -902,7 +902,8 @@ struct AgentRowMenu: View {
             return Snapshot(entries: AgentWindowControls.withCopyCwd(AgentWindowControls.rowMenu(s, store: store, in: model), cwd: s.cwd),
                             switches: AgentIsland.passable(s.name)
                                 ? AgentModelSwitch.menus(s, requested: model.interaction.requested[s.key]?.level) : [],
-                            move: AgentWindowControls.moveToGroupMenu(s, store: store))
+                            // #2811: a block under its agent has none, its place comes from the agent
+                            move: row.block == nil ? AgentWindowControls.moveToGroupMenu(s, store: store) : [])
         }
         if let r = row.record, row.host == nil {   // #1324: a remote record has none
             return Snapshot(entries: AgentWindowControls.historyMenu(r, store: store))

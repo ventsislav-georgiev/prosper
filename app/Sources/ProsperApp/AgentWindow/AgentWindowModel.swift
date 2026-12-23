@@ -151,8 +151,11 @@ enum AgentSidebar {
         /// #2422: History while its filter has text: every record it could list (each name's newest, the live ones out,
         /// uncapped, local and every host's), the header's "N of M"; nil for every other section and an empty filter.
         let total: Int?
-        init(title: String, rows: [Row], id: String? = nil, total: Int? = nil) {
-            self.title = title; self.rows = rows; self.id = id ?? title; self.total = total
+        /// #2811: a block drawn under its agent here is blocked; its folded header says so. Set by `nesting` alone, so a
+        /// list with no block reads no row for it.
+        let blockWaits: Bool
+        init(title: String, rows: [Row], id: String? = nil, total: Int? = nil, blockWaits: Bool = false) {
+            self.title = title; self.rows = rows; self.id = id ?? title; self.total = total; self.blockWaits = blockWaits
         }
     }
 
@@ -311,15 +314,23 @@ enum AgentSidebar {
                 guard let key = r.session?.key, let blocks = children[key] else { return [r] }
                 return [r] + blocks.map { child(row($0), of: OutsideText.shown(r.title, max: DchListRow.Block.maxText), own: home[$0.key] == section.id) }
             }
-            return Section(title: section.title, rows: rows, id: section.id, total: section.total)
+            return Section(title: section.title, rows: rows, id: section.id, total: section.total,
+                           blockWaits: rows.contains { $0.block != nil && $0.state == .blocked })   // #2811
         }
     }
 
-    /// #2790: a block's ordinary row as its agent's child: the block's title, its own state, text and age; no model slot,
+    /// #2811: the title of a block's row under its agent, and of all that reads that row (the pane title, its switcher, a
+    /// layout's name): the alias a rename gave the session, else the block's own title, else the session's.
+    static func blockTitle(_ s: AgentSession) -> String {
+        guard s.alias.isEmpty, let own = s.block?.title, !own.isEmpty else { return s.title }
+        return own
+    }
+
+    /// #2790: a block's ordinary row as its agent's child: `blockTitle`, its own state, text and age; no model slot,
     /// agent marker, counts or PR chips.
     static func child(_ r: Row, of agent: String, own: Bool) -> Row {
-        guard let b = r.session?.block else { return r }
-        return Row(id: r.id, title: b.title.isEmpty ? r.title : b.title, state: r.state, detail: r.detail, age: r.age, prs: [],
+        guard let s = r.session, let b = s.block else { return r }
+        return Row(id: r.id, title: blockTitle(s), state: r.state, detail: r.detail, age: r.age, prs: [],
                    session: r.session, block: BlockChild(type: b.type, agent: agent, own: own))
     }
 
@@ -370,7 +381,8 @@ enum AgentSidebar {
                 rows = pairs.map { $0.1 }
             }
             if !blocks.isEmpty { rows = rows.flatMap { [$0] + (blocks[$0.id] ?? []) } }   // #2790
-            out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total))
+            out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total,
+                               blockWaits: section.blockWaits))   // #2811: a state never moves here
         }
         return out
     }
@@ -2170,6 +2182,9 @@ final class AgentWindowModel: ObservableObject {
         guard AgentPaneLayout.splitsEnabled, !closed, let next = nextNeedingYou() else { return false }
         let t = target(next)
         func shown(_ l: PaneLayout) -> UUID? { l.panes.first { $0.target == t }?.id }   // a session, never a History pane
+        // #2811: a block can sit in a folded section (Needs you never folds): its section opens as on a header click,
+        // before the select, so the list scrolls to a drawn row. Not on an agent's jump: its undo puts no fold back.
+        if !keysStay, let s = sections.first(where: { $0.rows.contains { $0.id == next } }), isCollapsed(s.id) { setCollapsed(s.id, false) }
         if let p = shown(layout) {
             focusPane(p)
         } else if let other = layouts?.layouts.first(where: { $0.id != layout.id && shown($0) != nil }), let p = shown(other),
@@ -2923,7 +2938,14 @@ final class AgentWindowModel: ObservableObject {
     /// #2148: kept in `dragHints`, not published here, so a hover change redraws the hint layers only (not the pane tree).
     var dropHover: (pane: UUID, zone: PaneDropZone)? { dragHints.hover }
     /// #2148: a row's drag from its start to its end (AgentRowDragSourceView) and the zone under it.
-    let dragHints = AgentDragHints()
+    /// #2811: it asks at a drag's start whether the row is a block under its agent, which no group takes.
+    private(set) lazy var dragHints: AgentDragHints = {
+        let hints = AgentDragHints()
+        hints.refusesGroups = { [weak self] token in
+            self?.rows.contains { $0.block != nil && Self.dragToken($0.id) == token } ?? false
+        }
+        return hints
+    }()
 
     /// #2149: a sidebar section a drag moves a session's group onto: a group's (its fold id) or the plain Sessions
     /// section (no group); nil for any other (Needs you, Other machines, History).
@@ -2943,6 +2965,7 @@ final class AgentWindowModel: ObservableObject {
     /// groupUnfoldDelay unless the drag left it or ended first. The same target again changes nothing.
     func groupDropOver(_ section: String) {
         guard dragHints.group != section else { return }
+        guard !dragHints.groupless else { return }   // #2811: no light, no unfold
         dragHints.group = section
         groupUnfoldTicket &+= 1
         guard isCollapsed(section) else { return }
@@ -2967,6 +2990,7 @@ final class AgentWindowModel: ObservableObject {
     func groupDrop(_ token: String, onto section: String) -> Bool {
         groupDropExit(section)
         guard !closed, let store, let row = rows.first(where: { Self.dragToken($0.id) == token }), row.host == nil,
+              row.block == nil,   // #2811: its place comes from its agent
               let s = row.session, !AgentWindowControls.moveToGroupMenu(s, store: store).isEmpty,
               let target = sections.first(where: { $0.id == section }), Self.groupDropTarget(target) != nil else { return false }
         if AgentSidebar.groupSessions(target) == nil {

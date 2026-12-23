@@ -18,7 +18,13 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.208.0 *(unreleased)*
+## v2.209.0 *(unreleased)*
+
+- Agent Sessions, preview of blocks under their agent: a renamed block shows its new name, a folded section shows when a
+  block in it waits for you, Command-J opens the folded section it jumps into, and a block under its agent no longer
+  offers Move to group, because its place comes from the agent. (#2811)
+
+## v2.208.0
 
 - Prosper no longer works as if someone were watching when it starts, or updates itself, while the screen is locked or
   the display is asleep: Agent Island, System Stats and the clipboard history wait for the unlock. (#2808)

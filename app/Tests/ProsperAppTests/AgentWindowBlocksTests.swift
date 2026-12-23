@@ -289,6 +289,178 @@ final class AgentWindowBlocksTests: XCTestCase {
         return box.x["miniName"] ?? -1
     }
 
+    // MARK: #2811: a rename shows, no Move to group, a waiting block in a folded section
+
+    private static let foldKey = "agentWindowCollapsedSections"
+    private func id(_ name: String) -> AgentSidebar.RowID { .live(AgentSessionKey(dir: "/tmp/dch-test", name: name)) }
+
+    func testARenameBeatsTheBlocksTitle() {
+        for (alias, title, want) in [("Mine", "Changes", "Mine"), ("Mine", "", "Mine"), ("", "Changes", "Changes"), ("", "", "view")] {
+            var b = block("view", of: "api", title: title)
+            b.alias = alias
+            XCTAssertEqual(rows(b, agent: d1.session("api", .idle)).last?.title, want, "alias '\(alias)', title '\(title)'")
+        }
+        // The window: the row every pane title reads, and the title switcher's list, live on a rename and on its clearing.
+        let api = d1.session("api", .idle), view = block("view", of: "api", title: "Changes")
+        let (m, store) = model([api, view])
+        m.click(id("view"))
+        for (alias, want) in [("", "Changes"), ("Mine", "Mine"), ("", "Changes")] {
+            var b = view
+            b.alias = alias
+            store.sessions = [api, b]
+            XCTAssertEqual(m.row(id("view"))?.title, want)
+            XCTAssertEqual(m.selectedRow?.title, want)
+            XCTAssertEqual(m.switcherRows(for: m.layout.focused).last?.row.title, want)
+        }
+    }
+
+    /// api (its block "view"), "alone" (a block with no listed agent) and an empty group, on a dch that sets groups.
+    private func groupRig(on: Bool = true) -> (AgentWindowModel, AgentIslandStore) {
+        let all = [d1.session("api", .idle), block("view", of: "api"), block("alone", of: "gone")].map { var s = $0; s.group = ""; s.groupManual = ""; return s }
+        let (m, store) = model(all, groups: [SessionGroup(id: "w1", name: "Work", pattern: "zzz")], on: on)
+        store.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 196, 0])
+        return (m, store)
+    }
+
+    func testMoveToGroupIsNotOfferedOnAChildOnly() throws {
+        for (on, name, offered) in [(true, "view", false), (true, "alone", true), (true, "api", true), (false, "view", true)] {
+            let why = "\(name), switch \(on)"
+            let (m, store) = groupRig(on: on)
+            var moves: [String] = []
+            m.setGroup = { s, g, _ in moves.append("\(s.name) \(g ?? "-")") }
+            let row = try XCTUnwrap(m.row(id(name)), why), s = try XCTUnwrap(row.session, why)
+            let snap = AgentRowMenu.snapshot(row, store: store, model: m)
+            XCTAssertEqual(snap.move, offered ? AgentWindowControls.moveToGroupMenu(s, store: store) : [], why)
+            XCTAssertFalse(AgentWindowControls.moveToGroupMenu(s, store: store).isEmpty, "control: the session itself could move (\(why))")
+            XCTAssertEqual(snap.entries, AgentWindowControls.withCopyCwd(AgentWindowControls.rowMenu(s, store: store, in: m), cwd: s.cwd),
+                           "the other items stay (\(why))")
+            XCTAssertEqual(m.groupDrop(try XCTUnwrap(AgentWindowModel.dragToken(row.id)), onto: "group:w1"), offered, why)
+            XCTAssertEqual(moves, offered ? ["\(name) Work"] : [], why)
+        }
+    }
+
+    /// The drag of a child marks and lights no group and unfolds none; another row's does, also right after a child's.
+    func testAChildsDragOffersNoGroup() throws {
+        keep(Self.foldKey)
+        Preferences.defaults.removeObject(forKey: Self.foldKey)
+        let (m, _) = groupRig()
+        m.setCollapsed("group:w1", true)
+        var timers = 0
+        m.groupUnfoldAfter = { _, _ in timers += 1 }
+        final class Seen { var on: Bool? }
+        let seen = Seen()
+        AgentGroupDropHint.probe = { seen.on = $1 }
+        defer { AgentGroupDropHint.probe = nil }
+        for (name, offered) in [("view", false), ("api", true), ("view", false), ("alone", true)] {
+            let src = AgentRowDragSourceView()
+            src.token = try XCTUnwrap(AgentWindowModel.dragToken(id(name)))
+            timers = 0
+            src.started(m.dragHints)
+            m.groupDropOver("group:w1")
+            XCTAssertTrue(m.dragHints.active, "the panes still take it (\(name))")
+            XCTAssertEqual(m.dragHints.group, offered ? "group:w1" : nil, name)
+            XCTAssertEqual(timers, offered ? 1 : 0, name)
+            seen.on = nil
+            let (win, host) = AXTreeSupport.hosted(AgentGroupDropHint(hints: m.dragHints, title: "Work"), CGSize(width: 100, height: 20))
+            host.layoutSubtreeIfNeeded()
+            let end = Date().addingTimeInterval(5)
+            while seen.on == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            win.contentView = nil
+            win.close()
+            XCTAssertEqual(seen.on, offered, "the header's mark (\(name))")
+            src.ended()
+            XCTAssertFalse(m.dragHints.groupless || m.dragHints.active, "nothing left after the drag (\(name))")
+        }
+    }
+
+    func testOnlyABlockedChildMarksItsSection() throws {
+        func waits(_ s: [AgentSession], on: Bool = true) -> [String] { build(s, groups: Self.qa, on: on).filter(\.blockWaits).map(\.id) }
+        let api = d1.session("api", .idle), qa = d1.session("api-qa", .idle)
+        XCTAssertEqual(waits([api, qa, block("view", of: "api", .blocked)]), ["Sessions"], "its section alone")
+        XCTAssertEqual(waits([api, qa, block("view", of: "api-qa", .blocked)]), ["group:g-qa"])
+        for state in [AgentState.done, .working, .idle] { XCTAssertEqual(waits([api, block("view", of: "api", state)]), [], "\(state)") }
+        XCTAssertEqual(waits([api, d1.session("web", .blocked), block("view", of: "gone", .blocked)]), [], "ordinary rows: in Needs you")
+        XCTAssertEqual(waits([api, block("view", of: "api", .blocked)], on: false), [], "the switch off")
+        // Only activity moved: the mark stays, as a full build has it.
+        let before = [api, block("view", of: "api", .blocked, ago: 60)], after = [api, block("view", of: "api", .blocked, ago: 5)]
+        XCTAssertEqual(try XCTUnwrap(AgentSidebar.reaged(build(before), sessions: after, sort: .name, now: Self.now)), build(after))
+    }
+
+    /// Folded with a waiting block: the blocked mark in its colour and the words, at the same height; else as before.
+    func testTheFoldedHeaderShowsAWaitingBlock() throws {
+        let scale = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = scale }
+        let size = CGSize(width: 274, height: 40), canvas = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.12, alpha: 1)
+        let ink = try XCTUnwrap(NSColor(agentGlyphColor(.blocked)).usingColorSpace(.sRGB))
+        let isInk: (NSColor) -> Bool = {
+            abs($0.redComponent - ink.redComponent) < 0.12 && abs($0.greenComponent - ink.greenComponent) < 0.12 && abs($0.blueComponent - ink.blueComponent) < 0.12
+        }
+        func header(_ folded: Bool, _ waits: Bool) -> AgentSectionHeader {
+            AgentSectionHeader(title: "Sessions", count: 2, collapsed: folded, toggle: {}, blockWaits: waits)
+        }
+        for s: CGFloat in [1.0, 0.7] {
+            ThemeRuntime.scale = s
+            let plain = NSHostingView(rootView: header(true, false).frame(width: size.width)).fittingSize.height
+            for (folded, waits, words) in [(true, true, "Sessions, 2, a block needs you"), (true, false, "Sessions, 2"),
+                                           (false, true, "Sessions, 2"), (false, false, "Sessions, 2")] {
+                let h = header(folded, waits), why = "folded \(folded), waits \(waits), scale \(s)"
+                XCTAssertEqual(h.words, words, why)
+                XCTAssertEqual(NSHostingView(rootView: h.frame(width: size.width)).fittingSize.height, plain, accuracy: 0.01, why)
+                let rep = try d1.renderOver(h, size: size, canvas: canvas, dark: true, backing: 2)
+                let drawn = d1.band(rep, isInk, in: CGRect(origin: .zero, size: size), size: size)
+                if folded, waits { XCTAssertGreaterThan(drawn, 0, why) } else { XCTAssertEqual(drawn, 0, why) }
+            }
+        }
+    }
+
+    /// The list hands its header the section's answer: what VoiceOver reads there, folded and unfolded.
+    func testTheListsFoldedHeaderSaysABlockNeedsYou() {
+        keep(Self.foldKey)
+        Preferences.defaults.removeObject(forKey: Self.foldKey)
+        let (m, _) = model([d1.session("api", .idle), block("view", of: "api", .blocked)])
+        func reads(_ want: String, not wrong: String) {
+            let t = AXTreeSupport.tree(AgentSidebarList(model: m, list: .init(m, show: AgentIslandRowDetails())), CGSize(width: 274, height: 400)) {
+                $0.contains { $0.named(want) }
+            }
+            XCTAssertTrue(t.contains { $0.named(want) }, "\(t.flatMap(\.names))")
+            XCTAssertFalse(t.contains { $0.named(wrong) })
+        }
+        reads("Sessions, 2", not: "Sessions, 2, a block needs you")
+        m.setCollapsed("Sessions", true)
+        reads("Sessions, 2, a block needs you", not: "Sessions, 2")
+    }
+
+    /// Command-J into a folded section opens it, stored as a header click stores it; an open one writes nothing, and an
+    /// agent's jump (keepingKeys) leaves every fold.
+    func testCommandJUnfoldsTheSectionItJumpsInto() {
+        keep(Self.foldKey)
+        let gate = AgentPaneLayout.splitsEnabled
+        AgentPaneLayout.splitsEnabled = true
+        defer { AgentPaneLayout.splitsEnabled = gate }
+        func rig(_ folds: [String]) -> AgentWindowModel {
+            Preferences.defaults.removeObject(forKey: Self.foldKey)
+            let (m, _) = model([d1.session("web", .idle), d1.session("api-qa", .idle), block("view", of: "api-qa", .blocked)], groups: Self.qa)
+            m.click(id("web"))
+            for f in folds { m.setCollapsed(f, true) }
+            return m
+        }
+        let m = rig(["Sessions", "group:g-qa"])
+        XCTAssertTrue(m.nextNeedsYou())
+        XCTAssertFalse(m.isCollapsed("group:g-qa"))
+        XCTAssertEqual(Preferences.agentWindowCollapsedSections, ["Sessions"], "stored; the other fold stays")
+        XCTAssertEqual(m.selection, id("view"))
+        XCTAssertTrue(m.navigableIDs.contains(id("api-qa")), "its rows show")
+
+        let open = rig([])
+        XCTAssertTrue(open.nextNeedsYou())
+        XCTAssertEqual(open.selection, id("view"))
+        XCTAssertTrue(Preferences.defaults.object(forKey: Self.foldKey) == nil, "an open section: nothing stored")
+
+        let agent = rig(["group:g-qa"])
+        _ = agent.keepingKeys { agent.nextNeedsYou() }
+        XCTAssertEqual(Preferences.agentWindowCollapsedSections, ["group:g-qa"], "an agent's jump moves no fold")
+    }
+
     /// The island draws every session as before: a block is no child there.
     func testTheIslandsRowIsUnchanged() {
         var plain = block("view", of: "api", title: "Changes")
