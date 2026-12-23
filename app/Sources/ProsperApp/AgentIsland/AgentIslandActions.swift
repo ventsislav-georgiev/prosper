@@ -92,8 +92,10 @@ struct DchJSONLine: Decodable, Equatable, Sendable {
     var running: Bool?
     /// #1993: dch 1.177.0's "agent" on a --stop/--restart --include-agents final: "claude", "codex" or nil (null, older dch).
     var agent: String?
-    /// dch 1.296.0's "holders" of a "queued" phase: one of the restarts waited for is suspended. Nothing else of it is kept.
+    /// dch 1.296.0's "holders" of a "queued" phase: one of the restarts waited for is suspended.
     var holderSuspended = false
+    /// #2822: the first suspended holder's session name, as it may be drawn; nil when it has none. No pid is kept.
+    var holderName: String?
 
     enum CodingKeys: String, CodingKey {
         case name, phase, result, reason, detail, running, agent, holders
@@ -113,10 +115,13 @@ struct DchJSONLine: Decodable, Equatable, Sendable {
 extension DchJSONLine {
     /// One entry of "holders": not an object, or a "suspended" that is no bool, reads as not suspended.
     private struct Holder: Decodable {
-        enum CodingKeys: String, CodingKey { case suspended }
+        enum CodingKeys: String, CodingKey { case name, suspended }
         let suspended: Bool
+        let name: String?
         init(from decoder: Decoder) {
-            suspended = (try? decoder.container(keyedBy: CodingKeys.self).decode(Bool.self, forKey: .suspended)) ?? false
+            let c = try? decoder.container(keyedBy: CodingKeys.self)
+            suspended = (try? c?.decode(Bool.self, forKey: .suspended)) ?? false
+            name = try? c?.decode(String.self, forKey: .name)
         }
     }
 
@@ -133,7 +138,9 @@ extension DchJSONLine {
         running = try? c.decodeIfPresent(Bool.self, forKey: .running)
         agent = try? c.decodeIfPresent(String.self, forKey: .agent)
         let holders = try? c.decodeIfPresent([Holder?].self, forKey: .holders)
-        holderSuspended = holders?.contains { $0?.suspended == true } == true
+        let first = holders?.compactMap { $0 }.first { $0.suspended }
+        holderSuspended = first != nil
+        holderName = first?.name.map { OutsideText.shown($0, max: 60) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

@@ -119,6 +119,38 @@ final class AgentIslandRestartQueueTests: XCTestCase {
         XCTAssertEqual(AgentIsland.phaseText(other), "Pausing\u{2026}", "only the queued phase reads it")
     }
 
+    /// #2822: the FIRST suspended holder's name is kept, as outside text; a suspended one with none still counts.
+    func testTheFirstSuspendedHoldersNameIsKeptAsOutsideText() throws {
+        func holder(_ name: String?, _ suspended: Bool = true) -> String {
+            "{" + (name.map { #""name":\#($0),"# } ?? "") + #""pid":7,"suspended":\#(suspended)}"#
+        }
+        let sixty = String(repeating: "n", count: 60)
+        let rows: [(String?, Bool, String?)] = [
+            (nil, false, nil), ("[]", false, nil), ("7", false, nil),
+            ("[\(holder(#""api-qa""#))]", true, "api-qa"),
+            ("[\(holder(#""api""#, false))]", false, nil),
+            ("[\(holder(#""api""#, false)),\(holder(#""web""#))]", true, "web"),
+            ("[\(holder(#""api""#)),\(holder(#""web""#))]", true, "api"),
+            ("[1,null,\(holder(#""web""#))]", true, "web"),
+            ("[\(holder(nil))]", true, nil),
+            ("[\(holder(nil)),\(holder(#""web""#))]", true, nil),
+            ("[\(holder(#""""#))]", true, nil),
+            ("[\(holder("7"))]", true, nil),
+            ("[\(holder("null"))]", true, nil),
+            ("[\(holder(#"["api"]"#))]", true, nil),
+            ("[\(holder(#""\n\r\u0007""#))]", true, nil),
+            ("[\(holder(#""a\np\r\ni\u0007\u001b-\u2028q\u2029\u202ea""#))]", true, "api-qa"),
+            ("[\(holder("\"\(sixty)\""))]", true, sixty),
+            ("[\(holder("\"\(sixty)nnnn\""))]", true, String(sixty.dropLast()) + "\u{2026}"),
+        ]
+        for (holders, suspended, name) in rows {
+            let why = holders ?? "no key"
+            let o = try XCTUnwrap(AgentIsland.jsonLine(Self.queued(holders)), why)
+            XCTAssertEqual(o.holderSuspended, suspended, why)
+            XCTAssertEqual(o.holderName, name, why)
+        }
+    }
+
     /// The new text is in every set "Queued\u{2026}" is in, through the functions the app calls.
     func testTheSuspendedTextActsAsQueued() {
         for text in ["Queued\u{2026}", Self.behind] {

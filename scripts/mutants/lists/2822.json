@@ -1,0 +1,16 @@
+{
+ "entry": 2822,
+ "filter": "AgentIslandRestartQueueTests|AgentIslandControlsTests/testTheNoticeLineNamesTheSuspendedRestartAheadOfTheLatestLine|AgentIslandControlsTests/testALeftoverNameIsNeverShownUnderAnotherText|AgentIslandControlsTests/testTwoRowsNameTheirOwnSuspendedRestarts|AgentIslandControlsTests/testAResumesQueuedLineStoresNoName",
+ "mutants": [
+  {"name": "last_suspended_holder_named", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "compactMap { $0 }.first { $0.suspended }", "new": "compactMap { $0 }.last { $0.suspended }", "expect": "killed"},
+  {"name": "holder_name_not_cleaned", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "OutsideText.shown($0, max: 60) }", "new": "String($0.prefix(60)) }", "expect": "killed"},
+  {"name": "row_line_keeps_no_name", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "old": "store.holderNames[key] = o.holderName; setRow(key, t) }", "new": "setRow(key, t) }", "expect": "killed"},
+  {"name": "dir_line_keeps_no_name", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "old": "store.holderNames[key] = o.holderName; setRow(key, text) }", "new": "setRow(key, text) }", "expect": "killed"},
+  {"name": "history_row_stores_a_name", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift", "old": "if history { store.historyActions[key] = t } else {", "new": "if history { store.historyActions[key] = t; store.holderNames[key] = o.holderName } else {", "expect": "killed"},
+  {"name": "leftover_name_read_under_any_text", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "store.actions[key] == AgentIsland.queuedSuspendedText,", "new": "store.actions[key] != \"\",", "expect": "killed"},
+  {"name": "name_over_a_notice", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "guard store.notices[key] == nil, store.actions", "new": "guard store.actions", "expect": "killed"},
+  {"name": "line_draws_no_name", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "refusal ?? Self.named(store, key) ?? plain", "new": "plain", "expect": "killed"},
+  {"name": "name_puts_the_open_button", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift", "old": "Self.offersOpen(plain)", "new": "Self.offersOpen(text)", "expect": "killed"},
+  {"name": "name_in_the_row_text", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "o.holderSuspended { return queuedSuspendedText }", "new": "o.holderSuspended { return queuedSuspendedText + (o.holderName ?? \"\") }", "expect": "killed"}
+ ]
+}

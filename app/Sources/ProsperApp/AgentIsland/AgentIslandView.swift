@@ -341,6 +341,9 @@ final class AgentIslandStore: ObservableObject {
     /// #2452: a live row's last pin (true) or unpin (false) that worked this run, by key: read only while History holds no
     /// record of the key (AgentIsland.livePinned). Not published: the History re-read after it publishes.
     var livePins: [AgentSessionKey: Bool] = [:]
+    /// #2822: the suspended restart a live row's queued line names: read only while the row's action text is
+    /// queuedSuspendedText (AgentNoticeLine). Not published: written just before that text, which publishes.
+    var holderNames: [AgentSessionKey: String] = [:]
     /// #2452: a live row's Pin in History or Unpin from History.
     func livePinned(_ key: AgentSessionKey) -> Bool { AgentIsland.livePinned(key, history: history, livePins: livePins) }
     /// #579: the inline "Restart stale agents?" line is up (never a modal).

@@ -1401,12 +1401,14 @@ struct AgentNoticeLine: View {
     var open: (() -> Void)?
     var ended = false
     var body: some View {
-        if let text = refusal ?? AgentWindowControls.notice(store, key) {
+        if let plain = refusal ?? AgentWindowControls.notice(store, key) {
+            let text = refusal ?? Self.named(store, key) ?? plain
             HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
                 Image(systemName: "info.circle").foregroundStyle(Neon.blue)
                 Text(text).foregroundStyle(Neon.textSecondary).lineLimit(3)
                 Spacer(minLength: 0)
-                if let open, Self.offersOpen(text) { OpenInTerminalButton(action: open, compact: true, ended: ended) }
+                // #2822: by the unnamed line: a session's name never puts the button there.
+                if let open, Self.offersOpen(plain) { OpenInTerminalButton(action: open, compact: true, ended: ended) }
             }
             .font(Neon.font(11))
             .padding(.horizontal, sz(16)).padding(.vertical, sz(6))
@@ -1418,6 +1420,14 @@ struct AgentNoticeLine: View {
     }
 
     static func offersOpen(_ text: String) -> Bool { text.contains(AgentWindowControls.openLabel) }
+
+    /// #2822: the queued line that names the suspended restart ahead; nil while the row says anything else.
+    @MainActor
+    static func named(_ store: AgentIslandStore, _ key: AgentSessionKey) -> String? {
+        guard store.notices[key] == nil, store.actions[key] == AgentIsland.queuedSuspendedText,
+              let name = store.holderNames[key] else { return nil }
+        return "\(AgentIsland.queuedSuspendedText.dropLast()): \"\(name)\". Continue or end it."
+    }
 }
 
 /// #847 D2.3, #1471 b (R1471a-m1): a first message the island could not send, over the focused pane's terminal in the

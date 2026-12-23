@@ -770,7 +770,7 @@ final class AgentIslandController {
     /// `done`, the sessions on the poller's next tick.
     private func rowLine(_ line: String, key: AgentSessionKey, name: String? = nil, history: Bool = false) {
         guard let store, let o = AgentIsland.jsonLine(line), o.name == name ?? key.name, let t = AgentIsland.phaseText(o) else { return }
-        if history { store.historyActions[key] = t } else { setRow(key, t) }
+        if history { store.historyActions[key] = t } else { store.holderNames[key] = o.holderName; setRow(key, t) }
         layout()
     }
 
@@ -815,7 +815,7 @@ final class AgentIslandController {
         } else if o.isFinal, named || o.failed || o.reason == "in_shell" || AgentIsland.runningTexts.contains(now ?? "") {
             text = AgentIsland.byHand(AgentIsland.finalText(o, verb), record)
         } else { return }
-        if history { store.historyActions[key] = text } else { setRow(key, text) }
+        if history { store.historyActions[key] = text } else { store.holderNames[key] = o.holderName; setRow(key, text) }
         layout()
     }
 

@@ -3081,6 +3081,178 @@ final class AgentIslandControlsTests: XCTestCase {
         }
     }
 
+    private static let behindText = "Queued, a restart ahead was suspended\u{2026}"
+    private static func behind(_ name: String) -> String {
+        "Queued, a restart ahead was suspended: \"\(name)\". Continue or end it."
+    }
+    private static func queuedLine(_ row: String, holder: String?, suspended: Bool = true) -> String {
+        #"{"name":"\#(row)","phase":"queued","holders":[{"#
+            + (holder.map { #""name":"\#($0)","# } ?? "") + #""pid":7,"suspended":\#(suspended)}]}"#
+    }
+
+    /// The notice line as drawn, from a never-shown window: `text` is its words and its tooltip.
+    @MainActor
+    private func assertDrawn(_ store: AgentIslandStore, _ key: AgentSessionKey, _ text: String, refusal: String? = nil,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let tree = AXTreeSupport.tree(AgentNoticeLine(store: store, key: key, refusal: refusal), CGSize(width: 900, height: 80),
+                                      until: { t in t.contains { $0.value == text } && t.contains { $0.help == text } })
+        XCTAssertTrue(tree.contains { $0.value == text }, "drawn: \(tree.map(\.value))", file: file, line: line)
+        XCTAssertTrue(tree.contains { $0.help == text }, "tooltip: \(tree.map(\.help))", file: file, line: line)
+    }
+
+    /// #2822: on a row's Restart and on a Restart all, the notice line names the suspended restart of the latest line;
+    /// the row's text, what ctl answers and the lock stay the fixed words.
+    @MainActor
+    func testTheNoticeLineNamesTheSuspendedRestartAheadOfTheLatestLine() throws {
+        for all in [false, true] {
+            let why = all ? "Restart all" : "Restart"
+            let feed = Feed(), a = session("a", version: "1.24.1")
+            let c = opened(FakeProc(), [a])
+            c.runner = feed.runner()
+            let store = try XCTUnwrap(c.store)
+            if all {
+                c.askRestartAll()
+                c.confirmRestartAll(true)
+            } else {
+                c.restart(a)
+            }
+            XCTAssertEqual(feed.launched.wait(timeout: .now() + 5), .success)
+            func say(_ holder: String?, suspended: Bool = true) {
+                let text = suspended ? Self.behindText : "Queued\u{2026}"
+                let kept = suspended ? holder : nil
+                feed.say(Self.queuedLine("a", holder: holder, suspended: suspended))
+                settle(c) { store.actions[a.key] == text && (!suspended || store.holderNames[a.key] == kept) }
+                XCTAssertEqual(store.actions[a.key], text, "\(why): the row's own words")
+            }
+            say("web-one")
+            XCTAssertEqual(AgentNoticeLine.named(store, a.key), Self.behind("web-one"), why)
+            assertDrawn(store, a.key, Self.behind("web-one"))
+            // ctl reads the row's text: its refusal and code never carry the name.
+            let lock = try XCTUnwrap(AgentWindowControls.lock(store.actions[a.key]))
+            XCTAssertEqual(AgentWindowControls.lockPlaceholder(lock), "Queued, a restart ahead was suspended: wait for it to finish")
+            XCTAssertEqual(ControlRefusal.code(lock: lock), "relaunching")
+            XCTAssertEqual(AgentIsland.stateText(a, action: store.actions[a.key]), Self.behindText)
+            assertDrawn(store, a.key, "Not run: busy", refusal: "Not run: busy")
+            store.notices[a.key] = "Attach command copied"
+            XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "\(why): a notice wins")
+            assertDrawn(store, a.key, "Attach command copied")
+            store.notices[a.key] = nil
+            say("web-two")
+            XCTAssertEqual(AgentNoticeLine.named(store, a.key), Self.behind("web-two"), why)
+            say("web-two", suspended: false)
+            XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "\(why): a plain queued line")
+            assertDrawn(store, a.key, "Queued\u{2026}")
+            say(nil)
+            XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "\(why): no name, no leftover")
+            assertDrawn(store, a.key, Self.behindText)
+            say("web-one")
+            feed.say(#"{"name":"a","phase":"exiting"}"#)
+            settle(c) { store.actions[a.key] == "Exiting\u{2026}" }
+            XCTAssertEqual(store.actions[a.key], "Exiting\u{2026}", why)
+            XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "\(why): another phase")
+            say("web-one")
+            feed.release.signal()
+            settle(c) { store.actions[a.key] != Self.behindText }
+            XCTAssertTrue(store.actions[a.key] != Self.behindText, "\(why): the job ended")
+            XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "\(why): the job ended")
+        }
+    }
+
+    /// #2822: the name is read only under the suspended text, whatever is left in the store.
+    @MainActor
+    func testALeftoverNameIsNeverShownUnderAnotherText() {
+        let store = AgentIslandStore(geometry: notched), key = session("a").key
+        store.holderNames[key] = "web-one"
+        for text in [nil, "Queued\u{2026}", "Restarted", "Ending\u{2026}"] {
+            store.actions[key] = text
+            XCTAssertTrue(AgentNoticeLine.named(store, key) == nil, text ?? "no text")
+        }
+        store.actions[key] = Self.behindText
+        XCTAssertEqual(AgentNoticeLine.named(store, key), Self.behind("web-one"))
+        // A name that carries the menu item's words puts no button beside the line.
+        store.holderNames[key] = AgentWindowControls.openLabel
+        let line = Self.behind(AgentWindowControls.openLabel)
+        let tree = AXTreeSupport.tree(AgentNoticeLine(store: store, key: key, open: {}), CGSize(width: 900, height: 80),
+                                      until: { t in t.contains { $0.value == line } })
+        XCTAssertTrue(tree.contains { $0.value == line }, "drawn: \(tree.map(\.value))")
+        XCTAssertFalse(tree.contains { $0.role == "AXButton" }, "no Open in terminal button")
+    }
+
+    /// #2822: two rows of one Restart all each name their own.
+    @MainActor
+    func testTwoRowsNameTheirOwnSuspendedRestarts() throws {
+        let feed = Feed(), a = session("a", version: "1.24.1"), b = session("b", version: "1.24.1")
+        let c = opened(FakeProc(), [a, b])
+        c.runner = feed.runner()
+        let store = try XCTUnwrap(c.store)
+        c.askRestartAll()
+        c.confirmRestartAll(true)
+        XCTAssertEqual(feed.launched.wait(timeout: .now() + 5), .success)
+        feed.say(Self.queuedLine("a", holder: "web-one"))
+        feed.say(Self.queuedLine("b", holder: "web-two"))
+        settle(c) { store.actions[b.key] == Self.behindText }
+        XCTAssertEqual(AgentNoticeLine.named(store, a.key), Self.behind("web-one"))
+        XCTAssertEqual(AgentNoticeLine.named(store, b.key), Self.behind("web-two"))
+        feed.release.signal()
+        settle(c) { !c.runner.hasJob(AgentSessionKey(dir: "/d", name: "")) && store.actions[a.key] != Self.behindText }
+    }
+
+    /// #2822: a Kill that holds the row's text shows no name, and a Kill that fails leaves none either.
+    @MainActor
+    func testAKillOverAQueuedRestartShowsNoName() throws {
+        let h = Hang(), a = session("a", version: "1.24.1")
+        h.progress = Self.queuedLine("a", holder: "web-one") + "\n"
+        h.holdKill = true
+        h.killFail = "dch: permission denied"
+        let c = opened(FakeProc(), [a])
+        c.runner = h.runner()
+        let store = try XCTUnwrap(c.store)
+        c.restart(a)
+        settle(c) { store.actions[a.key] == Self.behindText }
+        XCTAssertEqual(AgentNoticeLine.named(store, a.key), Self.behind("web-one"))
+        c.askKill(a)
+        c.confirmKill(true)
+        XCTAssertEqual(store.actions[a.key], AgentIsland.killingText)
+        XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "the Kill holds the text")
+        assertDrawn(store, a.key, AgentIsland.killingText)
+        h.killGate.signal()
+        settle(c) { store.actions[a.key] != AgentIsland.killingText }
+        XCTAssertEqual(store.actions[a.key], "End failed: dch: permission denied")
+        XCTAssertTrue(AgentNoticeLine.named(store, a.key) == nil, "the failure's own words")
+        h.open.signal()
+        settle(c) { !c.runner.isBusy(a.key) }
+    }
+
+    /// #2822: History rows have no notice line: neither a row's Resume nor Resume interrupted stores a name.
+    @MainActor
+    func testAResumesQueuedLineStoresNoName() throws {
+        for all in [false, true] {
+            let feed = Feed(), r = record("x")
+            let c = opened(FakeProc(), [session("b")], history: [r])   // #581: an empty island does not open
+            c.runner = feed.runner()
+            let store = try XCTUnwrap(c.store)
+            if all { c.resumeCrashed() } else { XCTAssertTrue(c.resume(r)) }
+            XCTAssertEqual(feed.launched.wait(timeout: .now() + 5), .success)
+            feed.say(Self.queuedLine("x", holder: "web-one"))
+            settle(c) { store.historyActions[r.id] == Self.behindText }
+            XCTAssertEqual(store.historyActions[r.id], Self.behindText, "the line arrived, all \(all)")
+            XCTAssertTrue(store.holderNames.isEmpty, "all \(all)")
+            feed.release.signal()
+            settle(c) { store.historyActions[r.id] != Self.behindText }
+        }
+    }
+
+    /// #2822: the phone's answer (DchControlOps) over a cancelled restart that queued never carries the name.
+    func testTheWireAnswerNeverCarriesTheSuspendedName() {
+        let lines = [Self.queuedLine("a", holder: "web-one"),
+                     #"{"name":"a","result":"failed","reason":"not_idle","detail":"a: NOT restarted","session_id":""}"#]
+        let r = AgentIsland.actionResult(status: 1, output: Data(lines.joined(separator: "\n").utf8))
+        XCTAssertEqual(r.json.count, 2, "both lines read")
+        for answer in [DchControlOps.answer(named: [("a", r)], .restart), DchControlOps.answer(all: [r], .restart)] {
+            XCTAssertFalse(String(decoding: answer, as: UTF8.self).contains("web-one"))
+        }
+    }
+
     /// Restart all only asks; Cancel runs nothing and drops the line.
     @MainActor
     func testRestartAllAsksFirstAndCancelRunsNothing() throws {
