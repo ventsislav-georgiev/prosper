@@ -443,6 +443,8 @@ final class ControlSessionsTalkTests: XCTestCase {
         let words: [(DchListRow.Prompt, String)] = [
             (.trust, "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."),
             (.modelSwitch, "Claude asks \"Switch model?\" and waits for your answer on the Mac."),
+            (.resumeSummary, "Claude asks \"Resume from summary?\" and waits for your answer on the Mac."),
+            (.unknown, "Claude shows a menu that waits for your answer on the Mac."),
         ]
         for (word, detail) in words {
             let older = base.session("ask", .blocked)
@@ -475,7 +477,9 @@ final class ControlSessionsTalkTests: XCTestCase {
         let expect = try XCTUnwrap(AgentPrompt.screen(Self.permission)?.prompt)
         let rows: [(DchListRow.Prompt?, String?)] = [
             (.trust, "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."),
-            (.modelSwitch, "Claude asks \"Switch model?\" and waits for your answer on the Mac."), (nil, nil),
+            (.modelSwitch, "Claude asks \"Switch model?\" and waits for your answer on the Mac."),
+            (.resumeSummary, "Claude asks \"Resume from summary?\" and waits for your answer on the Mac."),
+            (.unknown, "Claude shows a menu that waits for your answer on the Mac."), (nil, nil),
         ]
         for (word, detail) in rows {
             let ask = base.session("ask", .blocked), st = base.store([ask])

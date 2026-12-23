@@ -349,7 +349,11 @@ final class ChannelDeliveryTests: XCTestCase {
 
     static let trustDetail = "Claude asks \"Trust this folder?\" and waits for your answer on the Mac."
     static let switchDetail = "Claude asks \"Switch model?\" and waits for your answer on the Mac."
-    static let startup: [(word: DchListRow.Prompt, detail: String)] = [(.trust, trustDetail), (.modelSwitch, switchDetail)]
+    static let resumeDetail = "Claude asks \"Resume from summary?\" and waits for your answer on the Mac."
+    static let unknownDetail = "Claude shows a menu that waits for your answer on the Mac."
+    static let startup: [(word: DchListRow.Prompt, detail: String)] = [
+        (.trust, trustDetail), (.modelSwitch, switchDetail), (.resumeSummary, resumeDetail), (.unknown, unknownDetail),
+    ]
     static let question = AgentPrompt(question: "Do you want to proceed?", context: ["line"],
                                       options: [AgentPromptOption(digit: 1, label: "Yes", hint: nil),
                                                 AgentPromptOption(digit: 2, label: "No", hint: "esc")])
@@ -417,7 +421,9 @@ final class ChannelDeliveryTests: XCTestCase {
 
     /// A startup question after an ordinary prompt was dismissed: no second dismissal (as today), the detail names it.
     func testStartupQuestionAfterADismissalNamesTheQuestion() async {
-        let rows: [(DchListRow.Prompt?, String)] = [(.trust, Self.trustDetail), (.modelSwitch, Self.switchDetail), (nil, "another prompt came up")]
+        let rows: [(DchListRow.Prompt?, String)] = [(.trust, Self.trustDetail), (.modelSwitch, Self.switchDetail),
+                                                    (.resumeSummary, Self.resumeDetail), (.unknown, Self.unknownDetail),
+                                                    (nil, "another prompt came up")]
         for (word, detail) in rows {
             let (w, d, sink) = rig(["api": .blocked])
             w.set("api", [(0, .blocked), (2, .blocked), (100, .idle)])

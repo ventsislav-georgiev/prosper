@@ -83,14 +83,24 @@ package struct DchListRow: Equatable, Sendable {
     /// the key is left out or not a whole number >= 0. Only the phone's wire carries it (the Mac reads its own --schedules).
     package var schedules: Int? = nil
     /// #2802: dch 1.291's `relaunch` and `prompt`, each a word Prosper knows; nil for null, a key left out, another
-    /// JSON type or a later dch's word: the row then reads as before.
+    /// JSON type, "" and for `relaunch` a later dch's word: the row then reads as before. #2817: a later `prompt` word
+    /// is `unknown`.
     package var relaunch: Relaunch? = nil
     package var prompt: Prompt? = nil
 
     /// #2802: a respawned program that drew nothing yet, or an agent a restart relaunched twice that never drew.
     package enum Relaunch: String, Equatable, Sendable { case relaunching, neverDrew = "never_drew" }
     /// #2802: the Claude Code startup question on screen: its folder trust, or a resumed conversation's model switch.
-    package enum Prompt: String, Equatable, Sendable { case trust, modelSwitch = "model_switch" }
+    /// #2817: or its "Resume from summary" menu; `unknown` is any other word, a startup prompt that waits for the person.
+    package enum Prompt: String, Equatable, Sendable {
+        case trust, modelSwitch = "model_switch", resumeSummary = "resume_summary", unknown
+
+        /// #2817: dch's word; nil for "". The word of an unknown one is outside text and is not kept.
+        package init?(word: String) {
+            if word.isEmpty { return nil }
+            self = Prompt(rawValue: word) ?? .unknown
+        }
+    }
 
     /// #2790: dch 1.293's `block`: a session a program spawned with --block; nil for an ordinary session (null), an older dch
     /// (no key), another JSON type and an empty type.

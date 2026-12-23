@@ -2403,7 +2403,7 @@ final class AgentIslandController {
         listHold = hold
         guard autoAllowOn() else { autoAllow = [:]; dchSeen = [:]; return }   // nothing held: published as is
         showDchAnswers(store.sessions)
-        // #2802: a trust or model-switch question is never checked or held: it is the person's, its Needs input goes out
+        // #2802: a startup question (`prompt`) is never checked or held: it is the person's, its Needs input goes out
         // with this list, and an earlier answer's note on the row is stale.
         for s in store.sessions where s.prompt != nil { dropAllowedNote(s.key) }
         let blocked = Set(store.sessions.filter { $0.state == .blocked && $0.prompt == nil }.map(\.key))

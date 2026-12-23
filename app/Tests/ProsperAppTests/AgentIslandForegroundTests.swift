@@ -142,6 +142,13 @@ final class AgentIslandForegroundTests: XCTestCase {
             let s = AgentIsland.list(dirs: [Self.dir]) { _, _ in Self.listRow(fg) }.first
             XCTAssertEqual(s?.claudeReading, reading, "claude_foreground \(fg ?? "absent")")
         }
+        // #2802/#2817: a startup question is the person's, whatever the foreground says.
+        for word in [DchListRow.Prompt.trust, .modelSwitch, .resumeSummary, .unknown] {
+            var s = AgentIsland.list(dirs: [Self.dir]) { _, _ in Self.listRow("true") }.first
+            XCTAssertEqual(s?.claudeReading, true, word.rawValue)
+            s?.prompt = word
+            XCTAssertEqual(s?.claudeReading, false, word.rawValue)
+        }
     }
 
     // MARK: - Always allow

@@ -541,12 +541,14 @@ enum AgentIsland {
         switch s.prompt {
         case .trust: return trustText
         case .modelSwitch: return modelSwitchText
-        case nil: return s.state.label
+        case .resumeSummary: return resumeSummaryText
+        case .unknown, nil: return s.state.label
         }
     }
     static let neverDrewText = "No answer after the restart"
     static let trustText = "Trust this folder?"
     static let modelSwitchText = "Switch model?"
+    static let resumeSummaryText = "Resume from summary?"
 
     /// #596 (QA #465 INFO-1): what the row draws, in drawn order.
     static func rowAccessibilityLabel(_ s: AgentSession, now: TimeInterval, show d: AgentIslandRowDetails = .all) -> String {

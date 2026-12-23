@@ -104,7 +104,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// (a shell reads what is typed); nil when dch does not say (no Claude, an older client).
     package var claudeForeground: Bool? = nil
     /// #935/#1133/#1135: Always allow's test of a row: fresh, naming one Claude Code, and not out of front (nil: today's rule).
-    /// #2802: and not on a trust or model-switch question: those are the person's, whatever the screen parses as.
+    /// #2802: and not on a startup question (`prompt`): those are the person's, whatever the screen parses as.
     package var claudeReading: Bool { prompt == nil && fresh && claudeSessionID?.isEmpty == false && claudeForeground != false }
     /// #877: dch 1.52's `cwd`, carried for Remote Terminal's list (DchWatchHub.cache); "" when unknown.
     package var cwd: String = ""

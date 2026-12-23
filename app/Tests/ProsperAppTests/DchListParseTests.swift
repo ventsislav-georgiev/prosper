@@ -22,8 +22,9 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(rows[1].state, "idle")
     }
 
-    /// #2802: `relaunch` and `prompt` (dch 1.291+): each known word, and nil for null, an unknown word, another JSON type
-    /// or a key left out, with the rest of the row read as without them.
+    /// #2802: `relaunch` and `prompt` (dch 1.291+): each known word, and nil for null, "", another JSON type or a key left
+    /// out, with the rest of the row read as without them. #2817: a later `relaunch` word is nil, a later `prompt` word is
+    /// `unknown`.
     func testRelaunchAndPromptDecodeOnlyTheirKnownWords() {
         func row(_ keys: String) -> DchListRow? {
             DchCommand.parseListJSON(Data(#"[{"name":"api","alias":"","activity_epoch":1,"state":"blocked"\#(keys)}]"#.utf8)).first
@@ -38,8 +39,17 @@ final class DchListParseTests: XCTestCase {
         let bare = row("")
         XCTAssertEqual(bare?.state, "blocked")
         XCTAssertTrue(bare?.relaunch == nil && bare?.prompt == nil, "no key")
-        for value in ["null", #""later_word""#, "\"\"", #""Trust""#, "1", "true", #"["trust"]"#, #"{"trust":1}"#] {
+        XCTAssertEqual(row(#","prompt":"resume_summary""#)?.prompt, .resumeSummary)
+        for value in ["null", "\"\"", "1", "true", #"["trust"]"#, #"{"trust":1}"#] {
             XCTAssertEqual(row(#","relaunch":\#(value),"prompt":\#(value)"#), bare, "\(value): the row as without the keys")
+        }
+        for value in [#""later_word""#, #""Trust""#] {
+            XCTAssertEqual(row(#","relaunch":\#(value)"#), bare, "\(value): no relaunch word")
+            let later = row(#","prompt":\#(value)"#)
+            XCTAssertEqual(later?.prompt, .unknown, value)
+            var same = later
+            same?.prompt = nil
+            XCTAssertEqual(same, bare, "\(value): the word is not kept")
         }
     }
 

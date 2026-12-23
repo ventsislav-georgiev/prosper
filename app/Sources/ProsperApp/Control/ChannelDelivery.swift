@@ -473,7 +473,7 @@ final class ChannelDelivery: ChannelDelivering {
                 // Row 7: one retry, 10 s after the first failure; the loop reads the state again (it may have settled).
                 if interrupts < Self.maxInterrupts { await env.sleep(Self.interruptRetry) }
             case .blocked:
-                // #2809: dch names a startup question (folder trust, model switch): posted as any prompt, never dismissed.
+                // #2809: dch names a startup question (`prompt`): posted as any prompt, never dismissed.
                 let asks = ControlSessionsTalk.startupQuestion(s)
                 guard !dismissed else {
                     return receipt(m, "not_delivered", reason: "prompt_dismiss_failed", detail: asks ?? "another prompt came up", session: s)

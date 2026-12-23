@@ -33,6 +33,8 @@ tag from the now-released section and put it on the new top draft.
   example "cancelled after 4 h") and still shows what was done before that, on the Mac and on the phone. (#2813)
 - Prosper reads your saved account from the Keychain fewer times when it starts, so the start holds the app up for less
   time. (#2815, #2816)
+- A session on Claude Code's "Resume from summary" menu says "Resume from summary?" on its row. That menu, and any startup
+  question a later dch names, waits for you: Always allow leaves it alone. Needs dch 1.296.0 or later. (#2817)
 
 ## v2.208.0
 

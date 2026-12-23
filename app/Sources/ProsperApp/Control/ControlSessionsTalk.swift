@@ -127,12 +127,14 @@ enum ControlSessionsTalk {
 
     // MARK: - Prompt dismissal (#2782, the emergency channel only; no ctl command)
 
-    /// #2809: Claude's startup question by dch's word (`prompt`), as the receipt's detail; nil: none named. Esc answers both
+    /// #2809: Claude's startup question by dch's word (`prompt`), as the receipt's detail; nil: none named. Esc answers them
     /// (on the folder trust one it ends the session), so they are the person's. Our words, never dch's text.
     static func startupQuestion(_ s: AgentSession) -> String? {
         switch s.prompt {
         case .trust: return "Claude asks \"\(AgentIsland.trustText)\" and waits for your answer on the Mac."
         case .modelSwitch: return "Claude asks \"\(AgentIsland.modelSwitchText)\" and waits for your answer on the Mac."
+        case .resumeSummary: return "Claude asks \"\(AgentIsland.resumeSummaryText)\" and waits for your answer on the Mac."
+        case .unknown: return menuQuestion
         case nil: return nil
         }
     }

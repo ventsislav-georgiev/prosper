@@ -328,7 +328,7 @@ package enum DchCommand {
                               viewing: DchListRow.viewing(o["viewing"]), shells: DchShell.list(o["shells"]),
                               agent: DchListRow.agent(o["agent"]),
                               relaunch: (o["relaunch"] as? String).flatMap(DchListRow.Relaunch.init(rawValue:)),
-                              prompt: (o["prompt"] as? String).flatMap(DchListRow.Prompt.init(rawValue:)),
+                              prompt: (o["prompt"] as? String).flatMap(DchListRow.Prompt.init(word:)),
                               block: DchListRow.Block(json: o["block"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
                               questions: DchListRow.questionsCount(o["questions"]),

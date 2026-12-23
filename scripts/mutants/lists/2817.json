@@ -1,0 +1,13 @@
+{
+ "entry": 2817,
+ "filter": "DchListParseTests|AgentWindowD1Tests|ControlSessionsTalkTests|ChannelDeliveryTests|AgentIslandForegroundTests",
+ "mutants": [
+  {"name": "unknown_word_is_nil", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "self = Prompt(rawValue: word) ?? .unknown", "new": "guard let known = Prompt(rawValue: word) else { return nil }\n            self = known", "expect": "killed"},
+  {"name": "empty_word_is_unknown", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "            if word.isEmpty { return nil }\n", "new": "", "expect": "killed"},
+  {"name": "decode_by_raw_value", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "DchListRow.Prompt.init(word:)", "new": "DchListRow.Prompt.init(rawValue:)", "expect": "killed"},
+  {"name": "resume_row_reads_the_label", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift", "old": "case .resumeSummary: return resumeSummaryText", "new": "case .resumeSummary: return s.state.label", "expect": "killed"},
+  {"name": "resume_not_a_question", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "case .resumeSummary: return \"Claude asks \\\"\\(AgentIsland.resumeSummaryText)\\\" and waits for your answer on the Mac.\"", "new": "case .resumeSummary: return nil", "expect": "killed"},
+  {"name": "unknown_not_a_question", "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift", "old": "case .unknown: return menuQuestion", "new": "case .unknown: return nil", "expect": "killed"},
+  {"name": "new_words_are_claude_reading", "file": "app/Sources/ProsperDCH/AgentSession.swift", "old": "package var claudeReading: Bool { prompt == nil && ", "new": "package var claudeReading: Bool { (prompt == nil || prompt == .resumeSummary || prompt == .unknown) && ", "expect": "killed"}
+ ]
+}

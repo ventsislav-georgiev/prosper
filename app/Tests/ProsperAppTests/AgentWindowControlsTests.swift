@@ -24,6 +24,8 @@ extension AgentWindowD1Tests {
             (.working, .neverDrew, nil, "Working"), (.idle, .neverDrew, nil, "Idle"),
             (.blocked, nil, .trust, "Trust this folder?"), (.blocked, nil, .modelSwitch, "Switch model?"),
             (.working, nil, .trust, "Working"), (.idle, nil, .modelSwitch, "Idle"),
+            (.blocked, nil, .resumeSummary, "Resume from summary?"), (.blocked, nil, .unknown, "Needs input"),
+            (.working, nil, .resumeSummary, "Working"), (.idle, nil, .unknown, "Idle"),
             (.blocked, nil, nil, "Needs input"), (.working, nil, nil, "Working"), (.done, nil, nil, "Done"), (.idle, nil, nil, "Idle"),
         ]
         for (state, relaunch, prompt, want) in cases {

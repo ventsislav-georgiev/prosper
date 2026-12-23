@@ -154,7 +154,7 @@ final class AgentIslandAutoAllowClaudeOnlyTests: XCTestCase {
     /// dch says the row waits on its trust or model-switch question: never checked, even over a screen that parses as a
     /// plain permission prompt; Needs input goes out with that list and the card shows.
     @MainActor func testARowOnATrustOrModelSwitchQuestionIsNeverCheckedOrHeld() throws {
-        for p in [DchListRow.Prompt.trust, .modelSwitch] {
+        for p in [DchListRow.Prompt.trust, .modelSwitch, .resumeSummary, .unknown] {
             let f = FakeIO(Self.screen), (c, r) = controller(f)
             try assertLeftToTheHuman(c, f, tick(c, row(Self.sid, prompt: p)), p.rawValue)
             XCTAssertTrue(r.timers.isEmpty, p.rawValue)

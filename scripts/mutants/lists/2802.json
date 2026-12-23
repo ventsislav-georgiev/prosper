@@ -4,8 +4,8 @@
  "mutants": [
   {"name": "decode_no_relaunch", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "relaunch: (o[\"relaunch\"] as? String).flatMap(DchListRow.Relaunch.init(rawValue:)),", "new": "relaunch: nil,", "expect": "killed"},
   {"name": "decode_unknown_is_relaunching", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "relaunch: (o[\"relaunch\"] as? String).flatMap(DchListRow.Relaunch.init(rawValue:)),", "new": "relaunch: (o[\"relaunch\"] as? String).map { DchListRow.Relaunch(rawValue: $0) ?? .relaunching },", "expect": "killed"},
-  {"name": "decode_no_prompt", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "prompt: (o[\"prompt\"] as? String).flatMap(DchListRow.Prompt.init(rawValue:)),", "new": "prompt: nil,", "expect": "killed"},
-  {"name": "decode_unknown_is_trust", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "prompt: (o[\"prompt\"] as? String).flatMap(DchListRow.Prompt.init(rawValue:)),", "new": "prompt: (o[\"prompt\"] as? String).map { DchListRow.Prompt(rawValue: $0) ?? .trust },", "expect": "killed"},
+  {"name": "decode_no_prompt", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "prompt: (o[\"prompt\"] as? String).flatMap(DchListRow.Prompt.init(word:)),", "new": "prompt: nil,", "expect": "killed"},
+  {"name": "decode_unknown_is_trust", "file": "app/Sources/ProsperDCH/DchCommand.swift", "old": "prompt: (o[\"prompt\"] as? String).flatMap(DchListRow.Prompt.init(word:)),", "new": "prompt: (o[\"prompt\"] as? String).map { DchListRow.Prompt(rawValue: $0) ?? .trust },", "expect": "killed"},
   {"name": "never_drew_word", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "neverDrew = \"never_drew\"", "new": "neverDrew = \"neverDrew\"", "expect": "killed"},
   {"name": "model_switch_word", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "modelSwitch = \"model_switch\"", "new": "modelSwitch = \"modelSwitch\"", "expect": "killed"},
   {"name": "library_drops_relaunch", "file": "app/Sources/ProsperDCH/DchListMapping.swift", "old": "relaunch: row.relaunch,", "new": "relaunch: nil,", "expect": "killed"},
