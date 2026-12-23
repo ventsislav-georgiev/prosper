@@ -33,12 +33,12 @@ extension WebBlockHost {
 /// the app, and names each by its id; its parallel workers are told apart only by that. One command at a time runs on a
 /// block, and those on different blocks run at the same time; only a web.open on the same block ends the one before it.
 @MainActor public final class WebBlockCommands {
-    static let most = 12, urlLimit = 2 * 1024
+    nonisolated static let most = 12, urlLimit = 2 * 1024
     /// A key takes about 7.5 ms, so this is half a minute; the command line waits 70 s.
     static let keysLimit = 4 * 1024
 
     let blocks: WebBlocks
-    private weak var host: (any WebBlockHost)?
+    private(set) weak var host: (any WebBlockHost)?
     /// By block id, the ones whose page did not load too. Nothing is kept of a closed one but its id in `given`.
     private(set) var owners: [String: WebOwner] = [:]
     /// Every id since the app started: an agent may still hold an old one.
@@ -55,15 +55,18 @@ extension WebBlockHost {
     public init(blocks: WebBlocks, host: any WebBlockHost) {
         (self.blocks, self.host) = (blocks, host)
         blocks.onClose = { [weak self] in self?.forget($0) }
+        blocks.isHidden = { [weak self] in self?.owners[$0]?.isHidden == true }
     }
 
     /// The person's switch on the pane of block `id`, and only the person's. The page on screen stays as it is.
     /// On: the next open of this block is strict, every new block of its session too, and no command makes them normal.
     /// Off: the next open of this block and the session's new blocks are normal unless Claude asks for strict; its other blocks
     /// stay as they are.
+    /// On a block no agent sees (#2836) it counts for that block alone.
     public func setStrict(_ on: Bool, for id: String) {
         guard let owner = owners[id] else { return }
         owner.strict = on
+        if owner.isHidden { return }   // or an agent would learn of it by the refusal of its own next open
         if on { strictSessions.insert(owner.session) } else { strictSessions.remove(owner.session) }
     }
 
@@ -117,6 +120,7 @@ extension WebBlockHost {
         let url = URL(string: text)
         if case .refused(let reason) = WebAddress(url) { throw ControlError(reason, code: "invalid") }
         let known = args.string("block") == nil ? nil : try own(registry, args)
+        if known?.moving != nil { throw Self.personOpens }
         let strict = args.bool("strict") ?? known?.strict ?? strictSessions.contains(session)
         if !strict, known?.strict ?? strictSessions.contains(session) {
             throw ControlError(known == nil ? "new blocks of your session are strict, and only the person can turn that off"
@@ -124,7 +128,7 @@ extension WebBlockHost {
         }
         // Its place is freed only further down, when nothing refuses the open any more.
         var leaving: WebOwner?
-        if known == nil, blocks.ids.union(owners.keys).count >= Self.most {
+        if known == nil, isFull {
             leaving = firstOfEnded()
             if leaving == nil { throw full(for: session) }
         }
@@ -136,16 +140,14 @@ extension WebBlockHost {
             return .object(reply)
         }
         if let leaving { end(leaving.id) }
-        if known == nil {
-            openedCount += 1
-            owner.number = openedCount
-            owners[owner.id] = owner
-        }
+        if known == nil { seat(owner) }
 
         (owner.strict, owner.address) = (strict, WebAddress.origin(url))
+        owner.asked = text
         if !blocks.ids.contains(owner.id) { (owner.life, owner.isUnrecorded) = (owner.life + 1, true) }
         // No wait from the count to here, so no other open comes in between.
         let run = WebRun()
+        run.isOpen = true
         owner.running?.stop()
         owner.running = run
         defer { owner.ends(run) }
@@ -164,20 +166,30 @@ extension WebBlockHost {
         return .object(reply)
     }
 
-    private func freshID() -> String {
+    /// A block whose page did not load has a place too, and so has one no agent sees.
+    var isFull: Bool { if blocks.ids.union(owners.keys).count >= Self.most { true } else { false } }
+
+    func seat(_ owner: WebOwner) {
+        openedCount += 1
+        owner.number = openedCount
+        owners[owner.id] = owner
+    }
+
+    func freshID() -> String {
         while true {
             let id = newID()
             if !blocks.ids.contains(id), given.insert(id).inserted { return id }
         }
     }
 
-    /// #2850: the block that was opened first of those whose session ended and on which nothing runs.
-    private func firstOfEnded() -> WebOwner? {
-        owners.values.filter { $0.running == nil && host?.hasEnded(session: $0.session) == true }.min { $0.number < $1.number }
+    /// #2850: the block that was opened first of those whose session ended and on which nothing runs. Never
+    /// one the person opened and did not share (#2836).
+    func firstOfEnded() -> WebOwner? {
+        owners.values.filter { $0.running == nil && host?.hasEnded(session: $0.session) == true && !$0.isHidden && $0.moving == nil }.min { $0.number < $1.number }
     }
 
     private func full(for session: String) -> ControlError {
-        let own = owners.values.filter { $0.session == session }.sorted { $0.number < $1.number }.map(\.id)
+        let own = owners.values.filter { $0.session == session }.sorted { $0.number < $1.number }.filter { !$0.isHidden }.map(\.id)
         let whose = own.isEmpty ? "all belong to other sessions, so try again later"
             : "your session has \(own.joined(separator: ", ")): web.close one that none of its workers needs"
         return ControlError("\(Self.most) web blocks are open, the most at once; \(whose)", code: "busy")
@@ -202,11 +214,12 @@ extension WebBlockHost {
     private func close(_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON {
         let owner = try own(registry, args)
         if owner.running != nil { throw Self.busy("another command runs on this block") }
+        if owner.moving != nil { throw Self.personOpens }
         end(owner.id)
         return .object(["closed": .bool(true)])
     }
 
-    private func end(_ id: String) {
+    func end(_ id: String) {
         guard owners[id] != nil else { return }
         blocks.close(id)   // comes back to `forget`
         host?.remove(id)
@@ -217,16 +230,16 @@ extension WebBlockHost {
         for owner in id.map({ [owners[$0]].compactMap(\.self) }) ?? Array(owners.values) {
             owners[owner.id] = nil
             owner.running?.stop()
-            owner.running = nil
+            (owner.running, owner.moving) = (nil, nil)
         }
     }
 
     private func list(_ registry: ControlRegistry) throws -> ControlJSON {
-        let session = try session(registry), own = owners.values.filter { $0.session == session }.sorted { $0.number < $1.number }
+        let session = try session(registry), own = owners.values.filter { $0.session == session && !$0.isHidden }.sorted { $0.number < $1.number }
         return .object(["blocks": .array(own.map { owner in
             // No state: the first load has not begun yet, or the last one failed.
             let now = blocks.state(of: owner.id), address = now?.address ?? ""
-            let state = now?.isCrashed == true ? "crashed" : now == nil && owner.running == nil ? "failed" : "open"
+            let state = now?.isCrashed == true ? "crashed" : owner.moving == nil && now == nil && owner.running == nil ? "failed" : "open"
             return .object(["block": .string(owner.id), "address": .string(address.isEmpty ? owner.address : address),
                             "title": .string(now?.title ?? ""), "loading": .bool(state == "open" && now?.isLoading ?? true),
                             "strict": .bool(now?.isStrict ?? owner.strict), "state": .string(state)])
@@ -244,11 +257,11 @@ extension WebBlockHost {
         return name
     }
 
-    /// The block the caller names. The same answer for one of another session, a closed one and one that never was, so
-    /// nobody learns of another's.
+    /// The block the caller names. The same answer for one of another session, a closed one, one that never was and
+    /// one the person did not share (#2836), so nobody learns of these.
     private func own(_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> WebOwner {
         let session = try session(registry)
-        guard let owner = owners[args.string("block") ?? ""], owner.session == session else {
+        guard let owner = owners[args.string("block") ?? ""], !owner.isHidden, owner.session == session else {
             throw Self.gone("your session has no such web block: web.list names those it has, web.open makes one")
         }
         return owner
@@ -259,6 +272,7 @@ extension WebBlockHost {
     func onPage(_ registry: ControlRegistry, _ args: [String: ControlJSON],
                 _ steps: @escaping @MainActor (WebPage) async throws -> ControlJSON) async throws -> ControlJSON {
         let owner = try own(registry, args)
+        if owner.moving != nil, blocks.state(of: owner.id) == nil { throw Self.personOpens }
         if owner.running != nil { throw Self.busy("another command runs on this block") }
         guard let state = blocks.state(of: owner.id), let view = blocks.view(for: owner.id) as? WebBlockView else {
             throw Self.gone("the block has no page, its last one did not load: use web.open with this block")
@@ -280,6 +294,7 @@ extension WebBlockHost {
         if blocks.state(of: page.owner.id)?.isCrashed == true { throw Self.gone("the page crashed: use web.open with this block") }
     }
 
+    private static var personOpens: ControlError { busy("the person opens a page in this block") }
     static func busy(_ why: String) -> ControlError { ControlError("\(why); nothing was sent, try again in a few seconds", code: "busy") }
     static func gone(_ why: String) -> ControlError { ControlError(why, code: "gone") }
 }
@@ -296,12 +311,26 @@ extension WebBlockHost {
     /// Goes up when an open makes the block again after a failed load. `isUnrecorded`: this one is not in the change log yet.
     var life = 0, isUnrecorded = false
     var running: WebRun?
+    /// #2836: the person opened it. Until it is shared it is not there for an agent.
+    let isPersons: Bool
+    var isShared = false
+    var isHidden: Bool { isPersons && !isShared }
+    /// The whole address the last open asked for: for the person's eyes and to open it again, never for an agent.
+    var asked = ""
+    /// An address of the person loads.
+    var moving: WebRun?
     private weak var readsFrom: WebBlockView?
     private var kept: WebReader?
 
-    init(id: String, session: String) { (self.id, self.session) = (id, session) }
+    init(id: String, session: String, isPersons: Bool = false) { (self.id, self.session, self.isPersons) = (id, session, isPersons) }
 
     func ends(_ run: WebRun) { if running === run { running = nil } }
+
+    /// The snapshots so far are over, and so is the Undo of an open from before.
+    func endsSharing() {
+        (kept, readsFrom) = (nil, nil)
+        (life, isUnrecorded) = (life + 1, false)
+    }
 
     /// One per view: it knows which snapshots are valid.
     func reader(of view: WebBlockView) -> WebReader {
@@ -313,7 +342,11 @@ extension WebBlockHost {
 }
 
 /// One command that runs.
-@MainActor final class WebRun { var stop: () -> Void = {} }
+@MainActor final class WebRun {
+    var stop: () -> Void = {}
+    /// A web.open, not a command on the page.
+    var isOpen = false
+}
 
 /// What a command works on.
 @MainActor struct WebPage {

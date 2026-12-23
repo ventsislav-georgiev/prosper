@@ -204,6 +204,8 @@ import WebKit
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
     /// server that never answers leaves the old page up under it.
     private var committed: URL?
+    /// #2836: the page that was on screen when the process or the proxy ended.
+    private(set) var last: URL?
 
     private var pending: (@MainActor (WebOpenState) -> Void)?
     private var timeout: Task<Void, Never>?
@@ -265,7 +267,7 @@ import WebKit
 
     /// A fragment or pushState move commits nothing and only changes view.url, within the origin. With no load running
     /// view.url is the page on screen, so it is taken from there.
-    private var shown: URL? {
+    var shown: URL? {
         guard committed != nil, !view.isLoading, let now = view.url, WebAddress.origin(now) == address else { return committed }
         return now
     }
@@ -279,6 +281,14 @@ import WebKit
         let answer = pending
         pending = nil
         answer?(state)
+    }
+
+    /// #2836: the person ends the load; the page on screen stays.
+    static let stopped = WebOpenState.failed("the person stopped it")
+    func stop() {
+        isAsking = false
+        settle(Self.stopped)
+        view.stopLoading()
     }
 
     package func close() {
@@ -301,6 +311,7 @@ import WebKit
     private func end(_ why: String) {
         view.guardian.block = nil
         view.input.dropNet()
+        last = shown ?? last
         committed = nil
         view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
         settle(.failed(why))
@@ -352,6 +363,7 @@ import WebKit
     }
 
     func processEnded() {
+        last = shown ?? last
         crashed = true
         committed = nil
         view.input.processEnded()

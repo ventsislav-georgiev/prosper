@@ -1,0 +1,246 @@
+import AppKit
+import ProsperEngineKernel
+import WebKit
+
+/// #2836: what the person typed into the address field. Pure. It only puts a scheme before a host name; whether the address
+/// opens is WebAddress' word, asked here and again by the open.
+package enum WebTyped: Equatable, Sendable {
+    case address(String)
+    /// A few words for the person.
+    case refused(String)
+
+    package init(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { self = .refused("type an address"); return }
+        guard text.utf8.count <= WebBlockCommands.urlLimit else { self = .refused("the address is longer than 2 KB"); return }
+        guard !text.contains(where: \.isWhitespace) else { self = .refused("this is not an address, and there is no web search"); return }
+        let lower = text.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+            self = Self.checked(text)
+            return
+        }
+        let start = text.prefix { !"/?#".contains($0) }
+        if start.contains("@") { self = .refused("an address with a user name or password is not opened"); return }
+        let host: Substring, rest: Substring
+        if start.hasPrefix("["), let end = start.firstIndex(of: "]") {
+            (host, rest) = (start[...end], start[start.index(after: end)...])
+        } else {
+            host = start.prefix { $0 != ":" }
+            rest = start.dropFirst(host.count)
+        }
+        // What follows the first colon is a port, or the text before it was a scheme.
+        guard rest.isEmpty || rest.hasPrefix(":") && rest.count > 1 && rest.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) else {
+            self = .refused("only http and https addresses open here")
+            return
+        }
+        if ["localhost", "127.0.0.1", "[::1]"].contains(host.lowercased()) {
+            self = Self.checked("http://" + text)
+        } else if host.contains(".") || host.hasPrefix("[") {
+            self = Self.checked("https://" + text)
+        } else {
+            self = .refused("type a whole address, such as example.com or localhost:3000")
+        }
+    }
+
+    private static func checked(_ text: String) -> WebTyped {
+        let url = URL(string: text)
+        if case .refused(let reason) = WebAddress(url) { return .refused(reason) }
+        return .address(url?.absoluteString ?? text)
+    }
+}
+
+/// #2836: how something the person asked for ended.
+public enum WebPersonAnswer: Equatable, Sendable {
+    /// The page of this block is there.
+    case loaded(String)
+    /// The page of this block did not load and it has none now; its tab stays, and `reload` asks for the address again.
+    case failed(String, reason: String)
+    /// Nothing changed, for a reason in a few words.
+    case refused(String)
+    /// The host had no place for a new block (WebPlacement); nothing was opened.
+    case notShown(reason: String)
+    /// Nothing to tell: the page goes on by itself, or was closed or stopped, or something newer took its place.
+    case over
+}
+
+/// #2836: what the person can do on a block now.
+public struct WebMoves: Equatable, Sendable {
+    public let canGoBack: Bool, canGoForward: Bool
+    /// Also from the open until there is a view.
+    public let isLoading: Bool
+}
+
+/// #2836: a block the person opened is, until it is shared, not there for an agent.
+public enum WebSharing: Equatable, Sendable {
+    /// An agent opened it; it cannot be taken back.
+    case agents
+    case shared, unshared
+}
+
+/// #2836: the person's own way to blocks. All of it is for the host's window only: no command leads here.
+///
+/// The person's moves go through what an agent's web.open does: WebAddress, the rule list, the proxy and the guard, which
+/// WebKit asks for back, forward and reload too. A command that runs on the page meanwhile ends as after the person's own
+/// click there. A strict that waits for the next open counts for `go` and for a `reload` that has to open the page again;
+/// back, forward and the plain reload stay in the view, whose strict never changes.
+extension WebBlockCommands {
+    /// Opens what the person typed in a new block beside `session`, which no agent sees until `setShared`. When no place is
+    /// free, a block of an ended session gives its own, as for an agent.
+    public func openForPerson(beside session: String, address: String, strict: Bool = false) async -> WebPersonAnswer {
+        let url: String
+        switch WebTyped(address) {
+        case .refused(let why): return .refused(why)
+        case .address(let a): url = a
+        }
+        let (owner, no) = seatForPerson(beside: session)
+        guard let owner else { return no }
+        return await load(url, in: owner, strict: strict)
+    }
+
+    /// Places the new block. Apart from the load, or an open that runs would keep the host alive.
+    private func seatForPerson(beside session: String) -> (WebOwner?, WebPersonAnswer) {
+        guard let host else { return (nil, .refused("the app shows no web pages now")) }
+        guard host.isLive(session: session) else { return (nil, .refused("the session does not run any more")) }
+        var leaving: WebOwner?
+        if isFull {
+            leaving = firstOfEnded()
+            if leaving == nil { return (nil, .refused("\(Self.most) web pages are open, the most at once: close one first")) }
+        }
+        let owner = WebOwner(id: freshID(), session: session, isPersons: true)
+        if case .notShown(let reason) = host.place(owner.id, beside: session) { return (nil, .notShown(reason: reason)) }
+        if let leaving { end(leaving.id) }
+        seat(owner)
+        return (owner, .over)
+    }
+
+    /// On: from now on an ordinary block of its session. Off: what an agent runs on it stops, then it is not there for an agent
+    /// again, and no ref from before is good any more. Only for a block the person opened.
+    public func setShared(_ on: Bool, for id: String) {
+        guard let owner = owners[id], owner.isPersons, owner.isShared != on else { return }
+        let run = owner.running
+        if !on {
+            run?.stop()
+            owner.running = nil
+            owner.endsSharing()
+        }
+        owner.isShared = on
+        if !on, run?.isOpen == true { blocks.stop(id) }
+    }
+
+    /// nil: no such block.
+    public func sharing(of id: String) -> WebSharing? {
+        owners[id].map { $0.isPersons ? ($0.isShared ? .shared : .unshared) : .agents }
+    }
+
+    /// The person typed another address into the field of block `id`. The page keeps its history and sign-ins unless the address
+    /// is of the other kind (this Mac or the internet) or the block's strict changed.
+    public func go(_ id: String, to address: String) async -> WebPersonAnswer {
+        switch WebTyped(address) {
+        case .refused(let why): return .refused(why)
+        case .address(let url):
+            guard let owner = owners[id] else { return .refused("the page is closed") }
+            return await open(url, in: owner)
+        }
+    }
+
+    /// False: there is no page to go back to.
+    @discardableResult public func back(_ id: String) -> Bool { step(id, \.canGoBack) { $0.goBack() } }
+    @discardableResult public func forward(_ id: String) -> Bool { step(id, \.canGoForward) { $0.goForward() } }
+
+    /// Loads the page on screen again and answers `over` at once. Without one, after a crash or a failed load, it opens the
+    /// address again and answers as `go`.
+    public func reload(_ id: String) async -> WebPersonAnswer {
+        guard let owner = owners[id] else { return .refused("the page is closed") }
+        let block = blocks.blocks[id]
+        guard let block, !block.crashed, !block.address.isEmpty else {
+            return await open(block?.last?.absoluteString ?? owner.asked, in: owner)
+        }
+        takeOver(owner)
+        block.view.reload()
+        return .over
+    }
+
+    /// Ends the load that runs. A page that was there stays; without one the block has none, as after a failed load.
+    public func stop(_ id: String) {
+        guard let owner = owners[id], moves(of: id)?.isLoading == true else { return }
+        personActs(on: owner)
+        blocks.stop(id)
+    }
+
+    /// For the buttons; the engine tells of no change. nil: no such block.
+    public func moves(of id: String) -> WebMoves? {
+        guard let owner = owners[id] else { return nil }
+        let block = blocks.blocks[id], view = block?.crashed == true ? nil : block?.view
+        return WebMoves(canGoBack: view?.canGoBack == true, canGoForward: view?.canGoForward == true,
+                        isLoading: owner.moving != nil || owner.running?.isOpen == true || view?.isLoading == true)
+    }
+
+    /// The whole address of the page on screen, with path and query, for the person's address field only: they can hold a
+    /// secret, so no answer to an agent and no log may have it (WebBlockState.address). Without a page the one that was asked
+    /// for. nil: no such block.
+    public func fullAddress(of id: String) -> String? {
+        guard let owner = owners[id] else { return nil }
+        let block = blocks.blocks[id]
+        guard let url = block?.shown ?? block?.last ?? URL(string: owner.asked) else { return "" }
+        return Self.forField(url)
+    }
+
+    static func forField(_ url: URL) -> String {
+        var text = url.absoluteString
+        if url.user(percentEncoded: true) != nil || url.password(percentEncoded: true) != nil {
+            var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
+            parts?.user = nil
+            parts?.password = nil
+            text = parts?.string ?? WebAddress.origin(url)
+        }
+        return OutsideText.shown(text, max: 16 * 1024)
+    }
+
+    // MARK: steps
+
+    /// For a command that runs on the page, and for the seconds after, this is a click of the person. An older move of the person
+    /// has nothing more to tell.
+    private func personActs(on owner: WebOwner) {
+        blocks.input(for: owner.id)?.personDid()
+        owner.moving = nil
+    }
+
+    /// The load that runs gives way too, and its view stays.
+    private func takeOver(_ owner: WebOwner) {
+        personActs(on: owner)
+        blocks.makeWay(owner.id)
+    }
+
+    private func step(_ id: String, _ can: KeyPath<WebMoves, Bool>, _ move: (WebBlockView) -> Void) -> Bool {
+        guard let owner = owners[id], moves(of: id)?[keyPath: can] == true, let view = blocks.blocks[id]?.view else { return false }
+        takeOver(owner)
+        move(view)
+        return true
+    }
+
+    /// In a block that is there. An agent's web.open that runs on it is over, as by a newer web.open.
+    private func open(_ url: String, in owner: WebOwner) async -> WebPersonAnswer {
+        if let run = owner.running, run.isOpen {
+            run.stop()
+            owner.running = nil
+        }
+        takeOver(owner)
+        return await load(url, in: owner, strict: owner.strict)
+    }
+
+    private func load(_ url: String, in owner: WebOwner, strict: Bool) async -> WebPersonAnswer {
+        (owner.strict, owner.asked, owner.address) = (strict, url, WebAddress.origin(URL(string: url)))
+        // Made again by the person: no Undo of an agent's open closes it.
+        if !blocks.ids.contains(owner.id) { (owner.life, owner.isUnrecorded) = (owner.life + 1, false) }
+        let mine = WebRun()
+        owner.moving = mine
+        defer { if owner.moving === mine { owner.moving = nil } }
+        let state = await blocks.open(owner.id, url, strict: strict)
+        guard owner.moving === mine else { return .over }
+        switch state {
+        case .loaded: return .loaded(owner.id)
+        case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: reason)
+        case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")
+        }
+    }
+}

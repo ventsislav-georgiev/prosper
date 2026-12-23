@@ -1,0 +1,27 @@
+{
+  "entry": 2836,
+  "filter": "WebPersonTests",
+  "mutants": [
+    {"name": "m1_an_agent_uses_an_unshared_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "?? \"\"], !owner.isHidden, owner.session", "new": "?? \"\"], owner.session",
+     "expect": "killed", "filter": "WebPersonTests/testAnUnsharedBlockIsNotThereForAnyAgent", "note": "the id alone would open the person's page to an agent"},
+    {"name": "m2_the_list_names_an_unshared_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "$0.session == session && !$0.isHidden }", "new": "$0.session == session }",
+     "expect": "killed", "filter": "WebPersonTests/testAnUnsharedBlockIsNotThereForAnyAgent", "note": "web.list would show it"},
+    {"name": "m3_busy_names_an_unshared_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": ".filter { !$0.isHidden }.map(\\.id)", "new": ".map(\\.id)",
+     "expect": "killed", "filter": "WebPersonTests/testTwelveBlocksWithSomeOfThePersons", "note": "the error text would name it"},
+    {"name": "m4_the_persons_block_gives_its_place", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "== true && !$0.isHidden && $0.moving == nil }", "new": "== true && $0.moving == nil }",
+     "expect": "killed", "filter": "WebPersonTests/testTwelveBlocksWithSomeOfThePersons", "note": "an agent's open would close the person's page"},
+    {"name": "m5_unshare_lets_the_command_go_on", "file": "app/Sources/ProsperWebBlock/WebPerson.swift",
+     "old": "            run?.stop()\n            owner.running = nil\n            owner.endsSharing()\n", "new": "            owner.endsSharing()\n",
+     "expect": "killed", "filter": "WebPersonTests/testShareUseAndUnshareWhileACommandWaits", "note": "an agent would go on typing into a page it may not see"},
+    {"name": "m6_old_refs_work_after_a_second_share", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        (kept, readsFrom) = (nil, nil)\n", "new": "",
+     "expect": "killed", "filter": "WebPersonTests/testShareUseAndUnshareWhileACommandWaits", "note": "refs from before the unshare are dead"},
+    {"name": "m7_the_next_address_makes_a_new_view", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "guard opening[id] != nil, let block = blocks[id], !block.crashed else { return }", "new": "guard opening[id] == nil, let block = blocks[id], !block.crashed else { return }",
+     "expect": "killed", "filter": "WebPersonTests/testStopAndTheNextAddressKeepThePage", "note": "typing during a load would lose the history and the sign-ins"}
+  ]
+}

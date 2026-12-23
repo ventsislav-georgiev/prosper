@@ -76,13 +76,15 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2835: told of every `close`, also of an id that has no block (its load failed), and with nil of `closeAll`. For the
     /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
     package var onClose: @MainActor (String?) -> Void = { _ in }
+    /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so its lines name no address.
+    package var isHidden: @MainActor (String) -> Bool = { _ in false }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
     /// The proxy that starts or serves.
     private var run: Run?
     private var runCount = 0
-    private var blocks: [String: WebBlock] = [:]
+    private(set) var blocks: [String: WebBlock] = [:]
     /// The open that runs for an id. An older one finds another number here and stops.
     private var opening: [String: Int] = [:]
     private var openCount = 0
@@ -130,6 +132,7 @@ public struct WebBlockState: Equatable, Sendable {
         }
         if opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
         openCount += 1
+        let hidden = isHidden(id)   // a close forgets whose it was
         let mine = openCount
         opening[id] = mine
         defer { if opening[id] == mine { opening[id] = nil } }
@@ -162,7 +165,13 @@ public struct WebBlockState: Equatable, Sendable {
             blocks[id] = block
         }
         let state = await block.load(target, within: loadLimit)
-        if state != .loaded, blocks[id] === block { end(id) }
+        // #2836: stopped by the person, with a page to stay on or something newer in its view.
+        let stays = state == WebBlock.stopped && (!block.address.isEmpty || opening[id] != mine)
+        if !stays { if state != .loaded, blocks[id] === block { end(id) } }
+        if hidden || isHidden(id) {
+            note("web block: a page of the person \(state == .loaded ? "loaded" : "failed")")
+            return state
+        }
         note("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : Self.failure(state))")
         return state
     }
@@ -197,6 +206,19 @@ public struct WebBlockState: Equatable, Sendable {
     private func end(_ id: String) {
         opening[id] = nil
         blocks.removeValue(forKey: id)?.close()
+    }
+
+    /// #2836: ends the load that runs. Before there is a view it ends the open.
+    func stop(_ id: String) {
+        guard let block = blocks[id] else { return opening[id] = nil }
+        if !block.crashed { block.stop() }
+    }
+
+    /// #2836: the open that runs answers now, but its view stays for what the person does next. Without a view it goes on.
+    func makeWay(_ id: String) {
+        guard opening[id] != nil, let block = blocks[id], !block.crashed else { return }
+        opening[id] = nil
+        block.stop()
     }
 
     /// Also stops the proxy; the next open starts a new one.
