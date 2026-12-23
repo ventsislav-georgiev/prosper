@@ -582,7 +582,7 @@ final class AgentIslandControlsTests: XCTestCase {
 
     /// A phase is running text, never a result; the master pass is neither.
     func testPhasesAreRunningTextOnly() throws {
-        let words = ["pausing": "Pausing…", "exiting": "Exiting…", "relaunching": "Relaunching…", "resuming": "Resuming…",
+        let words = ["preparing": "Preparing…", "pausing": "Pausing…", "exiting": "Exiting…", "relaunching": "Relaunching…", "resuming": "Resuming…",
                      "starting": "Starting…", "ending": "Ending…"]
         for (p, t) in words {
             let o = DchJSONLine(name: "a", phase: p)
@@ -661,6 +661,36 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(sum(Fixture.restartAllCurrent, status: 1), "Restart all failed (exit 1)")
         XCTAssertEqual(sum("dch: --restart: no sessions", status: 1), "Restart all failed: dch: --restart: no sessions")
         XCTAssertEqual(AgentIsland.restartAllSummary(result("", status: 15, stopped: true)), "Restart all cancelled: no answer in 15m")
+    }
+
+    /// #2802 (dch 1.292.0 dch.c:13044-13051, :13614-13624, :13445): a result whose reason is "prompt", failed (exit 1) or
+    /// skipped, is its own part of Restart all's and Stop all's line, never failed, skipped or the generic failure text;
+    /// never_drew and binary_not_ready stay failed, agent_changed skipped, and a row keeps dch's detail.
+    func testASessionLeftAtAPromptNeedsInputInTheSummaries() {
+        func line(_ name: String, _ result: String, _ reason: String, _ detail: String = "x") -> String {
+            #"{"name":"\#(name)","result":"\#(result)","reason":"\#(reason)","detail":"\#(detail)","session_id":""}"#
+        }
+        func sum(_ lines: [String], status: Int32) -> String { AgentIsland.restartAllSummary(result(lines.joined(separator: "\n"), status: status)) }
+        func stop(_ lines: [String], status: Int32) -> String {
+            AgentIsland.tally(result(lines.joined(separator: "\n"), status: status), .stop, title: "Stop all", empty: "nothing stopped")
+        }
+        for r in ["failed", "skipped"] {
+            let a = line("a", r, "prompt"), b = line("b", r, "prompt")
+            XCTAssertEqual(sum([a], status: 1), "1 needs input", "\(r): exit 1 is explained")
+            XCTAssertEqual(sum([a], status: 0), "1 needs input", "\(r): not \"all agents current\"")
+            XCTAssertEqual(sum([a, b], status: 1), "2 need input", r)
+            XCTAssertEqual(sum([a, line("c", "failed", "never_drew"), line("d", "failed", "binary_not_ready"),
+                                line("e", "skipped", "agent_changed"), line("f", "ok", "")], status: 1),
+                           "1 agent restarted, 2 failed, 1 needs input, 1 skipped", r)
+            XCTAssertEqual(stop([a], status: 1), "1 needs input", r)
+            XCTAssertEqual(stop([a, b, line("c", "ok", ""), line("d", "failed", "no_session"), line("e", "skipped", "no_thread")], status: 1),
+                           "1 stopped, 1 failed, 2 need input, 1 skipped", r)
+        }
+        let master = #"{"name":"a","phase":"master","result":"failed","reason":"prompt","detail":"a: x"}"#
+        XCTAssertEqual(sum([master], status: 1), "1 failed", "a master pass is no session result")
+        let detail = "claude asks 'Switch model?' (model_switch prompt), which waits for you; nothing typed"
+        XCTAssertEqual(AgentIsland.rowText(result(line("a", "failed", "prompt", detail), status: 1), name: "a", .restart), detail,
+                       "a row: dch's own detail")
     }
 
     /// #1991 (dch 1.174.0 dch.c:9377-9430, :10149-10153, :8679, :9060, :9127): each new Codex code and detail on a row is
@@ -6067,7 +6097,7 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(AgentIsland.rowText(result(Self.revived("a", as: "a", "live", running: "true"), status: 1), name: "a", .resume),
                        "Not resumed: a is running")
         XCTAssertEqual(AgentIsland.tally(result(Self.revived("a", as: "a", "prompt", running: "true"), status: 1), .stop,
-                                         title: "Stop all", empty: ""), "1 failed", "only a resume reads it")
+                                         title: "Stop all", empty: ""), "1 needs input", "#2802: only a resume reads it as resumed")
     }
 
     /// Running false with a failed send: the agent does not run, so it is a failure, withdrawn and draft_left too.

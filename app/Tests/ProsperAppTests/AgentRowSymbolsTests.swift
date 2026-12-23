@@ -146,7 +146,7 @@ extension AgentWindowD1Tests {
         // #1791: re-cut from the BADGE1268C-FIT prints after #1776 (the agents and shells groups lost their pill padding, sz(4)
         // each side, so every detail line is sz(8) narrower than the #1360 cut assumed): the count now keeps in more cells.
         let ending = "Ending\u{2026}", exiting = "Exiting\u{2026}", pausing = "Pausing\u{2026}", sending = "Sending\u{2026}"
-        let starting = "Starting\u{2026}", stopping = "Stopping\u{2026}", restarting = "Restarting\u{2026}", resuming = "Resuming\u{2026}"
+        let starting = "Starting\u{2026}", stopping = "Stopping\u{2026}", preparing = "Preparing\u{2026}", restarting = "Restarting\u{2026}", resuming = "Resuming\u{2026}"
         let needs = "Needs input"
         let drops: [Int: [CGFloat: Set<String>]] = [
             999: [0.7: all.subtracting(calm).subtracting(["Working", ending, exiting]),
@@ -159,9 +159,9 @@ extension AgentWindowD1Tests {
         let cuts: [String: [CGFloat: Set<String>]] = [
             "999": [0.7: [first], 0.85: [first], 1.0: [first]],
             "9999": [0.7: [needs, relaunching, first], 0.85: [relaunching, first], 1.0: [first]],
-            "99999": [0.7: [needs, pausing, relaunching, restarting, resuming, sending, starting, stopping, first],
-                      0.85: [needs, relaunching, restarting, resuming, stopping, first],
-                      1.0: [needs, relaunching, restarting, resuming, first]],
+            "99999": [0.7: [needs, pausing, preparing, relaunching, restarting, resuming, sending, starting, stopping, first],
+                      0.85: [needs, preparing, relaunching, restarting, resuming, stopping, first],
+                      1.0: [needs, preparing, relaunching, restarting, resuming, first]],
             "99999+": [0.7: all.subtracting(calm), 0.85: all.subtracting(calm), 1.0: all.subtracting(calm).subtracting(["Working", exiting])],
         ]
         let cut = Set(cuts.flatMap { digits, byScale in byScale.flatMap { scale, s in s.map { "\($0) \(digits) \(scale)" } } })

@@ -346,6 +346,27 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
     }
 
+    /// #2802: say to a session dch lists as relaunching and working, with no lock of Prosper's own: relaunching and a
+    /// Restarting lock's text; one that never drew is blocked. Nothing is typed.
+    @MainActor
+    func testSayToARelaunchProsperDidNotStartIsRelaunching() async throws {
+        var up = base.session("up", .working), dead = base.session("dead", .blocked)
+        up.relaunch = .relaunching
+        dead.relaunch = .neverDrew
+        let st = base.store([up, dead])
+        let dch = FakeDch()
+        await withSeams(st, dch: dch) { changes in
+            @MainActor func say(_ name: String) async throws { _ = try await ControlSessionsTalk.say(args(["name": name, "text": "hi"]), changes: changes) }
+            let upCode = await code { try await say("up") }
+            XCTAssertEqual(upCode, .some("relaunching"))
+            await refusedAsync({ try await say("up") }, "Restarting: wait for it to finish")
+            let deadCode = await code { try await say("dead") }
+            XCTAssertEqual(deadCode, .some("blocked"))
+            XCTAssertEqual(acted, [])
+            XCTAssertEqual(dch.said, [])
+        }
+    }
+
     // MARK: - in-process say and prompt dismissal (#2782)
 
     /// The in-process say (the channel's) refuses a session that is not idle or done with the ctl say's own text, and

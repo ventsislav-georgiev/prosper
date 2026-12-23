@@ -186,7 +186,7 @@ final class ControlSessionsEditTests: XCTestCase {
     }
 
     static let relaunchTexts = ["Restarting\u{2026}", "Relaunching\u{2026}", "Resuming\u{2026}", "Starting\u{2026}"]
-    static let busyTexts = ["Pausing\u{2026}", "Exiting\u{2026}", "Stopping\u{2026}", "Ending\u{2026}", "Sending\u{2026}",
+    static let busyTexts = ["Preparing\u{2026}", "Pausing\u{2026}", "Exiting\u{2026}", "Stopping\u{2026}", "Ending\u{2026}", "Sending\u{2026}",
                             "Sending first message\u{2026}"]
 
     /// A relaunching row has no Claude in front (false, or nil before dch says) until its new Claude is up: the row's
@@ -211,6 +211,36 @@ final class ControlSessionsEditTests: XCTestCase {
             refused(try ControlSessionsEdit.switchSession(args(["name": "busy", "model": "opus"]), model: true),
                     "Starting: wait for it to finish", code: "relaunching")
             XCTAssertEqual(calls, 0, "the window is never asked")
+        }
+    }
+
+    /// #2802: a session dch lists as relaunching and working is relaunching with a Restarting lock's text, with no lock of
+    /// Prosper's own; a lock still answers first, and any other pair of the two fields keeps the state's code.
+    @MainActor
+    func testARelaunchProsperDidNotStartIsRelaunchingForModelAndEffort() throws {
+        func row(_ name: String, _ state: AgentState, _ relaunch: DchListRow.Relaunch?, foreground: Bool? = nil) -> AgentSession {
+            var s = claude(name, state, foreground: foreground)
+            s.relaunch = relaunch
+            return s
+        }
+        let st = base.store([row("up", .working, .relaunching), row("locked", .working, .relaunching),
+                             row("dead", .blocked, .neverDrew), row("shell", .idle, .relaunching, foreground: true)])
+        st.actions[AgentSessionKey(dir: "/tmp/dch-test", name: "locked")] = "Pausing\u{2026}"
+        let m = base.windowModel(st)
+        defer { m.close() }
+        var calls: [String] = []
+        try withSeams(m, switchTo: { _, _, s in calls.append(s.name); return nil }) {
+            for (key, value, isModel) in [("model", "opus", true), ("effort", "low", false)] {
+                refused(try ControlSessionsEdit.switchSession(args(["name": "up", key: value]), model: isModel),
+                        "Restarting: wait for it to finish", code: "relaunching")
+                refused(try ControlSessionsEdit.switchSession(args(["name": "locked", key: value]), model: isModel),
+                        "Pausing: wait for it to finish", code: "busy")
+                refused(try ControlSessionsEdit.switchSession(args(["name": "dead", key: value]), model: isModel),
+                        AgentWindowText.blocked, code: "blocked")
+            }
+            XCTAssertEqual(calls, [], "the window is never asked")
+            _ = try ControlSessionsEdit.switchSession(args(["name": "shell", "model": "opus"]), model: true)
+            XCTAssertEqual(calls, ["shell"], "relaunching alone locks nothing")
         }
     }
 

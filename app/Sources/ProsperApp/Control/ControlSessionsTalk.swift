@@ -103,6 +103,7 @@ enum ControlSessionsTalk {
     /// The shared body: only while the list says idle or done; then the driver's send through `start`, waited on.
     private static func deliver(_ s: AgentSession, in st: AgentIslandStore, message: String,
                                 changes: ControlChanges) async throws -> Said {
+        if let e = ControlRefusal.restarting(s) { throw e }   // #2802
         guard s.state == .idle || s.state == .done else {
             throw ControlError(AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,
                                                      codex: AgentIsland.runsCodex(s, records: [])),
@@ -259,9 +260,10 @@ enum ControlSessionsTalk {
 /// carries next to its unchanged text (ControlError.code, the reply's `code`), so a script that acts on many sessions
 /// can tell "retry shortly" from "will not work". Defined once here; the describe summaries of sessions.model and sessions.effort name them.
 enum ControlRefusal {
-    /// The row shows a relaunch's running text (Restarting, Relaunching, Resuming, Starting): retry once it is up.
+    /// The row shows a relaunch's running text (Restarting, Relaunching, Resuming, Starting), or dch says its Claude or
+    /// Codex is relaunching, whoever started it (#2802, `restarting`): retry once it is up.
     static let relaunching = "relaunching"
-    /// Any other running text on the row (Pausing, Exiting, Stopping, Ending, Sending...), or the window's one
+    /// Any other running text on the row (Preparing, Pausing, Exiting, Stopping, Ending, Sending...), or the window's one
     /// in-flight action (AgentWindowText.busy): retry in a moment.
     static let busy = "busy"
     /// The session is mid-turn.
@@ -283,6 +285,11 @@ enum ControlRefusal {
     static func code(for text: String) -> String? {
         if text == AgentWindowText.busy { return busy }
         return AgentIsland.runningTexts.first { AgentWindowControls.lockPlaceholder($0) == text }.map { code(lock: $0) }
+    }
+
+    /// #2802: a session dch lists as relaunching and working, refused as its own Restarting lock refuses; nil: not one.
+    static func restarting(_ s: AgentSession) -> ControlError? {
+        s.restarting ? ControlError(AgentWindowControls.lockPlaceholder(AgentIsland.restartingText), code: relaunching) : nil
     }
 
     /// The code of a list state that refuses an action: blocked for a waiting question, else working.

@@ -56,6 +56,7 @@ enum ControlSessionsEdit {
         if let lock = AgentWindowControls.lock(st.actions[s.key]) {
             throw ControlError(AgentWindowControls.lockPlaceholder(lock), code: ControlRefusal.code(lock: lock))
         }
+        if let e = ControlRefusal.restarting(s) { throw e }   // #2802: a relaunch Prosper did not start
         guard s.state == .idle || s.state == .done else {
             throw ControlError(s.state == .blocked ? AgentWindowText.blocked : AgentModelSwitch.working,
                                code: ControlRefusal.code(state: s.state))

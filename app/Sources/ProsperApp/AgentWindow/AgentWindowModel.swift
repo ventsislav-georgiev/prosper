@@ -323,7 +323,7 @@ enum AgentSidebar {
         // #1203: only a Claude session has a transcript (dch sets the path with a Claude only); the effort only with a model.
         // #1267: or a label carried over an answer with no mapping (display only).
         let claude = s.transcriptPath != nil || s.modelCarried > 0, model = modelLabel(s)
-        return Row(id: .live(s.key), title: s.title, state: s.state, detail: AgentWindowControls.lock(action) ?? s.state.label,
+        return Row(id: .live(s.key), title: s.title, state: s.state, detail: AgentIsland.stateText(s, action: action),
                    age: AgentIsland.age(of: s, now: now), prs: prs, prCount: chips.count + more, prLinks: Array(chips.prefix(2)),
                    agents: details.agents ? max(0, s.agents) : 0, merged: details.merged ? max(0, s.meta?.merged ?? 0) : 0,
                    shells: details.shells ? s.shells : [], questions: details.questions ? s.questions ?? 0 : 0, session: s, modelSlot: claude, model: model, effort: model == nil ? nil : s.effort,

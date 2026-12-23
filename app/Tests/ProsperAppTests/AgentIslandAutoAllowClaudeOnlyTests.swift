@@ -63,9 +63,10 @@ final class AgentIslandAutoAllowClaudeOnlyTests: XCTestCase {
 
     /// `claude`: the row's claude_session_id. `version` "": a master too old to say anything (no agent information).
     private func row(_ claude: String?, version: String = "1.60.0", activity: TimeInterval = 1,
-                     allowed: DchAutoAllowed? = nil) -> AgentSession {
+                     allowed: DchAutoAllowed? = nil, prompt: DchListRow.Prompt? = nil) -> AgentSession {
         AgentSession(key: key, alias: "", activity: activity, state: .blocked, agents: 0, version: version,
-                     autoAllowed: allowed, claudeSessionID: claude, transcriptPath: claude.map { "/Users/example/.claude/projects/p/\($0).jsonl" })
+                     autoAllowed: allowed, claudeSessionID: claude, transcriptPath: claude.map { "/Users/example/.claude/projects/p/\($0).jsonl" },
+                     prompt: prompt)
     }
 
     /// One list change, as apply runs it (the check, then the cards); what goes to the phone.
@@ -146,6 +147,51 @@ final class AgentIslandAutoAllowClaudeOnlyTests: XCTestCase {
             let g = FakeIO(Self.screen), (d, _) = controller(g)
             try assertLeftToTheHuman(d, g, tick(d, s), name)
         }
+    }
+
+    // MARK: - #2802: a trust or model-switch question is the person's
+
+    /// dch says the row waits on its trust or model-switch question: never checked, even over a screen that parses as a
+    /// plain permission prompt; Needs input goes out with that list and the card shows.
+    @MainActor func testARowOnATrustOrModelSwitchQuestionIsNeverCheckedOrHeld() throws {
+        for p in [DchListRow.Prompt.trust, .modelSwitch] {
+            let f = FakeIO(Self.screen), (c, r) = controller(f)
+            try assertLeftToTheHuman(c, f, tick(c, row(Self.sid, prompt: p)), p.rawValue)
+            XCTAssertTrue(r.timers.isEmpty, p.rawValue)
+            tick(c, row(Self.sid, activity: 2, prompt: p))
+            drain(c)
+            XCTAssertEqual(f.sent, [], "\(p.rawValue): nor once it prints")
+            XCTAssertEqual(f.statusCount, 0, "\(p.rawValue): no send was asked for")
+        }
+    }
+
+    /// The question comes up while a check of the row is on the queue: the hold is dropped with that list and the send,
+    /// which asks the newest list last, is refused.
+    @MainActor func testAQuestionThatComesUpDuringACheckStopsTheSend() {
+        let f = FakeIO(Self.screen), (c, _) = controller(f)
+        let gate = DispatchSemaphore(value: 0)
+        f.lock.withLock { f.gate = gate }
+        XCTAssertEqual(tick(c, row(Self.sid)), .working, "checking")
+        XCTAssertEqual(tick(c, row(Self.sid, activity: 2, prompt: .modelSwitch)), .blocked, "Needs input at once")
+        gate.signal()
+        drain(c)
+        XCTAssertEqual(f.sent, [], "refused at the send")
+        XCTAssertFalse(c.heldByAutoAllow(key))
+    }
+
+    /// The question follows a prompt Always allow answered: the hold and the "Allowed automatically" note go with that
+    /// list, and the verify timer answers nothing.
+    @MainActor func testAQuestionAfterAnAnswerDropsTheHoldAndTheNote() {
+        let f = FakeIO(Self.screen), (c, r) = controller(f)
+        tick(c, row(Self.sid))
+        drain(c)
+        XCTAssertEqual(f.sent, ["1"])
+        XCTAssertEqual(c.store?.actions[key], AgentIsland.autoAllowedText)
+        f.lock.withLock { f.screen = Self.otherScreen }
+        XCTAssertEqual(tick(c, row(Self.sid, activity: 2, prompt: .trust)), .blocked, "Needs input at once")
+        XCTAssertTrue(c.store?.actions[key] == nil, "the note is about the prompt before")
+        fire(c, r)
+        XCTAssertEqual(f.sent, ["1"], "the question is not answered")
     }
 
     /// The signal is dch's --ls-json `claude_session_id` (with its transcript_path), as the window maps it.

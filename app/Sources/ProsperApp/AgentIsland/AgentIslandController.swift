@@ -2400,7 +2400,10 @@ final class AgentIslandController {
         listHold = hold
         guard autoAllowOn() else { autoAllow = [:]; dchSeen = [:]; return }   // nothing held: published as is
         showDchAnswers(store.sessions)
-        let blocked = Set(store.sessions.filter { $0.state == .blocked }.map(\.key))
+        // #2802: a trust or model-switch question is never checked or held: it is the person's, its Needs input goes out
+        // with this list, and an earlier answer's note on the row is stale.
+        for s in store.sessions where s.prompt != nil { dropAllowedNote(s.key) }
+        let blocked = Set(store.sessions.filter { $0.state == .blocked && $0.prompt == nil }.map(\.key))
         autoAllow = autoAllow.filter { blocked.contains($0.key) }
         // #927 (QA #755 INFO-5): a timer with no hold is a no-op (gens are never reused); the loop guard keeps
         // a listed row's entry and any still inside its window.

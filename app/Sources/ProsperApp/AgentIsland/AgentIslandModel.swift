@@ -530,6 +530,24 @@ enum AgentIsland {
         historyAccessibilityLabel(r, line2: status ?? end, age: age, cwd: cwd)
     }
 
+    /// #2802: the state as a row words it (the window's and the island's detail, the spoken row): a running text (`action`)
+    /// first, then what dch's `relaunch` and `prompt` say while the state agrees, else the state's label. A label only: it
+    /// locks nothing, and the badge, colour, sort and notifications go by `state`. Our words, never dch's text.
+    static func stateText(_ s: AgentSession, action: String? = nil) -> String {
+        if let lock = AgentWindowControls.lock(action) { return lock }
+        if s.restarting { return restartingText }
+        guard s.state == .blocked else { return s.state.label }
+        if s.relaunch == .neverDrew { return neverDrewText }
+        switch s.prompt {
+        case .trust: return trustText
+        case .modelSwitch: return modelSwitchText
+        case nil: return s.state.label
+        }
+    }
+    static let neverDrewText = "No answer after the restart"
+    static let trustText = "Trust this folder?"
+    static let modelSwitchText = "Switch model?"
+
     /// #596 (QA #465 INFO-1): what the row draws, in drawn order.
     static func rowAccessibilityLabel(_ s: AgentSession, now: TimeInterval, show d: AgentIslandRowDetails = .all) -> String {
         let age = age(of: s, now: now)
@@ -540,7 +558,7 @@ enum AgentIsland {
         let merged: String? = mergedCount(s.meta, show: d).map { AgentSidebar.Count.merged.words($0) }
         let shells: String? = d.shells && !s.shells.isEmpty ? AgentSidebar.Count.shells.words(s.shells.count) : nil   // #1583
         let questions: String? = d.questions && (s.questions ?? 0) > 0 ? AgentSidebar.Count.questions.words(s.questions ?? 0) : nil   // #2138
-        return [s.title, s.state.label, d.age ? ago(age) : nil, agents, shells, questions, merged,
+        return [s.title, stateText(s), d.age ? ago(age) : nil, agents, shells, questions, merged,
                 chips.isEmpty ? nil : "open pull requests " + prs]
             .compactMap { $0 }.joined(separator: ", ")
     }
@@ -784,6 +802,7 @@ enum AgentIsland {
                              claudeForeground: foreground[row.name], cwd: p.cwd, harness: p.harness,
                              wireState: edit ? "idle" : p.wireState, pty: ptys[row.name],
                              subagents: edit ? nil : p.subagents, viewing: edit ? nil : p.viewing,
+                             relaunch: edit ? nil : p.relaunch, prompt: edit ? nil : p.prompt,   // #2802
                              shells: edit ? [] : p.shells, agent: p.agent,
                              group: p.group, groupManual: p.groupManual, questions: edit ? nil : counts[row.name]?.questions,
                              schedules: edit ? nil : counts[row.name]?.schedules)

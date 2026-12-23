@@ -146,6 +146,27 @@ final class DchListMappingTests: XCTestCase {
         XCTAssertTrue(DchListMapping.followed(Data("{}".utf8), dir: Self.dir) == nil, "no array")
     }
 
+    /// #2802: the library's mapping and the app's (a poll and a follow line) both carry `relaunch` and `prompt`; a Text
+    /// Viewer edit session gets neither from the app, whatever its row says.
+    func testBothMappingsCarryRelaunchAndPromptButNotForAnEditSession() {
+        let json = Data("""
+        [{"name":"api","alias":"","activity_epoch":1,"state":"working","relaunch":"relaunching"},
+         {"name":"api-qa","alias":"","activity_epoch":1,"state":"blocked","relaunch":"never_drew","prompt":"model_switch"},
+         {"name":"edit-notes-0123456789abcdef","alias":"","activity_epoch":1,"state":"blocked","relaunch":"never_drew","prompt":"trust"}]
+        """.utf8)
+        let library = DchCommand.parseListJSON(json).map { DchListMapping.session($0, dir: Self.dir) }
+        XCTAssertEqual(library.map(\.relaunch), [.relaunching, .neverDrew, .neverDrew])
+        XCTAssertEqual(library.map(\.prompt), [nil, .modelSwitch, .trust])
+        let polled = AgentIsland.list(dirs: [Self.dir], keeping: [], run: { args, _ in args == ["--ls-json"] ? json : nil },
+                                      modelIO: Self.noReads, known: AgentKnownCounts())
+        let followed = AgentIsland.followed(json, dir: Self.dir, keeping: [], modelIO: Self.noReads, known: AgentKnownCounts())
+        for (way, got) in [("poll", polled), ("follow", followed ?? [])] {
+            XCTAssertEqual(got.map(\.relaunch), [.relaunching, .neverDrew, nil], way)
+            XCTAssertEqual(got.map(\.prompt), [nil, .modelSwitch, nil], way)
+            XCTAssertEqual(got.last.map { AgentIsland.stateText($0) }, "Idle", "\(way): an edit session reads as today")
+        }
+    }
+
     // MARK: Prosper.app's mapping, unchanged
 
     /// The app's mapping (a follow line, a poll) gives the same sessions as its 9dc49ef0 body, field by field, with a

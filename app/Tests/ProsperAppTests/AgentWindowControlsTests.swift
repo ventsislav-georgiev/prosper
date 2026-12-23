@@ -12,6 +12,33 @@ extension AgentWindowD1Tests {
     static let v1240 = DchCommand.Binary(path: "/fake/dch", version: [1, 24, 0])
     static let v1241 = DchCommand.Binary(path: "/fake/dch", version: [1, 24, 1])
 
+    /// #2802: the row's text for every state with each `relaunch` and `prompt`, in the window's row, the island's spoken
+    /// row and under a running text; the badge's state never changes. A relaunching shell keeps its own state's word.
+    func testRowTextSaysRestartingNeverDrewAndTheQuestionOnlyWhileTheStateAgrees() {
+        typealias R = DchListRow.Relaunch
+        typealias P = DchListRow.Prompt
+        let cases: [(AgentState, R?, P?, String)] = [
+            (.working, .relaunching, nil, "Restarting…"), (.idle, .relaunching, nil, "Idle"), (.done, .relaunching, nil, "Done"),
+            (.blocked, .relaunching, nil, "Needs input"), (.blocked, .relaunching, .trust, "Trust this folder?"),
+            (.blocked, .neverDrew, nil, "No answer after the restart"), (.blocked, .neverDrew, .trust, "No answer after the restart"),
+            (.working, .neverDrew, nil, "Working"), (.idle, .neverDrew, nil, "Idle"),
+            (.blocked, nil, .trust, "Trust this folder?"), (.blocked, nil, .modelSwitch, "Switch model?"),
+            (.working, nil, .trust, "Working"), (.idle, nil, .modelSwitch, "Idle"),
+            (.blocked, nil, nil, "Needs input"), (.working, nil, nil, "Working"), (.done, nil, nil, "Done"), (.idle, nil, nil, "Idle"),
+        ]
+        for (state, relaunch, prompt, want) in cases {
+            let s = AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), alias: "", activity: 1, state: state,
+                                 agents: 0, relaunch: relaunch, prompt: prompt)
+            let name = "\(state) \(String(describing: relaunch)) \(String(describing: prompt))"
+            let row = AgentSidebar.row(s, details: .all, now: 2)
+            XCTAssertEqual(row.detail, want, name)
+            XCTAssertEqual(row.state, state, "\(name): the badge's state stays")
+            XCTAssertTrue(AgentIsland.rowAccessibilityLabel(s, now: 2).hasPrefix("api, \(want)"), "\(name): spoken")
+            XCTAssertEqual(AgentSidebar.row(s, details: .all, now: 2, action: "Stopping…").detail, "Stopping…", "\(name): a lock wins")
+            XCTAssertEqual(AgentSidebar.row(s, details: .all, now: 2, action: "Restarted").detail, want, "\(name): a result text is no lock")
+        }
+    }
+
     func ctlKey(_ name: String) -> AgentSessionKey { AgentSessionKey(dir: "/tmp/dch-test", name: name) }
 
     func ctlSession(_ name: String, _ state: AgentState = .idle, version: String) -> AgentSession {

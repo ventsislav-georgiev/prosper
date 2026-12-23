@@ -82,18 +82,29 @@ package struct DchListRow: Equatable, Sendable {
     /// #2159: dch 1.223's `schedules` (dch #766): the session's scheduled-task count, same contract as `questions`; nil when
     /// the key is left out or not a whole number >= 0. Only the phone's wire carries it (the Mac reads its own --schedules).
     package var schedules: Int? = nil
+    /// #2802: dch 1.291's `relaunch` and `prompt`, each a word Prosper knows; nil for null, a key left out, another
+    /// JSON type or a later dch's word: the row then reads as before.
+    package var relaunch: Relaunch? = nil
+    package var prompt: Prompt? = nil
+
+    /// #2802: a respawned program that drew nothing yet, or an agent a restart relaunched twice that never drew.
+    package enum Relaunch: String, Equatable, Sendable { case relaunching, neverDrew = "never_drew" }
+    /// #2802: the Claude Code startup question on screen: its folder trust, or a resumed conversation's model switch.
+    package enum Prompt: String, Equatable, Sendable { case trust, modelSwitch = "model_switch" }
 
     /// #2689: the memberwise init, spelled out so ProsperApp (another module) builds a row as before.
     package init(name: String, alias: String, activityEpoch: Int, state: String, agents: Int, meta: DchSessionMeta? = nil,
                  metaEpoch: Int = 0, version: String = "", autoAllowed: DchAutoAllowed? = nil, cwd: String = "",
                  harness: String = "", model: String = "", effort: String = "", subagents: [DchSubagent]? = nil,
-                 viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil, group: String? = nil,
+                 viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil,
+                 relaunch: Relaunch? = nil, prompt: Prompt? = nil, group: String? = nil,
                  groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.name, self.alias, self.activityEpoch, self.state, self.agents) = (name, alias, activityEpoch, state, agents)
         (self.meta, self.metaEpoch, self.version, self.autoAllowed, self.cwd) = (meta, metaEpoch, version, autoAllowed, cwd)
         (self.harness, self.model, self.effort, self.subagents, self.viewing) = (harness, model, effort, subagents, viewing)
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
+        (self.relaunch, self.prompt) = (relaunch, prompt)
     }
     /// #2159: the cap on `schedules`, as maxQuestions.
     package static let maxSchedules = 9_999

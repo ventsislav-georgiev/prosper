@@ -22,6 +22,27 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(rows[1].state, "idle")
     }
 
+    /// #2802: `relaunch` and `prompt` (dch 1.291+): each known word, and nil for null, an unknown word, another JSON type
+    /// or a key left out, with the rest of the row read as without them.
+    func testRelaunchAndPromptDecodeOnlyTheirKnownWords() {
+        func row(_ keys: String) -> DchListRow? {
+            DchCommand.parseListJSON(Data(#"[{"name":"api","alias":"","activity_epoch":1,"state":"blocked"\#(keys)}]"#.utf8)).first
+        }
+        XCTAssertEqual(row(#","relaunch":"relaunching""#)?.relaunch, .relaunching)
+        XCTAssertEqual(row(#","relaunch":"never_drew""#)?.relaunch, .neverDrew)
+        XCTAssertEqual(row(#","prompt":"trust""#)?.prompt, .trust)
+        XCTAssertEqual(row(#","prompt":"model_switch""#)?.prompt, .modelSwitch)
+        let both = row(#","relaunch":"relaunching","prompt":"trust""#)
+        XCTAssertEqual(both?.relaunch, .relaunching)
+        XCTAssertEqual(both?.prompt, .trust)
+        let bare = row("")
+        XCTAssertEqual(bare?.state, "blocked")
+        XCTAssertTrue(bare?.relaunch == nil && bare?.prompt == nil, "no key")
+        for value in ["null", #""later_word""#, "\"\"", #""Trust""#, "1", "true", #"["trust"]"#, #"{"trust":1}"#] {
+            XCTAssertEqual(row(#","relaunch":\#(value),"prompt":\#(value)"#), bare, "\(value): the row as without the keys")
+        }
+    }
+
     /// `dch -l` labels a session with its alias, else the Claude Code session name
     /// running inside it. The phone shows the same, so an empty alias falls back to
     /// `harness` and only then to the raw socket name.

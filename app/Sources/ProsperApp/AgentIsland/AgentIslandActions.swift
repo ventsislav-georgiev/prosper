@@ -653,14 +653,14 @@ extension AgentIsland {
         return o
     }
 
-    /// A phase as a row's running text: "Pausing…", "Exiting…", "Relaunching…",
+    /// A phase as a row's running text: "Preparing…" (#2802: dch waits on a new claude binary's first launch), "Pausing…", "Exiting…", "Relaunching…",
     /// "Resuming…", "Starting…", "Ending…"; nil for a result or the master pass.
     static func phaseText(_ o: DchJSONLine) -> String? {
         guard o.isPhase, let p = o.phase, phaseWords.contains(p) else { return nil }
         return p.prefix(1).uppercased() + p.dropFirst() + "…"
     }
 
-    static let phaseWords = ["pausing", "exiting", "relaunching", "resuming", "starting", "ending"]
+    static let phaseWords = ["preparing", "pausing", "exiting", "relaunching", "resuming", "starting", "ending"]
 
     /// The texts a row shows while a job runs; a dir job clears any left when it ends.
     static var runningTexts: Set<String> {
@@ -792,7 +792,7 @@ extension AgentIsland {
     }
 
     /// Restart all's one line: the masters moved to this dch, the agents
-    /// restarted, failed and skipped (not_claude and current are no skip), else
+    /// restarted, failed, waiting on a question (#2802: `needsInput`) and skipped (not_claude and current are no skip), else
     /// "all agents current". A non-zero exit no result explains reads as failed.
     static func restartAllSummary(_ r: DchActionResult) -> String {
         if r.stopped { return "Restart all cancelled: no answer in \(Verb.restart.minutes)m" }
@@ -800,19 +800,30 @@ extension AgentIsland {
         let masters = r.json.filter(\.isMaster), agents = r.json.filter(\.isFinal), all = masters + agents
         let moved = masters.filter { $0.result == "ok" }
         let restarted = agents.filter { $0.result == "ok" }.count
-        let failed = all.filter(\.failed).count
-        let skipped = all.filter { $0.result == "skipped" && !["not_claude", "current"].contains($0.reason ?? "") }.count
-        let other = r.status != 0 && failed + killed == 0 ? failedText(r) : nil
-        guard !moved.isEmpty || restarted + killed + failed > 0 else {
+        let asks = agents.filter { needsInput($0, .restart) }.count
+        let failed = all.filter { $0.failed && !needsInput($0, .restart) }.count
+        let skipped = all.filter { $0.result == "skipped" && !needsInput($0, .restart) && !["not_claude", "current"].contains($0.reason ?? "") }.count
+        let other = r.status != 0 && failed + killed + asks == 0 ? failedText(r) : nil
+        guard !moved.isEmpty || restarted + killed + failed + asks > 0 else {
             if let other { return "Restart all \(other)" }
             return "all agents current" + (skipped > 0 ? " (\(skipped) skipped)" : "")
         }
         let dch = moved.last?.detail.flatMap { $0.isEmpty ? nil : $0 } ?? "restarted"
         return [moved.isEmpty ? nil : "\(moved.count) session\(moved.count == 1 ? "" : "s") \(dch)",
                 restarted > 0 ? "\(restarted) agent\(restarted == 1 ? "" : "s") restarted" : nil,
-                killed > 0 ? "\(killed) ended" : nil, failed > 0 ? "\(failed) failed" : nil, skipped > 0 ? "\(skipped) skipped" : nil, other]
+                killed > 0 ? "\(killed) ended" : nil, failed > 0 ? "\(failed) failed" : nil,
+                asks > 0 ? "\(asks) \(needInput(asks))" : nil, skipped > 0 ? "\(skipped) skipped" : nil, other]
             .compactMap { $0 }.joined(separator: ", ")
     }
+
+    /// #2802: a session dch left alone because a prompt there (a folder trust, a model switch, any dialog) waits for the
+    /// person: its result's reason is "prompt", skipped or failed. Never a resume's, where the prompt only kept the
+    /// message out (`resumedUnsent`).
+    static func needsInput(_ o: DchJSONLine, _ verb: Verb) -> Bool {
+        o.isFinal && o.reason == "prompt" && (o.result == "failed" || o.result == "skipped")
+            && verb != .resume && verb != .resumeNoMessage
+    }
+    static func needInput(_ n: Int) -> String { n == 1 ? "needs input" : "need input" }
 
     /// Resume interrupted's and Stop all's one line: "N resumed|stopped, N failed,
     /// N skipped"; `empty` when dch named no session and exited 0.
@@ -823,7 +834,8 @@ extension AgentIsland {
         if r.stopped { return "\(title) cancelled: no answer in \(verb.minutes)m" }
         let cut = cutByKill(r), k = cut.killed, r = cut.rest
         let c = counts(r)
-        let other = r.status != 0 && c.failed + k == 0 ? failedText(r) : nil
+        let asks = r.json.filter { needsInput($0, verb) }, asksFailed = asks.filter(\.failed).count   // #2802
+        let other = r.status != 0 && c.failed + k + asks.count == 0 ? failedText(r) : nil
         let unsent = r.json.filter { resumedUnsent($0, verb) }, left = unsent.filter(messageLeft).count
         let messages = { (n: Int) in "\(n) resume message\(n == 1 ? "" : "s")" }
         let notes = ((unsent.count > left ? ["\(messages(unsent.count - left)) not sent"] : [])
@@ -831,7 +843,9 @@ extension AgentIsland {
         let dashed = r.json.filter { dashRefused($0, verb) }.count
         let idShaped = r.json.filter { nameRefusal($0, verb) == .idShaped }.count
         let parts = [(c.ok + unsent.count, verb.done.lowercased() + (notes.isEmpty ? "" : " (\(notes))")), (k, "ended"),
-                     (c.failed - unsent.count - dashed - idShaped, "failed"), (c.skipped, "skipped")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+                     (c.failed - asksFailed - unsent.count - dashed - idShaped, "failed"),
+                     (asks.count, needInput(asks.count)), (c.skipped - asks.count + asksFailed, "skipped")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
             + (dashed > 0 ? ["\(dashed) session\(dashed == 1 ? " has a name" : "s have names") dch can no longer start"] : [])
             + (idShaped > 0 ? ["\(idShaped) session\(idShaped == 1 ? " has a name shaped like a session id" : "s have names shaped like session ids"), which dch can no longer start"] : [])
         if parts.isEmpty { return other.map { "\(title) \($0)" } ?? empty }

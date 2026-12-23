@@ -22,6 +22,10 @@ tag from the now-released section and put it on the new top draft.
 
 - Prosper no longer works as if someone were watching when it starts, or updates itself, while the screen is locked or
   the display is asleep: Agent Island, System Stats and the clipboard history wait for the unlock. (#2808)
+- Agent Sessions: a session whose Claude or Codex is coming back up says "Restarting…", whoever restarted it, and one
+  that waits on Claude's own startup question says which: "Trust this folder?" or "Switch model?". Always allow never
+  answers those two. Restart all counts such sessions as "need input", not as failed. (#2802)
+- Bundled dch is 1.292.0. (#2802)
 
 ## v2.207.0
 

@@ -104,7 +104,8 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     /// (a shell reads what is typed); nil when dch does not say (no Claude, an older client).
     package var claudeForeground: Bool? = nil
     /// #935/#1133/#1135: Always allow's test of a row: fresh, naming one Claude Code, and not out of front (nil: today's rule).
-    package var claudeReading: Bool { fresh && claudeSessionID?.isEmpty == false && claudeForeground != false }
+    /// #2802: and not on a trust or model-switch question: those are the person's, whatever the screen parses as.
+    package var claudeReading: Bool { prompt == nil && fresh && claudeSessionID?.isEmpty == false && claudeForeground != false }
     /// #877: dch 1.52's `cwd`, carried for Remote Terminal's list (DchWatchHub.cache); "" when unknown.
     package var cwd: String = ""
     /// #1133 (QA #849 INFO-3): false on a row kept from an earlier list because both list forms failed
@@ -149,6 +150,12 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     package var questions: Int? = nil
     /// #2159: DchListRow.schedules, for the phone's cached list only (no Mac UI); nil when dch did not say.
     package var schedules: Int? = nil
+    /// #2802: DchListRow.relaunch and .prompt; nil when dch did not say, and for a Text Viewer edit session.
+    package var relaunch: DchListRow.Relaunch? = nil
+    package var prompt: DchListRow.Prompt? = nil
+    /// #2802: a relaunched Claude or Codex still coming up. dch reads one as working; any other program keeps its usual
+    /// state and may say `relaunching` for good, so the word alone is not enough.
+    package var restarting: Bool { relaunch == .relaunching && state == .working }
 
     /// #2689: the memberwise init, spelled out so ProsperApp (another module) builds a session as before.
     package init(key: AgentSessionKey, alias: String, activity: TimeInterval, state: AgentState, agents: Int,
@@ -156,7 +163,8 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
                  claudeSessionID: String? = nil, transcriptPath: String? = nil, claudeForeground: Bool? = nil, cwd: String = "",
                  fresh: Bool = true, model: String? = nil, effort: String? = nil, modelReadSize: UInt64? = nil,
                  modelCarried: Int = 0, harness: String = "", wireState: String? = nil, pty: AgentSessionPty? = nil,
-                 subagents: [DchSubagent]? = nil, viewing: String? = nil, shells: [DchShell] = [], agent: String? = nil,
+                 subagents: [DchSubagent]? = nil, viewing: String? = nil, relaunch: DchListRow.Relaunch? = nil,
+                 prompt: DchListRow.Prompt? = nil, shells: [DchShell] = [], agent: String? = nil,
                  group: String? = nil, groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.key, self.alias, self.activity, self.state, self.agents) = (key, alias, activity, state, agents)
         (self.meta, self.version, self.metaEpoch, self.autoAllowed) = (meta, version, metaEpoch, autoAllowed)
@@ -165,6 +173,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
         (self.harness, self.wireState, self.pty, self.subagents, self.viewing) = (harness, wireState, pty, subagents, viewing)
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
+        (self.relaunch, self.prompt) = (relaunch, prompt)
     }
 
     package var id: AgentSessionKey { key }
