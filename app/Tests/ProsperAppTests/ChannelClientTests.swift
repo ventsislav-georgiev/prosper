@@ -556,6 +556,28 @@ final class ChannelClientTests: XCTestCase {
         XCTAssertTrue(r2.requests("/channel/pull").isEmpty)
     }
 
+    /// #2816: launch takes the account startup already read and asks the credentials seam for nothing; without one it reads.
+    func testLaunchUsesTheAccountHandedOverAndReadsNoneItself() async {
+        let given = StoredCredentials(email: "user@example.com", session: "given-bearer", token: "t")
+        for on in [false, true] {
+            for stored in [given, nil] {
+                let r = rig()
+                r.defaults.set(on, forKey: ChannelClient.enabledKey)
+                let c = r.make()
+                var reads = 0
+                c.credentials = {
+                    reads += 1
+                    return r.creds
+                }
+                let task = c.launch(stored: stored)
+                XCTAssertEqual(reads, stored == nil ? 1 : 0, "switch on: \(on)")
+                await task?.value
+                XCTAssertEqual(r.requests("/channel/enroll").first?.bearer, stored == nil ? "mac-bearer" : "given-bearer", "switch on: \(on)")
+                c.stop()
+            }
+        }
+    }
+
     // MARK: - f1: the request budget (design 14): every 4xx but 408/429 is final
 
     func testLaunchEnroll404SendsOneRequestLeavesNoTimerAndStopsForTheRun() async {

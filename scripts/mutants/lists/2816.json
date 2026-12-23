@@ -1,0 +1,14 @@
+{
+ "entry": 2816,
+ "filter": "LiveStatusPublisherTests|ChannelClientTests",
+ "mutants": [
+  {"name": "entitlements_read_again", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "Entitlements.shared.refreshFromCache(creds)", "new": "Entitlements.shared.refreshFromCache(SupporterStore.load())", "expect": "killed"},
+  {"name": "entitlements_ignore_given", "file": "app/Sources/ProsperApp/Licensing/Entitlements.swift", "old": "guard let creds else { apply(nil); return }", "new": "guard let creds = SupporterStore.load() else { apply(nil); return }", "expect": "killed"},
+  {"name": "no_account_keeps_status", "file": "app/Sources/ProsperApp/Licensing/Entitlements.swift", "old": "guard let creds else { apply(nil); return }", "new": "guard let creds else { return }", "expect": "killed"},
+  {"name": "no_account_goes_on", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "guard let creds else { return }", "new": "guard let creds else { preconditionFailure() }", "expect": "killed"},
+  {"name": "channel_not_handed", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "ChannelClient.shared.launch(stored: creds)", "new": "ChannelClient.shared.launch()", "expect": "killed"},
+  {"name": "launch_off_reads_again", "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift", "old": "guard !relayAbsent, let creds = stored ?? credentials()", "new": "guard !relayAbsent, let creds = credentials()", "expect": "killed"},
+  {"name": "launch_on_drops_stored", "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift", "old": "return start(stored: stored)", "new": "return start()", "expect": "killed"},
+  {"name": "start_reads_again", "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift", "old": "guard enabled, !running, let creds = stored ?? credentials()", "new": "guard enabled, !running, let creds = credentials()", "expect": "killed"}
+ ]
+}

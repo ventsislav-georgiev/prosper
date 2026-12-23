@@ -40,8 +40,8 @@
     {
       "name": "launch_enroll_off",
       "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
-      "old": "        guard !relayAbsent, let creds = credentials() else { return nil }\n",
-      "new": "        guard !relayAbsent, let creds = credentials(), false else { return nil }\n",
+      "old": "        guard !relayAbsent, let creds = stored ?? credentials() else { return nil }\n",
+      "new": "        guard !relayAbsent, let creds = stored ?? credentials(), false else { return nil }\n",
       "expect": "killed"
     },
     {
@@ -103,8 +103,8 @@
     {
       "name": "relay_absent_guard_off",
       "file": "app/Sources/ProsperApp/Licensing/ChannelClient.swift",
-      "old": "        guard !relayAbsent, let creds = credentials() else { return nil }\n",
-      "new": "        guard let creds = credentials() else { return nil }\n",
+      "old": "        guard !relayAbsent, let creds = stored ?? credentials() else { return nil }\n",
+      "new": "        guard let creds = stored ?? credentials() else { return nil }\n",
       "expect": "killed"
     },
     {

@@ -224,12 +224,12 @@ final class ChannelClient: ObservableObject {
     /// Launch (SupporterClient.startup): retry a disable the relay never accepted, then start when switched on.
     /// Returns the task that settles the first step (the owed disable, or the start's enrolment); tests await it.
     @discardableResult
-    func launch() -> Task<Void, Never>? {
-        if enabled { return start() }
+    func launch(stored: StoredCredentials? = nil) -> Task<Void, Never>? {
+        if enabled { return start(stored: stored) }
         // Switch off but signed in: one enroll per launch with enabled:false, so the relay records this Mac's Bearer
         // (it can then never send as the account) and any owed disable settles. No pull loop follows.
         // A 404 earlier in this run means the relay has no channel routes yet: not one more request until relaunch.
-        guard !relayAbsent, let creds = credentials() else { return nil }
+        guard !relayAbsent, let creds = stored ?? credentials() else { return nil }
         let gen = generation
         return Task { [weak self] in
             await self?.launchEnroll(bearer: creds.session, email: creds.email, generation: gen, failures: 0)
@@ -298,8 +298,8 @@ final class ChannelClient: ObservableObject {
 
     /// Enrol, load the state, then pull. The returned task ends when the first enrolment settles (tests await it).
     @discardableResult
-    func start() -> Task<Void, Never>? {
-        guard enabled, !running, let creds = credentials() else { return nil }
+    func start(stored: StoredCredentials? = nil) -> Task<Void, Never>? {
+        guard enabled, !running, let creds = stored ?? credentials() else { return nil }
         running = true
         generation += 1
         let gen = generation

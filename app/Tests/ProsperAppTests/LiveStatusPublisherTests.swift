@@ -911,32 +911,37 @@ final class LiveStatusPublisherTests: XCTestCase {
         XCTAssertFalse(Preferences.liveStatusEnabled)
     }
 
-    // MARK: - #2815: the launch's token
+    // MARK: - #2815, #2816: the launch's one read of the account
 
-    /// startup's stored session goes to the first list, which posts at once with it and reads the store no more.
+    /// The session startup read goes to the first list, which posts at once with it and reads the store no more.
     func testTheFirstListPostsWithTheSessionStartupReadAndReadsNothing() {
-        let saved = SupporterStore.fileURL
-        defer { SupporterStore.fileURL = saved }
-        SupporterStore.fileURL = tempDir().appending(path: "supporter.dat")
-        XCTAssertTrue(SupporterStore.save(StoredCredentials(email: "a@example.com", session: "launch", token: "t")))
         let r = Rig()
-        XCTAssertTrue(SupporterClient.handToLiveStatus(r.p))
+        SupporterClient.handToLiveStatus(StoredCredentials(email: "a@example.com", session: "launch", token: "t"), r.p)
         XCTAssertEqual(r.posts.count, 0, "handing the token over posts nothing")
         r.p.sessionsChanged([s("a", .working)])
         XCTAssertEqual(r.posts.map(\.bearer), ["launch"])
         XCTAssertEqual(r.bearerReads, 0)
     }
 
-    /// No stored account: startup stops there, and the first list still looks for itself.
-    func testWithNoStoredAccountNothingIsHandedOver() {
+    /// The entitlements come from the credentials given, not from the store; none means free.
+    func testRefreshFromCacheAppliesTheCredentialsItIsGiven() {
         let saved = SupporterStore.fileURL
         defer { SupporterStore.fileURL = saved }
         SupporterStore.fileURL = tempDir().appending(path: "supporter.dat")
-        let r = Rig()
-        XCTAssertFalse(SupporterClient.handToLiveStatus(r.p))
-        r.p.sessionsChanged([s("a", .working)])
-        XCTAssertEqual(r.posts.map(\.bearer), ["tok"])
-        XCTAssertEqual(r.bearerReads, 1)
+        XCTAssertTrue(SupporterStore.save(StoredCredentials(email: "stored@example.com", session: "s", token: "t")))
+        let e = Entitlements.shared
+        defer { e.reset() }
+        let claims = SupporterClaims(sub: "a@example.com", status: "supporter", iat: 0, exp: 1, jti: "j", iss: "i")
+
+        e.apply(claims)
+        e.refreshFromCache(StoredCredentials(email: "given@example.com", session: "s", token: "not a token"))
+        XCTAssertEqual(e.email, "given@example.com")
+        XCTAssertFalse(e.isSupporter, "the given token does not verify")
+
+        e.apply(claims)
+        e.refreshFromCache(nil)
+        XCTAssertFalse(e.isSupporter)
+        XCTAssertTrue(e.expiry == nil)
     }
 
     /// Switched off or not activated at launch: the token is not kept; the first post after that reads it.
@@ -978,12 +983,20 @@ final class LiveStatusPublisherTests: XCTestCase {
         XCTAssertEqual(refused.posts.map(\.bearer), ["launch", "tok"])
     }
 
-    /// startup itself starts network calls, so its call is read from the source.
-    func testStartupHandsTheStoredSessionToLiveStatus() throws {
+    /// startup itself starts network calls, so its one read and the hand-overs are read from the source.
+    func testStartupReadsTheStoredAccountOnceAndHandsItOver() throws {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: app.appending(path: "Sources/ProsperApp/Licensing/SupporterClient.swift"), encoding: .utf8)
         let body = try XCTUnwrap(text.components(separatedBy: "func startup() {").last?.components(separatedBy: "\n    }").first)
-        XCTAssertTrue(body.contains("guard Self.handToLiveStatus(.shared) else { return }"))
+        XCTAssertEqual(body.components(separatedBy: "SupporterStore.load()").count, 2, "one read")
+        var rest = body[...]
+        for step in ["let creds = SupporterStore.load()", "Entitlements.shared.refreshFromCache(creds)",
+                     "guard let creds else { return }", "Self.handToLiveStatus(creds, .shared)",
+                     "ChannelClient.shared.launch(stored: creds)", "Task {"] {
+            let found = rest.range(of: step)
+            XCTAssertTrue(found != nil, "missing or out of order: \(step)")
+            rest = rest[(found?.upperBound ?? rest.startIndex)...]
+        }
     }
 
     /// The island's poll timer ticks on its utility queue; the list must reach

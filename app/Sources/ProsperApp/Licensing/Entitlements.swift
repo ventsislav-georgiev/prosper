@@ -20,9 +20,9 @@ final class Entitlements: ObservableObject {
 
     private init() {}
 
-    /// Load the cached supporter token (if any) and apply it. Call at launch.
-    func refreshFromCache() {
-        guard let creds = SupporterStore.load() else { apply(nil); return }
+    /// Apply the cached supporter token the caller read (nil → free). Call at launch.
+    func refreshFromCache(_ creds: StoredCredentials?) {
+        guard let creds else { apply(nil); return }
         email = creds.email
         apply(SupporterToken.verify(creds.token))
     }
