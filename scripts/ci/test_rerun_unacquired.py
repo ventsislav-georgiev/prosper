@@ -98,6 +98,25 @@ class UnacquiredTests(unittest.TestCase):
                 self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
         self.assertEqual(run.call_args_list[2].args[0], ["gh", "run", "rerun", "9", "--failed", "-R", "o/r"])
 
+    def test_a_release_whose_mac_job_got_no_runner(self):
+        # Run 51317662572 (v2.208.0): Windows built, windows-publish was skipped, nothing was published.
+        rest = [job(2, "success", "win", [{}]), job(3, "skipped")]
+        self.assertEqual(r.plan({"jobs": [job(1)] + rest}), [["run", "rerun", "{run}", "--failed"]])
+        # A Mac job that started may have published half of it: a person looks first.
+        for ended in ("failure", "cancelled"):
+            self.assertEqual(r.plan({"jobs": [job(1, ended, "mac", [{}])] + rest}), [])
+
+    def test_the_watched_names_are_the_workflows_names(self):
+        root = os.path.join(HERE, "..", "..", ".github", "workflows")
+        with open(os.path.join(root, "rerun-unacquired.yml")) as f:
+            watched = json.loads(next(line for line in f if "workflows: [" in line).split(":", 1)[1])
+        names = set()
+        for file in os.listdir(root):
+            with open(os.path.join(root, file)) as f:
+                names.update(line[5:].strip().strip("\"'") for line in f if line.startswith("name:"))
+        self.assertIn("Build & Release", watched)
+        self.assertEqual([w for w in watched if w not in names], [])
+
     def test_a_started_cancel_blocks_the_failed_rerun(self):
         listing = {"jobs": [job(1, "cancelled", "r", [1]), job(2)]}
         self.assertEqual(r.plan(listing), [["run", "rerun", "--job", "2"]])

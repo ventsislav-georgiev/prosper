@@ -6,13 +6,14 @@ name: rerun-unacquired
 # single-job rerun per attempt, so a mutants shard that failed on a survivor does
 # not run again (scripts/ci/rerun_unacquired.py, plan).
 # Workflow names below match the `name:` lines: test.yml:67, mutants.yml:15,
-# heavy.yml:50, cache-warm.yml:1.
+# heavy.yml:50, cache-warm.yml:1, release.yml:1. A release's Mac job that got no runner has published
+# nothing, so it is safe to rerun (#2828); one that started is never rerun from here.
 #
 # Accepted limit: a person's cancel while jobs are still queued looks the same
 # as a pool timeout (no runner, no steps); run_attempt < 4 caps it at 3 reruns.
 on:
   workflow_run:
-    workflows: ["test", "mutants", "heavy", "Warm SwiftPM Cache"]
+    workflows: ["test", "mutants", "heavy", "Warm SwiftPM Cache", "Build & Release"]
     types: [completed]
 
 permissions:
