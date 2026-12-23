@@ -323,3 +323,24 @@ jobs:
         with:
           path: app/.build
           key: ${{ steps.debugtree.outputs.cache-primary-key }}
+
+  # #2841: each main push saves a debug tree of ~1.9 GB, and six in a day pushed the release tree of cache-warm.yml
+  # out of the repo's 10 GB: a release then builds 45 min instead of 12. Its own job, so the shards keep contents: read.
+  prune-debug-trees:
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the two newest debug trees
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Only this prefix: never spm-build-v1 or spm-deps-v1. A tree that is gone already is no failure.
+          gh cache list --key spm-test-v1- --ref refs/heads/main --sort created_at --order desc --limit 100 \
+            --json id,key,createdAt --jq '.[2:][] | "\(.id) \(.createdAt) \(.key)"' > old.txt
+          cat old.txt
+          while read -r id _; do gh cache delete "$id" || true; done < old.txt
