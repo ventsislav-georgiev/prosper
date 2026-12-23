@@ -18,7 +18,7 @@ import XCTest
     private func site() throws -> WebTestServer {
         try server { r, done in
             if r.path == "/p" { return DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { done(.init()) } }
-            let k = r.query("k"), parts = (0..<40).map { "<img src='http://h\($0)-\(k).example.test/p'>" }.joined()
+            let k = r.query("k"), parts = (0..<40).map { "<img src='http://h\($0)-\(k).example.test/p?\($0)-\(k)'>" }.joined()
             done(.init(type: "text/html", body: "<title>x</title>\(parts)<script>onload=()=>document.title='all'</script>"))
         }
     }
@@ -37,7 +37,8 @@ import XCTest
             return (0..<12).allSatisfy { b.state(of: "b\($0)")?.title == "all" }
         }
         XCTAssertTrue(all)
-        XCTAssertEqual(s.saw("/p"), 480)
+        // Each part once or more: one that was cut on a slow Mac is asked for again.
+        XCTAssertEqual(Set(s.requests.filter { $0.path == "/p" }.map(\.target)).count, 480)
         XCTAssertLessThanOrEqual(most.value, 256)
         b.closeAll()
     }

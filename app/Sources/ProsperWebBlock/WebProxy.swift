@@ -23,6 +23,8 @@ package final class WebProxy: Sendable {
         package var head = 10.0, place = 15.0, lookup = 10.0, dial = 10.0, linger = 1.0
         /// A tunnel without a byte for so long gives its place to a request in line, the longest silent one first. Otherwise one
         /// page with 300 requests that nobody answers holds all 256 (measured). With no line a silent tunnel has no limit.
+        /// WebKit sends a GET that was cut again, up to three times measured, so a cut long poll comes back to the line and to
+        /// its server. A POST is not sent again.
         package var silent = 3.0
         /// Once one end of a tunnel is over: the longest time without a byte. With both open only `stuckWrite` counts.
         package var halfOpen = 30.0
