@@ -18,6 +18,7 @@ final class WebProxyRuleTests: XCTestCase {
             "::", "::1", "fc00::", "fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "fe80::", "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
             "fec0::", "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ff00::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
             "2001::", "2001:0:ffff:ffff:ffff:ffff:ffff:ffff", "64:ff9b:1::", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+            "::ffff:0:0:0", "::ffff:0:198.51.100.1", "::ffff:0:ffff:ffff",
         ]
         for a in refused { XCTAssertFalse(try address(a).isPublic, a) }
         let outside = [
@@ -26,6 +27,7 @@ final class WebProxyRuleTests: XCTestCase {
             "192.167.255.255", "192.169.0.0", "198.17.255.255", "198.20.0.0", "223.255.255.255",
             "fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "fe00::", "fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
             "2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "2001:1::", "64:ff9b:0:ffff:ffff:ffff:ffff:ffff", "64:ff9b:2::",
+            "::fffe:ffff:ffff:ffff", "::ffff:1:0:0", "192.88.99.0", "192.88.99.255",
         ]
         for a in outside { XCTAssertTrue(try address(a).isPublic, a) }
     }
@@ -41,13 +43,86 @@ final class WebProxyRuleTests: XCTestCase {
     }
 
     func testAnOwnPublicAddressIsRefusedInEverySpelling() throws {
-        let own: Set = [try address("198.51.100.7"), try address("2001:db8::7")]
+        let own = [WebProxyNetwork(try address("198.51.100.7")), WebProxyNetwork(try address("2001:db8::7"))]
         for a in ["198.51.100.7", "::ffff:198.51.100.7", "64:ff9b::198.51.100.7", "2002:c633:6407::1", "2001:db8::7"] {
             XCTAssertFalse(try address(a).isAllowed(own: own), a)
         }
-        XCTAssertFalse(try address("198.51.100.7").isAllowed(own: [try address("::ffff:198.51.100.7")]))
+        XCTAssertFalse(try address("198.51.100.7").isAllowed(own: [WebProxyNetwork(try address("::ffff:198.51.100.7"))]))
         for a in ["198.51.100.8", "2001:db8::8"] { XCTAssertTrue(try address(a).isAllowed(own: own), a) }
         XCTAssertFalse(try address("10.0.0.1").isAllowed(own: []))
+    }
+
+    func testEveryAddressOfAnOwnNetworkIsRefused() throws {
+        let v6 = "ffff:ffff:ffff:ffff"
+        let rows: [(own: String, mask: String, refused: [String], allowed: [String])] = [
+            ("2001:db8:1:2::9", "\(v6)::", ["2001:db8:1:2::", "2001:db8:1:2::9", "2001:db8:1:2:\(v6)"],
+             ["2001:db8:1:1:\(v6)", "2001:db8:1:3::", "198.51.100.1"]),
+            ("198.51.101.9", "255.255.252.0",
+             ["198.51.100.0", "198.51.101.9", "198.51.103.255", "::ffff:198.51.100.0", "64:ff9b::198.51.103.255", "2002:c633:6601::1"],
+             ["198.51.99.255", "198.51.104.0", "::ffff:198.51.99.255", "64:ff9b::198.51.104.0", "2002:c633:6801::1", "2001:db8::1"]),
+            ("198.51.100.9", "0.0.0.0", ["198.51.100.9"], ["198.51.100.8", "198.51.100.10", "203.0.113.1"]),
+            ("2001:db8::9", "::", ["2001:db8::9"], ["2001:db8::8", "2001:db8::a"]),
+            ("198.51.100.9", "255.0.255.0", ["198.51.100.9"], ["198.51.100.8", "198.7.100.9"]),
+            ("2002:c633:6407::1", "ffff::", ["2002:c633:6501::1", "198.51.100.7"], ["198.51.101.1"]),
+        ]
+        for row in rows {
+            let own = [WebProxyNetwork(try address(row.own), mask: try address(row.mask).bytes)]
+            for a in row.refused { XCTAssertFalse(try address(a).isAllowed(own: own), "\(a) in \(row.own) \(row.mask)") }
+            for a in row.allowed { XCTAssertTrue(try address(a).isAllowed(own: own), "\(a) not in \(row.own) \(row.mask)") }
+        }
+    }
+
+    func testOnlyAWholeMaskMakesANetwork() throws {
+        let v4 = try address("198.51.100.9"), v6 = try address("2001:db8::9")
+        for (mask, bits) in [([255, 255, 252, 0], 22), ([128, 0, 0, 0], 1), ([255, 255, 255, 254], 31), ([255, 255, 255, 255], 32), ([0, 0, 0, 0], 32),
+                             ([255, 0, 255, 0], 32), ([255, 253, 0, 0], 32), ([0, 255, 255, 255], 32), ([255, 255], 32), ([], 32)] as [([UInt8], Int)] {
+            XCTAssertEqual(WebProxyNetwork(v4, mask: mask).bits, bits, "\(mask)")
+            XCTAssertEqual(WebProxyNetwork(v4, mask: mask, pointToPoint: true).bits, 32, "\(mask)")
+        }
+        XCTAssertEqual(WebProxyNetwork(v4).bits, 32)
+        XCTAssertEqual(WebProxyNetwork(v6).bits, 128)
+        XCTAssertEqual(WebProxyNetwork(v6, mask: Array(repeating: 255, count: 8) + Array(repeating: 0, count: 8)).bits, 64)
+        XCTAssertEqual(WebProxyNetwork(v6, mask: Array(repeating: 255, count: 16)).bits, 128)
+    }
+
+    /// As getifaddrs hands them out: a mask is cut after its last byte that is not zero, and what follows is not part of it.
+    func testAnInterfaceIsReadWithItsCutMask() throws {
+        func network(_ mask: [UInt8]?, flags: Int32) -> WebProxyNetwork? {
+            var a: [UInt8] = [16, UInt8(AF_INET), 0, 0, 198, 51, 100, 9] + Array(repeating: 0, count: 8)
+            var m = (mask ?? []) + Array(repeating: 0xff, count: 16)
+            return a.withUnsafeMutableBytes { a in
+                m.withUnsafeMutableBytes { m in
+                    var i = ifaddrs()
+                    i.ifa_flags = UInt32(flags)
+                    i.ifa_addr = a.baseAddress?.assumingMemoryBound(to: sockaddr.self)
+                    i.ifa_netmask = mask == nil ? nil : m.baseAddress?.assumingMemoryBound(to: sockaddr.self)
+                    return WebProxyNetwork(i)
+                }
+            }
+        }
+        let cut: [UInt8] = [7, UInt8(AF_INET), 0, 0, 255, 255, 252]
+        XCTAssertEqual(network(cut, flags: IFF_UP)?.bits, 22)
+        XCTAssertEqual(network(cut, flags: 0)?.bits, 22, "an interface that is down counts")
+        XCTAssertEqual(network(cut, flags: IFF_UP | IFF_POINTOPOINT)?.bits, 32)
+        XCTAssertEqual(network([0, 0], flags: IFF_UP)?.bits, 32)
+        XCTAssertEqual(network(nil, flags: IFF_UP)?.bits, 32)
+        XCTAssertEqual(network(nil, flags: IFF_UP)?.address, try address("198.51.100.9"))
+    }
+
+    func testIPv4AndIPv6ShareThePlacesInTheOrderGiven() throws {
+        func chosen(_ v6: Int, _ v4: Int, most: Int = 8) throws -> [String] {
+            let six = try (0..<v6).map { try address("2001:db8::\($0 + 1)") }, four = try (0..<v4).map { try address("198.51.100.\($0 + 1)") }
+            let all = [try address("10.0.0.1"), try address("fe80::1")] + six + four, got = WebProxyAddress.choose(all, own: [], most: most)
+            XCTAssertEqual(got, all.filter(got.contains), "in order")
+            return got.map { $0.bytes.count == 16 ? "6" : "4" }
+        }
+        for (v6, v4, want) in [(10, 10, "66664444"), (10, 1, "66666664"), (1, 10, "64444444"), (10, 0, "66666666"), (0, 10, "44444444"),
+                               (3, 10, "66644444"), (2, 3, "66444"), (0, 0, "")] {
+            XCTAssertEqual(try chosen(v6, v4).joined(), want, "\(v6) and \(v4)")
+        }
+        XCTAssertEqual(try chosen(0, 3, most: 3).joined(), "444")
+        XCTAssertEqual(try chosen(3, 0, most: 3).joined(), "666")
+        XCTAssertEqual(try chosen(2, 2, most: 0), [])
     }
 
     func testOnlyANameIsAHost() {
@@ -86,11 +161,17 @@ final class WebProxyRuleTests: XCTestCase {
     func testTheRealPartsWithoutTheNetwork() async throws {
         let found = await withCheckedContinuation { c in WebProxyParts.lookUp("198.51.100.7") { c.resume(returning: $0) } }
         XCTAssertEqual(found, [try address("198.51.100.7")])
-        let own = try XCTUnwrap(WebProxyParts.ownAddresses())
-        XCTAssertTrue(own.contains(try address("127.0.0.1")))
+        let own = try XCTUnwrap(WebProxyParts.ownNetworks())
+        XCTAssertTrue(own.contains(WebProxyNetwork(try address("127.0.0.1"), mask: [255, 0, 0, 0])), "lo0 is 127.0.0.1/8")
         let direct = try XCTUnwrap(WebProxyParts.directConnection(try address("198.51.100.7"), 443))   // never started
         XCTAssertEqual(direct.endpoint, .hostPort(host: "198.51.100.7", port: 443))
         XCTAssertTrue(direct.parameters.preferNoProxies)
-        XCTAssertEqual(try WebProxyParts.loopbackListener().parameters.requiredLocalEndpoint, .hostPort(host: "127.0.0.1", port: .any))
+        let listening = try WebProxyParts.loopbackListener().parameters
+        XCTAssertEqual(listening.requiredLocalEndpoint, .hostPort(host: "127.0.0.1", port: .any))
+        for p in [direct.parameters, listening] {
+            let tcp = try XCTUnwrap(p.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options)
+            XCTAssertTrue(tcp.enableKeepalive)
+            XCTAssertEqual([tcp.keepaliveIdle, tcp.keepaliveInterval, tcp.keepaliveCount], [60, 15, 4])
+        }
     }
 }

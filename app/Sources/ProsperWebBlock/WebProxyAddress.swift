@@ -56,15 +56,29 @@ package struct WebProxyAddress: Hashable, Sendable {
         return !Self.refused.contains { $0.contains(bytes) }
     }
 
-    /// Public, and not one of this Mac's own addresses, also when either is wrapped in IPv6.
-    package func isAllowed(own: Set<WebProxyAddress>) -> Bool {
+    /// Public, and neither this Mac nor on a network it is part of, also when wrapped in IPv6.
+    package func isAllowed(own: [WebProxyNetwork]) -> Bool {
         let plain = inner ?? self
-        return isPublic && !own.contains { ($0.inner ?? $0) == plain }
+        return isPublic && !own.contains { ($0.address.inner ?? $0.address) == plain || $0.contains(plain) || $0.contains(self) }
+    }
+
+    /// The allowed ones, at most `most`, in the order given. When there are more, IPv4 and IPv6 each keep half of the places,
+    /// or fewer if they have fewer; the other kind gets what is left. So one kind can never push the other out.
+    static func choose(_ all: some Collection<WebProxyAddress>, own: [WebProxyNetwork], most: Int) -> [WebProxyAddress] {
+        let allowed = all.filter { $0.isAllowed(own: own) }
+        let v6 = allowed.filter { $0.bytes.count == 16 }.count
+        var v4Places = max(most / 2, most - v6), v6Places = most - min(v4Places, allowed.count - v6)
+        return allowed.filter {
+            if $0.bytes.count == 4 { v4Places -= 1; return v4Places >= 0 }
+            v6Places -= 1
+            return v6Places >= 0
+        }
     }
 
     struct Range: Sendable {
         let base: [UInt8], bits: Int
-        init(_ text: String, _ bits: Int) { base = WebProxyAddress(text)?.bytes ?? []; self.bits = bits }
+        init(_ text: String, _ bits: Int) { self.init(WebProxyAddress(text)?.bytes ?? [], bits) }
+        init(_ base: [UInt8], _ bits: Int) { self.base = base; self.bits = bits }
         func contains(_ b: [UInt8]) -> Bool {
             guard b.count == base.count else { return false }
             return (0..<bits).allSatisfy { (b[$0 / 8] ^ base[$0 / 8]) & (0x80 >> UInt8($0 % 8)) == 0 }
@@ -77,8 +91,37 @@ package struct WebProxyAddress: Hashable, Sendable {
         Range("169.254.0.0", 16), Range("172.16.0.0", 12), Range("192.0.0.0", 24), Range("192.168.0.0", 16),
         Range("198.18.0.0", 15), Range("224.0.0.0", 4), Range("240.0.0.0", 4),
         Range("fc00::", 7), Range("fe80::", 10), Range("fec0::", 10), Range("ff00::", 8), Range("2001::", 32),
-        Range("64:ff9b:1::", 48),
+        Range("64:ff9b:1::", 48), Range("::ffff:0:0:0", 96),
     ]
+}
+
+/// One of this Mac's interface addresses and the network around it. A device there may have a public address of its own.
+package struct WebProxyNetwork: Hashable, Sendable {
+    package let address: WebProxyAddress, bits: Int
+
+    /// Without a usable mask (none, all zero, with holes, another length) and on a point-to-point link: the address alone. A VPN
+    /// interface with an empty mask would else refuse the whole internet.
+    package init(_ address: WebProxyAddress, mask: [UInt8]? = nil, pointToPoint: Bool = false) {
+        let all = address.bytes.count * 8, mask = mask ?? []
+        let ones = mask.prefix { $0 == 0xff }.count * 8 + (mask.first { $0 != 0xff }.map { (~$0).leadingZeroBitCount } ?? 0)
+        let whole = mask.reduce(0) { $0 + $1.nonzeroBitCount } == ones
+        self.address = address
+        bits = pointToPoint || !whole || ones == 0 || mask.count * 8 != all ? all : ones
+    }
+
+    init?(_ i: ifaddrs) {
+        guard let a = i.ifa_addr, let address = WebProxyAddress(UnsafePointer(a)) else { return nil }
+        self.init(address, mask: i.ifa_netmask.map { Self.mask(UnsafeRawPointer($0), for: address) },
+                  pointToPoint: i.ifa_flags & UInt32(IFF_POINTOPOINT) != 0)
+    }
+
+    /// The system cuts a mask's trailing zeros off (/24 has a length of 7, not 16): past its length is other memory, not mask.
+    static func mask(_ sockaddr: UnsafeRawPointer, for address: WebProxyAddress) -> [UInt8] {
+        let start = address.bytes.count == 4 ? 4 : 8, length = Int(sockaddr.load(as: UInt8.self))
+        return address.bytes.indices.map { start + $0 < length ? sockaddr.load(fromByteOffset: start + $0, as: UInt8.self) : 0 }
+    }
+
+    func contains(_ a: WebProxyAddress) -> Bool { WebProxyAddress.Range(address.bytes, bits).contains(a.bytes) }
 }
 
 /// What the proxy needs from outside: tests hand in every one of them, so they decide what a name means.
@@ -87,20 +130,20 @@ package struct WebProxyParts: Sendable {
     package var listen: @Sendable () throws -> NWListener
     /// The addresses of a name, in order; empty when there are none. Called on the proxy's queue; answers on any thread.
     package var resolve: @Sendable (String, @escaping @Sendable ([WebProxyAddress]) -> Void) -> Void
-    /// This Mac's own addresses now; nil when they cannot be read (then nothing is dialled).
-    package var own: @Sendable () -> Set<WebProxyAddress>?
+    /// This Mac's own networks now; nil when they cannot be read (then nothing is dialled).
+    package var own: @Sendable () -> [WebProxyNetwork]?
     /// A connection to exactly this address that is not started yet; the proxy starts and ends it.
     package var dial: @Sendable (WebProxyAddress, UInt16) -> NWConnection?
 
     package init(listen: @escaping @Sendable () throws -> NWListener,
                  resolve: @escaping @Sendable (String, @escaping @Sendable ([WebProxyAddress]) -> Void) -> Void,
-                 own: @escaping @Sendable () -> Set<WebProxyAddress>?,
+                 own: @escaping @Sendable () -> [WebProxyNetwork]?,
                  dial: @escaping @Sendable (WebProxyAddress, UInt16) -> NWConnection?) {
         self.listen = listen; self.resolve = resolve; self.own = own; self.dial = dial
     }
 
     /// The real ones.
-    package static let live = WebProxyParts(listen: loopbackListener, resolve: lookUp, own: ownAddresses, dial: directConnection)
+    package static let live = WebProxyParts(listen: loopbackListener, resolve: lookUp, own: ownNetworks, dial: directConnection)
 
     /// 127.0.0.1 only, on a port the system picks.
     @Sendable package static func loopbackListener() throws -> NWListener {
@@ -117,9 +160,12 @@ package struct WebProxyParts: Sendable {
         return NWConnection(host: host, port: port, using: p)
     }
 
+    /// Keepalive: an end that is gone without a word (sleep, another network) is noticed after about two minutes.
     private static func tcp() -> NWParameters {
         let o = NWProtocolTCP.Options()
         o.noDelay = true
+        o.enableKeepalive = true
+        o.keepaliveIdle = 60; o.keepaliveInterval = 15; o.keepaliveCount = 4
         return NWParameters(tls: nil, tcp: o)
     }
 
@@ -142,11 +188,12 @@ package struct WebProxyParts: Sendable {
         }
     }
 
-    @Sendable package static func ownAddresses() -> Set<WebProxyAddress>? {
+    /// Interfaces that are down count too. Not visible here: a router that answers on its public address from the inside looks
+    /// like any public site.
+    @Sendable package static func ownNetworks() -> [WebProxyNetwork]? {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0, let first = list else { return nil }
         defer { freeifaddrs(first) }
-        return Set(sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { $0.pointee.ifa_addr }
-            .compactMap { WebProxyAddress(UnsafePointer($0)) })
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { WebProxyNetwork($0.pointee) }
     }
 }

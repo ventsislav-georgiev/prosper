@@ -18,7 +18,9 @@ package final class WebProxy: Sendable {
 
     package struct Limits: Sendable {
         package var head = 10.0, lookup = 10.0, dial = 10.0, linger = 1.0
-        package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256
+        /// Once one end of a tunnel is over: the longest time without a byte. With both open there is no limit.
+        package var halfOpen = 30.0
+        package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, addresses = 8
         package init() {}
     }
 
@@ -120,6 +122,10 @@ final class WebProxyPeer: @unchecked Sendable {
     private var server: NWConnection?
     private var head = Data(), left: ArraySlice<WebProxyAddress> = [], port: UInt16 = 0
     private var closed = false, dialled = false, finished = 0
+    /// `oneEnded()`: from then on `lastByte` counts.
+    private var ending = false, lastByte = DispatchTime.now()
+    /// The connections with a write that was not taken yet.
+    private var writing: Set<ObjectIdentifier> = []
     /// Goes up with every wait, so an answer to an earlier one (a late lookup, a second state) finds itself out of date.
     private var step = 0
 
@@ -128,7 +134,10 @@ final class WebProxyPeer: @unchecked Sendable {
     func close() {
         guard !closed else { return }
         closed = true; step += 1
-        client.cancel(); server?.cancel()
+        // `cancel` waits for a write that was not taken yet: its socket would stay open for as long as the far side does not read.
+        for c in [client, server].compactMap({ $0 }) {
+            if writing.contains(ObjectIdentifier(c)) { c.forceCancel() } else { c.cancel() }
+        }
         core.forget(self)
     }
 
@@ -177,12 +186,12 @@ final class WebProxyPeer: @unchecked Sendable {
         }
     }
 
-    /// The next address that passes, read against this Mac's own addresses as they are now.
+    /// The next address that passes, read against this Mac's own networks as they are now.
     private func dialNext() {
         server?.cancel(); server = nil
         guard let own = core.parts.own() else { return refuse(403, "own addresses unknown") }
+        left = WebProxyAddress.choose(left, own: own, most: core.limits.addresses)[...]
         while let a = left.popFirst() {
-            guard a.isAllowed(own: own) else { continue }
             dialled = true
             guard let s = core.parts.dial(a, port) else { continue }
             server = s
@@ -206,7 +215,13 @@ final class WebProxyPeer: @unchecked Sendable {
             guard let self, self.step == mine else { return }
             guard let report, !report.usedProxy else { return self.dialNext() }
             self.step += 1
-            s.stateUpdateHandler = nil
+            // An end that breaks while nothing is read from it or written to it (the other one is slow) shows only here.
+            // What it had sent may still be on its way, so this is one end over, not both.
+            for c in [s, self.client] {
+                c.stateUpdateHandler = { [weak self] state in
+                    if case .failed = state { self?.oneEnded() }
+                }
+            }
             self.send(Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8), to: self.client) { me in
                 me.write(me.head, from: me.client, to: s, last: false)
                 me.head = Data()
@@ -220,12 +235,14 @@ final class WebProxyPeer: @unchecked Sendable {
         from.receive(minimumIncompleteLength: 1, maximumLength: core.limits.pieceBytes) { [weak self] data, _, fin, error in
             guard let self, !self.closed else { return }
             if error != nil { return self.close() }
+            self.lastByte = .now()
             self.write(data ?? Data(), from: from, to: to, last: fin)
         }
     }
 
     private func write(_ data: Data, from: NWConnection, to: NWConnection, last: Bool) {
         if last {   // the other direction stays open until its own end
+            oneEnded()
             return send(data, to: to, last: true) { me in
                 me.finished += 1
                 if me.finished == 2 { me.close() }
@@ -235,11 +252,30 @@ final class WebProxyPeer: @unchecked Sendable {
         send(data, to: to) { $0.copy(from: from, to: to) }
     }
 
+    /// Counts from the end that was read, not from the one that was passed on: a far side that stopped reading never takes it.
+    private func oneEnded() {
+        guard !closed, !ending else { return }
+        ending = true; lastByte = .now()
+        closeWhenSilent()
+    }
+
+    /// One timer at a time, however many pieces pass. The clock stands still while the Mac sleeps.
+    private func closeWhenSilent() {
+        core.queue.asyncAfter(deadline: lastByte + core.limits.halfOpen) { [weak self] in
+            guard let self, !self.closed else { return }
+            if self.lastByte + self.core.limits.halfOpen > .now() { self.closeWhenSilent() } else { self.close() }
+        }
+    }
+
     /// One context for the whole stream: a `.finalMessage` would wait for ever behind unfinished `.defaultMessage` pieces.
     private func send(_ data: Data, to c: NWConnection, last: Bool = false, _ then: @escaping @Sendable (WebProxyPeer) -> Void) {
+        let id = ObjectIdentifier(c)
+        writing.insert(id)
         c.send(content: data.isEmpty ? nil : data, contentContext: .defaultStream, isComplete: last,
                completion: .contentProcessed { [weak self] error in
             guard let self, !self.closed else { return }
+            self.lastByte = .now()
+            self.writing.remove(id)
             if error != nil { self.close() } else { then(self) }
         })
     }

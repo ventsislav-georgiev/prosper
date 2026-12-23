@@ -4,10 +4,10 @@
  "mutants": [
   {"name": "range-172-too-narrow", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "Range(\"172.16.0.0\", 12)", "new": "Range(\"172.16.0.0\", 13)", "expect": "killed"},
   {"name": "mapped-not-unwrapped", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "Range(\"::ffff:0:0\", 96), ", "new": "", "expect": "killed"},
-  {"name": "own-not-unwrapped", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "own.contains { ($0.inner ?? $0) == plain }", "new": "own.contains(self)", "expect": "killed"},
+  {"name": "own-not-unwrapped", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "($0.address.inner ?? $0.address) == plain || $0.contains(plain) || $0.contains(self)", "new": "$0.contains(self)", "expect": "killed"},
   {"name": "credential-ignored", "file": "app/Sources/ProsperWebBlock/WebProxyRequest.swift", "old": "guard given == [authorization] else { return .failure(.credential) }", "new": "_ = given", "expect": "killed"},
   {"name": "numeric-host-taken", "file": "app/Sources/ProsperWebBlock/WebProxyRequest.swift", "old": "return !hex && !last.utf8.allSatisfy { (48...57).contains($0) }", "new": "return !hex", "expect": "killed"},
-  {"name": "checks-skipped", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "guard a.isAllowed(own: own) else { continue }", "new": "_ = own", "expect": "killed"},
+  {"name": "checks-skipped", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "WebProxyAddress.choose(left, own: own, most: core.limits.addresses)[...]", "new": "left.prefix(own.isEmpty ? 8 : 9)", "expect": "killed"},
   {"name": "own-unknown-goes-on", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "guard let own = core.parts.own() else { return refuse(403, \"own addresses unknown\") }", "new": "let own = core.parts.own() ?? []", "expect": "killed"},
   {"name": "late-lookup-dials", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "guard let self, self.step == mine else { return }\n                if found.isEmpty", "new": "guard let self, mine > 0 else { return }\n                if found.isEmpty", "expect": "killed"},
   {"name": "system-proxy-used", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "guard let report, !report.usedProxy else", "new": "guard report != nil else", "expect": "killed"},
@@ -17,6 +17,21 @@
   {"name": "no-connection-limit", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "full = peers.count >= limits.connections\n", "new": "full = peers.count > limits.connections\n", "expect": "killed"},
   {"name": "head-size-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "> self.core.limits.headBytes { return", "new": "> self.core.limits.headBytes * 64 { return", "expect": "killed"},
   {"name": "death-not-told", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if running { DispatchQueue.main.async(execute: onDeath) }", "new": "_ = running", "expect": "killed"},
-  {"name": "drop-leaves-it-open", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "deinit { core.queue.async { [core] in core.end() } }", "new": "deinit { core.queue.async { [core] in _ = core.peers.count } }", "expect": "killed"}
+  {"name": "drop-leaves-it-open", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "deinit { core.queue.async { [core] in core.end() } }", "new": "deinit { core.queue.async { [core] in _ = core.peers.count } }", "expect": "killed"},
+  {"name": "half-open-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "ending = true; lastByte = .now()\n        closeWhenSilent()", "new": "ending = true; lastByte = .now()", "expect": "killed"},
+  {"name": "half-open-ignores-bytes", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if self.lastByte + self.core.limits.halfOpen > .now() { self.closeWhenSilent() } else { self.close() }", "new": "self.close()", "expect": "killed"},
+  {"name": "idle-tunnel-limited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "                me.head = Data()\n", "new": "                me.head = Data(); me.oneEnded()\n", "expect": "killed"},
+  {"name": "broken-end-unseen", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if case .failed = state { self?.oneEnded() }", "new": "_ = (self, state)", "expect": "killed"},
+  {"name": "untaken-write-keeps-the-socket", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "{ c.forceCancel() } else { c.cancel() }", "new": "{ c.cancel() } else { c.cancel() }", "expect": "killed"},
+  {"name": "no-keepalive", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "o.enableKeepalive = true", "new": "o.enableKeepalive = false", "expect": "killed"},
+  {"name": "own-network-as-one-address", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": " || $0.contains(plain) || $0.contains(self)", "new": "", "expect": "killed"},
+  {"name": "wrapped-neighbour-allowed", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": " || $0.contains(plain)", "new": "", "expect": "killed"},
+  {"name": "wrapped-own-network-allowed", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": " || $0.contains(self)", "new": "", "expect": "killed"},
+  {"name": "zero-mask-taken", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": " || ones == 0", "new": "", "expect": "killed"},
+  {"name": "mask-with-holes-taken", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": " || !whole", "new": " || (!whole && ones == 0)", "expect": "killed"},
+  {"name": "vpn-mask-taken", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "pointToPoint: i.ifa_flags & UInt32(IFF_POINTOPOINT) != 0", "new": "pointToPoint: false", "expect": "killed"},
+  {"name": "cut-mask-read-past-its-end", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "start + $0 < length ?", "new": "length > 0 ?", "expect": "killed"},
+  {"name": "addresses-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "most: core.limits.addresses)", "new": "most: .max)", "expect": "killed"},
+  {"name": "one-kind-takes-every-place", "file": "app/Sources/ProsperWebBlock/WebProxyAddress.swift", "old": "max(most / 2, most - v6)", "new": "max(0, most - v6)", "expect": "killed"}
  ]
 }

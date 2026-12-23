@@ -78,9 +78,10 @@ final class WebProxyTests: XCTestCase {
 
     /// What names mean, which addresses are ours, and where a dialled address really leads.
     private final class World: @unchecked Sendable {
-        enum Road { case server, refused, silent, proxied(NWParameters) }
+        /// `turnsOurs`: refused, and from then on this address is one of ours.
+        enum Road { case server, refused, silent, proxied(NWParameters), turnsOurs(String) }
         private let lock = NSLock()
-        private var _names: [String: [[String]]] = [:], _own: Set<WebProxyAddress>? = [], _roads: [String: Road] = [:]
+        private var _names: [String: [[String]]] = [:], _own: [WebProxyNetwork]? = [], _roads: [String: Road] = [:]
         private var _asked: [String] = [], _dialled: [String] = [], _late: [@Sendable () -> Void] = []
         var holdLookups = false
         let port: UInt16
@@ -89,7 +90,7 @@ final class WebProxyTests: XCTestCase {
         /// Each lookup takes the next answer; the last one stays.
         func name(_ n: String, _ answers: [String]...) { lock.withLock { _names[n] = answers } }
         func road(_ a: String, _ r: Road) { lock.withLock { _roads[a] = r } }
-        func ours(_ a: [String]?) { lock.withLock { _own = a.map { Set($0.compactMap { WebProxyAddress($0) }) } } }
+        func ours(_ a: [String]?) { lock.withLock { _own = a.map { $0.compactMap { WebProxyAddress($0) }.map { WebProxyNetwork($0) } } } }
         var asked: [String] { lock.withLock { _asked } }
         var dialled: [String] { lock.withLock { _dialled } }
         func answerHeldLookups() { for f in lock.withLock({ _late }) { f() } }
@@ -113,6 +114,9 @@ final class WebProxyTests: XCTestCase {
                 case .refused: return NWConnection(host: "127.0.0.1", port: 1, using: .tcp)
                 case .silent: return NWConnection(host: "127.0.0.1", port: to, using: .tls)   // the server never says hello back
                 case .proxied(let p): return NWConnection(host: "proxied.test", port: 80, using: p)
+                case .turnsOurs(let a):
+                    ours([a])
+                    return NWConnection(host: "127.0.0.1", port: 1, using: .tcp)
                 }
             })
         }
@@ -161,6 +165,26 @@ final class WebProxyTests: XCTestCase {
     /// Everything sent to the main queue before this has run.
     private func mainQueue() async { await withCheckedContinuation { k in DispatchQueue.main.async { k.resume() } } }
 
+    /// This process's connected sockets by their two ports, whoever holds them.
+    private func sockets(_ which: (_ mine: UInt16, _ far: UInt16) -> Bool) -> [Int32] {
+        func port(_ fd: Int32, _ name: (Int32, UnsafeMutablePointer<sockaddr>?, UnsafeMutablePointer<socklen_t>?) -> Int32) -> UInt16 {
+            var a = sockaddr_in(), n = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let ok = withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { name(fd, $0, &n) } }
+            return ok == 0 && a.sin_family == UInt8(AF_INET) ? UInt16(bigEndian: a.sin_port) : 0
+        }
+        return (0..<4096).filter { fd in
+            let far = port(fd, getpeername)
+            return far != 0 && which(port(fd, getsockname), far)
+        }
+    }
+    /// The proxy's two sockets of each tunnel: the accepted one and the dialled one.
+    private func proxySockets(_ r: Rig) -> Int { sockets { $0 == r.at.port || $1 == r.server.port }.count }
+    private func gone(_ r: Rig, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await until("\(r.proxy.openConnections) are still open", { r.proxy.openConnections == 0 }, file: file, line: line)
+        try await until("\(proxySockets(r)) sockets are left", { proxySockets(r) == 0 }, file: file, line: line)
+    }
+    private func pause(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
+
     // MARK: which address
 
     func testOnlyThePublicAddressOfANameIsDialled() async throws {
@@ -208,6 +232,26 @@ final class WebProxyTests: XCTestCase {
         XCTAssertEqual(r.world.dialled, ["198.51.100.1 80", "198.51.100.2 80", "198.51.100.3 80"])
         let dead = await ask("dead.test:80", r), unknown = await ask("unknown.test:80", r)
         XCTAssertEqual([dead, unknown], [502, 502])
+    }
+
+    /// Ten public ones behind two private ones: the private ones take no place.
+    func testAtMostEightAddressesOfANameAreTried() async throws {
+        let r = try await rig()
+        let all = (1...10).map { "198.51.100.\($0)" }
+        all.forEach { r.world.road($0, .refused) }
+        r.world.name("many.test", ["10.0.0.1", "10.0.0.2"] + all)
+        let status = await ask("many.test:80", r)
+        XCTAssertEqual(status, 502)
+        XCTAssertEqual(r.world.dialled, all.prefix(8).map { "\($0) 80" })
+    }
+
+    func testAnAddressThatBecomesOursBetweenTwoDialsIsRefused() async throws {
+        let r = try await rig()
+        r.world.name("moving.test", ["198.51.100.1", "198.51.100.2"])
+        r.world.road("198.51.100.1", .turnsOurs("198.51.100.2"))
+        let status = await ask("moving.test:80", r)
+        XCTAssertEqual(status, 502)
+        XCTAssertEqual(r.world.dialled, ["198.51.100.1 80"])
     }
 
     /// `preferNoProxies` is a preference; a connection that did go through a proxy (here a second one of ours) is dropped.
@@ -299,6 +343,96 @@ final class WebProxyTests: XCTestCase {
         let still = await s2.rest()
         XCTAssertEqual(still, "still here")
         try await until("the tunnel is gone") { r.proxy.openConnections == 0 }
+    }
+
+    /// One tunnel whose page is over and one whose site is over: each lives while the other end sends now and then, for longer
+    /// than the limit, and closes once that end is silent.
+    func testWithOneEndOverTheTunnelLivesOnlyWhileTheOtherSends() async throws {
+        let r = try await rig { $0.halfOpen = 1 }
+        let (c, s) = try await tunnel(r), (c2, s2) = try await tunnel(r)
+        c.send("", fin: true); s2.send("", fin: true)
+        for _ in 0..<5 {
+            try await pause(0.3)
+            s.send("a"); c2.send("a")
+        }
+        let down = await c.text(5), up = await s2.text(5)
+        XCTAssertEqual([down, up], ["aaaaa", "aaaaa"])
+        XCTAssertEqual(r.proxy.openConnections, 2)
+        XCTAssertEqual(proxySockets(r), 4)
+        try await gone(r)
+    }
+
+    func testAnIdleTunnelWithBothEndsOpenHasNoLimit() async throws {
+        let r = try await rig { $0.halfOpen = 0.2 }
+        let (c, s) = try await tunnel(r)
+        c.send("ping")
+        let ping = await s.text(4)
+        try await pause(1.2)
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        s.send("pong")
+        let pong = await c.text(4)
+        XCTAssertEqual([ping, pong], ["ping", "pong"])
+    }
+
+    /// The end that is over does not read any more either, so what the other one sends is never taken.
+    func testAnEndThatIsOverAndDoesNotReadDoesNotHoldTheTunnel() async throws {
+        let r = try await rig { $0.halfOpen = 0.5 }
+        let (c, s) = try await tunnel(r), (c2, s2) = try await tunnel(r)
+        c.send("", fin: true); s2.send("", fin: true)
+        s.send(Data(count: 20 << 20)); c2.send(Data(count: 20 << 20))
+        XCTAssertEqual(proxySockets(r), 4)
+        try await gone(r)
+    }
+
+    /// The page does not read, so the proxy neither reads from the site nor writes to it when the site's end is reset.
+    func testAnEndThatBreaksUnreadDoesNotHoldTheTunnel() async throws {
+        let r = try await rig { $0.halfOpen = 0.5 }
+        let (c, s) = try await tunnel(r)
+        s.send(Data(count: 20 << 20))
+        try await pause(1)
+        XCTAssertEqual(r.proxy.openConnections, 1)
+        let far = sockets { mine, _ in mine == r.server.port }
+        XCTAssertEqual(far.count, 1)
+        var now = linger(l_onoff: 1, l_linger: 0)   // closing resets
+        for fd in far { setsockopt(fd, SOL_SOCKET, SO_LINGER, &now, socklen_t(MemoryLayout<linger>.size)) }
+        s.c.forceCancel()
+        try await gone(r)
+        c.c.cancel()
+    }
+
+    func testAClientGoneDuringItsLookupOrADialLeavesNothing() async throws {
+        let r = try await rig { $0.halfOpen = 0.5; $0.dial = 0.5 }
+        r.world.road("198.51.100.1", .silent)
+        r.world.name("page.test", ["198.51.100.1", "198.51.100.2"])
+        r.world.holdLookups = true
+        let c = client(r.at)
+        c.send(head("page.test:443", r.at))
+        try await until("it is looking the name up") { r.world.asked.count == 1 }
+        c.c.cancel()
+        r.world.holdLookups = false
+        let c2 = client(r.at)
+        c2.send(head("page.test:443", r.at))
+        try await until("it is dialling") { r.world.dialled.count == 1 }
+        c2.c.cancel()
+        r.world.answerHeldLookups()
+        try await until("both went on to the second address") { r.world.dialled.count == 4 }
+        try await gone(r)
+    }
+
+    func testTheAcceptedConnectionHasKeepalive() async throws {
+        let r = try await rig(), (c, _) = try await tunnel(r)
+        let accepted = sockets { mine, _ in mine == r.at.port }
+        XCTAssertEqual(accepted.count, 1)
+        for fd in accepted {
+            let got = [(SOL_SOCKET, SO_KEEPALIVE), (IPPROTO_TCP, TCP_KEEPALIVE), (IPPROTO_TCP, TCP_KEEPINTVL), (IPPROTO_TCP, TCP_KEEPCNT)].map { level, name in
+                var v: Int32 = -1, n = socklen_t(MemoryLayout<Int32>.size)
+                getsockopt(fd, level, name, &v, &n)
+                return v
+            }
+            XCTAssertNotEqual(got.first, 0)
+            XCTAssertEqual(got.dropFirst(), [60, 15, 4])
+        }
+        c.c.cancel()
     }
 
     func testFiveMegabytesEachWayToASlowReader() async throws {
@@ -406,6 +540,51 @@ final class WebProxyTests: XCTestCase {
         XCTAssertEqual(after, 0)
         await mainQueue()
         XCTAssertEqual(died.value, 0, "stop() is not a death")
+    }
+
+    func testStopClosesTheSocketOfAPageThatDoesNotRead() async throws {
+        let r = try await rig()
+        let (c, s) = try await tunnel(r)
+        s.send(Data(count: 20 << 20))
+        try await pause(0.5)
+        r.proxy.stop()
+        try await gone(r)
+        c.c.cancel()
+    }
+
+    func testStopWhileOneEndIsOver() async throws {
+        let r = try await rig { $0.halfOpen = 0.5 }
+        let (c, s) = try await tunnel(r)
+        c.send("", fin: true)
+        let over = await s.rest()
+        XCTAssertEqual(over, "")
+        r.proxy.stop()
+        XCTAssertEqual(r.proxy.openConnections, 0)
+        let rest = await c.rest()
+        XCTAssertEqual(rest, "")
+        try await pause(0.7)   // past the limit: its timer finds nothing to do
+        try await gone(r)
+    }
+
+    func testADroppedOwnerWhileOneEndIsOver() async throws {
+        let server = try await Server(queue), world = World(server.port)
+        defer { server.listener.cancel() }
+        world.name("page.test", ["198.51.100.1"])
+        var limits = WebProxy.Limits()
+        limits.halfOpen = 0.5
+        var proxy: WebProxy? = WebProxy(parts: world.parts(), limits: limits)
+        let started = try await proxy?.start(), at = try XCTUnwrap(started)
+        let c = client(at)
+        c.send(head("page.test:443", at))
+        let status = await c.status(), s = try await server.next()
+        XCTAssertEqual(status, 200)
+        c.send("", fin: true)
+        let over = await s.rest()
+        proxy = nil
+        let rest = await c.rest()
+        XCTAssertEqual([over, rest], ["", ""])
+        try await pause(0.7)
+        try await until("its sockets are closed") { sockets { mine, far in mine == at.port || far == server.port }.isEmpty }
     }
 
     func testAFailedStartLeavesNothing() async throws {
