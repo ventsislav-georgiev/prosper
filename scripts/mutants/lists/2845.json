@@ -1,0 +1,24 @@
+{
+  "entry": 2845,
+  "filter": "WebProxyTests",
+  "mutants": [
+    {"name": "m1_a_second_407", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "case .failure(.credential) where !asked: askForPassword()", "new": "case .failure(.credential): askForPassword()",
+     "expect": "killed", "filter": "WebProxyTests/testThePasswordMayComeOnTheSameConnectionAfterOne407", "note": "plain sockets only, so no dialog can come"},
+    {"name": "m2_no_line_for_a_place", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "            p.waitForPlace()\n", "new": "            p.refuse(503, \"no room in time\")\n",
+     "expect": "killed", "filter": "WebProxyTests/testATunnelOverTheLimitWaitsForAPlace", "note": "an immediate 503 loses parts of pages that open together"},
+    {"name": "m3_a_refused_one_keeps_its_place", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "        core.release(self)\n", "new": "",
+     "expect": "killed", "filter": "WebProxyTests/testARefusedConnectionGivesItsPlaceBackAtOnce", "note": "it would hold a place while it lingers"},
+    {"name": "m4_strangers_keep_a_page_out", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "        if peers.count >= limits.all { spare.first?.close() }\n", "new": "",
+     "expect": "killed", "filter": "WebProxyTests/testManyWithoutThePasswordDoNotKeepAPageOut", "note": "a program without the password must not shut the pages out"},
+    {"name": "m5_no_end_to_the_room", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "guard !ended, peers.count < limits.all else {", "new": "guard !ended else {",
+     "expect": "killed", "filter": "WebProxyTests/testThereIsAnEndToTheRoomForThoseWithThePasswordToo", "note": "the files of the app would run out"},
+    {"name": "m6_a_page_of_silent_requests_keeps_the_others_out", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "            p.waitForPlace()\n            endSilent()\n", "new": "            p.waitForPlace()\n",
+     "expect": "killed", "filter": "WebProxyTests/testASilentTunnelGivesItsPlaceToOneThatWaits", "note": "one page with 300 requests nobody answers holds all 256"}
+  ]
+}

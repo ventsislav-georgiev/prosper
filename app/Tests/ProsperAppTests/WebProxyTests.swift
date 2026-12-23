@@ -277,7 +277,7 @@ final class WebProxyTests: XCTestCase {
 
     /// #2832: 407 only when none was sent. A second 407 behind a wrong one makes macOS ask the person for a password.
     func testWithoutTheCredentialThereIsOnly407AndAWrongOneGets403() async throws {
-        let r = try await rig(), ask = "CONNECT page.test:443 HTTP/1.1\r\n"
+        let r = try await rig { $0.head = 1 }, ask = "CONNECT page.test:443 HTTP/1.1\r\n"
         func basic(_ s: String) -> String { "Proxy-Authorization: Basic " + Data(s.utf8).base64EncodedString() + "\r\n" }
         let right = basic("\(r.at.username):\(r.at.password)")
         for (h, expected) in [(ask, 407), ("GET / HTTP/1.1\r\n", 407),
@@ -372,7 +372,7 @@ final class WebProxyTests: XCTestCase {
     }
 
     func testAnIdleTunnelWithBothEndsOpenHasNoLimit() async throws {
-        let r = try await rig { $0.halfOpen = 0.2; $0.stuckWrite = 0.2 }
+        let r = try await rig { $0.halfOpen = 0.2; $0.stuckWrite = 0.2; $0.silent = 0.2 }
         let (c, s) = try await tunnel(r)
         c.send("ping")
         let ping = await s.text(4)
@@ -597,24 +597,202 @@ final class WebProxyTests: XCTestCase {
         XCTAssertEqual(read.count, 50 << 20, "it goes on when the page reads again")
     }
 
-    func testConnection257Gets503() async throws {
-        var files = rlimit()
-        getrlimit(RLIMIT_NOFILE, &files)
-        if files.rlim_cur < 4096 { files.rlim_cur = min(4096, files.rlim_max); setrlimit(RLIMIT_NOFILE, &files) }   // both ends live here
-        let r = try await rig { $0.head = 60 }
-        var idle: [Wire] = []
-        for _ in 0..<8 {   // the system queues 128 new connections at most (kern.ipc.somaxconn)
-            idle += (0..<32).map { _ in client(r.at) }
-            try await until("\(idle.count) are open, not \(r.proxy.openConnections)") { r.proxy.openConnections == idle.count }
-        }
-        XCTAssertEqual(r.proxy.openConnections, 256)
-        let over = await ask("page.test:80", r)
-        XCTAssertEqual(over, 503)
-        idle.first?.c.cancel()
-        try await until("one is free again") { r.proxy.openConnections == 255 }
-        let next = await ask("page.test:80", r)
+    // MARK: room (#2845)
+
+    /// WebKit asks without the password first, on every connection. A second 407 could make macOS ask the person.
+    func testThePasswordMayComeOnTheSameConnectionAfterOne407() async throws {
+        let r = try await rig(), bare = "CONNECT page.test:443 HTTP/1.1\r\n\r\n"
+        let c = client(r.at), both = client(r.at), never = client(r.at)
+        c.send(bare)
+        let first = await c.head()
+        XCTAssertTrue(first.hasPrefix("HTTP/1.1 407 ") && first.contains("\r\nConnection: keep-alive") && first.contains("\r\nContent-Length: 0"), first)
+        XCTAssertEqual(r.proxy.places, 0)
+        c.send(head("page.test:443", r.at))
+        let status = await c.status(), s = try await r.server.next()
+        XCTAssertEqual(status, 200)
+        c.send("ping"); s.send("pong")
+        let ping = await s.text(4), pong = await c.text(4)
+        XCTAssertEqual([ping, pong], ["ping", "pong"])
+        both.send(bare + head("page.test:443", r.at))
+        let a = await both.status(), b = await both.status()
+        XCTAssertEqual([a, b], [407, 200])
+        never.send(bare + bare)
+        let one = await never.status(), two = await never.head(), rest = await never.rest()
+        XCTAssertEqual(one, 407)
+        XCTAssertTrue(two.hasPrefix("HTTP/1.1 403 ") && !two.lowercased().contains("authenticate"), two)
+        XCTAssertEqual(rest, "")
+        XCTAssertEqual(r.world.asked.count, 2)
+    }
+
+    /// The third is closed by its own page's end afterwards: the read that watched it in the line goes on as the tunnel's.
+    func testATunnelOverTheLimitWaitsForAPlace() async throws {
+        XCTAssertEqual([WebProxy.Limits().connections, WebProxy.Limits().all], [256, 512])
+        let r = try await rig { $0.connections = 2; $0.halfOpen = 0.5 }
+        let (c, _) = try await tunnel(r), (c2, s2) = try await tunnel(r), third = client(r.at)
+        third.send(head("page.test:443", r.at))
+        try await until("the third is there") { r.proxy.openConnections == 3 }
+        try await pause(0.3)
+        XCTAssertEqual(r.proxy.places, 2)
+        XCTAssertEqual(r.world.dialled.count, 2)
+        c.c.cancel()
+        let status = await third.status(), s = try await r.server.next()
+        XCTAssertEqual(status, 200)
+        third.send("ping"); s.send("pong")
+        let ping = await s.text(4), pong = await third.text(4)
+        XCTAssertEqual([ping, pong], ["ping", "pong"])
+        third.send("more", fin: true); s.send("", fin: true)
+        let more = await s.rest()
+        XCTAssertEqual(more, "more")
+        try await until("only the second is left") { r.proxy.openConnections == 1 }
+        c2.send("still")
+        let still = await s2.text(5)
+        XCTAssertEqual(still, "still")
+    }
+
+    /// A page full of requests that nobody answers does not keep the others out; a tunnel that is used stays.
+    func testASilentTunnelGivesItsPlaceToOneThatWaits() async throws {
+        let r = try await rig { $0.connections = 2; $0.silent = 0.6 }
+        let (used, site) = try await tunnel(r), (silent, _) = try await tunnel(r), third = client(r.at)
+        third.send(head("page.test:443", r.at))
+        for _ in 0..<12 { site.send("a"); try await pause(0.1) }
+        let status = await third.status(), ended = await silent.rest(), got = await used.text(12)
+        XCTAssertEqual(status, 200)
+        XCTAssertEqual(ended, "")
+        XCTAssertEqual(got, String(repeating: "a", count: 12))
+        XCTAssertEqual(r.proxy.places, 2)
+    }
+
+    func testAWaitForAPlaceEndsWith503() async throws {
+        let r = try await rig { $0.connections = 1; $0.place = 0.5 }
+        let (c, s) = try await tunnel(r)
+        let status = await ask("page.test:443", r)
+        XCTAssertEqual(status, 503)
+        XCTAssertEqual(r.world.dialled.count, 1)
+        c.send("ping")
+        let ping = await s.text(4)
+        XCTAssertEqual(ping, "ping")
+    }
+
+    func testAPageThatLeavesTheLineIsForgottenAndNothingIsDialledForIt() async throws {
+        let r = try await rig { $0.connections = 1; $0.halfOpen = 0.5 }
+        let (c, _) = try await tunnel(r), gone = client(r.at)
+        gone.send(head("page.test:443", r.at))
+        try await until("it waits") { r.proxy.openConnections == 2 }
+        try await pause(0.2)
+        gone.c.cancel()
+        try await until("it left") { r.proxy.openConnections == 1 }
+        c.c.cancel()
+        try await until("all left") { r.proxy.openConnections == 0 }
+        XCTAssertEqual(r.world.dialled.count, 1)
+        let next = await ask("page.test:443", r)
         XCTAssertEqual(next, 200)
-        idle.forEach { $0.c.cancel() }
+    }
+
+    /// Its page keeps its end open, so it lingers for the whole time.
+    func testARefusedConnectionGivesItsPlaceBackAtOnce() async throws {
+        let r = try await rig { $0.connections = 1; $0.linger = 60; $0.place = 1 }
+        let refused = client(r.at)
+        refused.send(head("unknown.test:443", r.at))
+        let no = await refused.status(), yes = await ask("page.test:443", r)
+        XCTAssertEqual([no, yes], [502, 200])
+        refused.c.cancel()
+    }
+
+    /// Those without the password fill all the room there is, and a new connection takes that of the oldest of them;
+    /// a tunnel is never the one that goes.
+    func testManyWithoutThePasswordDoNotKeepAPageOut() async throws {
+        let r = try await rig { $0.all = 8; $0.head = 60; $0.linger = 60 }
+        let (c, s) = try await tunnel(r)
+        let strangers = (0..<40).map { _ in client(r.at) }
+        strangers.prefix(20).forEach { $0.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n") }
+        for _ in 0..<20 {
+            XCTAssertLessThanOrEqual(r.proxy.openConnections, 8)
+            XCTAssertEqual(r.proxy.places, 1)
+            try await pause(0.02)
+        }
+        let (c2, s2) = try await tunnel(r)
+        c.send("one"); c2.send("two")
+        let one = await s.text(3), two = await s2.text(3)
+        XCTAssertEqual([one, two], ["one", "two"])
+        XCTAssertLessThanOrEqual(r.proxy.openConnections, 8)
+        strangers.forEach { $0.c.cancel() }
+    }
+
+    /// Neither the tunnel nor the one in line gives way to a third with the password: that one is cut.
+    func testThereIsAnEndToTheRoomForThoseWithThePasswordToo() async throws {
+        let r = try await rig { $0.connections = 1; $0.all = 2 }
+        let (c, s) = try await tunnel(r), waits = client(r.at)
+        waits.send(head("page.test:443", r.at))
+        try await until("one waits") { r.proxy.openConnections == 2 }
+        try await pause(0.2)
+        let third = await ask("page.test:443", r)
+        XCTAssertEqual(third, 0)
+        XCTAssertEqual(r.proxy.openConnections, 2)
+        c.send("ping", fin: true); s.send("", fin: true)
+        let ping = await s.rest(), turn = await waits.status()
+        XCTAssertEqual(ping, "ping")
+        XCTAssertEqual(turn, 200)
+    }
+
+    /// Far more than there are places, and nobody is turned away.
+    func testMoreThanFitAllGetTheirTurn() async throws {
+        let r = try await rig { $0.connections = 2; $0.halfOpen = 0.01 }
+        let server = r.server, site = Task { for await s in server.arrivals { s.send("x", fin: true); s.c.cancel() } }
+        defer { site.cancel() }
+        var got: [Int] = []
+        let all = (0..<60).map { _ in client(r.at) }
+        all.forEach { $0.send(head("page.test:443", r.at)) }
+        for c in all { got.append(await c.status()) }
+        XCTAssertEqual(got, Array(repeating: 200, count: 60))
+        all.forEach { $0.c.cancel() }
+        try await gone(r)
+    }
+
+    /// One waits for a place, one was refused and lingers, one got its 407 and says nothing more.
+    private func crowd(_ at: WebProxy.Endpoint, _ open: () -> Int?) async throws -> [Wire] {
+        let waits = client(at), lingers = client(at), silent = client(at)
+        waits.send(head("page.test:443", at))
+        lingers.send(head("localhost:443", at))
+        silent.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n")
+        let no = await lingers.status(), ask = await silent.status()
+        XCTAssertEqual([no, ask], [403, 407])
+        try await until("four are open") { open() == 4 }
+        return [waits, lingers, silent]
+    }
+
+    func testStopWhileOthersWaitAndLinger() async throws {
+        let r = try await rig { $0.connections = 1; $0.linger = 60 }
+        let (c, _) = try await tunnel(r), others = try await crowd(r.at) { r.proxy.openConnections }
+        r.proxy.stop()
+        XCTAssertEqual(r.proxy.openConnections, 0)
+        XCTAssertEqual(r.proxy.places, 0)
+        for w in others + [c] {
+            let rest = await w.rest()
+            XCTAssertEqual(rest, "")
+        }
+        try await gone(r)
+        XCTAssertEqual(r.world.dialled.count, 1, "the place that came free is given to nobody")
+    }
+
+    func testADroppedOwnerWhileOthersWaitAndLinger() async throws {
+        let server = try await Server(queue), world = World(server.port)
+        defer { server.listener.cancel() }
+        world.name("page.test", ["198.51.100.1"])
+        var limits = WebProxy.Limits()
+        (limits.connections, limits.linger) = (1, 60)
+        var proxy: WebProxy? = WebProxy(parts: world.parts(), limits: limits)
+        let started = try await proxy?.start(), at = try XCTUnwrap(started), c = client(at)
+        c.send(head("page.test:443", at))
+        let status = await c.status()
+        XCTAssertEqual(status, 200)
+        let others = try await crowd(at) { proxy?.openConnections }
+        proxy = nil
+        for w in others + [c] {
+            let rest = await w.rest()
+            XCTAssertEqual(rest, "")
+        }
+        try await until("its sockets are closed") { sockets { mine, far in mine == at.port || far == server.port }.isEmpty }
+        XCTAssertEqual(world.dialled.count, 1)
     }
 
     /// #2832, with made-up limits: this process's own is never changed.

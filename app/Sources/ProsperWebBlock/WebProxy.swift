@@ -18,7 +18,12 @@ package final class WebProxy: Sendable {
     }
 
     package struct Limits: Sendable {
-        package var head = 10.0, lookup = 10.0, dial = 10.0, linger = 1.0
+        /// `head` is for both heads of a connection, the one without the password and the one with it. `place`: the longest wait
+        /// for one of the `connections`.
+        package var head = 10.0, place = 15.0, lookup = 10.0, dial = 10.0, linger = 1.0
+        /// A tunnel without a byte for so long gives its place to a request in line, the longest silent one first. Otherwise one
+        /// page with 300 requests that nobody answers holds all 256 (measured). With no line a silent tunnel has no limit.
+        package var silent = 3.0
         /// Once one end of a tunnel is over: the longest time without a byte. With both open only `stuckWrite` counts.
         package var halfOpen = 30.0
         /// The longest time without a byte, either way, while the far end does not take a write. The page's end has no such
@@ -29,9 +34,11 @@ package final class WebProxy: Sendable {
         /// is cut here too, and with one end over, slower than about 17 to 69 KB/s (`halfOpen`), whatever makes it slow: the
         /// far end or the network. Not measured on a real slow network.
         package var stuckWrite = 120.0
-        /// `connections`: a tunnel has two files and a refused connection that lingers one, so 256 can take 768 of the 1,024 of
-        /// WebOpenFiles. The app keeps the 256 it had without the proxy.
-        package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, addresses = 8
+        /// `connections`: those with the right password that look a name up, dial or are a tunnel. Every other one has no place
+        /// among them (#2845): it waits for one, or did not show the password yet, or was refused. `all` counts these too. A
+        /// tunnel has two files and every other connection one, so both can take 768 of the 1,024 of WebOpenFiles. The app
+        /// keeps the 256 it had without the proxy.
+        package var headBytes = 16 * 1024, pieceBytes = 64 * 1024, connections = 256, all = 512, addresses = 8
         package init() {}
     }
 
@@ -51,8 +58,10 @@ package final class WebProxy: Sendable {
     /// Done when it returns: nothing is dialled after it. Not to be called from inside one of the `WebProxyParts`.
     package func stop() { core.queue.sync { core.end() } }
 
-    /// Connections open now, the refused ones that still linger included.
+    /// Connections open now, those without a place included.
     package var openConnections: Int { core.queue.sync { core.peers.count } }
+    /// Those that have one of the `Limits.connections`.
+    package var places: Int { core.queue.sync { core.placed.count } }
 
     deinit { core.queue.async { [core] in core.end() } }
 }
@@ -83,16 +92,21 @@ package struct WebOpenFiles: Sendable {
     }
 }
 
-/// Everything below runs on `queue`.
+/// Everything below runs on `queue`, but for the two handlers of the listener.
 final class WebProxyCore: @unchecked Sendable {
     let queue = DispatchQueue(label: "web-proxy", qos: .userInitiated)
+    private let arrivals = DispatchQueue(label: "web-proxy-arrivals", qos: .userInitiated)
     let parts: WebProxyParts, limits: WebProxy.Limits
     let username = WebProxyCore.secret(), password = WebProxyCore.secret()
     var authorization: String { "Basic " + Data("\(username):\(password)".utf8).base64EncodedString() }
     private(set) var peers: [ObjectIdentifier: WebProxyPeer] = [:]
+    /// Every peer is in one of these. `spare`: no right password yet, or refused; oldest first, and the first to go when a new
+    /// connection needs the room, so a program without the password never keeps a page out. `waiting`: in line for a place.
+    private(set) var placed: Set<ObjectIdentifier> = []
+    private var spare: [WebProxyPeer] = [], waiting: [WebProxyPeer] = []
     private let onDeath: @Sendable () -> Void
     private var listener: NWListener?, starting: CheckedContinuation<WebProxy.Endpoint, any Error>?
-    private var used = false, ended = false
+    private var used = false, ended = false, looking = false
     private static let log = EngineHost.current.log.logger(category: "WebProxy")
 
     init(parts: WebProxyParts, limits: WebProxy.Limits, onDeath: @escaping @Sendable () -> Void) {
@@ -112,9 +126,16 @@ final class WebProxyCore: @unchecked Sendable {
         used = true
         guard let l = try? parts.listen() else { end(); return c.resume(throwing: WebProxy.Failure.noListener) }
         listener = l; starting = c
-        l.newConnectionHandler = { [weak self] in self?.accept($0) ?? $0.cancel() }
-        l.stateUpdateHandler = { [weak self] in self?.listenerChanged($0) }
-        l.start(queue: queue)
+        // On a queue of its own: the system keeps 128 new connections and resets the rest, and `queue` can be behind.
+        l.newConnectionHandler = { [weak self] c in
+            guard let self else { return c.cancel() }
+            queue.async { self.accept(c) }
+        }
+        l.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            queue.async { self.listenerChanged(state) }
+        }
+        l.start(queue: arrivals)
     }
 
     private func listenerChanged(_ state: NWListener.State) {
@@ -141,15 +162,74 @@ final class WebProxyCore: @unchecked Sendable {
     }
 
     private func accept(_ c: NWConnection) {
-        // Past the limit a caller still gets its 503, but only as many of those at once as real ones.
-        guard !ended, peers.count < limits.connections * 2 else { return c.cancel() }
-        let peer = WebProxyPeer(core: self, client: c), full = peers.count >= limits.connections
+        if peers.count >= limits.all { spare.first?.close() }
+        guard !ended, peers.count < limits.all else {
+            note("no room for a connection")
+            return c.cancel()
+        }
+        let peer = WebProxyPeer(core: self, client: c)
         peers[ObjectIdentifier(peer)] = peer
+        spare.append(peer)
         c.start(queue: queue)
-        if full { peer.refuse(503, "too many connections") } else { peer.begin() }
+        peer.begin()
     }
 
-    func forget(_ p: WebProxyPeer) { peers[ObjectIdentifier(p)] = nil }
+    /// It has the right password.
+    func admit(_ p: WebProxyPeer) {
+        leave(p)
+        if placed.count < limits.connections {
+            placed.insert(ObjectIdentifier(p))
+            p.lookUp()
+        } else {
+            waiting.append(p)
+            p.waitForPlace()
+            endSilent()
+        }
+        changed()
+    }
+
+    /// It is refused: it only lingers now, and its place is free.
+    func release(_ p: WebProxyPeer) {
+        leave(p)
+        spare.append(p)
+        changed()
+    }
+
+    func forget(_ p: WebProxyPeer) {
+        leave(p)
+        peers[ObjectIdentifier(p)] = nil
+        changed()
+    }
+
+    private func leave(_ p: WebProxyPeer) {
+        placed.remove(ObjectIdentifier(p))
+        spare.removeAll { $0 === p }
+        waiting.removeAll { $0 === p }
+    }
+
+    /// Looks again while there is a line, which is `limits.place` at most for each request in it.
+    private func endSilent() {
+        guard !ended, !waiting.isEmpty else { return }
+        let now = DispatchTime.now()
+        let silent = placed.compactMap { peers[$0] }.filter { $0.open && $0.lastByte + limits.silent <= now }
+        for p in silent.sorted(by: { $0.lastByte < $1.lastByte }).prefix(waiting.count) { p.close() }
+        guard !waiting.isEmpty, !looking else { return }
+        looking = true
+        queue.asyncAfter(deadline: .now() + min(0.5, limits.silent)) { [weak self] in
+            self?.looking = false
+            self?.endSilent()
+        }
+    }
+
+    /// Hands out the places that are free.
+    private func changed() {
+        guard !ended else { return }
+        while placed.count < limits.connections, !waiting.isEmpty {
+            let next = waiting.removeFirst()
+            placed.insert(ObjectIdentifier(next))
+            next.lookUp()
+        }
+    }
 }
 
 /// One client connection, from its head to the end of its tunnel.
@@ -159,8 +239,13 @@ final class WebProxyPeer: @unchecked Sendable {
     private var server: NWConnection?
     private var head = Data(), left: ArraySlice<WebProxyAddress> = [], port: UInt16 = 0
     private var closed = false, dialled = false, finished = 0
-    /// `lastByte` counts from `oneEnded()` on, and while `stuck` runs.
-    private var ending = false, lastByte = DispatchTime.now()
+    private var request: WebProxyRequest?
+    /// `asked`: it got its 407. `watching`: a read of the page's end is out since `waitForPlace()`. `open`: it is a tunnel.
+    private var asked = false, watching = false
+    private(set) var open = false
+    /// `lastByte` counts from `oneEnded()` on, while `stuck` runs, and while others wait for a place.
+    private var ending = false
+    private(set) var lastByte = DispatchTime.now()
     /// Runs only while a write to the far end is pending.
     private var stuck: (any DispatchSourceTimer)?
     /// The connections with a write that was not taken yet.
@@ -192,7 +277,7 @@ final class WebProxyPeer: @unchecked Sendable {
     }
 
     func begin() {
-        _ = wait(core.limits.head) { $0.refuse(400, "head too slow") }
+        _ = wait(core.limits.head) { $0.asked ? $0.close() : $0.refuse(400, "head too slow") }
         readHead()
     }
 
@@ -201,19 +286,51 @@ final class WebProxyPeer: @unchecked Sendable {
         client.receive(minimumIncompleteLength: 1, maximumLength: core.limits.headBytes) { [weak self] data, _, fin, error in
             guard let self, self.step == mine else { return }
             self.head += data ?? Data()
-            let end = self.head.range(of: Data("\r\n\r\n".utf8))
-            if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400, "head too big") }
-            guard let end else { return fin || error != nil ? self.close() : self.readHead() }
-            let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization)
-            self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
-            switch request {
-            case .success(let r): self.lookUp(r)
-            case .failure(let no): self.refuse(no.rawValue, "request refused")
-            }
+            self.takeHead(over: fin || error != nil)
         }
     }
 
-    private func lookUp(_ r: WebProxyRequest) {
+    private func takeHead(over: Bool) {
+        let end = self.head.range(of: Data("\r\n\r\n".utf8))
+        if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400, "head too big") }
+        guard let end else { return over ? close() : readHead() }
+        let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization)
+        self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
+        switch request {
+        case .success(let r):
+            self.request = r
+            core.admit(self)
+        case .failure(.credential) where !asked: askForPassword()
+        case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue, "request refused")
+        }
+    }
+
+    /// WebKit asks without the password first, on every connection, and sends it on the same one when the 407 leaves it open
+    /// (#2845). Only one 407 for each connection: a second one could make macOS ask the person.
+    private func askForPassword() {
+        asked = true
+        send(Data("HTTP/1.1 407 Refused\r\nProxy-Authenticate: Basic realm=\"web\"\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n".utf8), to: client) {
+            $0.takeHead(over: false)
+        }
+    }
+
+    /// The page's end is read meanwhile, or a page that left would keep its place in the line. One piece at most.
+    func waitForPlace() {
+        _ = wait(core.limits.place) { $0.refuse(503, "no room in time") }
+        guard head.isEmpty else { return }
+        watching = true
+        client.receive(minimumIncompleteLength: 1, maximumLength: core.limits.headBytes) { [weak self] data, _, fin, error in
+            guard let self, !self.closed else { return }
+            self.watching = false
+            if self.open, let server = self.server { return self.took(data, fin, error, from: self.client, to: server) }
+            if error != nil || fin && self.request != nil { return self.close() }
+            self.head += data ?? Data()
+        }
+    }
+
+    func lookUp() {
+        guard let r = request else { return close() }
+        request = nil
         port = r.port
         let mine = wait(core.limits.lookup) { $0.refuse(504, "lookup too slow") }
         core.parts.resolve(r.host) { [weak self, queue = core.queue] found in
@@ -263,6 +380,7 @@ final class WebProxyPeer: @unchecked Sendable {
                 }
             }
             self.send(Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8), to: self.client) { me in
+                (me.open, me.lastByte) = (true, .now())
                 me.write(me.head, from: me.client, to: s, last: false)
                 me.head = Data()
                 me.copy(from: s, to: me.client)
@@ -272,12 +390,17 @@ final class WebProxyPeer: @unchecked Sendable {
 
     /// One piece at a time: the next is read only after this one was written, so a slow reader slows the sender down.
     private func copy(from: NWConnection, to: NWConnection) {
+        if from === client, watching { return }   // that read is still out, and its answer comes to `took` too
         from.receive(minimumIncompleteLength: 1, maximumLength: core.limits.pieceBytes) { [weak self] data, _, fin, error in
-            guard let self, !self.closed else { return }
-            if error != nil { return self.close() }
-            self.lastByte = .now()
-            self.write(data ?? Data(), from: from, to: to, last: fin)
+            self?.took(data, fin, error, from: from, to: to)
         }
+    }
+
+    private func took(_ data: Data?, _ fin: Bool, _ error: NWError?, from: NWConnection, to: NWConnection) {
+        guard !closed else { return }
+        if error != nil { return close() }
+        lastByte = .now()
+        write(data ?? Data(), from: from, to: to, last: fin)
     }
 
     private func write(_ data: Data, from: NWConnection, to: NWConnection, last: Bool) {
@@ -338,13 +461,14 @@ final class WebProxyPeer: @unchecked Sendable {
 
     /// Answers and closes. It reads on for a moment first: closing with unread bytes would reset the answer away.
     func refuse(_ status: Int, _ kind: StaticString) {
-        if status != 407 { core.note(kind) }   // WebKit asks without the credential first, on every connection
+        core.note(kind)
         server?.cancel(); server = nil
+        request = nil
         _ = wait(core.limits.linger) { $0.close() }
-        let more = status == 407 ? "Proxy-Authenticate: Basic realm=\"web\"\r\n" : ""
-        send(Data("HTTP/1.1 \(status) Refused\r\n\(more)Content-Length: 0\r\nConnection: close\r\n\r\n".utf8), to: client, last: true) {
+        send(Data("HTTP/1.1 \(status) Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), to: client, last: true) {
             $0.drain()
         }
+        core.release(self)
     }
 
     private func drain() {

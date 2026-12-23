@@ -14,7 +14,7 @@
   {"name": "early-bytes-lost", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "self.head = Data(self.head[end.upperBound...])", "new": "self.head = Data()", "expect": "killed"},
   {"name": "no-back-pressure", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "send(data, to: to) { $0.copy(from: from, to: to) }", "new": "send(data, to: to) { _ in }; copy(from: from, to: to)", "expect": "killed"},
   {"name": "one-end-closes-both", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if me.finished == 2 { me.close() }", "new": "if me.finished >= 1 { me.close() }", "expect": "killed"},
-  {"name": "no-connection-limit", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "full = peers.count >= limits.connections\n", "new": "full = peers.count > limits.connections\n", "expect": "killed"},
+  {"name": "no-connection-limit", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if placed.count < limits.connections {", "new": "if placed.count <= limits.connections {", "expect": "killed"},
   {"name": "head-size-unlimited", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "> self.core.limits.headBytes { return", "new": "> self.core.limits.headBytes * 64 { return", "expect": "killed"},
   {"name": "death-not-told", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "if running { DispatchQueue.main.async(execute: onDeath) }", "new": "_ = running", "expect": "killed"},
   {"name": "drop-leaves-it-open", "file": "app/Sources/ProsperWebBlock/WebProxy.swift", "old": "deinit { core.queue.async { [core] in core.end() } }", "new": "deinit { core.queue.async { [core] in _ = core.peers.count } }", "expect": "killed"},

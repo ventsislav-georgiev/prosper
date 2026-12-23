@@ -163,8 +163,14 @@ public struct WebBlockState: Equatable, Sendable {
         }
         let state = await block.load(target, within: loadLimit)
         if state != .loaded, blocks[id] === block { end(id) }
-        note("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : "failed")")
+        note("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : Self.failure(state))")
         return state
+    }
+
+    /// #2845: why, for the log. WebBlock's reasons hold no address but for the host a page was blocked from.
+    private static func failure(_ state: WebOpenState) -> String {
+        guard case .failed(let why) = state else { return "failed" }
+        return "failed: \(why.hasPrefix("blocked ") ? "blocked" : why)"
     }
 
     /// #2821: the blocks and the opens that run.
