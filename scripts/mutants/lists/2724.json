@@ -1,0 +1,12 @@
+{
+ "entry": 2724,
+ "filter": "AgentPoolUsageRecordTests",
+ "mutants": [
+  {"name": "error_word_put_on_the_first_refusal", "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift", "old": "refusals[last].error =", "new": "refusals[last * 0].error =", "expect": "killed"},
+  {"name": "refusals_only_on_a_429_row", "file": "app/Sources/ProsperAgentPool/AgentPoolConnection.swift", "old": "lim: lim, refusals: refusals))", "new": "lim: lim, refusals: st == 429 ? refusals : []))", "expect": "killed"},
+  {"name": "every_refusal_written", "file": "app/Sources/ProsperAgentPool/AgentPoolUsageRecord.swift", "old": "refusals.prefix(Self.refusalsMax).map(\\.json)", "new": "refusals.map(\\.json)", "expect": "killed"},
+  {"name": "retry_after_not_bounded", "file": "app/Sources/ProsperAgentPool/AgentPoolUsageRecord.swift", "old": "return min(Int(s) ?? .max, AgentPoolCore.maxBench)", "new": "return Int(s)", "expect": "killed"},
+  {"name": "refusals_push_the_row_over_its_cap", "file": "app/Sources/ProsperAgentPool/AgentPoolUsageRecord.swift", "old": "if s.utf8.count + ref.utf8.count < AgentPoolUsageRecord.rowMax { s += ref }", "new": "s += ref", "expect": "killed"},
+  {"name": "empty_key_on_every_row", "file": "app/Sources/ProsperAgentPool/AgentPoolUsageRecord.swift", "old": "if !refusals.isEmpty {", "new": "if refusals.count >= 0 {", "expect": "killed"}
+ ]
+}

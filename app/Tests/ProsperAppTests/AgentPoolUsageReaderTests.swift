@@ -152,6 +152,18 @@ final class AgentPoolUsageReaderTests: XCTestCase {
         XCTAssertEqual(got.skipped, [.tooLong: 2])
     }
 
+    /// #2724: `ref` is a key this reader does not know, and unknown keys are ignored: an old row, a new row and rows with a
+    /// malformed `ref` all read as the same entry.
+    func testRowsWithAndWithoutRefusalsReadTheSame() throws {
+        let good = #"[{"a":"acct-b","ra":2,"sr":"true","e":"rate_limit_error","ms":120},{"a":"acct-a","sr":"absent","e":"none","ms":340}]"#
+        let lines = [rdLine()] + [good, "[]", "7", "null", "\"x\"", "{}", #"[{"a":7,"ra":-1,"ms":"soon"},3]"#].map { rdLine(["ref": $0]) }
+        let got = AgentPoolUsageReader.readNow(directory: try dir([rdDay: lines.joined(separator: "\n") + "\n"]), range: .day, now: rdNow)
+        XCTAssertEqual(got.skippedTotal, 0)
+        XCTAssertEqual(got.rows.count, 8)
+        let old = try XCTUnwrap(got.rows.first)
+        XCTAssertTrue(got.rows.allSatisfy { $0 == old })
+    }
+
     func testTheRowCapStopsTheReadAndSaysSo() throws {
         let text = (1...5).map { rdLine(["t": "\(1_799_999_000 + $0)"]) }.joined(separator: "\n") + "\n"
         let d = try dir([rdDay: text])

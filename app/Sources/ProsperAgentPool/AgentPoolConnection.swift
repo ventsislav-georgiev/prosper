@@ -213,6 +213,8 @@ package final class AgentPoolConnection: @unchecked Sendable {
     private let keeper: CodexTokenKeeper?
     /// #1482: when the relay started, and how the last account was chosen ("pin", "place" or "pick").
     private var startedAt = 0.0
+    /// #2724: every upstream 429 of this request so far, for its usage row. Bounded by `maxAttempts`; read by addRow only.
+    private var refusals: [AgentPoolUsageRow.Refusal] = []
     private var routed = "pick"
 
     package init(conn: AgentPoolTransport, config: AgentPoolServiceConfig, store: AgentPoolStore, secrets: AgentPoolSecrets, logger: AgentPoolLogger,
@@ -655,6 +657,8 @@ package final class AgentPoolConnection: @unchecked Sendable {
 
         if response.statusCode == 429 {
             ex.shouldRetry = AgentPoolThrottleShape.shouldRetry(headers["x-should-retry"])
+            refusals.append(.init(acct: id, retryAfter: AgentPoolUsageRow.Refusal.seconds(headers["retry-after"]),
+                                  shouldRetry: ex.shouldRetry, ms: sinceStart(now)))
             var spent = AgentPoolCore.exhaustedClaims(benchable, now: now)
             let retry = headers["retry-after"]
             let wait = AgentPoolCore.retryAfterSeconds(retry)
@@ -866,16 +870,21 @@ package final class AgentPoolConnection: @unchecked Sendable {
         let end = store.now
         // #2006: a Codex row carries no session id (its session_id is never written); the account and model word only.
         let keyed = harness.id == ClaudeHarness.id && head.flatMap({ harness.pinKey($0) }) != nil
-        let ms = (end - startedAt) * 1000
         // #2042: the account's harness now; "" (none reached) or a removed account takes this request's harness.
         let hid = store.read { st in st.accounts.values.first { $0.id == acct }?.harness } ?? harness.id
         record.add(AgentPoolUsageRow(t: end, acct: acct, model: AgentPoolUsageRow.modelWord(model),
                                   sess: keyed ? head?.header("x-claude-code-session-id") : nil,
                                   agent: keyed ? head?.header("x-claude-code-agent-id") ?? "" : nil,
                                   path: AgentPoolUsageRow.pathWord(head?.path ?? ""), st: st,
-                                  ms: ms.isFinite && ms >= 0 && ms < 1e12 ? Int(ms) : 0, done: done, qc: quotaCheck,
+                                  ms: sinceStart(end), done: done, qc: quotaCheck,
                                   att: attempts, thr: throttleRetries, mv: movedFrom != nil, routed: routed, harness: hid,
-                                  usage: usage, lim: lim))
+                                  usage: usage, lim: lim, refusals: refusals))
+    }
+
+    /// Whole milliseconds from the start of the relay to `now`; 0 when the clock went back or the span makes no sense.
+    private func sinceStart(_ now: Double) -> Int {
+        let ms = (now - startedAt) * 1000
+        return ms.isFinite && ms >= 0 && ms < 1e12 ? Int(ms) : 0
     }
 
     /// Log the pass-through 429 with at most 200 bytes of the upstream body, then answer it.
@@ -883,6 +892,8 @@ package final class AgentPoolConnection: @unchecked Sendable {
         guard ex === exchange else { return }
         exchange = nil
         ex.task?.cancel()
+        // #2724: this 429 is the last one noted (onResponse); its body is in now.
+        if let last = refusals.indices.last { refusals[last].error = AgentPoolThrottleShape.errorType(ex.snippet) }
         if harness.id == AgentPoolCodexHarness.id, rotateSpentCodex(ex) { return }
         // #1263 (R1263-a): what this 429 leads to is decided ONCE; its word is logged and the switch below acts on it.
         // Each later `if` overrides the earlier ones: retry beats pinned-back beats move beats returned. #1855: re-placed is

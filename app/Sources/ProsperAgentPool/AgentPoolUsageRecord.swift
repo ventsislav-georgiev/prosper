@@ -3,7 +3,7 @@ import Foundation
 
 /// #1482 (#1183 R1): one row per relayed reply, JSON Lines schema v1 (spec 3.3). Only counts, fixed words, the
 /// account's Keychain id, the validated model and the session id of the pin key: never a token, a label, a header
-/// value other than the rate-limit numbers, or a body byte.
+/// value other than the rate-limit numbers and the seconds of a Retry-After, or a body byte.
 package struct AgentPoolUsageRow: Equatable, Sendable {
     package var t: Double
     package var acct: String
@@ -24,6 +24,36 @@ package struct AgentPoolUsageRow: Equatable, Sendable {
     package var harness: String
     package var usage: AgentPoolTokenUsage?
     package var lim: [String: AgentPoolLimit]
+    /// #2724: the upstream 429s this request met, oldest first; also when a later attempt was answered. Written as the
+    /// optional last key `ref`, the first `refusalsMax` of them; a row without one has no such key.
+    package var refusals: [Refusal] = []
+
+    /// #2724: one upstream 429, an object of `ref`. Numbers and fixed words only, never header or body text.
+    package struct Refusal: Equatable, Sendable {
+        /// `a`: the refusing account, the same id as the row's `acct`.
+        package var acct: String
+        /// `ra`: Retry-After in whole seconds; no key when there was none or it was not a plain whole number.
+        package var retryAfter: Int?
+        /// `sr`: AgentPoolThrottleShape.shouldRetry ("true", "false", "absent", "other").
+        package var shouldRetry: String
+        /// `e`: AgentPoolThrottleShape.errorType; "none" also when the pool did not hold the body (a benching 429).
+        package var error = "none"
+        /// `ms`: from the start the row's own `ms` counts from to this 429's head.
+        package var ms: Int
+
+        /// Digits only (a sign, a fraction, a date: nil), at most AgentPoolCore.maxBench; a longer number reads as that.
+        package static func seconds(_ raw: String?) -> Int? {
+            guard let s = raw?.trimmingCharacters(in: .whitespaces), !s.isEmpty,
+                  s.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+            return min(Int(s) ?? .max, AgentPoolCore.maxBench)
+        }
+
+        var json: String {
+            "{\"a\":\(AgentPoolUsageRow.quote(acct))" + (retryAfter.map { ",\"ra\":\($0)" } ?? "")
+                + ",\"sr\":\(AgentPoolUsageRow.quote(shouldRetry)),\"e\":\(AgentPoolUsageRow.quote(error)),\"ms\":\(max(0, ms))}"
+        }
+    }
+    package static let refusalsMax = 4
 
     /// The fixed five claims, in the order they are written.
     package static let claims = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]
@@ -74,6 +104,11 @@ package struct AgentPoolUsageRow: Equatable, Sendable {
             if !f.isEmpty { parts.append("\"\(claim)\":{\(f.joined(separator: ","))}") }
         }
         if !parts.isEmpty { s += ",\"lim\":{\(parts.joined(separator: ","))}" }
+        if !refusals.isEmpty {
+            let ref = ",\"ref\":[\(refusals.prefix(Self.refusalsMax).map(\.json).joined(separator: ","))]"
+            // The writer drops a line over rowMax: the row stays, without its refusals.
+            if s.utf8.count + ref.utf8.count < AgentPoolUsageRecord.rowMax { s += ref }
+        }
         return Data((s + "}").utf8)
     }
 }

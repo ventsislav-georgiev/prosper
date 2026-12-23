@@ -21,6 +21,14 @@ private let recSSE = Data((recSSEHead + recStop).utf8)
 private let recCounts = #""in":1000,"out":500,"cr":2000,"cw5":400,"cw1":0"#
 private let recLim = #""lim":{"five_hour":{"u":0.1,"r":1900000000,"s":"a"}}"#
 
+/// The store clock of a rig: recNow, plus the waits when the row lets them pass.
+private final class RecClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var passed = 0
+    var now: Double { recNow + Double(lock.withLock { passed }) }
+    func pass(_ seconds: Int) { lock.withLock { passed += seconds } }
+}
+
 final class AgentPoolUsageRecordTests: XCTestCase {
     struct Rig {
         let stub: UsageTapStub
@@ -41,14 +49,19 @@ final class AgentPoolUsageRecordTests: XCTestCase {
         }
     }
 
-    private func rig(accounts: [String] = ["Example Org A"]) throws -> Rig {
+    /// `waitsPass`: each throttle wait moves the store clock on by its seconds.
+    private func rig(accounts: [String] = ["Example Org A"], waitsPass: Bool = false) throws -> Rig {
         let rec = ThrottleWaitRecorder()
+        let clock = RecClock()
         let saved = AgentPoolConnection.throttleWait
-        AgentPoolConnection.throttleWait = { s, q, go in rec.wait(s, q, go) }
+        AgentPoolConnection.throttleWait = { s, q, go in
+            if waitsPass { clock.pass(s) }
+            rec.wait(s, q, go)
+        }
         addTeardownBlock { AgentPoolConnection.throttleWait = saved }
         let stub = try UsageTapStub()
         XCTAssertNotEqual(stub.port, 0)
-        let store = AgentPoolStore(directory: tempDir().appendingPathComponent("ccpool"), clock: { recNow })
+        let store = AgentPoolStore(directory: tempDir().appendingPathComponent("ccpool"), clock: { clock.now })
         let secrets = AgentPoolMemorySecrets()
         var ids: [String] = []
         for (i, label) in accounts.enumerated() {
@@ -72,10 +85,17 @@ final class AgentPoolUsageRecordTests: XCTestCase {
 
     private func row(_ acct: String, sess: String = "", qc: Bool = false, done: Bool = true, att: Int = 1, thr: Int = 0,
                      mv: Bool = false, routed: String = "pick", counts: Bool = true, st: Int = 200,
-                     answered: Bool = false, path: String = "messages", harness: String = "claude") -> String {
-        "{\"v\":1,\"t\":1800000000.250,\"acct\":\"\(acct)\",\"model\":\"claude-opus-5\"\(sess),\"path\":\"\(path)\",\"st\":\(st),\"ms\":0,"
+                     answered: Bool = false, path: String = "messages", harness: String = "claude",
+                     t: String = "1800000000.250", ms: Int = 0, ref: [String] = []) -> String {
+        "{\"v\":1,\"t\":\(t),\"acct\":\"\(acct)\",\"model\":\"claude-opus-5\"\(sess),\"path\":\"\(path)\",\"st\":\(st),\"ms\":\(ms),"
             + "\"done\":\(done),\"qc\":\(qc),\"att\":\(att),\"thr\":\(thr),\"mv\":\(mv),\"routed\":\"\(routed)\",\"harness\":\"\(harness)\""
-            + (counts && !answered ? "," + recCounts : "") + (answered ? "" : "," + recLim) + "}"
+            + (counts && !answered ? "," + recCounts : "") + (answered ? "" : "," + recLim)
+            + (ref.isEmpty ? "" : ",\"ref\":[\(ref.joined(separator: ","))]") + "}"
+    }
+
+    /// One object of `ref` as text (#2724).
+    private func refusal(_ acct: String?, ra: Int? = nil, sr: String = "absent", e: String = "overloaded_error", ms: Int = 0) -> String {
+        "{\"a\":\"\(acct ?? "")\"" + (ra.map { ",\"ra\":\($0)" } ?? "") + ",\"sr\":\"\(sr)\",\"e\":\"\(e)\",\"ms\":\(ms)}"
     }
 
     // MARK: Through the proxy
@@ -128,7 +148,8 @@ final class AgentPoolUsageRecordTests: XCTestCase {
         let resp = try XCTUnwrap(r.post(headers: [("content-type", "application/json"), ("x-claude-code-session-id", "s-0001")]))
         XCTAssertEqual(resp.status, 200, resp.text)
         XCTAssertEqual(resp.body, recJSON)
-        XCTAssertEqual(r.rows(), [row(r.ids.last ?? "", sess: #","sess":"s-0001","agent":"""#, att: 5, thr: 3, mv: true, routed: "place")])
+        XCTAssertEqual(r.rows(), [row(r.ids.last ?? "", sess: #","sess":"s-0001","agent":"""#, att: 5, thr: 3, mv: true, routed: "place",
+                                      ref: Array(repeating: refusal(r.ids.first), count: 4))])
     }
 
     func testNoTokenLabelHeaderValueOrBodyByteReachesTheFile() throws {
@@ -160,7 +181,7 @@ final class AgentPoolUsageRecordTests: XCTestCase {
         r.stub.push(UsageTapReply(status: 429, body: busy))
         let resp = try XCTUnwrap(r.post(throttleQuotaCheck))
         XCTAssertEqual(resp.status, 429)
-        XCTAssertEqual(r.rows(), [row(r.ids.first ?? "", qc: true, done: true, st: 429, answered: true)])
+        XCTAssertEqual(r.rows(), [row(r.ids.first ?? "", qc: true, done: true, st: 429, answered: true, ref: [refusal(r.ids.first)])])
     }
 
     /// The 429 the pool sends after the three same-account retries: att 4, thr 3.
@@ -169,7 +190,94 @@ final class AgentPoolUsageRecordTests: XCTestCase {
         for _ in 0..<4 { r.stub.push(UsageTapReply(status: 429, body: busy)) }
         let resp = try XCTUnwrap(r.post())
         XCTAssertEqual(resp.status, 429)
-        XCTAssertEqual(r.rows(), [row(r.ids.first ?? "", att: 4, thr: 3, st: 429, answered: true)])
+        XCTAssertEqual(r.rows(), [row(r.ids.first ?? "", att: 4, thr: 3, st: 429, answered: true,
+                                      ref: Array(repeating: refusal(r.ids.first), count: 4))])
+    }
+
+    // MARK: #2724: the upstream 429s on the row
+
+    private let keyed = [("content-type", "application/json"), ("x-claude-code-session-id", "s-0001")]
+    private let limited = Data(#"{"type":"error","error":{"type":"rate_limit_error","message":"body-byte-example"}}"#.utf8)
+
+    /// A startup quota check refused on A, answered by B: the row of the 200 keeps A and what A said.
+    func testRefusedThenAnsweredRowNamesTheRefusal() throws {
+        let r = try rig(accounts: ["Example Org A", "Example Org B"])
+        r.stub.push(UsageTapReply(status: 429, body: limited, extra: "Retry-After: 2\r\nx-should-retry: true\r\nrequest-id: req-example-1\r\n"))
+        r.stub.push(UsageTapReply(body: recJSON))
+        XCTAssertEqual(try XCTUnwrap(r.post(throttleQuotaCheck, headers: keyed)).status, 200)
+        let rows = r.rows()
+        XCTAssertEqual(rows, [row(r.ids.last ?? "", sess: #","sess":"s-0001","agent":"""#, qc: true, att: 2, routed: "place",
+                                  ref: [refusal(r.ids.first, ra: 2, sr: "true", e: "rate_limit_error")])])
+        for never in ["body-byte-example", "req-example-1", "Example Org"] { XCTAssertFalse(rows.joined().contains(never), never) }
+    }
+
+    /// The 2026-12-22 case: refused on A and again on B (att 2, 429). Both are named, in order, each with its own words.
+    func testTwiceRefusedQuotaCheckRowNamesBothAccountsInOrder() throws {
+        let r = try rig(accounts: ["Example Org A", "Example Org B"])
+        r.stub.push(UsageTapReply(status: 429, body: limited, extra: "Retry-After: 2\r\nx-should-retry: true\r\n"))
+        r.stub.push(UsageTapReply(status: 429, body: busy, extra: "Retry-After: Wed, 21 Oct 2026 07:28:00 GMT\r\nx-should-retry: false\r\n"))
+        XCTAssertEqual(try XCTUnwrap(r.post(throttleQuotaCheck, headers: keyed)).status, 429)
+        XCTAssertEqual(r.rows(), [row(r.ids.last ?? "", sess: #","sess":"s-0001","agent":"""#, qc: true, att: 2, routed: "place", st: 429,
+                                      answered: true, ref: [refusal(r.ids.first, ra: 2, sr: "true", e: "rate_limit_error"),
+                                                            refusal(r.ids.last, sr: "false")])])
+    }
+
+    /// Five refusals (A four times, then B after the one move): the first four are kept, each with the time it came.
+    func testFifthRefusalIsNotWrittenAndEachHasItsTime() throws {
+        let r = try rig(accounts: ["Example Org A", "Example Org B"], waitsPass: true)
+        r.store.mutate { _ = $0.pin("s-0001/", to: "Example Org A", now: recNow) }
+        for _ in 0..<4 { r.stub.push(UsageTapReply(status: 429, body: busy)) }
+        r.stub.push(UsageTapReply(status: 429, body: limited))
+        XCTAssertEqual(try XCTUnwrap(r.post(headers: keyed)).status, 429)
+        XCTAssertEqual(r.rows(), [row(r.ids.last ?? "", sess: #","sess":"s-0001","agent":"""#, att: 5, thr: 3, mv: true, routed: "place",
+                                      st: 429, answered: true, t: "1800000007.250", ms: 7000,
+                                      ref: [0, 1000, 3000, 7000].map { refusal(r.ids.first, ms: $0) })])
+    }
+
+    /// A 429 that benches its account rotates before its body is read: on the row too, its error word "none".
+    func testBenchingRefusalThenAnsweredIsOnTheRow() throws {
+        let r = try rig(accounts: ["Example Org A", "Example Org B"])
+        r.stub.push(UsageTapReply(status: 429, body: limited, extra: "Retry-After: 7200\r\n"))
+        r.stub.push(UsageTapReply(body: recJSON))
+        XCTAssertEqual(try XCTUnwrap(r.post()).status, 200)
+        XCTAssertEqual(r.rows(), [row(r.ids.last ?? "", att: 2, ref: [refusal(r.ids.first, ra: 7200, e: "none")])])
+    }
+
+    /// Retry-After is outside text: only a plain whole number is kept, at most 8 days; each line stays one JSON object.
+    func testOddRetryAfterIsLeftOutOrBounded() throws {
+        let cases: [(String?, Int?)] = [(nil, nil), ("", nil), (" ", nil), ("0", 0), ("7", 7), (" 7 ", 7), ("007", 7), ("-5", nil), ("+5", nil),
+                                        ("1.5", nil), ("1e3", nil), ("NaN", nil), ("soon", nil), ("7,\"x\":1", nil), ("\u{0667}", nil),
+                                        ("Wed, 21 Oct 2026 07:28:00 GMT", nil), ("691200", 691_200), ("691201", 691_200),
+                                        ("99999999999999999999999", 691_200)]
+        for (raw, want) in cases {
+            let name = raw ?? "absent"
+            let got = AgentPoolUsageRow.Refusal.seconds(raw)
+            XCTAssertEqual(got, want, name)
+            var one = writerRow()
+            one.refusals = [.init(acct: "acct-example-2", retryAfter: got, shouldRetry: "absent", ms: -1)]
+            let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(one.line())) as? [String: Any], name)
+            let first = try XCTUnwrap((obj["ref"] as? [[String: Any]])?.first, name)
+            XCTAssertEqual(first["ra"] as? Int, want, name)
+            XCTAssertEqual(first["ms"] as? Int, 0, name)
+        }
+    }
+
+    /// No refusal: the line is the one written before #2724, byte for byte.
+    func testLineWithoutARefusalIsUnchanged() throws {
+        XCTAssertEqual(String(decoding: try XCTUnwrap(writerRow().line()), as: UTF8.self),
+                       #"{"v":1,"t":1800000000.250,"acct":"acct-example-1","model":"claude-opus-5","path":"messages","st":200,"ms":7,"done":true,"qc":false,"att":1,"thr":0,"mv":false,"routed":"pick","harness":"claude"}"#)
+    }
+
+    /// Refusals that would take the line over the row cap are left off; the row itself is still written.
+    func testRefusalsNeverPushTheRowOverItsCap() throws {
+        var row = writerRow()
+        let plain = try XCTUnwrap(row.line())
+        let rest = #","ref":[{"a":"","sr":"absent","e":"none","ms":0}]"#.utf8.count
+        let room = AgentPoolUsageRecord.rowMax - plain.count - rest
+        row.refusals = [.init(acct: String(repeating: "a", count: room), retryAfter: nil, shouldRetry: "absent", ms: 0)]
+        XCTAssertEqual(row.line()?.count, AgentPoolUsageRecord.rowMax, "exactly at the cap: kept")
+        row.refusals = [.init(acct: String(repeating: "a", count: room + 1), retryAfter: nil, shouldRetry: "absent", ms: 0)]
+        XCTAssertEqual(row.line(), plain)
     }
 
     /// Every account benched: no account was reached, so acct is empty.
