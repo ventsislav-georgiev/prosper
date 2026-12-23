@@ -44,6 +44,8 @@ package enum WebLocation: Equatable, Sendable {
     case replaced
     case covered(role: String, label: String)
     case hidden
+    /// Its frame is turned, mirrored or skewed, so no place in it can be trusted.
+    case turned
     case moving
     case failure(WebReadFailure)
 }
@@ -137,6 +139,7 @@ package enum WebLocation: Equatable, Sendable {
             case "covered": return .covered(role: f.role ?? "", label: f.label ?? "")
             case "replaced": return .replaced
             case "hidden": return .hidden
+            case "turned": return .turned
             default: return .failure(.failed)
             }
         }

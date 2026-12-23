@@ -99,6 +99,7 @@ import XCTest
             ("<h3>Part <a href='/k'>k</a></h3>", ["heading 'Part k'", "link 'k' link=SITE/k"]),
             ("<div role='<b>evil'>text</div>", ["text text=text"]),
             ("<button>a\u{202E}b\u{200B}c\u{0007}d&#x2066;\te</button>", ["button 'abc d e'"]),
+            ("<button>a&#xE0100;b&#xE01EF;c&#xFE00;d&#xFE0F;e&#x3164;f&#x115F;g&#x1160;h&#xFFA0;i</button>", ["button 'abcdefghi'"]),
         ])
     }
 
@@ -123,6 +124,56 @@ import XCTest
             ("<script>'a'</script><style>i{}</style><noscript>b</noscript><template>c</template>", []),
             ("<div id=c></div><script>document.currentScript.previousSibling.attachShadow({mode:'closed'}).innerHTML='<button>b</button>'</script>", []),
         ])
+    }
+
+    func testWhatIsDrawnAsDotsIsNotRead() async throws {
+        let dots = "style='-webkit-text-security:disc'"
+        try await check([
+            ("<input aria-label=Pin value=hunter2 \(dots)>", ["textbox 'Pin' filled"]),
+            ("<div \(dots)><textarea aria-label=Pin style='-webkit-text-security:inherit'>hunter2</textarea></div>", ["textbox 'Pin' filled"]),
+            ("<div contenteditable aria-label=Pin \(dots)>hunter2</div>", ["textbox 'Pin' filled"]),
+            ("<div contenteditable aria-label=Pin style='-webkit-text-security:disc;height:20px'></div>", ["textbox 'Pin' not-filled"]),
+            ("<div contenteditable aria-label=Pin>a <b \(dots)>hunter2</b></div>", ["textbox 'Pin' filled"]),
+            ("<div role=textbox aria-label=Pin aria-valuetext=hunter2 \(dots)>hunter2</div>", ["textbox 'Pin'"]),
+            ("<p \(dots)>hunter2</p><p>a<b \(dots)>hunter2</b></p>", ["text text=a"]),
+            ("<button>Show <b \(dots)>hunter2</b></button>", ["button 'Show'"]),
+            ("<input type=button title=Tip value=hunter2 \(dots)>", ["button 'Tip'"]),
+            ("<label for=k>Key <b \(dots)>hunter2</b></label><input id=k>", ["text text=Key", "textbox 'Key' value="]),
+        ])
+    }
+
+    /// The second field is text at the snapshot, and a password only while locate meets it.
+    func testAPasswordFieldThatBecomesTextStaysSecret() async throws {
+        let p = try await page("<input id=a type=password aria-label=A value=hunter2><input id=b aria-label=B value=hunter2><input aria-label=C value=plain>")
+        let first = try await taken(p)
+        XCTAssertEqual(first.nodes.map(Self.line), ["password 'A' filled", "textbox 'B' value=hunter2", "textbox 'C' value=plain"])
+        await run(p, "a.type='text';b.type='password'")
+        _ = await p.reader.locate(try ref(first, "B"))
+        await run(p, "b.type='text'")
+        let later = try await taken(p)
+        XCTAssertEqual(later.nodes.map(Self.line), ["textbox 'A' filled", "textbox 'B' filled", "textbox 'C' value=plain"])
+    }
+
+    /// Tags named after what every object has.
+    func testTagsNamedLikePropertiesOfAnObject() async throws {
+        func made(_ name: String) -> String {
+            "<script>{const e=document.createElementNS('http://www.w3.org/1999/xhtml','\(name)');e.textContent='words';document.currentScript.before(e)}</script>"
+        }
+        try await check([
+            ("<constructor style='display:block'>words <button>In</button></constructor>", ["text text=words", "button 'In'"]),
+            (made("toString"), ["text text=words"]), (made("valueOf"), ["text text=words"]), (made("__proto__"), ["text text=words"]),
+            ("<button>a <constructor>b</constructor></button>", ["button 'a b'"]),
+            ("<constructor tabindex=0>words</constructor>", ["clickable 'words'"]),
+        ])
+        let p = try await page("""
+        <button style='position:absolute;left:0;top:0;width:100px;height:40px'>B</button>
+        <constructor id=c tabindex=0 style='position:absolute;left:0;top:0;width:200px;height:200px'>Over</constructor>
+        """)
+        await run(p, "c.focus()")
+        let s = try await taken(p)
+        XCTAssertEqual(s.nodes.map(Self.line), ["button 'B'", "clickable 'Over' focused"])
+        let place = await p.reader.locate(try ref(s, "B"))
+        XCTAssertEqual(place, .covered(role: "clickable", label: "Over"))
     }
 
     func testAddressTitleOrderDepthAndRefs() async throws {

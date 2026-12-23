@@ -10,8 +10,16 @@
 /// title, placeholder. Not done: names from CSS content, from a legend, caption or figcaption, and the values of
 /// controls inside a name.
 ///
-/// Text is cleaned: bidi controls, zero-width characters (the joiners stay, scripts and emoji need them), soft hyphens and
-/// tag characters go; control characters and runs of white space become one space; a lone surrogate becomes U+FFFD.
+/// Secret, so only `filled` is given: passwords, one-time codes, card fields, what is drawn as dots, and every input that was
+/// a password field when a call met it. A limit: one the page switched to text before the first call that met it reads as text.
+///
+/// The page can notice a call: WebKit runs a script given to it as if the person had acted, so afterwards the page reads
+/// navigator.userActivation.hasBeenActive as true. Measured: isActive was never true for the page's own code after a call,
+/// and sound still did not start.
+///
+/// Text is cleaned: bidi controls, zero-width characters (the joiners stay, scripts and emoji need them), soft hyphens,
+/// variation selectors, blank Hangul letters and tag characters go; control characters and runs of white space become one
+/// space; a lone surrogate becomes U+FFFD.
 package enum WebReaderScript {
     package static let source = #"""
     try {
@@ -29,9 +37,10 @@ package enum WebReaderScript {
       const data = get(CharacterData, 'data'), assigned = fn(HTMLSlotElement, 'assignedNodes'), host = get(ShadowRoot, 'host');
       const top = get(Document, 'documentElement'), windowOf = get(Document, 'defaultView');
       const inputType = get(HTMLInputElement, 'type'), chosen = get(HTMLSelectElement, 'selectedOptions');
-      const values = {input: get(HTMLInputElement, 'value'), textarea: get(HTMLTextAreaElement, 'value'), select: get(HTMLSelectElement, 'value')};
-      const labels = {input: get(HTMLInputElement, 'labels'), textarea: get(HTMLTextAreaElement, 'labels'), select: get(HTMLSelectElement, 'labels')};
-      const documents = {iframe: get(HTMLIFrameElement, 'contentDocument'), frame: get(HTMLFrameElement, 'contentDocument')};
+      const values = {__proto__: null, input: get(HTMLInputElement, 'value'), textarea: get(HTMLTextAreaElement, 'value'), select: get(HTMLSelectElement, 'value')};
+      const labels = {__proto__: null, input: get(HTMLInputElement, 'labels'), textarea: get(HTMLTextAreaElement, 'labels'), select: get(HTMLSelectElement, 'labels')};
+      // No prototype on a table that is looked up by a name the page wrote: <constructor> would be found in it.
+      const documents = {__proto__: null, iframe: get(HTMLIFrameElement, 'contentDocument'), frame: get(HTMLFrameElement, 'contentDocument')};
       const of = (root, inDocument, inShadow) => type(root) === 9 ? inDocument(root) : inShadow(root);
       const activeIn = root => of(root, get(Document, 'activeElement'), get(ShadowRoot, 'activeElement'));
       const at = (root, x, y) => of(root, r => fn(Document, 'elementFromPoint')(r, x, y), r => fn(ShadowRoot, 'elementFromPoint')(r, x, y));
@@ -47,7 +56,7 @@ package enum WebReaderScript {
       const has = (el, k) => attribute(el, k) !== null;
       const frameDocument = el => documents[tag(el)]?.(el) ?? null;
 
-      const clean = s => s.replace(/[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu, '')
+      const clean = s => s.replace(/[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\uFE00-\uFE0F\u115F\u1160\u3164\uFFA0\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, '')
         .replace(/\p{Cs}/gu, '\uFFFD').replace(/[\p{Cc}\s]+/gu, ' ');
       const cut = (s, n) => s.length <= n ? s : s.slice(0, n - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
       const field = (s, n = 500) => cut(clean(String(s).trimStart().slice(0, 4 * n)).trim(), n);
@@ -64,6 +73,12 @@ package enum WebReaderScript {
         if (--left < 0 || (left % 64 === 0 && performance.now() - START > 400)) stopped = true;
         return !stopped;
       };
+
+      // Every password field a call met, so that one the page switches to text later stays secret.
+      const PASSWORDS = Symbol.for('passwords'), passwords = globalThis[PASSWORDS] ??= new WeakSet();
+      const meet = el => { if (tag(el) === 'input' && inputType(el) === 'password') passwords.add(el); };
+      // Drawn as dots.
+      const isMasked = el => getComputedStyle(el).webkitTextSecurity !== 'none';
 
       // MARK: the tree as it is drawn: shadow roots, slots and same-origin frames in place.
 
@@ -95,7 +110,7 @@ package enum WebReaderScript {
         const clips = s.display !== 'contents' && s.overflow !== 'visible' && name !== 'html' && name !== 'body';
         return {
           visible: s.visibility === 'visible', shown: s.visibility === 'visible' && !empty,
-          inline: s.display === 'inline' || s.display === 'contents',
+          inline: s.display === 'inline' || s.display === 'contents', masked: s.webkitTextSecurity !== 'none',
           open: !(empty && (clips || name in documents)) && s.contentVisibility !== 'hidden' && !(name in documents && s.visibility !== 'visible'),
         };
       };
@@ -112,9 +127,13 @@ package enum WebReaderScript {
           if (t === 3) {
             const raw = data(node), text = raw.trimStart();
             if (text === '') on.text(' ', null);
-            else if (stack.at(-1)?.seen.visible && drawn(node)) on.text((text.length < raw.length ? ' ' : '') + text.slice(0, 2000), stack.at(-1));
+            else if (stack.at(-1)?.seen.visible && drawn(node)) {
+              if (stack.at(-1).seen.masked) on.masked?.();
+              else on.text((text.length < raw.length ? ' ' : '') + text.slice(0, 2000), stack.at(-1), node);
+            }
             return;
           }
+          meet(node);
           const seen = look(node);
           if (!seen) return;
           const token = on.enter(node, seen);
@@ -132,13 +151,14 @@ package enum WebReaderScript {
         }
       };
 
-      // The visible text of an element. whole: nothing was cut and no control in it was skipped over.
+      // The visible text of an element. whole: nothing was cut and no control in it was skipped over. masked: text drawn as dots was left out.
       const content = el => {
-        let text = '';
+        let text = '', masked = false;
         const gap = seen => { if (!seen.inline) text += ' '; };
         walk(el, {
           done: () => text.length > 3000,
           text: piece => { text += piece; },
+          masked: () => { masked = true; },
           enter: (e, seen) => {
             gap(seen);
             const name = tag(e), own = e === el ? '' : field(name === 'img' ? attr(e, 'alt') : attr(e, 'aria-label'));
@@ -149,7 +169,7 @@ package enum WebReaderScript {
           leave: (e, seen) => gap(seen),
         });
         const out = clean(text).trim();
-        return {text: cut(out, 500), whole: out.length <= 500 && text.length <= 3000};
+        return {text: cut(out, 500), whole: out.length <= 500 && text.length <= 3000, masked};
       };
 
       // MARK: what an element is
@@ -159,7 +179,7 @@ package enum WebReaderScript {
       const ROLES = new Set([...BY_CONTENT, 'textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton']);
       ROLES.delete('clickable');
       const BUTTONS = ['button', 'submit', 'reset', 'image'], PICKERS = ['date', 'time', 'datetime-local', 'month', 'week', 'color'];
-      const INPUTS = {checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox', file: 'file', password: 'password',
+      const INPUTS = {__proto__: null, checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox', file: 'file', password: 'password',
         ...Object.fromEntries(BUTTONS.map(k => [k, 'button'])), ...Object.fromEntries(PICKERS.map(k => [k, k === 'color' ? 'color' : 'date']))};
       const isEditor = el => space(el) === 'http://www.w3.org/1999/xhtml' && has(el, 'contenteditable') && editable(el);
 
@@ -199,13 +219,13 @@ package enum WebReaderScript {
         const join = els => field(els.map(e => field(attr(e, 'aria-label')) || content(e).text).join(' '));
         return join(ids.map(id => byID(root, id)).filter(Boolean)) || field(attr(el, 'aria-label'))
           || (labels[name] ? join([...(labels[name](el) ?? [])].slice(0, 10)) : '')
-          || (BUTTONS.includes(t) && t !== 'image' ? field(values.input(el)) || {submit: 'Submit', reset: 'Reset'}[t] || '' : '')
+          || (BUTTONS.includes(t) && t !== 'image' ? field(isMasked(el) ? '' : values.input(el)) || {__proto__: null, submit: 'Submit', reset: 'Reset'}[t] || '' : '')
           || (name === 'img' || t === 'image' ? field(attr(el, 'alt')) : '')
           || inside || field(attr(el, 'title')) || field(attr(el, 'placeholder'));
       };
 
       // A field whose value is never read out: only whether it has one.
-      const isSecret = (el, t) => t === 'password'
+      const isSecret = (el, t) => t === 'password' || passwords.has(el) || isMasked(el)
         || attr(el, 'autocomplete').toLowerCase().split(/\s+/).some(k => k === 'one-time-code' || k.startsWith('cc-') || k.endsWith('-password'));
 
       const active = () => {
@@ -232,9 +252,9 @@ package enum WebReaderScript {
           else o.value = field(name === 'select' ? [...chosen(el)].slice(0, 50).map(e => clean(attr(e, 'label') || textOf(e))).join(', ') : values[name](el));
         } else if (editor) {
           const written = content(el);
-          o.value = written.text;
-          o.quiet = written.whole;
-        } else if (!(name in values)) {
+          if (isSecret(el, t) || written.masked) { o.filled = written.masked || written.text !== ''; o.quiet = true; }
+          else { o.value = written.text; o.quiet = written.whole; }
+        } else if (!(name in values) && !isSecret(el, t)) {
           o.value = field(attr(el, 'aria-valuetext') || attr(el, 'aria-valuenow')) || undefined;
         }
         if (t === 'checkbox' || t === 'radio') o.checked = get(HTMLInputElement, 'checked')(el) && !get(HTMLInputElement, 'indeterminate')(el);
@@ -308,7 +328,16 @@ package enum WebReaderScript {
 
       // MARK: where an element is
 
-      // From a frame's own coordinates to those around it. A frame turned by CSS is not covered, a scaled one is.
+      // Whether e turns, mirrors or skews what is in it, or may: only a move and a positive scale are known to do neither.
+      const turns = e => {
+        if (space(e) === 'http://www.w3.org/2000/svg') return true;
+        const s = getComputedStyle(e), m = /^matrix\((.*)\)$/.exec(s.transform)?.[1].split(',').map(Number), little = 1e-4;
+        const straight = s.transform === 'none' || (m && Math.abs(m[1]) < little && Math.abs(m[2]) < little && m[0] > little && m[3] > little);
+        const unturned = s.rotate === 'none' || Math.abs(Math.sin(parseFloat(s.rotate.split(' ').at(-1)) * Math.PI / 360)) < little;
+        const unmirrored = s.scale === 'none' || s.scale.split(' ').every(k => parseFloat(k) > little);
+        return !(straight && unturned && unmirrored && s.perspective === 'none' && s.offsetPath === 'none');
+      };
+      // From a frame's own coordinates to those around it. Right only when nothing from the frame up turns.
       const mapping = frame => {
         const r = rect(frame), s = getComputedStyle(frame), sx = r.width / (offsetW(frame) || 1), sy = r.height / (offsetH(frame) || 1);
         return {x: r.x + (borderX(frame) + parseFloat(s.paddingLeft)) * sx, y: r.y + (borderY(frame) + parseFloat(s.paddingTop)) * sy, sx, sy};
@@ -333,6 +362,24 @@ package enum WebReaderScript {
         }
       };
 
+      // A control of its own inside another element: a click on it is not a click on that element.
+      const isControl = e => tag(e) in documents || !['', 'heading', 'image', 'clickable'].includes(role(e));
+      // Some boxes of the text that is the element's own: not in a control or a block inside it.
+      const words = el => {
+        const out = [];
+        walk(el, {
+          done: () => out.length >= 6,
+          text: (piece, frame, node) => {
+            if (!node) return;
+            fn(Range, 'selectNodeContents')(range, node);
+            out.push(...[...fn(Range, 'getClientRects')(range)].slice(0, 2));
+          },
+          enter: (e, seen) => e === el || (seen.inline && !isControl(e)) ? null : false,
+          leave: () => {},
+        });
+        return out;
+      };
+
       const probe = (el, around) => {
         const visible = around.every((e, i) => {
           const seen = look(e), inner = around[i - 1];
@@ -345,23 +392,33 @@ package enum WebReaderScript {
           return {x, y, width: Math.min(r.x + r.width, innerWidth) - x, height: Math.min(r.y + r.height, innerHeight) - y};
         };
         const spots = [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.1, .1], [.9, .1], [.1, .9], [.9, .9]];
-        const inBox = clip(box), points = [[inBox, .5, .5], ...parts.map(r => [clip(r), .5, .5]), ...spots.map(s => [inBox, ...s])];
-        let over = null;
+        const inBox = clip(box), middles = [box, ...parts].map(r => [clip(r), .5, .5]), text = words(el).map(r => [clip(toTop(el, r)), .5, .5]);
+        // What is not a control is there for its text, and its block may be much wider.
+        const points = [...(role(el) ? [...middles, ...text] : [...text, ...middles]), ...spots.map(s => [inBox, ...s])];
+        const found = (x, y) => {
+          const v = visualViewport, k = v.scale;
+          return {state: 'found', kind: kind(el), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
+            pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
+        };
+        let over = null, control = null, second = null;
         for (const [r, fx, fy] of points) {
           if (!(r.width > 0 && r.height > 0)) continue;
           const x = r.x + r.width * fx, y = r.y + r.height * fy, there = hit(x, y);
           if (there && chain(there).includes(el)) {
-            const v = visualViewport, k = v.scale;
-            return {state: 'found', kind: kind(el), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
-              pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
+            const way = chain(there), between = way.slice(0, way.indexOf(el)), inner = between.find(isControl);
+            if (inner) { if (!over) over = control = inner; continue; }
+            if (!between.some(e => role(e) === 'clickable')) return found(x, y);
+            second ??= [x, y];
+            continue;
           }
           if (there && !around.includes(there)) over ??= there;
         }
+        if (second) return found(...second);
         if (!over) return {state: 'hidden'};
         // Named by the nearest thing around the hit that has a role and is not also around the element.
         const own = chain(over).filter(e => !around.includes(e));
         const dialog = e => tag(e) === 'dialog' || ['dialog', 'alertdialog'].includes(attr(e, 'role'));
-        const thing = own.find(e => role(e) || dialog(e)) ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : 'other');
+        const thing = control ?? own.find(e => role(e) || dialog(e)) ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : tag(thing) in documents ? 'frame' : 'other');
         return {state: 'covered', role: r, label: named(thing, r, content(thing).text)};
       };
 
@@ -371,6 +428,9 @@ package enum WebReaderScript {
       const around = chain(el);
       if (around.at(-1) !== top(document)) return JSON.stringify({state: 'replaced'});
       if (op === 'focused') { const a = active(); return JSON.stringify({state: a && chain(a).includes(el) ? 'focused' : 'not focused'}); }
+      meet(el);
+      const frame = around.findIndex((e, i) => i > 0 && tag(e) in documents);
+      if (frame > 0 && around.slice(frame).some(turns)) return JSON.stringify({state: 'turned'});
       let place = probe(el, around);
       if (scroll && place.state !== 'found') {
         scrollTo(el, {block: 'center', inline: 'center', behavior: 'instant'});

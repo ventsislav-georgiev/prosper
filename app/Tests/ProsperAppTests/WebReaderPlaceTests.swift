@@ -72,6 +72,131 @@ import XCTest
         XCTAssertEqual(gone, .replaced)
     }
 
+    // MARK: the point, against what WebKit draws there
+
+    /// "good" for green, "bad" for red, else "neither".
+    private func drawn(_ p: Page, _ point: CGPoint) async throws -> String {
+        let image = try await p.view.takeSnapshot(configuration: nil)
+        let map = NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        let scale = CGFloat(map.pixelsWide) / p.view.bounds.width
+        guard let c = map.colorAt(x: Int(point.x * scale), y: Int(point.y * scale))?.usingColorSpace(.sRGB) else { return "outside" }
+        return c.greenComponent > 0.7 && c.redComponent < 0.5 ? "good" : c.redComponent > 0.7 && c.greenComponent < 0.5 ? "bad" : "neither"
+    }
+
+    /// "good" when it is found and its point is on green; else what came instead.
+    private func outcome(_ p: Page, _ ref: String) async throws -> String {
+        let place = await p.reader.locate(ref)
+        guard case .found(_, let point, _) = place else { return "\(place)" }
+        return try await drawn(p, point)
+    }
+
+    private static func box(_ id: String, _ color: String, _ place: String) -> String {
+        "<button id=\(id) style='position:absolute;\(place);width:60px;height:30px;border:0;font-size:1px;background:\(color);color:\(color)'>\(id)</button>"
+    }
+    /// Turned by half a turn, or mirrored, one button is where the other was.
+    private static let two = box("Good", "#0f0", "left:10px;top:10px") + box("Bad", "#f00", "right:10px;bottom:10px")
+        + box("Left", "#f00", "left:10px;bottom:10px") + box("Right", "#f00", "right:10px;top:10px")
+
+    func testAFrameThatIsTurnedIsRefused() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html(Self.two))
+        site.page("/middle", Self.html("<iframe id=g src=/inner style='position:absolute;left:0;top:0;width:300px;height:200px;border:0'></iframe>"))
+        let p = try await page("<div id=o><iframe id=f src=/inner></iframe></div><div style='height:5000px'></div>", site: site)
+        let good = try ref(try await taken(p), "Good")
+        let frame = "position:absolute;left:100px;top:100px;width:300px;height:200px;border:0;", around = "position:absolute;left:0;top:0;width:500px;height:400px;"
+        func rows(_ rows: [(String, String)], _ expected: String) async throws {
+            for (inner, outer) in rows {
+                await run(p, "f.style.cssText=`\(frame)\(inner)`;o.style.cssText=`\(around)\(outer)`")
+                let got = try await outcome(p, good)
+                XCTAssertEqual(got, expected, "frame: \(inner) around: \(outer)")
+            }
+        }
+        try await rows([
+            ("transform:rotate(180deg)", ""), ("transform:rotate(90deg)", ""), ("transform:scaleX(-1)", ""), ("transform:scaleY(-1)", ""), ("transform:skewX(30deg)", ""),
+            ("transform:perspective(500px) translateZ(50px)", ""), ("rotate:180deg", ""), ("rotate:y 180deg", ""), ("scale:-1 1", ""), ("offset-path:path('M0 0L100 100')", ""),
+            ("", "transform:rotate(180deg)"), ("", "rotate:180deg"), ("", "scale:1 -1"), ("", "perspective:500px"),
+            ("top:3000px;rotate:180deg", ""),
+        ], "turned")
+        let y = await js(p.view, "scrollY")
+        XCTAssertEqual(y, "0", "it does not scroll for it")
+        try await rows([
+            ("", ""), ("transform:scale(.5)", ""), ("scale:1.5", ""), ("translate:30px 20px;transform:translateZ(0)", ""), ("rotate:360deg", ""),
+            ("zoom:1.5", ""), ("", "zoom:1.5"), ("padding:20px 7px 3px 40px;border:9px solid #00f", ""),
+            ("padding:20px;border:5px solid #00f;zoom:1.2;transform:scale(.8)", "transform:scale(1.2)"),
+        ], "good")
+
+        // What is turned inside the frame is asked for in the frame's own coordinates.
+        for turn in ["frames[0].document.body.style.cssText='height:200px;rotate:180deg'", "frames[0].document.getElementById('Good').style.rotate='45deg'"] {
+            await run(p, "f.style.cssText=`\(frame)`;o.style.cssText='';frames[0].document.body.style.cssText='';\(turn)")
+            let got = try await outcome(p, good)
+            XCTAssertEqual(got, "good", turn)
+        }
+
+        // Two frames deep, only the outer one or what is between them turned.
+        await run(p, "f.src='/middle'")
+        let there = await until { await self.js(p.view, "frames[0].frames.length&&frames[0].frames[0].document.getElementById('Right')!==null") == "true" }
+        XCTAssertTrue(there)
+        let deep = try ref(try await taken(p), "Good")
+        for (script, expected) in [("", "good"), ("f.style.rotate='180deg'", "turned"), ("f.style.rotate='';frames[0].document.body.style.rotate='180deg'", "turned")] {
+            await run(p, script)
+            let got = try await outcome(p, deep)
+            XCTAssertEqual(got, expected, script)
+        }
+    }
+
+    func testAFrameInADrawingAndATurnedElementOfThePageItself() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html(Self.two))
+        let p = try await page("""
+        <svg width=300 height=200 viewBox='0 0 300 200' style='position:absolute;left:0;top:0'><g transform='rotate(180 150 100)'><foreignObject width=300 height=200>
+        <iframe src=/inner style='width:300px;height:200px;border:0;display:block'></iframe></foreignObject></g></svg>
+        <div style='position:absolute;left:400px;top:300px;width:200px;height:100px;rotate:180deg'>
+        \(Self.box("Own", "#0f0", "left:10px;top:10px;transform:rotate(30deg)"))\(Self.box("Other", "#f00", "right:10px;bottom:10px"))</div>
+        """, site: site)
+        let s = try await taken(p)
+        var got = try await outcome(p, try ref(s, "Good"))
+        XCTAssertEqual(got, "turned")
+        got = try await outcome(p, try ref(s, "Own"))
+        XCTAssertEqual(got, "good")
+    }
+
+    /// Green is the element's own, red another control's, blue a part that reacts to clicks itself.
+    func testThePointIsNotOnAnotherControlInsideTheElement() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html("<p>in it</p>"))
+        func block(_ attributes: String, _ inside: String, _ style: String = "") -> String {
+            "<div \(attributes) style='position:relative;width:300px;height:100px;background:#0f0;\(style)'>\(inside)</div>"
+        }
+        func part(_ tag: String, _ place: String, _ color: String = "#f00") -> String {
+            "<\(tag) style='position:absolute;box-sizing:border-box;border:0;padding:0;\(place);background:\(color);color:\(color)'>"
+        }
+        let middle = "left:100px;top:25px;width:100px;height:50px", all = "left:0;top:0;width:100%;height:100%"
+        let p = try await page([
+            block("onclick=1 aria-label=Card", part("button", middle) + "Remove</button>"),
+            block("", "<span style='color:#0f0'>Words</span>" + part("button", middle) + "Delete</button>"),
+            block("", "<span style='background:#0f0;color:#0f0'>Narrow</span>" + part("button", "left:55px;right:0;top:0;height:100%;width:245px") + "Wide</button>"
+                + part("button", "left:0;top:30px;width:55px;height:70px") + "Low</button>"),
+            block("onclick=1 aria-label=Edge", part("div onclick=1", middle, "#00f") + "</div>"),
+            "<a href=/x aria-label=Inside style='display:block;width:300px'>" + block("onclick=1", "") + "</a>",
+            "<a href=/x aria-label=Heading style='display:block;width:300px'><h2 style='margin:0;background:#0f0;color:#0f0'>x</h2></a>",
+            block("onclick=1 aria-label=Full", part("button", all) + "Buy</button>"),
+            block("onclick=1 aria-label=Framed", part("iframe src=/inner title=Ad", all) + "</iframe>"),
+        ].joined(), site: site)
+        let s = try await taken(p)
+        for name in ["Card", "Words", "Narrow", "Edge", "Inside", "Heading"] {
+            let got = try await outcome(p, try ref(s, name))
+            XCTAssertEqual(got, "good", name)
+        }
+        let words = try found(await p.reader.locate(try ref(s, "Words")))
+        XCTAssertLessThan(words.point.x, 60, "on the text, not only in its block")
+        var place = await p.reader.locate(try ref(s, "Full"))
+        XCTAssertEqual(place, .covered(role: "button", label: "Buy"))
+        place = await p.reader.locate(try ref(s, "Framed"))
+        XCTAssertEqual(place, .covered(role: "frame", label: "Ad"))
+        let own = try found(await p.reader.locate(try XCTUnwrap(s.nodes.first { $0.label == "Remove" }?.ref)))
+        XCTAssertEqual(own.kind, .button)
+    }
+
     func testCoveredPartlyCoveredAndHidden() async throws {
         let p = try await page(Self.button)
         let b = try ref(try await taken(p), "B")
