@@ -331,12 +331,15 @@ import XCTest
 
     private nonisolated static let other = "http://other.example.test"
 
+    /// The mouse events the window sees, with their target and time.
+    private static let log = "var LOG=[];for(const t of ['mousedown','mouseup','click'])addEventListener(t,e=>LOG.push(t+'@'+(e.target.id||e.target.nodeName)+' '+Math.round(performance.now())),true)"
+
     /// `extra` answers first; nil leaves the request to the site.
-    private func linkRig(_ body: String, extra: @escaping @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { _ in nil }) async throws -> (InputRig, Spy) {
+    private func linkRig(_ body: String, at path: String = "/page", extra: @escaping @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { _ in nil }) async throws -> (InputRig, Spy) {
         let site = WebTestSite(), proxy = try server { q, done in if let own = extra(q) { done(own) } else { site.answer(q, done) } }, b = blocks(proxy.proxy)
-        site.page("/page", "<!doctype html><title>links</title><style>a,button{display:block;width:300px;height:40px}</style><body>\(body)<script>var LOG=[]</script>")
+        site.page("/page", "<!doctype html><title>links</title><style>a,button{display:block;width:300px;height:40px}</style><body>\(body)<script>\(Self.log)</script>")
         site.page("/two", "<title>two</title>")
-        let opened = await b.open("a", Self.internet + "/page")
+        let opened = await b.open("a", Self.internet + path)
         XCTAssertEqual(opened, .loaded)
         let rig = try InputRig(blocks: b, site: site, server: proxy), view = try XCTUnwrap(rig.view), spy = Spy(view.guardian)
         view.navigationDelegate = spy
@@ -501,17 +504,24 @@ import XCTest
     private func appsLoadWon(_ r: InputRig, _ wait: Int) -> Bool { wait < Self.late && r.server.saw("/never") == 1 }
     private static let late = 1000
 
+    /// What happened to the click, the page's move and the app's load, for a move that did not come. A second load of the
+    /// page starts its log again: read it with the number of /page requests.
+    private func whatHappened(_ r: InputRig, _ spy: Spy) async -> String {
+        let page = await js(r.view, "[LOG.join(),location.href,'scrollY '+scrollY,JSON.stringify(l.getBoundingClientRect()),'now '+Math.round(performance.now())].join(' | ')")
+        return "page: \(page); state: \(String(describing: r.blocks.state(of: "a"))); url: \(r.view?.url?.absoluteString ?? "none"); asked: \(r.server.requests.map(\.path)); loading: \(r.view?.isLoading == true); guard: \(spy.answers)"
+    }
+
     /// The same with a real move of the old page, at different moments after the click.
     func testTheAddressWhenTheOldPageMovesDuringTheAppsLoad() async throws {
         for wait in [5, 30, Self.late] {
-            let (r, _) = try await linkRig("<a id=l href='\(Self.other)/never'>go</a><script>l.onclick=()=>{setTimeout(()=>{location.href='/two?same'},\(wait))}</script>")
+            let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/never'>go</a><script>l.onclick=()=>{LOG.push('onclick');setTimeout(()=>{LOG.push('move');location.href='/two?same'},\(wait))}</script>")
             assertDone(await r.input.click(at: await center(r, "l")))
             var seen: Set<String> = []
             let moved = await until(.seconds(wait < Self.late ? 3 : 15)) {
                 seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                 return r.blocks.state(of: "a")?.title == "two"
             }
-            XCTAssertTrue(moved || appsLoadWon(r, wait), "\(wait)")
+            if !moved, !appsLoadWon(r, wait) { XCTFail("\(wait) \(await whatHappened(r, spy))") }
             XCTAssertFalse(seen.contains(Self.other), "\(wait) \(seen)")
             XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, "\(wait)")
         }
@@ -543,26 +553,29 @@ import XCTest
     }
 
     /// The old page loads its own address again during the app's load: a real load, but for a move to a fragment.
+    /// The app opens /page#a itself: when a script sets the fragment of an http page that is not on this Mac, WebKit loads the
+    /// page once more (macOS 27.2, a plain web view too), and the count below would be wrong.
     func testTheAddressWhenTheOldPageLoadsItselfAgainDuringTheAppsLoad() async throws {
-        let hash = "<script>if(!location.hash)location.hash='a'</script>", form = "<form id=f method=post action='/page#a'></form>"
+        let form = "<form id=f method=post action='/page#a'></form>"
         for (name, move, extra, loads) in [
             ("href", "location.href=location.href", "", true), ("replace", "location.replace(location.href)", "", true),
-            ("reload", "location.reload()", "", true), ("reload #a", "location.reload()", hash, true),
-            ("href #a to #a", "location.href=location.href", hash, false), ("href #a to none", "location.href=location.pathname", hash, true),
-            ("post to #a", "f.submit()", hash + form, true),
+            ("reload", "location.reload()", "", true), ("reload #a", "location.reload()", "", true),
+            ("href #a to #a", "location.href=location.href", "", false), ("href #a to none", "location.href=location.pathname", "", true),
+            ("post to #a", "f.submit()", form, true),
         ] {
             for wait in [5, 30, Self.late] {
-                let (r, _) = try await linkRig("""
+                let (r, spy) = try await linkRig("""
                     <a id=l href='\(Self.other)/never'>go</a>\(extra)
-                    <script>l.onclick=()=>{setTimeout(()=>{\(move);\(loads ? "" : "fetch('/moved')")},\(wait))}</script>
-                    """)
+                    <script>l.onclick=()=>{LOG.push('onclick');setTimeout(()=>{LOG.push('move');\(move);\(loads ? "" : "fetch('/moved')")},\(wait))}</script>
+                    """, at: name.contains("#a") ? "/page#a" : "/page")
+                XCTAssertEqual(r.server.saw("/page"), 1, "\(name) \(wait)")
                 assertDone(await r.input.click(at: await center(r, "l")), "\(name) \(wait)")
                 var seen: Set<String> = []
                 let moved = await until(.seconds(wait < Self.late ? 3 : 15)) {
                     seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                     return loads ? r.server.saw("/page") == 2 && r.view?.isLoading == false : r.server.saw("/moved") == 1
                 }
-                XCTAssertTrue(moved || appsLoadWon(r, wait), "\(name) \(wait)")
+                if !moved, !appsLoadWon(r, wait) { XCTFail("\(name) \(wait) \(await whatHappened(r, spy))") }
                 let own = await until(.seconds(5)) {
                     seen.insert(r.blocks.state(of: "a")?.address ?? "none")
                     return r.blocks.state(of: "a")?.address == Self.internet

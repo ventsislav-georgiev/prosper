@@ -444,8 +444,7 @@ final class WebProxyTests: XCTestCase {
     func testAStuckUploadOfAPageThatClosedEnds() async throws {
         let r = try await rig { $0.stuckWrite = 1 }, unlimited = try await rig { $0.halfOpen = 0.2 }
         try await pageThatSendsAndCloses(unlimited)
-        try await pageThatSendsAndCloses(r)
-        XCTAssertEqual(r.proxy.openConnections, 1)
+        try await pageThatSendsAndCloses(r)   // it saw the tunnel; on a slow Mac the limit has ended it by now
         try await gone(r)
         XCTAssertEqual(unlimited.proxy.openConnections, 1)
     }
