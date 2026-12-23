@@ -8,6 +8,8 @@ name: rerun-unacquired
 # Workflow names below match the `name:` lines: test.yml:67, mutants.yml:15,
 # heavy.yml:50, cache-warm.yml:1, release.yml:1. A release's Mac job that got no runner has published
 # nothing, so it is safe to rerun (#2828); one that started is never rerun from here.
+# Only newer runs of the SAME tag are looked for: an older stable rerun after a newer one was published would become
+# the latest release again. So tag the next release only after the one before it was published.
 #
 # Accepted limit: a person's cancel while jobs are still queued looks the same
 # as a pool timeout (no runner, no steps); run_attempt < 4 caps it at 3 reruns.
