@@ -911,6 +911,81 @@ final class LiveStatusPublisherTests: XCTestCase {
         XCTAssertFalse(Preferences.liveStatusEnabled)
     }
 
+    // MARK: - #2815: the launch's token
+
+    /// startup's stored session goes to the first list, which posts at once with it and reads the store no more.
+    func testTheFirstListPostsWithTheSessionStartupReadAndReadsNothing() {
+        let saved = SupporterStore.fileURL
+        defer { SupporterStore.fileURL = saved }
+        SupporterStore.fileURL = tempDir().appending(path: "supporter.dat")
+        XCTAssertTrue(SupporterStore.save(StoredCredentials(email: "a@example.com", session: "launch", token: "t")))
+        let r = Rig()
+        XCTAssertTrue(SupporterClient.handToLiveStatus(r.p))
+        XCTAssertEqual(r.posts.count, 0, "handing the token over posts nothing")
+        r.p.sessionsChanged([s("a", .working)])
+        XCTAssertEqual(r.posts.map(\.bearer), ["launch"])
+        XCTAssertEqual(r.bearerReads, 0)
+    }
+
+    /// No stored account: startup stops there, and the first list still looks for itself.
+    func testWithNoStoredAccountNothingIsHandedOver() {
+        let saved = SupporterStore.fileURL
+        defer { SupporterStore.fileURL = saved }
+        SupporterStore.fileURL = tempDir().appending(path: "supporter.dat")
+        let r = Rig()
+        XCTAssertFalse(SupporterClient.handToLiveStatus(r.p))
+        r.p.sessionsChanged([s("a", .working)])
+        XCTAssertEqual(r.posts.map(\.bearer), ["tok"])
+        XCTAssertEqual(r.bearerReads, 1)
+    }
+
+    /// Switched off or not activated at launch: the token is not kept; the first post after that reads it.
+    func testATokenIsNotKeptWhileLiveStatusIsOffOrNotActivated() {
+        for gate in ["enabled", "activated"] {
+            let r = Rig()
+            if gate == "enabled" { r.enabled = false } else { r.activated = false }
+            r.p.adopt(session: "launch")
+            r.p.sessionsChanged([s("a", .working)])
+            XCTAssertEqual(r.posts.count, 0, gate)
+            r.enabled = true
+            r.activated = true
+            r.p.refresh()
+            XCTAssertEqual(r.posts.map(\.bearer), ["tok"], gate)
+        }
+    }
+
+    /// A sign-out, an activation and a 401 drop the launch's token as they drop a read one.
+    func testTheLaunchTokenIsDroppedLikeAReadOne() {
+        let out = Rig()
+        out.p.adopt(session: "launch")
+        _ = out.p.signOut()   // before the first list
+        out.p.sessionsChanged([s("a", .working)])
+        XCTAssertEqual(out.posts.map(\.bearer), ["tok"])
+
+        let again = Rig()
+        again.p.adopt(session: "launch")
+        again.p.deviceActivated()
+        again.p.sessionsChanged([s("a", .working)])
+        XCTAssertEqual(again.posts.map(\.bearer), ["tok"])
+
+        let refused = Rig()
+        refused.reply = 401
+        refused.p.adopt(session: "launch")
+        refused.p.sessionsChanged([s("a", .working)])
+        XCTAssertTrue(refused.p.halted)
+        refused.reply = 204
+        refused.p.deviceActivated()
+        XCTAssertEqual(refused.posts.map(\.bearer), ["launch", "tok"])
+    }
+
+    /// startup itself starts network calls, so its call is read from the source.
+    func testStartupHandsTheStoredSessionToLiveStatus() throws {
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: app.appending(path: "Sources/ProsperApp/Licensing/SupporterClient.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(text.components(separatedBy: "func startup() {").last?.components(separatedBy: "\n    }").first)
+        XCTAssertTrue(body.contains("guard Self.handToLiveStatus(.shared) else { return }"))
+    }
+
     /// The island's poll timer ticks on its utility queue; the list must reach
     /// onSessions on main (Swift 6 traps a main-inferred closure called off main).
     func testIslandTickReachesOnSessionsOnMainAndTeardownSendsNil() {

@@ -31,6 +31,7 @@ tag from the now-released section and put it on the new top draft.
   Mac: it comes back on them at once, with nothing typed into it. Needs dch 1.295.0 or later. (#2786)
 - When a restart, stop or resume of many sessions runs into its time limit, Prosper says which limit ended it (for
   example "cancelled after 4 h") and still shows what was done before that, on the Mac and on the phone. (#2813)
+- After a launch, Agent Island's first update no longer reads your saved account from the Keychain a second time. (#2815)
 
 ## v2.208.0
 

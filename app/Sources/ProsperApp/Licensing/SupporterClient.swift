@@ -33,11 +33,18 @@ final class SupporterClient: ObservableObject {
     /// Apply any cached supporter token at launch, then (best-effort, online) refresh it.
     func startup() {
         Entitlements.shared.refreshFromCache()
-        guard SupporterStore.load() != nil else { return }
+        guard Self.handToLiveStatus(.shared) else { return }
         // #2776: Prosper Remote messages (off by default); a disable the relay never took is retried first.
         ChannelClient.shared.launch()
         // loadDevices: #523 learns whether this Mac is still activated.
         Task { await refreshStatus(); await loadDevices() }
+    }
+
+    /// #2815: whether an account is stored; its session token goes to Live status, which reads it once per launch.
+    static func handToLiveStatus(_ live: LiveStatusPublisher) -> Bool {
+        guard let creds = SupporterStore.load() else { return false }
+        live.adopt(session: creds.session)
+        return true
     }
 
     var isSignedIn: Bool { SupporterStore.load() != nil }

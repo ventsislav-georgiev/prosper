@@ -240,6 +240,13 @@ final class LiveStatusPublisher {
         return cachedBearer()
     }
 
+    /// #2815: the session token SupporterClient.startup just read, so the first list does not read the file and the
+    /// keychain again on main. Kept only where a post could read it now; else the first post reads it, as before.
+    func adopt(session: String) {
+        guard enabled(), isActivated() else { return }
+        bearerCache = session
+    }
+
     /// A missing token is not cached: signing in fills it.
     private func cachedBearer() -> String? {
         if bearerCache == nil { bearerCache = bearer() }

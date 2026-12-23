@@ -1,0 +1,12 @@
+{
+ "entry": 2815,
+ "filter": "LiveStatusPublisherTests",
+ "mutants": [
+  {"name": "startup_reads_alone", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "guard Self.handToLiveStatus(.shared) else { return }", "new": "guard SupporterStore.load() != nil else { return }", "expect": "killed"},
+  {"name": "token_not_handed", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "        live.adopt(session: creds.session)\n        return true", "new": "        _ = creds\n        return true", "expect": "killed"},
+  {"name": "no_account_goes_on", "file": "app/Sources/ProsperApp/Licensing/SupporterClient.swift", "old": "guard let creds = SupporterStore.load() else { return false }", "new": "guard let creds = SupporterStore.load() else { return true }", "expect": "killed"},
+  {"name": "kept_while_off", "file": "app/Sources/ProsperApp/Licensing/LiveStatusPublisher.swift", "old": "guard enabled(), isActivated() else { return }\n        bearerCache = session", "new": "guard isActivated() else { return }\n        bearerCache = session", "expect": "killed"},
+  {"name": "kept_while_not_activated", "file": "app/Sources/ProsperApp/Licensing/LiveStatusPublisher.swift", "old": "guard enabled(), isActivated() else { return }\n        bearerCache = session", "new": "guard enabled() else { return }\n        bearerCache = session", "expect": "killed"},
+  {"name": "token_not_kept", "file": "app/Sources/ProsperApp/Licensing/LiveStatusPublisher.swift", "old": "        bearerCache = session\n", "new": "        _ = session\n", "expect": "killed"}
+ ]
+}
