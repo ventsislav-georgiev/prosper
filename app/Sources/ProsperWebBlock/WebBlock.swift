@@ -70,6 +70,47 @@ import WebKit
         return super.load(marked)
     }
 
+    // MARK: Screen Time (#2843)
+
+    private var wasInWindow = false, hasCommitted = false, isObserved = false
+    /// The latest moment at which WebKit may have started its one Screen Time observer of this view; nil: it did not.
+    private var observedSince: ContinuousClock.Instant?
+
+    /// The answer about Screen Time may still be on its way, so the view must not be let go of now. False for a view that
+    /// was never in a window, which gets no observer.
+    var awaitsScreenTime: Bool {
+        guard wasInWindow else { return false }
+        guard let observedSince else { return !hasCommitted }   // a load that runs may commit at any moment
+        return WebEndedViews.now() - observedSince < WebEndedViews.time
+    }
+
+    /// WebKit starts the observer once, in a window: when it draws the first page there, which a page that hangs from its
+    /// commit on puts off for as long as it hangs, or when a view with a page enters one. `surely`: this was that moment.
+    private func observerStarts(surely: Bool) {
+        guard hasCommitted, !isObserved, super.window != nil else { return }
+        (observedSince, isObserved) = (WebEndedViews.now(), surely)
+    }
+
+    /// From the guard. A block loads http and https only.
+    func pageCommitted() {
+        guard !hasCommitted else { return }
+        hasCommitted = true
+        observerStarts(surely: false)
+    }
+
+    package override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard super.window != nil else { return }
+        wasInWindow = true
+        observerStarts(surely: true)
+    }
+
+    /// The one public sign of the first drawing: WebKit reports this color in the same call that starts the observer.
+    package override nonisolated func didChangeValue(forKey key: String) {
+        super.didChangeValue(forKey: key)
+        if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true) } }
+    }
+
     package override func mouseDown(with event: NSEvent) { input.noted(event); super.mouseDown(with: event) }
     package override func mouseUp(with event: NSEvent) { input.noted(event); super.mouseUp(with: event) }
     package override func rightMouseDown(with event: NSEvent) { input.noted(event); super.rightMouseDown(with: event) }
@@ -87,18 +128,25 @@ import WebKit
 
 /// #2843: holds a view for a while after its end, so that its last release does not meet the Mac's answer about Screen Time.
 ///
-/// WebKit gives a view Screen Time observers when an http or https page commits, whatever the public configuration says.
-/// The answer comes milliseconds later on a queue of WebKit's; the view's dealloc, not its way out of the window, removes
-/// the observers on the main thread. An answer that comes after that dealloc began and before the removal makes Apple's
-/// code raise an NSInternalInconsistencyException, which ends the app when the release runs in a main-queue block
-/// (measured on macOS 27.2.1). A change of the Screen Time settings in the very moment of a later release could still do
-/// that: no public API prevents it.
+/// WebKit gives a view in a window Screen Time observers for its first http or https page, once, whatever the public
+/// configuration says (WebBlockView.awaitsScreenTime). The answer comes milliseconds later on a queue of WebKit's; the
+/// view's dealloc, not its way out of the window, removes the observers on the main thread. An answer that comes after that
+/// dealloc began and before the removal makes Apple's code raise an NSInternalInconsistencyException, which ends the app
+/// when the release runs in a main-queue block (measured on macOS 27.2.1). A change of the Screen Time settings in the very
+/// moment of a later release could still do that: no public API prevents it.
+///
+/// Only a view that may still wait for its answer is held, because a page that hangs in a script goes on until its view
+/// goes, and nothing stops its requests to this Mac. Accepted: a page that hangs and is closed within `time` of its start
+/// can send to this Mac for up to `time` more.
 ///
 /// Nothing bounds the number but the time: each one was an open view until `time` ago. When the app quits they go with it.
 @MainActor enum WebEndedViews {
     /// The answers took 1 to 30 ms. A page that commits just as it is ended gets its observers a little after the end.
+    /// Both the age from which a view need not wait and the wait.
     static let time: Duration = .seconds(2)
     private(set) static var all: [WKWebView] = []
+    /// The tests make a view older here.
+    static var now: @MainActor () -> ContinuousClock.Instant = { .now }
     /// The tests hold a view longer, or let it go, here.
     static var wait: @MainActor () async -> Void = { try? await Task.sleep(for: time) }
 
@@ -206,7 +254,7 @@ import WebKit
     package func close() {
         end("the block was closed, or opened again")
         view.removeFromSuperview()
-        WebEndedViews.hold(view)
+        if view.awaitsScreenTime { WebEndedViews.hold(view) }
     }
 
     /// #2832: ends the page, but the block stays as a crashed one, and its empty view where it is.
@@ -218,7 +266,8 @@ import WebKit
 
     /// Ends the page. The rule list and the guard, closed from here on, stay on the view: the page runs until the empty one
     /// replaces it, and something may still hold the view. Until then, and for what WebKit sends without the page, the store
-    /// has no way out: the proxy's port may belong to another program soon.
+    /// has no way out to the internet: the proxy's port may belong to another program soon. To this Mac it has one, because
+    /// WebKit sends loopback past every proxy: a page that hangs in a script can use it until its view goes.
     private func end(_ why: String) {
         view.guardian.block = nil
         committed = nil
@@ -362,7 +411,10 @@ import WebKit
     }
 
     package func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { block?.started(navigation) }
-    package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { block?.didCommit() }
+    package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        (webView as? WebBlockView)?.pageCommitted()   // also when the block is gone
+        block?.didCommit()
+    }
     package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { block?.finished(navigation) }
     package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
     package func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }

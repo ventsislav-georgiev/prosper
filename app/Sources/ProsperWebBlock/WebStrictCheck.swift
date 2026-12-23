@@ -19,7 +19,7 @@ import WebKit
     }
     var limit: Duration = .seconds(5)
 
-    /// There only while a check runs.
+    /// There only while a check runs. Never in a window, so it gets no Screen Time observer and need not wait (#2843).
     private(set) var view: WKWebView?
     private(set) var waiting: [CheckedContinuation<Bool, Never>] = []
     private var clock: Task<Void, Never>?
@@ -55,7 +55,6 @@ import WebKit
     private func end(_ yes: Bool) {
         passed = passed || yes
         clock?.cancel()
-        if let view { WebEndedViews.hold(view) }   // its address is https, so it has the observers too
         (clock, view) = (nil, nil)
         let all = waiting
         waiting = []
