@@ -469,6 +469,26 @@ import XCTest
         typeOnToNobody(r, "delete")
     }
 
+    /// The page went, so a terminal pane has the focus. A layout.set that is refused deletes the layout it made and comes back to
+    /// that pane; one that works shows two terminals. Neither gives a terminal the keyboard.
+    func testAnAgentsLayoutSetLeavesTheKeysToNobody() async throws {
+        let r = try await rig(), old = r.m.layout.id
+        enter(r)
+        _ = try await command("web.close", ["block": .string(try XCTUnwrap(r.ids.first))])
+        typeOnToNobody(r, "closed")
+        let two: [String: ControlJSON] = ["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]
+        r.m.paneArea = CGRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertThrowsError(try ControlSessions.setLayout(two)) {
+            XCTAssertEqual(($0 as? ControlError)?.message, PaneRefusal.noRoom.notice)
+        }
+        XCTAssertEqual(r.m.layout.id, old)
+        typeOnToNobody(r, "refused")
+        r.m.paneArea = AgentWindowD1Tests.wideArea
+        _ = try ControlSessions.setLayout(two)
+        XCTAssertEqual(r.m.layout.order.count, 2)
+        typeOnToNobody(r, "side by side")
+    }
+
     /// The person gave the keyboard to something else before the page ended: its keys work on.
     func testAPageThatEndsWithoutTheKeyboardSilencesNothing() async throws {
         for stats in [true, false] {

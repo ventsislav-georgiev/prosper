@@ -332,7 +332,15 @@ enum ControlSessions {
         let left = try session(try required(args, "left"), in: st), right = try session(try required(args, "right"), in: st)
         guard left.key != right.key else { throw ControlError("left and right are the same session") }
         guard AgentPaneLayout.splitsEnabled else { throw ControlError("split panes are off in this build") }
-        if let r = m.keepingPageKeys({ m.newLayout() }) { throw ControlError(r.notice ?? "no new layout: \(r)") }
+        // #2849: every step, the refusal's delete too: none may give a terminal the keys a page had.
+        let made = try m.keepingPageKeys { try putSideBySide(left, right, in: m) }
+        return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
+            _ = m?.deleteLayout(made)
+        })
+    }
+
+    private static func putSideBySide(_ left: AgentSession, _ right: AgentSession, in m: AgentWindowModel) throws -> UUID {
+        if let r = m.newLayout() { throw ControlError(r.notice ?? "no new layout: \(r)") }
         let made = m.layout.id
         m.select(.live(left.key))
         let split = m.perform(.split(.columns))
@@ -343,9 +351,7 @@ enum ControlSessions {
             m.deleteLayout(made)
             throw ControlError(why ?? "the two sessions could not be put side by side")
         }
-        return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
-            _ = m?.deleteLayout(made)
-        })
+        return made
     }
 
     // MARK: - layout.beside
