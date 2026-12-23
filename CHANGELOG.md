@@ -18,12 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.209.0 *(unreleased)*
-
-- Preview, off by default: Agent Sessions can draw a block, a session that a program opened beside an agent, as a row
-  right under that agent. `settings.set` with `agentBlocks` turns it on; it needs dch 1.293. (#2790)
-
-## v2.208.0
+## v2.208.0 *(unreleased)*
 
 - Prosper no longer works as if someone were watching when it starts, or updates itself, while the screen is locked or
   the display is asleep: Agent Island, System Stats and the clipboard history wait for the unlock. (#2808)
@@ -33,7 +28,9 @@ tag from the now-released section and put it on the new top draft.
 - Prosper Remote: an emergency message to a session that waits on "Trust this folder?" or "Switch model?" no longer
   presses Esc there, which could end the session. The question goes to the phone and the message is reported as not
   delivered. The same holds for Claude's own menus, such as "Resume from summary". (#2809, #2810)
-- Bundled dch is 1.292.0. (#2802)
+- Preview, off by default: Agent Sessions can draw a block, a session that a program opened beside an agent, as a row
+  right under that agent. `settings.set` with `agentBlocks` turns it on; it needs dch 1.293. (#2790)
+- Bundled dch is 1.293.0. (#2802, #2790)
 
 ## v2.207.0
 
