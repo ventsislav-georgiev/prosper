@@ -33,7 +33,7 @@ public enum WebOpenState: Equatable, Sendable {
 }
 
 public struct WebBlockState: Equatable, Sendable {
-    /// Scheme, host and port only.
+    /// Scheme, host and port of the page on screen, not of one still being asked for. Empty when there is none.
     public let address: String
     /// Empty until WebKit reports it, which can be just after `open` answers.
     public let title: String
@@ -100,7 +100,7 @@ public struct WebBlockState: Equatable, Sendable {
 
     public func state(of id: String) -> WebBlockState? {
         guard let block = blocks[id] else { return nil }
-        return WebBlockState(address: WebAddress.origin(block.view.url), title: block.view.title ?? "",
+        return WebBlockState(address: block.address, title: block.view.title ?? "",
                              blockedHost: block.blockedHost, isLoading: block.view.isLoading, isCrashed: block.crashed)
     }
 

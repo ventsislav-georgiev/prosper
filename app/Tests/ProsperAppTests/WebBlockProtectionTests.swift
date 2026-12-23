@@ -171,6 +171,78 @@ import XCTest
         b.closeAll()
     }
 
+    /// What a page may do to get the originals back from the script: traps and getters on Object.prototype, another Object,
+    /// deleting the replacements.
+    func testAPageCannotGetTheOriginalsBack() async throws {
+        let site = WebTestSite(), local = try server(site), proxy = try server(site)
+        site.page("/tricks", #"""
+        <!doctype html><script>
+        const O = Object, OP = Object.prototype, got = [];
+        const traps = ['get', 'set', 'has', 'getPrototypeOf', 'getOwnPropertyDescriptor', 'ownKeys'], own = traps.map(n => Reflect[n]);
+        traps.forEach((n, i) => { OP[n] = function (...a) { got.push(a[0]); return own[i](...a); }; });
+        try { Request.prototype; 'x' in Request; O.getPrototypeOf(Request); O.keys(Request); } finally { traps.forEach(n => { delete OP[n]; }); }
+        OP.__defineGetter__('body', function () { try { this.keepalive = true; } catch {} });
+        const polluted = new Request('/').keepalive;
+        delete OP.body;
+        window.Object = () => 1;
+        const swapped = new Request('/', {keepalive: true}).keepalive;
+        window.Object = O;
+        const same = Request.prototype.constructor === Request;
+        delete window.fetch; delete window.Request;
+        window.tricks = [got.length, polluted, swapped, same, typeof fetch, typeof Request].join();
+        </script>
+        """#)
+        let b = blocks(proxy.proxy), opened = await b.open("a", local.url("/tricks"))
+        XCTAssertEqual(opened, .loaded)
+        let tricks = await js(b.view(for: "a"), "window.tricks")
+        XCTAssertEqual(tricks, "0,false,false,true,undefined,undefined")
+        b.closeAll()
+    }
+
+    /// Never the real clipboard: the calls the script takes away are the row's own stand-ins, put there before the script
+    /// runs, so a script that let one through meets a recorder. In a real block and its control only their type is read.
+    func testThePageHasNoClipboardCalls() async throws {
+        let site = WebTestSite(), local = try server(site), proxy = try server(site)
+        site.page("/standins", """
+        <!doctype html><script>
+        const calls = [];
+        Document.prototype.execCommand = function (n) { calls.push('exec ' + n); return true; };
+        window.Clipboard = class { read() {} readText() {} write() {} writeText() {} };
+        window.fetch = (u, o) => { calls.push('fetch ' + o.keepalive + ' ' + Object.getPrototypeOf(o)); return Promise.resolve(); };
+        if (document.execCommand('standin') !== true) throw 'the real one is still there';
+        </script><script>\(WebPageScript.source)</script><script>
+        if (calls.length === 1) {
+          const said = ['copy', 'CUT', 'Paste', 'pasteAndMatchStyle', 'bold'].map(n => document.execCommand(n));
+          let turn = 0;
+          said.push(document.execCommand({toString() { return turn++ ? 'copy' : 'italic'; }}));
+          navigator.sendBeacon('/beacon', 'x');
+          const left = ['read', 'readText', 'write', 'writeText'].filter(n => n in Clipboard.prototype);
+          window.result = [said.join(), left.join(), calls.join()].join(';');
+        }
+        </script>
+        """)
+        site.page("/types", "<!doctype html><title>types</title>")
+        let types = "[...['read','readText','write','writeText'].map(n=>typeof (navigator.clipboard||{})[n]),/native code/.test(document.execCommand)].join()"
+        let control = UnprotectedPage(proxy: proxy.proxy)
+        control.load(local.url("/standins"))
+        let ran = await until { await self.js(control.view, "window.result") != "undefined" }
+        XCTAssertTrue(ran)
+        let result = await js(control.view, "window.result")
+        XCTAssertEqual(result, "false,false,false,false,true,true;;exec standin,exec bold,exec italic,fetch false null")
+        control.load(local.url("/types"))
+        let ready = await until { control.view.title == "types" && !control.view.isLoading }
+        XCTAssertTrue(ready)
+        let free = await js(control.view, types)
+        XCTAssertEqual(free, "function,function,function,function,true")
+        control.end()
+
+        let b = blocks(proxy.proxy), opened = await b.open("a", local.url("/types"))
+        XCTAssertEqual(opened, .loaded)
+        let guarded = await js(b.view(for: "a"), types)
+        XCTAssertEqual(guarded, "undefined,undefined,undefined,undefined,false")
+        b.closeAll()
+    }
+
     /// A local page may use other local ports and the internet, but shows no internet page in a frame, sends no link ping
     /// and reaches no other name of this Mac.
     func testALocalPageUsesTheInternetButFramesNoneOfIt() async throws {

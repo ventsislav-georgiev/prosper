@@ -2,8 +2,8 @@ import AppKit
 import Network
 import WebKit
 
-/// The web view of one block. It holds its delegate itself: a pane that still shows the view after its WebBlocks is gone
-/// keeps the navigation check too.
+/// The web view of one block. It holds its delegate itself and keeps it until it is freed, also after the block is closed:
+/// a WKWebView without one asks macOS to open what it cannot load in another app (WebKit, NavigationState.mm).
 @MainActor package final class WebBlockView: WKWebView {
     package let guardian: WebBlockGuard
 
@@ -26,11 +26,16 @@ import WebKit
     package let view: WebBlockView
     package private(set) var crashed = false
     package private(set) var blockedHost: String?
+    /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
+    /// server that never answers leaves the old page up under it.
+    private var committed: URL?
 
     private var pending: (@MainActor (WebOpenState) -> Void)?
     private var timeout: Task<Void, Never>?
     /// The load `load` asked for, and the newest one that started since: a page may move on before its first load ends.
     private var asked: WKNavigation?, newest: WKNavigation?
+    /// From `load` until that load starts. view.url is already its address then, also when another page commits.
+    private var isAsking = false
 
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy) {
         self.kind = kind
@@ -57,7 +62,7 @@ import WebKit
     /// Loads `url` and answers after that load, or after `limit`.
     package func load(_ url: URL, within limit: Duration) async -> WebOpenState {
         // Only the fragment differs: the page stays and WebKit reports no load.
-        if let now = view.url, url.fragment != nil, Self.page(now) == Self.page(url) {
+        if let now = shown, url.fragment != nil, Self.page(now) == Self.page(url) {
             view.load(URLRequest(url: url))
             return .loaded
         }
@@ -68,9 +73,20 @@ import WebKit
                 if !Task.isCancelled { self?.settle(.failed("the page did not load in time")) }
             }
             (newest, blockedHost) = (nil, nil)
+            isAsking = true
             asked = view.load(URLRequest(url: url))
             if asked == nil { settle(.failed("the page could not be loaded")) }
         }
+    }
+
+    /// Scheme, host and port of the page on screen; empty before the first commit and after a crash or a close.
+    package var address: String { WebAddress.origin(committed) }
+
+    /// A fragment or pushState move commits nothing and only changes view.url, within the origin. With no load running
+    /// view.url is the page on screen, so it is taken from there.
+    private var shown: URL? {
+        guard committed != nil, !view.isLoading, let now = view.url, WebAddress.origin(now) == address else { return committed }
+        return now
     }
 
     private static func page(_ url: URL) -> Substring { url.absoluteString.prefix { $0 != "#" } }
@@ -84,13 +100,13 @@ import WebKit
         answer?(state)
     }
 
-    /// Ends the page. The rule list stays on the view, in case something still holds it.
+    /// Ends the page. The rule list and the guard, closed from here on, stay on the view: the page runs until the empty one
+    /// replaces it, and something may still hold the view.
     package func close() {
         view.guardian.block = nil
+        committed = nil
         settle(.failed("the block was closed, or opened again"))
         view.stopLoading()
-        view.navigationDelegate = nil
-        view.uiDelegate = nil
         view.removeFromSuperview()
         view.loadHTMLString("", baseURL: nil)   // a view somebody still holds runs no page
     }
@@ -98,8 +114,11 @@ import WebKit
     // MARK: from the guard
 
     func started(_ navigation: WKNavigation?) {
+        if navigation === asked { isAsking = false }
         if newest != nil || navigation === asked { newest = navigation }
     }
+
+    func didCommit() { committed = isAsking ? nil : view.url }
 
     func finished(_ navigation: WKNavigation?) {
         if let newest, navigation === newest { settle(.loaded) }
@@ -121,25 +140,41 @@ import WebKit
 
     func processEnded() {
         crashed = true
+        committed = nil
         settle(.failed("the page crashed"))
     }
 }
 
 /// Answers everything a page can ask of the app. All of it is refused without showing anything, except a load of the
-/// block's own kind.
+/// block's own kind. Closed once the block is gone: then every load but the empty page is cancelled.
 @MainActor package final class WebBlockGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let kind: WebBlockKind
     weak var block: WebBlock?
+    /// Told each answer given while closed; for the tests.
+    package var onClosedAnswer: (@MainActor (_ url: URL?, _ allowed: Bool) -> Void)?
 
     init(kind: WebBlockKind) { self.kind = kind }
 
     // MARK: loads
+
+    private func closedAllows(_ url: URL?, inMainFrame: Bool) -> Bool {
+        let blank = inMainFrame && url?.absoluteString == "about:blank"
+        onClosedAnswer?(url, blank)
+        return blank
+    }
 
     /// Links, forms, scripts, redirects and frames. A page never moves the block to the other kind, and the target is
     /// never handed to another view. Not checked yet: a clicked link to a host that an installed app claims (#2820).
     package func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                          decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let url = action.request.url
+        guard block != nil else {
+            let inMainFrame = action.targetFrame?.isMainFrame == true, allowed = closedAllows(url, inMainFrame: inMainFrame)
+            decisionHandler(allowed ? .allow : .cancel)
+            // The page's own move ended the empty load that was on its way, so the page would run on: load it again.
+            if inMainFrame, !allowed { webView.loadHTMLString("", baseURL: nil) }
+            return
+        }
         if action.shouldPerformDownload { return decisionHandler(.cancel) }
         if let url, action.targetFrame?.isMainFrame == false, WebAddress.isPageMade(url) { return decisionHandler(.allow) }
         guard WebAddress(url).kind == kind else {
@@ -151,12 +186,16 @@ import WebKit
 
     package func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                          decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        guard block != nil else {
+            return decisionHandler(closedAllows(response.response.url, inMainFrame: response.isForMainFrame) ? .allow : .cancel)
+        }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attached = disposition.lowercased().hasPrefix("attachment")
         decisionHandler(response.canShowMIMEType && !attached ? .allow : .cancel)
     }
 
     package func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { block?.started(navigation) }
+    package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { block?.didCommit() }
     package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { block?.finished(navigation) }
     package func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
     package func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { block?.failed(navigation, error) }
