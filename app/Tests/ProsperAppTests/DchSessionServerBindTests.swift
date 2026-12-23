@@ -294,6 +294,8 @@ final class DchSessionServerBindTests: XCTestCase {
         XCTAssertTrue(s.boundAddress == nil)
         let want = "No Tailscale address on this Mac; Remote Terminal starts when Tailscale connects."
         XCTAssertTrue(onMain { s.bindStatus == want }, "\(s.bindStatus ?? "nil")")
+        // Cancelled comes a moment before the port is free, and a bind that fails meanwhile waits the whole backoff.
+        XCTAssertTrue(eventually { !portHeld(port) }, "127.0.0.1 still held")
 
         host.value = "127.0.0.1"
         s.pathChanged()

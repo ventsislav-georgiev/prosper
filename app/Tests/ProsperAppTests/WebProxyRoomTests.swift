@@ -26,6 +26,7 @@ import XCTest
     func testTwelvePagesOfFortyServersAtOnceGetEveryPart() async throws {
         let s = try site(), b = blocks(WebTestProxies(to: s).parts), box = WebBox<WebProxy?>(nil)
         b.startProxy = { box.value = $0; return try await $0.start() }
+        b.loadLimit = .seconds(120)   // the parts count here, not the time: a CI Mac had 209 of them after the usual 20 s
         let opens = (0..<12).map { n in Task { await b.open("b\(n)", "http://page\(n).example.test/?k=\(n)") } }
         for o in opens {
             let state = await o.value
