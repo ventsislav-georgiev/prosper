@@ -39,6 +39,7 @@ package enum WebReaderScript {
       const inputType = get(HTMLInputElement, 'type'), chosen = get(HTMLSelectElement, 'selectedOptions');
       const values = {__proto__: null, input: get(HTMLInputElement, 'value'), textarea: get(HTMLTextAreaElement, 'value'), select: get(HTMLSelectElement, 'value')};
       const labels = {__proto__: null, input: get(HTMLInputElement, 'labels'), textarea: get(HTMLTextAreaElement, 'labels'), select: get(HTMLSelectElement, 'labels')};
+      const controlOf = get(HTMLLabelElement, 'control');
       // No prototype on a table that is looked up by a name the page wrote: <constructor> would be found in it.
       const documents = {__proto__: null, iframe: get(HTMLIFrameElement, 'contentDocument'), frame: get(HTMLFrameElement, 'contentDocument')};
       const of = (root, inDocument, inShadow) => type(root) === 9 ? inDocument(root) : inShadow(root);
@@ -194,7 +195,7 @@ package enum WebReaderScript {
         if (name === 'select') return has(el, 'multiple') ? 'listbox' : 'combobox';
         if (name === 'button') return 'button';
         if (name === 'summary') { const d = parent(el); return d && type(d) === 1 && tag(d) === 'details' && summaryOf(d) === el ? 'button' : ''; }
-        if ((name === 'a' || name === 'svg-a') && (has(el, 'href') || has(el, 'xlink:href'))) return 'link';
+        if ((name === 'a' || name === 'svg-a' || name === 'area') && (has(el, 'href') || has(el, 'xlink:href'))) return 'link';
         if (/^h[1-6]$/.test(name)) return 'heading';
         if (name === 'img') return attr(el, 'alt').trim() ? 'image' : '';
         if (name in documents) return frameDocument(el) ? '' : 'frame';
@@ -220,7 +221,7 @@ package enum WebReaderScript {
         return join(ids.map(id => byID(root, id)).filter(Boolean)) || field(attr(el, 'aria-label'))
           || (labels[name] ? join([...(labels[name](el) ?? [])].slice(0, 10)) : '')
           || (BUTTONS.includes(t) && t !== 'image' ? field(isMasked(el) ? '' : values.input(el)) || {__proto__: null, submit: 'Submit', reset: 'Reset'}[t] || '' : '')
-          || (name === 'img' || t === 'image' ? field(attr(el, 'alt')) : '')
+          || (name === 'img' || name === 'area' || t === 'image' ? field(attr(el, 'alt')) : '')
           || inside || field(attr(el, 'title')) || field(attr(el, 'placeholder'));
       };
 
@@ -362,8 +363,14 @@ package enum WebReaderScript {
         }
       };
 
-      // A control of its own inside another element: a click on it is not a click on that element.
-      const isControl = e => tag(e) in documents || !['', 'heading', 'image', 'clickable'].includes(role(e));
+      // The control a click on this label goes on to.
+      const labelled = e => tag(e) === 'label' ? controlOf(e) : null;
+      // Parts that keep a click for themselves without a role: another document, and the buttons of a player.
+      const keeps = e => ['object', 'embed'].includes(tag(e)) || (['video', 'audio'].includes(tag(e)) && has(e, 'controls'));
+      // A control of its own inside another element: a click on it is not a click on that element. An <option> is not named
+      // here, its <select> is; a disabled button counts like any other, a click on it reaches nothing.
+      const isControl = e => tag(e) in documents || !!labelled(e) || keeps(e) || !['', 'heading', 'image', 'clickable'].includes(role(e));
+      const isClickable = e => role(e) === 'clickable';
       // Some boxes of the text that is the element's own: not in a control or a block inside it.
       const words = el => {
         const out = [];
@@ -400,17 +407,25 @@ package enum WebReaderScript {
           return {state: 'found', kind: kind(el), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
             pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
         };
+        // A label and its control: a click on one is a click on the other. Not for a list or a slider: a label only focuses those.
+        const same = e => [[e, el], [el, e]].some(([label, c]) => labelled(label) === c && !['select', 'other'].includes(kind(c)));
         let over = null, control = null, second = null;
         for (const [r, fx, fy] of points) {
           if (!(r.width > 0 && r.height > 0)) continue;
           const x = r.x + r.width * fx, y = r.y + r.height * fy, there = hit(x, y);
           if (there && chain(there).includes(el)) {
-            const way = chain(there), between = way.slice(0, way.indexOf(el)), inner = between.find(isControl);
-            if (inner) { if (!over) over = control = inner; continue; }
-            if (!between.some(e => role(e) === 'clickable')) return found(x, y);
-            second ??= [x, y];
+            const way = chain(there), between = way.slice(0, way.indexOf(el));
+            const inner = between.find(e => isControl(e) && !same(e)), clickable = between.find(isClickable);
+            if (!inner && !clickable) return found(x, y);
+            // A click on something clickable inside a link or button still does what the link or button does, and wrappers
+            // like that are common. A mere clickable has no action of its own to count on: the inner one may be another.
+            if (!inner && isControl(el)) second ??= [x, y];
+            else if (!over) { over = inner ?? clickable; control = labelled(over) ?? over; }
             continue;
           }
+          // Its label drawn over it, or the other way round.
+          const way = there ? chain(there) : [], twin = way.findIndex(same);
+          if (twin >= 0 && !way.slice(0, twin).some(e => isControl(e) || isClickable(e))) { second ??= [x, y]; continue; }
           if (there && !around.includes(there)) over ??= there;
         }
         if (second) return found(...second);

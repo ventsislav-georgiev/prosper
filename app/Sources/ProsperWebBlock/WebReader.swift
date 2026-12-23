@@ -39,7 +39,8 @@ package enum WebElementKind: String, Codable, Sendable {
 }
 
 package enum WebLocation: Equatable, Sendable {
-    /// Both in the view's coordinates. `point` hits the element or something inside it; the middle of `rect` may not.
+    /// Both in the view's coordinates. `point` hits the element, something inside it, or the label or control that
+    /// belongs to it; the middle of `rect` may not.
     case found(rect: CGRect, point: CGPoint, kind: WebElementKind)
     case replaced
     case covered(role: String, label: String)

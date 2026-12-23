@@ -197,6 +197,65 @@ import XCTest
         XCTAssertEqual(own.kind, .button)
     }
 
+    /// What a click at the point does: `did` notes each action that ran. "found: card" is the card's own action and no other.
+    func testWhatAClickAtThePointDoes() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html("<p>in it</p>"))
+        let all = "style='position:absolute;box-sizing:border-box;margin:0;left:0;top:0;width:100%;height:100%'"
+        let middle = "style='position:absolute;left:100px;top:25px;width:100px;height:50px'"
+        // Only a link's own action is called off: called off by a card or a part, a label would not reach its control.
+        func act(_ name: String) -> String { "onclick=\"\(["link", "area"].contains(name) ? "return " : "")did('\(name)')\"" }
+        func box(_ id: String, _ more: String = "") -> String { "<input type=checkbox id=\(id) onchange=\"did('box')\" \(more)>" }
+        func card(_ inside: String) -> String { "<div \(act("card")) aria-label=X \(all)>\(inside)</div>" }
+        let rows: [(String, String)] = [
+            // A label inside a card.
+            (card(box("a1") + "<label for=a1 \(middle)>Delete</label>"), "found: card"),
+            (card(box("a2") + "<label for=a2 \(all)>Delete</label>"), "covered: checkbox Delete"),
+            (card("<label \(all)>\(box("a3"))Keep</label>"), "covered: checkbox Keep"),
+            (card("<label for=none \(all)>Plain</label>"), "found: card"),
+            // The control, where its label is drawn over it or in it.
+            (box("b1", "aria-label=X") + "<label for=b1 \(all)>Over</label>", "found: box"),
+            ("<label>\(box("b2", "aria-label=X"))<span \(all)></span></label>", "found: box"),
+            ("<select id=b3 aria-label=X><option>1</select><label for=b3 \(all)>Size</label>", "covered: other Size"),
+            (box("b4", "aria-label=X") + "<label for=b4 \(all)><a href='#' \(act("link")) \(all)>Terms</a></label>", "covered: link Terms"),
+            ("<button id=b5 aria-label=X \(act("button")) \(all)><label for=b5 \(all)>In</label></button>", "found: button"),
+            // The label itself.
+            (box("c1") + "<label for=c1 style='display:block'>X</label>", "found: box"),
+            ("<label \(all)>X\(box("c2", all.replacingOccurrences(of: "style='", with: "style='opacity:0;")))</label>", "found: box"),
+            ("<label for=c3 \(all)>X<span \(act("inner")) \(all)></span></label>" + box("c3", "style='position:absolute;left:310px'"), "found: box inner"),
+            // Something clickable inside.
+            (card("<div \(act("inner")) \(all)>Remove</div>"), "covered: clickable Remove"),
+            (card("<div \(act("inner")) \(middle)>Remove</div>"), "found: card"),
+            ("<div \(all)>X<div \(act("inner")) aria-label=Over \(all)></div></div>", "covered: clickable Over"),
+            ("<a href='#' aria-label=X \(act("link")) \(all)><span onclick=\"did('inner')\" \(all)>Go</span></a>", "found: inner link"),
+            // Other parts that keep the click.
+            (card("<img usemap='#m' width=300 height=100 style='display:block'><map name=m><area shape=rect coords='0,0,300,100' href='#' alt=Map \(act("area"))></map>"), "covered: link Map"),
+            (card("<video controls aria-label=Film \(all)></video>"), "covered: other Film"),
+            (card("<video \(all)></video>"), "found: card"),
+            (card("<audio controls aria-label=Song \(all)></audio>"), "covered: other Song"),
+            (card("<object type='text/html' data=/inner aria-label=Doc \(all)></object>"), "covered: other Doc"),
+            (card("<embed type='text/html' src=/inner aria-label=Part \(all)>"), "covered: other Part"),
+            (card("<details><summary \(all)>More</summary></details>"), "covered: button More"),
+            (card("<button disabled \(all)>Off</button>"), "covered: button Off"),
+            (card("<div contenteditable aria-label=Note \(all)></div>"), "covered: textbox Note"),
+        ]
+        let p = try await page("<script>let done=new Set();const did=n=>{done.add(n);return false}</script>" + rows.enumerated().map {
+            "<div style='position:relative;width:300px;height:100px'>\($0.element.0.replacingOccurrences(of: "=X", with: "=x\($0.offset)").replacingOccurrences(of: ">X", with: ">x\($0.offset)"))</div>"
+        }.joined(), site: site)
+        let s = try await taken(p, max: 2000)
+        for (i, row) in rows.enumerated() {
+            guard let ref = s.nodes.first(where: { $0.label == "x\(i)" || $0.text == "x\(i)" })?.ref else { XCTFail("not listed: \(row.0)"); continue }
+            let got: String
+            switch await p.reader.locate(ref) {
+            case .found(_, let q, _):
+                got = "found: " + (await js(p.view, "(()=>{done.clear();document.elementFromPoint(\(q.x),\(q.y)).click();return [...done].sort().join(' ')})()"))
+            case .covered(let role, let label): got = "covered: \(role) \(label)"
+            case let other: got = "\(other)"
+            }
+            XCTAssertEqual(got, row.1, row.0)
+        }
+    }
+
     func testCoveredPartlyCoveredAndHidden() async throws {
         let p = try await page(Self.button)
         let b = try ref(try await taken(p), "B")

@@ -19,12 +19,23 @@
   {"name": "turned_frame_trusted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "around.slice(frame).some(turns)", "new": "around.slice(frame).some(() => false)", "expect": "killed"},
   {"name": "only_the_frame_itself_is_looked_at", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "around.slice(frame).some(turns)", "new": "around.slice(frame, frame + 1).some(turns)", "expect": "killed"},
   {"name": "rotate_property_ignored", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const unturned = s.rotate === 'none' ||", "new": "const unturned = true ||", "expect": "killed"},
-  {"name": "control_inside_is_clicked", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "inner = between.find(isControl);", "new": "inner = null;", "expect": "killed"},
-  {"name": "clickable_inside_is_as_good", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!between.some(e => role(e) === 'clickable')) return found(x, y);", "new": "return found(x, y);", "expect": "killed"},
+  {"name": "control_inside_is_clicked", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "inner = between.find(e => isControl(e) && !same(e))", "new": "inner = null", "expect": "killed"},
+  {"name": "clickable_inside_is_as_good", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!inner && !clickable) return found(x, y);", "new": "if (!inner) return found(x, y);", "expect": "killed"},
   {"name": "text_boxes_not_tried", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "done: () => out.length >= 6,", "new": "done: () => true,", "expect": "killed"},
   {"name": "masked_field_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "passwords.has(el) || isMasked(el)", "new": "passwords.has(el)", "expect": "killed"},
   {"name": "masked_text_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (stack.at(-1).seen.masked) on.masked?.();", "new": "if (false) on.masked?.();", "expect": "killed"},
   {"name": "switched_password_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "passwords.has(el) || isMasked(el)", "new": "isMasked(el)", "expect": "killed"},
-  {"name": "table_with_a_prototype", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const documents = {__proto__: null, ", "new": "const documents = {", "expect": "killed"}
+  {"name": "table_with_a_prototype", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const documents = {__proto__: null, ", "new": "const documents = {", "expect": "killed"},
+  {"name": "label_not_counted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "|| !!labelled(e) || keeps(e)", "new": "|| keeps(e)", "expect": "killed"},
+  {"name": "own_label_in_the_way", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "isControl(e) && !same(e))", "new": "isControl(e))", "expect": "killed"},
+  {"name": "label_drawn_over_its_control_refused", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (twin >= 0 && ", "new": "if (false && ", "expect": "killed"},
+  {"name": "label_of_a_list_is_enough", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": " && !['select', 'other'].includes(kind(c))", "new": "", "expect": "killed"},
+  {"name": "link_in_the_label_not_seen", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "!way.slice(0, twin).some(e => isControl(e) || isClickable(e))", "new": "true", "expect": "killed"},
+  {"name": "clickable_filled_by_a_clickable_found", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!inner && isControl(el)) second", "new": "if (!inner) second", "expect": "killed"},
+  {"name": "link_filled_by_a_clickable_refused", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!inner && isControl(el)) second", "new": "if (false) second", "expect": "killed"},
+  {"name": "covered_names_the_label_not_its_control", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "control = labelled(over) ?? over;", "new": "control = over;", "expect": "killed"},
+  {"name": "other_document_or_player_not_counted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "!!labelled(e) || keeps(e) ||", "new": "!!labelled(e) ||", "expect": "killed"},
+  {"name": "player_without_buttons_counted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": " && has(e, 'controls'))", "new": ")", "expect": "killed"},
+  {"name": "image_map_not_counted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "|| name === 'svg-a' || name === 'area')", "new": "|| name === 'svg-a')", "expect": "killed"}
  ]
 }
