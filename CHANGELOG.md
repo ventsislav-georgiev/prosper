@@ -37,6 +37,7 @@ tag from the now-released section and put it on the new top draft.
   question a later dch names, waits for you: Always allow leaves it alone. Needs dch 1.296.0 or later. (#2817)
 - A queued agent restart says when a restart ahead of it was suspended ("Queued, a restart ahead was suspended…"). Select
   the session to see which one, so you know what to continue or end. Needs dch 1.296.0 or later. (#2818, #2822)
+- Bundled dch is 1.296.0. A restarted or resumed Claude session keeps the effort it last ran at. (#2786)
 
 ## v2.208.0
 
