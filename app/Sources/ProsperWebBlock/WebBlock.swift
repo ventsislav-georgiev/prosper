@@ -85,9 +85,10 @@ import WebKit
     }
 }
 
-/// #2793: one open block: a view, its store and the state the pane shows. Its kind never changes.
+/// #2793: one open block: a view, its store and the state the pane shows. Its kind and `isStrict` never change.
 @MainActor package final class WebBlock {
     package let kind: WebBlockKind
+    package let isStrict: Bool
     package let view: WebBlockView
     package private(set) var crashed = false
     package private(set) var blockedHost: String?
@@ -102,24 +103,28 @@ import WebKit
     /// From `load` until that load starts. view.url is already its address then, also when another page commits.
     private var isAsking = false
 
-    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy) {
-        self.kind = kind
+    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool = false) {
+        (self.kind, isStrict) = (kind, strict)
         let guardian = WebBlockGuard(kind: kind)
-        view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy))
+        view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         guardian.block = self
     }
 
-    package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy) -> WKWebViewConfiguration {
+    package static func configuration(rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool) -> WKWebViewConfiguration {
         let store = WKWebsiteDataStore.nonPersistent()
         store.proxyConfigurations = [proxy.configuration]
         let c = WKWebViewConfiguration()
         c.websiteDataStore = store
         c.userContentController.add(rules)
         c.userContentController.addUserScript(WebPageScript.userScript())
+        // Only ever turned on: it is on already when the person has Lockdown Mode on for the whole Mac.
+        if strict { c.defaultWebpagePreferences.isLockdownModeEnabled = true }
         c.allowsAirPlayForMediaPlayback = false
         c.mediaTypesRequiringUserActionForPlayback = .audio
         c.preferences.isElementFullscreenEnabled = false
         // On by default on macOS: a frame could then click its own _blank or _top link, unasked, and move the whole block.
+        // A frame can still move the whole block with `top.location = …`, as in every browser: refusing that would break
+        // sign-in frames, and the policy call does not say whether there was a click (measured by QA).
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         // The first load runs before a pane shows the view; the default would stop a page that is in no window.
         c.preferences.inactiveSchedulingPolicy = .throttle

@@ -30,7 +30,7 @@ import XCTest
         XCTAssertEqual([here, there], [.loaded, .loaded])
         let named = await titled(b, "a", "one")
         XCTAssertTrue(named)
-        XCTAssertEqual(b.state(of: "a"), WebBlockState(address: local.url(""), title: "one", blockedHost: nil, isLoading: false, isCrashed: false))
+        XCTAssertEqual(b.state(of: "a"), WebBlockState(address: local.url(""), title: "one", blockedHost: nil, isLoading: false, isCrashed: false, isStrict: false))
         XCTAssertEqual(b.state(of: "b")?.address, Self.internet)
         XCTAssertEqual(proxy.requests.filter { $0.path == "/two" }.map(\.host), ["page.example.test:80"], "the internet page came through the proxy")
         XCTAssertEqual(proxy.saw("/one"), 0, "the local one did not")

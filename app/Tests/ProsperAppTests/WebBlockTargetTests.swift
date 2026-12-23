@@ -7,13 +7,13 @@ final class WebBlockTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let files = ["WebAddress.swift", "WebBlock.swift", "WebBlocks.swift", "WebInput.swift", "WebInputGuards.swift",
                                 "WebPageScript.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
-                                "WebReader.swift", "WebReaderScript.swift", "WebRules.swift"]
+                                "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebStrictCheck.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
             "struct WebBlockProxy", "let endpoint", "init",
             "enum WebOpenState",
-            "struct WebBlockState", "let address", "let title", "let blockedHost", "let isLoading", "let isCrashed",
+            "struct WebBlockState", "let address", "let title", "let blockedHost", "let isLoading", "let isCrashed", "let isStrict",
             "class WebBlocks", "init", "func open", "func view", "func state", "func close", "func closeAll",
         ],
     ]
