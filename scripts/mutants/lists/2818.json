@@ -1,0 +1,10 @@
+{
+ "entry": 2818,
+ "filter": "AgentIslandRestartQueueTests|ControlSessionsEditTests|AgentIslandControlsTests/testALaterQueuedLineReplacesTheRowsTextBothWays",
+ "mutants": [
+  {"name": "odd_holders_drop_the_line", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "let holders = try? c.decodeIfPresent([Holder?].self", "new": "let holders = try c.decodeIfPresent([Holder?].self", "expect": "killed"},
+  {"name": "suspended_text_never_said", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "if p == queuedPhase, o.holderSuspended { return queuedSuspendedText }", "new": "if p == queuedPhase, o.holderSuspended, p.isEmpty { return queuedSuspendedText }", "expect": "killed"},
+  {"name": "suspended_text_not_a_running_text", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "firstSendingText, queuedSuspendedText])", "new": "firstSendingText])", "expect": "killed"},
+  {"name": "second_queued_line_ends_the_wait", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift", "old": "                job.waiting.insert(o.name)\n", "new": "                if !job.waiting.insert(o.name).inserted { job.waiting.remove(o.name) }\n", "expect": "killed"}
+ ]
+}

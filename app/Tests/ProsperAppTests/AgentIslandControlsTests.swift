@@ -3029,6 +3029,58 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertNotNil(store.actions[row.session.key], "a history read keeps a live row's result")
     }
 
+    /// One dch run that prints a line each time the test says so, and ends at `release`.
+    private final class Feed: @unchecked Sendable {
+        let launched = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var write: (@Sendable (Data) -> Void)?, out = Data()
+        func runner() -> DchActionRunner {
+            DchActionRunner(launch: { _, _, _, _, onPid, onOutput in
+                self.lock.withLock { self.write = onOutput }
+                onPid(4244)
+                self.launched.signal()
+                _ = self.release.wait(timeout: .now() + 30)   // only a broken test runs into this
+                return (0, self.lock.withLock { self.out })
+            }, signal: { _ in })
+        }
+        func say(_ line: String) {
+            let data = Data((line + "\n").utf8)
+            let write = lock.withLock { () -> (@Sendable (Data) -> Void)? in
+                out.append(data)
+                return self.write
+            }
+            write?(data)
+        }
+    }
+
+    /// dch 1.296.0: a later "queued" line replaces the row's text, in both directions, on a row's Restart and on a
+    /// Restart all, whose end clears it.
+    @MainActor
+    func testALaterQueuedLineReplacesTheRowsTextBothWays() throws {
+        let behind = "Queued, a restart ahead was suspended\u{2026}"
+        for all in [false, true] {
+            let feed = Feed(), a = session("a", version: "1.24.1")
+            let c = opened(FakeProc(), [a])
+            c.runner = feed.runner()
+            let store = try XCTUnwrap(c.store)
+            if all {
+                c.askRestartAll()
+                c.confirmRestartAll(true)
+            } else {
+                c.restart(a)
+            }
+            XCTAssertEqual(feed.launched.wait(timeout: .now() + 5), .success)
+            for (suspended, text) in [(false, "Queued\u{2026}"), (true, behind), (false, "Queued\u{2026}"), (true, behind)] {
+                feed.say(#"{"name":"a","phase":"queued","holders":[{"name":"api","pid":7,"suspended":\#(suspended)}]}"#)
+                settle(c) { store.actions[a.key] == text }
+                XCTAssertEqual(store.actions[a.key], text, all ? "Restart all" : "Restart")
+            }
+            feed.release.signal()
+            settle(c) { store.actions[a.key] != behind }
+            XCTAssertTrue(store.actions[a.key] != behind, "cleared when the job ends: \(all ? "Restart all" : "Restart")")
+        }
+    }
+
     /// Restart all only asks; Cancel runs nothing and drops the line.
     @MainActor
     func testRestartAllAsksFirstAndCancelRunsNothing() throws {

@@ -293,7 +293,7 @@ enum ControlRefusal {
     static let notInFront = "not_in_front"
 
     /// The running texts of a relaunch: the session's Claude is on its way back up, or waits its turn for it (Queued).
-    static let relaunchTexts: Set<String> = [AgentIsland.restartingText, "Queued\u{2026}", "Relaunching\u{2026}", AgentIsland.resumingText,
+    static let relaunchTexts: Set<String> = [AgentIsland.restartingText, "Queued\u{2026}", AgentIsland.queuedSuspendedText, "Relaunching\u{2026}", AgentIsland.resumingText,
                                              "Starting\u{2026}"]
 
     /// A row lock's code (`lock` is one of AgentIsland.runningTexts, AgentWindowControls.lock's answer).

@@ -148,6 +148,7 @@ extension AgentWindowD1Tests {
         let ending = "Ending\u{2026}", exiting = "Exiting\u{2026}", pausing = "Pausing\u{2026}", queued = "Queued\u{2026}", sending = "Sending\u{2026}"
         let starting = "Starting\u{2026}", stopping = "Stopping\u{2026}", preparing = "Preparing\u{2026}", restarting = "Restarting\u{2026}", resuming = "Resuming\u{2026}"
         let needs = "Needs input"
+        let behind = "Queued, a restart ahead was suspended\u{2026}"   // the longest state text: cut wherever "first" is, and more
         let drops: [Int: [CGFloat: Set<String>]] = [
             999: [0.7: all.subtracting(calm).subtracting(["Working", ending, exiting]),
                   0.85: all.subtracting(calm).subtracting(["Working", ending, exiting, pausing, queued]),
@@ -157,11 +158,11 @@ extension AgentWindowD1Tests {
         ]
         // The cells drawn cut, per (digits as printed, scale): the last step's unrounded ideal is over rowColumn.
         let cuts: [String: [CGFloat: Set<String>]] = [
-            "999": [0.7: [first], 0.85: [first], 1.0: [first]],
-            "9999": [0.7: [needs, relaunching, first], 0.85: [relaunching, first], 1.0: [first]],
-            "99999": [0.7: [needs, pausing, queued, preparing, relaunching, restarting, resuming, sending, starting, stopping, first],
-                      0.85: [needs, preparing, relaunching, restarting, resuming, stopping, first],
-                      1.0: [needs, preparing, relaunching, restarting, resuming, first]],
+            "999": [0.7: [first, behind], 0.85: [first, behind], 1.0: [first, behind]],
+            "9999": [0.7: [needs, relaunching, first, behind], 0.85: [relaunching, first, behind], 1.0: [first, behind]],
+            "99999": [0.7: [needs, pausing, queued, preparing, relaunching, restarting, resuming, sending, starting, stopping, first, behind],
+                      0.85: [needs, preparing, relaunching, restarting, resuming, stopping, first, behind],
+                      1.0: [needs, preparing, relaunching, restarting, resuming, first, behind]],
             "99999+": [0.7: all.subtracting(calm), 0.85: all.subtracting(calm), 1.0: all.subtracting(calm).subtracting(["Working", exiting])],
         ]
         let cut = Set(cuts.flatMap { digits, byScale in byScale.flatMap { scale, s in s.map { "\($0) \(digits) \(scale)" } } })

@@ -92,9 +92,11 @@ struct DchJSONLine: Decodable, Equatable, Sendable {
     var running: Bool?
     /// #1993: dch 1.177.0's "agent" on a --stop/--restart --include-agents final: "claude", "codex" or nil (null, older dch).
     var agent: String?
+    /// dch 1.296.0's "holders" of a "queued" phase: one of the restarts waited for is suspended. Nothing else of it is kept.
+    var holderSuspended = false
 
     enum CodingKeys: String, CodingKey {
-        case name, phase, result, reason, detail, running, agent
+        case name, phase, result, reason, detail, running, agent, holders
         case revivedAs = "as", sessionID = "session_id"
     }
 
@@ -109,6 +111,15 @@ struct DchJSONLine: Decodable, Equatable, Sendable {
 }
 
 extension DchJSONLine {
+    /// One entry of "holders": not an object, or a "suspended" that is no bool, reads as not suspended.
+    private struct Holder: Decodable {
+        enum CodingKeys: String, CodingKey { case suspended }
+        let suspended: Bool
+        init(from decoder: Decoder) {
+            suspended = (try? decoder.container(keyedBy: CodingKeys.self).decode(Bool.self, forKey: .suspended)) ?? false
+        }
+    }
+
     /// The synthesized decode, except that a "running" of another type is nil instead of dropping the line.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -121,6 +132,8 @@ extension DchJSONLine {
         sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
         running = try? c.decodeIfPresent(Bool.self, forKey: .running)
         agent = try? c.decodeIfPresent(String.self, forKey: .agent)
+        let holders = try? c.decodeIfPresent([Holder?].self, forKey: .holders)
+        holderSuspended = holders?.contains { $0?.suspended == true } == true
     }
 }
 
@@ -678,8 +691,11 @@ extension AgentIsland {
     /// A phase as a row's running text: "Preparing…" (#2802: dch waits on a new claude binary's first launch), "Pausing…",
     /// "Queued…" (#2812: dch 1.294.0 holds the paused agent until fewer others relaunch, however long that takes),
     /// "Exiting…", "Relaunching…", "Resuming…", "Starting…", "Ending…"; nil for a result or the master pass.
+    /// A "queued" with a suspended holder (dch 1.296.0) says so: the person has to act on that one. dch prints no line
+    /// when it is continued, so the text says "was".
     static func phaseText(_ o: DchJSONLine) -> String? {
         guard o.isPhase, let p = o.phase, phaseWords.contains(p) else { return nil }
+        if p == queuedPhase, o.holderSuspended { return queuedSuspendedText }
         return p.prefix(1).uppercased() + p.dropFirst() + "…"
     }
 
@@ -687,11 +703,12 @@ extension AgentIsland {
 
     /// #2812: dch's phase of a paused agent that waits its turn; DchActionRunner's limits read it too.
     static let queuedPhase = "queued"
+    static let queuedSuspendedText = "Queued, a restart ahead was suspended\u{2026}"
 
     /// The texts a row shows while a job runs; a dir job clears any left when it ends.
     static var runningTexts: Set<String> {
         Set(phaseWords.map { $0.prefix(1).uppercased() + $0.dropFirst() + "\u{2026}" }
-            + [restartingText, stoppingText, resumingText, sendingText, firstSendingText])
+            + [restartingText, stoppingText, resumingText, sendingText, firstSendingText, queuedSuspendedText])
     }
 
     /// #847 D2.1: a new session's row while the controller types its first message (the window's composer locks).

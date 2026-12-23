@@ -90,6 +90,62 @@ final class AgentIslandRestartQueueTests: XCTestCase {
         }
     }
 
+    private static let behind = "Queued, a restart ahead was suspended\u{2026}"
+
+    /// A "queued" line with `holders` as written (nil: no key).
+    private static func queued(_ holders: String?) -> String {
+        #"{"name":"api","phase":"queued""# + (holders.map { #","holders":\#($0)"# } ?? "") + "}"
+    }
+
+    /// dch 1.296.0's "holders": only a `"suspended":true` counts, and no value of the key drops the line.
+    func testOnlyASuspendedHolderChangesTheText() throws {
+        let yes = #"{"name":"api-qa","pid":7,"suspended":true}"#, no = #"{"name":"api-b","pid":8,"suspended":false}"#
+        let rows: [(String?, Bool)] = [
+            (nil, false), ("[]", false), ("[\(yes)]", true), ("[\(no)]", false), ("[\(yes),\(no)]", true), ("[\(no),\(yes)]", true),
+            ("null", false), ("true", false), (#""api""#, false), ("7", false), (yes, false),
+            ("[1]", false), (#"["api"]"#, false), ("[null]", false), ("[[]]", false), ("[{}]", false),
+            (#"[{"suspended":"true"}]"#, false), (#"[{"suspended":1}]"#, false), (#"[{"suspended":null}]"#, false),
+            ("[1,null,{},\(yes)]", true), (#"[{"name":7,"pid":"x","suspended":true}]"#, true),
+        ]
+        for (holders, suspended) in rows {
+            let why = holders ?? "no key"
+            let o = try XCTUnwrap(AgentIsland.jsonLine(Self.queued(holders)), why)
+            XCTAssertEqual(o.name, "api", why)
+            XCTAssertEqual(o.holderSuspended, suspended, why)
+            XCTAssertEqual(AgentIsland.phaseText(o), suspended ? Self.behind : "Queued\u{2026}", why)
+        }
+        var other = DchJSONLine(name: "api", phase: "pausing")
+        other.holderSuspended = true
+        XCTAssertEqual(AgentIsland.phaseText(other), "Pausing\u{2026}", "only the queued phase reads it")
+    }
+
+    /// The new text is in every set "Queued\u{2026}" is in, through the functions the app calls.
+    func testTheSuspendedTextActsAsQueued() {
+        for text in ["Queued\u{2026}", Self.behind] {
+            XCTAssertTrue(AgentIsland.runningTexts.contains(text), text)
+            XCTAssertEqual(AgentWindowControls.lock(text), text)
+            XCTAssertEqual(ControlRefusal.code(lock: text), "relaunching", text)
+            XCTAssertEqual(ControlRefusal.code(for: AgentWindowControls.lockPlaceholder(text)), "relaunching", text)
+        }
+        XCTAssertEqual(AgentWindowControls.lockPlaceholder(Self.behind), "Queued, a restart ahead was suspended: wait for it to finish")
+    }
+
+    /// dch prints "queued" a second time when a holder is suspended during the wait: one wait still, ended by one line.
+    func testASecondQueuedLineIsOneMoreLineOfTheSameWait() {
+        let p = Proc(), runner = p.start(bound: bound, ceiling: bound, queuedCeiling: bound * 40)
+        p.say(raw: Self.queued("[]") + "\n")
+        p.say(raw: Self.queued(#"[{"name":"api-qa","pid":7,"suspended":true}]"#) + "\n")
+        pastTheBound()
+        XCTAssertEqual(p.sent, [], "neither the idle bound nor the short ceiling runs")
+        XCTAssertTrue(runner.isBusy(p.key))
+        let t = Date()
+        p.phase("api", "exiting")
+        cancelledOnce(p, since: t, "one line ends both")
+        p.exit(1)
+        XCTAssertEqual(p.done.wait(timeout: .now() + 5), .success)
+        XCTAssertFalse(runner.isBusy(p.key))
+    }
+
     /// Queued, relaunched, done: nothing is cancelled and the result is whole.
     func testAQueuedRestartFinishesUncancelled() {
         let p = Proc(), runner = p.start(bound: bound)

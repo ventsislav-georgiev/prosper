@@ -185,7 +185,8 @@ final class ControlSessionsEditTests: XCTestCase {
         }
     }
 
-    static let relaunchTexts = ["Restarting\u{2026}", "Queued\u{2026}", "Relaunching\u{2026}", "Resuming\u{2026}", "Starting\u{2026}"]
+    static let relaunchTexts = ["Restarting\u{2026}", "Queued\u{2026}", "Relaunching\u{2026}", "Resuming\u{2026}", "Starting\u{2026}",
+                                "Queued, a restart ahead was suspended\u{2026}"]
     static let busyTexts = ["Preparing\u{2026}", "Pausing\u{2026}", "Exiting\u{2026}", "Stopping\u{2026}", "Ending\u{2026}", "Sending\u{2026}",
                             "Sending first message\u{2026}"]
 

@@ -35,6 +35,8 @@ tag from the now-released section and put it on the new top draft.
   time. (#2815, #2816)
 - A session on Claude Code's "Resume from summary" menu says "Resume from summary?" on its row. That menu, and any startup
   question a later dch names, waits for you: Always allow leaves it alone. Needs dch 1.296.0 or later. (#2817)
+- A queued agent restart says when a restart ahead of it was suspended ("Queued, a restart ahead was suspended…"), so you
+  know to continue or end that one. Needs dch 1.296.0 or later. (#2818)
 
 ## v2.208.0
 
