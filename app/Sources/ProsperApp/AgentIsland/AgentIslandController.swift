@@ -99,6 +99,8 @@ final class AgentIslandController {
             ? DistributedNotificationCenter.default() : NSWorkspace.shared.notificationCenter
     }
     static let testScreenCenter = NotificationCenter()
+    /// #2808 seam: the screen when the island starts observing it (a visible one under XCTest).
+    var screenNow: @MainActor () -> ScreenGate = { ScreenGate.atStart() }
     private(set) var screen = ScreenGate()
     /// #768: the newest list when only its activity moved while collapsed or
     /// unseen: published, but not in the store until the island opens or shows again.
@@ -349,6 +351,7 @@ final class AgentIslandController {
                     MainActor.assumeIsolated { self?.screenChanged(event) }
                 }, c))
             }
+            screen = screenNow()   // #2808: after the observers, before feed.start takes `hidden`
         }
         guard timer == nil, let geometry = currentGeometry() else { return }
         store = AgentIslandStore(geometry: geometry, details: EngineSettings.current.agentIslandRowDetails,
@@ -2844,7 +2847,7 @@ final class AgentIslandController {
         sleepObservers = []
         panelPlaced = nil
         deferred = nil
-        screen = ScreenGate()
+        screen = ScreenGate()   // nothing observes it now, so it must not keep a lock; reload() reads it again (#2808)
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil

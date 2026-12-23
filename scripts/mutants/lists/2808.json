@@ -1,0 +1,125 @@
+{
+ "entry": 2808,
+ "filter": "ScreenGateStartTests",
+ "mutants": [
+  {
+   "name": "locked-key-ignored",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "screenLocked: session?[\"CGSSessionScreenIsLocked\"] as? Bool ?? false)",
+   "new": "screenLocked: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "no-key-reads-locked",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "as? Bool ?? false)",
+   "new": "as? Bool ?? true)",
+   "expect": "killed"
+  },
+  {
+   "name": "asleep-ignored",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "ScreenGate(displayAsleep: displayAsleep, screenLocked: session",
+   "new": "ScreenGate(displayAsleep: false, screenLocked: session",
+   "expect": "killed"
+  },
+  {
+   "name": "app-default-stays-visible",
+   "file": "app/Sources/ProsperClipboard/ScreenGate.swift",
+   "old": "underTest ? ScreenGate() : read()",
+   "new": "ScreenGate()",
+   "expect": "killed"
+  },
+  {
+   "name": "clipboard-does-not-read",
+   "file": "app/Sources/ProsperClipboard/ClipboardMonitor.swift",
+   "old": "        screen = screenNow()   // #2808: after the observers, before start() asks applyPause\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "clipboard-reads-before-observing",
+   "file": "app/Sources/ProsperClipboard/ClipboardMonitor.swift",
+   "old": "        self.captureQueue = captureQueue\n        for (name, event) in ScreenGate.notifications {\n            let center = ScreenGate.center(for: event) == .distributed ? distributedCenter : workspaceCenter\n            sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }\n            })\n        }\n        screen = screenNow()   // #2808: after the observers, before start() asks applyPause\n",
+   "new": "        self.captureQueue = captureQueue\n        screen = screenNow()\n        for (name, event) in ScreenGate.notifications {\n            let center = ScreenGate.center(for: event) == .distributed ? distributedCenter : workspaceCenter\n            sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }\n            })\n        }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "clipboard-default-visible",
+   "file": "app/Sources/ProsperClipboard/ClipboardMonitor.swift",
+   "old": "{ ScreenGate.atStart() }",
+   "new": "{ ScreenGate() }",
+   "expect": "killed"
+  },
+  {
+   "name": "stats-does-not-read",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsController.swift",
+   "old": "        screen = screenNow()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "stats-reads-before-observing",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsController.swift",
+   "old": "        for (name, event) in ScreenGate.notifications {\n            sleepObservers.append(screenCenter(event).addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }\n            })\n        }\n        screen = screenNow()\n",
+   "new": "        screen = screenNow()\n        for (name, event) in ScreenGate.notifications {\n            sleepObservers.append(screenCenter(event).addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }\n            })\n        }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "stats-default-visible",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsController.swift",
+   "old": "{ ScreenGate.atStart() }",
+   "new": "{ ScreenGate() }",
+   "expect": "killed"
+  },
+  {
+   "name": "stats-poller-built-unpaused",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsController.swift",
+   "old": "p.start(paused: screenHidden)",
+   "new": "p.start()",
+   "expect": "killed"
+  },
+  {
+   "name": "poller-start-ignores-paused",
+   "file": "app/Sources/StatsCore/StatsPoller.swift",
+   "old": "            guard !paused else { return }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "island-does-not-read",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            screen = screenNow()   // #2808: after the observers, before feed.start takes `hidden`\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "island-reads-before-observing",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            for (name, event) in ScreenGate.notifications {\n                let c = screenCenter(event)\n                sleepObservers.append((c.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                    MainActor.assumeIsolated { self?.screenChanged(event) }\n                }, c))\n            }\n            screen = screenNow()   // #2808: after the observers, before feed.start takes `hidden`\n",
+   "new": "            screen = screenNow()\n            for (name, event) in ScreenGate.notifications {\n                let c = screenCenter(event)\n                sleepObservers.append((c.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in\n                    MainActor.assumeIsolated { self?.screenChanged(event) }\n                }, c))\n            }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "island-default-visible",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "{ ScreenGate.atStart() }",
+   "new": "{ ScreenGate() }",
+   "expect": "killed"
+  },
+  {
+   "name": "island-feed-starts-visible",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "feed.start(makePoller(), hidden: screen.hidden,",
+   "new": "feed.start(makePoller(), hidden: false,",
+   "expect": "killed"
+  },
+  {
+   "name": "island-off-keeps-the-lock",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        screen = ScreenGate()   // nothing observes it now, so it must not keep a lock; reload() reads it again (#2808)\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

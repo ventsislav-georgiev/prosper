@@ -24,6 +24,29 @@ package struct ScreenGate: Equatable {
         self.screenLocked = screenLocked
     }
 
+    /// #2808: the screen as it is now, for a class that starts observing: the notifications only tell what changes
+    /// later. Two reads of window-server state; neither needs a permission or shows a prompt. A Mac with no display is not
+    /// asleep: no wake would ever clear it.
+    package static func current() -> ScreenGate {
+        let display = CGMainDisplayID()
+        return reading(session: CGSessionCopyCurrentDictionary() as? [String: Any],
+                       displayAsleep: display != kCGNullDirectDisplay && CGDisplayIsAsleep(display) != 0)
+    }
+
+    /// The gate from the raw values. No session dictionary, or one without the key (macOS leaves it out while
+    /// unlocked), is not locked.
+    package static func reading(session: [String: Any]?, displayAsleep: Bool) -> ScreenGate {
+        ScreenGate(displayAsleep: displayAsleep, screenLocked: session?["CGSSessionScreenIsLocked"] as? Bool ?? false)
+    }
+
+    /// What each observing class reads by default: `current()` in the app, a visible screen under XCTest (the suite also
+    /// runs on a locked Mac). Read it after the observers are registered, in the same main-thread turn: a change before
+    /// the read is in it, a later one arrives as its notification.
+    package static func atStart(underTest: Bool = NSClassFromString("XCTestCase") != nil,
+                                read: () -> ScreenGate = { ScreenGate.current() }) -> ScreenGate {
+        underTest ? ScreenGate() : read()
+    }
+
     /// Popover delegate reconcile: only a shown popover clears a stale pause.
     package mutating func reconcile(popoverShown: Bool) { if popoverShown { apply(.popoverShown) } }
 

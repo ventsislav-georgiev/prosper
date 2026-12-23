@@ -18,7 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.207.0 *(unreleased)*
+## v2.208.0 *(unreleased)*
+
+- Prosper no longer works as if someone were watching when it starts, or updates itself, while the screen is locked or
+  the display is asleep: Agent Island, System Stats and the clipboard history wait for the unlock. (#2808)
+
+## v2.207.0
 
 - Agent Sessions, the island and the phone show a Claude session's new model and effort right after a restart or a
   switch, without waiting for its next answer (needs AgentKit 0.4.56 or later). (#2799)

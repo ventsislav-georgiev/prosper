@@ -20,7 +20,8 @@ final class StatsController {
     static let shared = StatsController()
 
     private(set) var store = StatsStore(style: SystemStatsStore.load())
-    private var poller: StatsPoller?
+    /// Read by the start rows (#2808); only this class writes it.
+    private(set) var poller: StatsPoller?
     private var items: [StatsModule: (item: NSStatusItem, host: NSHostingView<StatsMenuWidget>)] = [:]
     private var buttonModule: [ObjectIdentifier: StatsModule] = [:]
     private lazy var popover: NSPopover = {
@@ -79,10 +80,16 @@ final class StatsController {
     /// poller (tick timer + ping thread) pauses until both clear. Same lifetime
     /// rule as `configObserver`: never removed.
     private var sleepObservers: [NSObjectProtocol] = []
-    private var screen = ScreenGate()
+    private(set) var screen = ScreenGate()
     private var screenHidden: Bool { screen.hidden }
 
-    private init() {
+    /// #2808: both are the seam; a test passes private centers and a fixed screen. `screenNow` is read once the observers
+    /// are on, so a launch behind the lock screen builds its poller paused.
+    init(screenCenter: @MainActor (ScreenGate.Event) -> NotificationCenter = { e in
+             ScreenGate.center(for: e) == .distributed
+                 ? DistributedNotificationCenter.default() : NSWorkspace.shared.notificationCenter
+         },
+         screenNow: @MainActor () -> ScreenGate = { ScreenGate.atStart() }) {
         // Block API with `queue: .main` guarantees `reload()` runs on the main
         // thread (it mutates NSStatusBar + a @Published store), regardless of which
         // thread posted the notification.
@@ -93,12 +100,11 @@ final class StatsController {
         // Screen lock exists only as a distributed notification (same pair
         // ExtensionSystemServices listens to); display sleep/wake is NSWorkspace's.
         for (name, event) in ScreenGate.notifications {
-            let center = ScreenGate.center(for: event) == .distributed
-                ? DistributedNotificationCenter.default() : NSWorkspace.shared.notificationCenter
-            sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            sleepObservers.append(screenCenter(event).addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }
             })
         }
+        screen = screenNow()
     }
 
     /// Pause while the screen is hidden; resuming polls at once so the widgets are
@@ -136,7 +142,8 @@ final class StatsController {
     }
     private var pollerSensorsInterval: TimeInterval = 0
 
-    private func startPoller(for modules: Set<StatsModule>) {
+    /// Not private for the start rows (#2808).
+    func startPoller(for modules: Set<StatsModule>) {
         let interval = Preferences.statsRefreshInterval
         let sensorsInterval = Preferences.statsSensorsInterval
         // Re-create only when the enabled set OR a sampling period changed (avoids
@@ -185,11 +192,11 @@ final class StatsController {
         poller?.setPopupActive(shown)
     }
 
-    /// Starts a (re)built poller in the controller's current state (QA #265 seam).
+    /// Starts a (re)built poller in the controller's current state (QA #265 seam). #2808: a hidden screen starts it
+    /// paused; a start and then a pause let a first sample through when main was slow between the two.
     nonisolated static func startPrimed(_ p: StatsPoller, popupShown: Bool, screenHidden: Bool) {
-        p.start()
+        p.start(paused: screenHidden)
         p.setPopupActive(popupShown)   // rebuilt while open: keep the popup-only readers on
-        p.setPaused(screenHidden)   // config change while the screen is off
     }
 
     // MARK: - Status items

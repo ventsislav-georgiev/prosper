@@ -167,11 +167,14 @@ public final class StatsPoller {
         } }
     }
 
-    public func start() {
+    /// #2808: `paused` starts it as setPaused(true) leaves it: readers built, no timer and no sample until
+    /// setPaused(false).
+    public func start(paused: Bool = false) {
         queue.async { [self] in
             guard !started else { return }
             started = true
             instantiateReaders()
+            guard !paused else { return }
             let t = DispatchSource.makeTimerSource(queue: queue)
             currentInterval = config.baseInterval
             t.schedule(deadline: .now(), repeating: config.baseInterval, leeway: .milliseconds(100))
@@ -404,6 +407,9 @@ public final class StatsPoller {
             deliver()
         }
     }
+
+    /// Test seam (#2808): the tick timer exists, so the poller is started and not paused.
+    var ticking: Bool { queue.sync { timer != nil } }
 
     /// Test seam: called whenever a tick reads the power rails.
     nonisolated(unsafe) static var onPowerRailsRead: (() -> Void)?

@@ -91,9 +91,11 @@ package final class ClipboardMonitor {
 
     /// #1292: the two centers are the seam; a test passes private ones and posts on them.
     /// #2363: `terminateCenter` likewise, for the quit flush of a monitor with a `captureQueue`.
+    /// #2808: `screenNow` is the screen once the observers are on, so a launch behind the lock screen starts paused.
     package init(workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
          distributedCenter: NotificationCenter = DistributedNotificationCenter.default(),
-         captureQueue: DispatchQueue? = nil, terminateCenter: NotificationCenter = .default) {
+         captureQueue: DispatchQueue? = nil, terminateCenter: NotificationCenter = .default,
+         screenNow: @MainActor () -> ScreenGate = { ScreenGate.atStart() }) {
         self.captureQueue = captureQueue
         for (name, event) in ScreenGate.notifications {
             let center = ScreenGate.center(for: event) == .distributed ? distributedCenter : workspaceCenter
@@ -101,6 +103,7 @@ package final class ClipboardMonitor {
                 MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }
             })
         }
+        screen = screenNow()   // #2808: after the observers, before start() asks applyPause
         // #2363: a copy still being sealed at quit reaches history and index.json before the app exits.
         if captureQueue != nil {
             sleepObservers.append(terminateCenter.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
