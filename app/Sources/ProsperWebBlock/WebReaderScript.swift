@@ -17,6 +17,9 @@
 /// switches are made, and a click on the label switches it, also when it is display:none. A known gap: a file, date,
 /// colour or text field or a list that is invisible under a drawn button stays out, label or not.
 ///
+/// Closed shadow roots are read like open ones from macOS 27 on. A limit on macOS 15 to 26: a closed root cannot be seen, so
+/// a list in it is not either, and the element around it is found as any other.
+///
 /// The page can notice a call: WebKit runs a script given to it as if the person had acted, so afterwards the page reads
 /// navigator.userActivation.hasBeenActive as true. Measured: isActive was never true for the page's own code after a call,
 /// and sound still did not start.
@@ -25,6 +28,9 @@
 /// variation selectors, blank Hangul letters and tag characters go; control characters and runs of white space become one
 /// space; a lone surrogate becomes U+FFFD.
 package enum WebReaderScript {
+    /// The names of what can have a shadow root of the page's own. A world that sees closed roots also sees WebKit's inside
+    /// every <input>, and that is none of the page's.
+    static let hosts = "/-|^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/"
     package static let source = #"""
     try {
       const START = performance.now();
@@ -33,7 +39,7 @@ package enum WebReaderScript {
       const type = get(Node, 'nodeType'), parent = get(Node, 'parentNode'), first = get(Node, 'firstChild'), next = get(Node, 'nextSibling');
       const owner = get(Node, 'ownerDocument'), base = get(Node, 'baseURI'), rootOf = fn(Node, 'getRootNode'), textOf = get(Node, 'textContent');
       const local = get(Element, 'localName'), space = get(Element, 'namespaceURI'), attribute = fn(Element, 'getAttribute');
-      const shadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
+      const anyShadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
       const rect = fn(Element, 'getBoundingClientRect'), rects = fn(Element, 'getClientRects');
       const nearest = fn(Element, 'closest'), queryAll = fn(Element, 'querySelectorAll'), contains = fn(Node, 'contains');
       const query = fn(Element, 'querySelector'), scrollTo = fn(Element, 'scrollIntoView');
@@ -53,6 +59,8 @@ package enum WebReaderScript {
       const byID = (root, id) => type(root) === 9 ? fn(Document, 'getElementById')(root, id)
         : type(root) === 11 ? fn(DocumentFragment, 'getElementById')(root, id) : null;
       const labelsUnder = root => of(root, r => fn(Document, 'querySelectorAll')(r, 'label'), r => fn(ShadowRoot, 'querySelectorAll')(r, 'label'));
+
+      const HOSTS = \#(hosts), shadow = el => HOSTS.test(local(el)) ? anyShadow(el) : null;
 
       // The HTML name, 'svg-a' for a link in a drawing, '' for the rest: an <input> made as SVG is not an input.
       const tag = el => {
@@ -99,8 +107,20 @@ package enum WebReaderScript {
         const given = tag(el) === 'slot' ? assigned(el) : [];
         return given.length ? [null, given] : [first(el), null];
       };
+      // WebKit does not name the slot of a closed root, so that one is looked up from the slot's side.
+      const slotsIn = new Map();
+      const slotFor = el => {
+        const own = slotOf(el), around = own ? null : parent(el), root = around && type(around) === 1 ? shadow(around) : null;
+        if (!root) return own;
+        if (!slotsIn.has(root)) {
+          const known = new Map();
+          for (const slot of fn(ShadowRoot, 'querySelectorAll')(root, 'slot')) if (tag(slot) === 'slot') for (const node of assigned(slot)) known.set(node, slot);
+          slotsIn.set(root, known);
+        }
+        return slotsIn.get(root).get(el) ?? null;
+      };
       const up = el => {
-        const p = slotOf(el) ?? parent(el);
+        const p = slotFor(el) ?? parent(el);
         if (!p || type(p) === 1) return p;
         if (type(p) === 11) return 'host' in p ? host(p) : null;
         return windowOf(p)?.frameElement ?? null;
@@ -450,6 +470,19 @@ package enum WebReaderScript {
         return out;
       };
 
+      // The list, picker or file field a click here ends on; null for none. WebKit passes a click on to the control of a
+      // label around it, but not from a control between the two. One in a shadow root inside the label does not count.
+      const panel = el => {
+        if (['object', 'embed'].includes(tag(el)) || (tag(el) in documents && !frameDocument(el))) return 'select';
+        const kept = new Set();
+        for (let e = el; e && !(tag(e) in documents); e = up(e)) {
+          const name = tag(e), control = name === 'label' ? controlOf(e) : e, k = control && kind(control);
+          if (['select', 'picker', 'file'].includes(k) && !(name === 'label' && kept.has(rootOf(e)))) return k;
+          if (['label', 'button', 'input', 'textarea'].includes(name) || (name === 'a' && has(e, 'href'))) kept.add(rootOf(e));
+        }
+        return null;
+      };
+
       // What keeps a click from the label around it, besides controls: WebKit passes none on from these.
       const stops = e => isClickable(e) || ['label', 'details'].includes(tag(e)) || has(e, 'usemap');
 
@@ -471,7 +504,7 @@ package enum WebReaderScript {
         const points = [...(role(el) ? [...middles, ...text] : [...text, ...middles]), ...spots.map(s => [inBox, ...s])];
         const found = (x, y) => {
           const v = visualViewport, k = v.scale;
-          return {state: 'found', kind: kind(asked), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
+          return {state: 'found', kind: panel(hit(x, y)) ?? kind(asked), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
             pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
         };
         // A label and its control: a click on one is a click on the other. Not for a list or a slider: a label only focuses those.

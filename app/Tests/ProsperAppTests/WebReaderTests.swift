@@ -122,7 +122,8 @@ import XCTest
             ("<button>Seen<span style='display:none'>unseen</span></button>", ["button 'Seen'"]),
             ("<span id=no style='display:none'>unseen</span><button aria-labelledby=no>Seen</button>", ["button 'Seen'"]),
             ("<script>'a'</script><style>i{}</style><noscript>b</noscript><template>c</template>", []),
-            ("<div id=c></div><script>document.currentScript.previousSibling.attachShadow({mode:'closed'}).innerHTML='<button>b</button>'</script>", []),
+            ("<div id=c></div><script>document.currentScript.previousSibling.attachShadow({mode:'closed'}).innerHTML='<button>b</button>'</script>",
+             WebFocus.world.seesClosedRoots ? ["button 'b'"] : []),
         ])
     }
 

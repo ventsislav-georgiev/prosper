@@ -33,7 +33,9 @@ package enum WebReadFailure: String, Error, Sendable {
     case failed
 }
 
-/// What the input side has to know about an element.
+/// What the input side has to know about an element. It is what a click at the point goes on to when that is a `select`, a
+/// `picker` or a `file`: a label passes the click to its control. A frame, object or embed that cannot be read counts as a
+/// `select`, because one may be under the point.
 package enum WebElementKind: String, Codable, Sendable {
     case button, link, text, select, picker, file, password, toggle, other   // picker: date, time or colour; toggle: checkbox, radio, switch
 }
@@ -57,7 +59,7 @@ package enum WebLocation: Equatable, Sendable {
 /// changes the page but for the scroll in `locate`. Nothing of a page is logged here.
 @MainActor package final class WebReader {
     package static let byteLimit = 256 * 1024
-    private static let world = WKContentWorld.world(name: "prosper-web-reader")
+    private static let world = WebWorld("prosper-web-reader")
     /// One count for all views, so a ref of another block or of an earlier reader is never taken for one of this.
     private static var count = 0
 
@@ -65,6 +67,9 @@ package enum WebLocation: Equatable, Sendable {
     package var limit: Duration = .seconds(5)
     /// The wait between the two measurements. Not a page timer: a hidden page's timers are slow.
     package var pause: @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(50)) }
+
+    /// A row sets the one of macOS 15 to 26.
+    var world = WebReader.world
 
     private weak var view: WKWebView?
     /// The snapshots whose refs are valid.
@@ -190,7 +195,7 @@ package enum WebLocation: Equatable, Sendable {
                     try? await Task.sleep(until: min(end, .now + .milliseconds(100)))
                 }
             }
-            view.callAsyncJavaScript(WebReaderScript.source, arguments: arguments, in: nil, in: Self.world) { result in
+            view.callAsyncJavaScript(WebReaderScript.source, arguments: arguments, in: nil, in: world.world) { result in
                 clock.cancel()
                 // The script catches its own errors, so one from WebKit means the page or its process went away.
                 guard case .success(let value) = result else { return once.answer(.failure(.stale)) }

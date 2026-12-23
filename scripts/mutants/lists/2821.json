@@ -48,8 +48,26 @@
     {"name": "m15_selected_before_the_question", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "            // Every time: the key before, or the page, may have moved the focus.\n", "new": "            if replacing, sent == 0 { selectField(emptying: false) }\n",
      "expect": "killed", "filter": "WebInputTests/testWhatHappensWhileTheQuestionRuns", "note": "a letter of the person would replace the field's text"},
-    {"name": "m16_a_text_field_counts_as_a_picker", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+    {"name": "m16_a_text_field_counts_as_a_picker", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
      "old": "return ['date', 'time',", "new": "return ['text', 'date', 'time',",
-     "expect": "killed", "filter": "WebCommandsTests/testKeysFollowTheFocusToAnotherTextField", "note": "the focus may move to another text field"}
+     "expect": "killed", "filter": "WebCommandsTests/testKeysFollowTheFocusToAnotherTextField", "note": "the focus may move to another text field"},
+    {"name": "m17_closed_roots_stay_hidden", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
+     "old": "configuration.allowAccessingClosedShadowRoots = true", "new": "configuration.allowAccessingClosedShadowRoots = false",
+     "expect": "killed", "filter": "WebFocusTests/testWhatHasTheFocus", "note": "macOS 27 sees what is in a closed root; asks only"},
+    {"name": "m18_a_host_that_cannot_have_the_focus_is_trusted", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
+     "old": "|| !HOSTS.test(name) ||", "new": "|| HOSTS.test(name) ||",
+     "expect": "killed", "filter": "WebFocusTests/testWhatHasTheFocus", "note": "macOS 15 to 26: the focus is in a root nobody sees; asks only"},
+    {"name": "m19_a_tabindex_does_not_count", "file": "app/Sources/ProsperWebBlock/WebFocus.swift",
+     "old": "return !takesFocus;", "new": "return true;",
+     "expect": "killed", "filter": "WebFocusTests/testWhatHasTheFocus", "note": "a div with a tabindex gets its key; asks only"},
+    {"name": "m20_a_label_is_only_a_label", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "panel(hit(x, y)) ?? kind(asked)", "new": "kind(asked)",
+     "expect": "killed", "filter": "WebFocusTests/testTheKindOfALabelIsThatOfItsControl", "note": "a label passes the click to its control; clicks nothing"},
+    {"name": "m21_a_button_in_a_label_passes_the_click_on", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": " && !(name === 'label' && kept.has(rootOf(e)))) return k;", "new": ") return k;",
+     "expect": "killed", "filter": "WebFocusTests/testTheKindOfALabelIsThatOfItsControl", "note": "a control inside a label keeps its click; clicks nothing"},
+    {"name": "m22_the_slot_of_a_closed_root_is_unknown", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "slotFor(el) ?? parent(el)", "new": "slotOf(el) ?? parent(el)",
+     "expect": "killed", "filter": "WebFocusTests/testWhatIsUnderThePoint", "note": "a button around a slot is hit through what is in the slot; clicks nothing"}
   ]
 }

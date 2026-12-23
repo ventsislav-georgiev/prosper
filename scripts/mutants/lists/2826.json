@@ -8,7 +8,7 @@
   {"name": "label_in_a_closed_part_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "&& !seen.tiny && !seen.away() && isReached(el);", "new": "&& !seen.tiny && !seen.away();", "expect": "killed"},
   {"name": "label_for_screen_readers_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "&& !seen.tiny && !seen.away() && isReached(el);", "new": "&& isReached(el);", "expect": "killed"},
   {"name": "clickable_in_the_label_is_good_enough", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "(asked === el ? null : between.find(stops))", "new": "null", "expect": "killed"},
-  {"name": "kind_of_the_label_given", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "kind: kind(asked), x:", "new": "kind: kind(el), x:", "expect": "killed"},
+  {"name": "kind_of_the_label_given", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "?? kind(asked), x:", "new": "?? kind(el), x:", "expect": "killed"},
   {"name": "only_the_first_label_is_tried", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const drawnBy = isBox(el) && !isSeen(el) ? shownLabels(el) : [];", "new": "const drawnBy = isBox(el) && !isSeen(el) ? shownLabels(el).slice(0, 1) : [];", "expect": "killed"},
   {"name": "label_over_an_element_named_as_text", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "control ?? (near && other(near)) ?? near", "new": "control ?? near", "expect": "killed"}
  ]
