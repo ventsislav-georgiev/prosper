@@ -1486,10 +1486,18 @@ import XCTest
         }
     }
 
+    /// Room for two panes beside the open drawer: it takes its width from them.
+    private func widen(_ r: Rig) {
+        r.win.setContentSize(NSSize(width: 2600, height: 680))
+        base.settle(r.host)
+    }
+
     /// #2876: the same for the pane of an agent's page, until the person types there no more.
     func testAnAgentsPageWaitsForTheDrawersField() async throws {
         for field in [PaneField.filter, .search] {
-            let r = try await alone(), typed = try await typeHello(in: field, r), before = (r.m.layout, r.m.layouts, r.m.selection)
+            let r = try await alone()
+            widen(r)
+            let typed = try await typeHello(in: field, r), before = (r.m.layout, r.m.layouts, r.m.selection)
             let held = try await command("web.open", ["url": .string(r.next)])
             XCTAssertEqual(held, ["shown": .bool(false), "reason": .string(ControlSessions.fieldOpen)], "\(field)")
             XCTAssertEqual(r.m.layout, before.0, "\(field)")
@@ -1507,6 +1515,7 @@ import XCTest
     /// The pane is there: nothing moves, so nothing holds the page back.
     func testAnAgentsPageInAPaneOnScreenLeavesTheDrawersField() async throws {
         let r = try await rig()
+        widen(r)
         r.m.store?.sessions = [base.session("api", .idle, agent: "claude"), base.session("db", .idle, agent: "claude")]
         let there = await until { r.host.layoutSubtreeIfNeeded(); return XrayTarget.of(r.m.selectedRow) != nil }
         XCTAssertTrue(there)
@@ -1537,6 +1546,7 @@ import XCTest
     /// The address the person sent lands after they moved to another layout and typed in the drawer there: it is still their page.
     func testThePersonsAddressOpensOverTheDrawersField() async throws {
         let r = try await alone(), key = base.paneKey("api")
+        widen(r)
         AgentWindowControls.runPane(.web, pane: r.m.layout.focused, in: r.m)
         let draft = try XCTUnwrap(AgentWebPages.shared.drafts[key]?.id)
         XCTAssertTrue(r.m.newLayout() == nil)
