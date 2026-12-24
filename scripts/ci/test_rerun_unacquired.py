@@ -127,6 +127,23 @@ class UnacquiredTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         pr.assert_called_with("no unacquired jobs")
 
+    def test_a_job_carried_over_by_another_jobs_rerun_is_still_found(self):
+        # Run 51466404380: shards 1 and 4 got no runner and shard 3 failed. The rerun of shard 4 gave shard 1 a new id and
+        # the start of attempt 2, with its old end.
+        def shard(i, start, end="2026-12-24T00:00:14Z"):
+            return dict(job(i), name="shard 1", started_at=start, completed_at=end)
+        first, copy = shard(1, "2026-12-23T23:45:13Z"), shard(2, "2026-12-24T00:47:40Z")
+        failed = dict(job(3, "failure", "mac", [{}]), name="shard 3")
+        for start, rerun in (("2026-12-23T23:45:13Z", True), ("2026-12-23T23:55:13Z", False)):   # the pool's cancel, a person's
+            first["started_at"] = start
+            outs = [mock.Mock(stdout=t) for t in (NO_NEWER, json.dumps({"jobs": [copy, failed]}),
+                                                  json.dumps({"jobs": [first, copy, failed]}), "")]
+            with mock.patch.object(r.subprocess, "run", side_effect=outs) as run, mock.patch("builtins.print"):
+                self.assertEqual(r.main(["x", "o/r", "9", "7", "main"]), 0)
+            cmds = [c.args[0] for c in run.call_args_list]
+            self.assertIn("repos/o/r/actions/runs/9/jobs?filter=all&per_page=100", cmds[2])
+            self.assertEqual(cmds[3:], [["gh", "run", "rerun", "--job", "2", "-R", "o/r"]] if rerun else [])
+
     def test_superseded_main_run_reruns_nothing(self):
         # QA q1913: run 50634808471 was superseded by a newer push; shards 3-5 were cancelled
         # queued (no runner, no steps) after 627 s. Rerunning one would cancel the newer run.

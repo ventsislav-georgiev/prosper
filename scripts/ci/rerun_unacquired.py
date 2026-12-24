@@ -33,6 +33,19 @@ def waited(job):
     return (end - start).total_seconds()
 
 
+def with_first_starts(jobs, every):
+    """`jobs` with the real start of each job that a rerun of another job carried over.
+
+    GitHub gives such a copy the time of the rerun as its start and keeps the old end, so it would seem to have waited
+    less than nothing (run 51466404380, attempt 2). `every` is the listing of all attempts; the original ended at the same second."""
+    for j in jobs:
+        if waited(j) < 0:
+            same = [e["started_at"] for e in every if e.get("name") == j.get("name") and e.get("completed_at") == j["completed_at"]
+                    and waited(e) >= 0]
+            j["started_at"] = min(same, default=j["started_at"])
+    return jobs
+
+
 def unacquired(jobs_json):
     """Return the ids of jobs that were cancelled before any runner took them."""
     ids = []
@@ -106,7 +119,13 @@ def main(argv):
             ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
              "--paginate"],
             check=True, capture_output=True, text=True)
-        calls = plan(load_pages(listing.stdout))
+        latest = load_pages(listing.stdout)
+        if any(waited(j) < 0 for j in latest["jobs"]):
+            every = subprocess.run(
+                ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=all&per_page=100", "--paginate"],
+                check=True, capture_output=True, text=True)
+            with_first_starts(latest["jobs"], load_pages(every.stdout)["jobs"])
+        calls = plan(latest)
         if not calls:
             print("no unacquired jobs")
             return 0
