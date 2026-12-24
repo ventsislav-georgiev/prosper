@@ -35,6 +35,8 @@ package enum WebReaderScript {
     /// cannot have it itself. Two hosts look like one that has it: one with a tabindex (or contenteditable) of its own, and
     /// body. For the first, a selection is also held against the text that is seen (isUnseenIn). body as the host stays open:
     /// it is the active element of every page where nothing has the focus, so a card selected in a closed root of body is read.
+    /// Open too: a selection inside a closed root while the focus is elsewhere, with a code editor (contenteditable) in it;
+    /// a refusal at every host would take the plain words of such roots along.
     /// Needs HOSTS and `seesClosedRoots` around it; WebFocus asks the same.
     static let unseenFocus = #"""
     const isFocusUnseen = (el, name, attribute, editable) => !seesClosedRoots && HOSTS.test(name) && name !== 'body'
