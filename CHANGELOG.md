@@ -35,6 +35,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: Ask About This Page can also take a part of the page with the mouse. With
   nothing selected, point at a paragraph, button, link or picture and click it; the page never sees the click, and Escape
   cancels. (#2880)
+- The same from the keyboard: Down and Up (or Tab and Shift-Tab) go from part to part, Left takes the block around it,
+  Return picks. VoiceOver says each part. (#2891)
 - Agent Sessions, preview of a browser pane: a one-time code in an editor no longer reaches an agent through a label or an
   editor without a size of its own. (#2889)
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer

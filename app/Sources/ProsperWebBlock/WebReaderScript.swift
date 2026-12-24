@@ -49,6 +49,7 @@ package enum WebReaderScript {
       const fn = (C, k) => { const f = C.prototype[k]; return (o, ...a) => Reflect.apply(f, o, a); };
       const type = get(Node, 'nodeType'), parent = get(Node, 'parentNode'), first = get(Node, 'firstChild'), next = get(Node, 'nextSibling');
       const last = get(Node, 'lastChild'), previous = get(Node, 'previousSibling'), scrollH = get(Element, 'scrollHeight');
+      const scrolledX = get(Element, 'scrollLeft'), scrolledY = get(Element, 'scrollTop'), scrollBack = fn(Element, 'scrollTo');
       const owner = get(Node, 'ownerDocument'), base = get(Node, 'baseURI'), rootOf = fn(Node, 'getRootNode'), textOf = get(Node, 'textContent');
       const local = get(Element, 'localName'), space = get(Element, 'namespaceURI'), attribute = fn(Element, 'getAttribute');
       const anyShadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
@@ -879,16 +880,42 @@ package enum WebReaderScript {
         return null;
       };
 
+      const hitMiddle = b => {   // of what is in the view
+        const v = viewport(), middle = (a, size, start, end) => (Math.max(a, start) + Math.min(a + size, end)) / 2;
+        return hit(middle(b.x, b.width, v.x, v.right), middle(b.y, b.height, v.y, v.bottom));
+      };
       // Scrolls only for what is not in view as a whole or lies under something. One larger than the view has to hold its middle.
       const show = el => {
         const b = toTop(el, rect(el)), c = clipOf(el), v = viewport();
         const rests = (a, size, from, to, start, end) => size <= end - start ? a >= from - 1 && a + size <= to + 1 : a <= (start + end) / 2 && a + size >= (start + end) / 2;
         const high = rests(b.y, b.height, c.y, c.bottom, v.y, v.bottom), wide = rests(b.x, b.width, c.x, c.right, v.x, v.right);
-        const middle = (a, size, start, end) => (Math.max(a, start) + Math.min(a + size, end)) / 2;
-        const there = high && wide ? hit(middle(b.x, b.width, v.x, v.right), middle(b.y, b.height, v.y, v.bottom)) : null;
+        const there = high && wide ? hitMiddle(b) : null;
         const isUnder = !!there && !chain(there).includes(el) && !chain(el).includes(there);
         if (high && wide && !isUnder) return;
         scrollTo(el, {block: (high && !isUnder) || b.height > v.bottom - v.y ? 'nearest' : 'center', inline: wide || b.width > v.right - v.x ? 'nearest' : 'center', behavior: 'instant'});
+      };
+
+      // Whether anything of it is in the view. Something fixed is not cut by what is around it: then what lies there tells.
+      const isInView = el => {
+        const b = toTop(el, rect(el));
+        if (overlaps(b, clipOf(el))) return true;
+        const there = overlaps(b, viewport()) ? hitMiddle(b) : null;
+        return !!there && chain(there).includes(el);
+      };
+      // WebKit keeps a call for a page that hangs. The person was told that there is no answer, so then nothing may move.
+      const isLate = () => Date.now() > by;
+      // The next part that can be brought into view, scrolled there. One that cannot, as a link far left of the page or in a menu that is
+      // slid out, is passed over, and what scrolled for it goes back.
+      const along = (from, back) => {
+        let el = from ? seek(from, back, false) : seek(null, back, true) ?? seek(null, back, false);
+        for (; el; el = seek(el, back, false)) {
+          if (isLate()) return null;
+          const was = chain(el).map(e => [e, scrolledX(e), scrolledY(e)]);
+          show(el);
+          if (isInView(el)) return el;
+          for (const [e, left, top] of was) scrollBack(e, {left, top, behavior: 'instant'});
+        }
+        return null;
       };
 
       const isAround = e => {
@@ -896,33 +923,41 @@ package enum WebReaderScript {
         const {state, el} = which(e);
         return el === e && (state !== 'element' || !(tag(e) in documents));
       };
+      // Never one that lies as the one before: the outline would not move.
+      const wayOut = from => {
+        const r = toTop(from, rect(from)), isSame = b => ['x', 'y', 'width', 'height'].every(k => Math.abs(b[k] - r[k]) <= 0.5);
+        return chain(from).slice(1).find(e => isAround(e) && !isSame(toTop(e, rect(e))));
+      };
+      // The present part, while it is on the page and has a box.
+      const tellPresent = takes => {
+        const el = present.el, r = isHere(el) ? rect(el) : null;
+        if (!r || !(r.width > 0 && r.height > 0)) return {state: 'none'};
+        const {state, el: other} = which(el);
+        return tell({state, el: state === 'element' ? el : other}, takes);
+      };
       const step = () => {
-        // WebKit keeps a call for a page that hangs. The person was told that there is no answer, so then nothing may move.
-        if (Date.now() > by) return {state: 'none'};
+        if (isLate()) return {state: 'none'};
+        if (to === 'here') return tellPresent(false);
         let from = isHere(present.el) ? present.el : null;
         const there = hasPlace ? pointed() : null;
         if (there) {
           const {el} = which(there), isBlank = ['html', 'body'].includes(tag(el)) || !(chain(el).some(isShut) || isPart(el, look(el), false));
           // Beside all parts the mouse says nothing about where to begin, and the block there can start far above.
-          if (to === 'out' || !isBlank) present.el = from = el;
+          if (to === 'out' || !isBlank) from = el;
           else from = null;
         }
-        const back = to === 'previous';
-        const el = to === 'out' ? from && chain(from).slice(1).find(isAround) : from ? seek(from, back, false) : seek(null, back, true) ?? seek(null, back, false);
+        const el = to === 'out' ? from && wayOut(from) : along(from, to === 'previous');
         if (!el) { if (stopped) throw 0; return {state: 'none'}; }   // over the limit is not the end of the page
+        if (to === 'out') {
+          if (isLate()) return {state: 'none'};
+          show(el);
+        }
         present.el = el;
-        show(el);
         return tell(which(el), false);
-      };
-      const pickPresent = () => {
-        const el = present.el, r = isHere(el) ? rect(el) : null;
-        if (!r || !(r.width > 0 && r.height > 0)) return {state: 'none'};
-        const {state, el: other} = which(el);
-        return tell({state, el: state === 'element' ? el : other}, true);
       };
 
       if (op === 'step') return JSON.stringify(step());
-      if (op === 'pick present') return JSON.stringify(pickPresent());
+      if (op === 'pick present') return JSON.stringify(tellPresent(true));
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
       if (op === 'selection') return JSON.stringify(takeSelection());
       if (op === 'point' || op === 'pick') return JSON.stringify(lookAt(op === 'pick'));

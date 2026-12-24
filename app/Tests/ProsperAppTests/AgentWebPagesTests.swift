@@ -58,6 +58,8 @@ import XCTest
     func selection(of id: String) async -> WebSelectionAnswer { .none }
     func point(at point: CGPoint, of id: String) async -> WebPointAnswer { .none }
     func pick(at point: CGPoint, of id: String) async -> WebPickAnswer { .none }
+    func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer { .none }
+    func pickPresent(of id: String) async -> WebPickAnswer { .none }
     func offer(_ pick: WebPick) -> Bool { false }
 }
 

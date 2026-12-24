@@ -31,6 +31,8 @@ import ProsperWebBlock
     func selection(of id: String) async -> WebSelectionAnswer
     func point(at point: CGPoint, of id: String) async -> WebPointAnswer
     func pick(at point: CGPoint, of id: String) async -> WebPickAnswer
+    func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer
+    func pickPresent(of id: String) async -> WebPickAnswer
     @discardableResult func offer(_ pick: WebPick) -> Bool
 }
 
@@ -69,6 +71,8 @@ import ProsperWebBlock
     func selection(of id: String) async -> WebSelectionAnswer { await commands.selection(of: id) }
     func point(at point: CGPoint, of id: String) async -> WebPointAnswer { await commands.point(at: point, of: id) }
     func pick(at point: CGPoint, of id: String) async -> WebPickAnswer { await commands.pick(at: point, of: id) }
+    func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer { await commands.step(step, from: point, of: id) }
+    func pickPresent(of id: String) async -> WebPickAnswer { await commands.pickPresent(of: id) }
     func offer(_ pick: WebPick) -> Bool { commands.offer(pick) }
 }
 

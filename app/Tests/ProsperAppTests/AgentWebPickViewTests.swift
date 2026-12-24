@@ -82,11 +82,12 @@ private enum SaysKey {
 
     override func setUp() async throws {
         let was = (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen, ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale)
-        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce, cursor = AgentWebPickView.setCursor
+        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce, cursor = AgentWebPickView.setCursor, isKey = AgentWebPickView.isKey
         restore = [{
             (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen) = (was.0, was.1, was.2)
             (ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale) = (was.3, was.4, was.5)
             (ControlSessions.showWindow, AgentWebKeys.center, RecorderView.announce, AgentWebPickView.setCursor) = (show, center, announce, cursor)
+            AgentWebPickView.isKey = isKey
         }]
         AgentPaneLayout.splitsEnabled = true
         ThemeRuntime.scale = 1
@@ -310,6 +311,25 @@ private enum SaysKey {
         XCTAssertTrue(areas.allSatisfy { a in r.page.trackingAreas.contains { $0 === a } })
     }
 
+    /// #2891: the keys on WebKit itself: Down, another page, Down and Return.
+    func testTheKeysOnARealPage() async throws {
+        AgentWebPickView.isKey = { _ in true }
+        let r = try await rig(), v = try await pickMode(r) { pages.ask(r.id) }, part = CGRect(x: 0, y: 0, width: 300, height: 100)
+        r.win.sendEvent(try stroke(r, 125, "\u{f701}"))
+        let one = await until { v.outline == part }
+        XCTAssertTrue(one, "\(String(describing: v.outline))")
+        _ = await js(r.page, "(location.href='/two')")
+        let two = await until { r.host.layoutSubtreeIfNeeded(); self.pages.refresh(); return self.pages.front(self.key)?.state?.title == "two" && v.outline == nil }
+        XCTAssertTrue(two, "the outline of the page before is gone: \(String(describing: v.outline))")
+        XCTAssertTrue(v.isOn && r.win.firstResponder === v)
+        r.win.sendEvent(try stroke(r, 125, "\u{f701}"))
+        r.win.sendEvent(try stroke(r, 36, "\r"))
+        let taken = await until { r.host.layoutSubtreeIfNeeded(); return self.pages.asks[r.id]?.pick?.text == "Part of two" && r.win.firstResponder is AgentWebAskTextView }
+        XCTAssertTrue(taken, "\(String(describing: pages.asks[r.id]))")
+        let heard = await log(r)
+        XCTAssertFalse(heard.contains("key"), heard)
+    }
+
     /// What an agent sent, and WebKit sends through the window again, neither clicks, moves the outline nor ends the mode.
     func testAnAgentsEventsDoNothing() async throws {
         let r = try await rig(), v = try await pickMode(r) { pages.ask(r.id) }, guards = r.page.input.guards
@@ -317,19 +337,25 @@ private enum SaysKey {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: r.page.convert(NSPoint(x: 40, y: 50), to: nil), modifierFlags: [], timestamp: 0, windowNumber: r.win.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
         }
-        let down = try mouse(.leftMouseDown), up = try mouse(.leftMouseUp), move = try mouse(.mouseMoved), escape = try stroke(r, 53, "\u{1b}")
+        let down = try mouse(.leftMouseDown), up = try mouse(.leftMouseUp), move = try mouse(.mouseMoved), escape = try stroke(r, 53, "\u{1b}"), arrow = try stroke(r, 125, "\u{f701}")
+        AgentWebPickView.isKey = { _ in true }
         guards.begin(r.page)
-        guards.sent = [.init(down: down, up: up), .init(down: move, up: escape)]
+        guards.sent = [.init(down: down, up: up), .init(down: move, up: escape), .init(down: arrow, up: arrow)]
         XCTAssertTrue(WebInput.isAgents(down) && WebInput.isAgents(up) && WebInput.isAgents(move) && WebInput.isAgents(escape), "premise")
         v.mouseMoved(with: move)
         v.mouseDown(with: down)
         v.mouseUp(with: up)
         v.keyDown(with: escape)
-        XCTAssertTrue(v.place == nil)
+        v.keyDown(with: arrow)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(v.place == nil && v.outline == nil)
         XCTAssertTrue(v.isOn)
         XCTAssertEqual(pages.asks[r.id]?.isReading, false)
         guards.sent = []
         guards.lift()
+        v.keyDown(with: arrow)
+        let stepped = await until { v.outline != nil }
+        XCTAssertTrue(stepped, "the same key from the person")
         v.keyDown(with: escape)
         XCTAssertFalse(v.isOn)
     }

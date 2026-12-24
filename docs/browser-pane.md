@@ -35,7 +35,7 @@ Claude does not see a page you open: it is not in `web.list`, and no command rea
 
 ### Ask about something on a page
 
-Select text on a page and press the speech bubble at the end of the line over it, or Shift-Command-L, or choose **Ask About This Page…** in the menu of its tab (right-click). A bar opens under the page, on your pages and on Claude's. When nothing is selected, you can take a part of the page with the mouse instead:
+Select text on a page and press the speech bubble at the end of the line over it, or Shift-Command-L, or choose **Ask About This Page…** in the menu of its tab (right-click). A bar opens under the page, on your pages and on Claude's. When nothing is selected, you can take a part of the page with the mouse or the arrow keys instead:
 
 - **The box** shows all that goes along: the text, the link it lies in, and the title and address of the page. It is a copy from the moment you asked, so it stays the same when the page changes. A long text is cut to its first 2,000 characters, and the box says so.
 - **Return** sends your words to the session of this pane, without blanks and empty lines at their end. Shift-Return makes a new line, and Escape closes the bar. Your words and the pick stay with the tab until you send them or close the page.
@@ -48,6 +48,8 @@ Select text on a page and press the speech bubble at the end of the line over it
 A few pages drop their selection as soon as you press Shift or Command: use the speech bubble there.
 
 **Pick a part of the page.** When nothing is selected, or when you press the crosshair button beside Pick Again, the part of the page under the mouse gets an outline. Click to take it; Escape or Shift-Command-L ends it without a pick. The page gets neither your click nor your keys. While you scroll, the page still notices where the mouse is. Parts from another site and turned parts get an outline too, but Prosper cannot read them.
+
+**With the keyboard**, Down and Up (or Tab and Shift-Tab) go to the next and the previous part, from the mouse or from the top of what you see, and the page scrolls along. Left takes the block around it, Return takes the part. VoiceOver says each part. The outline follows the mouse again as soon as you move it or scroll. Links that cannot be scrolled into view, such as those in a closed menu, are passed over.
 
 Text in a password field is never taken. When you pick such a field, only its kind and name go along.
 

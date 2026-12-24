@@ -915,7 +915,7 @@ private extension ControlReply {
 
     func testTheWayOut() async throws {
         let r = try rig()
-        let id = try await opened(r, "<main id=m><section id=s aria-label=News><h2 id=h>All</h2><p id=p>Go to <b><a id=a href=/x>the <i id=i>docs</i></a></b> now</p></section></main>")
+        let id = try await opened(r, "<style>body,#m,#s{padding:5px}</style><main id=m><section id=s aria-label=News><h2 id=h>All</h2><p id=p>Go to <b><a id=a href=/x>the <i id=i>docs</i></a></b> now</p></section></main>")
         let nothing = try await go(r, id, .out)
         XCTAssertTrue(nothing == nil, "there is no present part yet")
         for _ in 0..<3 { _ = try await go(r, id, .next) }
@@ -929,6 +929,45 @@ private extension ControlReply {
         XCTAssertEqual(inside?.id, "h", "from a block into it")
         let place = try await middle(r, id, "i"), pointed = try await go(r, id, .out, from: place)
         XCTAssertEqual(pointed?.id, "p", "around what the mouse pointed at")
+    }
+
+    /// #2891: no press of Left leaves the outline where it is.
+    func testTheWayOutPassesOverWhatLiesTheSame() async throws {
+        let r = try rig(), same = "<div id=d2><div id=d3 style='padding-bottom:.4px'><p id=p style='margin:0'>One</p></div></div>"
+        let id = try await opened(r, "<div id=d1>\(same)<p id=q style='margin:0'>Two</p></div>")
+        _ = try await go(r, id, .next)
+        let out = try await way(r, id, .out), end = try await present(r, id)
+        XCTAssertEqual(out.map(\.id), ["d1"])
+        XCTAssertEqual(end, "d1", "the body lies as it does")
+        let alone = try await opened(r, "<div id=d1>\(same)</div>"), first = try await go(r, alone, .next), none = try await go(r, alone, .out), still = try await present(r, alone)
+        XCTAssertEqual([first?.id, still], ["p", "p"])
+        XCTAssertTrue(none == nil, "only the same ones up to the body")
+    }
+
+    /// #2891: the present part where it is by now; nothing scrolls and nobody goes on.
+    func testThePresentPartAsItIs() async throws {
+        let r = try rig(), id = try await opened(r, "<p id=p style='margin:0'>One</p><button id=k>Go</button><div style='height:3000px'></div><p id=q>Two</p>")
+        let nothing = try await go(r, id, .here)
+        XCTAssertTrue(nothing == nil, "there is none yet")
+        _ = try await go(r, id, .next)
+        let button = try await go(r, id, .next), before = try await held(r, id)
+        XCTAssertEqual(button?.id, "k")
+        _ = await js(try r.view(id), "scrollTo(0,500)")
+        let up = try await go(r, id, .here), place = try await middle(r, id, "q"), pointed = try await go(r, id, .here, from: place), y = try await number(r, id, "scrollY")
+        XCTAssertEqual(up?.id, "k")
+        XCTAssertEqual([up?.role, up?.label], ["button", "Go"])
+        XCTAssertEqual(up?.rect, button?.rect.offsetBy(dx: 0, dy: -500))
+        XCTAssertEqual(pointed, up)
+        XCTAssertEqual(y, 500)
+        _ = await js(try r.view(id), "(p.style.height='100px')")
+        let moved = try await go(r, id, .here), top = try await number(r, id, "k.getBoundingClientRect().y")
+        XCTAssertEqual(moved?.id, "k")
+        XCTAssertEqual(moved.map { Double($0.rect.minY) } ?? -1, top, accuracy: 0.01)
+        let after = try await held(r, id)
+        XCTAssertEqual(after, before, "nothing is stored")
+        try await run(r, id, "k.remove()")
+        let gone = try await go(r, id, .here)
+        XCTAssertTrue(gone == nil)
     }
 
     func testWhereItStarts() async throws {
@@ -1098,6 +1137,56 @@ private extension ControlReply {
         let now = try await present(r, id), y = try await number(r, id, "scrollY")
         XCTAssertEqual(now, "p", "the late step did nothing")
         XCTAssertEqual(y, 0)
+    }
+
+    /// #2891: a step that begins in its second and finds the part after it moves nothing. The second ends inside the search: the row sets
+    /// the clock of the reader's own world, which is read once at the start and once before anything moves.
+    func testAStepThatEndsLateMovesNothing() async throws {
+        let r = try rig(), id = try await opened(r, "<div id=d style='padding:9px'><p id=p>One</p><div style='height:3000px'></div><p id=q>Two</p></div>")
+        _ = try await go(r, id, .next)
+        for step in [WebStep.next, .out] {
+            _ = try await inWorld(r, id, "let n=0;const now=globalThis.rowNow??=Date.now;Date.now=()=>n++?8e15:now.call(Date);return ''")
+            let late = await r.commands.step(step, of: id), y = try await number(r, id, "scrollY"), still = try await present(r, id)
+            XCTAssertEqual(late, .none, step.rawValue)
+            XCTAssertEqual(y, 0, step.rawValue)
+            XCTAssertEqual(still, "p", step.rawValue)
+        }
+        _ = try await inWorld(r, id, "Date.now=globalThis.rowNow;return ''")
+        let then = try await go(r, id, .next), y = try await number(r, id, "scrollY")
+        XCTAssertEqual(then?.id, "q")
+        XCTAssertGreaterThan(y, 0)
+    }
+
+    /// #2891: links far left of the page and in a menu that is slid out, at the start, in the middle and at the end.
+    func testPartsThatCannotBeShownArePassedOver() async throws {
+        let r = try rig(), left = "style='position:absolute;left:-9999px'"
+        func menu(_ n: Int) -> String { "<div style='position:fixed;top:0;left:0;width:200px;transform:translateX(-100%)'><a id=n\(n) href=/1>One</a> <a id=o\(n) href=/2>Two</a></div>" }
+        let id = try await opened(r, """
+        <style>html{scroll-behavior:smooth}</style><a id=s1 href=/s \(left)>Skip</a>\(menu(1))<p id=a>First</p><a id=s2 href=/s \(left)>Skip</a>\(menu(2))<p id=b>Second</p>
+        <div style='height:3000px'></div><p id=c>Third</p><div style='height:3000px'></div><a id=s3 href=/s \(left)>Skip</a>\(menu(3))
+        """)
+        let there = try await way(r, id, .next), end = try await present(r, id)
+        XCTAssertEqual(there.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(end, "c")
+        let y = try await number(r, id, "scrollY"), shown = try await number(r, id, "c.getBoundingClientRect().y"), height = try await number(r, id, "innerHeight")
+        XCTAssertTrue(y > 0 && shown >= 0 && shown < height, "what scrolled for the last link is back: \(y) \(shown)")
+        let back = try await way(r, id, .previous), start = try await present(r, id)
+        XCTAssertEqual(back.map(\.id), ["b", "a"])
+        XCTAssertEqual(start, "a")
+        try await forget(r, id)
+        let last = try await go(r, id, .previous)
+        XCTAssertEqual(last?.id, "b", "a start in view")
+        for (step, want) in [(WebStep.next, "a"), (.previous, "c")] {
+            try await forget(r, id)
+            _ = await js(try r.view(id), "scrollTo({top:1500,behavior:'instant'})")
+            let part = try await go(r, id, step)
+            XCTAssertEqual(part?.id, want, "nothing in view")
+        }
+        // Fixed, so what is around it does not cut it.
+        let fixed = try await opened(r, "<div style='height:10px;overflow:hidden'><button id=f style='position:fixed;left:0;top:200px;width:80px;height:30px'>Chat</button></div>")
+        _ = try await go(r, fixed, .next)
+        let chat = try await present(r, fixed)
+        XCTAssertEqual(chat, "f")
     }
 
     func testABigPage() async throws {

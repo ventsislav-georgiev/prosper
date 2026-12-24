@@ -65,6 +65,25 @@ import XCTest
         if let picked { return picked }
         return await withCheckedContinuation { heldPicks.append($0) }
     }
+    /// #2891: the steps asked for, "next 5,7" or "next" without a place, and how often the present part was; the answers as above.
+    var steps: [String] = [], heres = 0, presents = 0
+    var stepped: WebPointAnswer? = WebPointAnswer.none, here: WebPointAnswer? = WebPointAnswer.none
+    var heldSteps: [CheckedContinuation<WebPointAnswer, Never>] = [], heldHeres: [CheckedContinuation<WebPointAnswer, Never>] = []
+    func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer {
+        if step == .here {
+            heres += 1
+            if let here { return here }
+            return await withCheckedContinuation { heldHeres.append($0) }
+        }
+        steps.append(step.rawValue + (point.map { " \(Int($0.x)),\(Int($0.y))" } ?? ""))
+        if let stepped { return stepped }
+        return await withCheckedContinuation { heldSteps.append($0) }
+    }
+    func pickPresent(of id: String) async -> WebPickAnswer {
+        presents += 1
+        if let picked { return picked }
+        return await withCheckedContinuation { heldPicks.append($0) }
+    }
     func offer(_ pick: WebPick) -> Bool {
         guard states[pick.block] != nil else { return false }
         log.append("offer")
@@ -254,7 +273,7 @@ import XCTest
     /// Nothing taken: why, and an earlier pick stays.
     func testWhatIsNotTakenSaysWhy() async throws {
         let r = try await rig()
-        for (answer, words) in [(WebSelectionAnswer.none, "Click a part of the page, or press Escape"), (.secret, "A password is not sent."),
+        for (answer, words) in [(WebSelectionAnswer.none, "Click a part of the page, or go to it with the arrow keys and press Return. Escape ends this."), (.secret, "A password is not sent."),
                                 (.failed("the page does not answer"), "The page does not answer.")] {
             for had in [false, true] {
                 pages.asks = [:]
@@ -665,7 +684,7 @@ import XCTest
     func testNothingSelectedStartsThePick() async throws {
         let r = try await rig()
         let v = try await pickMode(r)
-        XCTAssertEqual(pages.asks[r.id]?.note, "Click a part of the page, or press Escape")
+        XCTAssertEqual(pages.asks[r.id]?.note, "Click a part of the page, or go to it with the arrow keys and press Return. Escape ends this.")
         XCTAssertTrue(v.superview?.subviews.last === v, "over the page")
         v.keyDown(with: try key(r.win, 0, "a"))
         v.keyDown(with: try key(r.win, 53, "\u{1b}", .shift))
@@ -837,6 +856,283 @@ import XCTest
             XCTAssertTrue(pages.asks[r.id]?.pick == nil, what)
             XCTAssertNotEqual(pages.asks[r.id]?.isReading, true, what)
             XCTAssertEqual(r.engine.picksAt.count, 1, "\(what): one click is taken")
+        }
+    }
+
+    // MARK: - The keys of the mode (#2891)
+
+    private let part = CGRect(x: 10, y: 20, width: 80, height: 30), other = CGRect(x: 10, y: 90, width: 60, height: 15)
+    private var link: WebPointAnswer { .element(part, role: "link", label: "the docs") }
+    private var words: WebPointAnswer { .element(other, role: "text", label: "") }
+
+    private func press(_ r: Rig, _ v: AgentWebPickView, _ code: UInt16, _ mods: NSEvent.ModifierFlags = [], held: Bool = false) throws {
+        v.keyDown(with: try key(r.win, code, "", mods, held: held))
+    }
+    /// The wheel over the view; built, never posted.
+    private func wheel(_ v: AgentWebPickView, by lines: Int32 = -10, rollsOut: Bool = false) throws {
+        let e = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0))
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        if rollsOut { e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 2) }
+        v.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: e)))
+    }
+
+    func testEachKeyAndEachRefusedChord() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine
+        (e.stepped, e.here) = (link, link)
+        try press(r, v, 36)
+        XCTAssertEqual([e.presents, e.picksAt.count], [0, 0], "Return without an outline")
+        for (code, mods, want) in [(125, [], "next"), (48, [], "next"), (126, [], "previous"), (48, .shift, "previous"), (123, [], "out"), (125, [.numericPad, .function], "next")] as [(UInt16, NSEvent.ModifierFlags, String)] {
+            let count = e.steps.count
+            r.win.sendEvent(try key(r.win, code, "", mods))
+            let went = await until { e.steps.count == count + 1 && self.said.count(where: { $0 == "link, the docs" }) == count + 1 }
+            XCTAssertTrue(went, want)
+            XCTAssertEqual(e.steps.last, want)
+        }
+        XCTAssertEqual(v.outline, part)
+        let count = e.steps.count
+        for code: UInt16 in [125, 126, 123, 48, 36, 76] {
+            for mods: NSEvent.ModifierFlags in [.command, .control, .option, [.control, .shift]] { try press(r, v, code, mods) }
+            if code != 48 { try press(r, v, code, .shift) }
+        }
+        for code: UInt16 in [0, 49, 124, 115, 119, 121] { try press(r, v, code) }
+        try press(r, v, 36, held: true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(e.steps.count, count)
+        XCTAssertEqual(e.presents, 0)
+        XCTAssertTrue(v.isOn && pages.asks[r.id]?.isReading == false && r.win.firstResponder === v)
+        e.picked = nil
+        try press(r, v, 76, .numericPad)
+        let taken = await until { e.presents == 1 }
+        XCTAssertTrue(taken, "Enter")
+        for code: UInt16 in [36, 125] { try press(r, v, code) }   // while it is taken
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual([e.presents, e.steps.count, e.picksAt.count], [1, count, 0])
+    }
+
+    /// One step on its way and one key that waits: a held Down does not pile up, and Return takes the part the last Down ends on.
+    func testAHeldDownAndThenReturn() async throws {
+        let r = try await rig(), e = r.engine, mine = pick("the docs", r.id)
+        var v = try await pickMode(r)
+        (e.stepped, e.here, e.picked) = (nil, link, .picked(mine))
+        try press(r, v, 125)
+        for _ in 0..<20 { try press(r, v, 125, held: true) }
+        let first = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(first)
+        XCTAssertEqual(e.steps.count, 1)
+        e.heldSteps.popLast()?.resume(returning: link)
+        let second = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(v.outline, part)
+        try press(r, v, 36)
+        for _ in 0..<5 { try press(r, v, 125, held: true) }
+        XCTAssertEqual(e.presents, 0, "not the part before")
+        type("words", try XCTUnwrap(base.focusViews(r.host, AgentWebAskTextView.self).first))
+        e.heldSteps.popLast()?.resume(returning: words)
+        let taken = await until { r.host.layoutSubtreeIfNeeded(); return self.pages.asks[r.id]?.pick == mine && r.field != nil }
+        XCTAssertTrue(taken, "\(String(describing: pages.asks[r.id]))")
+        XCTAssertEqual([e.steps.count, e.presents, e.picksAt.count], [2, 1, 0])
+        XCTAssertEqual(said.last, "text", "without a name only the role")
+        // The same Return is still down when the field has the keyboard.
+        r.field?.keyDown(with: try key(r.win, 36, "\r", held: true))
+        XCTAssertTrue(sent.isEmpty)
+        r.field?.keyDown(with: try key(r.win, 36, "\r"))
+        XCTAssertEqual(sent.count, 1, "a new one sends")
+        answer?(.nothing("no"))
+
+        v = try await pickMode(r)
+        e.stepped = link
+        try press(r, v, 125)
+        let before = await until { v.outline == self.part }
+        XCTAssertTrue(before)
+        e.stepped = nil
+        try press(r, v, 125)
+        try press(r, v, 36)
+        let asked = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(asked)
+        e.heldSteps.popLast()?.resume(returning: .failed("the page does not answer"))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(e.presents, 1, "a step that failed ends on no part")
+        XCTAssertEqual(said.last, "The page does not answer.")
+        XCTAssertTrue(v.isOn)
+    }
+
+    /// The first step begins at the mouse. Then the keys lead, until the mouse is moved or the wheel turned.
+    func testWhoLeads() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, under = CGRect(x: 1, y: 2, width: 3, height: 4)
+        (e.seen, e.stepped, e.here) = (.otherSite(under), link, link)
+        let rests = try mouse(.mouseMoved, 5, 7, v)
+        v.mouseMoved(with: rests)
+        let pointed = await until { v.outline == under }
+        XCTAssertTrue(pointed)
+        try press(r, v, 125)
+        let keys = await until { v.outline == self.part }
+        XCTAssertTrue(keys)
+        let asked = e.places.count
+        for _ in 0..<3 { v.mouseMoved(with: rests) }
+        try wheel(v, by: 0)
+        try wheel(v, rollsOut: true)
+        let followed = await until { e.heres > 1 }
+        XCTAssertTrue(followed)
+        XCTAssertEqual(v.outline, part, "the mouse rests")
+        XCTAssertEqual(e.places.count, asked)
+        try press(r, v, 125)
+        let second = await until { e.steps.count == 2 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(e.steps, ["next 5,7", "next"])
+
+        // A step on its way when the mouse moves.
+        let quiet = await until { self.said.last == "link, the docs" && self.said.count(where: { $0 == "link, the docs" }) == 2 }
+        XCTAssertTrue(quiet)
+        e.stepped = nil
+        try press(r, v, 126)
+        let held = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(held)
+        try press(r, v, 36)
+        v.mouseMoved(with: try mouse(.mouseMoved, 6, 7, v))
+        let count = said.count
+        e.heldSteps.popLast()?.resume(returning: words)
+        let back = await until { v.outline == under }
+        XCTAssertTrue(back)
+        XCTAssertEqual(e.places.last, CGPoint(x: 6, y: 7))
+        XCTAssertEqual(said.count, count, "nobody hears of the step")
+        XCTAssertTrue(v.accessibilityValue() == nil)
+        XCTAssertEqual(e.presents, 0)
+
+        e.stepped = link
+        try press(r, v, 125)
+        let again = await until { v.outline == self.part }
+        XCTAssertTrue(again)
+        try wheel(v)
+        XCTAssertTrue(v.outline == nil)
+        let wheeled = await until { v.outline == under }
+        XCTAssertTrue(wheeled, "the wheel")
+
+        // A step that goes nowhere leaves the outline whose it is, and Return takes that part as a click.
+        e.stepped = WebPointAnswer.none
+        try press(r, v, 125)
+        let none = await until { self.said.last == "There is nothing more that way." }
+        XCTAssertTrue(none)
+        XCTAssertEqual(v.outline, under)
+        e.picked = nil
+        try press(r, v, 36)
+        let taken = await until { e.picksAt == [CGPoint(x: 6, y: 7)] }
+        XCTAssertTrue(taken)
+        XCTAssertEqual(e.presents, 0)
+    }
+
+    /// The page moves by itself, the part goes, the window is not key for a while. The timer says nothing.
+    func testTheOutlineStaysWithThePart() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, isKey = WebBox(true)
+        AgentWebPickView.isKey = { _ in isKey.value }
+        (e.stepped, e.here) = (link, words)
+        try press(r, v, 125)
+        let moved = await until { v.outline == self.other }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(v.accessibilityValue() as? String, "link, the docs")
+        XCTAssertEqual(said.last, "link, the docs")
+        e.here = WebPointAnswer.none
+        let gone = await until { v.outline == nil }
+        XCTAssertTrue(gone)
+        XCTAssertTrue(v.accessibilityValue() == nil)
+        try press(r, v, 36)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(e.presents, 0, "nothing to take")
+        XCTAssertTrue(v.isOn)
+
+        e.stepped = nil
+        try press(r, v, 125)
+        let held = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(held)
+        XCTAssertEqual(e.steps, ["next", "next"])
+        let count = said.count
+        isKey.value = false
+        e.heldSteps.popLast()?.resume(returning: link)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(v.outline == nil)
+        XCTAssertEqual(said.count, count)
+        e.here = link
+        isKey.value = true
+        let back = await until { v.outline == self.part }
+        XCTAssertTrue(back, "it goes on at the part the step ended on")
+        XCTAssertEqual(said.count, count)
+    }
+
+    func testWhatVoiceOverSays() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine
+        for (answer, want) in [(link, "link, the docs"), (words, "text"), (.otherSite(part), "This part is from another site, so Prosper cannot read it."),
+                               (.turned(part), "This part is turned, so Prosper cannot read it."), (WebPointAnswer.none, "There is nothing more that way.")] {
+            let count = said.count
+            (e.stepped, e.here) = (answer, link)
+            try press(r, v, 125)
+            let told = await until { self.said.count == count + 1 }
+            XCTAssertTrue(told, want)
+            XCTAssertEqual(said.last, want)
+            XCTAssertEqual(v.accessibilityValue() as? String, want)
+        }
+    }
+
+    /// Said once, and the keys work when it answers again.
+    func testAPageThatHangsIsToldOnce() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, clock = WebBox(ContinuousClock.now), no = WebPointAnswer.failed("the page does not answer")
+        v.now = { clock.value }
+        (e.stepped, e.here) = (link, link)
+        try press(r, v, 125)
+        let there = await until { v.outline == self.part }
+        XCTAssertTrue(there)
+        (e.stepped, e.here) = (no, no)
+        try press(r, v, 125)
+        let told = await until { self.said.last == "The page does not answer." }
+        XCTAssertTrue(told)
+        let count = said.count, heres = e.heres
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(e.heres, heres, "it is left alone for a second")
+        clock.value = clock.value + .milliseconds(1100)
+        let asked = await until { e.heres == heres + 1 && v.outline == nil }
+        XCTAssertTrue(asked)
+        try press(r, v, 125)
+        let pressed = await until { e.steps.count == 3 }
+        XCTAssertTrue(pressed)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(said.count, count)
+        (e.stepped, e.here) = (words, words)
+        try press(r, v, 125)
+        let works = await until { v.outline == self.other && self.said.last == "text" }
+        XCTAssertTrue(works)
+    }
+
+    /// Every end with a step, or the timer's question, on its way and a Return that waits.
+    func testAnEndDropsTheStepOnItsWay() async throws {
+        let ends: [(String, @MainActor (Rig, AgentWebPickView, String) throws -> Void)] = [
+            ("Escape", { r, v, _ in try self.press(r, v, 53) }), ("another tab", { _, _, first in self.pages.select(first) }), ("close", { r, _, _ in self.pages.close(r.id) }),
+            ("Escape, and begun again", { r, _, _ in self.pages.pick(r.id); self.pages.pick(r.id) }),
+        ]
+        for (what, end) in ends {
+            for isStep in [true, false] {
+                pages.engine?.closeAll()
+                windows.forEach { $0.contentView = nil }
+                shown?.close()
+                AgentWebPages.shared = AgentWebPages()
+                pages.isOn = { true }
+                pages.agentsControl = { true }
+                pages.askSender = { _, _, _ in }
+                let r = try await rig(pages: 2), first = try XCTUnwrap(pages.pages[key]?.tabs.first?.id), v = try await pickMode(r), e = r.engine
+                (e.stepped, e.here) = (isStep ? nil : link, nil)
+                try press(r, v, 125)
+                let asked = await until { (isStep ? e.heldSteps : e.heldHeres).count == 1 }
+                XCTAssertTrue(asked, what)
+                try press(r, v, 36)
+                try end(r, v, first)
+                let isAgain = pages.asks[r.id]?.isPicking == true
+                let over = await until { r.host.layoutSubtreeIfNeeded(); return isAgain ? self.cover(r) != nil : v.window == nil && v.timer == nil }
+                XCTAssertTrue(over, what)
+                let count = said.count
+                (isStep ? e.heldSteps : e.heldHeres).last?.resume(returning: words)
+                (e.heldSteps, e.heldHeres) = ([], [])
+                try await Task.sleep(for: .milliseconds(100))
+                XCTAssertEqual([e.presents, e.picksAt.count, said.count], [0, 0, count], "\(what), step \(isStep)")
+                XCTAssertTrue(v.outline == nil && pages.asks[r.id]?.pick == nil, what)
+                XCTAssertNotEqual(pages.asks[r.id]?.isReading, true, what)
+            }
         }
     }
 

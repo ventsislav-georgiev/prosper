@@ -1,0 +1,30 @@
+{
+  "entry": 2891,
+  "filter": "AgentWebAskTests|WebStepTests",
+  "mutants": [
+    {"name": "m1_a_late_step_scrolls", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (isLate()) return null;\n", "new": "",
+     "expect": "killed", "filter": "WebStepTests/testAStepThatEndsLateMovesNothing", "note": "the page would move after the person was told that it does not answer"},
+    {"name": "m2_it_stops_where_nothing_is_seen", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (isInView(el)) return el;", "new": "return el;",
+     "expect": "killed", "filter": "WebStepTests/testPartsThatCannotBeShownArePassedOver", "note": "Return would take a link nobody saw"},
+    {"name": "m3_the_scroll_for_a_passed_part_stays", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "for (const [e, left, top] of was) scrollBack(e, {left, top, behavior: 'instant'});", "new": "",
+     "expect": "killed", "filter": "WebStepTests/testPartsThatCannotBeShownArePassedOver", "note": "Down at the end would scroll the present part away"},
+    {"name": "m4_left_can_stay_where_it_is", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "isAround(e) && !isSame(toTop(e, rect(e)))", "new": "isAround(e)",
+     "expect": "killed", "filter": "WebStepTests/testTheWayOutPassesOverWhatLiesTheSame", "note": "a press of Left that shows nothing"},
+    {"name": "m5_the_resting_mouse_takes_the_outline", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "            guard isReal else { return }\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testWhoLeads", "note": "AppKit tells of a mouse that did not move"},
+    {"name": "m6_a_repeat_replaces_the_return", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "        if event.isARepeat, case .pick? = waiting { return }\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testAHeldDownAndThenReturn", "note": "Return would be lost while Down is still held"},
+    {"name": "m7_a_failed_step_still_picks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "if didLead == nil { outline = nil } else { waiting = nil }", "new": "if didLead == nil { outline = nil }",
+     "expect": "killed", "filter": "AgentWebAskTests/testAHeldDownAndThenReturn", "note": "Return would ask a page that hangs for the part before"},
+    {"name": "m8_a_held_return_sends", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "        if [36, 76].contains(event.keyCode), event.isARepeat, !event.modifierFlags.contains(.shift), !hasMarkedText() { return }\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testAHeldDownAndThenReturn", "note": "the Return that takes a part would send the words at once; the row's sender is a recorder"}
+  ]
+}

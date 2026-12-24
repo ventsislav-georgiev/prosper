@@ -103,11 +103,15 @@ public enum WebPointAnswer: Equatable, Sendable {
 }
 
 /// #2881: where a key takes the person on a page. The parts are those `point` gives, in the order they are read: controls, links,
-/// headings, named images, and blocks with a text of their own. Nothing in a control or a link is one.
+/// headings, named images, and blocks with a text of their own. Nothing in a control or a link is one. A part that cannot be scrolled
+/// into view is passed over: a link far left of the page, one in a menu that is slid out. Text that is `inert`, that takes no mouse
+/// (`pointer-events: none`) or that lies under something else is a part, though pointing there gives another: it can be read.
 public enum WebStep: String, Sendable {
     case next, previous
-    /// The block around, as far as the page's body.
+    /// The block around that has another rectangle, as far as the page's body.
     case out
+    /// #2891: the present part as it is now: nothing scrolls and nobody goes anywhere. `none`: there is none, or it is gone.
+    case here
 }
 
 /// #2883: how a pick ended.
@@ -195,9 +199,9 @@ extension WebBlockCommands {
 
     /// #2881: goes from the present part of the page to the next, the previous or the one around, scrolls it into view and answers
     /// as `point` of it; that one is the present part from then on. It begins after (before, around) the part at `point` when
-    /// one is given and lies on a part, else at the present part, else at the first (last) part in view. `none`: the page or the way out ends
-    /// here, and the present part stays. Another page has no present part. `failed` also when the way to the next part is longer
-    /// than the reader looks. Answers within a second, and after a second without an answer the page is not moved any more.
+    /// one is given and lies on a part, else at the present part, else at the first (last) part in view. `none`: nothing
+    /// that can be shown is left that way; the present part and the scroll stay. Another page has no present part. `failed` also when
+    /// the way to the next part is longer than the reader looks. Answers within a second, and after a second without an answer the page is not moved any more.
     public func step(_ step: WebStep, from point: CGPoint? = nil, of id: String) async -> WebPointAnswer {
         Self.seen(await asked(id) { await $0.step(step, from: point) })
     }

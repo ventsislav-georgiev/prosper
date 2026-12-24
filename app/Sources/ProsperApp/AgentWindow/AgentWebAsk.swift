@@ -55,8 +55,9 @@ struct AgentWebAsk: Equatable {
 
     static let help = "Ask Claude about the selected text"
     static let selectOrPick = "Select some text on the page, or pick a part of it"
-    static let pickHow = "Click a part of the page, or press Escape"
-    static let pickHelp = "Pick a part of the page with the mouse"
+    static let pickHow = "Click a part of the page, or go to it with the arrow keys and press Return. Escape ends this."
+    static let pickHelp = "Pick a part of the page with the mouse or the arrow keys"
+    static let noMore = "There is nothing more that way."
     static let otherSite = "This part is from another site, so Prosper cannot read it."
     static let turned = "This part is turned, so Prosper cannot read it."
     static let leftOut = "The text is left out because it may be a password or a code."
@@ -569,6 +570,8 @@ final class AgentWebAskTextView: NSTextView {
 
     /// AppKit tells Shift-Return and Return by the same command.
     override func keyDown(with event: NSEvent) {
+        // #2891: the Return that took a part can still be down when the field gets the keyboard; it must not send.
+        if [36, 76].contains(event.keyCode), event.isARepeat, !event.modifierFlags.contains(.shift), !hasMarkedText() { return }
         if [36, 76].contains(event.keyCode), event.modifierFlags.contains(.shift), !hasMarkedText() { return insertText("\n", replacementRange: selectedRange()) }
         super.keyDown(with: event)
     }

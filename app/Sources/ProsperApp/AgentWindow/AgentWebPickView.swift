@@ -2,12 +2,15 @@ import AppKit
 import ProsperWebBlock
 import SwiftUI
 
-/// #2880: over the page in front while the person takes a part of it with the mouse. The page gets no click, no key and no move,
-/// only the wheel; it is asked what lies under the mouse and the outline is drawn here, so there is nothing in the page to watch.
+/// #2880: over the page in front while the person takes a part of it with the mouse or, #2891, the keys. The page gets no click, no
+/// key and no move, only the wheel; it is asked what lies under the mouse and the outline is drawn here, so there is nothing in the
+/// page to watch.
 final class AgentWebPickView: NSView {
     let id: String
     /// Which mode it is up for (AgentWebAsk.picks).
-    var mode: UUID
+    var mode: UUID {
+        didSet { if mode != oldValue { forget(); keysLead = false } }
+    }
     private weak var pages: AgentWebPages?
     /// The page under it; an open can make a new one, and there is none before it loads.
     private(set) weak var page: NSView?
@@ -15,7 +18,12 @@ final class AgentWebPickView: NSView {
     private var areas: [NSTrackingArea] = []
     private weak var bared: NSView?
 
-    private(set) var outline: CGRect? { didSet { if outline != oldValue { needsDisplay = true } } }
+    private(set) var outline: CGRect? {
+        didSet {
+            if outline != oldValue { needsDisplay = true }
+            if outline == nil { setAccessibilityValue(nil) }
+        }
+    }
     /// The newest place of the mouse; nil: it is not over the page.
     private(set) var place: CGPoint?
     /// A question is on its way; `isNew`: `place` changed since.
@@ -25,6 +33,15 @@ final class AgentWebPickView: NSView {
     /// Until then a page that did not answer is left alone: WebKit keeps each question for it.
     private var restsUntil: ContinuousClock.Instant?
     private var isDown = false
+    /// #2891: the outline is of the page's present part, not of what is under the mouse: from a step on, until the person moves the mouse.
+    private var keysLead = false
+    /// Where the mouse was last, in the window: an event at the same place is AppKit's own.
+    private var lastMouse: NSPoint?
+    private enum Key { case step(WebStep), pick }
+    /// The one key that waits for the answer on its way.
+    private var waiting: Key?
+    /// It is said once that the page does not answer, until it does.
+    private var hasFailed = false
     private(set) var timer: Timer?
 
     // The rows replace these.
@@ -130,44 +147,103 @@ final class AgentWebPickView: NSView {
 
     private func forget() {
         turns += 1
-        (outline, restsUntil, isDown) = (nil, nil, false)
+        (outline, restsUntil, isDown, waiting, hasFailed) = (nil, nil, false, nil, false)
     }
 
     private func moved(_ event: NSEvent) {
         Self.setCursor()   // the page can have asked for its own
-        (place, isNew, restsUntil) = (convert(event.locationInWindow, from: nil), true, nil)
+        let at = event.locationInWindow
+        // Unknown until now: AppKit also tells that the mouse is there when it rests.
+        let isReal = lastMouse.map { $0 != at } ?? (event.type != .mouseEntered)
+        (place, lastMouse) = (convert(at, from: nil), at)
+        if keysLead {
+            guard isReal else { return }
+            mouseLeads()
+        }
+        (isNew, restsUntil) = (true, nil)
         look()
+    }
+
+    /// What the keys asked for is dropped, with the answer on its way.
+    private func mouseLeads() {
+        guard keysLead else { return }
+        (keysLead, waiting, turns) = (false, nil, turns + 1)
+        setAccessibilityValue(nil)
     }
 
     /// Without the keyboard the window hears of no move, so nobody is pointing. The timer goes on when it is key again.
     private var isFollowing: Bool { window.map(Self.isKey) ?? false }
 
-    /// One question at a time, for the newest place; the timer asks again for a page that moves by itself.
+    /// One question at a time: the key that waits, else for the present part while the keys lead, else for the newest place. The
+    /// timer asks again for a page that moves by itself.
     func look() {
-        guard isFollowing else { return outline = nil }
-        guard isOn, !isAsking, let place, let pages, let engine = pages.engine, pages.asks[id]?.isReading == false,
-              restsUntil.map({ now() >= $0 }) ?? true else { return }
+        guard isFollowing else { return (waiting, outline) = (nil, nil) }
+        guard isOn, !isAsking, let pages, let engine = pages.engine, pages.asks[id]?.isReading == false else { return }
+        let key = waiting, didLead: Bool? = key == nil ? nil : keysLead
+        var step: WebStep?, at: CGPoint?
+        waiting = nil
+        switch key {
+        case .pick?:
+            if outline != nil, keysLead || place != nil { pages.takePick(id, at: keysLead ? nil : place) }
+            return
+        case .step(let to)?:
+            // Where the mouse points, also when that is not answered yet.
+            (step, at) = (to, !keysLead && (outline != nil || isNew) ? place : nil)
+            keysLead = true
+        case nil:
+            guard keysLead || place != nil, restsUntil.map({ now() >= $0 }) ?? true else { return }
+            if keysLead { step = .here } else { at = place }
+        }
         (isAsking, isNew, restsUntil) = (true, false, nil)
         let asked = turns
-        Task { [weak self, id] in
-            let answer = await engine.point(at: place, of: id)
-            self?.sees(answer, asked)
+        Task { [weak self, id, step, at] in
+            let answer: WebPointAnswer
+            if let step { answer = await engine.step(step, from: at, of: id) } else if let at { answer = await engine.point(at: at, of: id) } else { return }
+            self?.sees(answer, didLead, asked)
         }
     }
 
-    private func sees(_ answer: WebPointAnswer, _ asked: Int) {
+    /// `didLead`: whether the keys led before; nil: no key asked.
+    private func sees(_ answer: WebPointAnswer, _ didLead: Bool?, _ asked: Int) {
         isAsking = false
-        guard isOn, place != nil, isFollowing else { return outline = nil }
-        if asked == turns {
+        let isNow = asked == turns
+        // The step went nowhere: the outline stays, and stays whose it was.
+        if isNow, let didLead {
+            switch answer {
+            case .none, .failed: keysLead = didLead
+            default: break
+            }
+        }
+        guard isOn, isFollowing else { return (waiting, outline) = (nil, nil) }
+        if isNow {
             switch answer {
             case .element(let rect, _, _), .otherSite(let rect), .turned(let rect): outline = Self.cut(rect, to: bounds)
-            case .none: outline = nil
+            case .none: if didLead == nil { outline = nil }
             case .failed:
-                outline = nil
+                // A Return that waited must not take the part before.
+                if didLead == nil { outline = nil } else { waiting = nil }
                 if !isNew { restsUntil = now() + .seconds(1) }
             }
-        } else { isNew = true }   // of before a scroll
-        if isNew { look() }
+            if didLead != nil { say(answer) }
+            if case .failed = answer { hasFailed = hasFailed || didLead != nil } else { hasFailed = false }
+        } else { isNew = true }   // of before a scroll, or of the keys when the mouse leads again
+        if isNew || waiting != nil { look() }
+    }
+
+    /// For VoiceOver, where a key went. The words of the page are clean already (WebBlockCommands).
+    private func say(_ answer: WebPointAnswer) {
+        let words: String
+        switch answer {
+        case .element(_, let role, let label): words = [role, label].filter { !$0.isEmpty }.joined(separator: ", ")
+        case .otherSite: words = AgentWebAsk.otherSite
+        case .turned: words = AgentWebAsk.turned
+        case .none: words = AgentWebAsk.noMore
+        case .failed(let why):
+            if hasFailed { return }
+            words = AgentWebPages.sentence(why)
+        }
+        setAccessibilityValue(words)
+        RecorderView.announce(words)
     }
 
     /// nil: none of it is in the view.
@@ -206,7 +282,8 @@ final class AgentWebPickView: NSView {
     override func mouseDragged(with event: NSEvent) { if !WebInput.isAgents(event) { moved(event) } }
     override func mouseExited(with event: NSEvent) {
         if WebInput.isAgents(event) { return }
-        (place, outline) = (nil, nil)
+        (place, lastMouse) = (nil, event.locationInWindow)
+        if !keysLead { turns += 1; outline = nil }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -233,6 +310,10 @@ final class AgentWebPickView: NSView {
     override func scrollWheel(with event: NSEvent) {
         if WebInput.isAgents(event) { return }
         page?.scrollWheel(with: event)
+        // Fingers that only lie on the trackpad, and a scroll that rolls out, are not the person's: then the keys go on leading.
+        if keysLead, !event.momentumPhase.isEmpty || (event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0) { return }
+        mouseLeads()
+        if place == nil, event.window != nil { (place, lastMouse) = (convert(event.locationInWindow, from: nil), event.locationInWindow) }
         (turns, outline) = (turns + 1, nil)
         Self.setCursor()
         look()
@@ -243,8 +324,26 @@ final class AgentWebPickView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty, !WebInput.isAgents(event) { pages?.endPick(id) }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift]), isBack = mods == .shift && event.keyCode == 48
+        guard mods.isEmpty || isBack, !WebInput.isAgents(event) else { return }
+        switch event.keyCode {
+        case 53: pages?.endPick(id)
+        case 125, 48: press(.step(isBack ? .previous : .next), event)   // Down, Tab
+        case 126: press(.step(.previous), event)
+        case 123: press(.step(.out), event)
+        case 36, 76: if !event.isARepeat { press(.pick, event) }
+        default: break
+        }
     }
+
+    /// The newest key wins, but no repeat of a held one takes the place of a Return.
+    private func press(_ key: Key, _ event: NSEvent) {
+        guard isOn, pages?.asks[id]?.isReading == false else { return }
+        if event.isARepeat, case .pick? = waiting { return }
+        waiting = key
+        look()
+    }
+
     override func keyUp(with event: NSEvent) {}
     override func flagsChanged(with event: NSEvent) {}
 }
@@ -298,13 +397,14 @@ extension AgentWebPages {
         for (id, ask) in asks { if let mode = ask.picks, !isFront(id) { dropPick(id, mode) } }
     }
 
-    func takePick(_ id: String, at point: CGPoint) {
+    /// `point` nil: the part the keys went to.
+    func takePick(_ id: String, at point: CGPoint?) {
         guard let engine, var ask = asks[id], ask.isPicking, !ask.isReading else { return }
         let turn = UUID()
         (ask.turn, ask.isReading) = (turn, true)
         asks[id] = ask
         Task { [weak self] in
-            let answer = await engine.pick(at: point, of: id)
+            let answer = if let point { await engine.pick(at: point, of: id) } else { await engine.pickPresent(of: id) }
             self?.tookPick(answer, id, turn)
         }
     }
