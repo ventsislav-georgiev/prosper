@@ -110,15 +110,20 @@ final class AccessoryButton {
         return CGRect(origin: PanelGeometry.clampedOrigin(origin, size: box, in: screens[i].visible, inset: 1), size: box)
     }
 
-    /// Just left of the caret (pure, AppKit coordinates). A caret is often 0 wide: it counts as a point, for its
-    /// screen. The all-zero rect is an app's "no caret", not a place on the main screen.
+    /// Just left of the caret (pure, AppKit coordinates), or right of it when the left has no room (#2911). A caret is
+    /// often 0 wide: it counts as a point, for its screen. The all-zero rect is an app's "no caret", not a place on the
+    /// main screen.
     static func frame(atCaret c: CGRect, screens: [AgentsWindow.ScreenFrames]) -> CGRect {
         let mark = CGRect(x: c.minX, y: c.minY, width: max(1, c.width), height: max(1, c.height))
-        return frame(at: CGPoint(x: c.minX - size - 6, y: c.minY), on: mark,
-                     screens: AutocompleteEngine.hasUsableCaret(c) ? screens : [])
+        let usable = AutocompleteEngine.hasUsableCaret(c) ? screens : []
+        let x = c.minX - size - 6
+        let left = frame(at: CGPoint(x: x, y: c.minY), on: mark, screens: usable)
+        // pushed right by the screen's edge: it would lie over the caret
+        guard left.minX > x else { return left }
+        return frame(at: CGPoint(x: mark.maxX + 6, y: c.minY), on: mark, screens: usable)
     }
 
-    /// Positions the button just left of the caret rect (in AppKit screen coords).
+    /// Positions the button beside the caret rect (in AppKit screen coords).
     func show(at caretRect: CGRect) {
         panel.setFrame(Self.frame(atCaret: caretRect, screens: Self.screens), display: true)
         panel.contentView?.layer?.borderColor = Self.borderColor().cgColor

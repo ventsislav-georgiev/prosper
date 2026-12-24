@@ -402,12 +402,16 @@ final class WindowPlacementGeneratedTests: XCTestCase {
     }
 
     func testTheCaretButtonStaysOnItsScreen() {
-        // a caret 5 points from the left edge, 0 wide: the button was 21 points left of the screen
+        // a caret 5 points from the left edge, 0 wide: no room left of it, so right of it
         let caret = CGRect(x: 5, y: 400, width: 0, height: 16)
-        XCTAssertEqual(AccessoryButton.frame(atCaret: caret, screens: [Self.laptop]), CGRect(x: 1, y: 400, width: 20, height: 20))
+        XCTAssertEqual(AccessoryButton.frame(atCaret: caret, screens: [Self.laptop]), CGRect(x: 12, y: 400, width: 20, height: 20))
         // on the second screen's first column: that screen, not the main one
         let next = CGRect(x: 1440, y: 400, width: 0, height: 16)
-        XCTAssertEqual(AccessoryButton.frame(atCaret: next, screens: [Self.laptop, Self.beside]), CGRect(x: 1441, y: 400, width: 20, height: 20))
+        XCTAssertEqual(AccessoryButton.frame(atCaret: next, screens: [Self.laptop, Self.beside]), CGRect(x: 1447, y: 400, width: 20, height: 20))
+        // 27 points in there is room on the left, half a point less and there is not; a wider caret moves the right side
+        let room = CGRect(x: 27, y: 400, width: 0, height: 16), none = CGRect(x: 26.5, y: 400, width: 3, height: 16)
+        XCTAssertEqual(AccessoryButton.frame(atCaret: room, screens: [Self.laptop]), CGRect(x: 1, y: 400, width: 20, height: 20))
+        XCTAssertEqual(AccessoryButton.frame(atCaret: none, screens: [Self.laptop]), CGRect(x: 35.5, y: 400, width: 20, height: 20))
         // "no caret" is all zeros, not the main screen's corner: out of sight, as before
         XCTAssertEqual(AccessoryButton.frame(atCaret: .zero, screens: [Self.laptop]), CGRect(x: -26, y: 0, width: 20, height: 20))
     }
@@ -485,6 +489,34 @@ final class WindowPlacementGeneratedTests: XCTestCase {
                 } else {
                     guard r.size == box, homes.contains(where: { inside(r, $0) }) else { return "\(r) for \(on) is not in \(homes)" }
                     if homes.allSatisfy({ inside(free, $0, inset: 1) }), !same(r, free) { return "\(free) was fine and moved to \(r)" }
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Never over the caret while either side of it has room, and left of it (as before #2911) while the left has.
+    func testTheCaretButtonIsNotOverItsCaret() {
+        check { c in
+            for v in c.screens.map(\.visible) {
+                for x in [c.anchor.x, v.minX, v.minX + 5, v.minX + 26.5, v.minX + 27, v.maxX - 1] {
+                    for y in [c.anchor.y, v.midY] {
+                        for width in [CGFloat(0), 1, 2, 3] {
+                            let caret = CGRect(x: x, y: y, width: width, height: 16)
+                            let mark = CGRect(x: x, y: y, width: max(1, width), height: 16)
+                            guard AutocompleteEngine.hasUsableCaret(caret), let home = self.homes(c, mark).first else { continue }
+                            let r = AccessoryButton.frame(atCaret: caret, screens: c.screens)
+                            guard r.size == CGSize(width: 20, height: 20), self.inside(r, home) else { return "\(r) for \(caret) is not in \(home)" }
+                            let left = x - 26 >= home.minX + 1, right = mark.maxX + 26 <= home.maxX - 1
+                            if left || right, r.intersects(mark) { return "\(r) covers the caret \(mark) in \(home)" }
+                            if left {
+                                let old = CGPoint(x: min(x - 26, home.maxX - 21), y: min(max(y, home.minY + 1), home.maxY - 21))
+                                if !self.same(r, CGRect(origin: old, size: r.size)) { return "\(old) had room and became \(r)" }
+                            } else if right, abs(r.minX - max(mark.maxX + 6, home.minX + 1)) > Self.eps {
+                                return "\(r) is not right of the caret \(mark) in \(home)"
+                            }
+                        }
+                    }
                 }
             }
             return nil

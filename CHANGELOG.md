@@ -62,6 +62,7 @@ tag from the now-released section and put it on the new top draft.
 - Small popups stay on the screen: the suggestion bubble goes below a text field that is too close to the top, the button
   beside a field that lies across two screens is on the one with most of the field, and agent notices that do not fit above
   the bottom of the screen wait under "+N more" and come back when there is room. (#2902)
+- The autocomplete button no longer covers the text cursor at the left edge of the screen: it goes to its right. (#2911)
 
 ## v2.210.0
 

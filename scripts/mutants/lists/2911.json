@@ -1,0 +1,20 @@
+{
+ "entry": 2911,
+ "filter": "WindowPlacementGeneratedTests",
+ "mutants": [
+  {
+   "name": "caret-button-never-right-of-the-caret",
+   "file": "app/Sources/ProsperApp/Autocomplete/AccessoryButton.swift",
+   "old": "return frame(at: CGPoint(x: mark.maxX + 6, y: c.minY), on: mark, screens: usable)",
+   "new": "return left",
+   "expect": "killed"
+  },
+  {
+   "name": "caret-button-left-limit-off-by-the-gap",
+   "file": "app/Sources/ProsperApp/Autocomplete/AccessoryButton.swift",
+   "old": "guard left.minX > x else { return left }",
+   "new": "guard left.minX > x + 6 else { return left }",
+   "expect": "killed"
+  }
+ ]
+}

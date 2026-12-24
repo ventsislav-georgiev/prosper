@@ -26,8 +26,8 @@
   {
    "name": "no-caret-shown-in-the-corner",
    "file": "app/Sources/ProsperApp/Autocomplete/AccessoryButton.swift",
-   "old": "screens: AutocompleteEngine.hasUsableCaret(c) ? screens : [])",
-   "new": "screens: screens)",
+   "old": "let usable = AutocompleteEngine.hasUsableCaret(c) ? screens : []",
+   "new": "let usable = screens",
    "expect": "killed"
   },
   {
