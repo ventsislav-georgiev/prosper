@@ -1,0 +1,48 @@
+{
+ "entry": 2902,
+ "filter": "WindowPlacementGeneratedTests",
+ "mutants": [
+  {
+   "name": "bubble-always-above-its-field",
+   "file": "app/Sources/ProsperApp/Autocomplete/MirrorOverlayWindow.swift",
+   "old": "if above + size.height <= v.maxY {",
+   "new": "if above + size.height <= .infinity {",
+   "expect": "killed"
+  },
+  {
+   "name": "bubble-moved-in-the-middle",
+   "file": "app/Sources/ProsperApp/Autocomplete/MirrorOverlayWindow.swift",
+   "old": "r.origin.y = above\n",
+   "new": "r.origin.y = above + 1\n",
+   "expect": "killed"
+  },
+  {
+   "name": "button-on-the-first-screen",
+   "file": "app/Sources/ProsperApp/Autocomplete/AccessoryButton.swift",
+   "old": "guard let i = AgentsWindow.screenIndex(of: rect, in: screens) else {",
+   "new": "guard let i = screens.firstIndex(where: { $0.frame.intersects(rect) }) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "no-caret-shown-in-the-corner",
+   "file": "app/Sources/ProsperApp/Autocomplete/AccessoryButton.swift",
+   "old": "screens: AutocompleteEngine.hasUsableCaret(c) ? screens : [])",
+   "new": "screens: screens)",
+   "expect": "killed"
+  },
+  {
+   "name": "notices-past-the-bottom",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if sizes.count <= cap, fits(all) { return (all, false) }",
+   "new": "if sizes.count <= cap { return (all, false) }",
+   "expect": "killed"
+  },
+  {
+   "name": "plus-more-row-past-the-bottom",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if fits(some) { return (some, true) }",
+   "new": "return (some, true)",
+   "expect": "killed"
+  }
+ ]
+}

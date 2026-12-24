@@ -54,6 +54,9 @@ tag from the now-released section and put it on the new top draft.
 - Windows opened in the middle of a screen too small for them are now placed with their title bar on it, an extension's
   panel whose title bar would be off every screen comes back to the middle, and a layout zone with no gap no longer ends a
   point past the screen's edge. (#2897)
+- Small popups stay on the screen: the suggestion bubble goes below a text field that is too close to the top, the button
+  beside a field that lies across two screens is on the one with most of the field, and agent notices that do not fit above
+  the bottom of the screen wait under "+N more" and come back when there is room. (#2902)
 
 ## v2.210.0
 

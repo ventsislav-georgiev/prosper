@@ -412,7 +412,33 @@ final class ControlNoticeTests: XCTestCase {
         }
         st.open = { _ in XCTFail("no body click in this row") }
         st.pointer = { NSPoint(x: -1e6, y: -1e6) }   // over no notice, wherever the real pointer is
+        st.area = { NSRect(x: 0, y: 0, width: 1440, height: 875) }   // #2902: never the real screen
         return (st, { on })
+    }
+
+    /// #2902: three long messages on a 1280 x 720 screen (615 points between menu bar and Dock): the third hung past the
+    /// bottom. The oldest waits under "+1 more", its time standing still, and comes back, with its whole time and its own
+    /// Undo, once a newer one goes.
+    func testANoticePastTheBottomWaitsUnderPlusMoreAndComesBack() {
+        let (st, on) = stack(), area = NSRect(x: 0, y: 80, width: 1280, height: 615)
+        st.area = { area }
+        var ran: [String] = []
+        let body = (1...9).map { "line \($0)" }.joined(separator: "\n")
+        for t in ["a", "b", "c"] {
+            st.show(ControlNoticeContent(symbol: "terminal", title: t, detail: "by an agent", body: body), undo: { ran.append(t) }, session: nil)
+        }
+        let heights = st.notices.map(\.size.height)
+        XCTAssertGreaterThan(16 + heights.reduce(0, +) + 2 * ControlNotices.gap, area.height, "three do not fit: \(heights)")
+        XCTAssertEqual(st.visible.map(\.content.title), ["c", "b", "+1 more"])
+        XCTAssertEqual(on().count, 3)
+        XCTAssertTrue(st.visible.allSatisfy { area.contains($0.panelFrame) }, "\(st.visible.map(\.panelFrame))")
+        XCTAssertEqual(st.notices.map(\.timing), [false, true, true])
+        st.visible.first?.dismiss()
+        XCTAssertEqual(st.visible.map(\.content.title), ["b", "a"])
+        XCTAssertEqual(on().count, 2, "no +N more left")
+        XCTAssertTrue(st.visible.allSatisfy { area.contains($0.panelFrame) && $0.timing })
+        st.visible.last?.undoClicked()
+        XCTAssertEqual(ran, ["a"])
     }
 
     /// Four notices: three slots, newest on top, the lowest a "+2 more" row, each slot `gap` under the one above.

@@ -316,6 +316,203 @@ final class WindowPlacementGeneratedTests: XCTestCase {
                        CGPoint(x: 0, y: 50))
     }
 
+    // MARK: - #2902: small popups at a text field, and the notices
+
+    private static let laptop = Screen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))
+    private static let beside = Screen(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))
+
+    /// The visible frames a popup of `rect` may lie in: the screen with most of it (every one, on a tie); empty: on none.
+    private func homes(_ c: Case, _ rect: CGRect) -> [CGRect] {
+        func area(_ s: Screen) -> CGFloat {
+            let r = rect.intersection(s.frame)
+            return r.isNull ? 0 : r.width * r.height
+        }
+        let most = c.screens.map { area($0) }.max() ?? 0
+        return most > 0 ? c.screens.filter { area($0) == most }.map(\.visible) : []
+    }
+
+    /// Inside `v`; an axis with no room keeps the left edge, or the top.
+    private func keepsItsCorner(_ r: CGRect, _ v: CGRect) -> Bool {
+        let across = r.width <= v.width ? r.minX >= v.minX - Self.eps && r.maxX <= v.maxX + Self.eps : abs(r.minX - v.minX) < Self.eps
+        let up = r.height <= v.height ? r.minY >= v.minY - Self.eps && r.maxY <= v.maxY + Self.eps : abs(r.maxY - v.maxY) < Self.eps
+        return sane(r) && across && up
+    }
+
+    /// The bubble's place before #2902, copied out: only x is limited, against the first screen the field touches.
+    private func oldBubble(_ s: CGSize, _ field: CGRect, _ screens: [Screen]) -> CGRect {
+        var x = field.midX - s.width / 2
+        if let v = screens.first(where: { $0.frame.intersects(field) })?.visible { x = min(max(x, v.minX + 1), v.maxX - s.width - 1) }
+        return CGRect(x: x, y: field.maxY + 4, width: s.width, height: s.height)
+    }
+
+    /// The button's place at a field before #2902, copied out: the left edge of the first screen the field touches.
+    private func oldButton(_ field: CGRect, line: CGFloat, _ screens: [Screen]) -> CGRect {
+        let left = screens.first(where: { $0.frame.intersects(field) })?.visible.minX ?? 0
+        return CGRect(x: max(left + 1, field.minX - 22), y: line - 10, width: 20, height: 20)
+    }
+
+    /// The notices' places before #2902, copied out: down from the top right, the bottom not looked at.
+    private func oldNotices(_ sizes: [CGSize], _ v: CGRect) -> [CGRect] {
+        var top = v.maxY - 16
+        return sizes.map { s in
+            defer { top -= s.height + 8 }
+            return CGRect(x: v.maxX - s.width - 16, y: top - s.height, width: s.width, height: s.height)
+        }
+    }
+
+    func testABubbleWithNoRoomAboveItsFieldGoesBelowIt() {
+        let size = CGSize(width: 200, height: 24), one = [Self.laptop], v = Self.laptop.visible
+        // a search field 10 points under the menu bar: the bubble reached 18 points into it
+        let top = CGRect(x: 400, y: 837, width: 600, height: 28)
+        XCTAssertEqual(oldBubble(size, top, one).maxY, 893)
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: top, screens: one), CGRect(x: 600, y: 809, width: 200, height: 24))
+        // exactly room above: above
+        let room = CGRect(x: 400, y: 819, width: 600, height: 28)
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: room, screens: one), CGRect(x: 600, y: 851, width: 200, height: 24))
+        // a field as high as the screen: neither above nor below, so at the bottom edge
+        XCTAssertFalse(v.contains(oldBubble(size, v, one)))
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: v, screens: one), CGRect(x: 620, y: 0, width: 200, height: 24))
+        // a field at the bottom has its bubble above it, as before
+        let bottom = CGRect(x: 400, y: 2, width: 600, height: 28)
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: bottom, screens: one), oldBubble(size, bottom, one))
+    }
+
+    func testABubbleIsOnTheScreenWithMostOfItsField() {
+        // 100 points on the laptop, 900 on the screen beside it: the bubble was pushed back to the laptop
+        let size = CGSize(width: 200, height: 24), field = CGRect(x: 1340, y: 400, width: 1000, height: 28), both = [Self.laptop, Self.beside]
+        XCTAssertEqual(oldBubble(size, field, both), CGRect(x: 1239, y: 432, width: 200, height: 24))
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: field, screens: both), CGRect(x: 1740, y: 432, width: 200, height: 24))
+    }
+
+    func testTheFieldButtonIsOnTheScreenWithMostOfItsField() {
+        let both = [Self.laptop, Self.beside]
+        // most of it on the screen beside: the button stood on the laptop
+        let right = CGRect(x: 1340, y: 400, width: 1000, height: 28)
+        XCTAssertEqual(oldButton(right, line: 418, both), CGRect(x: 1318, y: 408, width: 20, height: 20))
+        XCTAssertEqual(AccessoryButton.frame(atField: right, caret: nil, screens: both), CGRect(x: 1441, y: 408, width: 20, height: 20))
+        // the main screen to the right of the one with most of it: the button stood on the main one, over the field
+        let west = Screen(frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), visible: CGRect(x: -1920, y: 0, width: 1920, height: 1055))
+        let left = CGRect(x: -900, y: 400, width: 1000, height: 28)
+        XCTAssertEqual(oldButton(left, line: 418, [Self.laptop, west]), CGRect(x: 1, y: 408, width: 20, height: 20))
+        XCTAssertEqual(AccessoryButton.frame(atField: left, caret: nil, screens: [Self.laptop, west]), CGRect(x: -922, y: 408, width: 20, height: 20))
+        // a field whose top line is above the screen: the button was above it too
+        let high = CGRect(x: 400, y: 500, width: 600, height: 500)
+        XCTAssertEqual(oldButton(high, line: 990, [Self.laptop]).minY, 980)
+        XCTAssertEqual(AccessoryButton.frame(atField: high, caret: nil, screens: [Self.laptop]), CGRect(x: 378, y: 854, width: 20, height: 20))
+    }
+
+    func testTheCaretButtonStaysOnItsScreen() {
+        // a caret 5 points from the left edge, 0 wide: the button was 21 points left of the screen
+        let caret = CGRect(x: 5, y: 400, width: 0, height: 16)
+        XCTAssertEqual(AccessoryButton.frame(atCaret: caret, screens: [Self.laptop]), CGRect(x: 1, y: 400, width: 20, height: 20))
+        // on the second screen's first column: that screen, not the main one
+        let next = CGRect(x: 1440, y: 400, width: 0, height: 16)
+        XCTAssertEqual(AccessoryButton.frame(atCaret: next, screens: [Self.laptop, Self.beside]), CGRect(x: 1441, y: 400, width: 20, height: 20))
+        // "no caret" is all zeros, not the main screen's corner: out of sight, as before
+        XCTAssertEqual(AccessoryButton.frame(atCaret: .zero, screens: [Self.laptop]), CGRect(x: -26, y: 0, width: 20, height: 20))
+    }
+
+    func testNoticesEndAtTheBottomOfTheScreen() {
+        // 1280 x 720 less the menu bar and the Dock; 206 is a message of eight lines and "…"
+        let v = CGRect(x: 0, y: 80, width: 1280, height: 615), long = CGSize(width: 420, height: 206)
+        XCTAssertEqual(oldNotices([long, long, long], v).map(\.minY), [473, 259, 45], "the third ended 35 points past the bottom")
+        let three = ControlNotices.slots([long, long, long], in: v)
+        XCTAssertTrue(three.more)
+        XCTAssertEqual(three.frames, [CGRect(x: 844, y: 473, width: 420, height: 206), CGRect(x: 844, y: 259, width: 420, height: 206),
+                                      CGRect(x: 904, y: 203, width: 360, height: 48)])
+        // room for the newest only, then not even for the row under it
+        let low = ControlNotices.slots([long, long], in: CGRect(x: 0, y: 0, width: 1280, height: 300))
+        XCTAssertTrue(low.more)
+        XCTAssertEqual(low.frames.map(\.minY), [78, 22])
+        let least = ControlNotices.slots([long, long], in: CGRect(x: 0, y: 0, width: 1280, height: 250))
+        XCTAssertFalse(least.more)
+        XCTAssertEqual(least.frames.map(\.minY), [28])
+        XCTAssertTrue(ControlNotices.slots([], in: v).frames.isEmpty)
+    }
+
+    /// Nothing moves where nothing was wrong: the old formulas, copied out above.
+    func testPopupsInTheMiddleOfAScreenAreWhereTheyWere() {
+        let field = CGRect(x: 400, y: 400, width: 600, height: 28), one = [Self.laptop], size = CGSize(width: 200, height: 24)
+        XCTAssertEqual(oldBubble(size, field, one), CGRect(x: 600, y: 432, width: 200, height: 24))
+        XCTAssertEqual(MirrorOverlayWindow.frame(size: size, field: field, screens: one), oldBubble(size, field, one))
+        XCTAssertEqual(AccessoryButton.frame(atField: field, caret: nil, screens: one), oldButton(field, line: 418, one))
+        let caret = CGRect(x: 500, y: 406, width: 0, height: 16)   // the true glyph box: its line is at 414
+        XCTAssertEqual(AccessoryButton.frame(atField: field, caret: caret, screens: one), oldButton(field, line: 414, one))
+        XCTAssertEqual(AccessoryButton.frame(atCaret: caret, screens: one), CGRect(x: 474, y: 406, width: 20, height: 20))
+        let sizes = [CGSize(width: 360, height: 48), CGSize(width: 480, height: 64), CGSize(width: 420, height: 206)]
+        XCTAssertEqual(ControlNotices.slots(sizes, in: Self.laptop.visible).frames, oldNotices(sizes, Self.laptop.visible))
+        XCTAssertFalse(ControlNotices.slots(sizes, in: Self.laptop.visible).more)
+    }
+
+    /// Inside the visible frame of the screen with most of the field; larger than that: the top left corner in it. Over
+    /// the field only when there is room neither above nor below. A field on no screen keeps its bubble beside it.
+    func testABubbleStaysOnItsFieldsScreenAndOffTheField() {
+        check { c in
+            for field in [c.window, CGRect(origin: c.anchor, size: CGSize(width: 300, height: 28))] {
+                for wanted in [CGSize(width: 200, height: 24), c.size] {
+                    let size = CGSize(width: min(wanted.width, field.width), height: wanted.height)
+                    let r = MirrorOverlayWindow.frame(size: size, field: field, screens: c.screens), old = oldBubble(size, field, c.screens)
+                    let homes = self.homes(c, field)
+                    if homes.isEmpty {
+                        if !same(r, CGRect(x: field.midX - size.width / 2, y: field.maxY + 4, width: size.width, height: size.height)) { return "\(r) left its field" }
+                        continue
+                    }
+                    guard r.size == size, let v = homes.first(where: { keepsItsCorner(r, $0) }) else { return "\(r) for \(field) is not in \(homes)" }
+                    let room = field.maxY + 4 + size.height <= v.maxY || field.minY - 4 - size.height >= v.minY
+                    if room, Self.overlaps(r, field) { return "\(r) covers \(field) with room beside it" }
+                    if inside(field, v), inside(old, v, inset: 1), !same(r, old) { return "\(old) was fine and moved to \(r)" }
+                }
+            }
+            return nil
+        }
+    }
+
+    func testTheButtonStaysOnItsFieldsScreen() {
+        check { c in
+            let line = CGRect(origin: c.anchor, size: CGSize(width: 0, height: 16)), box = CGSize(width: 20, height: 20)
+            let mark = CGRect(origin: c.anchor, size: CGSize(width: 1, height: 16))
+            // c.anchor at zero with a height is a caret, so every case here has one
+            var all = [(mark, AccessoryButton.frame(atCaret: line, screens: c.screens), CGPoint(x: line.minX - 26, y: line.minY))]
+            for field in [c.window, CGRect(origin: c.anchor, size: CGSize(width: 300, height: 28))] {
+                all.append((field, AccessoryButton.frame(atField: field, caret: nil, screens: c.screens), CGPoint(x: field.minX - 22, y: field.maxY - 20)))
+                let y = AutocompleteEngine.ghostLineCenterY(caret: line, field: field)
+                all.append((field, AccessoryButton.frame(atField: field, caret: line, screens: c.screens), CGPoint(x: field.minX - 22, y: y - 10)))
+            }
+            for (on, r, origin) in all {
+                let homes = self.homes(c, on), free = CGRect(origin: origin, size: box)
+                if homes.isEmpty {
+                    if !same(r, free) { return "\(r) left \(on)" }
+                } else {
+                    guard r.size == box, homes.contains(where: { inside(r, $0) }) else { return "\(r) for \(on) is not in \(homes)" }
+                    if homes.allSatisfy({ inside(free, $0, inset: 1) }), !same(r, free) { return "\(free) was fine and moved to \(r)" }
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Every slot on the screen, the newest first; the row counts the ones left out and is there only when one is. A
+    /// newest notice with no room for itself and the 16 points above it keeps its top.
+    func testNoticesStayOnTheirScreen() {
+        check { c in
+            let heights = [CGFloat(48), 206, 64, 222, c.size.height], widths = [CGFloat(360), 420, 480]
+            let sizes = (0..<1 + c.pick % 6).map { CGSize(width: widths[(c.pick / 7 + $0) % 3], height: heights[(c.pick / 11 + $0 * 2) % 5]) }
+            for v in c.screens.map(\.visible) {
+                let (r, more) = ControlNotices.slots(sizes, in: v), old = oldNotices(sizes, v)
+                guard let first = r.first, let was = old.first, same(first, was) else { return "the newest is not at the top: \(r)" }
+                guard r.count <= 3, r.allSatisfy({ sane($0) && $0.minX >= v.minX }) else { return "\(r) in \(v)" }
+                if r.count > 1 || first.height + 16 <= v.height, !r.allSatisfy({ inside($0, v) }) { return "\(r) is not in \(v)" }
+                for (a, b) in zip(r, r.dropFirst()) where abs(a.minY - 8 - b.maxY) > Self.eps { return "\(b) is not 8 under \(a)" }
+                if sizes.count <= 3, old.allSatisfy({ inside($0, v) }), more || !zip(r, old).allSatisfy({ same($0, $1) }) || r.count != old.count {
+                    return "\(old) was fine and became \(r)"
+                }
+                if more, r.count > sizes.count { return "+N more with nothing under it" }
+                if !more, r.count < sizes.count, first.minY - 56 >= v.minY { return "a notice is left out without +N more" }
+            }
+            return nil
+        }
+    }
+
     // MARK: - Layout palette
 
     /// The strip at the top of the screen. Its thumbnails have one size, so with more rows than the screen is high the

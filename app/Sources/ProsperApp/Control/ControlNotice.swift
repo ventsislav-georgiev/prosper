@@ -197,6 +197,8 @@ final class ControlNotice: NSObject {
     static let messageWidth: CGFloat = 420
     static let wideWidth: CGFloat = 480
     static let titleLines = 2
+    /// The least height: a one-line notice, and the "+N more" row.
+    static let minHeight: CGFloat = 48
 
     static func seconds(for text: String) -> TimeInterval {
         min(maxSeconds, max(visibleSeconds, Double(text.count) / charsPerSecond))
@@ -352,7 +354,7 @@ final class ControlNotice: NSObject {
         let fit = body?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textW, height: 2000)).height ?? 20
         let bodyH = multi ? ceil(min(fit, bodyLineH * CGFloat(lines))) : 0
         let textH = titleH + (detailH > 0 ? 2 + detailH : 0) + (bodyH > 0 ? 6 + bodyH : 0)
-        let h = max(48, textH + 2 * Self.pad)
+        let h = max(Self.minHeight, textH + 2 * Self.pad)
         // The text block centred; `pad` from the top and the bottom when it is the taller.
         let top = h - (h - textH) / 2
         label?.frame = NSRect(x: Self.textX, y: top - titleH, width: textW, height: titleH)
@@ -501,8 +503,8 @@ final class ControlNotice: NSObject {
     }
 }
 
-/// The notices on screen, newest on top under the top-right corner, `gap` apart. At most `cap` slots; past
-/// that the lowest slot is a one-line "+N more" row. A dismissed notice leaves no gap.
+/// The notices on screen, newest on top under the top-right corner, `gap` apart. At most `cap` slots and
+/// none past the bottom of the screen (#2902); for the others the lowest slot is a one-line "+N more" row. A dismissed notice leaves no gap.
 @MainActor
 final class ControlNotices {
     static let shared = ControlNotices()
@@ -532,11 +534,40 @@ final class ControlNotices {
         restack()
     }
 
-    /// The slots top to bottom: the newest notices, then the "+N more" row when some do not fit (its text is restack's).
-    var visible: [ControlNotice] {
-        let newest = Array(notices.reversed())
-        return newest.count > Self.cap ? Array(newest.prefix(Self.cap - 1)) + [more] : newest
+    /// Seam: the visible frame the stack hangs in. Rows swap in their own.
+    var area: @MainActor () -> NSRect = { NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900) }
+
+    /// #2902: the slots' frames in `f`, top to bottom, for the notices' sizes, newest first (pure). `more`: the last slot
+    /// is the "+N more" row, for the notices past `cap` or past the bottom of `f`. The newest always has its slot, from
+    /// the top down; with no room for the row below it, it stands alone.
+    static func slots(_ sizes: [NSSize], in f: NSRect) -> (frames: [NSRect], more: Bool) {
+        func stacked(_ sizes: [NSSize]) -> [NSRect] {
+            var top = f.maxY - 16
+            return sizes.map { s in
+                defer { top -= s.height + gap }
+                return NSRect(x: f.maxX - s.width - 16, y: top - s.height, width: s.width, height: s.height)
+            }
+        }
+        func fits(_ r: [NSRect]) -> Bool { (r.last?.minY ?? f.minY) >= f.minY }
+        let all = stacked(Array(sizes.prefix(cap)))
+        if sizes.count <= cap, fits(all) { return (all, false) }
+        let row = NSSize(width: ControlNotice.width, height: ControlNotice.minHeight)
+        for n in stride(from: min(cap, sizes.count) - 1, to: 0, by: -1) {
+            let some = stacked(sizes.prefix(n) + [row])
+            if fits(some) { return (some, true) }
+        }
+        return (Array(all.prefix(1)), false)
     }
+
+    private var placed: [(notice: ControlNotice, frame: NSRect)] {
+        let newest = Array(notices.reversed())
+        let (frames, isMore) = Self.slots(newest.map(\.size), in: area())
+        let shown: [ControlNotice] = isMore ? Array(newest.prefix(frames.count - 1)) + [more] : newest
+        return zip(shown, frames).map { (notice: $0, frame: $1) }
+    }
+
+    /// The slots top to bottom: the newest notices, then the "+N more" row when some do not fit (its text is restack's).
+    var visible: [ControlNotice] { placed.map(\.notice) }
 
     private func remove(_ n: ControlNotice) {
         notices.removeAll { $0 === n }
@@ -545,14 +576,13 @@ final class ControlNotices {
     }
 
     private func restack() {
-        if notices.count > Self.cap { more.set(ControlNoticeContent(symbol: nil, title: "+\(notices.count - Self.cap + 1) more"), undo: nil, session: nil, closable: false) }
-        let shown = visible
-        let f = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var top = f.maxY - 16
-        for n in shown {
+        let placed = self.placed, shown = placed.map(\.notice)
+        if shown.last === more {
+            more.set(ControlNoticeContent(symbol: nil, title: "+\(notices.count - shown.count + 1) more"), undo: nil, session: nil, closable: false)
+        }
+        for (n, frame) in placed {
             if n.nsPanel == nil { n.build() }
-            n.place(NSRect(x: f.maxX - n.size.width - 16, y: top - n.size.height, width: n.size.width, height: n.size.height))
-            top -= n.size.height + Self.gap
+            n.place(frame)
             if let p = n.nsPanel { order(p, true) }
             if n !== more { n.startTimerIfIdle() }
         }

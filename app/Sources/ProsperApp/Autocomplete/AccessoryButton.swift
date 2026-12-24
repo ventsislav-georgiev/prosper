@@ -94,11 +94,33 @@ final class AccessoryButton {
         button.action = #selector(clicked)
     }
 
+    /// Panel/hit-box size. The glyph stays 12pt — the extra points are click
+    /// padding (a 14pt target was too fiddly to hit).
+    private static let size: CGFloat = 20
+
+    private static var screens: [AgentsWindow.ScreenFrames] {
+        NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) }
+    }
+
+    /// #2902: the button at `origin`, kept a point inside the visible frame of the screen that holds most of `rect` (what
+    /// it hangs on). With `rect` on no screen it stays beside it.
+    private static func frame(at origin: CGPoint, on rect: CGRect, screens: [AgentsWindow.ScreenFrames]) -> CGRect {
+        let box = CGSize(width: size, height: size)
+        guard let i = AgentsWindow.screenIndex(of: rect, in: screens) else { return CGRect(origin: origin, size: box) }
+        return CGRect(origin: PanelGeometry.clampedOrigin(origin, size: box, in: screens[i].visible, inset: 1), size: box)
+    }
+
+    /// Just left of the caret (pure, AppKit coordinates). A caret is often 0 wide: it counts as a point, for its
+    /// screen. The all-zero rect is an app's "no caret", not a place on the main screen.
+    static func frame(atCaret c: CGRect, screens: [AgentsWindow.ScreenFrames]) -> CGRect {
+        let mark = CGRect(x: c.minX, y: c.minY, width: max(1, c.width), height: max(1, c.height))
+        return frame(at: CGPoint(x: c.minX - size - 6, y: c.minY), on: mark,
+                     screens: AutocompleteEngine.hasUsableCaret(c) ? screens : [])
+    }
+
     /// Positions the button just left of the caret rect (in AppKit screen coords).
     func show(at caretRect: CGRect) {
-        let size: CGFloat = 20
-        let origin = CGPoint(x: caretRect.minX - size - 6, y: caretRect.minY)
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: size, height: size)), display: true)
+        panel.setFrame(Self.frame(atCaret: caretRect, screens: Self.screens), display: true)
         panel.contentView?.layer?.borderColor = Self.borderColor().cgColor
         panel.orderFrontRegardless()
     }
@@ -114,18 +136,17 @@ final class AccessoryButton {
     /// the icon would float in the middle of the page. Falls back to the field's
     /// top line when no caret rect is available.
     func showIndicator(atField fieldRect: CGRect, caretRect: CGRect? = nil) {
-        // Panel/hit-box size. The glyph stays 12pt — the extra points are click
-        // padding (a 14pt target was too fiddly to hit).
-        let size: CGFloat = 20
+        panel.setFrame(Self.frame(atField: fieldRect, caret: caretRect, screens: Self.screens), display: true)
+        panel.contentView?.layer?.borderColor = Self.borderColor().cgColor
+        panel.orderFrontRegardless()
+    }
+
+    /// `showIndicator`'s frame (pure, AppKit coordinates).
+    static func frame(atField fieldRect: CGRect, caret caretRect: CGRect?, screens: [AgentsWindow.ScreenFrames]) -> CGRect {
         // Sit just LEFT of the field, close but fully outside — riding the field's
-        // padding clipped the first glyphs in tight composers (Slack). Clamp to
-        // the screen's left edge so it can't be pushed off-screen when the field
-        // hugs the display edge.
-        let screenLeft = NSScreen.screens
-            .first(where: { $0.frame.intersects(fieldRect) })?
-            .visibleFrame.minX
-            ?? NSScreen.main?.visibleFrame.minX ?? 0
-        let x = max(screenLeft + 1, fieldRect.minX - size - 2)
+        // padding clipped the first glyphs in tight composers (Slack). `frame(at:)`
+        // keeps it on the screen when the field hugs the display edge.
+        let x = fieldRect.minX - size - 2
         // Vertical line center. When a caret rect is known, align to the actual
         // glyph line: AppKit text views report a caret box ~half a line-height
         // above the rendered text, so the true line center is `minY - height/2`
@@ -139,10 +160,7 @@ final class AccessoryButton {
         } else {
             lineCenterY = fieldRect.maxY - size / 2
         }
-        let y = lineCenterY - size / 2
-        panel.setFrame(NSRect(x: x, y: y, width: size, height: size), display: true)
-        panel.contentView?.layer?.borderColor = Self.borderColor().cgColor
-        panel.orderFrontRegardless()
+        return frame(at: CGPoint(x: x, y: lineCenterY - size / 2), on: fieldRect, screens: screens)
     }
 
     func hide() {

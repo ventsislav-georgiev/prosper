@@ -66,10 +66,31 @@ final class MirrorOverlayWindow {
         panel.contentView = backgroundView
     }
 
+    /// #2902: the bubble's frame for a field, pure (AppKit coordinates, y up). Centred on the field, just above its top
+    /// edge; with no room there, just below the field; with neither (a field about as high as the screen) at the
+    /// screen's bottom edge: the caret is not known here, and a text starts at the top. Inside the visible frame of the
+    /// screen that holds most of the field; a bubble larger than that keeps its top left corner in it. For a field on no
+    /// screen the bubble stays beside the field.
+    static func frame(size: CGSize, field: CGRect, screens: [AgentsWindow.ScreenFrames]) -> CGRect {
+        var r = CGRect(x: field.midX - size.width / 2, y: field.maxY + fieldGap, width: size.width, height: size.height)
+        guard let i = AgentsWindow.screenIndex(of: field, in: screens) else { return r }
+        let v = screens[i].visible
+        r.origin.x = max(v.minX, min(max(r.minX, v.minX + 1), v.maxX - size.width - 1))
+        let above = max(r.minY, v.minY), below = min(field.minY - fieldGap, v.maxY) - size.height
+        if above + size.height <= v.maxY {
+            r.origin.y = above
+        } else if below >= v.minY {
+            r.origin.y = below
+        } else {
+            r.origin.y = min(v.minY, v.maxY - size.height)
+        }
+        return r
+    }
+
     /// Shows the suggestion bubble centered horizontally on, and floated just above,
     /// the focused field's rect (AppKit screen coords). The bubble width is clamped
     /// to the field width (text truncates with an ellipsis), and the whole bubble is
-    /// kept on the field's screen so it can't drift off-display.
+    /// kept on the field's screen so it can't drift off-display (`frame`).
     func show(text: String, fieldRect: CGRect) {
         guard !text.isEmpty, fieldRect.width > 1, fieldRect.height > 1 else {
             hide()
@@ -85,18 +106,8 @@ final class MirrorOverlayWindow {
         let bubbleWidth = min(textSize.width + Self.hInset * 2, maxWidth)
         guard bubbleWidth > Self.hInset * 2 else { hide(); return } // no room to render
 
-        // Center horizontally on the field, float just above its top edge.
-        var originX = fieldRect.midX - bubbleWidth / 2
-        let originY = fieldRect.maxY + Self.fieldGap
-
-        // Keep the bubble fully on the field's screen.
-        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(fieldRect) })
-            ?? NSScreen.main {
-            let vf = screen.visibleFrame
-            originX = min(max(originX, vf.minX + 1), vf.maxX - bubbleWidth - 1)
-        }
-
-        let frame = NSRect(x: originX, y: originY, width: bubbleWidth, height: bubbleHeight)
+        let frame = Self.frame(size: CGSize(width: bubbleWidth, height: bubbleHeight), field: fieldRect,
+                               screens: NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) })
         panel.setFrame(frame, display: true)
         backgroundView.frame = NSRect(origin: .zero, size: frame.size)
         label.frame = NSRect(

@@ -77,10 +77,10 @@ enum PanelGeometry {
         return clampedOrigin(origin, size: size, in: screenVisible)
     }
 
-    /// Clamps an origin so the panel stays inside `vf` with the standard inset.
-    static func clampedOrigin(_ origin: NSPoint, size: NSSize, in vf: CGRect) -> NSPoint {
-        NSPoint(x: clamp(origin.x, vf.minX + edgeInset, vf.maxX - size.width - edgeInset),
-                y: clamp(origin.y, vf.minY + edgeInset, vf.maxY - size.height - edgeInset))
+    /// Clamps an origin so the panel stays inside `vf` with `inset` (the standard one) to every edge.
+    static func clampedOrigin(_ origin: NSPoint, size: NSSize, in vf: CGRect, inset: CGFloat = edgeInset) -> NSPoint {
+        NSPoint(x: clamp(origin.x, vf.minX + inset, vf.maxX - size.width - inset),
+                y: clamp(origin.y, vf.minY + inset, vf.maxY - size.height - inset))
     }
 
     /// `NSWindow.centerOnScreen`: the exact middle of `vf`, with no inset. A window wider or taller than `vf` keeps its
