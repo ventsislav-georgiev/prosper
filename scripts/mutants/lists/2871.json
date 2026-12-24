@@ -65,7 +65,7 @@
    "old": " || (wake != nil && !wakeClaimed) || offOwed }",
    "new": " || (wake != nil && !wakeClaimed) }",
    "expect": "killed",
-   "filter": "LidHelperComesBackTests/testAnOffDuringAnUpdateIsDeliveredOnceTheHelperIsBack"
+   "filter": "LidHelperComesBackTests/testAnOffThatFailsIsDeliveredByTheLineOnce"
   },
   {
    "name": "wish-not-recorded",
