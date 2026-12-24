@@ -161,9 +161,13 @@ import XCTest
 
     /// The page holds the keydown for a second and the block closes meanwhile. The action answers at once; the unused
     /// Enter comes back later and is still dropped. The engine holds the closed view for 2 s (#2843), so the key comes back
-    /// in both rounds; `held` holds it for longer, as a pane might.
+    /// in both rounds; `held` holds it for longer, as a pane might. That is so on a macOS without WebKit's call to end the
+    /// page's process; with it (#2846) the key goes with the page.
     func testCloseWhileThePageHoldsAKeyKeepsTheMonitor() async throws {
-        for held in [true, false] {
+        let call = WebEndedViews.endCall
+        addTeardownBlock { @MainActor in WebEndedViews.endCall = call }
+        for (held, ends) in [(true, false), (false, false), (true, true), (false, true)] {
+            WebEndedViews.endCall = ends ? call : "_noSuchCallOfWebKit"
             let hang = "addEventListener('keydown',()=>{const e=Date.now()+1000;while(Date.now()<e);})"
             let r = try await rig("<!doctype html><title>input</title><body><script>var LOG=[];\(hang)</script>")
             let keys = r.useTheRealMonitor(self), weak = WebWeak(r.view)
@@ -178,12 +182,13 @@ import XCTest
             XCTAssertEqual(result, .gone)
             let start = try XCTUnwrap(closed)
             XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), "at once")
-            if held { XCTAssertLessThan(r.removed, r.added, "the key can still come back") }
+            if held, !ends { XCTAssertLessThan(r.removed, r.added, "the key can still come back") }
             let lifted = await until { r.added == r.removed }
             XCTAssertTrue(lifted)
-            if held { XCTAssertEqual(keys.dropped, [36], "it did come back") }
+            if held, !ends { XCTAssertEqual(keys.dropped, [36], "it did come back") }
             await settle()
-            XCTAssertEqual(keys.leaked, [], "held \(held)")
+            if ends { XCTAssertEqual(keys.dropped, [], "held \(held)") }
+            XCTAssertEqual(keys.leaked, [], "held \(held), ends \(ends)")
             XCTAssertEqual(r.recorder.saw, [])
             XCTAssertTrue(view == nil || view?.nextResponder == nil)
             view = nil

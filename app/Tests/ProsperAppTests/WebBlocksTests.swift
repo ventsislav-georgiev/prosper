@@ -214,7 +214,10 @@ import os
     /// that keeps asking for an address no app claims, or for one of its own server. The view is held, as a pane may.
     /// macOS is not asked here: WebKit does that only for a view whose delegate has no policy method (NavigationState.mm),
     /// and the delegate is checked at once after each end; the scheme is a new random one all the same.
+    /// #2846: without WebKit's call to end the process, or no page would ask after its end.
     func testAnEndedViewAnswersForItselfAndLeavesNothingToAnotherApp() async throws {
+        WebEndedViews.endCall = "_noSuchCallOfWebKit"
+        addTeardownBlock { @MainActor in WebEndedViews.endCall = "_killWebContentProcessAndResetState" }
         let (_, local, proxy, _) = try setup()
         let outside = "prosper-test-\(UUID().uuidString.lowercased())"
         typealias End = @MainActor (inout WebBlocks?, WebBlockView) async -> Void
@@ -470,8 +473,8 @@ import os
         XCTAssertEqual(failed, .failed("the proxy ended"))
         XCTAssertTrue(b.view(for: "runs") == nil)
         XCTAssertEqual(ids.map { b.state(of: $0)?.address }, ["", "", ""])
-        let empty = await until { views.allSatisfy { $0?.url?.absoluteString == "about:blank" && $0?.isLoading == false } }
-        XCTAssertTrue(empty)
+        let over = await until { views.allSatisfy { $0 != nil && $0?.url == nil && $0?.isLoading == false } }
+        XCTAssertTrue(over, "WebKit forgets the address with the page's process")
         let before = net.requests.count + local.requests.count
 
         // Whatever WebKit still has of the old page asks through its store, and so does this page.
@@ -552,8 +555,8 @@ import os
         b = nil
         let gone = await until { dropped.object == nil && view.object == nil && self.isOver(proxies.listeners.last) }
         XCTAssertTrue(gone, "blocks \(dropped.object == nil), view \(view.object == nil), listeners \(proxies.listeners.map(\.state))")
-        let empty = await until { held.url?.absoluteString == "about:blank" && !held.isLoading }
-        XCTAssertTrue(empty, "the held page runs on")
+        let over = await until { held.url == nil && !held.isLoading }   // WebKit forgets the address with the page's process
+        XCTAssertTrue(over, "the held page runs on")
     }
 
     // MARK: a proxy of the test

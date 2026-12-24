@@ -895,4 +895,17 @@ private extension ControlReply {
         view.guardian.webViewWebContentProcessDidTerminate(view)
         assertRefused(try await r.send("web.snapshot"), "gone", "crashed")
     }
+
+    /// #2846: the block goes on as a crashed one, so the answer says how to go on.
+    func testACommandThatRunsWhenTheProxyDiesSaysThatThePageCrashed() async throws {
+        let (r, view, _) = try await opened()
+        _ = await js(view, "(setTimeout(()=>{const e=Date.now()+2000;while(Date.now()<e);},50),1)")
+        try await Task.sleep(for: .milliseconds(300))
+        let runs = Task { try await r.send("web.snapshot") }
+        let waits = await until { r.commands.owners[r.id()]?.running != nil }
+        XCTAssertTrue(waits)
+        view.guardian.block?.proxyDied()
+        assertRefused(try await runs.value, "gone", "crashed")
+        assertRefused(try await r.send("web.snapshot"), "gone", "crashed")
+    }
 }

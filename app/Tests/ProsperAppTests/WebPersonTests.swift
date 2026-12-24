@@ -363,6 +363,43 @@ private extension ControlReply {
         XCTAssertTrue(r.view(id) !== view)
     }
 
+    /// #2846: an address on a page that hangs waits for the page first. A newer address, a stop and a step back end that wait.
+    func testWhatThePersonDoesOnAPageThatHangsEndsTheWaitForIt() async throws {
+        let r = try rig(), hangs = r.server.url("/hangs"), two = r.server.url("/two")
+        r.site.page("/hangs", "<title>hangs</title>x<script>setTimeout(()=>{fetch('/now');setTimeout(()=>{while(true);},100)},500)</script>")
+        let id = await r.opens(r.server.url("/one")), view = try XCTUnwrap(r.view(id))
+        for act in ["address", "stop", "back"] {
+            r.blocks.answerLimit = .seconds(3)   // the round before may have left it hanging
+            let before = r.server.saw("/now"), there = await r.commands.go(id, to: hangs), said = await until { r.server.saw("/now") > before }
+            XCTAssertEqual(there, .loaded(id), act)
+            XCTAssertTrue(said, act)
+            try await Task.sleep(for: .milliseconds(300))
+            r.blocks.answerLimit = .seconds(600)
+            let first = WebBox<WebPersonAnswer?>(nil), asked = r.server.saw("/two")
+            Task { first.value = await r.commands.go(id, to: two) }
+            let waits = await until { view.guardian.block?.question != nil }
+            XCTAssertTrue(waits, "the page hangs: \(act)")
+            r.blocks.answerLimit = .milliseconds(200)
+            switch act {
+            case "address":
+                let next = await r.commands.go(id, to: r.server.url("/one"))
+                XCTAssertEqual(next, .loaded(id))
+            case "stop": r.commands.stop(id)
+            default: XCTAssertTrue(r.commands.back(id))
+            }
+            let ended = await until(.seconds(3)) { first.value != nil }
+            XCTAssertTrue(ended, act)
+            XCTAssertEqual(first.value, .over, act)
+            await settle()
+            XCTAssertEqual(r.server.saw("/two"), asked, act)
+            XCTAssertTrue(r.view(id) === view, act)
+            XCTAssertEqual(r.blocks.state(of: id)?.isCrashed, false, act)
+        }
+        let last = await r.commands.go(id, to: two)
+        XCTAssertEqual(last, .loaded(id))
+        XCTAssertTrue(r.view(id) === view)
+    }
+
     func testStopAndTheNextAddressKeepThePage() async throws {
         let r = try rig(), id = await r.opens(Self.one), view = r.view(id), never = Self.internet + "/never"
         let first = Task { await r.commands.go(id, to: never) }

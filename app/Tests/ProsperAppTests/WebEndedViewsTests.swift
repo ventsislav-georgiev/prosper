@@ -32,6 +32,16 @@ import XCTest
         XCTAssertTrue(freed, note, line: line)
     }
 
+    /// The pid is asked with a key of WebKit's own; signal 0 only asks whether the process is there. 0: there is none.
+    private func process(_ view: NSView?) -> pid_t { autoreleasepool { view?.value(forKey: "_webProcessIdentifier") as? pid_t ?? 0 } }
+    private func isGone(_ pid: pid_t) -> Bool { kill(pid, 0) == -1 && errno == ESRCH }
+
+    /// As on a macOS that lacks the call, or, with a call that does nothing, where it stopped working.
+    private func endCall(_ name: String) {
+        WebEndedViews.endCall = name
+        addTeardownBlock { @MainActor in WebEndedViews.endCall = "_killWebContentProcessAndResetState" }
+    }
+
     /// Opens `url` with the view in a window from before the page's commit. The row must keep the window.
     private func openInWindow(_ b: WebBlocks, _ id: String, _ url: String) async -> (view: WebWeak, window: NSWindow, open: Task<WebOpenState, Never>) {
         let open = Task { await b.open(id, url) }, there = await until { b.view(for: id) != nil }
@@ -79,7 +89,6 @@ import XCTest
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(8))
     }
 
-    /// The pid is asked with a key of WebKit's own, in this row only; signal 0 only asks whether the process is there.
     func testTenBlocksOpenedAndEndedQuicklyLeaveNothingBehind() async throws {
         let (_, local, b) = try setup()
         var views: [WebWeak] = [], windows: [NSWindow] = [], processes: Set<pid_t> = []
@@ -90,7 +99,8 @@ import XCTest
                 let view = b.view(for: "b\(i)")
                 views.append(WebWeak(view))
                 windows.append(hiddenWindow(view))   // so each one is held
-                if let pid = view?.value(forKey: "_webProcessIdentifier") as? pid_t, pid > 0 { processes.insert(pid) }
+                let pid = process(view)
+                if pid > 0 { processes.insert(pid) }
             }
             b.close("b\(i)")
             XCTAssertTrue(views.last.map(isHeld) == true)
@@ -98,7 +108,7 @@ import XCTest
         XCTAssertEqual(processes.count, 10, "every block had a page process")
         let freed = await until { views.allSatisfy { $0.object == nil } }
         XCTAssertTrue(freed, "\(views.filter { $0.object != nil }.count) views are left")
-        let ended = await until(.seconds(30)) { processes.allSatisfy { kill($0, 0) == -1 && errno == ESRCH } }
+        let ended = await until(.seconds(30)) { processes.allSatisfy(isGone) }
         XCTAssertTrue(ended, "\(processes.filter { kill($0, 0) == 0 }.count) page processes are left")
     }
 
@@ -108,10 +118,11 @@ import XCTest
         _ = await b.open("a", local.url("/asks"))
         let asks = await until { local.saw("/tick") > 5 }
         XCTAssertTrue(asks, "the control: the page asks all the time")
-        let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view), input = view.input
+        let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view), input = view.input, pid = process(view)
+        XCTAssertGreaterThan(pid, 0)
         b.close("a")
-        let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
-        XCTAssertTrue(empty)
+        let ended = await until { isGone(pid) }
+        XCTAssertTrue(ended, "the view waits, its process does not")
         try await Task.sleep(for: .milliseconds(200))   // what was on its way at the end
         let before = local.connections
         await settle()
@@ -122,14 +133,15 @@ import XCTest
             XCTAssertEqual(result, .gone)
         }
         let read = await WebReader(view).snapshot()
-        XCTAssertEqual(read, .failure(.stale), "not the empty page")
+        XCTAssertEqual(read, .failure(.stale))
+        XCTAssertTrue(process(view) == 0 && !view.isLoading, "nothing was loaded, which would start a new process")
     }
 
     func testABlockOpenedAgainUnderTheSameIdWorksWhileTheOldViewWaits() async throws {
         let (_, local, b) = try setup()
         waitLonger()
         _ = await b.open("a", local.url("/one"))
-        let old = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(old)
+        let old = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(old), pid = process(old)
         b.close("a")
         XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
         let again = await b.open("a", local.url("/two"))
@@ -140,9 +152,11 @@ import XCTest
         let title = await titled(b, "a", "two"), text = await js(new, "document.title")
         XCTAssertTrue(title)
         XCTAssertEqual(text, "two")
-        let empty = await until { old.url?.absoluteString == "about:blank" }
-        XCTAssertTrue(empty)
-        XCTAssertEqual(b.state(of: "a")?.address, local.url(""), "the old view's empty page is not the block's")
+        let ended = await until { isGone(pid) }
+        XCTAssertTrue(pid > 0 && ended)
+        try await Task.sleep(for: .milliseconds(300))   // WebKit tells the old view of the end
+        XCTAssertEqual(b.state(of: "a")?.address, local.url(""))
+        XCTAssertEqual(b.state(of: "a")?.isCrashed, false, "the old view's end is not the new block's")
     }
 
     /// It is never in a window, so it gets no observer.
@@ -181,7 +195,7 @@ import XCTest
 
     // MARK: who waits
 
-    /// WebKit sends a page's requests to this Mac past every proxy, so only the end of the view stops a page that hangs.
+    /// WebKit sends a page's requests to this Mac past every proxy, so only the end of its process stops a page that hangs.
     /// The second page hangs before WebKit drew it once.
     func testAHangingPageThatIsNotNewSendsNothingAfterItsEnd() async throws {
         waitLonger()
@@ -196,7 +210,7 @@ import XCTest
                 await reallyOlder()
                 if all { b.closeAll() } else { b.close("a") }
                 await assertGoesAtOnce(view, note)
-                try await Task.sleep(for: .milliseconds(200))   // its process ends just after the view
+                try await Task.sleep(for: .milliseconds(200))
                 let count = local.connections
                 await settle()
                 XCTAssertEqual(local.connections, count, note)
@@ -328,8 +342,8 @@ import XCTest
         XCTAssertTrue(isHeld(view))
     }
 
-    /// The page ended before the block did: its view stays in the pane and follows the same rule at the close, and when an
-    /// open replaces it.
+    /// The page ended before the block did, by a crash or with the proxy. Its view stays in the pane and follows the same rule
+    /// at the close, and when an open replaces it.
     func testAViewWhosePageEndedEarlyFollowsTheSameRule() async throws {
         waitLonger()
         for crash in [true, false] {
@@ -361,5 +375,349 @@ import XCTest
         XCTAssertTrue(isHeld(new))
         await assertGoesAtOnce(old)
         XCTAssertTrue(first.contentView?.subviews.isEmpty == true && second.contentView?.subviews.isEmpty == true)
+    }
+
+    // MARK: a page that hangs for good (#2846)
+
+    /// With a proxy of its own, which can die.
+    private func ownSetup() throws -> (local: WebTestServer, proxies: WebTestProxies, blocks: WebBlocks) {
+        let (site, local, _) = try setup(), proxies = WebTestProxies(to: local), b = blocks(proxies.parts)
+        site.page("/loops-later", "<title>loops</title>x<script>setTimeout(()=>{while(true){const x=new XMLHttpRequest;x.open('GET','/loop',false);x.send()}},500)</script>")
+        addTeardownBlock { @MainActor in b.closeAll() }
+        return (local, proxies, b)
+    }
+
+    private func assertSilent(_ local: WebTestServer, _ note: String = "", line: UInt = #line) async {
+        let silent = await until {   // what was under way at the end
+            let count = local.connections
+            await settle()
+            return local.connections == count
+        }
+        XCTAssertTrue(silent, note, line: line)
+    }
+
+    /// The crashed block keeps its view, and nobody has to close it to stop the page.
+    func testADeadProxyEndsAPageThatHangs() async throws {
+        waitLonger()
+        let (local, proxies, b) = try ownSetup()
+        let (view, window, open) = await openInWindow(b, "a", local.url("/loops-later"))
+        let state = await open.value, loops = await until { local.saw("/loop") > 50 }
+        XCTAssertEqual(state, .loaded)
+        XCTAssertTrue(loops, "the control")
+        let pid = process(b.view(for: "a"))
+        proxies.listeners.last?.cancel()
+        let crashed = await until { b.state(of: "a")?.isCrashed == true }
+        XCTAssertTrue(crashed)
+        let sent = local.saw("/loop"), ended = await until { isGone(pid) }
+        XCTAssertTrue(pid > 0 && ended)
+        await assertSilent(local)
+        XCTAssertLessThanOrEqual(local.saw("/loop"), sent + 5, "only what was under way")
+        XCTAssertTrue(view.object != nil && b.view(for: "a") === view.object && window.contentView?.subviews.count == 1)
+        XCTAssertEqual(process(b.view(for: "a")), 0, "nothing was loaded")
+        let click = await b.input(for: "a")?.click(at: NSPoint(x: 5, y: 5))
+        XCTAssertEqual(click, .gone)
+
+        // Another block starts a new proxy; its death does not touch the one that is over.
+        let other = await b.open("b", local.url("/one"))
+        XCTAssertEqual(other, .loaded)
+        proxies.listeners.last?.cancel()
+        let second = await until { b.state(of: "b")?.isCrashed == true }
+        XCTAssertTrue(second)
+        XCTAssertTrue(b.view(for: "a") === view.object)
+
+        await reallyOlder()
+        let again = await b.open("a", local.url("/two"))
+        XCTAssertEqual(again, .loaded)
+        XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
+        await assertGoesAtOnce(view)
+        XCTAssertEqual(b.state(of: "a")?.isCrashed, false)
+        let text = await js(b.view(for: "a"), "document.title")
+        XCTAssertEqual(text, "two")
+    }
+
+    /// The open that runs fails, and no block is left.
+    func testADeadProxyEndsAPageThatHangsDuringItsLoad() async throws {
+        waitLonger()
+        let (local, proxies, b) = try ownSetup()
+        let (view, window, open) = await openInWindow(b, "a", local.url("/loops-at-once"))
+        let loops = await until { local.saw("/loop") > 50 }
+        XCTAssertTrue(loops, "the control")
+        await reallyOlder()
+        let drawn = await until { (b.view(for: "a") as? WebBlockView)?.awaitsScreenTime == false }
+        XCTAssertTrue(drawn)
+        proxies.listeners.last?.cancel()
+        let state = await open.value
+        XCTAssertEqual(state, .failed("the proxy ended"))
+        XCTAssertTrue(b.state(of: "a") == nil && window.contentView?.subviews.isEmpty == true)
+        await assertGoesAtOnce(view)
+        await assertSilent(local)
+    }
+
+    private nonisolated static let hangs = "<title>hangs</title>x<script>setTimeout(()=>{fetch('/now');setTimeout(()=>{while(true);},100)},500)</script>"
+
+    /// The other block's page goes on, and the block opens again.
+    func testTheProcessOfAPageThatHangsEndsWithItsBlock() async throws {
+        let (site, local, b) = try setup()
+        waitLonger()
+        site.page("/hangs", Self.hangs)
+        let other = await b.open("b", local.url("/asks"))
+        XCTAssertEqual(other, .loaded)
+        let (view, window, open) = await openInWindow(b, "a", local.url("/hangs"))
+        let state = await open.value, hangs = await until { local.saw("/now") == 1 }
+        XCTAssertEqual(state, .loaded)
+        XCTAssertTrue(hangs)
+        try await Task.sleep(for: .milliseconds(300))
+        let pid = process(b.view(for: "a"))
+        XCTAssertTrue(pid > 0 && !isGone(pid))
+        await reallyOlder()
+        b.close("a")
+        await assertGoesAtOnce(view)
+        let ended = await until(.seconds(10)) { isGone(pid) }
+        XCTAssertTrue(ended)
+        XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
+        let ticks = local.saw("/tick"), goesOn = await until { local.saw("/tick") > ticks + 5 }
+        XCTAssertTrue(goesOn, "the other block's page")
+        let again = await b.open("a", local.url("/one"))
+        XCTAssertEqual(again, .loaded)
+    }
+
+    func testTheProcessOfACalmPageEndsWithItsBlock() async throws {
+        let (_, local, b) = try setup()
+        waitLonger()
+        _ = await b.open("a", local.url("/one"))
+        let view = try XCTUnwrap(b.view(for: "a")), window = hiddenWindow(view), pid = process(view)
+        XCTAssertTrue(pid > 0 && !isGone(pid))
+        b.close("a")
+        let ended = await until(.seconds(3)) { isGone(pid) }
+        XCTAssertTrue(ended)
+        XCTAssertTrue(WebEndedViews.all.contains { $0 === view }, "the view waits all the same")
+        XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
+    }
+
+    func testTwoBlocksOfTheSameAddressEndAlone() async throws {
+        let (_, local, b) = try setup()
+        for id in ["a", "b"] {
+            let state = await b.open(id, local.url("/asks"))
+            XCTAssertEqual(state, .loaded)
+        }
+        let a = process(b.view(for: "a")), other = process(b.view(for: "b"))
+        XCTAssertTrue(a > 0 && other > 0 && a != other)
+        b.close("a")
+        let ended = await until { isGone(a) }
+        XCTAssertTrue(ended)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(isGone(other))
+        XCTAssertEqual(b.state(of: "b")?.isCrashed, false)
+        let ticks = local.saw("/tick"), goesOn = await until { local.saw("/tick") > ticks + 5 }
+        XCTAssertTrue(goesOn)
+    }
+
+    /// Somebody still holds the view, so its end is not what answers.
+    func testASnapshotThatWaitsGetsItsAnswerWithTheEnd() async throws {
+        let (_, local, b) = try setup()
+        _ = await b.open("a", local.url("/loops"))
+        let before = local.saw("/loop"), loops = await until { local.saw("/loop") > before + 50 }
+        XCTAssertTrue(loops, "the control")
+        let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), reader = WebReader(view)
+        reader.limit = .seconds(60)
+        let read = WebBox<String?>(nil)
+        Task { read.value = String(describing: await reader.snapshot()) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(read.value == nil)
+        b.close("a")
+        let answered = await until(.seconds(3)) { read.value != nil }
+        XCTAssertTrue(answered)
+        XCTAssertTrue(read.value?.contains("stale") == true, read.value ?? "")
+    }
+
+    /// The old way stays on a macOS without the call. The page moves all the time, which ends the empty load again and again.
+    func testWithoutTheCallTheEmptyPageEndsThePage() async throws {
+        let (_, local, b) = try setup(), refused = WebBox(0)
+        endCall("_noSuchCallOfWebKit")
+        waitLonger()
+        for _ in 0..<40 where refused.value == 0 {   // whether a move is on its way at the end is chance
+            _ = await b.open("a", local.url("/one"))
+            let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view), before = local.saw("/never")
+            view.guardian.onClosedAnswer = { _, allowed in if !allowed { refused.value += 1 } }
+            _ = await js(view, "setInterval(()=>{location.href='\(local.url("/never"))'},5)")
+            let moves = await until { local.saw("/never") > before }
+            XCTAssertTrue(moves, "the control")
+            b.close("a")
+            let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
+            guard empty else { return XCTFail("the page runs on") }
+            XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
+        }
+        XCTAssertGreaterThan(refused.value, 0, "no page moved after its end, the row proves nothing")
+        await assertSilent(local)
+    }
+
+    /// The call is missing, or it ends nothing.
+    func testAnOpenOnAPageThatHangsWithoutTheCallBuildsANewView() async throws {
+        let (_, local, b) = try setup()
+        for call in ["_noSuchCallOfWebKit", "description"] {
+            b.answerLimit = .seconds(20)
+            _ = await b.open("a", local.url("/loops"))
+            let old = b.view(for: "a"), before = local.saw("/loop"), loops = await until { local.saw("/loop") > before + 50 }
+            XCTAssertTrue(old != nil && loops, "the control: \(call)")
+            endCall(call)
+            b.answerLimit = .milliseconds(200)
+            let again = await b.open("a", local.url("/two"))
+            XCTAssertEqual(again, .loaded, call)
+            XCTAssertTrue(b.view(for: "a") != nil && b.view(for: "a") !== old, call)
+            WebEndedViews.endCall = "_killWebContentProcessAndResetState"
+            if let old = old as? WKWebView { _ = WebEndedViews.endProcess(of: old) }   // leaves no process behind
+            b.close("a")
+        }
+    }
+
+    /// Its process is ended and the view takes the load, also one for a fragment of the page itself.
+    func testAnOpenOnAPageThatHangsGoesOnInItsView() async throws {
+        let (_, local, b) = try setup()
+        for next in ["/two", "/loops#part"] {
+            b.answerLimit = .seconds(20)
+            _ = await b.open("a", local.url("/one"))
+            let (view, window, open) = await openInWindow(b, "a", local.url("/loops"))
+            let state = await open.value, before = local.saw("/loop"), loops = await until { local.saw("/loop") > before + 50 }
+            XCTAssertEqual(state, .loaded, next)
+            XCTAssertTrue(loops, "the control: \(next)")
+            let pid = process(b.view(for: "a"))
+            b.answerLimit = .milliseconds(200)
+            let again = await b.open("a", local.url(next))
+            XCTAssertEqual(again, .loaded, next)
+            XCTAssertTrue(pid > 0 && isGone(pid), next)
+            XCTAssertTrue(view.object != nil && b.view(for: "a") === view.object && window.contentView?.subviews.count == 1, next)
+            XCTAssertEqual(b.state(of: "a")?.isCrashed, false, next)
+            XCTAssertEqual(b.state(of: "a")?.address, local.url(""), next)
+            XCTAssertEqual((b.view(for: "a") as? WKWebView)?.backForwardList.backList.first?.url.path, "/one", "its history stays: \(next)")
+            b.close("a")
+        }
+    }
+
+    /// Stopped or crashed, the block is still there, so the answer does not say it was closed.
+    func testAnOpenThatWaitsForAPageThatHangsSaysWhyItEnded() async throws {
+        let (local, proxies, b) = try ownSetup()
+        for (act, why) in [("stop", "the person stopped it"), ("gives way", "the person stopped it"), ("proxy", "the proxy ended")] {
+            b.answerLimit = .seconds(3)
+            let state = await b.open("a", local.url("/loops-later")), before = local.saw("/loop")
+            XCTAssertEqual(state, .loaded, act)
+            let loops = await until { local.saw("/loop") > before + 50 }
+            XCTAssertTrue(loops, "the control: \(act)")
+            b.answerLimit = .seconds(600)
+            let answer = WebBox<WebOpenState?>(nil), view = b.view(for: "a") as? WebBlockView
+            Task { answer.value = await b.open("a", local.url("/two")) }
+            let waits = await until { view?.guardian.block?.question != nil }
+            XCTAssertTrue(waits, act)
+            switch act {
+            case "stop": b.stop("a")
+            case "proxy": proxies.listeners.last?.cancel()
+            default: b.makeWay("a")
+            }
+            let ended = await until(.seconds(5)) { answer.value != nil }
+            XCTAssertTrue(ended, act)
+            XCTAssertEqual(answer.value, .failed(why), act)
+            XCTAssertTrue(b.view(for: "a") === view, act)
+            XCTAssertEqual(local.saw("/two"), 0, act)
+        }
+    }
+
+    /// The sign-in is a cookie of the session. A strict block is still strict in its new process, and takes input again.
+    func testAPageThatHungIsStillSignedIn() async throws {
+        let site = WebTestSite(), proxy = try server(site)
+        let local = try server { r, done in
+            switch r.path {
+            case "/sign": done(.init(type: "text/html", body: Self.hangs, headers: ["Set-Cookie: who=me; Path=/; HttpOnly"]))
+            case "/who":
+                let isIn = r.head.lowercased().contains("cookie: who=me")
+                done(.init(type: "text/html", body: "<title>\(isIn ? "in" : "out")</title>x"))
+            default: site.answer(r, done)
+            }
+        }
+        for strict in [false, true] {
+            let b = blocks(proxy.proxy), note = strict ? "strict" : "normal"
+            addTeardownBlock { @MainActor in b.closeAll() }
+            _ = await b.open("a", local.url("/who"), strict: strict)
+            let out = await titled(b, "a", "out")
+            XCTAssertTrue(out, "the control: \(note)")
+            let before = local.saw("/now"), state = await b.open("a", local.url("/sign"), strict: strict)
+            XCTAssertEqual(state, .loaded, note)
+            let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view)
+            let hangs = await until { local.saw("/now") > before }
+            XCTAssertTrue(hangs, note)
+            try await Task.sleep(for: .milliseconds(300))
+            let pid = process(view)
+            b.answerLimit = .milliseconds(300)
+            let again = await b.open("a", local.url("/who"), strict: strict)
+            XCTAssertEqual(again, .loaded, note)
+            XCTAssertTrue(pid > 0 && isGone(pid), "the page hung: \(note)")
+            XCTAssertTrue(b.view(for: "a") === view && window.contentView?.subviews.count == 1, note)
+            let isIn = await titled(b, "a", "in"), wasm = await js(view, "typeof WebAssembly")
+            XCTAssertTrue(isIn, note)
+            XCTAssertEqual(wasm, strict ? "undefined" : "object", note)
+            let click = await b.input(for: "a")?.click(at: NSPoint(x: 5, y: 5))
+            XCTAssertEqual(click, .done, note)
+        }
+    }
+
+    /// It answers the question and then takes no load, so the open fails; the block's process goes with it and the next open works.
+    func testAPageThatHangsAsItIsLeftFailsOneOpen() async throws {
+        let (site, local, b) = try setup()
+        site.page("/leaves", "<title>leaves</title>x<script>addEventListener('pagehide',()=>{while(true);})</script>")
+        _ = await b.open("a", local.url("/leaves"))
+        let pid = process(b.view(for: "a"))
+        b.loadLimit = .seconds(2)
+        let state = await b.open("a", local.url("/two"))
+        XCTAssertEqual(state, .failed("the page did not load in time"))
+        let ended = await until(.seconds(3)) { isGone(pid) }
+        XCTAssertTrue(pid > 0 && ended)
+        b.loadLimit = .seconds(20)
+        let again = await b.open("a", local.url("/two"))
+        XCTAssertEqual(again, .loaded)
+    }
+
+    /// A page that is only busy keeps its process.
+    func testAnOpenWaitsForABusyPage() async throws {
+        let (site, local, b) = try setup()
+        b.answerLimit = .seconds(60)
+        site.page("/busy", "<title>busy</title><script>setTimeout(()=>{const x=new XMLHttpRequest;x.open('GET','/hold?k=busy',false);x.send()},100)</script>")
+        _ = await b.open("a", local.url("/busy"))
+        let busy = await until { local.saw("/hold") == 1 }, view = b.view(for: "a"), pid = process(view)
+        XCTAssertTrue(busy)
+        let open = Task { await b.open("a", local.url("/two")) }
+        let asked = await until { (view as? WebBlockView)?.guardian.block?.question != nil }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(local.saw("/two"), 0, "no load before the answer")
+        _ = try await URLSession.shared.data(from: XCTUnwrap(URL(string: local.url("/release?k=busy&u=/one"))))
+        let state = await open.value
+        XCTAssertEqual(state, .loaded)
+        XCTAssertTrue(view != nil && b.view(for: "a") === view)
+        XCTAssertTrue(pid > 0 && process(view) == pid)
+    }
+
+    /// The open that asks, or that waits for the end of the process, ends with the block and does not wait for the page. The
+    /// call is missing or ends nothing here, so WebKit gives neither wait an end of its own.
+    func testACloseEndsAnOpenThatWaitsForAPageThatHangs() async throws {
+        let (_, local, b) = try setup()
+        for call in ["_noSuchCallOfWebKit", "description"] {
+            let asks = call != "description"
+            WebEndedViews.endCall = "_killWebContentProcessAndResetState"
+            b.answerLimit = .seconds(20)
+            _ = await b.open("a", local.url("/loops"))
+            let before = local.saw("/loop"), loops = await until { local.saw("/loop") > before + 50 }
+            XCTAssertTrue(loops, "the control: \(call)")
+            endCall(call)
+            b.answerLimit = asks ? .seconds(600) : .milliseconds(200)
+            let answer = WebBox<WebOpenState?>(nil), held = try XCTUnwrap(b.view(for: "a") as? WebBlockView)
+            Task { answer.value = await b.open("a", local.url("/two")) }
+            let waits = await until { asks ? held.guardian.block?.question != nil : held.guardian.block?.renewal != nil }
+            XCTAssertTrue(waits, call)
+            b.close("a")
+            let ended = await until(.seconds(2)) { answer.value != nil }
+            XCTAssertTrue(ended, call)
+            XCTAssertEqual(answer.value, .failed("the block was closed, or opened again"), call)
+            XCTAssertTrue(b.view(for: "a") == nil, call)
+            XCTAssertEqual(local.saw("/two"), 0, call)
+            WebEndedViews.endCall = "_killWebContentProcessAndResetState"
+            _ = WebEndedViews.endProcess(of: held)   // leaves no process behind
+        }
     }
 }

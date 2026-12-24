@@ -68,6 +68,8 @@ public struct WebBlockState: Equatable, Sendable {
     package let rules: WebRules
     let strictCheck = WebStrictCheck()
     package var loadLimit: Duration = .seconds(20)
+    /// #2846: how long an open waits for a sign of life of the page already in the block, before the time of the load itself.
+    package var answerLimit: Duration = .seconds(5)
     /// Every line goes through here, with a host and port at most.
     package var note: (String) -> Void
     /// The tests hold a start here.
@@ -116,7 +118,8 @@ public struct WebBlockState: Equatable, Sendable {
     }
 
     /// Opens `url` in block `id` and answers after the first load or 20 s. A block that shows a page of the same kind goes
-    /// on in its view, with its sign-ins; any other case builds a new view with a new store.
+    /// on in its view, with its sign-ins; any other case builds a new view with a new store. A page that hangs would take no
+    /// load (#2846): it gets `answerLimit` to answer, then its process is ended and the view goes on with a new one.
     ///
     /// `strict` (#2825) turns WebKit's lockdown on, which takes WebRTC away for good. It is fixed for the life of the view:
     /// an open with the other value closes the block and builds a new view with a new store, so its sign-ins are gone.
@@ -137,6 +140,15 @@ public struct WebBlockState: Equatable, Sendable {
         opening[id] = mine
         defer { if opening[id] == mine { opening[id] = nil } }
 
+        if let shown = blocks[id] {
+            var takesLoads = await shown.answers(within: answerLimit)
+            if !takesLoads, opening[id] == mine { takesLoads = await shown.renews() }
+            if opening[id] != mine {
+                guard blocks[id] === shown else { return .failed("the block was closed, or opened again") }
+                return shown.crashed ? WebBlock.proxyEnded : WebBlock.stopped
+            }
+            if !takesLoads || shown.crashed { blocks.removeValue(forKey: id)?.close() }
+        }
         let block: WebBlock
         if let shown = blocks[id] {
             block = shown
@@ -208,9 +220,11 @@ public struct WebBlockState: Equatable, Sendable {
         blocks.removeValue(forKey: id)?.close()
     }
 
-    /// #2836: ends the load that runs. Before there is a view it ends the open.
+    /// #2836: ends the load that runs. Before there is a view it ends the open. While the process of a page that hung is
+    /// being ended (#2846) the page is lost already: the block stays, empty.
     func stop(_ id: String) {
         guard let block = blocks[id] else { return opening[id] = nil }
+        if block.isBefore { opening[id] = nil }
         if !block.crashed { block.stop() }
     }
 

@@ -74,5 +74,5 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 - Lists, file fields, colour fields and date fields cannot be clicked by Claude, because they would open a menu or a panel on your screen. Claude is told to ask you to choose.
 - A frame that cannot be read counts as such a list: Claude cannot click in it or send keys to it.
 - Sites whose address is on a private network do not open, also when this Mac reaches them through a VPN.
-- `web.open` waits at most 20 seconds for a page to load.
+- `web.open` waits at most 20 seconds for a page to load. On a page that hangs it first waits up to 5 seconds for a sign of life, and at most 5 more until macOS has ended that page.
 - An address is at most 2 KB, a text at most 16 KB, or 4 KB when it is typed key by key.

@@ -426,6 +426,18 @@ import XCTest
         let r = try await rig()
         enter(r)
         r.page.guardian.webViewWebContentProcessDidTerminate(r.page)
+        crashed(r)
+    }
+
+    /// #2846: the crashed block keeps its view when the proxy dies.
+    func testADeadProxyLeavesTheKeysToNobody() async throws {
+        let r = try await rig()
+        enter(r)
+        r.page.guardian.block?.proxyDied()
+        crashed(r)
+    }
+
+    private func crashed(_ r: Rig) {
         AgentWebPages.shared.refresh()
         XCTAssertEqual(AgentWebPages.shared.pages.values.first?.shown?.phase, .crashed)
         XCTAssertEqual(r.m.layout.order, [r.api, r.web], "the pane stays")

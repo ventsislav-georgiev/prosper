@@ -69,6 +69,15 @@ import WebKit
 
     func told() { standIn = nil }
 
+    /// #2846: the page's process ended and the view goes on with a new one, which knows nothing of the old one's focus.
+    /// An action on the old page answers `gone`. WebKit may start its Screen Time observer again with the next page.
+    func processRenewed() {
+        input.processEnded()
+        input = WebInput(self)
+        (standIn, knowsFocus) = (nil, false)
+        (observedSince, hasCommitted, isObserved) = (nil, false, false)
+    }
+
     package override func becomeFirstResponder() -> Bool {
         standIn = nil
         return super.becomeFirstResponder()
@@ -165,9 +174,9 @@ import WebKit
 /// when the release runs in a main-queue block (measured on macOS 27.2.1). A change of the Screen Time settings in the very
 /// moment of a later release could still do that: no public API prevents it.
 ///
-/// Only a view that may still wait for its answer is held, because a page that hangs in a script goes on until its view
-/// goes, and nothing stops its requests to this Mac. Accepted: a page that hangs and is closed within `time` of its start
-/// can send to this Mac for up to `time` more.
+/// Only a view that may still wait for its answer is held. Its page's process is ended before (#2846). Where macOS lacks
+/// the call for that, a page that hangs in a script goes on until its view goes, and nothing stops its requests to this Mac:
+/// closed within `time` of its start, it can send for up to `time` more.
 ///
 /// Nothing bounds the number but the time: each one was an open view until `time` ago. When the app quits they go with it.
 @MainActor enum WebEndedViews {
@@ -192,6 +201,27 @@ import WebKit
     }
 
     static func has(_ view: WKWebView) -> Bool { all.contains { $0 === view } }
+
+    /// WebKit's own, not public. The shorter `_killWebContentProcess` ends nothing on macOS 27.2.1 and even keeps the process
+    /// of a calm page. The tests name one that is missing here.
+    static var endCall = "_killWebContentProcessAndResetState"
+
+    /// Ends the web content process of this view, and of no other: every block has a store of its own, so WebKit never puts
+    /// two of them in one process. A page that hangs otherwise runs on, up to a whole core, until the app quits, also when
+    /// its view is gone, and no public call ends it (#2846). The view stays and can load again: WebKit tells its delegate of the end.
+    /// False: this macOS lacks the call.
+    static func endProcess(of view: WKWebView) -> Bool {
+        let call = NSSelectorFromString(endCall)
+        guard view.responds(to: call) else { return false }
+        _ = view.perform(call)
+        return true
+    }
+
+    /// A view somebody still holds runs no page. Without the call the empty page takes its place, which a page that hangs
+    /// never lets in; with it nothing is loaded, because a load starts a new process.
+    static func endPage(_ view: WKWebView) {
+        if !endProcess(of: view) { view.loadHTMLString("", baseURL: nil) }
+    }
 }
 
 /// #2793: one open block: a view, its store and the state the pane shows. Its kind and `isStrict` never change.
@@ -287,36 +317,90 @@ import WebKit
     static let stopped = WebOpenState.failed("the person stopped it")
     func stop() {
         isAsking = false
+        answer(false)
         settle(Self.stopped)
         view.stopLoading()
     }
 
     package func close() {
-        end("the block was closed, or opened again")
+        end(.failed("the block was closed, or opened again"))
         view.removeFromSuperview()
         if view.awaitsScreenTime { WebEndedViews.hold(view) }
     }
 
-    /// #2832: ends the page, but the block stays as a crashed one, and its empty view where it is.
+    static let proxyEnded = WebOpenState.failed("the proxy ended")
+    /// #2832: ends the page and its process, but the block stays as a crashed one, in its view.
     func proxyDied() {
-        crashed = true
         view.input.processEnded()
-        end("the proxy ended")
+        end(Self.proxyEnded)
+        crashed = true
     }
 
-    /// Ends the page. The rule list and the guard, closed from here on, stay on the view: the page runs until the empty one
-    /// replaces it, and something may still hold the view. Until then, and for what WebKit sends without the page, the store
-    /// has no way out to the internet: the proxy's port may belong to another program soon. To this Mac it has one, because
-    /// WebKit sends loopback past every proxy: a page that hangs in a script can use it until its view goes.
-    private func end(_ why: String) {
+    /// An open that has loaded nothing yet: it asks the page, or waits for the end of its process.
+    var isBefore: Bool { question != nil || renewal != nil }
+
+    /// Set while `answers` waits; one open at a time asks.
+    private(set) var question: CheckedContinuation<Bool, Never>?
+
+    private func answer(_ yes: Bool) {
+        question?.resume(returning: yes)
+        question = nil
+    }
+
+    /// Whether the page takes a question of the app within `limit`; one that hangs does not, and would not take a load (#2846).
+    /// The end of the block answers too.
+    func answers(within limit: Duration) async -> Bool {
+        let clock = Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled { self?.answer(false) }
+        }
+        defer { clock.cancel() }
+        return await withCheckedContinuation {
+            question = $0
+            // An error is an answer: a page that may run no script gives one.
+            view.evaluateJavaScript("0", in: nil, in: WebPageNews.world) { [weak self] _ in self?.answer(true) }
+        }
+    }
+
+    /// Set while `renews` waits.
+    private(set) var renewal: CheckedContinuation<Bool, Never>?
+
+    private func renewed(_ yes: Bool) {
+        let waiting = renewal
+        renewal = nil
+        waiting?.resume(returning: yes)
+    }
+
+    /// Ends the process of a page that hangs, so that the view takes a load again (#2846). The sign-ins stay: they are in the
+    /// store. False: this macOS lacks the call, or WebKit did not tell the end within `limit`.
+    func renews(within limit: Duration = .seconds(5)) async -> Bool {
+        let clock = Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled { self?.renewed(false) }
+        }
+        defer { clock.cancel() }
+        renewed(false)   // an older open that gave way
+        return await withCheckedContinuation {
+            renewal = $0
+            if !WebEndedViews.endProcess(of: view) { renewed(false) }
+        }
+    }
+
+    /// Ends the page and its process. The rule list and the guard, closed from here on, stay on the view: messages of the
+    /// page may be on their way, without the call to end the process the page runs on, and something may still hold the view.
+    /// For what WebKit sends without the page the store has no way out to the internet: the proxy's port may belong to
+    /// another program soon.
+    private func end(_ state: WebOpenState) {
         view.guardian.block = nil
         view.input.dropNet()
         last = shown ?? last
         committed = nil
         view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
-        settle(.failed(why))
+        settle(state)
+        answer(true)
+        renewed(false)
         view.stopLoading()
-        view.loadHTMLString("", baseURL: nil)   // a view somebody still holds runs no page
+        WebEndedViews.endPage(view)
     }
 
     // MARK: from the guard
@@ -362,8 +446,14 @@ import WebKit
         blockedHost = url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
     }
 
+    /// The end `renews` asked for is no crash.
     func processEnded() {
         last = shown ?? last
+        if renewal != nil {
+            committed = nil
+            view.processRenewed()
+            return renewed(true)
+        }
         crashed = true
         committed = nil
         view.input.processEnded()
@@ -405,8 +495,8 @@ import WebKit
         guard block != nil else {
             let inMainFrame = action.targetFrame?.isMainFrame == true, allowed = closedAllows(url, inMainFrame: inMainFrame)
             decisionHandler(allowed ? .allow : .cancel)
-            // The page's own move ended the empty load that was on its way, so the page would run on: load it again.
-            if inMainFrame, !allowed { webView.loadHTMLString("", baseURL: nil) }
+            // Without the call to end its process the page's own move ended the empty load that was on its way: load it again.
+            if inMainFrame, !allowed { WebEndedViews.endPage(webView) }
             return
         }
         if action.shouldPerformDownload { return decisionHandler(.cancel) }

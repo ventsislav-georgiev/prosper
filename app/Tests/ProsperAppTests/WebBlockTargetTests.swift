@@ -46,9 +46,16 @@ final class WebBlockTargetTests: XCTestCase {
         XCTAssertEqual(publics, Self.publicNames)
     }
 
-    /// The protections use public API only: an undocumented switch can vanish in any macOS update without an error.
+    /// The protections use public API only: an undocumented switch can vanish in any macOS update without an error. The one
+    /// exception is no protection (#2846): it ends the process of a page that is over, is asked for before it is used, and
+    /// without it the old way stays. WebEndedViewsTests fail when a macOS drops it.
     func testNoUndocumentedSwitch() throws {
-        for (name, text) in try sources() {
+        let one = "        let call = NSSelectorFromString(endCall)\n        guard view.responds(to: call) else { return false }\n        _ = view.perform(call)\n"
+        var sources = try sources()
+        XCTAssertEqual(sources["WebBlock.swift"]?.ranges(of: one).count, 1)
+        XCTAssertEqual(sources["WebBlock.swift"]?.ranges(of: "    static var endCall = \"_killWebContentProcessAndResetState\"\n").count, 1, "this call and no other")
+        sources["WebBlock.swift"]?.replace(one, with: "")
+        for (name, text) in sources {
             for word in ["perform(", "setValue(", "NSSelectorFromString", "Selector(", "value(forKey"] {
                 XCTAssertFalse(text.contains(word), "\(name) contains \(word)")
             }

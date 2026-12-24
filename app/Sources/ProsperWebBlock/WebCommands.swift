@@ -290,8 +290,8 @@ extension WebBlockHost {
     func check(_ page: WebPage) throws {
         guard page.owner.running === page.run else { throw Self.gone("the block was closed, or opened again") }
         if Task.isCancelled { throw Self.gone("the caller went away") }
-        guard blocks.view(for: page.owner.id) === page.view else { throw Self.gone("the block was closed") }
         if blocks.state(of: page.owner.id)?.isCrashed == true { throw Self.gone("the page crashed: use web.open with this block") }
+        guard blocks.view(for: page.owner.id) === page.view else { throw Self.gone("the block was closed") }
     }
 
     private static var personOpens: ControlError { busy("the person opens a page in this block") }
