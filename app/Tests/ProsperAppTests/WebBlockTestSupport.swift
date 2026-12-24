@@ -186,12 +186,15 @@ final class WebTestStranger: @unchecked Sendable {
 final class WebTestSite: @unchecked Sendable {
     typealias Reply = WebTestServer.Reply
     private let lock = NSLock()
-    private var pages: [String: String] = [:], held: [String: @Sendable (Reply) -> Void] = [:], waiting: [String: @Sendable (Reply) -> Void] = [:]
+    private var pages: [String: String] = [:], moved: [String: String] = [:], held: [String: @Sendable (Reply) -> Void] = [:], waiting: [String: @Sendable (Reply) -> Void] = [:]
 
     func page(_ path: String, _ html: String) { lock.withLock { pages[path] = html } }
+    /// From now on `path` redirects to `to`; nil: it is a page again.
+    func redirect(_ path: String, to: String?) { lock.withLock { moved[path] = to } }
 
     func answer(_ r: WebTestServer.Request, _ done: @escaping @Sendable (Reply) -> Void) {
         let u = r.query("u"), k = r.query("k")
+        if let to = lock.withLock({ moved[r.path] }) { return done(Reply(status: "302 Found", headers: ["Location: \(to)"])) }
         if let html = lock.withLock({ pages[r.path] }) { return done(Reply(type: "text/html", body: html)) }
         switch r.path {
         case "/r": done(Reply(status: "302 Found", headers: ["Location: \(u)"]))

@@ -246,6 +246,17 @@ import WebKit
     private(set) var isAsking = false
     /// #2856: the load is stopped as soon as it starts.
     private(set) var isStopping = false
+    /// #2858: the person's reload, until it starts or is refused, also after a stop. `reloadAnswer` waits for the same.
+    private var reloading: WKNavigation?
+    private var reloadAnswer: CheckedContinuation<WebOpenState?, Never>?
+    /// #2858: the person's step back or forward, from the call until any start of the main frame. A step within the page has no
+    /// start, so it stays here until the next one; every load has its start before a redirect or a step of its page.
+    private var step: WKNavigation?
+    /// #2858: the guard let `step` go on and it has not started: the moment in which WebKit loses a stop. A redirect of the step
+    /// asks the guard too, after the start, and a step of the page itself does; neither is waited for.
+    private(set) var isStepping = false
+    /// #2858: a step back or forward was refused, because it would have sent a form again. Until the next load.
+    private(set) var stepWouldResend = false
     /// A page committed while `isAsking`: its address is known once that load has failed.
     private var isUnnamed = false
 
@@ -291,10 +302,43 @@ import WebKit
                 if !Task.isCancelled { self?.settle(.failed("the page did not load in time")) }
             }
             (newest, blockedHost) = (nil, nil)
+            (step, isStepping, stepWouldResend) = (nil, false, false)
             (isAsking, isStopping) = (true, false)
             asked = view.load(URLRequest(url: url))
             if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
         }
+    }
+
+    /// #2858: loads the page on screen again. nil once that has started, or when it never will without a word of WebKit's.
+    func reload() async -> WebOpenState? {
+        await withCheckedContinuation {
+            reloadAnswer = $0
+            (isStopping, step, isStepping, stepWouldResend) = (false, nil, false, false)
+            reloading = view.reload()
+            if reloading == nil { reloadEnds(nil) }
+        }
+    }
+
+    /// #2858: the person steps back or forward.
+    func takes(step navigation: WKNavigation?) { step = navigation }
+
+    /// #2858: the guard lets a step back or forward go on, or a redirect of one.
+    func steps() { (isStepping, stepWouldResend) = (step != nil, false) }
+
+    static let resends = "this page is the answer to a form, and loading it again would send the form again"
+    /// #2858: the guard refused to send a form again; WebKit tells of no start.
+    func wouldResend() {
+        let isReload = reloading != nil
+        (isStopping, step, isStepping, stepWouldResend) = (false, nil, false, !isReload)
+        reloadEnds(.refused(Self.resends))
+    }
+
+    /// The wait for the start is over.
+    private func reloadEnds(_ state: WebOpenState?) {
+        reloading = nil
+        let answer = reloadAnswer
+        reloadAnswer = nil
+        answer?.resume(returning: state)
     }
 
     /// Scheme, host and port of the page on screen; empty before the first commit and after a crash or a close.
@@ -328,8 +372,13 @@ import WebKit
     func stop(followed: Bool = false) {
         answer(false)
         settle(Self.stopped)
-        if isAsking, !followed { return isStopping = true }
-        (isAsking, isStopping) = (false, false)
+        let own = reloading
+        reloadEnds(Self.stopped)
+        if isAsking || own != nil || isStepping, !followed {
+            reloading = own
+            return isStopping = true
+        }
+        (isAsking, isStopping, isStepping) = (false, false, false)
         view.stopLoading()
     }
 
@@ -404,10 +453,12 @@ import WebKit
     private func end(_ state: WebOpenState) {
         view.guardian.block = nil
         view.input.dropNet()
+        (step, isStepping) = (nil, false)
         last = shown ?? last
         committed = nil
         view.configuration.websiteDataStore.proxyConfigurations = [WebBlockProxy.nowhere]
         settle(state)
+        reloadEnds(state)
         answer(true)
         renewed(false)
         view.stopLoading()
@@ -418,8 +469,11 @@ import WebKit
 
     func started(_ navigation: WKNavigation?) {
         if newest != nil || navigation === asked { newest = navigation }
-        guard navigation === asked else { return }
-        isAsking = false
+        let isReload = reloading != nil && navigation === reloading
+        (step, stepWouldResend) = (nil, false)
+        guard navigation === asked || isReload || isStepping else { return }
+        (isAsking, isStepping) = (false, false)
+        if isReload { reloadEnds(nil) }
         if isStopping {
             isStopping = false
             view.stopLoading()
@@ -437,10 +491,8 @@ import WebKit
 
     func failed(_ navigation: WKNavigation?, _ error: any Error) {
         let e = error as NSError
-        if navigation === asked {
-            (isAsking, isStopping) = (false, false)
-            if isUnnamed { (committed, isUnnamed) = (view.url, false) }
-        }
+        // Its start came before, also when a rule blocks it, so nothing waits for that any more (#2858).
+        if navigation === asked, isUnnamed { (committed, isUnnamed) = (view.url, false) }
         if newest == nil, navigation === asked { newest = navigation }
         // Cancelled: the page itself moved on and the next load answers.
         guard let newest, navigation === newest, !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) else { return }
@@ -475,6 +527,7 @@ import WebKit
     /// The end `renews` asked for is no crash.
     func processEnded() {
         last = shown ?? last
+        (step, isStepping) = (nil, false)
         if renewal != nil {
             (committed, isUnnamed) = (nil, false)
             view.processRenewed()
@@ -482,6 +535,7 @@ import WebKit
         }
         crashed = true
         committed = nil
+        reloadEnds(nil)
         view.input.processEnded()
         settle(.failed("the page crashed"))
     }
@@ -526,6 +580,12 @@ import WebKit
             return
         }
         if action.shouldPerformDownload { return decisionHandler(.cancel) }
+        // #2858: only a reload of the person and a step in the history are this, never what a page sends itself (measured).
+        if action.navigationType == .formResubmitted {
+            decisionHandler(.cancel)
+            if action.targetFrame?.isMainFrame == true { block?.wouldResend() }
+            return
+        }
         if let url, action.targetFrame?.isMainFrame == false, WebAddress.isPageMade(url) { return decisionHandler(.allow) }
         guard WebAddress(url).kind == kind else {
             block?.blocked(url)
@@ -536,6 +596,7 @@ import WebKit
         guard action.request.httpMethod == "GET", isPagesOwnMove(action, in: webView) else {
             if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) {
                 block?.pageMoves(to: url, loadsAnew: action.navigationType == .reload || action.request.httpMethod != "GET")
+                if action.navigationType == .backForward { block?.steps() }
             }
             return decisionHandler(action.targetFrame == nil ? .cancel : .allow)
         }

@@ -63,7 +63,7 @@ import XCTest
     }
 
     /// The person opens `address`; the id of the block.
-    func opens(_ address: String, in session: String = "api", strict: Bool = false, line: UInt = #line) async -> String {
+    func opens(_ address: String, in session: String = "api", strict: Bool? = nil, line: UInt = #line) async -> String {
         let answer = await commands.openForPerson(beside: session, address: address, strict: strict)
         XCTAssertEqual(answer, .loaded(last), line: line)
         return last
@@ -207,8 +207,7 @@ private extension ControlReply {
         try await assertUnknown(r, id)
         XCTAssertTrue(r.log.changes.isEmpty)
         XCTAssertEqual(r.host?.removed, [])
-        XCTAssertFalse(r.notes.isEmpty)
-        XCTAssertFalse(r.notes.contains { $0.contains("example") }, "\(r.notes)")
+        XCTAssertEqual(r.notes, [], "the log has no line of it")
         XCTAssertEqual(r.commands.sharing(of: id), .unshared)
     }
 
@@ -255,6 +254,19 @@ private extension ControlReply {
         let went = await r.commands.go(id, to: Self.one)
         XCTAssertEqual(went, .loaded(id))
         XCTAssertEqual(r.blocks.state(of: id)?.isStrict, true)
+    }
+
+    /// #2858: without a word on strict the person's new block is as the session's are.
+    func testThePersonsNewBlockIsStrictAsTheSessionIs() async throws {
+        let r = try rig(), agents = try await r.agentOpens(r.server.url("/two"))
+        let before = await r.opens(r.server.url("/two"))
+        XCTAssertEqual(r.blocks.state(of: before)?.isStrict, false)
+        r.commands.setStrict(true, for: agents)
+        let own = await r.opens(r.server.url("/two")), said = await r.opens(r.server.url("/two"), strict: false)
+        let other = await r.opens(r.server.url("/two"), in: "api-qa")
+        XCTAssertEqual(r.blocks.state(of: own)?.isStrict, true)
+        XCTAssertEqual(r.blocks.state(of: said)?.isStrict, false)
+        XCTAssertEqual(r.blocks.state(of: other)?.isStrict, false)
     }
 
     // MARK: sharing
@@ -587,6 +599,338 @@ private extension ControlReply {
             XCTAssertTrue(idle, page)
             XCTAssertEqual(block.address, page.replacingOccurrences(of: "/one", with: ""), page)
         }
+    }
+
+    // MARK: a sent form, a page that hangs, a stop right after a move (#2858)
+
+    /// A rig, its two servers, and the base address of each kind.
+    private func twoKinds() throws -> (PersonRig, [(String, WebTestServer)]) {
+        let far = WebBox<WebTestServer?>(nil)
+        let r = try rig { far.value = $0; return self.blocks($0.proxy) }
+        r.site.page("/post", "<!doctype html><title>post</title><form id=f method=post action=/sent><input name=a value=1></form>")
+        r.site.page("/sent", "<!doctype html><title>sent</title><form id=f method=post action=/sent><input name=a value=2></form>")
+        return (r, [(Self.internet, try XCTUnwrap(far.value)), (r.server.url(""), r.server)])
+    }
+    private func posts(_ s: WebTestServer) -> Int { s.requests.filter { $0.method == "POST" }.count }
+
+    /// Opens /post and sends its form; the answer is on screen, all still.
+    private func sends(_ r: PersonRig, _ base: String, line: UInt = #line) async -> String {
+        let id = await r.opens(base + "/post", line: line)
+        _ = await js(r.view(id), "(f.submit(),1)")
+        let there = await until { r.blocks.state(of: id)?.title == "sent" && r.commands.moves(of: id)?.isLoading == false }
+        XCTAssertTrue(there, line: line)
+        return id
+    }
+
+    func testAReloadSendsNoFormAgain() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds {
+            let id = await sends(r, base), view = try XCTUnwrap(r.view(id)), mark = await js(view, "(window.mark=1)")
+            XCTAssertEqual(mark, "1")
+            let answer = await r.commands.reload(id)
+            XCTAssertEqual(answer, .refused(WebBlock.resends), base)
+            await settle()
+            XCTAssertEqual(posts(server), 1, base)
+            let still = await js(view, "window.mark")
+            XCTAssertEqual(still, "1", "the page stays")
+            XCTAssertEqual(r.commands.moves(of: id), WebMoves(canGoBack: true, canGoForward: false, isLoading: false), base)
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + "/sent")
+            // The page sends its own form again as it likes.
+            _ = await js(view, "(f.submit(),1)")
+            let again = await until { await self.js(view, "document.title+window.mark") == "sentundefined" && !view.isLoading }
+            XCTAssertTrue(again, base)
+            XCTAssertEqual(posts(server), 2, base)
+            // After a crash the address is asked for, without the form.
+            view.guardian.webViewWebContentProcessDidTerminate(view)
+            let opened = await r.commands.reload(id)
+            XCTAssertEqual(opened, .loaded(id), base)
+            XCTAssertEqual(posts(server), 2, base)
+            r.blocks.close(id)
+        }
+    }
+
+    /// The end of the process takes the pages WebKit kept in memory.
+    func testAStepOntoASentFormIsNotMade() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds { for act in ["back", "forward"] {
+            let id = await sends(r, base), view = try XCTUnwrap(r.view(id)), what = "\(base) \(act)", sent = posts(server)
+            if act == "back" {
+                let went = await r.commands.go(id, to: base + "/two")
+                XCTAssertEqual(went, .loaded(id), what)
+            } else {
+                XCTAssertTrue(r.commands.back(id), what)
+                let there = await until { r.blocks.state(of: id)?.title == "post" && !view.isLoading }
+                XCTAssertTrue(there, what)
+            }
+            let ended = await view.guardian.block?.renews()
+            XCTAssertEqual(ended, true, what)
+            XCTAssertTrue(act == "back" ? r.commands.back(id) : r.commands.forward(id), what)
+            let refused = await until { r.commands.moves(of: id)?.wouldResend == true }
+            XCTAssertTrue(refused, what)
+            await settle()
+            XCTAssertEqual(posts(server), sent, what)
+            XCTAssertEqual(r.commands.moves(of: id)?.isLoading, false, what)
+            let next = await r.commands.go(id, to: base + "/one")
+            XCTAssertEqual(next, .loaded(id), what)
+            XCTAssertEqual(r.commands.moves(of: id)?.wouldResend, false, what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// Opens a page that hangs for `seconds` soon after its load; back when it does.
+    private func hangs(_ r: PersonRig, _ base: String, _ server: WebTestServer, line: UInt = #line) async throws -> String {
+        r.site.page("/hangs", "<title>hangs</title>x<script>setTimeout(()=>{fetch('/now');setTimeout(()=>{const e=Date.now()+60000;while(Date.now()<e);},100)},500)</script>")
+        let id = await r.opens(base + "/one", line: line), before = server.saw("/now"), there = await r.commands.go(id, to: base + "/hangs")
+        XCTAssertEqual(there, .loaded(id), line: line)
+        let said = await until { server.saw("/now") > before }
+        XCTAssertTrue(said, line: line)
+        try await Task.sleep(for: .milliseconds(500))
+        return id
+    }
+
+    func testAReloadOfAPageThatHangsOpensItAgain() async throws {
+        let (r, kinds) = try twoKinds(), call = WebEndedViews.endCall
+        defer { WebEndedViews.endCall = call }
+        for (base, server) in kinds { for way in ["same view", "strict", "no call"] {
+            let id = try await hangs(r, base, server), view = r.view(id), what = "\(base) \(way)"
+            r.site.page("/hangs", "<!doctype html><title>calm</title>")
+            r.blocks.answerLimit = .milliseconds(500)
+            if way == "strict" { r.commands.setStrict(true, for: id) }
+            if way == "no call" { WebEndedViews.endCall = "_noSuchCall" }
+            let answer = await r.commands.reload(id)
+            WebEndedViews.endCall = call
+            r.blocks.answerLimit = .seconds(5)
+            XCTAssertEqual(answer, .loaded(id), what)
+            let calm = await until { r.blocks.state(of: id)?.title == "calm" }
+            XCTAssertTrue(calm, what)
+            XCTAssertEqual(r.view(id) === view, way == "same view", what)
+            XCTAssertEqual(r.blocks.state(of: id)?.isStrict, way == "strict", what)
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + "/hangs", what)
+            if way == "same view" { XCTAssertEqual(r.back(id).first, base + "/one", what) }
+            if way == "no call", let view { _ = WebEndedViews.endProcess(of: view) }
+            r.blocks.close(id)
+        } }
+    }
+
+    func testAStopEndsTheReloadOfAPageThatHangs() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds {
+            let id = try await hangs(r, base, server), view = try XCTUnwrap(r.view(id)), asked = server.saw("/hangs")
+            r.blocks.answerLimit = .seconds(600)
+            let reload = Task { await r.commands.reload(id) }
+            let waits = await until { view.guardian.block?.question != nil }
+            XCTAssertTrue(waits, base)
+            XCTAssertEqual(r.commands.moves(of: id)?.isLoading, true, base)
+            r.commands.stop(id)
+            XCTAssertEqual(r.commands.moves(of: id)?.isLoading, false, base)
+            let answer = await reload.value
+            XCTAssertEqual(answer, .over, base)
+            await settle()
+            XCTAssertEqual(server.saw("/hangs"), asked, base)
+            XCTAssertTrue(r.view(id) === view, base)
+            r.blocks.close(id)
+        }
+    }
+
+    /// The stop comes before the reload starts; WebKit alone would lose it.
+    func testAStopRightAfterAReloadEndsIt() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, _) in kinds {
+            let id = await r.opens(base + "/one"), view = try XCTUnwrap(r.view(id))
+            for round in 0..<5 {
+                let still = await until { !view.isLoading }
+                XCTAssertTrue(still, "\(base) \(round)")
+                let reload = Task { await r.commands.reload(id) }, end = ContinuousClock.now + .seconds(15)
+                while !view.isLoading, ContinuousClock.now < end { await Task.yield() }
+                XCTAssertTrue(view.isLoading, "\(base) \(round)")
+                r.commands.stop(id)
+                let answer = await reload.value
+                XCTAssertEqual(answer, .over, "\(base) \(round)")
+                let idle = await until { r.commands.moves(of: id)?.isLoading == false }
+                guard idle else { return XCTFail("\(base) \(round) loads for good") }
+                XCTAssertEqual(r.commands.fullAddress(of: id), base + "/one", "\(base) \(round)")
+            }
+            let after = await r.commands.reload(id), came = await until { r.blocks.state(of: id)?.title == "one" && !view.isLoading }
+            XCTAssertEqual(after, .over, base)
+            XCTAssertTrue(came, base)
+        }
+    }
+
+    /// In the moment between the guard's yes and the start of a page that WebKit has to load again.
+    func testAStopRightAfterABackEndsIt() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, _) in kinds {
+            let id = await r.opens(base + "/one"), view = try XCTUnwrap(r.view(id)), block = try XCTUnwrap(view.guardian.block)
+            for round in 0..<5 {
+                let ended = await block.renews(), there = await r.commands.go(id, to: base + "/two")
+                XCTAssertTrue(ended, "\(base) \(round)")
+                XCTAssertEqual(there, .loaded(id), "\(base) \(round)")
+                let still = await until { !view.isLoading }
+                XCTAssertTrue(still, "\(base) \(round)")
+                XCTAssertTrue(r.commands.back(id), "\(base) \(round)")
+                let end = ContinuousClock.now + .seconds(15)
+                while !block.isStepping, ContinuousClock.now < end { await Task.yield() }
+                XCTAssertTrue(block.isStepping, "\(base) \(round)")
+                r.commands.stop(id)
+                let idle = await until { r.commands.moves(of: id)?.isLoading == false }
+                guard idle else { return XCTFail("\(base) \(round) loads for good") }
+            }
+            // A step within the page starts nothing and leaves nothing that waits.
+            let one = await r.commands.go(id, to: base + "/one")
+            XCTAssertEqual(one, .loaded(id), base)
+            _ = await js(view, "(history.pushState(0,'','/one?moved'),1)")
+            let moved = await until { r.commands.fullAddress(of: id) == base + "/one?moved" }
+            XCTAssertTrue(moved && r.commands.back(id), base)
+            let back = await until { r.commands.fullAddress(of: id) == base + "/one" }
+            XCTAssertTrue(back, base)
+            XCTAssertFalse(block.isStepping, base)
+        }
+    }
+
+    /// Opens /one and then /two, without the page WebKit kept of /one, so that a step back has to ask the server.
+    private func onTwo(_ r: PersonRig, _ base: String, line: UInt = #line) async throws -> (String, WebBlock) {
+        let id = await r.opens(base + "/one", line: line), block = try XCTUnwrap(r.view(id)?.guardian.block, line: line)
+        let ended = await block.renews(), there = await r.commands.go(id, to: base + "/two")
+        XCTAssertTrue(ended, line: line)
+        XCTAssertEqual(there, .loaded(id), line: line)
+        let still = await until { !block.view.isLoading && r.blocks.state(of: id)?.title == "two" }
+        XCTAssertTrue(still, line: line)
+        return (id, block)
+    }
+
+    /// WebKit asks the guard for the redirect too, after the start: nothing may wait for another one.
+    func testABackThatIsRedirectedWaitsForNoSecondStart() async throws {
+        let (r, kinds) = try twoKinds()
+        r.site.page("/three", "<!doctype html><title>three</title>")
+        for (base, server) in kinds { for stops in [true, false] {
+            let (id, block) = try await onTwo(r, base), what = "\(base) stops \(stops)", never = server.saw("/never"), three = server.saw("/three")
+            r.site.redirect("/one", to: stops ? "/never" : "/three")
+            defer { r.site.redirect("/one", to: nil) }
+            XCTAssertTrue(r.commands.back(id), what)
+            if stops {
+                let asked = await until { server.saw("/never") > never }
+                guard asked else { return XCTFail("\(what): no redirect") }
+                r.commands.stop(id)
+            }
+            let idle = await until { r.commands.moves(of: id)?.isLoading == false && (stops || r.blocks.state(of: id)?.title == "three") }
+            guard idle else { return XCTFail("\(what): loads for good, stepping \(block.isStepping), stopping \(block.isStopping)") }
+            guard !block.isStepping, !block.isStopping else { return XCTFail("\(what): stepping \(block.isStepping), stopping \(block.isStopping)") }
+            XCTAssertEqual(r.commands.fullAddress(of: id), base + (stops ? "/two" : "/three"), what)
+            if stops {   // the page's own next load
+                _ = await js(block.view, "(location.href='/three',1)")
+                let came = await until { r.blocks.state(of: id)?.title == "three" && !block.view.isLoading }
+                guard came else { return XCTFail("\(what): the page's own load did not come") }
+            }
+            XCTAssertEqual(server.saw("/three"), three + 1, what)
+            r.blocks.close(id)
+        } }
+    }
+
+    /// A step within the page has no start. The page's own step after it, also a redirected one, leaves nothing that waits.
+    func testAStepWithinThePageLeavesNothingThatWaits() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds {
+            let (id, block) = try await onTwo(r, base), never = server.saw("/never")
+            _ = await js(block.view, "(history.pushState(0,'','/two?moved'),1)")
+            let moved = await until { r.commands.fullAddress(of: id) == base + "/two?moved" }
+            guard moved, r.commands.back(id) else { return XCTFail(base) }
+            let within = await until { r.commands.fullAddress(of: id) == base + "/two" && !block.view.isLoading }
+            guard within, !block.isStepping else { return XCTFail("\(base): stepping \(block.isStepping)") }
+            r.site.redirect("/one", to: "/never")
+            defer { r.site.redirect("/one", to: nil) }
+            _ = await js(block.view, "(history.back(),1)")
+            let asked = await until { server.saw("/never") > never }
+            guard asked else { return XCTFail("\(base): the page did not step") }
+            XCTAssertFalse(block.isStepping, base)
+            r.commands.stop(id)
+            let idle = await until { !block.view.isLoading }
+            guard idle, !block.isStopping else { return XCTFail("\(base): loading \(block.view.isLoading), stopping \(block.isStopping)") }
+            r.blocks.close(id)
+        }
+    }
+
+    /// What ends a step drops it at once, before any start. A step within the page leaves one behind; the guard's yes is told by hand.
+    func testAStepIsDroppedByWhatEndsIt() async throws {
+        let r = try rig(), base = r.server.url("")
+        for act in ["nothing", "load", "reload", "refused", "process", "close"] {
+            let (id, block) = try await onTwo(r, base)
+            _ = await js(block.view, "(history.pushState(0,'','/two?moved'),1)")
+            let moved = await until { r.commands.fullAddress(of: id) == base + "/two?moved" }
+            guard moved, r.commands.back(id) else { return XCTFail(act) }
+            let within = await until { r.commands.fullAddress(of: id) == base + "/two" && !block.view.isLoading }
+            guard within else { return XCTFail(act) }
+            block.steps()
+            XCTAssertTrue(block.isStepping, act)
+            var running: Task<Void, Never>?
+            switch act {
+            case "load":
+                let one = try XCTUnwrap(URL(string: base + "/one"))
+                running = Task { _ = await block.load(one, within: .seconds(15)) }
+                while !block.isAsking { await Task.yield() }
+            case "reload":
+                running = Task { _ = await block.reload() }
+                let end = ContinuousClock.now + .seconds(15)
+                while !block.view.isLoading, ContinuousClock.now < end { await Task.yield() }
+            case "refused": block.wouldResend()
+            case "process":
+                let ended = await block.renews()
+                XCTAssertTrue(ended, act)
+            case "close": r.blocks.close(id)
+            default: break
+            }
+            XCTAssertEqual(block.isStepping, act == "nothing", act)
+            block.steps()
+            XCTAssertEqual(block.isStepping, act == "nothing", act)
+            await running?.value
+            r.blocks.close(id)
+        }
+    }
+
+    func testTheRefusedStepIsForgottenAtThePagesOwnLoad() async throws {
+        let (r, kinds) = try twoKinds()
+        for (base, server) in kinds {
+            let id = await sends(r, base), view = try XCTUnwrap(r.view(id)), sent = posts(server), went = await r.commands.go(id, to: base + "/two")
+            XCTAssertEqual(went, .loaded(id), base)
+            // The page is needed for its own load, so it is opened again after the end of the process.
+            let ended = await view.guardian.block?.renews(), again = await r.commands.go(id, to: base + "/one")
+            XCTAssertEqual(ended, true, base)
+            XCTAssertEqual(again, .loaded(id), base)
+            view.go(to: try XCTUnwrap(view.backForwardList.backList.first { $0.url.path == "/sent" }, base))
+            let refused = await until { r.commands.moves(of: id)?.wouldResend == true }
+            guard refused else { return XCTFail("\(base): the step was not refused") }
+            _ = await js(view, "(location.href='/two',1)")
+            let came = await until { r.blocks.state(of: id)?.title == "two" && !view.isLoading }
+            guard came else { return XCTFail("\(base): the page's own load did not come") }
+            XCTAssertEqual(r.commands.moves(of: id)?.wouldResend, false, base)
+            XCTAssertEqual(posts(server), sent, base)
+            r.blocks.close(id)
+        }
+    }
+
+    /// A rule stops the load before it starts, after the person's stop: nothing may wait for that start.
+    func testAStoppedLoadThatARuleBlocksLeavesNoStopBehind() async throws {
+        let (r, _) = try twoKinds()
+        let store = try XCTUnwrap(WKContentRuleListStore(url: tempDir("web-rules")))
+        let made = try await store.compileContentRuleList(
+            forIdentifier: "row", encodedContentRuleList: #"[{"trigger":{"url-filter":"/blocked"},"action":{"type":"block"}}]"#)
+        let block = WebBlock(kind: .local, rules: try XCTUnwrap(made), proxy: r.server.proxy), view = block.view
+        defer { block.close() }
+        for path in ["/one", "/two"] {
+            let there = await block.load(try XCTUnwrap(URL(string: r.server.url(path))), within: .seconds(15))
+            XCTAssertEqual(there, .loaded)
+        }
+        let bad = try XCTUnwrap(URL(string: r.server.url("/blocked"))), load = Task { await block.load(bad, within: .seconds(15)) }
+        while !block.isAsking { await Task.yield() }
+        block.stop()
+        let answer = await load.value
+        XCTAssertEqual(answer, WebBlock.stopped)
+        let over = await until { !block.isAsking && !block.isStopping && !view.isLoading }
+        XCTAssertTrue(over, "asking \(block.isAsking), stopping \(block.isStopping)")
+        XCTAssertEqual(r.server.saw("/blocked"), 0)
+        // The page's own step is not stopped.
+        _ = await js(view, "(history.back(),1)")
+        let back = await until { await self.js(view, "document.title") == "one" }
+        XCTAssertTrue(back)
     }
 
     func testAMoveOfThePersonEndsACommandAsAClickDoes() async throws {

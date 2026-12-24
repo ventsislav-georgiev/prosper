@@ -68,6 +68,8 @@ public struct WebMoves: Equatable, Sendable {
     public let canGoBack: Bool, canGoForward: Bool
     /// Also from the open until there is a view.
     public let isLoading: Bool
+    /// #2858: the last step back or forward was not made, because it would have sent a form again. Until the next load.
+    public var wouldResend = false
 }
 
 /// #2836: a block the person opened is, until it is shared, not there for an agent.
@@ -85,8 +87,8 @@ public enum WebSharing: Equatable, Sendable {
 /// back, forward and the plain reload stay in the view, whose strict never changes.
 extension WebBlockCommands {
     /// Opens what the person typed in a new block beside `session`, which no agent sees until `setShared`. When no place is
-    /// free, a block of an ended session gives its own, as for an agent.
-    public func openForPerson(beside session: String, address: String, strict: Bool = false) async -> WebPersonAnswer {
+    /// free, a block of an ended session gives its own, as for an agent. `strict` nil: as the session's new blocks are, see `setStrict`.
+    public func openForPerson(beside session: String, address: String, strict: Bool? = nil) async -> WebPersonAnswer {
         let url: String
         switch WebTyped(address) {
         case .refused(let why): return .refused(why)
@@ -94,7 +96,7 @@ extension WebBlockCommands {
         }
         let (owner, no) = seatForPerson(beside: session)
         guard let owner else { return no }
-        return await load(url, in: owner, strict: strict)
+        return await load(url, in: owner, strict: strict ?? strictSessions.contains(session))
     }
 
     /// Places the new block. Apart from the load, or an open that runs would keep the host alive.
@@ -143,21 +145,21 @@ extension WebBlockCommands {
         }
     }
 
-    /// False: there is no page to go back to.
+    /// False: there is no page to go back to. A step onto the answer of a form that WebKit does not have any more is not made:
+    /// `WebMoves.wouldResend` says so a moment later. On a page that hangs a step waits for the page; `reload` and `go` do not.
     @discardableResult public func back(_ id: String) -> Bool { step(id, \.canGoBack) { $0.goBack() } }
     @discardableResult public func forward(_ id: String) -> Bool { step(id, \.canGoForward) { $0.goForward() } }
 
-    /// Loads the page on screen again and answers `over` at once. Without one, after a crash or a failed load, it opens the
-    /// address again and answers as `go`.
+    /// Loads the page on screen again and answers `over` once that starts, or `refused` when it would send a form again (#2858).
+    /// Without a page, after a crash or a failed load, or when it hangs, it opens the address again and answers as `go`.
     public func reload(_ id: String) async -> WebPersonAnswer {
         guard let owner = owners[id] else { return .refused("the page is closed") }
         let block = blocks.blocks[id]
-        guard let block, !block.crashed, !block.address.isEmpty else {
+        guard let block, !block.crashed, let url = block.shown else {
             return await open(block?.last?.absoluteString ?? owner.asked, in: owner)
         }
         takeOver(owner)
-        block.view.reload()
-        return .over
+        return await load(url.absoluteString, in: owner, strict: owner.strict, again: true)
     }
 
     /// Ends the load that runs. A page that was there stays; without one the block has none, as after a failed load.
@@ -172,7 +174,8 @@ extension WebBlockCommands {
         guard let owner = owners[id] else { return nil }
         let block = blocks.blocks[id], view = block?.crashed == true ? nil : block?.view
         return WebMoves(canGoBack: view?.canGoBack == true, canGoForward: view?.canGoForward == true,
-                        isLoading: owner.moving != nil || owner.running?.isOpen == true || view?.isLoading == true)
+                        isLoading: owner.moving != nil || owner.running?.isOpen == true || view?.isLoading == true,
+                        wouldResend: block?.stepWouldResend == true)
     }
 
     /// The whole address of the page on screen, with path and query, for the person's address field only: they can hold a
@@ -211,10 +214,10 @@ extension WebBlockCommands {
         blocks.makeWay(owner.id)
     }
 
-    private func step(_ id: String, _ can: KeyPath<WebMoves, Bool>, _ move: (WebBlockView) -> Void) -> Bool {
-        guard let owner = owners[id], moves(of: id)?[keyPath: can] == true, let view = blocks.blocks[id]?.view else { return false }
+    private func step(_ id: String, _ can: KeyPath<WebMoves, Bool>, _ move: (WebBlockView) -> WKNavigation?) -> Bool {
+        guard let owner = owners[id], moves(of: id)?[keyPath: can] == true, let block = blocks.blocks[id] else { return false }
         takeOver(owner)
-        move(view)
+        block.takes(step: move(block.view))
         return true
     }
 
@@ -228,16 +231,17 @@ extension WebBlockCommands {
         return await load(url, in: owner, strict: owner.strict)
     }
 
-    private func load(_ url: String, in owner: WebOwner, strict: Bool) async -> WebPersonAnswer {
+    private func load(_ url: String, in owner: WebOwner, strict: Bool, again: Bool = false) async -> WebPersonAnswer {
         (owner.strict, owner.asked, owner.address) = (strict, url, WebAddress.origin(URL(string: url)))
         // Made again by the person: no Undo of an agent's open closes it.
         if !blocks.ids.contains(owner.id) { (owner.life, owner.isUnrecorded) = (owner.life + 1, false) }
         let mine = WebRun()
         owner.moving = mine
         defer { if owner.moving === mine { owner.moving = nil } }
-        let state = await blocks.open(owner.id, url, strict: strict)
-        guard owner.moving === mine else { return .over }
+        let state = await blocks.open(owner.id, url, strict: strict, again: again)
+        guard owner.moving === mine, let state else { return .over }
         switch state {
+        case .refused(let reason) where again: return .refused(reason)
         case .loaded: return .loaded(owner.id)
         case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: reason)
         case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")

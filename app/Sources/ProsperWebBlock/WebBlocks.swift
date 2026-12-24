@@ -78,7 +78,7 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2835: told of every `close`, also of an id that has no block (its load failed), and with nil of `closeAll`. For the
     /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
     package var onClose: @MainActor (String?) -> Void = { _ in }
-    /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so its lines name no address.
+    /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so it has no line of it.
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
@@ -128,26 +128,36 @@ public struct WebBlockState: Equatable, Sendable {
     /// - Many features are gone: IndexedDB, WebAssembly, WebGL, PDF, some sound and video.
     /// - A request that outlives its page (keepalive) still goes out.
     public func open(_ id: String, _ url: String, strict: Bool = false) async -> WebOpenState {
+        await open(id, url, strict: strict, again: false) ?? .loaded
+    }
+
+    /// #2858: `again` is the person's reload of the page on screen, whose address `url` is; nothing else may be opening. A page
+    /// that answers is reloaded: nil once that has started, `refused` when it would send a form again. For one that hangs this is
+    /// an open like any other.
+    func open(_ id: String, _ url: String, strict: Bool, again: Bool) async -> WebOpenState? {
         let target = URL(string: url), address = WebAddress(target)
         guard let target, let kind = address.kind else {
             if case .refused(let reason) = address { return .refused(reason) }
             return .refused("not an address")
         }
-        if opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
+        if !again, opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
         openCount += 1
         let hidden = isHidden(id)   // a close forgets whose it was
+        func tell(_ line: String) { if !hidden, !isHidden(id) { note(line) } }
         let mine = openCount
         opening[id] = mine
         defer { if opening[id] == mine { opening[id] = nil } }
 
         if let shown = blocks[id] {
             var takesLoads = await shown.answers(within: answerLimit)
+            if again, takesLoads, opening[id] == mine, shown.hasPage { return await shown.reload() }
             if !takesLoads, opening[id] == mine { takesLoads = await shown.renews() }
             if opening[id] != mine {
                 guard blocks[id] === shown else { return .failed("the block was closed, or opened again") }
                 return shown.crashed ? WebBlock.proxyEnded : WebBlock.stopped
             }
-            if !takesLoads || shown.crashed { blocks.removeValue(forKey: id)?.close() }
+            // The strict can differ only for a reload: it waited for an open, and this is one.
+            if !takesLoads || shown.crashed || shown.isStrict != strict { blocks.removeValue(forKey: id)?.close() }
         }
         let block: WebBlock
         if let shown = blocks[id] {
@@ -157,20 +167,20 @@ public struct WebBlockState: Equatable, Sendable {
                 let passed = await strictCheck.passes()
                 if opening[id] != mine { return .failed("the block was closed, or opened again") }
                 guard passed else {
-                    note("web block: lockdown did not pass its check, nothing opened")
+                    tell("web block: lockdown did not pass its check, nothing opened")
                     return .failed("Strict does not work with this version of macOS")
                 }
             }
             let list = await rules.list(for: kind)
             guard opening[id] == mine else { return .failed("the block was closed, or opened again") }
             guard let list else {
-                note("web block: the rule list did not compile, nothing opened")
+                tell("web block: the rule list did not compile, nothing opened")
                 return .unavailable
             }
             let proxy = await runningProxy()
             if opening[id] != mine { return .failed("the block was closed, or opened again") }
             guard let proxy else {
-                note("web block: the proxy did not start, nothing opened")
+                tell("web block: the proxy did not start, nothing opened")
                 return .unavailable
             }
             block = WebBlock(kind: kind, rules: list, proxy: proxy, strict: strict)
@@ -180,11 +190,7 @@ public struct WebBlockState: Equatable, Sendable {
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
         let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }
-        if hidden || isHidden(id) {
-            note("web block: a page of the person \(state == .loaded ? "loaded" : "failed")")
-            return state
-        }
-        note("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : Self.failure(state))")
+        tell("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : Self.failure(state))")
         return state
     }
 

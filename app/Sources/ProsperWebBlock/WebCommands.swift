@@ -44,7 +44,7 @@ extension WebBlockHost {
     /// Every id since the app started: an agent may still hold an old one.
     private var given: Set<String> = []
     /// The sessions whose new blocks are strict because the person said so. Not in a block, or a close would get around it.
-    private var strictSessions: Set<String> = []
+    private(set) var strictSessions: Set<String> = []
     private var openedCount = 0
     /// Random, so an id from before a relaunch does not name another worker's block.
     var newID: () -> String = { "w-" + String((0..<6).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() }) }
