@@ -8,17 +8,8 @@
     {"name": "m2_waiting_is_not_the_end_of_a_dial", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
      "old": "case .waiting, .failed, .cancelled: self.dialNext()", "new": "case .failed, .cancelled: self.dialNext()",
      "expect": "killed", "filter": "WebProxyTests/testADialWhoseLocalPortIsTakenGets502AndTheOtherGoesOn", "note": "the dial would wait for its limit of 10 s"},
-    {"name": "m3_the_oldest_goes_even_in_its_exchange", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
-     "old": "spare.first { !$0.isInExchange }?.close()", "new": "spare.first?.close()",
-     "expect": "killed", "filter": "WebProxyTests/testAConnectionBetweenIts407AndThePasswordIsNotTheOneThatGoes", "note": "plain sockets, no web view, so no dialog"},
     {"name": "m4_no_room_is_not_counted", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
      "old": "            door?.refuses()\n            return c.cancel()", "new": "            return c.cancel()",
-     "expect": "killed", "filter": "WebProxyTests/testAConnectionBetweenIts407AndThePasswordIsNotTheOneThatGoes", "note": "the page would miss parts without incomplete"},
-    {"name": "m5_an_exchange_has_no_end", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
-     "old": "askedAt.map { $0 + core.limits.exchange > .now() } ?? false", "new": "askedAt != nil",
-     "expect": "killed", "filter": "WebProxyTests/testA407KeepsTheRoomOnlyForAMoment", "note": "a program without the password would keep pages out"},
-    {"name": "m6_a_refused_one_keeps_its_exchange", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
-     "old": "        askedAt = nil\n", "new": "",
-     "expect": "killed", "filter": "WebProxyTests/testA407KeepsTheRoomOnlyForAMoment", "note": "the second half of the row"}
+     "expect": "killed", "filter": "WebProxyTests/testThereIsAnEndToTheRoomForThoseWithThePasswordToo", "note": "the page would miss parts without incomplete"}
   ]
 }

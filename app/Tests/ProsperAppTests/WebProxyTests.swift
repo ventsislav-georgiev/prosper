@@ -732,7 +732,7 @@ final class WebProxyTests: XCTestCase {
     /// Those without the password fill all the room there is, and a new connection takes that of the oldest of them;
     /// a tunnel is never the one that goes.
     func testManyWithoutThePasswordDoNotKeepAPageOut() async throws {
-        let r = try await rig { $0.all = 8; $0.head = 60; $0.linger = 60; $0.exchange = 0.2 }
+        let r = try await rig { $0.all = 8; $0.head = 60; $0.linger = 60 }
         let (c, s) = try await tunnel(r)
         let strangers = (0..<40).map { _ in client(r.at) }
         strangers.prefix(20).forEach { $0.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n") }
@@ -749,58 +749,19 @@ final class WebProxyTests: XCTestCase {
         strangers.forEach { $0.c.cancel() }
     }
 
-    /// WebKit is about to send the password on it: a cut there could make macOS ask the person. A silent one goes instead, though
-    /// it is younger; with none left the new one is cut, and its block's port counts it for "incomplete".
-    func testAConnectionBetweenIts407AndThePasswordIsNotTheOneThatGoes() async throws {
-        let r = try await rig { $0.all = 2; $0.head = 60; $0.exchange = 60 }
-        let port = try await r.proxy.openPort { _ in }
-        let asked = client(port.at), silent = client(port.at)
-        asked.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n")
-        let first = await asked.status()
-        XCTAssertEqual(first, 407)
-        try await until("both are there") { r.proxy.openConnections == 2 }
-        let c = client(port.at)
-        c.send(head("page.test:443", port.at))
-        let new = await c.status(), gone = await silent.rest()
-        XCTAssertEqual(new, 200)
-        XCTAssertEqual(gone, "")
-        XCTAssertEqual(port.refused, 0)
-        let third = client(port.at)
-        third.send(head("page.test:443", port.at))
-        let none = await third.status()
-        XCTAssertEqual(none, 0)
-        XCTAssertEqual(port.refused, 1)
-        asked.send(head("page.test:443", port.at))
-        let status = await asked.status()
-        XCTAssertEqual(status, 200)
-    }
-
-    /// Neither one that lets its time go by nor one that was refused after its 407 keeps the room.
-    func testA407KeepsTheRoomOnlyForAMoment() async throws {
-        let bare = "CONNECT page.test:443 HTTP/1.1\r\n\r\n"
-        let slow = try await rig { $0.all = 1; $0.head = 60; $0.exchange = 0.2 }, a = client(slow.at)
-        a.send(bare)
-        let first = await a.status()
-        try await pause(0.4)
-        let next = await ask("page.test:443", slow), end = await a.rest()
-        XCTAssertEqual([first, next], [407, 200])
-        XCTAssertEqual(end, "")
-        let wrong = try await rig { $0.all = 1; $0.linger = 60; $0.exchange = 60 }, b = client(wrong.at)
-        b.send(bare + bare)
-        let one = await b.status(), two = await b.status(), after = await ask("page.test:443", wrong)
-        XCTAssertEqual([one, two, after], [407, 403, 200])
-        b.c.cancel()
-    }
-
-    /// Neither the tunnel nor the one in line gives way to a third with the password: that one is cut.
+    /// Neither the tunnel nor the one in line gives way to a third with the password: that one is cut,
+    /// and its block's port counts it for "incomplete" (#2873).
     func testThereIsAnEndToTheRoomForThoseWithThePasswordToo() async throws {
         let r = try await rig { $0.connections = 1; $0.all = 2 }
         let (c, s) = try await tunnel(r), waits = client(r.at)
         waits.send(head("page.test:443", r.at))
         try await until("one waits") { r.proxy.openConnections == 2 }
         try await pause(0.2)
-        let third = await ask("page.test:443", r)
+        let port = try await r.proxy.openPort { _ in }, more = client(port.at)
+        more.send(head("page.test:443", port.at))
+        let third = await more.status()
         XCTAssertEqual(third, 0)
+        XCTAssertEqual(port.refused, 1)
         XCTAssertEqual(r.proxy.openConnections, 2)
         c.send("ping", fin: true); s.send("", fin: true)
         let ping = await s.rest(), turn = await waits.status()
