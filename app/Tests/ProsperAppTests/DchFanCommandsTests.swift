@@ -132,8 +132,12 @@ final class DchFanCommandsTests: XCTestCase {
     /// #728: fakes the helper registration's outcome and records the approval modal instead of
     /// showing it. `log` gets "register" per registration and "modal <feature>" per modal.
     private func withRegistration(_ outcome: LidSleepHelper.RegisterOutcome, _ body: (Log) async throws -> Void) async rethrows {
-        let registration = LidSleepHelper.registration, present = HelperApproval.present
-        defer { LidSleepHelper.registration = registration; HelperApproval.present = present; HelperApproval.lastShown = .distantPast }
+        let registration = LidSleepHelper.registration, present = HelperApproval.present, lidClosed = LidSleepHelper.system.lidClosed
+        defer {
+            LidSleepHelper.registration = registration; HelperApproval.present = present; HelperApproval.lastShown = .distantPast
+            LidSleepHelper.system.lidClosed = lidClosed
+        }
+        LidSleepHelper.system.lidClosed = { false }   // #2871: no modal behind a closed lid, and this Mac's may be closed
         let log = Log()
         LidSleepHelper.registration = { log.add("register"); return outcome }
         HelperApproval.present = { log.add("modal \($0)") }
