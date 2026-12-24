@@ -23,6 +23,10 @@ struct PerfRecord: Codable, Equatable {
     var opMs: Double?
     var allWindows: Int?
     var windowClasses: [String: Int]?
+    // #2869 (stall): the CPU time the main thread used in the iteration (far under ms: it waited, or the Mac was busy), and
+    // the part of ms after its before-waiting work began: SwiftUI's layout and the Core Animation commit. nil in older lines.
+    var cpuMs: Double?
+    var commitMs: Double?
 
     static func ms(_ ns: UInt64) -> Double { (Double(ns) / 10_000).rounded() / 100 }
 }
@@ -156,6 +160,7 @@ final class PerfStore: @unchecked Sendable {
                 return PerfRecorder.eventKinds.contains(r.event ?? "") && (r.op.map(PerfDiagnostics.isOpName) ?? true)
                     && (r.opMs.map { $0.isFinite && $0 >= 0 } ?? true) && (r.allWindows ?? 0) >= 0
                     && (r.windowClasses.map(PerfRecorder.validClasses) ?? true)
+                    && [r.cpuMs, r.commitMs].allSatisfy { $0.map { $0.isFinite && $0 >= 0 } ?? true }   // #2869
             case "op": return r.op.map(PerfDiagnostics.isOpName) ?? false
             case "hang": return r.ms >= 0
             case "diag": return PerfDiagnostics.diagKinds.contains(r.kind ?? "")
@@ -236,7 +241,11 @@ final class PerfRecorder {
     /// The agent window's pane count, set by the app delegate; nil while that window is closed.
     var paneCount: (() -> Int?)?
     private(set) var observer: CFRunLoopObserver?
+    /// #2869: the first before-waiting observer: it only notes when that work began (commitFrom).
+    private(set) var commitObserver: CFRunLoopObserver?
     private var start: UInt64 = 0
+    /// #2869: the main thread's CPU time at after-waiting, and when this iteration's before-waiting work began (0: not yet).
+    private var cpuStart: UInt64 = 0, commitFrom: UInt64 = 0
     private var lastEventTime: TimeInterval = -1
     /// #2359: the windows at a recorded stall (never per iteration). A row swaps it; the default reads NSApp.windows.
     var windowCensus: () -> WindowCensus = {
@@ -258,6 +267,8 @@ final class PerfRecorder {
     init(store: PerfStore) { self.store = store }
 
     nonisolated static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+    /// #2869: the CPU time the calling thread has used (ns), waits not counted.
+    nonisolated static func threadCPU() -> UInt64 { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
 
     func apply() { setEnabled(Preferences.perfDiagnosticsEnabled) }
 
@@ -272,6 +283,12 @@ final class PerfRecorder {
             }
             CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
             observer = obs
+            // #2869: first in order, so every before-waiting observer (SwiftUI, AppKit, Core Animation) runs after it.
+            let first = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.min) { [unowned self] _, _ in
+                MainActor.assumeIsolated { self.commitBegan(now: Self.now()) }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), first, .commonModes)
+            commitObserver = first
             Self.sink = store
             let sub = PerfMetricSubscriber(store: store)
             metricSubscriber = sub
@@ -280,6 +297,11 @@ final class PerfRecorder {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), obs, .commonModes)
             CFRunLoopObserverInvalidate(obs)
             observer = nil
+            if let first = commitObserver {
+                CFRunLoopRemoveObserver(CFRunLoopGetMain(), first, .commonModes)
+                CFRunLoopObserverInvalidate(first)
+            }
+            commitObserver = nil
             Self.sink = nil
             start = 0
             if let sub = metricSubscriber { Self.metricManager(sub, false) }
@@ -289,10 +311,16 @@ final class PerfRecorder {
 
     /// One observer callout. `event` is NSApp.currentEvent, which outlives its iteration: an event whose timestamp
     /// differs from the last one seen arrived in this iteration, else the iteration handled no user event ("none").
-    func tick(_ activity: CFRunLoopActivity, now: UInt64, event: NSEvent?) {
-        if activity == .afterWaiting { start = now; Self.iterationOp = nil; Self.iterationOpNs = 0; return }
+    /// `cpu`: the main thread's CPU clock (threadCPU), read at after-waiting and for a recorded stall only; a seam for the rows.
+    func tick(_ activity: CFRunLoopActivity, now: UInt64, event: NSEvent?, cpu: @autoclosure () -> UInt64 = PerfRecorder.threadCPU()) {
+        if activity == .afterWaiting {
+            (start, cpuStart, commitFrom) = (now, cpu(), 0)
+            Self.iterationOp = nil
+            Self.iterationOpNs = 0
+            return
+        }
         guard start != 0 else { return }
-        let ns = now &- start
+        let ns = now &- start, from = commitFrom
         start = 0
         let op = Self.iterationOp, opNs = Self.iterationOpNs
         Self.iterationOp = nil
@@ -303,11 +331,16 @@ final class PerfRecorder {
             if ns > Self.thresholdNs { kind = Self.kind(event.type) }
         }
         guard ns > Self.thresholdNs else { return }
-        let w = windowCensus()
+        let used = cpu(), w = windowCensus()
         store.append(PerfRecord(t: Date().timeIntervalSince1970, type: "stall", ms: PerfRecord.ms(ns), event: kind,
                                 op: op, windows: w.visible, panes: paneCount?(), opMs: op == nil ? nil : PerfRecord.ms(opNs),
-                                allWindows: w.all, windowClasses: w.top))
+                                allWindows: w.all, windowClasses: w.top,
+                                cpuMs: PerfRecord.ms(used >= cpuStart ? used - cpuStart : 0),
+                                commitMs: from == 0 || now < from ? nil : PerfRecord.ms(now - from)))
     }
+
+    /// #2869: this iteration's before-waiting work begins; nothing outside a timed iteration.
+    func commitBegan(now: UInt64) { if start != 0 { commitFrom = now } }
 
     /// #2359: a floored op writes its "op" line only at `opFloorNs` or more. 2 ms is a quarter of the 8 ms stall
     /// threshold, so every op that can make up a real share of a stall is still written, and it drops the fast calls of

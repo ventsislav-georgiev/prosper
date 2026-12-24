@@ -21,16 +21,16 @@
   {
    "name": "2359-noResetAtAfterWaiting",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "start = now; Self.iterationOp = nil; Self.iterationOpNs = 0; return",
-   "new": "start = now; return",
+   "old": "(start, cpuStart, commitFrom) = (now, cpu(), 0)\n            Self.iterationOp = nil\n            Self.iterationOpNs = 0\n",
+   "new": "(start, cpuStart, commitFrom) = (now, cpu(), 0)\n",
    "expect": "killed",
    "note": "2nd stall names clip.persist (50 ms, ended before the iteration began)"
   },
   {
    "name": "2359-censusEveryIteration",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "        guard ns > Self.thresholdNs else { return }\n        let w = windowCensus()\n",
-   "new": "        let w = windowCensus()\n        guard ns > Self.thresholdNs else { return }\n",
+   "old": "        guard ns > Self.thresholdNs else { return }\n        let used = cpu(), w = windowCensus()\n",
+   "new": "        let used = cpu(), w = windowCensus()\n        guard ns > Self.thresholdNs else { return }\n",
    "expect": "killed",
    "note": "calls == 1 after the 7 ms iteration (census per iteration)"
   },

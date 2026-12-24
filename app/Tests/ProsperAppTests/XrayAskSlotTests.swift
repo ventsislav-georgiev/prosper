@@ -187,6 +187,99 @@ final class XrayAskSlotTests: XCTestCase {
         XCTAssertEqual(tasks, [nil, 1, 3], "the snapshot, the first block, then only the newest")
     }
 
+    /// #2869 r1: after a reset (chapters and refs empty, not nil) its snapshot's rows land though a newer take began, as a
+    /// first answer; the state after it waits for the newest.
+    func testAResetsSnapshotDoesNotWaitEither() async {
+        let offMain = XrayFollow.buildOffMain
+        defer { XrayFollow.buildOffMain = offMain }
+        XrayFollow.buildOffMain = { true }
+        func chapter(_ n: Int) -> [Data] {
+            [Data(#"{"schema":1,"chapter":{"anchor":"f3a41c:\#(n)00","offset":\#(n)00,"i":\#(n),"title":"Prompt \#(n)","kind":"prompt"}}"#.utf8)]
+        }
+        let f = XrayFollow(target: XrayFollowTests.target("api"))
+        f.take([Data(XrayFollowTests.snapshot().utf8)])
+        await f.settled()
+        f.take([Data(XrayFollowTests.reset.utf8)])
+        await f.settled()
+        XCTAssertTrue(f.state?.chapters?.isEmpty == true, "control: the reset's empty state is on screen")
+        var counts: [Int?] = []
+        let sink = f.$state.dropFirst().sink { counts.append($0?.chapters?.count) }
+        defer { sink.cancel() }
+        f.take([Data(XrayFollowTests.snapshot().utf8)])
+        for n in 7...9 { f.take(chapter(n)) }
+        await f.settled()
+        XCTAssertEqual(counts, [6, 9], "the snapshot's six at once, then only the newest")
+    }
+
+    /// #2869 r1: refs alone (no chapter yet) are a first answer after a reset too.
+    func testAResetsRefsDoNotWaitEither() async {
+        let offMain = XrayFollow.buildOffMain
+        defer { XrayFollow.buildOffMain = offMain }
+        XrayFollow.buildOffMain = { true }
+        func ref(_ n: Int) -> String { ##"{"schema":1,"ref":{"key":"#\##(n)","shape":"issue","text":"#\##(n)","count":1}}"## }
+        let f = XrayFollow(target: XrayFollowTests.target("api"))
+        f.take([Data(XrayFollowTests.reset.utf8)])
+        await f.settled()
+        var counts: [Int?] = []
+        let sink = f.$state.dropFirst().sink { counts.append($0?.refs?.entries.count) }
+        defer { sink.cancel() }
+        for n in 1...3 { f.take([Data(ref(n).utf8)]) }
+        await f.settled()
+        XCTAssertEqual(counts, [1, 3])
+    }
+
+    /// #2869 r2: a poll's read of a tab on screen that still waits goes first, as the open's; a ready tab's repeat poll does
+    /// not. Each poll: Tasks and Memory above, Questions below, Refs through the chapters read.
+    func testAPollMarksAWaitingShownTabsAsk() async {
+        typealias Poll = XrayPollTests
+        final class Seen: @unchecked Sendable {
+            private let lock = NSLock()
+            private var all: [String] = []
+            func add(_ s: String) { lock.withLock { all.append(s) } }
+            func take() -> [String] { lock.withLock { defer { all = [] }; return all } }
+        }
+        let gates = (XrayPanels.questionsTab, XrayPanels.refsTab), seen = Seen(), clock = Poll.Clock(), dch = Poll.PollRun(), p = Poll().panel(clock)
+        defer { (XrayPanels.questionsTab, XrayPanels.refsTab) = gates }
+        (XrayPanels.questionsTab, XrayPanels.refsTab) = ({ true }, { false })
+        var below: XrayTab?
+        p.above = { true }; p.below = { below }; p.bottomFolded = { false }
+        dch.tasks = (1, Data())
+        dch.memory = (0, XrayPanelTasksTests.ndjson(Array(XrayPanelTasksTests.memory.dropLast())))   // no done line: partial
+        let run = dch.run
+        p.read(dch: "/fake/dch") { path, args, env in
+            let flag = args.dropFirst(2).first ?? ""
+            seen.add("\(flag) \(XrayReads.shown.get())")
+            return flag == "--questions" || flag == "--json" ? (1, Data()) : await run(path, args, env)
+        }
+        await p.reads()
+        XCTAssertEqual(Set(seen.take()), ["--tasks true", "--memory false", "--questions false"], "control: the open's")
+        clock.t = Poll.base + 2
+        p.tick()
+        await p.reads()
+        XCTAssertEqual(seen.take(), ["--tasks true"], "Tasks' retry, still Reading…")
+        p.select(.memory)
+        await p.reads()
+        XCTAssertEqual(seen.take(), ["--memory true"], "picked after the open, not whole yet")
+        dch.memory = Poll.mem
+        p.select(.memory)
+        await p.reads()
+        _ = seen.take()
+        XCTAssertTrue(p.ready(.memory), "control: Memory whole")
+        p.select(.memory)
+        await p.reads()
+        XCTAssertEqual(seen.take(), ["--memory false"], "a ready tab's repeat")
+        XrayPanels.refsTab = { true }
+        p.select(.refs)
+        await p.reads()
+        XCTAssertEqual(seen.take(), ["--json true"], "Refs")
+        below = .questions
+        clock.t = Poll.base + 4
+        p.tick()
+        await p.reads()
+        XCTAssertEqual(seen.take().filter { $0.hasPrefix("--questions") }, ["--questions true"], "the bottom pane's tab")
+        p.stop()
+    }
+
     // MARK: the split in perf.report
 
     /// XrayReaderPerfTests' sink for the body, its store in this row's own tempDir (removed at its teardown).

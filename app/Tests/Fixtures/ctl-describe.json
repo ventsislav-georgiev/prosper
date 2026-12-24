@@ -690,7 +690,7 @@
       },
       "mutates" : false,
       "name" : "perf.report",
-      "summary" : "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on."
+      "summary" : "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it, cpuMs: the main thread's CPU time in it, commitMs: its part in layout and the display commit, and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on."
     },
     {
       "args" : {

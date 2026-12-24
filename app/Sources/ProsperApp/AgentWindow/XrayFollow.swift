@@ -239,9 +239,12 @@ final class XrayFollow: ObservableObject {
         state = s
     }
 
-    /// #2870: `s` holds a part (the snapshot, or a block) the state on screen has none of yet.
+    /// #2870: `s` holds a part (the snapshot, its rows after a reset, or a block) the state on screen has none of yet.
     private func firstAnswer(_ s: State) -> Bool {
         guard let state else { return true }
+        // #2869: a reset leaves an empty chapters list and empty refs, never nil: its snapshot's rows are a first answer too
+        if state.chapters?.isEmpty != false, s.chapters?.isEmpty == false { return true }
+        if state.refs?.entries.isEmpty != false, s.refs?.entries.isEmpty == false { return true }
         return state.tasks == nil && s.tasks != nil || state.memory == nil && s.memory != nil || state.schedules == nil && s.schedules != nil
     }
 

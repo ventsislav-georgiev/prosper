@@ -112,13 +112,15 @@ final class ControlPerfTests: XCTestCase {
         named.op = "island.apply"
         named.opMs = 12.5
         named.allWindows = 61
+        named.cpuMs = 3.5   // #2869
+        named.commitMs = 31
         named.windowClasses = ["NSStatusBarWindow": 30, "NSWindow": 20, "NSPanel": 5]
         try write(s, 0, line(stall(30, at(0) + 1)) + line(named))
         let j = ControlPerf.json(s.read(since: at(0), until: at(0) + 60), since: at(0), until: at(0) + 60, slowest: 5, enabled: true)
         guard case .object(let o) = j, case .array(let slow)? = o["slowest"] else { return XCTFail("\(j)") }
         XCTAssertEqual(slow, [
             .object(["t": .number(at(0) + 2), "ms": .number(40), "event": .string("key"), "windows": .number(2), "panes": .null,
-                     "op": .string("island.apply"), "opMs": .number(12.5), "allWindows": .number(61),
+                     "op": .string("island.apply"), "opMs": .number(12.5), "cpuMs": .number(3.5), "commitMs": .number(31), "allWindows": .number(61),
                      "windowClasses": .object(["NSStatusBarWindow": .number(30), "NSWindow": .number(20), "NSPanel": .number(5)])]),
             .object(["t": .number(at(0) + 1), "ms": .number(30), "event": .string("key"), "windows": .number(2), "panes": .null]),
         ])

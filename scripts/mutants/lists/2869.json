@@ -1,0 +1,14 @@
+{
+ "entry": 2869,
+ "filter": "PerfRecorderTests|XrayAskSlotTests",
+ "mutants": [
+  {"name": "cpu-clock-of-the-process", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)", "new": "clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)", "expect": "killed", "filter": "PerfRecorderTests"},
+  {"name": "a-hidden-list-redraws", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "!b.on && (!a.on || a.rows && b.rows)", "new": "!b.on && !a.on", "expect": "killed", "filter": "XrayDrawCostTests"},
+  {"name": "commit-observer-runs-last", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.min)", "new": "CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max - 1)", "expect": "killed", "filter": "PerfRecorderTests"},
+  {"name": "a-ready-tabs-poll-goes-first", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "func waits(_ t: XrayTab) -> Bool { readyFrom[t] != nil }", "new": "func waits(_ t: XrayTab) -> Bool { true }", "expect": "killed", "filter": "XrayAskSlotTests"},
+  {"name": "bad-cpu-fields-read", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "                    && [r.cpuMs, r.commitMs].allSatisfy { $0.map { $0.isFinite && $0 >= 0 } ?? true }   // #2869\n", "new": "", "expect": "killed", "filter": "PerfRecorderTests"},
+  {"name": "a-resets-chapters-wait", "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift", "old": "        if state.chapters?.isEmpty != false, s.chapters?.isEmpty == false { return true }\n", "new": "", "expect": "killed", "filter": "XrayAskSlotTests"},
+  {"name": "a-resets-refs-wait", "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift", "old": "        if state.refs?.entries.isEmpty != false, s.refs?.entries.isEmpty == false { return true }\n", "new": "", "expect": "killed", "filter": "XrayAskSlotTests"},
+  {"name": "a-poll-marks-no-shown-tab", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "        await XrayReads.shown.withValue(shown) {\n", "new": "        await XrayReads.shown.withValue(false) {\n", "expect": "killed", "filter": "XrayAskSlotTests"}
+ ]
+}

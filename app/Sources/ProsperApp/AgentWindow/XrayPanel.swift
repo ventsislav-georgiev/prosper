@@ -1472,14 +1472,16 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2519: a poll's read and its parse off main (#2091; `fresh`: #2391's readFresh), timed as its tab's first fill
-    /// when `first` (firstFill, decided on main), else not timed.
+    /// when `first` (firstFill, decided on main), else not timed. #2869: `shown`: it fills a tab the person looks at (waits).
     nonisolated static func pollRead(_ kind: XrayParsed.Kind, _ run: XrayPanels.Run, _ dch: String, _ args: [String],
                                      _ env: [String: String], refs: Bool = false, fresh: Bool = false,
-                                     first: Bool) async -> (r: (status: Int32, out: Data), p: XrayParsed) {
-        await XrayPanels.firstFill.withValue(first) { () async -> (r: (status: Int32, out: Data), p: XrayParsed) in
-            if fresh { return await readFresh(kind, run, dch, args, env) }
-            let r = await run(dch, args, env)
-            return (r, await parsed(kind, r, refs: refs))
+                                     shown: Bool = false, first: Bool) async -> (r: (status: Int32, out: Data), p: XrayParsed) {
+        await XrayReads.shown.withValue(shown) {
+            await XrayPanels.firstFill.withValue(first) { () async -> (r: (status: Int32, out: Data), p: XrayParsed) in
+                if fresh { return await readFresh(kind, run, dch, args, env) }
+                let r = await run(dch, args, env)
+                return (r, await parsed(kind, r, refs: refs))
+            }
         }
     }
 
@@ -1935,6 +1937,10 @@ final class XrayPanelModel: ObservableObject {
         fillTimed.insert(t)
         return true
     }
+
+    /// #2869: `t` is on screen and not ready (readyFrom): a poll's read of it goes before the other asks (XrayReads.shown);
+    /// a repeat poll of a ready tab stays last.
+    func waits(_ t: XrayTab) -> Bool { readyFrom[t] != nil }
 
     /// #2373: "xray.ready.<tab>" with `seconds` of wall time, to the perf diagnostics (perf.report: count, p50/p95/max).
     /// Written to the sink directly, not through PerfRecorder.recordOp: this is no main-thread time, so it never names
@@ -5454,6 +5460,8 @@ struct XraySidebarDock: View {
 enum XrayPaneProbe {
     @MainActor static var bodies: [String: Int]?
     @MainActor static func count(_ kind: String, _ pane: UUID) { bodies?["\(kind) \(pane)", default: 0] += 1 }
+    /// #2869: a drawer list's row bodies, keyed "row <kind>".
+    @MainActor static func row(_ kind: StaticString) { bodies?["row \(kind)", default: 0] += 1 }
 }
 
 private struct XrayDockRoomKey: EnvironmentKey { static let defaultValue = XrayRoom() }
@@ -5601,7 +5609,7 @@ struct XrayPanelView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(panel.keptTabs, id: \.self) { t in
                     let on = t == panel.tab
-                    XrayKeptList(on: on) { if panel.has(t) { rows(t) } else { empty(t, on: on) } }.equatable()
+                    XrayKeptList(on: on, rows: panel.has(t)) { if panel.has(t) { rows(t) } else { empty(t, on: on) } }.equatable()
                         .opacity(on ? 1 : 0).allowsHitTesting(on).disabled(!on).accessibilityHidden(!on)
                 }
             }
@@ -5909,13 +5917,17 @@ struct XrayListTitle: Equatable {
     var spoken: String { label.map { "\($0), \(name)" } ?? name }
 }
 
-/// #2090: a kept tab's list. Re-evaluated while it shows and when it shows or hides; a hidden one stays as drawn (a
-/// poll, an apply or a filter keystroke redraws only the shown list), and draws the data of the moment when shown again.
+/// #2090: a kept tab's list. Re-evaluated while it shows and when it shows; a hidden one stays as drawn (a poll, an apply
+/// or a filter keystroke redraws only the shown list), and draws the data of the moment when shown again, from its top.
+/// #2869: hiding redraws it only with no rows (its loader becomes a plain line): a tab switch drew every row of the list
+/// it hid too.
 struct XrayKeptList<Content: View>: View, Equatable {
     let on: Bool
+    /// The tab has rows (else its one line, which differs shown and hidden).
+    let rows: Bool
     @ViewBuilder let content: () -> Content
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { !a.on && !b.on }
+    nonisolated static func == (a: Self, b: Self) -> Bool { !b.on && (!a.on || a.rows && b.rows) }
 
     var body: some View { content() }
 }
@@ -6375,6 +6387,7 @@ struct XrayTaskRowView: View {
     let open: () -> Void
 
     var body: some View {
+        let _ = XrayPaneProbe.row("task")   // #2869: tests only
         HStack(spacing: sz(6)) {
             rowButton
             if answerSlot {
@@ -6427,6 +6440,7 @@ struct XrayPromptRowView: View {
     let open: () -> Void
 
     var body: some View {
+        let _ = XrayPaneProbe.row("prompt")   // #2869: tests only
         Button(action: open) {
             HStack(spacing: sz(6)) {
                 XrayCol(text: row.ordinal, widest: ordinalWidest ?? row.ordinal, trailing: true).foregroundStyle(XrayInk.textSecondary)
@@ -6474,6 +6488,7 @@ struct XrayRefRowView: View {
     let open: () -> Void
 
     var body: some View {
+        let _ = XrayPaneProbe.row("ref")   // #2869: tests only
         Button(action: open) {
             HStack(spacing: sz(6)) {
                 Text(verbatim: row.text).fontWeight(row.bold ? .semibold : .regular).foregroundStyle(XrayInk.textPrimary)
@@ -6501,6 +6516,7 @@ struct XrayMemoryRowView: View {
     let open: () -> Void
 
     var body: some View {
+        let _ = XrayPaneProbe.row("memory")   // #2869: tests only
         Button(action: open) {
             HStack(spacing: sz(6)) {
                 Text(verbatim: row.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)

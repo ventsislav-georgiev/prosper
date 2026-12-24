@@ -78,6 +78,8 @@ enum ControlPerf {
             // #2359: additive, only when the record carries them (records written before it have none).
             if let op = s.op { o["op"] = .string(op) }
             if let v = s.opMs { o["opMs"] = .number(v) }
+            if let v = s.cpuMs { o["cpuMs"] = .number(v) }   // #2869
+            if let v = s.commitMs { o["commitMs"] = .number(v) }
             if let v = s.allWindows { o["allWindows"] = .number(Double(v)) }
             if let c = s.windowClasses { o["windowClasses"] = .object(c.mapValues { .number(Double($0)) }) }
             return .object(o)
@@ -107,7 +109,7 @@ extension ControlRegistry {
     static func registerPerf(_ r: inout ControlRegistry) {
         r.register(ControlCommand(
             name: "perf.report",
-            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on.",
+            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it, cpuMs: the main thread's CPU time in it, commitMs: its part in layout and the display commit, and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on.",
             args: ["since": ControlArg(type: "number", summary: "epoch seconds; default 24 h before until"),
                    "until": ControlArg(type: "number", summary: "epoch seconds; default now; at most 14 days after since"),
                    "slowest": ControlArg(type: "number", summary: "how many of the slowest stalls to list, 0 to 200, default 20")],

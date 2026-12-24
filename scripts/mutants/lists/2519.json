@@ -165,32 +165,32 @@
   {
    "name": "tasks-poll-flag-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, first: first)\n",
-   "new": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, first: false)\n",
+   "old": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, shown: shown, first: first)\n",
+   "new": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, shown: shown, first: false)\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "questions-poll-flag-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, first: first)",
-   "new": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, first: false)",
+   "old": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, shown: shown, first: first)",
+   "new": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, shown: shown, first: false)",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "chapters-poll-flag-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "refs: refs, first: first)",
-   "new": "refs: refs, first: false)",
+   "old": "refs: refs, shown: shown, first: first)",
+   "new": "refs: refs, shown: shown, first: false)",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "memory-poll-flag-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "fresh: true, first: first)",
-   "new": "fresh: true, first: false)",
+   "old": "fresh: true, shown: shown, first: first)",
+   "new": "fresh: true, shown: shown, first: false)",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },

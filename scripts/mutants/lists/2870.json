@@ -9,6 +9,6 @@
   {"name": "first-come-first-served", "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift", "old": "let k = waiting.firstIndex(where: { $0.rank == top })", "new": "let k = waiting.firstIndex(where: { $0.rank <= top })", "expect": "killed", "filter": "XrayAskSlotTests"},
   {"name": "close-keeps-given-up-slots", "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift", "old": "        for (id, a) in asks where a.done == nil { finish(id, nil) }   // #2870: the next reader has its own 8 places\n", "new": "", "expect": "killed", "filter": "XrayAskSlotTests"},
   {"name": "dial-sends-a-given-up-ask", "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift", "old": "        guard !Task.isCancelled else { return (-1, Data(), false) }   // #2870: given up during the dial: never sent\n", "new": "", "expect": "killed", "filter": "XrayAskSlotTests"},
-  {"name": "open-marks-no-shown-tab", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "await XrayReads.shown.withValue(shown) {", "new": "await XrayReads.shown.withValue(false) {", "expect": "killed", "filter": "XrayAskSlotTests"}
+  {"name": "open-marks-no-shown-tab", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "await XrayReads.shown.withValue(shown) { await", "new": "await XrayReads.shown.withValue(false) { await", "expect": "killed", "filter": "XrayAskSlotTests"}
  ]
 }

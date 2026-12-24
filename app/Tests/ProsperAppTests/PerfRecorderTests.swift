@@ -1,4 +1,5 @@
 import AppKit
+import os
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
@@ -94,7 +95,7 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertEqual(got.count, 2)
         let stall = try XCTUnwrap(got.first { $0["type"] as? String == "stall" })
         // #2359: allWindows and windowClasses added; no op ran inside this iteration, so no op or opMs.
-        XCTAssertEqual(Set(stall.keys), ["t", "type", "ms", "event", "windows", "panes", "allWindows", "windowClasses"])
+        XCTAssertEqual(Set(stall.keys), ["t", "type", "ms", "event", "windows", "panes", "allWindows", "windowClasses", "cpuMs"])   // #2869: cpuMs; no before-waiting mark here: no commitMs
         XCTAssertEqual(stall["windowClasses"] as? [String: Int], ["NSStatusBarWindow": 4, "NSWindow": 1])
         XCTAssertEqual(stall["ms"] as? Double, 12.35)
         XCTAssertEqual(stall["event"] as? String, "none")
@@ -282,6 +283,8 @@ final class PerfRecorderTests: XCTestCase {
             #""windowClasses":{"a":1,"b":1,"c":1,"d":1}"#,
             #""windowClasses":{"free text here":1}"#,
             #""windowClasses":{"NSWindow":-2}"#,
+            #""cpuMs":-1"#,   // #2869
+            #""commitMs":-1"#,
         ]
         let text = bodies.enumerated().map {
             "{\"t\":\(now - 10 + Double($0.offset)),\"type\":\"stall\",\"ms\":50,\"event\":\"none\",\($0.element)}\n"
@@ -293,6 +296,77 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertEqual(r.stalls.first?.windowClasses, ["NSWindow": 2])
         XCTAssertEqual(r.skipped, bodies.count - 1)
         XCTAssertTrue(r.ops.isEmpty)
+    }
+
+    /// #2869: a stall says what the main thread used of it and what ran after the before-waiting work began: a busy
+    /// iteration's CPU time is near its length, a waiting one's is not. The CPU clock and the times are given.
+    func testStallCarriesTheCPUTimeAndTheCommitPart() throws {
+        let store = PerfStore(dir: try tempDir())
+        let r = PerfRecorder(store: store), ms: UInt64 = 1_000_000
+        r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
+        r.commitBegan(now: 5 * ms)   // outside a timed iteration: nothing
+        r.tick(.afterWaiting, now: 100 * ms, event: nil, cpu: 7 * ms)
+        r.commitBegan(now: 110 * ms)
+        r.tick(.beforeWaiting, now: 140 * ms, event: nil, cpu: 45 * ms)   // busy: 38 of 40 ms, 30 of them after the mark
+        r.tick(.afterWaiting, now: 200 * ms, event: nil, cpu: 46 * ms)
+        r.commitBegan(now: 238 * ms)
+        r.tick(.beforeWaiting, now: 240 * ms, event: nil, cpu: 47 * ms)   // waiting: 1 of 40 ms
+        r.tick(.afterWaiting, now: 300 * ms, event: nil, cpu: 50 * ms)
+        r.tick(.beforeWaiting, now: 340 * ms, event: nil, cpu: 49 * ms)   // no mark; a clock that went back reads 0
+        let got = try lines(store)
+        XCTAssertEqual(got.map { $0["ms"] as? Double }, [40, 40, 40])
+        XCTAssertEqual(got.map { $0["cpuMs"] as? Double }, [38, 1, 0])
+        XCTAssertEqual(got.map { $0["commitMs"] as? Double }, [30, 2, nil])
+        let back = store.read(since: 0, until: Date().timeIntervalSince1970 + 60).stalls
+        XCTAssertEqual(back.map(\.cpuMs), [38, 1, 0], "read back")
+        XCTAssertEqual(back.map(\.commitMs), [30, 2, nil])
+    }
+
+    /// #2869: the clock is this thread's alone: a sleep adds nothing to it, though another thread works meanwhile; work does.
+    func testTheCPUClockCountsThisThreadsWorkOnly() {
+        let stop = OSAllocatedUnfairLock(initialState: false), ended = expectation(description: "the other thread ended")
+        Thread.detachNewThread {
+            while !stop.withLock({ $0 }) {}
+            ended.fulfill()
+        }
+        let wall = PerfRecorder.now(), cpu = PerfRecorder.threadCPU()
+        usleep(200_000)
+        let slept = PerfRecorder.threadCPU() - cpu
+        XCTAssertLessThan(slept, (PerfRecorder.now() - wall) / 2)
+        stop.withLock { $0 = true }
+        wait(for: [ended], timeout: 30)
+        let from = PerfRecorder.threadCPU()
+        var n = 0
+        while PerfRecorder.threadCPU() == from, n < 50_000_000 { n += 1 }
+        XCTAssertGreaterThan(PerfRecorder.threadCPU(), from, "work counts")
+    }
+
+    /// #2869: on the real run loop: a timer's 20 ms wait is before the mark, a before-waiting observer's 20 ms after it.
+    func testTheRunLoopSplitsAnIterationAtItsBeforeWaitingWork() throws {
+        let store = PerfStore(dir: try tempDir()), r = PerfRecorder(store: store)
+        r.setEnabled(true)
+        defer { r.setEnabled(false) }
+        let first = try XCTUnwrap(r.commitObserver)
+        XCTAssertTrue(CFRunLoopContainsObserver(CFRunLoopGetMain(), first, .commonModes))
+        var fired = false, held = false
+        let work = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+            if fired, !held { held = true; usleep(20_000) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), work, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), work, .commonModes); CFRunLoopObserverInvalidate(work) }
+        let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + 0.05, 0, 0, 0) { _ in usleep(20_000); fired = true }
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, .commonModes)
+        let end = Date().addingTimeInterval(30)
+        while !held, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(held, "control: the iteration ran")
+        let stall = try XCTUnwrap(try lines(store).filter { $0["type"] as? String == "stall" }.max { ($0["ms"] as? Double ?? 0) < ($1["ms"] as? Double ?? 0) })
+        let ms = stall["ms"] as? Double ?? 0, commit = stall["commitMs"] as? Double ?? 0
+        XCTAssertGreaterThanOrEqual(commit, 19.9, "the observer's wait is in the commit part")
+        XCTAssertGreaterThanOrEqual(ms - commit, 19.9, "the timer's is not")
+        XCTAssertTrue(stall["cpuMs"] as? Double != nil)
+        r.setEnabled(false)
+        XCTAssertTrue(r.commitObserver == nil)
+        XCTAssertFalse(CFRunLoopContainsObserver(CFRunLoopGetMain(), first, .commonModes))
     }
 
     func testThresholdAndEventKind() throws {
