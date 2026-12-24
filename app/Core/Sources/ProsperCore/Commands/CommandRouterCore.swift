@@ -42,6 +42,8 @@ public enum RunnerMode: Equatable, Sendable {
     public var placeholder: String {
         switch self {
         case .universal: return "Search for apps and commands\u{2026}"
+        case .ext(CommandRouterCore.sessionsCommandID, _, _, _):
+            return "What waits on me? Tell dobby to \u{2026}"
         case .ext(_, let title, _, _): return "\(title)\u{2026}"
         }
     }
@@ -71,6 +73,12 @@ public struct ModeTrigger: Sendable {
                                              icon: "sparkles", arg: nil)),
     ]
 
+    /// #2884: `s ` speaks to the agent sessions. Not in `builtin`: those win over every extension, and this one gives
+    /// way to an extension that has the prefix (the app's `resolve`), which also keeps it out of hosts without sessions.
+    public static let sessions = ModeTrigger(
+        prefix: "s ", mode: .ext(id: CommandRouterCore.sessionsCommandID, title: "Sessions",
+                                 icon: "bubble.left.and.bubble.right", arg: nil))
+
     /// If `input` begins with a built-in trigger, returns the mode and the query
     /// with the prefix removed. Built-ins only (native modes); see `resolve` for
     /// the full set that also includes manifest-declared extension triggers.
@@ -92,6 +100,9 @@ public enum CommandRouterCore {
     /// cased in `run` and `RunnerPanel.launchExtension` — it is NOT an extension id
     /// and must never resolve in the registry.
     public static let agentCommandID = "prosper.agent"
+
+    /// #2884: sentinel command id of the native Sessions mode (`s `), as above: no extension id.
+    public static let sessionsCommandID = "prosper.sessions"
 
     /// #1072: the answer extensions; their native fallbacks below answer only while they are live.
     public static let calcID = "com.prosper.calc"

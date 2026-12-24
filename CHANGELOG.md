@@ -18,7 +18,17 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.210.0 *(unreleased)*
+## v2.211.0 *(unreleased)*
+
+- The launcher has a Sessions mode: type "s " and see which agent sessions wait for you, which failed and which finished.
+  Enter opens the selected one in Agent Sessions. You can also ask "what is running" or say "open" and a name. An
+  extension or quicklink that already uses "s " keeps it. (#2884)
+- Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
+  moves the drawer and loses your text; Claude is told to try again later. (#2876)
+- `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)
+- X-ray: the tab you look at no longer waits behind reads for sessions you have already left. (#2870)
+
+## v2.210.0
 
 - Bundled dch is 1.299.1. X-ray's live view of a very large transcript (over 272 MB) no longer holds back the last line
   until the next one is written. (#2829)
@@ -45,10 +55,6 @@ tag from the now-released section and put it on the new top draft.
   alone it still sees that the session waits, but not the text. (#2863)
 - Agent Sessions: while you type a name, search in the X-ray drawer, or have your own browser pages open in a layout, an
   agent that changes Agent Sessions no longer closes them. (#2861)
-- Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
-  moves the drawer and loses your text; Claude is told to try again later. (#2876)
-- `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)
-- X-ray: the tab you look at no longer waits behind reads for sessions you have already left. (#2870)
 - Fixed: after an update, "keep awake with the lid closed" could lose Prosper's background helper, which holds the setting.
   The helper now comes back by itself, keeps trying when macOS refuses it, and takes the setting back at once. While
   Prosper updates, restarts or comes back from a crash, the Mac stays awake with the lid closed for up to 4 hours on mains

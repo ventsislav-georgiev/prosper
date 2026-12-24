@@ -24,7 +24,23 @@ extension ModeTrigger {
                                       icon: spec.icon, arg: spec.arg)
             return (mode, String(input.dropFirst(spec.prefix.count)))
         }
+        if lower.hasPrefix(sessions.prefix), !sessionsPrefixTaken() {
+            return (sessions.mode, String(input.dropFirst(sessions.prefix.count)))
+        }
         return nil
+    }
+
+    /// #2884: whether something the person has answers to "s ..." already, and so keeps it: a longer prefix that starts
+    /// with it (the mode would lock before it is typed out; "s " itself was matched above), a command whose `match` is
+    /// for "s ..." and not for any text, or a quicklink named "s" ("s words" opens it with the words).
+    @MainActor
+    private static func sessionsPrefixTaken() -> Bool {
+        if let registry = CommandRouter.registry {
+            if registry.modeTriggers().contains(where: { $0.prefix.lowercased().hasPrefix(sessions.prefix) }) { return true }
+            if let hit = registry.route(query: sessions.prefix + "x")?.command.id, hit != registry.route(query: "q x")?.command.id { return true }
+        }
+        return CommandRouter.extensionLive(CommandRouter.quicklinksID)
+            && QuicklinkStore.all().contains { $0.name.lowercased() == "s" }
     }
 }
 
@@ -103,6 +119,8 @@ enum RunnerOutcome: Sendable {
     /// (still downloading / loading). Carries a human-readable status line. Shown
     /// as a non-actionable info row; the command auto-works once the model loads.
     case modelPending(String)
+    /// #2884: the Sessions mode (`s `). Its text is private: it is never copied, pasted or logged.
+    case sessions(SessionTalkPage)
 
     /// The text Enter copies/pastes.
     var copyText: String {
@@ -124,6 +142,7 @@ enum RunnerOutcome: Sendable {
         case .extView(let node): return node.primaryCopyText
         case .extLaunch: return ""
         case .modelPending: return ""
+        case .sessions: return ""
         }
     }
 }
@@ -146,6 +165,9 @@ enum CommandRouter {
     /// been migrated to system extensions are tried through this; the native
     /// implementation remains as a fallback.
     @MainActor static var registry: ExtensionRegistry?
+
+    /// #2884: what the Sessions mode reads. `run` only asks it for an answer; it never gives it a card. Tests replace it.
+    @MainActor static var sessionTalk: SessionTalkRunner = .shared
 
     /// System extensions whose runner behaviour is native code in this router (or,
     /// for menus, in RunnerPanel's menu walk). Each path runs only while its
@@ -317,6 +339,10 @@ enum CommandRouter {
                     commandID: agentCommandID, title: "Coding Agent", icon: "sparkles",
                     detail: "Run the typed text as a goal for the local coding agent",
                     query: trimmed)])
+            }
+            // #2884: read from dch's last list; nothing is asked of dch, sent or stopped here.
+            if id == CommandRouterCore.sessionsCommandID {
+                return .sessions(await MainActor.run { SessionTalkPage.make(trimmed, runner: sessionTalk) })
             }
             return await runExtension(id: id, title: title, query: trimmed)
 

@@ -1,0 +1,30 @@
+{
+  "entry": 2884,
+  "filter": "SessionTalkModeTests",
+  "mutants": [
+    {"name": "m1_the_mode_wins_over_a_longer_prefix", "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+     "old": "$0.prefix.lowercased().hasPrefix(sessions.prefix)", "new": "$0.prefix.isEmpty",
+     "expect": "killed", "filter": "SessionTalkModeTests/testAnExtensionThatHasThePrefixKeepsIt", "note": "an extension on \"s log \" could not be reached"},
+    {"name": "m2_the_mode_wins_over_a_match", "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+     "old": "hit != registry.route(query: \"q x\")?.command.id", "new": "hit.isEmpty",
+     "expect": "killed", "filter": "SessionTalkModeTests/testAnExtensionThatHasThePrefixKeepsIt", "note": "an extension that matches ^s would go silent"},
+    {"name": "m3_enter_counts_on_older_words", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "case .sessions(let page) = outcome, page.text == field else { return nil }", "new": "case .sessions(let page) = outcome else { return nil }",
+     "expect": "killed", "filter": "SessionTalkModeTests/testEnterOnARowOfOlderWordsDoesNothing", "note": "Enter in the pause would open the session of the last sentence"},
+    {"name": "m4_the_selection_jumps_to_another_session", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "next.rows.firstIndex { $0.act == act } } ?? -1", "new": "next.rows.firstIndex { $0.act == act } } ?? 0",
+     "expect": "killed", "filter": "SessionTalkModeTests/testTheAnswerFollowsAndTheSelectionStaysOnItsSessionOrGoes", "note": "Enter would open somebody else"},
+    {"name": "m5_a_closed_launcher_keeps_the_questions", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "if model.mode.isSessions { model.reset() }", "new": "",
+     "expect": "killed", "filter": "SessionTalkModeTests/testClosedInTheMiddleNothingComesBack", "note": "private text stays in a closed window"},
+    {"name": "m6_a_pick_list_selects_its_first_row", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "selectedIndex = page.selectsFirst && !page.rows.isEmpty", "new": "selectedIndex = !page.rows.isEmpty",
+     "expect": "killed", "filter": "SessionTalkModeTests/testAListToPickFromHasNothingSelectedAndAPickGoesOn", "note": "Enter would choose who is meant"},
+    {"name": "m7_a_picked_session_is_told_twice", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPage.swift",
+     "old": "filter { seen.insert($0).inserted }", "new": "filter { _ in seen.isEmpty }",
+     "expect": "killed", "filter": "SessionTalkModeTests/testANameNobodyHasOffersTheNearOnesAndAPickGoesOn", "note": "the card would name one session twice"},
+    {"name": "m8_the_launchers_old_result_stays", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "if m.isSessions { outcome = nil; requestToken &+= 1 }", "new": "",
+     "expect": "killed", "filter": "SessionTalkModeTests/testTheLaunchersOwnResultDoesNotTakeAnEnterMeantForTheMode", "note": "Enter after \"s \" would launch an app"}
+  ]
+}

@@ -86,7 +86,7 @@ final class IncreaseContrastChromeTests: XCTestCase {
         let vRunner = "Rectangle().fill(Neon.stroke).frame(width: 1, height: sz(14))"
         let vClip = "Rectangle().fill(Neon.stroke).frame(width: 1)"
         func system(_ s: String) -> Int { Self.count("Divider()", in: s) - Self.count("NeonDivider()", in: s) }
-        XCTAssertEqual(Self.count("NeonDivider()", in: runner), 5, "launcher horizontal dividers")
+        XCTAssertEqual(Self.count("NeonDivider()", in: runner), 7, "launcher horizontal dividers (#2884: two in the Sessions mode)")
         XCTAssertEqual(Self.count(vRunner, in: runner), 1, "launcher action bar divider")
         XCTAssertEqual(system(runner), 3, "only the three Actions menu separators stay system")
         XCTAssertEqual(Self.count("NeonDivider()", in: clip), 4, "Clipboard horizontal dividers")

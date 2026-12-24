@@ -1,6 +1,7 @@
 import ProsperExtensions
 import ProsperSnippets
 import ProsperClipboard
+import ProsperDCH
 import ProsperLauncher
 import AppKit
 import ProsperEngineKernel
@@ -60,6 +61,9 @@ final class RunnerPanel {
         return (x, top)
     }
 
+    /// The launcher's view with this panel's closures; internal so a row can press Enter without a window (#2884).
+    private(set) var view: RunnerView!
+
     init() {
         model = RunnerModel()
 
@@ -92,8 +96,10 @@ final class RunnerPanel {
             onRunQuickdir: { [weak self] hit, query in self?.runQuickdir(hit, query: query) },
             onLaunchExtension: { [weak self] id, query in self?.launchExtension(commandID: id, query: query) },
             onFileAction: { [weak self] id, path in self?.performFileAction(id: id, path: path) },
-            onAssignShortcut: { [weak self] target in self?.presentAssignShortcut(for: target) }
+            onAssignShortcut: { [weak self] target in self?.presentAssignShortcut(for: target) },
+            onOpenSession: { [weak self] key in self?.openInSessions(key) }
         )
+        view = root
         let hosting = NSHostingView(rootView: Themed { root })
         hosting.frame = panel.contentView?.bounds ?? .zero
         hosting.autoresizingMask = [.width, .height]
@@ -303,7 +309,18 @@ final class RunnerPanel {
 
     func dismiss() {
         offScreen(panel)
+        // #2884: what sessions said does not stay behind in a closed launcher.
+        if model.mode.isSessions { model.reset() }
     }
+
+    /// #2884: a row of the Sessions mode: the launcher closes and Agent Sessions shows that session, where the person answers.
+    private func openInSessions(_ key: AgentSessionKey) {
+        dismiss()
+        showSession(key)
+    }
+
+    /// Seam (#2884): the window shown for the person and the session's row clicked, as from a notice. A test records it.
+    var showSession: @MainActor (AgentSessionKey) -> Void = { ControlSessions.showForPerson()?.click(.live($0)) }
 
     /// #1653: Esc or the hotkey closing the runner gives the keyboard back to the app it opened over. Every
     /// other close (a launch, an open, a paste, a meta command, a file action, a click away) does not.
@@ -746,6 +763,8 @@ final class RunnerModel: ObservableObject {
         DispatchQueue.main.async { [self] in
             let n = count()
             guard n > 0 else { return }
+            // #2884: from no selection, down goes to the first row and up to the last.
+            if self.selectedIndex < 0 { self.selectedIndex = step > 0 ? 0 : n - 1; return }
             self.selectedIndex = (self.selectedIndex + step + n) % n
         }
     }
@@ -909,6 +928,8 @@ final class RunnerModel: ObservableObject {
     /// Re-runs the current query immediately (no debounce). Used after a quicklink
     /// edit/delete so the list reflects the change without retyping.
     func rerun() {
+        // #2884: a progress of Translate or Quick Chat reaches this mode too; an empty text has an answer here.
+        if mode.isSessions { keepOutcomeOnce = false; refreshSessions(); return }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { outcome = nil; return }
         runQuery(trimmed)
@@ -921,12 +942,14 @@ final class RunnerModel: ObservableObject {
         // from the visible query; reassigning `input` re-enters this method.
         if mode == .universal, let (m, stripped) = ModeTrigger.resolve(input) {
             mode = m
+            // #2884: the launcher's results for "s", also those still on their way, must not take an Enter meant for the mode.
+            if m.isSessions { outcome = nil; requestToken &+= 1 }
             input = stripped
             return
         }
 
         debounceWorkItem?.cancel()
-        selectedIndex = 0
+        selectedIndex = mode.isSessions ? -1 : 0   // #2884: the page is of older words now
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         // A locked *view* extension (e.g. `ql `) runs even with an empty query so it
         // can list all of its entries. Quicklinks/quickdirs are manifest-declared
@@ -938,7 +961,7 @@ final class RunnerModel: ObservableObject {
         // running the handler and leaving a stale "(done)" placeholder behind.
         let extRunsEmpty: Bool = {
             if case .ext(let id, _, _, _) = mode {
-                if id == "quicklinks.run" || id == "quickdirs.run" { return true }
+                if id == "quicklinks.run" || id == "quickdirs.run" || mode.isSessions { return true }
                 let cmd = CommandRouter.registry?.command(id: id)?.command
                 // A view command always runs on empty; a no-view command opts in via
                 // `list_on_empty` (e.g. Bookmarks lists all, then filters on type) or
@@ -991,7 +1014,8 @@ final class RunnerModel: ObservableObject {
         // until the new one streams in. Scoped to chat only — every other mode keeps
         // the original clear-then-spinner behavior.
         let isChat: Bool = { if case .ext(let id, _, _, _) = activeMode { return id == "quickchat.run" }; return false }()
-        if case .ext = activeMode, !keepOutcomeOnce, !isChat { outcome = nil }
+        // #2884: Sessions answers at once, so its last page stays too (Enter does nothing on it, see `sessionsAct`).
+        if case .ext = activeMode, !keepOutcomeOnce, !isChat, !activeMode.isSessions { outcome = nil }
         keepOutcomeOnce = false
 
         Task { [weak self] in
@@ -1007,7 +1031,70 @@ final class RunnerModel: ObservableObject {
             guard token == self.requestToken else { return } // ignore stale
             self.setLoading(false)
             self.outcome = result
-            self.selectedIndex = 0
+            if case .sessions(let page) = result {
+                self.selectFirst(of: page)
+                self.followSessions()
+            } else {
+                self.selectedIndex = 0
+            }
+        }
+    }
+
+    // MARK: Sessions mode (#2884)
+
+    private var field: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The page on screen, only while it was made from the text that stands in the field now.
+    private var sessionsPage: SessionTalkPage? {
+        guard mode.isSessions, case .sessions(let page) = outcome, page.text == field else { return nil }
+        return page
+    }
+
+    private func selectFirst(of page: SessionTalkPage) {
+        selectedIndex = page.selectsFirst && !page.rows.isEmpty && page.text == field ? 0 : -1
+    }
+
+    /// Enter, a click or ⌘digit on a row: the session to open now, or nil. nil too when the row was made from older
+    /// words, when its session is gone, and after a pick (the page then goes on with what was picked).
+    func sessionsAct(_ act: SessionTalkPage.Act) -> AgentSessionKey? {
+        guard let page = sessionsPage, page.rows.contains(where: { $0.act == act }) else { return nil }
+        let talk = CommandRouter.sessionTalk
+        if case .open(let key) = act {
+            guard talk.sessions?.contains(where: { $0.key == key }) == true else { refreshSessions(); return nil }
+            return key
+        }
+        let next = page.after(act, runner: talk)
+        outcome = .sessions(next)
+        selectFirst(of: next)
+        return next.opens
+    }
+
+    /// The page over the sessions as they are now. The selection stays on its session or goes; it never moves to
+    /// another. False once the mode was left.
+    @discardableResult
+    func refreshSessions() -> Bool {
+        guard mode.isSessions else { return false }
+        guard let page = sessionsPage else { return true }   // the pause in typing makes the next one
+        let next = page.again(runner: CommandRouter.sessionTalk)
+        guard next != page else { return true }
+        let rows = page.rows
+        let held = rows.indices.contains(selectedIndex) ? rows[selectedIndex].act : nil
+        outcome = .sessions(next)
+        selectedIndex = held.flatMap { act in next.rows.firstIndex { $0.act == act } } ?? -1
+        return true
+    }
+
+    private var following: Task<Void, Never>?
+
+    /// Once a second while the mode is on. dch's list has no one signal for it (a collapsed island keeps it aside,
+    /// AgentIslandController.deferred), and the ages move by themselves. It ends by itself after the mode is left.
+    private func followSessions() {
+        guard following == nil else { return }
+        following = Task { [weak self] in
+            repeat {
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(250))
+            } while self?.refreshSessions() == true
+            self?.following = nil
         }
     }
 }
@@ -1054,6 +1141,8 @@ struct ResultRow: Identifiable {
     /// Native Prosper action row (e.g. "Prosper Settings"): Enter runs this meta
     /// command. Distinct from `isMeta`, which reads the command off the outcome.
     var metaCommand: MetaCommand? = nil
+    /// #2884: a row of the Sessions mode: Enter goes through RunnerModel.sessionsAct and nowhere else.
+    var sessionAct: SessionTalkPage.Act? = nil
 }
 
 // MARK: - Assignable shortcut targets
@@ -1350,6 +1439,13 @@ private func buildRows(from outcome: RunnerOutcome) -> [ResultRow] {
                           secondary: "Downloading runs in the background — keep using calc, units, currency, apps.",
                           category: "Model", copyValue: "", isMeta: false)]
 
+    case .sessions(let page):
+        // Drawn by SessionTalkView; these carry the selection and Enter. No text of a session is in them.
+        return page.rows.enumerated().map { i, row in
+            ResultRow(id: i, icon: "bubble.left", primary: "", secondary: "", category: "", copyValue: "", isMeta: false,
+                      sessionAct: row.act)
+        }
+
     case .extView(let node):
         // Rich declarative result rendered inline as Neon cards. We still derive
         // flat rows so keyboard selection + Enter-to-copy work over the items.
@@ -1416,6 +1512,7 @@ private func actionVerb(for outcome: RunnerOutcome?) -> String {
     case .extView:     return "Paste Result"
     case .extLaunch:   return "Open"
     case .modelPending: return "Downloading\u{2026}"
+    case .sessions:    return ""
     default:           return "Copy"
     }
 }
@@ -1443,7 +1540,7 @@ struct RunnerResultLoader: View {
     }
 }
 
-private struct RunnerView: View {
+struct RunnerView: View {
     @ObservedObject var model: RunnerModel
     let onCommit: (String) -> Void
     let onMeta: (MetaCommand) -> Void
@@ -1464,6 +1561,8 @@ private struct RunnerView: View {
     /// Binds a global hotkey to the selected row (⌘⇧K / the Actions menu) — an
     /// app, or a quicklink/quickdir/snippet row (see `AssignableRunnerTarget`).
     let onAssignShortcut: (AssignableRunnerTarget) -> Void
+    /// #2884: a session's row in Agent Sessions.
+    let onOpenSession: (AgentSessionKey) -> Void
 
     @FocusState private var inputFocused: Bool
 
@@ -1506,6 +1605,7 @@ private struct RunnerView: View {
     /// app list) read "Open" instead of the generic extView "Paste Result".
     private var commitVerb: String {
         if let row = selectedRow {
+            if let act = row.sessionAct { if case .open = act { return "Open" } else { return "Choose" } }
             if let primary = row.actions.first { return primary.title }
             if row.appURL != nil || row.openTarget != nil { return "Open" }
             if row.enterMode != nil { return "Open" }
@@ -1577,6 +1677,13 @@ private struct RunnerView: View {
                 if !rows.isEmpty {
                     NeonDivider()
                     actionBar(outcome: model.outcome!)
+                }
+            } else if case .sessions(let page) = model.outcome {
+                NeonDivider()
+                SessionTalkView(page: page, selected: model.selectedIndex) { act in activateSession(act) }
+                if !page.rows.isEmpty {
+                    NeonDivider()
+                    actionBar(outcome: .sessions(page))
                 }
             } else if let outcome = model.outcome {
                 NeonDivider()
@@ -1889,10 +1996,12 @@ private struct RunnerView: View {
                 Text(commitVerb)
                     .font(Neon.font(12, weight: .medium))
                     .foregroundColor(Neon.textSecondary)
-                KeyCap("\u{21A9}")
+                if !model.mode.isSessions || selectedRow != nil { KeyCap("\u{21A9}") }
             }
             .allowsHitTesting(false)   // #713: a hint, not a button: grab area
 
+            // #2884: no menu in the Sessions mode, and with it no ⌘⇧C: nothing of it is copied.
+            if !model.mode.isSessions {
             Rectangle().fill(Neon.stroke).frame(width: 1, height: sz(14))  // vertical hairline: NeonDivider is horizontal; no system grey under the stroke
 
             // Actions menu — right side (⌘K). Lists the selected row's file
@@ -1915,6 +2024,7 @@ private struct RunnerView: View {
                 onDelete: { hit in onDeleteQuicklink(hit) },
                 onAssignShortcut: { target in onAssignShortcut(target) }
             )
+            }
         }
         .padding(.horizontal, sz(14))
         .padding(.vertical, sz(8))
@@ -1925,7 +2035,7 @@ private struct RunnerView: View {
 
     // MARK: - Helpers
 
-    private func commitSelected() {
+    func commitSelected() {
         if let row = selectedRow {
             activateRow(row)
             return
@@ -1940,7 +2050,13 @@ private struct RunnerView: View {
         }
     }
 
+    private func activateSession(_ act: SessionTalkPage.Act) {
+        if let key = model.sessionsAct(act) { onOpenSession(key) }
+    }
+
     private func activateRow(_ row: ResultRow) {
+        // #2884: first and last word for the mode: it never reaches the paste below.
+        if let act = row.sessionAct { activateSession(act); return }
         // Native Prosper action row (e.g. "Prosper Settings") — runs its meta command.
         if let meta = row.metaCommand {
             onMeta(meta)
