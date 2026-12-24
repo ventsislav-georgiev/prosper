@@ -174,15 +174,17 @@ package final class AgentPoolSessionUse: @unchecked Sendable {
                 day = Day(device: info.st_dev, inode: info.st_ino)
             }
             let outcome = take(fd, to: size, into: &day)
-            guard let mark = Self.bytes(fd, before: day.offset) else { return .failed }   // cut meanwhile: whole again next time
-            day.mark = mark
+            // Cut or written anew while it was read: whole again next time.
+            guard Self.bytes(fd, before: day.offset) == day.mark else { return .failed }
             days[name] = day
             return outcome
         }
 
-        /// Up to 512 bytes (more than a usual row, so two rows that end alike differ) that end at `offset`; nil when they are not all there.
+        private static let markSize = 512
+
+        /// Up to `markSize` bytes (more than a usual row, so two rows that end alike differ) that end at `offset`; nil when they are not all there.
         private static func bytes(_ fd: Int32, before offset: Int) -> [UInt8]? {
-            var out = [UInt8](repeating: 0, count: min(512, offset))
+            var out = [UInt8](repeating: 0, count: min(markSize, offset))
             guard !out.isEmpty else { return out }
             let n = out.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, off_t(offset - $0.count)) }
             return n == out.count ? out : nil
@@ -192,6 +194,7 @@ package final class AgentPoolSessionUse: @unchecked Sendable {
             var chunk = [UInt8](repeating: 0, count: chunkSize)
             var held = Data()   // the start of a line whose newline is not read yet
             var at = day.offset
+            var tail = day.mark   // the bytes read just before `at`, as `mark` holds those before `offset`
             while at < size {
                 onChunk?()
                 if isStopped { return .stopped }
@@ -199,6 +202,10 @@ package final class AgentPoolSessionUse: @unchecked Sendable {
                 if n < 0 && errno == EINTR { continue }
                 if n < 0 { return .failed }
                 if n == 0 { break }
+                // Not the bytes read before this piece: the file was written anew meanwhile, and the pieces are of two files.
+                guard Self.bytes(fd, before: at) == tail else { return .failed }
+                func last(_ count: Int) -> [UInt8] { Array((count < Self.markSize ? tail + chunk[..<count] : chunk[..<count]).suffix(Self.markSize)) }
+                let before = day.offset
                 autoreleasepool {
                     var rest = chunk[0..<n]
                     while let newline = rest.firstIndex(of: 10) {
@@ -210,12 +217,15 @@ package final class AgentPoolSessionUse: @unchecked Sendable {
                     }
                     held.append(contentsOf: rest)
                 }
-                at += n
                 if day.skipping || held.count > AgentPoolUsageReader.lineMax {
                     day.skipping = true
-                    day.offset = at
+                    day.offset = at + n
                     held.removeAll(keepingCapacity: true)
                 }
+                // From what was read, never from the file again: it can be another one by now.
+                if day.offset != before { day.mark = last(day.offset - at) }
+                tail = last(n)
+                at += n
             }
             return .done
         }

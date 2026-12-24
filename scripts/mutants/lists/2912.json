@@ -1,0 +1,30 @@
+{
+  "entry": 2912,
+  "filter": "AgentMapTests",
+  "mutants": [
+    {"name": "m1_a_late_answer_lands_in_the_next_map", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "guard isOpen, turn == self.turn else { return }", "new": "guard isOpen else { return }",
+     "expect": "killed", "filter": "AgentMapTests/testClosedBeforeDuringAndAfterARead", "note": "an answer of a closed map would be used by the one opened after it"},
+    {"name": "m2_hidden_still_waits_and_reads", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "        timer = nil\n        guard isOpen, isShown, reading == nil else { return }\n        // A clock", "new": "        timer = nil\n        guard isOpen, reading == nil else { return }\n        // A clock",
+     "expect": "killed", "filter": "AgentMapTests/testHiddenMeansNoReadAndNoTimer", "note": "a hidden map would keep a timer"},
+    {"name": "m3_a_new_list_lays_all_out_again", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "if first || moved || empty * 4 >= max(1, keys.count) {", "new": "if first || moved || empty > 0 {",
+     "expect": "killed", "filter": "AgentMapTests/testAnEndedSessionLeavesItsSlotEmptyUntilAQuarterIs", "note": "every ended session would move the others"},
+    {"name": "m4_a_group_change_moves_nobody", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "group[r.key].map { $0 != r.group } ?? false", "new": "group[r.key].map { _ in false } ?? false",
+     "expect": "killed", "filter": "AgentMapTests/testOrderIsTheGroupsThenFirstSeen", "note": "a session would stay among its old group"},
+    {"name": "m5_a_drop_changes_at_every_read", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "(now - old.at < Self.every && now >= old.at)", "new": "false",
+     "expect": "killed", "filter": "AgentMapTests/testADropChangesAtMostEveryTenSecondsAndOnlyByMoreThanAStep", "note": "the ten seconds rule"},
+    {"name": "m6_the_pool_off_keeps_the_old_use", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "            use = [:]\n            drops = AgentMapDrops()\n            publish", "new": "            publish",
+     "expect": "killed", "filter": "AgentMapTests/testThePoolOffAndTurnedOffWhileOpen", "note": "numbers of a pool that is off would stay"},
+    {"name": "m7_a_file_written_anew_during_the_read_keeps_old_rows", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "guard Self.bytes(fd, before: at) == tail else { return .failed }", "new": "",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAFileWrittenAnewDuringTheReadIsReadWholeAgain", "note": "the pieces of two files would be one answer"},
+    {"name": "m8_a_rejected_account_counts_by_its_sample", "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Map.swift",
+     "old": "guard state.accounts[label]?.refused == nil else { return nil }", "new": "",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAnAccountWithARejectedTokenIsNotKnown", "note": "an account out of routing would be free"}
+  ]
+}

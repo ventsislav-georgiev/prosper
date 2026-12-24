@@ -2,9 +2,9 @@ import Foundation
 import ProsperAgentPool
 
 // #2904: what the agents map draws from the pool, as plain values without a pool type in them (AgentPoolGuardTests keeps
-// those in this folder). Nothing calls this yet: the map's model (AgentWindow/AgentMapModel.swift, the next piece of
-// #2900) will. It makes one AgentMapUseSource when the map opens, asks it at most every 10 s while the map is on show,
-// and closes it with the map; it asks for the levels at the same moments.
+// those in this folder). The map's model (AgentWindow/AgentMapModel.swift) reads it through AgentMapPool: it makes one
+// AgentMapUseSource when the map opens, asks it at most every 10 s while the map is on show, and closes it with the map;
+// it asks for the levels at the same moments.
 
 /// One session on the map.
 struct AgentMapSession: Equatable, Sendable {
@@ -92,15 +92,23 @@ final class AgentMapUseSource: Sendable {
 extension AgentPoolRuntime {
     func mapUse() -> AgentMapUseSource { AgentMapUseSource(store: store) }
 
+    /// #2912: what the map's model needs of this pool; nil while the pool is off.
+    func mapPool() -> AgentMapPool? {
+        guard lifecycle.live else { return nil }
+        return AgentMapPool(open: { AgentMapReader(self.mapUse()) }, levels: { self.mapLevels(now: $0) })
+    }
+
     /// The weekly level per kind of agent that has accounts, in the popover's order. Memory only. Unlike the pooled figure
     /// (AgentPoolCore.headroom, where an account without a fresh sample adds a whole free one) such an account is left
-    /// out of the mean and shows as `known` below `accounts`. One that is benched for the week is known: 0 free, no age.
+    /// out of the mean and shows as `known` below `accounts`; so is one whose token was rejected (#2912: it is out of
+    /// routing, whatever its week says). One that is benched for the week is known: 0 free, no age.
     func mapLevels(now: Double) -> [AgentMapLevel] {
         let state = store.snapshot, samples = store.usageSamples()
         return Self.planHarnesses.compactMap { h in
             let labels = state.order.filter { state.accounts[$0]?.harness == h.id }
             guard !labels.isEmpty else { return nil }
             let fresh = labels.compactMap { label -> (free: Double, at: Double?)? in
+                guard state.accounts[label]?.refused == nil else { return nil }
                 // Refused for the week: used up, whatever the sample says. A bench on another claim says nothing about the week.
                 if Double(state.accounts[label]?.cooldown["seven_day"] ?? 0) > now { return (0, nil) }
                 guard let s = samples[label], let reset = state.accounts[label]?.reset,
@@ -112,4 +120,9 @@ extension AgentPoolRuntime {
                                  known: fresh.count, accounts: labels.count, age: fresh.compactMap(\.at).min().map { max(0, now - $0) })
         }
     }
+}
+
+extension AgentMapPool {
+    /// #2912: the app's own pool, asked anew at each read; nil while it is off (and always under XCTest, which builds none).
+    @MainActor static func current() -> AgentMapPool? { AgentPoolRuntime.shared?.mapPool() }
 }

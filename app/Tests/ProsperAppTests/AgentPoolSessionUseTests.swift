@@ -270,6 +270,29 @@ final class AgentPoolSessionUseTests: XCTestCase {
         XCTAssertEqual(replaced?.seen, ["s-5", "s-6", "s-7"], "replaced")
     }
 
+    /// #2912 (QA on #2904): written anew in place, and longer, while it is read: no row of the old text may stay.
+    func testAFileWrittenAnewDuringTheReadIsReadWholeAgain() async throws {
+        let dir = try folder([suToday: String(repeating: suLine("s-old"), count: 2000)])   // over five pieces
+        let file = dir.appendingPathComponent(suToday)
+        let probe = SuProbe(at: 3) {
+            // A row length of its own, so that no piece begins where one of the old text did.
+            guard let h = try? FileHandle(forWritingTo: file) else { return XCTFail("the file is there") }
+            defer { try? h.close() }
+            do {
+                try h.truncate(atOffset: 0)
+                try h.write(contentsOf: Data(String(repeating: suLine("s-a-new-one"), count: 3000).utf8))
+            } catch { XCTFail("\(error)") }
+        }
+        let use = AgentPoolSessionUse(directory: dir, onChunk: probe.hit)
+        let during = await ask(use, suNow)
+        XCTAssertTrue(during == nil, "two halves of two files are no answer")
+        XCTAssertEqual(probe.count, 3, "it stops at the piece that does not follow")
+        let after = await ask(use, suNow)
+        XCTAssertEqual(after?.use, ["s-a-new-one": 1])
+        XCTAssertEqual(after?.seen, ["s-a-new-one"])
+        XCTAssertEqual(after?.isOld, false)
+    }
+
     func testBadLinesAreSkippedAndCounted() async throws {
         let long = String(repeating: "x", count: 3 * AgentPoolSessionUse.chunkSize)
         let dir = try folder([suToday: "not json\n\n" + suLine("s-1") + long])
@@ -468,5 +491,45 @@ final class AgentPoolSessionUseTests: XCTestCase {
         XCTAssertEqual(level(["seven_day": later], ["seven_day": later], at: over), want(0.25, 1, over - at), "the bench is over: the sample's rule")
         week(rt, a, "0.97")
         XCTAssertEqual(level(["seven_day": later], [:], at: now), want(0, 1, nil), "0.97 used and refused is 0 free, not 0.03")
+    }
+
+    /// #2912: an account whose token was rejected is out of routing: not free, not in the mean, but one of the accounts.
+    @MainActor func testAnAccountWithARejectedTokenIsNotKnown() throws {
+        let rt = runtime()
+        let a = try rt.store.addAccount(label: "alpha", token: "example-token-a", secrets: rt.secrets)
+        let b = try rt.store.addAccount(label: "beta", token: "example-token-b", secrets: rt.secrets)
+        week(rt, a, "0.5")
+        week(rt, b, "0")
+        let at = try XCTUnwrap(rt.store.usageSample("alpha")).at
+        let now = at + 60
+        XCTAssertEqual(rt.mapLevels(now: now).first?.free, 0.75)
+        rt.store.mutate { $0.accounts["beta"]?.refused = Int(now) }
+        XCTAssertEqual(rt.mapLevels(now: now), [AgentMapLevel(harness: "claude", title: "Claude", free: 0.5, known: 1, accounts: 2, age: now - at)])
+        // Benched for the week as well: still not known, not "used up".
+        rt.store.mutate { $0.accounts["beta"]?.cooldown = ["seven_day": Int(now) + 3600] }
+        XCTAssertEqual(rt.mapLevels(now: now).first?.known, 1)
+        rt.store.mutate { $0.accounts["alpha"]?.refused = Int(now) }
+        XCTAssertEqual(rt.mapLevels(now: now), [AgentMapLevel(harness: "claude", title: "Claude", free: nil, known: 0, accounts: 2, age: nil)])
+    }
+
+    /// #2912: the map's own reads of a pool: none while it is off, and one that works while it is on.
+    @MainActor func testTheMapsPoolIsThereOnlyWhileThePoolIsOn() async throws {
+        let rt = runtime()
+        XCTAssertTrue(rt.mapPool() == nil, "off")
+        rt.lifecycle.live = true
+        let dir = rt.store.usageDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(suLine("s-1").utf8).write(to: dir.appendingPathComponent(suToday))
+        let pool = try XCTUnwrap(rt.mapPool())
+        XCTAssertEqual(pool.levels(suNow), [])
+        let reader = pool.open()
+        let got = await reader.read([AgentMapSession(id: "s-1", harness: "claude")], suNow).value
+        XCTAssertEqual(got?.use, ["s-1": .share(1)])
+        reader.close()
+        let closed = await reader.read([AgentMapSession(id: "s-1", harness: "claude")], suNow).value
+        XCTAssertTrue(closed == nil)
+        rt.lifecycle.live = false
+        XCTAssertTrue(rt.mapPool() == nil)
+        XCTAssertTrue(AgentMapPool.current() == nil, "a test run has no pool of the app")
     }
 }
