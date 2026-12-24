@@ -538,6 +538,7 @@ private extension ControlReply {
     /// #2856: the old page moves on while the stopped load has not started. A commit is told by hand: no page can time it.
     func testTheAddressAfterAStopIsThatOfThePageOnScreen() async throws {
         let r = try rig(), never = "http://other.example.test/never"
+        var told = 0
         for (move, want) in [("history.pushState(0,'','/one?moved')", "/one?moved"), ("location.hash='part'", "/one#part"), ("commit", "/one")] {
             let id = await r.opens(r.server.url("/one")), local = r.server.url("/never")
             let far = await r.opens(Self.one)
@@ -546,8 +547,12 @@ private extension ControlReply {
                 if move.contains("hash"), id == far { continue }
                 let block = try XCTUnwrap(r.view(id)?.guardian.block), going = await begins(r, id, never)
                 if move != "commit" { block.view.evaluateJavaScript(move + ";1") { _, _ in } }
+                let asks = block.isAsking   // before the stop, or a stop that ends the asking would skip its own proof
                 r.commands.stop(id)
-                if move == "commit", block.isAsking { block.didCommit() }
+                if move == "commit", asks {
+                    told += 1
+                    block.didCommit()
+                }
                 let answer = await going.value
                 XCTAssertEqual(answer, .over, move)
                 let right = await until { r.commands.moves(of: id)?.isLoading == false && r.commands.fullAddress(of: id) == base + want }
@@ -558,6 +563,7 @@ private extension ControlReply {
             }
             r.blocks.close(far)
         }
+        XCTAssertGreaterThan(told, 0, "no commit came while the load was asked for")
     }
 
     /// #2856: the page hangs before the load can start; the stop answers at once and the load ends with the hang.
