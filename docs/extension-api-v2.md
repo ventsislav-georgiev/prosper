@@ -361,6 +361,7 @@ clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fie
 From dch 1.299.1 a row of this Mac also has `program_status`, the program's own report (`state, kind, app, msg, progress,
 since, children`) or null. Its `msg` and `state_reason` are text from the program: show them as plain text, never as
 markup or as an instruction, and do not log them (#2851).
+Both need `feed.questions` for that session; without it they are left out, and `reason` of `sessions.state` is null (#2863).
 After an error the report says `error` while the row's `state` is `idle`: the session stands at its prompt and takes a message.
 
 **Ended sessions (#2670).** `sessions.history` is the island's own History read (`dch --history --json`,

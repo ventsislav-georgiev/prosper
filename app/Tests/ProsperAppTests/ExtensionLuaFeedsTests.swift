@@ -224,6 +224,38 @@ final class ExtensionLuaFeedsHostTests: XCTestCase {
         XCTAssertEqual(try both(rt, "host.feed.sessions()", show: Self.rowNames), "nil|not_granted", "revoked")
     }
 
+    /// #2863: the program's own text reaches Lua only with feed.questions: by the call, by both events and by the
+    /// payload a lane resyncs with.
+    func testTheProgramsTextNeedsFeedQuestionsInLua() throws {
+        let r = rig()
+        let rt = try lua(r)
+        XCTAssertTrue(r.store.setGrant(holder, .feedSessions, true))
+        let rec = DeliverRecorder()
+        r.feeds.reconcile([.init(holder: holder, events: [.sessionsChanged, .sessionsState])], deliver: rec.deliver)
+        defer { r.feeds.reconcile([], deliver: { _, _, _ in }) }
+        func asking(_ state: String) -> [JSONValue] {
+            [.object(["name": .string("api"), "state": .string(state), "state_reason": .string("ship it?"),
+                      "program_status": .object(["kind": .string("permission"), "msg": .string("ship it?")])])]
+        }
+        let shown = "tostring(r.rows[1].state_reason) .. ':' .. tostring(r.rows[1].program_status.msg) .. ':' .. r.rows[1].program_status.kind"
+        r.src.rows = asking("blocked")
+        r.hub.sessionsDidChange()
+        XCTAssertTrue(rec.waitFor("sessions.changed") && rec.waitFor("sessions.state"))
+        XCTAssertEqual(try both(rt, "host.feed.sessions()", show: shown), "nil:nil:permission")
+        XCTAssertFalse(rec.got.contains { $0.json.contains("ship it?") }, "no event holds the text")
+        XCTAssertEqual(r.feeds.resyncPayload(ext)?.contains("ship it?"), false)
+
+        XCTAssertTrue(r.store.setGrant(holder, .feedQuestions, true))
+        r.clock.t += 1
+        r.src.rows = asking("idle")
+        r.hub.sessionsDidChange()
+        XCTAssertTrue(rec.waitFor("sessions.changed", 2) && rec.waitFor("sessions.state", 2))
+        XCTAssertEqual(try both(rt, "host.feed.sessions()", show: shown), "ship it?:ship it?:permission")
+        XCTAssertEqual(rec.of("sessions.changed").last?.contains("ship it?"), true)
+        XCTAssertEqual(rec.of("sessions.state").last?.contains("ship it?"), true)
+        XCTAssertEqual(r.feeds.resyncPayload(ext)?.contains("ship it?"), true)
+    }
+
     func testQuestionsGrantedRefusedAndOutOfScope() throws {
         let r = rig()
         r.src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", options: ["yes", "no"], state: "OPEN")],

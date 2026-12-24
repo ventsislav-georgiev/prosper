@@ -257,6 +257,100 @@ final class ExtensionFeedsTests: XCTestCase {
                                                       "at": .int(1_767_225_600)]))
     }
 
+    // MARK: the program's text needs feed.questions (#2863)
+
+    private static let ask = "approve Bash: npm test"
+
+    /// A row as dch 1.299.1 sends it for a session whose program waits on a question.
+    private func asking(_ name: String, group: String? = nil, state: String = "blocked") -> JSONValue {
+        guard case .object(var o) = row(name, group: group, state: state) else { return .null }
+        o["state_source"] = .string("program")
+        o["state_reason"] = .string(Self.ask)
+        o["program_status"] = .object(["state": .string("blocked"), "kind": .string("permission"), "app": .string("claude-code"),
+                                       "msg": .string(Self.ask), "progress": .null, "since": .int(1_798_060_000), "children": .int(2)])
+        return .object(o)
+    }
+
+    /// `asking` as an extension without the text gets it.
+    private func silent(_ name: String, group: String? = nil, state: String = "blocked") -> JSONValue {
+        guard case .object(var o) = asking(name, group: group, state: state) else { return .null }
+        o["state_reason"] = nil
+        o["program_status"] = .object(["state": .string("blocked"), "kind": .string("permission"), "app": .string("claude-code"),
+                                       "progress": .null, "since": .int(1_798_060_000), "children": .int(2)])
+        return .object(o)
+    }
+
+    private func onlySessions() -> (ExtensionGrantStore, FakeSources, ExtensionFeeds) {
+        let s = store(), src = FakeSources()
+        XCTAssertTrue(s.setGrant(holder(), .feedSessions, true))
+        return (s, src, ExtensionFeeds(sources: src, grants: s))
+    }
+
+    func testTheProgramsTextNeedsFeedQuestions() {
+        let (s, src, f) = onlySessions()
+        src.rows = [asking("api"), asking("docs", state: "idle")]
+        let h = holder()
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([silent("api"), silent("docs", state: "idle")]),
+                       "feed.sessions alone: no text in any state, every other field stays")
+        XCTAssertTrue(s.setGrant(h, .feedQuestions, true))
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array(src.rows), "both grants: as dch sent it")
+        XCTAssertTrue(s.revoke(ext, .feedQuestions))
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([silent("api"), silent("docs", state: "idle")]), "revoked")
+        XCTAssertEqual(f.sessionsList(holder(system: true))["rows"], .array(src.rows), "a bundled extension holds every grant")
+    }
+
+    func testTheProgramsTextFollowsTheScopeOfFeedQuestions() {
+        let (s, src, f) = onlySessions()
+        src.rows = [asking("api", group: "work"), asking("api-qa", group: "qa"), asking("docs")]
+        let h = holder()
+        XCTAssertTrue(s.setGrant(h, .feedQuestions, true))
+        XCTAssertTrue(s.setScope(h, .feedQuestions, .groups(["work"])))
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([asking("api", group: "work"), silent("api-qa", group: "qa"), silent("docs")]))
+        XCTAssertTrue(s.setScope(h, .feedQuestions, .names(["docs"])))
+        XCTAssertTrue(s.setScope(h, .feedSessions, .names(["api", "docs"])))
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([silent("api", group: "work"), asking("docs")]))
+    }
+
+    func testARowWithNoReportOrAnOddOneKeepsWhatIsNotText() {
+        let (s, src, f) = onlySessions()
+        func odd(_ name: String, _ more: [String: JSONValue]) -> JSONValue {
+            .object(["name": .string(name), "state": .string("idle")].merging(more) { $1 })
+        }
+        src.rows = [odd("none", [:]),
+                    odd("null", ["state_reason": .null, "program_status": .null]),
+                    odd("text", ["state_reason": .array([.string(Self.ask)]), "program_status": .string(Self.ask)]),
+                    odd("list", ["program_status": .array([.object(["msg": .string(Self.ask)])])]),
+                    odd("msg", ["program_status": .object(["state": .string("working"), "msg": .object(["t": .string(Self.ask)])])])]
+        let h = holder()
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array([
+            odd("none", [:]), odd("null", ["program_status": .null]), odd("text", [:]), odd("list", [:]),
+            odd("msg", ["program_status": .object(["state": .string("working")])]),
+        ]), "a report of another type may be the text itself, so it goes whole")
+        XCTAssertTrue(s.setGrant(h, .feedQuestions, true))
+        XCTAssertEqual(f.sessionsList(h)["rows"], .array(src.rows))
+    }
+
+    func testThePushesHoldTheProgramsTextOnlyWithFeedQuestions() {
+        let r = rig()
+        let h = holder()
+        XCTAssertTrue(r.store.revoke(ext, .feedQuestions))
+        let (_, sink) = subscribe(r, [.sessionsChanged, .sessionsState])
+        r.src.rows = [asking("api", group: "work"), asking("api-qa", group: "qa")]
+        r.hub.sessionsDidChange()
+        XCTAssertEqual(sink.of(.sessionsChanged).last?.data["rows"], .array([silent("api", group: "work"), silent("api-qa", group: "qa")]))
+        XCTAssertEqual(sink.of(.sessionsState).map { $0.data["to"] }, [.string("blocked"), .string("blocked")], "the move itself is sent")
+        XCTAssertEqual(sink.of(.sessionsState).map { $0.data["reason"] }, [.null, .null])
+
+        XCTAssertTrue(r.store.setGrant(h, .feedQuestions, true))
+        XCTAssertTrue(r.store.setScope(h, .feedQuestions, .names(["api-qa"])))
+        r.clock.t += 1
+        r.src.rows = [asking("api", group: "work", state: "idle"), asking("api-qa", group: "qa", state: "idle")]
+        r.hub.sessionsDidChange()
+        XCTAssertEqual(sink.of(.sessionsChanged).last?.data["rows"],
+                       .array([silent("api", group: "work", state: "idle"), asking("api-qa", group: "qa", state: "idle")]))
+        XCTAssertEqual(sink.of(.sessionsState).suffix(2).map { $0.data["reason"] }, [.null, .string(Self.ask)])
+    }
+
     // MARK: limits
 
     func testRowsAreCappedAndStringsCutByScalars() {

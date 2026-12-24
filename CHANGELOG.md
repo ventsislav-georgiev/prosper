@@ -39,6 +39,9 @@ tag from the now-released section and put it on the new top draft.
   Sharing hides it again. (#2853, #2862)
 - Agent Sessions, preview of a browser pane: the Strict switch stays in narrow panes, and it is in the menu of each tab.
   (#2862)
+- Extensions: what a session's program wrote, such as the text of a question that waits for you or of an error, reaches
+  an extension only when you allowed it to read questions (`feed.questions`) for that session. With the session list
+  alone it still sees that the session waits, but not the text. (#2863)
 
 ## v2.209.0
 

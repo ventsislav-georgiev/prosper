@@ -275,7 +275,34 @@ struct ExtensionFeeds: Sendable {
     func sessionsList(_ holder: GrantHolder, rows given: [JSONValue]? = nil) -> JSONValue {
         let sc = scope(holder, .feedSessions)
         let kept = (given ?? rows()).lazy.filter { r in Self.session(of: r).map(sc.covers) ?? false }
-        return .object(["rows": .array(Array(kept.prefix(Self.maxRows)))])
+        let text = textScope(holder)
+        let shown = Array(kept.prefix(Self.maxRows)).map { r in
+            Self.session(of: r).map { text?.covers($0) ?? false } == true ? r : Self.withoutProgramText(r)
+        }
+        return .object(["rows": .array(shown)])
+    }
+
+    // MARK: the program's own text (#2863)
+
+    /// The sessions whose program text (a waiting question, an error) `holder` may read: its feed.questions scope; nil
+    /// without that grant. Read at each pull and push, so a revoke or a narrower scope counts from the next one on.
+    func textScope(_ holder: GrantHolder) -> GrantScope? {
+        grants.isGranted(holder, .feedQuestions) ? scope(holder, .feedQuestions) : nil
+    }
+
+    /// `row` without what the program wrote: `state_reason` and `program_status.msg`, whatever the state is. The rest of
+    /// the report stays. A report that is neither an object nor null may be the text itself, so it goes whole.
+    static func withoutProgramText(_ row: JSONValue) -> JSONValue {
+        guard case .object(var o) = row else { return row }
+        o["state_reason"] = nil
+        switch o["program_status"] {
+        case nil, .null?: break
+        case .object(var report)?:
+            report["msg"] = nil
+            o["program_status"] = .object(report)
+        default: o["program_status"] = nil
+        }
+        return .object(o)
     }
 
     // MARK: sessions.history (#2670)
@@ -674,9 +701,13 @@ final class ExtensionFeedHub: @unchecked Sendable {
         let (moves, prMoves) = lock.withLock { diffLocked(rows) }
         let at = Self.epoch(now())
         for m in moves {
-            let data: JSONValue = .object(["name": .string(m.name), "from": .string(m.from), "to": .string(m.to),
-                                           "reason": m.reason.map(JSONValue.string) ?? .null, "at": .int(at)])
-            deliver(.sessionsState, session: feeds.session(named: m.name, rows: rows), rateLimited: true) { _ in data }
+            let subject = feeds.session(named: m.name, rows: rows)
+            deliver(.sessionsState, session: subject, rateLimited: true) { holder in
+                // #2863: the reason is the row's state_reason, so it needs feed.questions too
+                let reason = self.feeds.textScope(holder)?.covers(subject) == true ? m.reason : nil
+                return .object(["name": .string(m.name), "from": .string(m.from), "to": .string(m.to),
+                                "reason": reason.map(JSONValue.string) ?? .null, "at": .int(at)])
+            }
         }
         for (name, prs) in prMoves {
             let data: JSONValue = .object(["session": .string(name), "prs": .array(prs)])

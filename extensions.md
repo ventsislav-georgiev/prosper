@@ -378,7 +378,7 @@ handler = "install_rules"
 | `panel.action` | `{ view, action, value? }` | an action in one of this extension's panels (`host.panel`, section 3) |
 | `panel.closed` | `{ view }` | the person closed one of this extension's panels |
 | `sessions.changed` | `{ rows }` | the session list changed (at most 4 a second); needs `feed.sessions` (see "Feeds in Lua" under Grants, section 9) |
-| `sessions.state` | `{ name, from, to, reason, at }` | a session's state moved; needs `feed.sessions` |
+| `sessions.state` | `{ name, from, to, reason, at }` | a session's state moved; needs `feed.sessions`; `reason` is null unless `feed.questions` is held for the session too |
 | `questions.changed` | `{ session, questions }` | X-ray re-read a session's questions; needs `feed.questions` |
 | `prs.changed` | `{ session, prs }` | a session's open pull requests changed; needs `feed.prs` |
 | `ccpool.changed` | `{ running, port, current?, accounts }` | the pool status changed (at most once a second); needs `feed.ccpool` |
@@ -708,8 +708,8 @@ An unknown name, an entry that is not a string, or a `grants` that is not a list
 
 | Grant | What it allows |
 | ----- | -------------- |
-| `feed.sessions` | the v2 session list and its change and state pushes |
-| `feed.questions` | the open questions sessions are waiting on |
+| `feed.sessions` | the v2 session list and its change and state pushes. The text a program wrote (a question, an error) is left out unless `feed.questions` is held for that session too: a row then has no `state_reason` and no `program_status.msg`, and the `reason` of `sessions.state` is null |
+| `feed.questions` | the open questions sessions are waiting on; with `feed.sessions`, also the text in `state_reason`, `program_status.msg` and `reason`, for the sessions in the scope of `feed.questions` |
 | `feed.prs` | the pull requests and refs sessions work on |
 | `feed.files` | opening the files sessions name |
 | `feed.ledger` | the ledger's questions |
@@ -738,7 +738,7 @@ A Lua extension reads the feeds with `host.feed.*` and gets their changes as `[[
 
 | Function | Returns | Grant |
 | -------- | ------- | ----- |
-| `host.feed.sessions()` | `{ rows = { row, … } }`: every session in the grant's scope, as dch lists it, without `transcript_path` or any `*_session_id`; at most 2,000 rows, strings cut to 4,096 characters | `feed.sessions` |
+| `host.feed.sessions()` | `{ rows = { row, … } }`: every session in the grant's scope, as dch lists it, without `transcript_path` or any `*_session_id`, and without `state_reason` and `program_status.msg` where `feed.questions` is not held for the session; at most 2,000 rows, strings cut to 4,096 characters | `feed.sessions` |
 | `host.feed.questions{ session? }` | with `session`: `{ session, questions = { {qid, text, asker, options, asked_at, state}, … } }`; without: `{ questions }`, each question carrying its `session`. At most 200 a session, text cut to 8,192 characters | `feed.questions` |
 | `host.feed.prs{ session? }` | with `session`: `{ session, prs = { {url, repo, number, title, state, mergeable, checks}, … } }` from the row's `meta.prs`; without: `{ prs }`, each carrying its `session`. At most 100 a session | `feed.prs` |
 | `host.feed.ccpool()` | `{ running, port, current?, accounts = { {label, state, until?}, … } }`, the same as `host.ccpool.status()` | `feed.ccpool` |

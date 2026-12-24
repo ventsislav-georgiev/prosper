@@ -1,0 +1,22 @@
+{
+ "entry": 2863,
+ "filter": "ExtensionFeedsTests",
+ "mutants": [
+  {"name": "text-to-every-holder", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "text?.covers($0) ?? false }", "new": "text?.covers($0) ?? true }", "expect": "killed"},
+  {"name": "text-ignores-the-questions-scope", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "grants.isGranted(holder, .feedQuestions) ? scope(holder, .feedQuestions) : nil", "new": "grants.isGranted(holder, .feedQuestions) ? .all : nil", "expect": "killed"},
+  {"name": "text-without-the-grant-check", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "grants.isGranted(holder, .feedQuestions) ? scope(holder, .feedQuestions) : nil", "new": "scope(holder, .feedQuestions)", "expect": "killed"},
+  {"name": "state-reason-stays", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "        o[\"state_reason\"] = nil\n", "new": "", "expect": "killed"},
+  {"name": "report-msg-stays", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            report[\"msg\"] = nil\n", "new": "            report[\"none\"] = nil\n", "expect": "killed"},
+  {"name": "odd-report-stays", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "        default: o[\"program_status\"] = nil\n", "new": "        default: break\n", "expect": "killed"},
+  {"name": "null-report-dropped", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "        case nil, .null?: break\n        case .object(var report)?:", "new": "        case nil: break\n        case .object(var report)?:", "expect": "killed"},
+  {"name": "state-push-reason-to-every-holder", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "self.feeds.textScope(holder)?.covers(subject) == true ? m.reason : nil", "new": "self.feeds.textScope(holder)?.covers(subject) != nil ? m.reason : m.reason", "expect": "killed"}
+ ]
+}
