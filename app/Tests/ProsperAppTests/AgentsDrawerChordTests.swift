@@ -136,8 +136,14 @@ final class AgentsDrawerChordTests: XCTestCase {
         XCTAssertEqual(route(l, .page), .pass, "off: the page's")
         XCTAssertTrue(inMenu() == nil)
         XCTAssertFalse(AgentsNSWindow.keyTable.contains { $0.route == .web })
-        on = true
         let w = AgentsNSWindow.windowChords, combo = AgentsDrawerChord.web.defaultCombo
+        // #2861
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .both, windowChords: w, menuChords: []) == nil, "off: it holds no key")
+        ShortcutStore.setDrawerCombo(combo, for: .both)
+        on = true
+        XCTAssertEqual(route(l), .xrayBoth, "on again: the chord the person gave the key to")
+        XCTAssertFalse(AgentsNSWindow.keyTable.contains { $0.route == .web })
+        ShortcutStore.resetDrawerCombo(.both)
         XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .web, windowChords: w, menuChords: []) == nil, "no key of the window or of the defaults has it")
         XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .both, windowChords: w, menuChords: [])?.contains("Open Browser Pane") ?? false)
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .web)
@@ -248,6 +254,7 @@ final class AgentsDrawerChordTests: XCTestCase {
     /// Settings' write-back: a refused combo is not saved and the model names why; a free one is saved and clears it.
     /// Mutant 2522-save-refused (the refusal still saves) fails "not saved".
     func testSettingsRefusesATakenComboAndSavesAFreeOne() {
+        _ = NSApplication.shared   // setDrawerChord reads NSApp.mainMenu, and this class can run alone
         resetChords()
         defer { resetChords() }
         let m = SettingsModel()

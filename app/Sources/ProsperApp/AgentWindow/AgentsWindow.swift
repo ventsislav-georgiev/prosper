@@ -797,7 +797,6 @@ final class AgentsNSWindow: NSWindow {
         case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
         case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
         case .web:   // #2862
-            sidebarFocused = false
             AgentWebPages.shared.openAddress(in: model)
         case .swallow: break
         case .sidebar, .pass: return false
@@ -845,12 +844,13 @@ final class AgentsNSWindow: NSWindow {
         chord != .web || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
     }
 
-    /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key) or its key has no
-    /// character a menu can show.
+    /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key), its key has no
+    /// character a menu can show, or (#2861) an earlier chord has the same combo: drawerRoute takes that one.
     static func drawerRow(_ chord: AgentsDrawerChord) -> (key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)? {
         let c = ShortcutStore.drawerCombo(for: chord)
         guard isLive(chord), c.carbonModifiers != 0, c.keyCode <= UInt32(UInt16.max),
-              let key = KeyCombo.menuCharacter(forKeyCode: c.keyCode) else { return nil }
+              let key = KeyCombo.menuCharacter(forKeyCode: c.keyCode),
+              AgentsDrawerChord.allCases.first(where: { isLive($0) && ShortcutStore.drawerCombo(for: $0).chord == c.chord }) == chord else { return nil }
         return (key, c.menuModifierMask, UInt16(c.keyCode), route(of: chord))
     }
 
@@ -4110,7 +4110,8 @@ struct AgentDetailView: View {
             .overlay(alignment: .top) { terminalOverTop(row, s) }
     }
 
-    /// The focused session's header: one-line with several panes, else the full one. #1645: AgentPaneTerminalColumn
+    /// The focused session's header: one-line with several panes, else the full one, which alone has the rename field: #2861 it
+    /// stays while that is open, also when an agent opens a second pane. #1645: AgentPaneTerminalColumn
     /// draws it too.
     @ViewBuilder func header(_ row: AgentSidebar.Row, _ s: AgentSession) -> some View {
         // #900 B2 step 6a: the "⋯" pane items act on this pane (the focused one); empty with the gate off.
@@ -4118,7 +4119,7 @@ struct AgentDetailView: View {
         let panes = [.divider] + [AgentsNSWindow.xrayItem(model)].compactMap { $0 }
             + AgentWindowControls.paneMenu(model, pane: id) + AgentWindowControls.swapMenu(model, pane: id)   // #1895
         Group {
-            if compact {
+            if compact, ended || model.renaming != s.key {
                 AgentCompactHeader.of(row, s, cwd: transcript.cwd, ended: ended, store: model.store,
                                       ask: { model.ask($0, s) }, open: { model.openSelected() }, panes: panes,
                                       pane: { AgentWindowControls.runPane($0, pane: id, in: model) }, keyPanes: keyPanes,
@@ -5314,7 +5315,7 @@ struct AgentPaneTerminalColumn: View, Equatable {
     @ViewBuilder var header: some View {
         switch shown {
         case let .local(row, s, ended):
-            if focused && !compact {
+            if focused && (!compact || !ended && model.renaming == s.key) {   // #2861
                 detail.header(row, s)
             } else {
                 // #1707: one header view, focused or not (detail.header's compact one, same arguments): the click on an

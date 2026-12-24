@@ -41,8 +41,9 @@ enum ControlSessions {
     nonisolated static let agents = DCHControlSessions.agents   // #2738: sessions.new's, defined in the engine
     nonisolated static let layouts = ["side-by-side"]
     static let islandOff = "Agent Island is off: turn it on in Settings > Extensions"
-    /// #2859: never what is typed. Only an agent's command is refused, not its undo (the person's click).
-    static let fieldOpen = "the person types in a field of Agent Sessions that this change would close: try again when they are done"
+    /// #2859: never what is typed. Only an agent's command is refused, not its undo (the person's click). #2861: also when a
+    /// page the person opened would end, so the words fit both and tell of neither.
+    static let fieldOpen = "the person uses something in Agent Sessions that this change would close: try again when they are done"
     static let formOpen = "the New session form is open in Agent Sessions: finish or cancel it first"
 
     // MARK: - Lookup
@@ -159,11 +160,12 @@ enum ControlSessions {
     /// would retarget the focused pane while the keys are in it.
     static func focus(_ args: [String: ControlJSON]) throws -> ControlChange {
         let name = try required(args, "name")
+        let away = model()?.visible != true   // #2861: before the window shows: nobody typed in it
         guard let m = showWindow(), let st = m.store else { throw ControlError(islandOff) }
         guard m.newSession == nil else { throw ControlError(formOpen) }
         let s = try session(name, in: st), before = m.selection
         guard !retargetsKeys(m, .live(s.key)) else { throw ControlError(keysInPane) }
-        guard !m.pickEndsTyping(.live(s.key)) else { throw ControlError(fieldOpen) }
+        guard away || !m.pickEndsTyping(.live(s.key)) else { throw ControlError(fieldOpen) }
         m.keepingKeys { m.select(.live(s.key)) }
         return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in
             // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
@@ -352,7 +354,7 @@ enum ControlSessions {
         // #2849: every step, the refusal's delete too: none may give a terminal the keys a page or another terminal had.
         let made = try m.keepingTypedKeys { try putSideBySide(left, right, in: m) }
         return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
-            _ = m?.keepingTypedKeys { m?.deleteLayout(made) }   // #2852
+            if let m { ControlLayouts.undo(made, in: m, of: "layout.set", "\(left.title) and \(right.title)") }
         })
     }
 
@@ -385,6 +387,8 @@ enum ControlSessions {
             .object(["shown": .bool(why == nil), "reason": why.map { .string($0.rawValue) } ?? .null])
         }
         guard let m = model(), windowOpen() else { return (answer(.windowClosed), nil) }
+        // #2861: a new pane would move the X-ray drawer they type in.
+        if m.secondPaneEndsTyping, m.layout.pane(showing: .session(dir: s.key.dir, name: s.name)) == nil { throw ControlError(fieldOpen) }
         switch m.openBeside(s.key, beside: other.key) {
         case let .failure(why): return (answer(why), nil)
         case .success(nil): return (answer(nil), nil)

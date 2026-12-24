@@ -2945,24 +2945,37 @@ final class AgentWindowModel: ObservableObject {
 
     /// #2859: the person types in a field that goes when another layout is shown: a find bar or a rename in a header goes with
     /// its pane, the X-ray drawer turns to another session, a layout's rename ends. The History filter and the group names (the
-    /// sidebar's), the New session form and the input box (#2857) stay.
+    /// sidebar's), the New session form and the input box (#2857) stay. #2861: nobody types in a window that is hidden or covered.
     var typesInPaneField: Bool {
-        guard let typed = webKeys?.typedField, !(typed is AgentComposerTextView), newSession == nil, newGroup == nil,
+        guard visible, let typed = webKeys?.typedField, !(typed is AgentComposerTextView), newSession == nil, newGroup == nil,
               groupEdit.map({ $0.kind != .delete }) != true else { return false }
         return (typed.delegate as? NSTextField)?.placeholderString != AgentHistoryFilterField.placeholder
     }
+
+    /// #2861: that field is one of the X-ray drawer, which is the focused pane's: not a name, the find bar or a page's address.
+    private var typesInDrawer: Bool {
+        guard typesInPaneField, !typingName, XrayPanels.shared.open[layout.focused] != nil, webKeys?.typesAddress != true else { return false }
+        return (webKeys?.typedField?.delegate as? NSTextField)?.placeholderString != AgentTerminalFindBar.placeholder
+    }
+
+    /// #2861: that field goes as soon as the window's session is another one: a rename in the header (settle) or the drawer's.
+    private var fieldFollowsFocus: Bool { typesInPaneField && renaming != nil || typesInDrawer }
+
+    /// #2861: a second pane on screen moves the drawer out of the pane it is in, and its field would go.
+    var secondPaneEndsTyping: Bool { typesInDrawer && shownPanes.count == 1 }
 
     /// #2859: an agent's pick of `id` would take that field away: the focused pane shows another session, or (all that ends a
     /// layout's rename) another layout is shown, by lockedShowing's rule. An empty focused pane takes the pick, no field goes.
     func pickEndsTyping(_ id: AgentSidebar.RowID) -> Bool {
         guard typesInPaneField, let now = focusedTarget else { return false }
+        if fieldFollowsFocus { return now != target(id) }
         guard layoutRenaming != nil else { return wouldRetargetFocusedPane(id) }
         let t = target(id)
         return now != t && ((parked ?? layout).pane(showing: t) != nil) == (parked != nil)
     }
 
-    /// #2859: the same for an agent's jump (nextNeedsYou): the layout has no pane with the next session, so another one is shown.
-    var jumpEndsTyping: Bool { typesInPaneField && nextNeedingYou().map { layout.pane(showing: target($0)) == nil } == true }
+    /// #2859: the same for an agent's jump (nextNeedsYou), always to another session: the layout has no pane with it, so another one is shown.
+    var jumpEndsTyping: Bool { typesInPaneField && nextNeedingYou().map { fieldFollowsFocus || layout.pane(showing: target($0)) == nil } == true }
 
     /// #1538: a pick on a made layout (select). A session the layout shows: the browse rule on the layout (its pane focused; from the
     /// single-pane view, back to the layout as it was left). Any other: the single-pane view shows it, the layout parked
@@ -4267,7 +4280,7 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// Listed: a new pane beside `agentHost`. The focused pane keeps the focus and the keyboard, also when the person types elsewhere
-    /// by now. No place for a pane (openPane refuses): the session is in the sidebar only.
+    /// by now. No place for a pane (openPane refuses, or #2861 the drawer's field would go): the session is in the sidebar only.
     private func landUnseen() {
         func id(_ k: AgentSessionKey) -> AgentSidebar.RowID {
             AgentTerminalSpawn.remoteHost(k).map { .remote(host: $0, name: k.name) } ?? .live(k)
@@ -4280,7 +4293,7 @@ final class AgentWindowModel: ObservableObject {
         for s in over {
             if row(id(s.key)) != nil {
                 let new = target(id(s.key))
-                if case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made.pane, new)) }
+                if !secondPaneEndsTyping, case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made.pane, new)) }
             } else if !s.seen {   // #2857: seen and gone: it ran and ended
                 sayOnDirLine(Self.notListedText(s.key.name, command: false), until: .listed(s.key.name))
                 // As landSpawn: the History may name how it ended. An open form's own sentence keeps its place.

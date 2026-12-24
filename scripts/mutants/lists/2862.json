@@ -21,7 +21,7 @@
      "old": "chord != .web || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()", "new": "true",
      "expect": "killed", "filter": "AgentsDrawerChordTests/testTheBrowserPaneChordIsThereWhileThePaneIsOn", "note": "Command-L would no longer go where it went before"},
     {"name": "m7_the_chord_opens_a_page_over_the_persons", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
-     "old": "guard let tab = front(key), let field = tab.field else { return draft(for: key, in: m, from: pane) }\n        wants = field", "new": "guard let tab = front(key), let field = tab.field, field != tab.field else { return draft(for: key, in: m, from: pane) }\n        wants = field",
+     "old": "guard let tab = front(key), let field = tab.field else {\n            if !draft(", "new": "guard let tab = front(key), let field = tab.field, field != tab.field else {\n            if !draft(",
      "expect": "killed", "filter": "AgentWebAddressTests/testTheShortcutPutsTheKeyboardInTheAddress", "note": "the page's own address would not get the keyboard"},
     {"name": "m8_the_pages_field_may_not_take_the_keyboard", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
      "old": "return (frontDraft(key)?.id ?? front(key)?.field) == field", "new": "return frontDraft(key)?.id == field",

@@ -1,0 +1,30 @@
+{
+  "entry": 2861,
+  "filter": "AgentWebKeysTests|AgentWebAddressTests|AgentsDrawerChordTests",
+  "mutants": [
+    {"name": "m1_a_pick_beside_ends_the_rename", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if fieldFollowsFocus { return now != target(id) }", "new": "if fieldFollowsFocus { return wouldRetargetFocusedPane(id) }",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentCannotMoveTheFocusFromANameOrTheDrawer", "note": "sessions.focus of another pane of the layout ends the rename or the drawer's text"},
+    {"name": "m2_a_jump_beside_ends_the_rename", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "fieldFollowsFocus || layout.pane(showing: target($0)) == nil", "new": "layout.pane(showing: target($0)) == nil",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentCannotMoveTheFocusFromANameOrTheDrawer", "note": "the same by window.nextNeedsYou"},
+    {"name": "m3_a_hidden_window_stops_the_agent", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "guard visible, let typed = webKeys?.typedField", "new": "guard let typed = webKeys?.typedField",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAFieldInAHiddenWindowStopsNoAgent", "note": "an agent is refused for hours while the person is away"},
+    {"name": "m4_the_second_pane_takes_the_name_field", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if focused && (!compact || !ended && model.renaming == s.key) {", "new": "if focused && !compact {",
+     "expect": "killed", "filter": "AgentWebKeysTests/testASecondPaneOfAnAgentKeepsTheRename", "note": "the one-line header has no field for the name"},
+    {"name": "m5_a_new_session_takes_the_drawers_field", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if !secondPaneEndsTyping, case let", "new": "if case let",
+     "expect": "killed", "filter": "AgentWebKeysTests/testASecondPaneOfAnAgentWaitsForTheDrawersField", "note": "the drawer moves out of its pane and the text in it goes"},
+    {"name": "m6_the_closed_tab_leaves_the_keys_to_nobody", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        end(id)\n        if typed { keys?.give() }", "new": "        end(id)",
+     "expect": "killed", "filter": "AgentWebAddressTests/testClosingTheTabWhoseAddressIsTypedGivesTheKeyboardOn", "note": "the page now in front does not get the keyboard"},
+    {"name": "m7_a_dead_chord_holds_its_key", "file": "app/Sources/ProsperApp/Shortcuts.swift",
+     "old": "$0 != chord && AgentsNSWindow.isLive($0) && drawerCombo", "new": "$0 != chord && drawerCombo",
+     "expect": "killed", "filter": "AgentsDrawerChordTests/testTheBrowserPaneChordIsThereWhileThePaneIsOn", "note": "Command-L refused for a chord that does nothing"},
+    {"name": "m8_the_item_shows_the_key_of_another_chord", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "ShortcutStore.drawerCombo(for: $0).chord == c.chord }) == chord else", "new": "ShortcutStore.drawerCombo(for: $0).chord == c.chord }) != nil else",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheMenuItemWorksWhileAnotherChordHasItsKey", "note": "Open Browser Pane is grey and says nothing"}
+  ]
+}

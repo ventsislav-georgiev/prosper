@@ -554,6 +554,137 @@ import XCTest
         XCTAssertTrue(there, "an agent's address is not typed over")
     }
 
+    /// #2861: no page is offered, or there is no room for one: the sidebar keeps its keys.
+    func testTheShortcutThatOpensNothingLeavesTheSidebarItsKeys() async throws {
+        let r = try rig(), both = r.m.store?.sessions ?? []
+        r.host.layoutSubtreeIfNeeded()
+        r.m.dropPendingFocus()
+        r.win.sidebarFocused = true
+        XCTAssertTrue(r.win.sidebarFocused)
+        r.m.store?.sessions = [base.session("db", .idle)]
+        XCTAssertFalse(pages.offers(key))
+        try chord(r)
+        XCTAssertEqual(r.win.lastPerformed, .key(.web))
+        XCTAssertTrue(r.win.sidebarFocused, "the session has ended")
+        r.m.store?.sessions = both
+        r.m.paneArea = CGRect(x: 0, y: 0, width: 300, height: 200)
+        try chord(r)
+        XCTAssertTrue(r.m.paneRefusal != nil)
+        XCTAssertTrue(r.win.sidebarFocused, "no room")
+        XCTAssertTrue(pages.drafts.isEmpty)
+        r.m.paneArea = AgentWindowD1Tests.wideArea
+        try chord(r)
+        XCTAssertFalse(r.win.sidebarFocused)
+        let there = await shows(r) { r.editor != nil }
+        XCTAssertTrue(there)
+    }
+
+    /// #2861: another chord got Command-L while the browser pane was off, and wins: the item shows no key and works.
+    func testTheMenuItemWorksWhileAnotherChordHasItsKey() throws {
+        let r = try rig()
+        defer { ShortcutStore.resetDrawerCombo(.both) }
+        func item() -> AgentGoMenu.Entry? { AgentGoMenu.entries(splits: true).compactMap { $0 }.first { $0.title == "Open Browser Pane" } }
+        XCTAssertEqual(item()?.key, "l")
+        ShortcutStore.setDrawerCombo(AgentsDrawerChord.web.defaultCombo, for: .both)
+        XCTAssertEqual(item()?.key, "")
+        XCTAssertTrue(r.win.enabled(.key(.web)))
+        r.win.perform(.web)
+        XCTAssertTrue(pages.drafts[key] != nil)
+    }
+
+    /// #2861: the page now in front gets the keyboard. An address typed in another tab stays.
+    func testClosingTheTabWhoseAddressIsTypedGivesTheKeyboardOn() async throws {
+        let r = try rig(), one = try await opened(r, "/one"), two = try await opened(r, "/two")
+        try chord(r)
+        var there = await shows(r) { r.editor != nil }
+        XCTAssertTrue(there)
+        pages.close(two)
+        XCTAssertEqual(tab?.id, one)
+        there = await shows(r) { self.view(one).map { $0 === r.win.firstResponder } == true }
+        XCTAssertTrue(there, "\(String(describing: r.win.firstResponder))")
+
+        let three = try await opened(r, "/two")
+        try chord(r)
+        there = await shows(r) { r.editor != nil }
+        XCTAssertTrue(there)
+        let e = try XCTUnwrap(r.editor)
+        type("exam", e)
+        pages.close(one)
+        for _ in 0..<10 { r.host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(tab?.id, three)
+        XCTAssertTrue(r.editor === e, "\(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(e.string, "exam")
+    }
+
+    // MARK: - An agent and the layouts of the person (#2861)
+
+    private func delete(_ layout: UUID) -> String? {
+        do { _ = try ControlLayouts.delete(["id": .string(layout.uuidString)]); return nil } catch { return (error as? ControlError)?.message ?? "\(error)" }
+    }
+
+    /// A draft, a page, a shared page: the layout stays, in the words an agent also gets while the person types. The person may.
+    func testAnAgentCannotDeleteTheLayoutWithThePersonsPages() async throws {
+        let r = try rig(), home = r.m.layout.id
+        _ = try await draft(r)
+        XCTAssertEqual(delete(home), "the only layout cannot be deleted")
+        XCTAssertTrue(r.m.newLayout() == nil)
+        XCTAssertEqual(delete(home), ControlSessions.fieldOpen, "a draft")
+        XCTAssertTrue(pages.drafts[key] != nil)
+        XCTAssertTrue(r.m.switchLayout(home) == nil)
+        r.host.layoutSubtreeIfNeeded()
+        let id = try await opened(r, "/one"), other = try XCTUnwrap(r.m.layouts?.layouts.first { $0.id != home }?.id)
+        XCTAssertTrue(r.m.switchLayout(other) == nil)
+        for shared in [false, true] {
+            pages.share(shared, for: id)
+            XCTAssertEqual(delete(home), ControlSessions.fieldOpen, "shared \(shared)")
+            XCTAssertEqual(pages.pages[key]?.tabs.map(\.id), [id])
+        }
+        XCTAssertTrue(r.m.deleteLayout(home) == nil)
+        XCTAssertTrue(pages.pages[key] == nil)
+    }
+
+    func testAnAgentDeletesTheLayoutWithItsOwnPage() async throws {
+        let r = try rig(), home = r.m.layout.id
+        _ = try await command("web.open", ["url": .string(r.server.url("/one"))])
+        XCTAssertEqual(pages.pages[key]?.tabs.count, 1)
+        XCTAssertTrue(r.m.newLayout() == nil)
+        XCTAssertTrue(delete(home) == nil)
+        XCTAssertTrue(pages.pages[key] == nil)
+    }
+
+    /// The person opened a browser pane in the layout an agent made: its undo leaves both and says so.
+    func testTheUndoOfAnAgentsLayoutLeavesThePersonsPages() async throws {
+        let r = try rig(), home = r.m.layout.id, present = ControlChanges.shared.present
+        var notices: [String] = []
+        ControlChanges.shared.present = { c, _, _ in notices.append(c.text) }
+        defer { ControlChanges.shared.present = present }
+        r.win.setContentSize(NSSize(width: 2600, height: 680))
+        base.settle(r.host)
+        let two: [String: ControlJSON] = ["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]
+        let makes: [(String, () throws -> ControlChange)] = [
+            ("layout.set", { try ControlSessions.setLayout(two) }),
+            ("layouts.new", { try ControlLayouts.new([:]) }),
+        ]
+        for (name, make) in makes {
+            notices = []
+            let change = try make(), made = r.m.layout.id
+            if name == "layouts.new" { r.m.select(.live(key)) }
+            let pane = try XCTUnwrap(r.m.layout.pane(showing: base.paneTarget("api")), name)
+            AgentWindowControls.runPane(.web, pane: pane, in: r.m)
+            XCTAssertTrue(pages.drafts[key] != nil, name)
+            change.undo?()
+            XCTAssertEqual(r.m.layout.id, made, name)
+            XCTAssertTrue(pages.drafts[key] != nil, name)
+            XCTAssertEqual(notices.count, 1, name)
+            XCTAssertTrue(notices.last?.hasSuffix(": layout not deleted\nit is in use, or the only one") == true, "\(notices)")
+            pages.closeDraft(key)
+            change.undo?()
+            XCTAssertFalse(r.m.layouts?.layouts.contains { $0.id == made } == true, name)
+            XCTAssertEqual(notices.count, 1, name)
+            XCTAssertTrue(r.m.switchLayout(home) == nil || r.m.layout.id == home, name)
+        }
+    }
+
     // MARK: - Sharing (#2862)
 
     private func listed() async throws -> Int {
@@ -647,6 +778,19 @@ import XCTest
         } catch { return "\(error)" }
     }
 
+    /// sessions.new with every outside effect replaced.
+    private func startable(_ r: Rig) {
+        let island = AgentIslandController()
+        island.historyDirs = { ["/tmp/dch-test"] }
+        island.io = AgentPromptIO(read: { _ in "" }, status: { _ in "" }, send: { _, _ in }, noMirror: { _ in true })
+        r.m.store?.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 46, 1])
+        r.m.island = { island }
+        r.m.home = "/Users/example"
+        r.m.shell = "/bin/fish"
+        r.m.folderExists = { $0.hasPrefix("/Users/example") }
+        r.m.spawnSession = { _, _, name, _ in AgentSessionKey(dir: "/tmp/dch-test", name: name ?? "?") }
+    }
+
     /// The keys in order: two equal answers read the same.
     private func text(_ json: ControlJSON) -> String {
         let e = JSONEncoder()
@@ -682,8 +826,10 @@ import XCTest
 
         var said = withBoth
         for name in ["sessions.list", "sessions.get", "sessions.groups.list", "sessions.history"] { said.append(try await answer(name, ["name": .string("api")])) }
-        for name in ["web.snapshot", "web.close", "web.open"] {
-            func args(_ block: String) -> [String: ControlJSON] { ["block": .string(block), "url": .string("https://example.com")] }
+        for name in ["web.snapshot", "web.click", "web.type", "web.close", "web.open"] {
+            func args(_ block: String) -> [String: ControlJSON] {
+                ["block": .string(block), "url": .string("https://example.com"), "ref": .string("s1:e1"), "text": .string("x")]
+            }
             let mine = try await answer(name, args(id)), none = try await answer(name, args("w-nothere"))
             XCTAssertEqual(mine.replacingOccurrences(of: id, with: "w-nothere"), none, name)
             said.append(mine)
@@ -693,12 +839,22 @@ import XCTest
         said.append(change { try ControlLayouts.new(["name": .string("next")]) })   // refused: the person types
         said.append(change { try ControlSessions.focus(["name": .string("db")]) })
         said.append(change { try ControlNav.nextNeedsYou() })
+        let home = r.m.layout.id
+        func delete() -> String { change { try ControlLayouts.delete(["id": .string(home.uuidString)]) } }
+        func start(_ name: String) -> String { change { try ControlSessions.new(["agent": .string("claude"), "name": .string(name), "cwd": .string("/Users/example/web")]) } }
+        startable(r)
+        said += [delete(), start("next-1")]
+        XCTAssertTrue(r.m.newSession == nil, "no form over the person: \(said.last ?? "")")
         e.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         said.append("\(try ControlSessions.beside(beside, changes: ControlChanges()).result)")
         said.append(change { try ControlLayouts.rename(["id": .string(r.m.layout.id.uuidString), "name": .string("")]) })
         said.append(change { try ControlLayouts.new(["name": .string("next")]) })
+        said.append(delete())
+        XCTAssertTrue(said.last?.contains(ControlSessions.fieldOpen) == true, "\(said.last ?? "")")
         said.append(change { try ControlLayouts.switchTo(["previous": .bool(true)]) })
         said.append(try await answer("layouts.list"))
+        said.append(start("next-2"))
+        XCTAssertTrue(said.last?.hasPrefix("next-2") == true, "\(said.last ?? "")")
         print("#2862 answers:\n" + said.joined(separator: "\n"))
         for word in ["zebra", "quokka", "walrus", "127.0.0.1", "localhost", AgentWebPane.draftTitle, "draft"] {
             XCTAssertEqual(said.filter { $0.localizedCaseInsensitiveContains(word) }, [], word)

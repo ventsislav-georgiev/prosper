@@ -102,7 +102,21 @@ enum ControlLayouts {
         if let n = ControlSessions.string(args, "name") { m.renameLayout(made, to: n) }
         let shown = rows(m).first { $0.id == made }?.name ?? "new layout"
         return ControlChange(summary: "new layout \(shown)", result: .string(made.uuidString), verb: "made", object: "Layout \(shown)",
-                             undo: { [weak m] in _ = m?.keepingTypedKeys({ m?.deleteLayout(made) }) })   // #2852
+                             undo: { [weak m] in if let m { undo(made, in: m, of: "layouts.new", "Layout \(shown)") } })
+    }
+
+    /// #2861: deleting layout `id` ends pages the person opened: no other layout has their browser pane.
+    private static func endsPersonsPages(_ id: UUID, in m: AgentWindowModel) -> Bool {
+        guard let s = m.layouts, case let .success(out) = s.deleting(id) else { return false }
+        return s.webOwners.subtracting(out.webOwners).contains { AgentWebPages.shared.hasPersons($0) }
+    }
+
+    /// The undo of a command that made layout `made`. #2861: not with the pages of the person in it. The notice says the same
+    /// for the only layout.
+    static func undo(_ made: UUID, in m: AgentWindowModel, of command: String, _ name: String) {
+        if !endsPersonsPages(made, in: m), m.keepingTypedKeys({ m.deleteLayout(made) }) != .lastLayout { return }   // #2852
+        ControlChanges.shared.presentFailure(command: command, title: "\(OutsideText.shown(name, max: 60)): layout not deleted",
+                                             why: "it is in use, or the only one", session: nil)
     }
 
     // MARK: - layouts.rename
@@ -128,6 +142,7 @@ enum ControlLayouts {
         let r = try find(id: try ControlSessions.required(args, "id"), name: nil, in: m)
         // #2859: the active layout or the one being renamed; the last one has a refusal of its own.
         if [(m.parked ?? m.layout).id, m.layoutRenaming].contains(r.id), rows(m).count > 1, m.typesInPaneField { throw ControlError(ControlSessions.fieldOpen) }
+        guard !endsPersonsPages(r.id, in: m) else { throw ControlError(ControlSessions.fieldOpen) }   // #2861
         if let why = m.keepingTypedKeys({ m.deleteLayout(r.id) }) { throw ControlError(message(why)) }
         return ControlChange(summary: "\(r.name) (final: it cannot be undone)", result: .string(r.id.uuidString), verb: "deleted", object: "Layout \(r.name)", note: "Final: it cannot be undone")
     }

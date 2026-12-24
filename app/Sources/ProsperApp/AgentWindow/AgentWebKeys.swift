@@ -115,6 +115,8 @@ import ProsperWebBlock
 
     /// #2853: the person types in the address of a browser pane.
     var typesAddress: Bool { typedField?.delegate is AgentWebAddressTextField }
+    /// Whose address it is (AgentWebPages.Tab.field).
+    var typedAddress: UUID? { ((typedField?.delegate as? AgentWebAddressTextField)?.delegate as? AgentWebAddressField.Coordinator)?.parent.field }
     /// The address gives the keyboard up; nobody has it then.
     func leaveAddress() { if typesAddress { window?.makeFirstResponder(nil) } }
 

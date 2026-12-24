@@ -1245,15 +1245,15 @@ import XCTest
     private func fields(_ v: NSView) -> [NSTextField] { base.focusViews(v, NSTextField.self) }
 
     /// The person types "hello" in the real field, "ell" is selected.
-    private func typeHello(in field: PaneField, _ r: Rig, line: UInt = #line) async throws -> NSTextView {
+    private func typeHello(in field: PaneField, _ r: Rig, name: String = "api", line: UInt = #line) async throws -> NSTextView {
         r.m.dropPendingFocus()
         switch field {
         case .find:
             _ = try await enterTerminal(r, line: line)
             r.m.terminal.openFind()
         case .header:   // only the header of a pane that is shown alone has the field
-            if r.m.layout.zoomed == nil { XCTAssertTrue(r.win.performKeyEquivalent(with: key(r.win, 36, "\r", [.command, .shift])), line: line) }
-            r.m.openRenameField(AgentRenameEdit(key: base.paneKey("api"), text: ""))
+            if r.m.layout.zoomed == nil, r.m.layout.order.count > 1 { XCTAssertTrue(r.win.performKeyEquivalent(with: key(r.win, 36, "\r", [.command, .shift])), line: line) }
+            r.m.openRenameField(AgentRenameEdit(key: base.paneKey(name), text: ""))
         case .layout:
             r.m.beginLayoutRename(r.m.layout.id)
         case .filter, .search:
@@ -1408,6 +1408,109 @@ import XCTest
         r.m.openNewSession()
         XCTAssertTrue(r.m.newSession != nil)
         XCTAssertFalse(typing())
+    }
+
+    // MARK: - #2861: a field that goes with the focus, or when a second pane comes
+
+    private func refused(_ r: Rig, _ what: String, line: UInt = #line, _ run: () throws -> Void) {
+        let before = (r.m.layout, r.m.layouts, r.m.selection)
+        XCTAssertThrowsError(try run(), what, line: line) { XCTAssertEqual(($0 as? ControlError)?.message, ControlSessions.fieldOpen, what, line: line) }
+        XCTAssertEqual(r.m.layout, before.0, what, line: line)
+        XCTAssertTrue(r.m.layouts == before.1, what, line: line)
+        XCTAssertEqual(r.m.selection, before.2, what, line: line)
+    }
+
+    private func focus(_ name: String) throws { _ = try ControlSessions.focus(["name": .string(name)]) }
+
+    /// api alone in the window, its page closed by the person.
+    private func alone() async throws -> Rig {
+        let r = try await rig()
+        r.ids.forEach { AgentWebPages.shared.close($0) }
+        r.m.store?.sessions = [base.session("api", .idle, agent: "claude"), base.session("db", .idle, agent: "claude")]
+        let there = await until { r.host.layoutSubtreeIfNeeded(); return r.m.shownPanes.count == 1 && XrayTarget.of(r.m.selectedRow) != nil }
+        XCTAssertTrue(there, "\(r.m.layout)")
+        XCTAssertEqual(r.m.layout.panes.map(\.target), [base.paneTarget("api")])
+        return r
+    }
+
+    /// The other pane is in the same layout, but a name in the header and the fields of the X-ray drawer are of the focused session.
+    func testAnAgentCannotMoveTheFocusFromANameOrTheDrawer() async throws {
+        for field in [PaneField.header, .filter, .search] {
+            let r = try await twoLayouts(db: true).r, typed = try await typeHello(in: field, r)
+            refused(r, "\(field), sessions.focus") { try focus("db") }
+            refused(r, "\(field), window.nextNeedsYou") { _ = try ControlNav.nextNeedsYou() }
+            try focus("api")   // it has the focus
+            try await stays(typed, r, "\(field)")
+            r.m.focusPane(try XCTUnwrap(r.m.layout.pane(showing: base.paneTarget("db"))))
+            XCTAssertEqual(r.m.focusedTarget, base.paneTarget("db"), "\(field): the person moves on")
+            XCTAssertTrue(r.m.renaming == nil, "\(field)")
+        }
+    }
+
+    /// The same from the single-pane view: the focus would go back to the layout.
+    func testAnAgentCannotEndTheSinglePaneViewThePersonTypesIn() async throws {
+        for field in [PaneField.find, .header, .filter, .search] {
+            let r = try await twoLayouts().r
+            r.m.store?.sessions = [base.session("api", .blocked, agent: "claude"), base.session("db", .idle, agent: "claude")]
+            r.m.select(.live(base.paneKey("db")))
+            XCTAssertTrue(r.m.parked != nil, "\(field)")
+            let listed = await until { r.host.layoutSubtreeIfNeeded(); return r.m.nextNeedingYou() == .live(self.base.paneKey("api")) }
+            XCTAssertTrue(listed, "\(field)")
+            let typed = try await typeHello(in: field, r, name: "db")
+            refused(r, "\(field), sessions.focus") { try focus("api") }
+            refused(r, "\(field), window.nextNeedsYou") { _ = try ControlNav.nextNeedsYou() }
+            try focus("db")
+            try await stays(typed, r, "\(field)")
+        }
+    }
+
+    /// The one-line header has no field for the name, so the full one stays until the rename ends.
+    func testASecondPaneOfAnAgentKeepsTheRename() async throws {
+        for command in ["sessions.new", "layout.beside"] {
+            let r = try await alone(), spawns = startable(r), typed = try await typeHello(in: .header, r)
+            if command == "sessions.new" { try land("web", r, spawns) } else {
+                XCTAssertTrue(try ControlSessions.beside(["session": .string("db"), "beside": .string("api")]).change != nil)
+            }
+            try await stays(typed, r, command)
+            XCTAssertEqual(r.m.shownPanes.count, 2, command)
+            XCTAssertEqual(r.m.renaming, base.paneKey("api"), command)
+            typed.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            try await drawn(r)
+            XCTAssertTrue(r.m.renaming == nil, command)
+            XCTAssertFalse(r.m.typesInPaneField, command)
+        }
+    }
+
+    /// The drawer moves out of the only pane when a second one comes, and what is typed in it goes: no second pane.
+    func testASecondPaneOfAnAgentWaitsForTheDrawersField() async throws {
+        for field in [PaneField.filter, .search] {
+            let r = try await alone(), spawns = startable(r), typed = try await typeHello(in: field, r)
+            refused(r, "\(field), layout.beside") { _ = try ControlSessions.beside(["session": .string("db"), "beside": .string("api")]) }
+            try land("web", r, spawns)
+            XCTAssertTrue(r.m.row(.live(base.paneKey("web"))) != nil, "\(field): in the sidebar")
+            XCTAssertEqual(r.m.layout.order.count, 1, "\(field)")
+            try await stays(typed, r, "\(field)")
+        }
+    }
+
+    /// Nobody types in a window that is not on screen: the agent goes on, and the name typed so far is lost.
+    func testAFieldInAHiddenWindowStopsNoAgent() async throws {
+        let commands: [(String, () throws -> Void)] = [
+            ("sessions.focus", { _ = try ControlSessions.focus(["name": .string("db")]) }),
+            ("window.nextNeedsYou", { _ = try ControlNav.nextNeedsYou() }),
+            ("layouts.new", { _ = try ControlLayouts.new([:]) }),
+        ]
+        for (name, run) in commands {
+            let (r, home, _) = try await twoLayouts()
+            _ = try await typeHello(in: .header, r)
+            XCTAssertTrue(r.m.typesInPaneField, name)
+            ControlSessions.showWindow = { [unowned self] in self.shown?.setVisible(true); return self.shown }   // as the real one
+            r.m.setVisible(false)
+            XCTAssertFalse(r.m.typesInPaneField, name)
+            try run()
+            XCTAssertTrue(r.m.layout.id != home || r.m.parked != nil, name)
+            XCTAssertTrue(r.m.renaming == nil, name)
+        }
     }
 
     // MARK: - The only layout is a browser pane alone

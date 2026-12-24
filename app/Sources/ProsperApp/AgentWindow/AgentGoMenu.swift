@@ -223,7 +223,8 @@ extension AgentsNSWindow {
         case .key(.xrayBoth) where XrayPanels.dch() == nil: return false   // #2522: the same gate
         case .key(let r):
             guard let c = Self.keyTable.first(where: { $0.route == r }), let e = Self.keyEvent(c.key, c.mods, c.keyCode) else {
-                // #2522: a cleared drawer chord has no key; its item is on where the key's route would be (not renaming,
+                // #2522: a cleared drawer chord has no key, nor (#2861) one whose key
+                // another has; its item is on where the key's route would be (not renaming,
                 // no form). Every other item has its key.
                 if case .key(.xray) = a { return !renaming && !form }
                 if case .key(.xrayBoth) = a { return !renaming && !form }

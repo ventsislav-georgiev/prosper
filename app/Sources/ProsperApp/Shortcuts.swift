@@ -298,7 +298,7 @@ enum ShortcutStore {
     /// allowed. A chord needs Command (the window reads its keys as key equivalents). Taken: another drawer chord, a key
     /// of the Agents window itself (`windowChords`, AgentsNSWindow.windowChords), a built-in Prosper shortcut, a runner,
     /// app or extension shortcut the person bound, or an extension keybinding override.
-    static func drawerRefusal(_ combo: KeyCombo, for chord: AgentsDrawerChord,
+    @MainActor static func drawerRefusal(_ combo: KeyCombo, for chord: AgentsDrawerChord,
                               windowChords: [(title: String, chord: KeyCombo)],
                               menuChords: [(title: String, chord: KeyCombo)]) -> String? {
         guard combo.carbonModifiers != 0 else { return nil }
@@ -307,7 +307,8 @@ enum ShortcutStore {
         }
         let c = combo.chord
         func taken(_ owner: String) -> String { "\(combo.label) is already used by \u{201C}\(owner)\u{201D}." }
-        if let o = AgentsDrawerChord.allCases.first(where: { $0 != chord && drawerCombo(for: $0).chord == c }) {
+        // #2861: a chord that does nothing now (the browser pane off) holds no key
+        if let o = AgentsDrawerChord.allCases.first(where: { $0 != chord && AgentsNSWindow.isLive($0) && drawerCombo(for: $0).chord == c }) {
             return taken(o.title)
         }
         if let w = windowChords.first(where: { $0.chord == c }) { return taken("Agents window: \(w.title)") }

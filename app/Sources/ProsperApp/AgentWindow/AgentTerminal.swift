@@ -896,6 +896,7 @@ extension AgentTerminalCard where Buttons == EmptyView {
 struct AgentTerminalFindBar: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var controller: AgentTerminalController
+    static let placeholder = "Find"
 
     var count: String {
         guard !controller.findText.isEmpty, let total = controller.findTotal else { return " " }
@@ -907,7 +908,7 @@ struct AgentTerminalFindBar: View {
         HStack(spacing: sz(6)) {
             Image(systemName: "magnifyingglass").font(Neon.font(10.5)).foregroundStyle(Neon.textSecondary)
             // #1450: our own field (a SwiftUI TextField could keep the last UI scale's height).
-            ScaledTextField(placeholder: "Find", text: $controller.findText, onSubmit: { controller.findNext() },
+            ScaledTextField(placeholder: Self.placeholder, text: $controller.findText, onSubmit: { controller.findNext() },
                             fontSize: 11.5, plain: true, focusOnAppear: true, onCancel: { controller.closeFind() })
                 .frame(width: sz(160))
                 .accessibilityLabel("Find")

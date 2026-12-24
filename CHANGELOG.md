@@ -43,6 +43,8 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: what a session's program wrote, such as the text of a question that waits for you or of an error, reaches
   an extension only when you allowed it to read questions (`feed.questions`) for that session. With the session list
   alone it still sees that the session waits, but not the text. (#2863)
+- Agent Sessions: while you type a name, search in the X-ray drawer, or have your own browser pages open in a layout, an
+  agent that changes Agent Sessions no longer closes them. (#2861)
 
 ## v2.209.0
 

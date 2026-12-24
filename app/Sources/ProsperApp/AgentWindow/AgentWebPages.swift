@@ -339,6 +339,9 @@ import ProsperWebBlock
     /// knows a session by its name).
     func offers(_ key: AgentSessionKey) -> Bool { AgentPaneLayout.splitsEnabled && isOn() && live(key.name)?.key == key }
 
+    /// #2861: the browser pane of `key` has something the person opened: a page, shared or not, or a draft.
+    func hasPersons(_ key: AgentSessionKey) -> Bool { drafts[key] != nil || pages[key]?.tabs.contains { $0.field != nil } == true }
+
     /// The draft of `key`, when it is what its pane shows.
     func frontDraft(_ key: AgentSessionKey) -> Draft? { drafts[key].flatMap { $0.isFront || pages[key]?.shown == nil ? $0 : nil } }
 
@@ -346,12 +349,14 @@ import ProsperWebBlock
     func front(_ key: AgentSessionKey) -> Tab? { frontDraft(key) == nil ? pages[key]?.shown : nil }
 
     /// The globe, the menu item and the plus: a draft in front of the session's browser pane, which opens for it, and the
-    /// keyboard in its address. No place: `pane`, where the person clicked, says why.
-    func draft(for key: AgentSessionKey, in m: AgentWindowModel, from pane: UUID? = nil) {
-        guard offers(key) else { return }
+    /// keyboard in its address. No place: `pane`, where the person clicked, says why. False: nothing opened.
+    @discardableResult func draft(for key: AgentSessionKey, in m: AgentWindowModel, from pane: UUID? = nil) -> Bool {
+        guard offers(key) else { return false }
         let before = Set(m.layout.order)
         switch m.openWebPane(of: key) {
-        case .failure(let why): return m.refuseWebPane(why.words, at: pane)
+        case .failure(let why):
+            m.refuseWebPane(why.words, at: pane)
+            return false
         case .success(let made): if let made { opened[key] = (made, before) }
         }
         late.remove(key)
@@ -360,7 +365,7 @@ import ProsperWebBlock
         draft.isFront = true
         drafts[key] = draft
         if let web = m.layout.pane(showing: .web(dir: key.dir, name: key.name)) { m.focusPane(web) }
-        askDraft(key)
+        return askDraft(key)
     }
 
     /// The person moved to the pane of a draft: the keyboard goes into its address. False: no draft is in front.
@@ -380,16 +385,20 @@ import ProsperWebBlock
     }
 
     /// #2862: the shortcut. In a browser pane the keyboard goes into the address, over an agent's page into that of a draft; in
-    /// any other pane it is the globe. Nothing there to open: nothing.
+    /// any other pane it is the globe. Nothing opens: nothing, and the sidebar keeps the keys it had (#2861).
     func openAddress(in m: AgentWindowModel) {
-        let pane = m.layout.focused
+        let pane = m.layout.focused, was = m.keyFocus
+        m.keyFocus = .pane   // before: the keyboard follows the focus into the pane that opens
         guard let key = m.webOwner(pane) else {
-            if !AgentWindowControls.webMenu(m, pane: pane).isEmpty { AgentWindowControls.runPane(.web, pane: pane, in: m) }
+            if case let .session(dir, name)? = m.focusedTarget, draft(for: AgentSessionKey(dir: dir, name: name), in: m, from: pane) { return }
+            m.keyFocus = was
             return
         }
-        m.keyFocus = .pane
         if let keys = m.webKeys, keys.typesAddress { keys.typedField?.selectAll(nil); return }
-        guard let tab = front(key), let field = tab.field else { return draft(for: key, in: m, from: pane) }
+        guard let tab = front(key), let field = tab.field else {
+            if !draft(for: key, in: m, from: pane) { m.keyFocus = was }
+            return
+        }
         wants = field
         change(tab.id) { $0.asks += 1 }
     }
@@ -528,11 +537,14 @@ import ProsperWebBlock
         }
     }
 
-    /// A tab's close button.
+    /// A tab's close button. #2861: while they type in its address, the page now in front gets the keyboard, as in select.
     func close(_ id: String) {
         personCloses = true
         defer { personCloses = false }
+        let keys = ControlSessions.model()?.webKeys, typed = pageField(id).map { $0 == keys?.typedAddress } == true
+        if typed { keys?.leaveAddress() }
         end(id)
+        if typed { keys?.give() }
     }
 
     private func end(_ id: String) {
