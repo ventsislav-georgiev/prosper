@@ -87,6 +87,10 @@ import XCTest
         return await registry.reply(to: try JSONSerialization.data(withJSONObject: line))
     }
 
+    /// #2953: the steps of one web.steps.
+    func steps(_ steps: [[String: Any]]) async throws -> ControlReply { try await send("web.steps", ["steps": steps]) }
+    func typing(_ args: [String: Any]) -> [String: Any] { ["type": args] }
+
     /// A block that shows `path`; its id.
     func open(_ path: String = "/page", from: String = "api", _ more: [String: Any] = [:], line: UInt = #line) async throws -> String {
         let reply = try await send("web.open", more.merging(["url": server.url(path)]) { a, _ in a }, from: from)
@@ -1049,10 +1053,6 @@ private extension ControlReply {
         XCTAssertEqual(wide.news?["truncated"], .bool(true))
         XCTAssertLessThanOrEqual(size, 16 * 1024)
         XCTAssertGreaterThan(size, 12 * 1024)
-
-        let few = try await r.send("web.snapshot", ["max": 2]), cut = try await r.send("web.click", ["ref": few.ref("Go")])
-        XCTAssertEqual(cut.told("added").count + cut.gone.count, 0, "the agent was not told of the rest: \(cut)")
-        XCTAssertEqual(cut.news?["truncated"], .bool(true))
     }
 
     /// No timer: a page that is not on screen has slow ones.
@@ -1129,6 +1129,11 @@ private extension ControlReply {
     func testChangesOnALargePage() async throws {
         let (r, view, seen) = try await opened(Self.live("p.textContent='Other '+(++N)", (0..<1900).map { "<p>Line \($0)</p>" }.joined()))
         XCTAssertTrue(seen.ok)
+        for _ in 0..<5 {
+            let start = ContinuousClock.now, few = try await r.send("web.snapshot"), long = ContinuousClock.now - start
+            XCTAssertEqual(few.nodes.count, 500)
+            print("#2953 cost: a snapshot with the default max \(long)")
+        }
         for _ in 0..<3 {
             let all = try await r.send("web.snapshot", ["max": 2000]), go = try all.ref("Go")
             XCTAssertGreaterThan(all.nodes.count, 1900)
@@ -1141,5 +1146,166 @@ private extension ControlReply {
             assertDone(try await r.send("web.click", ["ref": go]))
             print("#2839 cost: a click with changes \(long), without \(ContinuousClock.now - start)")
         }
+    }
+
+    // MARK: a page whose snapshot was cut (#2953)
+
+    func testChangesOnAPageWhoseSnapshotWasCut() async throws {
+        let go = """
+        if(++N==1){put('Fresh','button');p.textContent='Other';l550.textContent='Untold';l560.remove();document.body.append(Object.assign(document.createElement('p'),{id:'end',textContent:'Last'}))}
+        if(N==2){l551.remove();l552.textContent='Untold too'}
+        if(N==3)document.getElementById('end').textContent='Later';
+        """
+        let (r, _, seen) = try await opened(Self.live(go, (0..<600).map { "<p id=l\($0)>Line \($0)</p>" }.joined())), ref = try seen.ref("Go")
+        XCTAssertEqual(seen.nodes.count, 500)
+        XCTAssertEqual(seen["truncated"], .bool(true))
+        guard case .number(let number)? = seen["snapshot"] else { return XCTFail("\(seen)") }
+        assertRefused(try await r.send("web.click", ["ref": "s\(Int(number)):e501"]), "conflict")
+        let first = try await r.send("web.click", ["ref": ref])
+        XCTAssertEqual(first.told("added").map { $0["label"] ?? $0["text"] }, [.string("Fresh"), .string("Last")], "\(first)")
+        XCTAssertEqual(first.told("changed").compactMap { $0["text"] }, [.string("Other")], "\(first)")
+        XCTAssertEqual(first.gone, [])
+        XCTAssertEqual(first.news?["truncated"], .bool(false))
+        assertNothing(try await r.send("web.click", ["ref": ref]), "what the agent never got changes and goes")
+        // The next snapshot does not reach what `changes` told of.
+        let again = try await r.send("web.snapshot"), later = try await r.send("web.click", ["ref": again.ref("Go")])
+        XCTAssertFalse(again.nodes.contains { $0["text"] == .string("Last") })
+        XCTAssertEqual(later.told("changed").compactMap { $0["text"] }, [.string("Later")], "\(later)")
+        XCTAssertEqual(later.told("added").count + later.gone.count, 0, "\(later)")
+        XCTAssertEqual(later.news?["truncated"], .bool(false))
+    }
+
+    /// What moves up from below the 2000th node is old, and nobody can tell.
+    func testAPageThatIsNotReadToItsEndSaysSo() async throws {
+        let (r, _, seen) = try await opened(Self.live("q.remove();n.remove()", (0..<2100).map { "<p>Line \($0)</p>" }.joined()))
+        let quiet = try seen.ref("Quiet"), idle = try seen.ref("Idle"), reply = try await r.send("web.click", ["ref": seen.ref("Go")])
+        XCTAssertEqual(Set(reply.gone), [quiet, idle], "\(reply)")
+        XCTAssertEqual(reply.told("added").count + reply.told("changed").count, 0, "\(reply)")
+        XCTAssertEqual(reply.news?["truncated"], .bool(true))
+    }
+
+    // MARK: several steps (#2953)
+
+    private func assertStopped(_ reply: ControlReply, after steps: Int, _ code: String, _ words: String = "", sent: Int? = nil, line: UInt = #line) {
+        XCTAssertEqual(reply["done"], .bool(false), "\(reply)", line: line)
+        XCTAssertEqual(reply["steps"], .number(Double(steps)), "\(reply)", line: line)
+        guard case .object(let stop)? = reply["stopped"], case .string(let message)? = stop["message"] else { return XCTFail("\(reply)", line: line) }
+        XCTAssertEqual(stop["step"], .number(Double(steps + 1)), "\(reply)", line: line)
+        XCTAssertEqual(stop["code"], .string(code), "\(reply)", line: line)
+        XCTAssertEqual(stop["sent"], sent.map { .number(Double($0)) }, "\(reply)", line: line)
+        XCTAssertTrue(words.isEmpty || message.contains(words), "\(reply)", line: line)
+    }
+
+    func testSeveralStepsGiveOneAnswer() async throws {
+        let (r, view, seen) = try await opened()
+        let reply = try await r.steps([["type": ["ref": seen.ref("Name"), "text": "Ada"]], r.typing(["ref": seen.ref("Notes"), "text": "xy", "keys": true, "key": "tab"]),
+                                                            ["click": seen.ref("Greet")]])
+        assertDone(reply)
+        XCTAssertEqual(reply["steps"], .number(3))
+        XCTAssertTrue(reply["stopped"] == nil)
+        XCTAssertEqual(reply["loading"], .bool(false))
+        XCTAssertEqual(reply.news?["base"], seen["snapshot"], "compared with what was told before the call")
+        XCTAssertEqual(reply.told("added").compactMap { $0["text"] }, [.string("Hello Ada")], "\(reply)")
+        let values = reply.told("changed").compactMap { $0["value"] }
+        XCTAssertTrue(values.contains(.string("Ada")) && values.contains(.string("xy")), "\(reply)")
+        await has(view, "CLICKS", "1")
+        assertNothing(try await r.send("web.type", ["key": "escape"]), "it was told")
+    }
+
+    func testABadStepMeansThatNothingIsSent() async throws {
+        let (r, view, seen) = try await opened(), ref = try seen.ref("Notes"), greet = try seen.ref("Greet"), good: [String: Any] = ["click": greet]
+        let bad: [[String: Any]] = [[:], ["click": 5], ["press": greet], ["click": greet, "type": ["key": "tab"]], ["type": ["ref": ref]], ["type": ["ref": ref, "text": "a", "color": "red"]],
+                                    r.typing(["ref": ref, "text": 5]), ["type": ["key": "f1"]], ["type": ["text": "a"]], r.typing(["ref": ref, "text": String(repeating: "a", count: 4097), "keys": true])]
+        for step in bad { assertRefused(try await r.steps([good, good, step]), "invalid", "step 3") }
+        for count in [0, 21] { assertRefused(try await r.steps(Array(repeating: good, count: count)), "invalid", "1 to 20") }
+        await has(view, "LOG.length", "0")
+    }
+
+    func testAStepOnAReplacedElementStopsTheRest() async throws {
+        let (r, view, seen) = try await opened(Self.live("const c=n.cloneNode(true);n.replaceWith(c)")), go: [String: Any] = try ["click": seen.ref("Go")], idle = try seen.ref("Idle")
+        let reply = try await r.steps([go, ["click": idle], go])
+        assertStopped(reply, after: 1, "conflict", "replaced")
+        XCTAssertEqual(reply.gone, [idle], "\(reply)")
+        await has(view, "CLICKS", "1")
+        let first = try await r.steps([["click": idle], go]), single = try await r.send("web.click", ["ref": idle])
+        assertRefused(first, "conflict", "replaced")
+        XCTAssertEqual(first.error, single.error)
+        await has(view, "CLICKS", "1")
+    }
+
+    /// Also when nothing was told of the page, so that there is nothing to compare.
+    func testAStepThatOpensAnotherPageStopsTheRest() async throws {
+        for (path, isTold) in [("/two", true), ("/two", false), ("/never", true), ("/never", false)] {
+            let (r, view, seen) = try await opened(Self.live("", "<a id=a href=\(path)>Away</a>")), away: [String: Any] = try ["click": seen.ref("Away")]
+            if !isTold { r.commands.owners[r.id()]?.reader(of: view).tellsNew() }
+            let reply = try await r.steps([away, ["type": ["key": "tab"]]])
+            assertStopped(reply, after: 1, "gone", "another page")
+            XCTAssertEqual(reply["changes"], isTold ? .object(["newPage": .bool(true)]) : nil, "\(path) \(reply)")
+        }
+        let (r, _, seen) = try await opened(Self.live("", "<a id=a href=/two>Away</a>")), last = try await r.steps([["click": seen.ref("Away")]])
+        assertDone(last, "no step is left")
+        XCTAssertEqual(last["changes"], .object(["newPage": .bool(true)]), "\(last)")
+    }
+
+    func testAPageInMotionDoesNotStopTheStepsAndOneThatHangsDoes() async throws {
+        let (r, _, seen) = try await opened(Self.live("const c=new MessageChannel;c.port1.onmessage=()=>{p.textContent=++N;c.port2.postMessage(0)};c.port2.postMessage(0)"))
+        let reply = try await r.steps([["click": seen.ref("Go")], ["click": seen.ref("Idle")]])
+        assertDone(reply)
+        XCTAssertEqual(reply["steps"], .number(2))
+        XCTAssertEqual(reply.news?["settled"], .bool(false), "\(reply)")
+
+        let (s, view, told) = try await opened(Self.live("const e=Date.now()+2500;while(Date.now()<e);")), go: [String: Any] = try ["click": told.ref("Go")]
+        assertStopped(try await s.steps([go, go]), after: 1, "unresponsive")
+        await has(view, "CLICKS", "1")
+    }
+
+    func testWhatEndsTheStepsBetweenTwoOfThem() async throws {
+        for way in ["closed", "crashed", "caller"] {
+            let (r, view, seen) = try await opened(Self.live("p.textContent='Other'")), id = r.id(), go: [String: Any] = try ["click": seen.ref("Go")]
+            let call = Task { try await r.send("web.steps", ["steps": [go, go]]) }
+            r.commands.pause = { _ in
+                switch way {
+                case "closed": r.blocks.close(id)
+                case "crashed": view.guardian.webViewWebContentProcessDidTerminate(view)
+                default: call.cancel()
+                }
+            }
+            let reply = try await call.value
+            if way == "crashed" {
+                assertStopped(reply, after: 1, "gone", "crashed")
+                XCTAssertEqual(reply["changes"], .null, "\(reply)")
+            } else {
+                assertRefused(reply, "gone", way)
+                XCTAssertFalse("\(reply)".contains("Other"), way)
+            }
+            if way == "caller" { await has(view, "CLICKS", "1") }
+        }
+    }
+
+    func testTheTimeLimitStopsTheSteps() async throws {
+        // Over before the second step, and too short for its 200 keys.
+        for (passed, second) in [(60, ["key": "tab"]), (59, ["text": String(repeating: "k", count: 200), "keys": true])] as [(Int, [String: Any])] {
+            let (r, view, seen) = try await opened(), notes = try seen.ref("Notes")
+            var later = Duration.zero
+            r.commands.clock = { ContinuousClock.now + later }
+            r.commands.pause = { _ in later = .seconds(passed) }
+            let reply = try await r.steps([["click": seen.ref("Greet")], r.typing(second.merging(["ref": notes]) { a, _ in a })])
+            assertStopped(reply, after: 1, "deadline", "not begun")
+            await has(view, "LOG.filter(e=>e.endsWith('@ta')).length+ta.value.length", "0")
+        }
+        // Over in the middle of a text.
+        let (r, view, seen) = try await opened()
+        var later = Duration.zero
+        r.commands.clock = { ContinuousClock.now + later }
+        r.during = {
+            if later == .zero, await self.js(view, "ta.value.length") != "0" {
+                later = .seconds(60)
+                try? await Task.sleep(for: .seconds(1))   // ends with the step
+            }
+        }
+        let reply = try await r.steps([["click": seen.ref("Greet")], ["type": ["ref": seen.ref("Notes"), "text": String(repeating: "b", count: 450)]]])
+        assertStopped(reply, after: 1, "deadline", "ended", sent: 200)
+        XCTAssertTrue(reply.news != nil, "\(reply)")
+        await has(view, "ta.value.length", "200")
     }
 }

@@ -428,8 +428,9 @@ package enum WebReaderScript {
         return {nodes, els, said, runs, truncated: truncated || stopped};
       };
 
-      // #2839: what the agent was told of the page after a read: each node as text, without its ref and depth, with its
-      // element and the ref the agent has. Never sent anywhere but as `changes`, which holds only what the page shows now.
+      // #2839: what was on the page at a read, also what the agent was not told (#2953): each node as text, without its ref and
+      // depth, with its element and the ref the agent has, null for one it never got. Never sent anywhere but as `changes`,
+      // which holds only what the page shows now.
       const STATES = Symbol.for('told'), states = globalThis[STATES] ??= new Map();
       const keepRefs = els => {
         store.set(snapshot, els);
@@ -437,20 +438,11 @@ package enum WebReaderScript {
         for (const n of [...store.keys()].sort((a, b) => b - a).slice(4)) if (!refs.includes(n)) store.delete(n);
         for (const n of [...states.keys()]) if (n < snapshot && n !== since && n !== before) states.delete(n);
       };
-      const takeSnapshot = () => {
-        const {els, said, runs, truncated, ...read} = readPage(max), nodes = read.nodes.map((n, i) => ({ref: `s${snapshot}:e${i + 1}`, ...n}));
-        states.set(snapshot, {els, said, isPartial: truncated, items: els.map((el, i) => ({el, said: said[i], isRun: runs[i], ref: nodes[i].ref}))});
-        keepRefs(els);
-        return {snapshot, address: address(location.href), title: field(get(Document, 'title')(document)), nodes, truncated};
-      };
-
-      // What is other than in the state `since`, of which the agent got the first `sinceCount` nodes. What does not fit is not told,
-      // so the new state keeps the old node of it and it comes with the next changes.
-      const takeChanges = () => {
-        const from = states.get(since), last = states.get(before);
-        if (!from) return {isNew: true};   // another document
-        const now = readPage(2000), old = sinceCount === null ? from.items : from.items.slice(0, sinceCount);
-        const isPartial = from.isPartial || old.length < from.items.length;
+      // The state `since`. Of a snapshot the agent got only the first `sinceCount` nodes.
+      const oldItems = () => (states.get(since)?.items ?? []).map((o, i) =>
+        sinceCount !== null && i >= sinceCount && o.ref?.startsWith(`s${since}:`) ? {...o, ref: null} : o);
+      // For each node of the read `now` the one of `old` that it was, or null.
+      const paired = (now, old) => {
         const known = new Map(), used = new Set(), match = now.els.map(() => null);
         for (const o of old) known.has(o.el) ? known.get(o.el).push(o) : known.set(o.el, [o]);
         // An element can stand for several runs of text: those that say the same belong together, the rest by their order.
@@ -461,6 +453,25 @@ package enum WebReaderScript {
         });
         pair(true);
         pair(false);
+        return {match, used};
+      };
+      // The answer ends at `max` and the state does not, so that the next changes know what is new on the page (#2953).
+      const takeSnapshot = () => {
+        const now = readPage(2000), isCut = now.els.length > max, nodes = now.nodes.slice(0, max).map((n, i) => ({ref: `s${snapshot}:e${i + 1}`, ...n}));
+        // `changes` may have told of a node after the cut. The agent still has that ref, and the text it was told.
+        const {match} = isCut ? paired(now, oldItems()) : {};
+        const items = now.els.map((el, i) => i >= max && match[i]?.ref ? match[i] : {el, said: now.said[i], isRun: now.runs[i], ref: nodes[i]?.ref ?? null});
+        states.set(snapshot, {els: now.els, said: now.said, isPartial: now.truncated, items});
+        keepRefs(now.els.slice(0, max));
+        return {snapshot, address: address(location.href), title: field(get(Document, 'title')(document)), nodes, truncated: now.truncated || isCut};
+      };
+
+      // What is other than in the state `since`. What does not fit is not told, so the new state keeps the old node of it and it
+      // comes with the next changes. What the agent never got stays untold, also when it changes or goes.
+      const takeChanges = () => {
+        const from = states.get(since), last = states.get(before);
+        if (!from) return {isNew: true};   // another document
+        const now = readPage(2000), old = oldItems(), isPartial = from.isPartial, {match, used} = paired(now, old);
         let room = 60, bytes = 16 * 1024 - 256, truncated = now.truncated;   // the rest: the fields around the lists
         const fits = value => {
           const text = JSON.stringify(value), size = new TextEncoder().encode(text).length + text.split('/').length;   // Swift writes / as \/
@@ -473,7 +484,8 @@ package enum WebReaderScript {
         now.nodes.forEach((n, i) => {
           const o = match[i], el = now.els[i], said = now.said[i];
           if (o?.said === said) { items.push(o); return; }
-          // After the last node of a cut snapshot everything is new to the agent, but not to the page.
+          if (o && !o.ref) { items.push({...o, said}); return; }
+          // After the last node of a read that was cut nobody knows what is new.
           if (!o && isPartial && i > end) { truncated = true; return; }
           const node = {ref: `s${snapshot}:e${listed.length + 1}`, ...n};
           if (!fits(node)) { if (o) items.push(o); return; }
@@ -485,8 +497,8 @@ package enum WebReaderScript {
           if (used.has(o)) continue;
           // A read that was cut did not come to all that is there.
           const isUnread = now.truncated && chain(o.el).at(-1) === top(document);
-          if (isUnread || !fits(o.ref)) items.push(o);
-          else gone.push(o.ref);
+          if (isUnread) items.push(o);
+          else if (o.ref) fits(o.ref) ? gone.push(o.ref) : items.push(o);
         }
         states.set(snapshot, {els: now.els, said: now.said, isPartial, items});
         keepRefs(listed);

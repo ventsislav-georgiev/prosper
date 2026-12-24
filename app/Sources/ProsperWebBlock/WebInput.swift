@@ -88,7 +88,8 @@ enum WebStroke {
     private(set) var pressed = false
     /// The page answered the question of `upArrived`.
     private var lives = false
-    private var documents = 0, startDocuments = 0
+    private(set) var documents = 0
+    private var startDocuments = 0
     /// The person's own events in this view.
     private var events = 0, startEvents = 0, last: ContinuousClock.Instant?, held: Set<Int> = [], composing = false
     /// #2950: the left presses this document got, the agent's too, and how many of them its script told of.

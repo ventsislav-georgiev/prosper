@@ -7,7 +7,7 @@ final class WebBlockTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let files = ["WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebCommands.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
                                 "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
-                                "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebStrictCheck.swift"]
+                                "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebSteps.swift", "WebStrictCheck.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [

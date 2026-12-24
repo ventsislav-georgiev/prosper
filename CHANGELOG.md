@@ -26,6 +26,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: after Claude clicks or types on a page, it is told right away what changed there,
   so it need not read the whole page again. A click now also waits until the page has had it, so Claude no longer sees the
   page from before its own click. (#2839)
+- Agent Sessions, preview of a browser pane: Claude can now fill in a form in one go. One command carries up to 20 clicks and
+  texts, stops at the first surprise (another page, a replaced button, you taking the page) and says how far it got. On long
+  pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
 
 ## v2.211.0
 

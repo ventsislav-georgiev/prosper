@@ -1,0 +1,30 @@
+{
+  "entry": 2953,
+  "filter": "WebCommandsTests",
+  "mutants": [
+    {"name": "m1_a_cut_answer_counts_as_a_cut_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "isPartial: now.truncated, items}", "new": "isPartial: now.truncated || isCut, items}",
+     "expect": "killed", "filter": "WebCommandsTests/testChangesOnAPageWhoseSnapshotWasCut", "note": "a new node at the end would only be truncated: true"},
+    {"name": "m2_what_the_agent_never_got_is_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (o && !o.ref) { items.push({...o, said}); return; }\n", "new": "",
+     "expect": "killed", "filter": "WebCommandsTests/testChangesOnAPageWhoseSnapshotWasCut", "note": "an old node would be told as changed"},
+    {"name": "m3_a_snapshot_forgets_what_changes_told", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "i >= max && match[i]?.ref ? match[i] : {el,", "new": "{el,",
+     "expect": "killed", "filter": "WebCommandsTests/testChangesOnAPageWhoseSnapshotWasCut", "note": "a node whose ref the agent has would change without a word"},
+    {"name": "m4_no_look_between_two_steps", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "if count > 0 { try await self.look(page, since: document) }", "new": "",
+     "expect": "killed", "filter": "WebCommandsTests/testAStepThatOpensAnotherPageStopsTheRest", "note": "a key meant for this page would go to the next"},
+    {"name": "m5_a_stop_is_an_error", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "if count == 0, page.run.sent == nil { throw error }", "new": "throw error",
+     "expect": "killed", "filter": "WebCommandsTests/testAStepOnAReplacedElementStopsTheRest", "note": "the agent would do the first step again"},
+    {"name": "m6_a_text_that_does_not_fit_is_begun", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "if self.clock() + action.time >= end {", "new": "if self.clock() >= end {",
+     "expect": "killed", "filter": "WebCommandsTests/testTheTimeLimitStopsTheSteps", "note": "half a text would be left in the field"},
+    {"name": "m7_a_step_runs_on_when_the_time_is_over", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "                    return step.cancel()\n", "new": "                    return\n",
+     "expect": "killed", "filter": "WebCommandsTests/testTheTimeLimitStopsTheSteps", "note": "the command line would give up first and lose the answer"},
+    {"name": "m8_letters_of_an_ended_step_are_not_counted", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "case .interrupted(let sent), .unanswered(let sent): page.run.sent = (before ?? 0) + sent", "new": "case .interrupted, .unanswered: break",
+     "expect": "killed", "filter": "WebCommandsTests/testTheTimeLimitStopsTheSteps", "note": "the answer would not say that part of the text is in the field"}
+  ]
+}

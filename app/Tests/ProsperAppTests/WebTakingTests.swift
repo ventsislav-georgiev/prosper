@@ -57,6 +57,10 @@ import XCTest
         return await registry.reply(to: try JSONSerialization.data(withJSONObject: ["cmd": command, "args": args, "from": from] as [String: Any]))
     }
 
+    /// #2953: the steps of one web.steps.
+    func steps(_ steps: [[String: Any]]) async throws -> ControlReply { try await send("web.steps", ["steps": steps]) }
+    func typing(_ args: [String: Any]) -> [String: Any] { ["type": args] }
+
     func mouse(_ type: NSEvent.EventType, _ point: NSPoint, clicks: Int = 1) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: try view().convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1))
@@ -600,5 +604,51 @@ private extension ControlReply {
         let reply = try await r.send("web.click", ["ref": greet])
         XCTAssertEqual(reply.code, "gone", "\(reply)")
         XCTAssertFalse("\(reply)".contains("private"), "\(reply)")
+    }
+
+    // MARK: between and during the steps of one call (#2953)
+
+    func testTakenBetweenTwoSteps() async throws {
+        for back in [false, true] {
+            let r = try await opened(), view = try r.view(), seen = try await r.send("web.snapshot")
+            _ = await js(view, "b.onclick=()=>{CLICKS++;p.textContent='private words'}")
+            r.commands.pause = { _ in
+                try? r.takes()
+                if back { r.commands.giveBack(r.id) }
+            }
+            let reply = try await r.steps([["click": seen.ref("Greet")], ["type": ["ref": seen.ref("Notes"), "text": "no"]]])
+            XCTAssertEqual([reply["done"], reply["steps"], reply["taken"]], [.bool(false), .number(1), .bool(true)], "\(back) \(reply)")
+            guard case .object(let stop)? = reply["stopped"] else { XCTFail("\(reply)"); continue }
+            XCTAssertEqual([stop["step"], stop["code"], stop["sent"]], [.number(2), .string(back ? "conflict" : "busy"), nil], "\(reply)")
+            XCTAssertTrue(reply["changes"] == nil && !"\(reply)".contains("private"), "\(back) \(reply)")
+            let page = await js(view, "CLICKS+ta.value")
+            XCTAssertEqual(page, "1", "nothing after the click")
+        }
+    }
+
+    func testTakenInTheMiddleOfAStep() async throws {
+        let r = try await opened(), view = try r.view(), seen = try await r.send("web.snapshot")
+        r.during = {
+            let there = await self.js(view, "ta.value.length")
+            if there != "0", r.number == nil { try? r.takes() }
+        }
+        let reply = try await r.steps([["type": ["ref": seen.ref("Notes"), "text": "abc", "key": "enter"]], ["click": seen.ref("Greet")]])
+        XCTAssertEqual([reply["done"], reply["steps"], reply["taken"]], [.bool(false), .number(0), .bool(true)], "\(reply)")
+        guard case .object(let stop)? = reply["stopped"] else { return XCTFail("\(reply)") }
+        XCTAssertEqual([stop["step"], stop["code"], stop["sent"]], [.number(1), .string("interrupted"), .number(3)], "\(reply)")
+        XCTAssertTrue(reply["changes"] == nil, "\(reply)")
+        let page = await js(view, "CLICKS+ta.value")
+        XCTAssertEqual(page, "0abc")
+    }
+
+    func testSharingStopsBetweenTwoSteps() async throws {
+        let r = try await opened(persons: true)
+        r.commands.setShared(true, for: r.id)
+        let view = try r.view(), seen = try await r.send("web.snapshot"), greet: [String: Any] = ["click": seen.ref("Greet")]
+        r.commands.pause = { _ in r.commands.setShared(false, for: r.id) }
+        let reply = try await r.steps([greet, greet])
+        XCTAssertEqual(reply.code, "gone", "\(reply)")
+        let clicks = await js(view, "CLICKS")
+        XCTAssertEqual(clicks, "1")
     }
 }
