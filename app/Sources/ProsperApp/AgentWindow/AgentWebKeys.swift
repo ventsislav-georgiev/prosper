@@ -109,7 +109,8 @@ import ProsperWebBlock
     var isPages: Bool { held != nil || isQuiet }
 
     /// #2857: a text field or box of the window has the keyboard (a search, a name, the find bar); a text only to read does not count.
-    var fieldHasKeys: Bool { (window?.firstResponder as? NSTextView)?.isEditable == true }
+    var fieldHasKeys: Bool { typedField != nil }
+    var typedField: NSTextView? { (window?.firstResponder as? NSTextView).flatMap { $0.isEditable ? $0 : nil } }
 
     /// The window's first responder may be another one now.
     func moved() {

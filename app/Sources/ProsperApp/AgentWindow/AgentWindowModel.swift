@@ -2943,6 +2943,27 @@ final class AgentWindowModel: ObservableObject {
         return try keepingKeys(body)
     }
 
+    /// #2859: the person types in a field that goes when another layout is shown: a find bar or a rename in a header goes with
+    /// its pane, the X-ray drawer turns to another session, a layout's rename ends. The History filter and the group names (the
+    /// sidebar's), the New session form and the input box (#2857) stay.
+    var typesInPaneField: Bool {
+        guard let typed = webKeys?.typedField, !(typed is AgentComposerTextView), newSession == nil, newGroup == nil,
+              groupEdit.map({ $0.kind != .delete }) != true else { return false }
+        return (typed.delegate as? NSTextField)?.placeholderString != AgentHistoryFilterField.placeholder
+    }
+
+    /// #2859: an agent's pick of `id` would take that field away: the focused pane shows another session, or (all that ends a
+    /// layout's rename) another layout is shown, by lockedShowing's rule. An empty focused pane takes the pick, no field goes.
+    func pickEndsTyping(_ id: AgentSidebar.RowID) -> Bool {
+        guard typesInPaneField, let now = focusedTarget else { return false }
+        guard layoutRenaming != nil else { return wouldRetargetFocusedPane(id) }
+        let t = target(id)
+        return now != t && ((parked ?? layout).pane(showing: t) != nil) == (parked != nil)
+    }
+
+    /// #2859: the same for an agent's jump (nextNeedsYou): the layout has no pane with the next session, so another one is shown.
+    var jumpEndsTyping: Bool { typesInPaneField && nextNeedingYou().map { layout.pane(showing: target($0)) == nil } == true }
+
     /// #1538: a pick on a made layout (select). A session the layout shows: the browse rule on the layout (its pane focused; from the
     /// single-pane view, back to the layout as it was left). Any other: the single-pane view shows it, the layout parked
     /// (set before select's write, so its autosave saves nothing); already there, the view's own pane takes it.

@@ -41,6 +41,8 @@ enum ControlSessions {
     nonisolated static let agents = DCHControlSessions.agents   // #2738: sessions.new's, defined in the engine
     nonisolated static let layouts = ["side-by-side"]
     static let islandOff = "Agent Island is off: turn it on in Settings > Extensions"
+    /// #2859: never what is typed. Only an agent's command is refused, not its undo (the person's click).
+    static let fieldOpen = "the person types in a field of Agent Sessions that this change would close: try again when they are done"
     static let formOpen = "the New session form is open in Agent Sessions: finish or cancel it first"
 
     // MARK: - Lookup
@@ -161,6 +163,7 @@ enum ControlSessions {
         guard m.newSession == nil else { throw ControlError(formOpen) }
         let s = try session(name, in: st), before = m.selection
         guard !retargetsKeys(m, .live(s.key)) else { throw ControlError(keysInPane) }
+        guard !m.pickEndsTyping(.live(s.key)) else { throw ControlError(fieldOpen) }
         m.keepingKeys { m.select(.live(s.key)) }
         return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in
             // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
@@ -345,6 +348,7 @@ enum ControlSessions {
         let left = try session(try required(args, "left"), in: st), right = try session(try required(args, "right"), in: st)
         guard left.key != right.key else { throw ControlError("left and right are the same session") }
         guard AgentPaneLayout.splitsEnabled else { throw ControlError("split panes are off in this build") }
+        guard !m.typesInPaneField else { throw ControlError(fieldOpen) }
         // #2849: every step, the refusal's delete too: none may give a terminal the keys a page or another terminal had.
         let made = try m.keepingTypedKeys { try putSideBySide(left, right, in: m) }
         return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in

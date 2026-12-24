@@ -1,0 +1,18 @@
+{
+  "entry": 2859,
+  "filter": "AgentWebKeysTests",
+  "mutants": [
+    {"name": "m1_a_field_stops_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "return (typed.delegate as? NSTextField)?.placeholderString != AgentHistoryFilterField.placeholder", "new": "return false",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentCannotCloseTheFieldThePersonTypesIn", "note": "the find bar and the text in it go when an agent changes the layout"},
+    {"name": "m2_the_history_filter_stops_the_agent", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "return (typed.delegate as? NSTextField)?.placeholderString != AgentHistoryFilterField.placeholder", "new": "return true",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentLeavesAFieldThePersonTypesInAlone", "note": "a field that stays refuses the change"},
+    {"name": "m3_the_layout_being_renamed_can_be_deleted", "file": "app/Sources/ProsperApp/Control/ControlLayouts.swift",
+     "old": "[(m.parked ?? m.layout).id, m.layoutRenaming].contains(r.id)", "new": "(m.parked ?? m.layout).id == r.id",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentCannotDeleteTheLayoutThePersonRenames", "note": "the row goes with the name typed so far"},
+    {"name": "m4_a_pick_ends_a_layouts_rename", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "return now != t && ((parked ?? layout).pane(showing: t) != nil) == (parked != nil)", "new": "return false",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentCannotCloseTheFieldThePersonTypesIn", "note": "sessions.focus of a session outside the layout"}
+  ]
+}

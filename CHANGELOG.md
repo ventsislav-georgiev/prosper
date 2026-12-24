@@ -31,7 +31,8 @@ tag from the now-released section and put it on the new top draft.
 - When Claude starts a session or changes the layout while you type in the Agent Sessions window (a page, a terminal or
   the History search), your keyboard stays where it is. The new session opens in a pane beside yours, also when it takes
   minutes to start, and more sessions Claude starts open beside that one, so your pane gets smaller only once. A session
-  is only in the sidebar when there is no room for its pane. (#2852, #2857)
+  is only in the sidebar when there is no room for its pane. A layout change by Claude that would close a find bar, a rename
+  or an X-ray search you are typing in is refused, and Claude is told to try again later. (#2852, #2857, #2859)
 
 ## v2.209.0
 

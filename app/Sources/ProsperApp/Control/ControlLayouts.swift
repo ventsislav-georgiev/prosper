@@ -83,6 +83,7 @@ enum ControlLayouts {
             target = try find(id: id, name: name, in: m)
         }
         guard m.parked != nil || target.id != m.layout.id else { throw ControlError("\(target.name) is already the active layout") }
+        guard !m.typesInPaneField else { throw ControlError(ControlSessions.fieldOpen) }
         if let r = m.keepingTypedKeys({ m.switchLayout(target.id) }) { throw ControlError(message(r)) }
         return ControlChange(summary: "switch to \(target.name)", result: .string(target.id.uuidString), verb: "shown", object: "Layout \(target.name)",
                              undo: { [weak m] in _ = m?.keepingTypedKeys { m?.switchLayout(before) } })   // #2852
@@ -95,6 +96,7 @@ enum ControlLayouts {
     static func new(_ args: [String: ControlJSON]) throws -> ControlChange {
         let m = try openModel()
         if case .string(_)? = args["name"], ControlSessions.string(args, "name") == nil { throw ControlError("argument 'name' is empty") }
+        guard !m.typesInPaneField else { throw ControlError(ControlSessions.fieldOpen) }
         if let r = m.keepingTypedKeys({ m.newLayout() }) { throw ControlError(message(r)) }
         let made = m.layout.id
         if let n = ControlSessions.string(args, "name") { m.renameLayout(made, to: n) }
@@ -124,6 +126,8 @@ enum ControlLayouts {
     static func delete(_ args: [String: ControlJSON]) throws -> ControlChange {
         let m = try openModel()
         let r = try find(id: try ControlSessions.required(args, "id"), name: nil, in: m)
+        // #2859: the active layout or the one being renamed; the last one has a refusal of its own.
+        if [(m.parked ?? m.layout).id, m.layoutRenaming].contains(r.id), rows(m).count > 1, m.typesInPaneField { throw ControlError(ControlSessions.fieldOpen) }
         if let why = m.keepingTypedKeys({ m.deleteLayout(r.id) }) { throw ControlError(message(why)) }
         return ControlChange(summary: "\(r.name) (final: it cannot be undone)", result: .string(r.id.uuidString), verb: "deleted", object: "Layout \(r.name)", note: "Final: it cannot be undone")
     }

@@ -23,6 +23,7 @@ enum ControlNav {
         guard m.newSession == nil else { throw ControlError(ControlSessions.formOpen) }
         let layout = m.layout.id, pane = m.layout.focused, selection = m.selection
         guard m.nextNeedingYou() != nil else { throw ControlError(nobody) }
+        guard !m.jumpEndsTyping else { throw ControlError(ControlSessions.fieldOpen) }
         // n180: false here is the refused fall-through: no pane in any layout shows it, nothing changed.
         guard m.keepingKeys({ m.nextNeedsYou() }) else { throw ControlError(noPane) }
         var title = "a session"

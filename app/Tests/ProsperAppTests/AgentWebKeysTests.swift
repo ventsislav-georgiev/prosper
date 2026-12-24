@@ -30,6 +30,13 @@ import XCTest
         let center = AgentWebKeys.center, images = ControlSessions.storeImages
         restore.append { (AgentWebKeys.center, ControlSessions.storeImages) = (center, images) }
         AgentWebKeys.center = NotificationCenter()
+        let show = ControlSessions.showWindow, xray = (XrayPanels.dch, XrayPanels.run, XrayPanels.searchTab)
+        restore.append {
+            ControlSessions.showWindow = show
+            (XrayPanels.dch, XrayPanels.run, XrayPanels.searchTab) = xray
+            XrayPanels.shared.open = [:]
+        }
+        ControlSessions.showWindow = { [unowned self] in self.shown }
         ControlSessions.model = { [unowned self] in self.shown }
         ControlSessions.windowOpen = { [unowned self] in self.shown != nil }
         ControlSessions.islandStore = { [unowned self] in self.shown?.store }
@@ -1214,6 +1221,192 @@ import XCTest
         guard case .interrupted(let sent) = result else { return XCTFail("\(result)") }
         XCTAssertLessThan(sent, 6)
         await logged(r, "key x")
+    }
+
+    // MARK: - #2859: a field that would go with its pane
+
+    private enum PaneField: String, CaseIterable { case find, header, layout, filter, search }
+
+    /// Two layouts, `home` (api and its browser pane, or db's too) shown and `spare` (db); db needs the person.
+    private func twoLayouts(db: Bool = false) async throws -> (r: Rig, home: UUID, spare: UUID) {
+        let r = try await rig(db: db), home = r.m.layout.id
+        XCTAssertTrue(r.m.newLayout() == nil)
+        let spare = r.m.layout.id
+        r.m.select(.live(base.paneKey("db")))
+        XCTAssertTrue(r.m.switchLayout(home) == nil)
+        r.m.store?.sessions = [base.session("api", .idle, agent: "claude"), base.session("db", .blocked)]
+        let listed = await until { r.m.nextNeedingYou() == .live(self.base.paneKey("db")) }
+        XCTAssertTrue(listed)
+        XCTAssertEqual(r.m.layouts?.layouts.map(\.id), [home, spare])
+        return (r, home, spare)
+    }
+
+    private func fields(_ v: NSView) -> [NSTextField] { base.focusViews(v, NSTextField.self) }
+
+    /// The person types "hello" in the real field, "ell" is selected.
+    private func typeHello(in field: PaneField, _ r: Rig, line: UInt = #line) async throws -> NSTextView {
+        r.m.dropPendingFocus()
+        switch field {
+        case .find:
+            _ = try await enterTerminal(r, line: line)
+            r.m.terminal.openFind()
+        case .header:   // only the header of a pane that is shown alone has the field
+            if r.m.layout.zoomed == nil { XCTAssertTrue(r.win.performKeyEquivalent(with: key(r.win, 36, "\r", [.command, .shift])), line: line) }
+            r.m.openRenameField(AgentRenameEdit(key: base.paneKey("api"), text: ""))
+        case .layout:
+            r.m.beginLayoutRename(r.m.layout.id)
+        case .filter, .search:
+            XrayPanels.searchTab = { true }
+            XrayPanels.dch = XrayPanelTasksTests.gate([1, 78, 0])
+            XrayPanels.run = XrayPanelTasksTests.FakeRun().run
+            let p = XrayPanelModel(target: try XCTUnwrap(XrayTarget.of(r.m.selectedRow), line: line), tab: field == .filter ? .tasks : .search)
+            p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson(XrayPanelTasksTests.memory)))
+            p.finishOpen()
+            XrayPanels.shared.open[r.m.layout.focused] = p
+            let name = field == .filter ? "Filter" : "Search"
+            let there = await until { r.host.layoutSubtreeIfNeeded(); return self.fields(r.host).contains { $0.placeholderString == name } }
+            XCTAssertTrue(there, "\(field): \(fields(r.host).map { $0.placeholderString ?? "" })", line: line)
+            let f = try XCTUnwrap(fields(r.host).first { $0.placeholderString == name }, line: line)
+            XCTAssertTrue(r.win.makeFirstResponder(f), line: line)
+        }
+        let has = await until { r.host.layoutSubtreeIfNeeded(); return r.win.firstResponder is NSTextView }
+        XCTAssertTrue(has, "\(field): \(String(describing: r.win.firstResponder))", line: line)
+        let typed = try XCTUnwrap(r.win.firstResponder as? NSTextView, line: line)
+        typed.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await drawn(r)
+        typed.setSelectedRange(NSRange(location: 1, length: 3))
+        return typed
+    }
+
+    private func stays(_ typed: NSTextView, _ r: Rig, _ what: String, line: UInt = #line) async throws {
+        try await drawn(r)
+        XCTAssertTrue(r.win.firstResponder === typed, "\(what): \(String(describing: r.win.firstResponder))", line: line)
+        XCTAssertEqual(typed.string, "hello", what, line: line)
+        XCTAssertEqual(typed.selectedRange(), NSRange(location: 1, length: 3), what, line: line)
+    }
+
+    private static let sideBySide: [String: ControlJSON] = ["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]
+
+    /// Every command of an agent that would show another layout is refused in each of the fields, and nothing has changed.
+    func testAnAgentCannotCloseTheFieldThePersonTypesIn() async throws {
+        for field in PaneField.allCases {
+            let (r, home, spare) = try await twoLayouts(), typed = try await typeHello(in: field, r)
+            let before = (r.m.layout, r.m.layouts, r.m.layoutWrites, r.m.selection)
+            let commands: [(String, () throws -> Void)] = [
+                ("layout.set", { _ = try ControlSessions.setLayout(Self.sideBySide) }),
+                ("layouts.switch", { _ = try ControlLayouts.switchTo(["id": .string(spare.uuidString)]) }),
+                ("layouts.new", { _ = try ControlLayouts.new([:]) }),
+                ("layouts.delete", { _ = try ControlLayouts.delete(["id": .string(home.uuidString)]) }),
+                ("sessions.focus", { _ = try ControlSessions.focus(["name": .string("db")]) }),
+                ("window.nextNeedsYou", { _ = try ControlNav.nextNeedsYou() }),
+            ]
+            for (name, run) in commands {
+                let what = "\(field), \(name)"
+                XCTAssertThrowsError(try run(), what) { XCTAssertEqual(($0 as? ControlError)?.message, ControlSessions.fieldOpen, what) }
+                XCTAssertEqual(r.m.layout, before.0, what)
+                XCTAssertTrue(r.m.layouts == before.1, what)
+                XCTAssertEqual(r.m.layoutWrites, before.2, what)
+                XCTAssertEqual(r.m.selection, before.3, what)
+            }
+            try await stays(typed, r, "\(field)")
+        }
+    }
+
+    /// The row of another layout has the field: its delete is refused, the delete of a third one is not.
+    func testAnAgentCannotDeleteTheLayoutThePersonRenames() async throws {
+        let (r, home, spare) = try await twoLayouts()
+        XCTAssertTrue(r.m.newLayout() == nil)
+        let third = r.m.layout.id
+        XCTAssertTrue(r.m.switchLayout(home) == nil)
+        r.m.dropPendingFocus()
+        r.m.beginLayoutRename(spare)
+        let has = await until { r.host.layoutSubtreeIfNeeded(); return r.win.firstResponder is NSTextView }
+        XCTAssertTrue(has, "\(String(describing: r.win.firstResponder))")
+        XCTAssertThrowsError(try ControlLayouts.delete(["id": .string(spare.uuidString)])) {
+            XCTAssertEqual(($0 as? ControlError)?.message, ControlSessions.fieldOpen)
+        }
+        XCTAssertEqual(r.m.layoutRenaming, spare)
+        _ = try ControlLayouts.delete(["id": .string(third.uuidString)])
+        try await drawn(r)
+        XCTAssertEqual(r.m.layouts?.layouts.map(\.id), [home, spare])
+        XCTAssertEqual(r.m.layoutRenaming, spare)
+        XCTAssertTrue(r.win.firstResponder is NSTextView, "\(String(describing: r.win.firstResponder))")
+    }
+
+    /// The pane stays: the change goes through, and the field keeps the keyboard, its text and the selection.
+    func testAnAgentsChangeThatKeepsThePaneLeavesTheField() async throws {
+        for field in [PaneField.find, .layout] {
+            let (r, home, spare) = try await twoLayouts(db: true), spawns = startable(r), typed = try await typeHello(in: field, r)
+            _ = try ControlLayouts.rename(["id": .string(spare.uuidString), "name": .string("other")])
+            try await stays(typed, r, "\(field), layouts.rename")
+            try land("web", r, spawns)
+            XCTAssertEqual(r.m.layout.order.count, 4, "\(field)")
+            try await stays(typed, r, "\(field), sessions.new")
+            _ = try ControlSessions.focus(["name": .string("db")])
+            XCTAssertEqual(r.m.focusedTarget, base.paneTarget("db"), "\(field)")
+            try await stays(typed, r, "\(field), sessions.focus")
+            _ = try ControlLayouts.delete(["id": .string(spare.uuidString)])
+            XCTAssertEqual(r.m.layouts?.layouts.map(\.id), [home], "\(field)")
+            try await stays(typed, r, "\(field), layouts.delete of another one")
+        }
+    }
+
+    /// An open field without the keyboard: nobody types, so the layout changes as before.
+    func testAnOpenFieldWithoutTheKeyboardStopsNoAgent() async throws {
+        for field in [PaneField.find, .search] {
+            let (r, home, _) = try await twoLayouts()
+            _ = try await typeHello(in: field, r)
+            XCTAssertTrue(r.win.makeFirstResponder(r.terminal))
+            r.m.paneArea = AgentWindowD1Tests.wideArea
+            _ = try ControlSessions.setLayout(Self.sideBySide)
+            XCTAssertNotEqual(r.m.layout.id, home, "\(field)")
+        }
+    }
+
+    /// The person's click on Undo is never refused, although the field goes.
+    func testTheUndoOfAnAgentsLayoutIsNeverRefused() async throws {
+        for field in [PaneField.find, .layout] {
+            let (r, home, spare) = try await twoLayouts()
+            let undos: [(String, () throws -> ControlChange)] = [
+                ("layout.set", { try ControlSessions.setLayout(Self.sideBySide) }),
+                ("layouts.switch", { try ControlLayouts.switchTo(["id": .string(spare.uuidString)]) }),
+            ]
+            for (name, run) in undos {
+                r.m.paneArea = AgentWindowD1Tests.wideArea
+                let change = try run()
+                _ = try await typeHello(in: field, r)
+                XCTAssertTrue(r.m.typesInPaneField, "\(field), \(name)")
+                change.undo?()
+                XCTAssertEqual(r.m.layout.id, home, "\(field), \(name)")
+                let gone = await until { r.host.layoutSubtreeIfNeeded(); return !r.m.typesInPaneField }
+                XCTAssertTrue(gone, "\(field), \(name): \(String(describing: r.win.firstResponder))")
+            }
+        }
+    }
+
+    /// The fields that stay through a layout change: a group's name, a new group's, the New session form's.
+    func testTheSidebarsAndTheFormsFieldsStopNoAgent() async throws {
+        let r = try await rig()
+        _ = startable(r)
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        r.host.addSubview(tv)
+        r.m.dropPendingFocus()
+        func typing() -> Bool { r.win.makeFirstResponder(tv) && r.m.typesInPaneField }
+        XCTAssertTrue(typing())
+        r.m.storedGroups = { [SessionGroup(id: "g1", name: "work", pattern: "")] }
+        r.m.beginGroupEdit(.delete, name: "work")
+        XCTAssertTrue(typing(), "a question, no field")
+        r.m.beginGroupEdit(.rename, name: "work")
+        XCTAssertFalse(typing())
+        r.m.groupEdit.map { r.m.answerGroupEdit($0, nil) }
+        XCTAssertTrue(typing())
+        r.m.newGroup = .init()
+        XCTAssertFalse(typing())
+        r.m.newGroup = nil
+        XCTAssertTrue(typing())
+        r.m.openNewSession()
+        XCTAssertTrue(r.m.newSession != nil)
+        XCTAssertFalse(typing())
     }
 
     // MARK: - The only layout is a browser pane alone
