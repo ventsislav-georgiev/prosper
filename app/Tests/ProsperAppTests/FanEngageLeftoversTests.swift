@@ -9,8 +9,9 @@ final class FanEngageLeftoversTests: XCTestCase {
     private func withFanState(_ body: () async throws -> Void) async rethrows {
         let manual = Preferences.fanManualEnabled, targets = Preferences.fanTargets
         let refused = FanControlHelper.lastRefusedFan, ceiling = FanControlHelper.laterEngageCeiling
-        let registration = LidSleepHelper.registration, present = HelperApproval.present
+        let registration = LidSleepHelper.registration, present = HelperApproval.present, lidClosed = LidSleepHelper.system.lidClosed
         defer {
+            LidSleepHelper.system.lidClosed = lidClosed
             Preferences.fanManualEnabled = manual; Preferences.fanTargets = targets
             FanControlHelper.lastRefusedFan = refused; FanControlHelper.laterEngageCeiling = ceiling
             LidSleepHelper.registration = registration; HelperApproval.present = present
@@ -22,6 +23,7 @@ final class FanEngageLeftoversTests: XCTestCase {
         FanControlHelper.lastRefusedFan = nil   // engageOrder: fan 0 first, fan 1 later
         Preferences.fanManualEnabled = false
         Preferences.fanTargets = [9: 1]
+        LidSleepHelper.system.lidClosed = { false }   // #2871: no modal behind a closed lid, so the check below needs an open one
         HelperApproval.present = { _ in XCTFail("a modal was presented") }
         try await body()
         await FanControlHelper.resetAll(teardown: true)   // no connection: no call, timer dropped
