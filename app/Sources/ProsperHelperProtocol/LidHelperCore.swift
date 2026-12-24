@@ -2,9 +2,11 @@ import Foundation
 
 /// Pure, dependency-free state machine behind the lid-sleep daemon. No threading,
 /// no XPC, no process control: the daemon serializes every call on its private
-/// queue and injects `apply` (the privileged `pmset` toggle) and `onIdle` (process
-/// exit). Pulled out of the executable target precisely so the safety-critical
-/// rule — NEVER leave the lid wedged awake when the last client drops or crashes —
+/// queue and injects `apply` (the privileged `pmset` toggle), `onIdle` (process
+/// exit) and the clock, power source and timer of the grace. Pulled out of the
+/// executable target precisely so the safety-critical rule — never awake for good
+/// without an owner: when the last client drops or crashes, or the daemon itself
+/// restarts, the value stays for a bounded grace (`graceCheck`) and then goes back —
 /// is unit-testable without root or launchd.
 ///
 /// Not thread-safe by design; the caller owns serialization.
@@ -25,12 +27,12 @@ public final class LidHelperCore {
     /// Whether the lid (clamshell) sleep override source is currently held.
     public private(set) var overrideOn = false
     /// Whether the remote-session keep-awake source is currently held. Independent
-    /// of `overrideOn`; the effective `disablesleep` is the OR of the two.
+    /// of `overrideOn`; the effective `disablesleep` is the OR of these two and the grace.
     public private(set) var remoteHoldOn = false
     /// Whether the current remote hold is STICKY — set by a remote-wake promote.
     /// A sticky hold must survive the heartbeat TTL expiry AND a session-idle soft
     /// release (`setRemoteHold(false)`); it ends only on a hard release — the user
-    /// opening the lid (`clearRemoteHold`), an explicit sleep (`reclaimAtStartup`) —
+    /// opening the lid (`clearRemoteHold`), an explicit sleep (`releaseAll`) —
     /// or a demote to TTL-governed (`demoteStickyHold`, when remote-wake itself is
     /// disarmed). This is the rule "once the Mac is woken remotely it stays awake
     /// until the user explicitly sleeps it".
@@ -48,24 +50,78 @@ public final class LidHelperCore {
     /// is the fail-safe that lets the Mac sleep when Prosper dies.
     public static let remoteHoldTTLSeconds = 120
 
+    /// #2872, the third holder: when the current grace began, nil while none runs. It
+    /// keeps the value at 1 across an app update or a daemon restart, where a moment at
+    /// 0 lets a Mac with a closed lid sleep and nobody away from it can wake it. It
+    /// begins when the last client goes with the lid override on, or when the daemon
+    /// starts and finds 1. Only `setOverride` and `releaseAll` end it early: a client
+    /// that merely connects, or a remote-session or fan call, claims nothing.
+    private var graceBegan: ContinuousClock.Instant?
+    public var graceOn: Bool { graceBegan != nil }
+    /// The grace is checked this often. On battery (or an unreadable power source) the
+    /// first check ends it.
+    public static let graceCheckSeconds = 120
+    /// On mains power it goes on this long: time to repair a failed update.
+    public static let graceMainsSeconds = 4 * 3600
+    private let now: () -> ContinuousClock.Instant
+    private let onMains: () -> Bool
+    /// true: call `graceCheck` once, `graceCheckSeconds` from now. false: drop that call.
+    private let graceTimer: (Bool) -> Void
+
     public init(apply: @escaping (Bool) -> Bool,
                 read: @escaping () -> Bool? = { nil },
+                now: @escaping () -> ContinuousClock.Instant = { .now },
+                onMains: @escaping () -> Bool = { false },
+                graceTimer: @escaping (Bool) -> Void = { _ in },
                 onIdle: @escaping () -> Void) {
         self.apply = apply
         self.read = read
+        self.now = now
+        self.onMains = onMains
+        self.graceTimer = graceTimer
         self.onIdle = onIdle
     }
 
-    /// Push the OR of both sources to pmset. Both the lid override and the remote-
-    /// session hold disable sleep; sleep is only re-enabled when NEITHER holds. The
-    /// caller commits a source's flag only on a successful apply. Skips the spawn
-    /// when the system already holds the wanted value (#767: the 10 s heartbeat
-    /// spawned a root pmset every beat).
+    /// Push the OR of the three holders to pmset: the lid override, the remote-session
+    /// hold and the grace. Sleep is only re-enabled when NONE holds. The caller commits
+    /// a source's flag only on a successful apply. Skips the spawn when the system
+    /// already holds the wanted value (#767: the 10 s heartbeat spawned a root pmset
+    /// every beat).
     @discardableResult
-    private func applyEffective(lid: Bool, remote: Bool) -> Bool {
-        let want = lid || remote
+    private func applyEffective(lid: Bool, remote: Bool, grace: Bool) -> Bool {
+        let want = lid || remote || grace
         if read() == want { return true }
         return apply(want)
+    }
+
+    private func beginGrace() {
+        graceBegan = now()
+        graceTimer(true)
+    }
+
+    private func endGrace() {
+        guard graceOn else { return }
+        graceBegan = nil
+        graceTimer(false)
+    }
+
+    /// The grace's timer fired. Goes on while the Mac is on mains power and
+    /// `graceMainsSeconds` have not passed; otherwise ends, and the value goes to 0
+    /// unless the remote hold still wants it. A failed pmset keeps the grace and is
+    /// tried again at the next check, or the Mac would stay awake with no owner.
+    /// Returns true when it ended with no client → caller arms idle-exit.
+    public func graceCheck() -> Bool {
+        guard let began = graceBegan else { return false }
+        if onMains(), now() - began < .seconds(Self.graceMainsSeconds) {
+            graceTimer(true)
+            return false
+        }
+        guard applyEffective(lid: overrideOn, remote: remoteHoldOn, grace: false) else {
+            graceTimer(true)
+            return false
+        }
+        endGrace()
+        return connections == 0
     }
 
     /// A client connected. Caller must cancel any pending idle-exit timer.
@@ -73,8 +129,9 @@ public final class LidHelperCore {
         openConnections.insert(id)
     }
 
-    /// A client disconnected (clean OR crash). Releases the LID override when the
-    /// last client drops so a crashed app never leaves the lid wedged disabled. The
+    /// A client disconnected (clean OR crash). When the last client drops, the LID
+    /// override passes to the grace: the value stays for an app that comes back (an
+    /// update), and a crashed app still never leaves the lid wedged disabled. The
     /// remote-session hold is NOT touched here — it isn't tied to a client (the
     /// daemon is resident with zero clients during the poll loop) and has its own
     /// timed expiry. Returns true when no clients remain → caller arms idle-exit.
@@ -85,30 +142,43 @@ public final class LidHelperCore {
         guard openConnections.remove(id) != nil else { return false }
         guard openConnections.isEmpty else { return false }
         if overrideOn {
-            _ = applyEffective(lid: false, remote: remoteHoldOn)
             overrideOn = false
+            beginGrace()
         }
         return true
     }
 
-    /// Force BOTH sources OFF at daemon cold-start, self-healing a value left stuck
-    /// by an unclean kill. Safe by invariant: a valid lid override always holds a
-    /// live connection (keeps the daemon alive), and the remote hold's expiry never
-    /// outlives a process restart — so a cold start can only find stale values, and
-    /// a client/heartbeat that still wants them on re-asserts.
+    /// Daemon cold-start: no source is held yet. A value of 1 was left by a killed or
+    /// replaced daemon, whose client may be on its way back, so it gets the grace and
+    /// then goes to 0 unless claimed. Any other value, or an unreadable one, is forced
+    /// to 0 at once.
     public func reclaimAtStartup() {
-        _ = applyEffective(lid: false, remote: false)
         overrideOn = false
         remoteHoldOn = false
         remoteHoldSticky = false
+        if read() == true { beginGrace(); return }
+        _ = applyEffective(lid: false, remote: false, grace: false)
+    }
+
+    /// Explicit "sleep now": every holder OFF at once, the grace included.
+    public func releaseAll() {
+        let ok = applyEffective(lid: false, remote: false, grace: false)
+        overrideOn = false
+        remoteHoldOn = false
+        remoteHoldSticky = false
+        if ok { endGrace() }   // after a failed pmset its timer tries again
     }
 
     /// Apply the lid override on explicit request. Tracks state only when the
-    /// privileged op reports success. Returns whether it took effect.
+    /// privileged op reports success. Returns whether it took effect. Either way it
+    /// ends the grace: on, the client owns the value again; off acts at once.
     @discardableResult
     public func setOverride(_ on: Bool) -> Bool {
-        let ok = applyEffective(lid: on, remote: remoteHoldOn)
-        if ok { overrideOn = on }
+        let ok = applyEffective(lid: on, remote: remoteHoldOn, grace: false)
+        if ok {
+            overrideOn = on
+            endGrace()
+        }
         return ok
     }
 
@@ -121,18 +191,18 @@ public final class LidHelperCore {
     @discardableResult
     public func setRemoteHold(_ on: Bool) -> Bool {
         if !on && remoteHoldSticky { return true }   // soft release ignored while sticky
-        let ok = applyEffective(lid: overrideOn, remote: on)
+        let ok = applyEffective(lid: overrideOn, remote: on, grace: graceOn)
         if ok { remoteHoldOn = on }
         return ok
     }
 
     /// Hold sleep open STICKILY for a remote-wake-promoted session. Unlike
     /// `setRemoteHold(true)` this persists past the heartbeat TTL and a session-idle
-    /// soft release — only `clearRemoteHold` (lid opened) or `reclaimAtStartup`
+    /// soft release — only `clearRemoteHold` (lid opened) or `releaseAll`
     /// (explicit sleep) releases it. Tracks state only on a successful apply.
     @discardableResult
     public func promoteRemoteHold() -> Bool {
-        let ok = applyEffective(lid: overrideOn, remote: true)
+        let ok = applyEffective(lid: overrideOn, remote: true, grace: graceOn)
         if ok { remoteHoldOn = true; remoteHoldSticky = true }
         return ok
     }
@@ -150,19 +220,22 @@ public final class LidHelperCore {
 
     /// Hard release of the remote-session hold regardless of stickiness — the lid
     /// was opened (the user is physically present), so the clamshell keep-awake is
-    /// meaningless and must reset. Leaves the lid override untouched (OR semantics).
+    /// meaningless and must reset. Leaves the lid override and the grace untouched
+    /// (OR semantics).
     @discardableResult
     public func clearRemoteHold() -> Bool {
         remoteHoldSticky = false
-        let ok = applyEffective(lid: overrideOn, remote: false)
+        let ok = applyEffective(lid: overrideOn, remote: false, grace: graceOn)
         if ok { remoteHoldOn = false }
         return ok
     }
 
     /// Idle-exit timer fired: exit via `onIdle` only if no client reconnected in
     /// the window. A late reconnect leaves `connections > 0` and we stay alive.
+    /// Never during the grace: only this process can end it. Its end arms the
+    /// idle-exit again (`graceCheck`).
     public func idleFired() {
-        guard connections == 0 else { return }
+        guard connections == 0, !graceOn else { return }
         // The daemon only reaches here with NO clients and (per its resident guard)
         // NO remote-wake session live. A `remoteHoldOn` still set is therefore
         // ORPHANED — once we exit, `disablesleep=1` outlives the daemon with nothing
@@ -170,7 +243,7 @@ public final class LidHelperCore {
         // won't relaunch us to `reclaimAtStartup`. So the Mac would stay awake
         // forever, mislabeled "held by a remote session". Clear it before exiting.
         if remoteHoldOn {
-            _ = applyEffective(lid: false, remote: false)
+            _ = applyEffective(lid: false, remote: false, grace: false)
             remoteHoldOn = false
             remoteHoldSticky = false
         }

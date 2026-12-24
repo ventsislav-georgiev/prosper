@@ -2,8 +2,9 @@ import XCTest
 @testable import ProsperHelperProtocol
 
 /// Covers the safety-critical daemon logic without root/launchd: the override is
-/// reset when the last client drops (crash safety), idle-exit fires only when no
-/// client remains, and `setOverride` tracks state only on a successful apply.
+/// given up when the last client drops (crash safety; the grace it passes to is in
+/// LidGraceTests), idle-exit fires only when no client remains, and `setOverride`
+/// tracks state only on a successful apply.
 final class LidHelperCoreTests: XCTestCase {
 
     /// Records every `apply(_:)` call and lets a test force success/failure.
@@ -25,7 +26,7 @@ final class LidHelperCoreTests: XCTestCase {
     private var a: ObjectIdentifier { ObjectIdentifier(tokA) }
     private var b: ObjectIdentifier { ObjectIdentifier(tokB) }
 
-    func testLastCloseWhileOnResetsOverride() {
+    func testLastCloseWhileOnPassesTheOverrideToTheGrace() {
         let spy = Spy()
         let core = make(spy)
         core.connectionOpened(a)
@@ -34,7 +35,9 @@ final class LidHelperCoreTests: XCTestCase {
 
         XCTAssertTrue(core.connectionClosed(a))          // last client → arm idle
         XCTAssertFalse(core.overrideOn)                 // override cleared
-        XCTAssertEqual(spy.calls, [true, false])        // applied on, then off
+        XCTAssertEqual(spy.calls, [true])               // the value stays…
+        XCTAssertTrue(core.graceCheck())
+        XCTAssertEqual(spy.calls, [true, false])        // …until the grace is over
     }
 
     func testLastCloseWhileOffDoesNotApply() {
@@ -120,8 +123,10 @@ final class LidHelperCoreTests: XCTestCase {
         XCTAssertTrue(core.overrideOn)                  // override survives
         XCTAssertEqual(spy.calls, [true])               // sleep never re-enabled
 
-        XCTAssertTrue(core.connectionClosed(b))         // real last close still resets
+        XCTAssertTrue(core.connectionClosed(b))         // real last close still gives it up
         XCTAssertFalse(core.overrideOn)
+        XCTAssertTrue(core.graceOn)
+        XCTAssertTrue(core.graceCheck())
         XCTAssertEqual(spy.calls, [true, false])
     }
 
@@ -146,9 +151,8 @@ final class LidHelperCoreTests: XCTestCase {
         XCTAssertTrue(core.connectionClosed(a))          // last lid client drops
         XCTAssertFalse(core.overrideOn)                 // lid override cleared
         XCTAssertTrue(core.remoteHoldOn)                // remote hold untouched
-        // connectionClosed re-applies OR(false, true)=true, not false → Mac stays awake.
-        XCTAssertEqual(spy.calls, [true, true, true])
-        XCTAssertEqual(spy.calls.last, true)
+        XCTAssertTrue(core.graceCheck())                // the grace ends: OR(false, true) = true
+        XCTAssertEqual(spy.calls, [true, true, true])   // never false → Mac stays awake
     }
 
     func testReleasingOneSourceKeepsOtherHeld() {
@@ -163,11 +167,11 @@ final class LidHelperCoreTests: XCTestCase {
         XCTAssertEqual(spy.calls.last, true)            // never re-enabled sleep
     }
 
-    func testReclaimAtStartupClearsRemoteHold() {
+    func testReleaseAllClearsRemoteHold() {
         let spy = Spy()
         let core = make(spy)
         _ = core.setRemoteHold(true)
-        core.reclaimAtStartup()
+        core.releaseAll()
         XCTAssertFalse(core.remoteHoldOn)
         XCTAssertFalse(core.overrideOn)
         XCTAssertEqual(spy.calls.last, false)
@@ -212,11 +216,11 @@ final class LidHelperCoreTests: XCTestCase {
         XCTAssertEqual(spy.calls.last, true)            // sleep never re-enabled
     }
 
-    func testReclaimClearsStickyHold() {
+    func testReleaseAllClearsStickyHold() {
         let spy = Spy()
         let core = make(spy)
         _ = core.promoteRemoteHold()
-        core.reclaimAtStartup()                         // explicit sleep path
+        core.releaseAll()                               // explicit sleep path
         XCTAssertFalse(core.remoteHoldSticky)
         XCTAssertFalse(core.remoteHoldOn)
         XCTAssertEqual(spy.calls.last, false)

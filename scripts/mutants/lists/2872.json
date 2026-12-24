@@ -1,0 +1,22 @@
+{
+ "entry": 2872,
+ "filter": "LidGraceTests",
+ "mutants": [
+  {"name": "start-forces-zero", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "        if read() == true { beginGrace(); return }\n", "new": "", "expect": "killed"},
+  {"name": "last-close-without-grace", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "            overrideOn = false\n            beginGrace()\n", "new": "            overrideOn = false\n", "expect": "killed"},
+  {"name": "remote-release-ignores-the-grace", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "remote: on, grace: graceOn)", "new": "remote: on, grace: false)", "expect": "killed"},
+  {"name": "lid-open-ignores-the-grace", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "remote: false, grace: graceOn)", "new": "remote: false, grace: false)", "expect": "killed"},
+  {"name": "battery-goes-on", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "        if onMains(), now() - began", "new": "        if now() - began", "expect": "killed"},
+  {"name": "idle-exit-in-the-grace", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "        guard connections == 0, !graceOn else { return }", "new": "        guard connections == 0 else { return }", "expect": "killed"},
+  {"name": "off-leaves-the-grace", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "            overrideOn = on\n            endGrace()\n", "new": "            overrideOn = on\n", "expect": "killed"},
+  {"name": "failed-end-forgets-the-value", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "remote: remoteHoldOn, grace: false) else {\n            graceTimer(true)\n", "new": "remote: remoteHoldOn, grace: false) else {\n            endGrace()\n", "expect": "killed"}
+ ]
+}

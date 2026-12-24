@@ -7,8 +7,9 @@ import SMCKit
 // first XPC message. Its ONLY job is `pmset -a disablesleep 0/1`, which needs
 // root — that root requirement is the whole reason the daemon exists (it removes
 // the old sudoers hack). It holds no model, no UI, no timers beyond a short
-// idle-exit; resident memory is a few hundred KB and it exits entirely when no
-// client is connected.
+// idle-exit and the grace that keeps the value across an app update or its own
+// restart (LidHelperCore.graceCheck); resident memory is a few hundred KB and it
+// exits entirely when no client is connected and no grace runs.
 
 // Code-signing requirement the connecting client MUST satisfy before this root
 // daemon will touch a system power setting. Pins to Prosper's bundle id + Team
@@ -42,7 +43,14 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     private var idleTimer: DispatchSourceTimer?
     // Auto-expiry for the remote-session keep-awake hold (see remoteHoldTTLSeconds).
     private var remoteHoldTimer: DispatchSourceTimer?
-    private let core = LidHelperCore(apply: Helper.applyPmset, read: Helper.readDisableSleep, onIdle: { exit(0) })
+    // The next check of the grace (#2872, rules in LidHelperCore.graceCheck).
+    private var graceTimer: DispatchSourceTimer?
+    // lazy for `self` in the grace's timer. First touched in reclaimAtStartup, on `q`
+    // like every later use.
+    private lazy var core = LidHelperCore(apply: Helper.applyPmset, read: Helper.readDisableSleep,
+                                          onMains: RemoteWakeObserver.onAC,
+                                          graceTimer: { [weak self] in self?.setGraceTimer_locked($0) },
+                                          onIdle: { exit(0) })
     // Remote-wake lives in its own observer with its own state machine — zero
     // shared mutable state with `core` (the only coupling is the idle-exit guard
     // below, which keeps the daemon resident while remote-wake is armed). Uses the
@@ -88,8 +96,9 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     }
 
     private func connectionClosed(_ cid: ObjectIdentifier) {
-        // App quit or crashed — core resets the lid override here so the lid is NEVER
-        // left wedged awake; arm the idle exit once no client remains. The core
+        // App quit, crashed or is being updated — core passes the lid override to the
+        // grace here, so the lid is never left wedged awake for good; arm the idle exit
+        // once no client remains (it waits for the grace). The core
         // dedupes by identity (interruption + invalidation both fire for one drop).
         q.async {
             if self.core.connectionClosed(cid) { self.armIdleExit_locked() }
@@ -296,13 +305,13 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
 
     func sleepNow(withReply reply: @escaping (Bool) -> Void) {
         // Explicit user "sleep now". Force EVERY disablesleep writer off first
-        // (reclaim = lid override + remote hold → pmset disablesleep 0, synchronous
+        // (lid override + remote hold + grace → pmset disablesleep 0, synchronous
         // waitUntilExit) so the sleep below actually sticks instead of dropping only
         // the display, THEN issue the immediate sleep. Both run as root on `q`, in
         // order — no app-side XPC race can leave a hold dangling.
         q.async {
             self.cancelRemoteHoldExpiry_locked()
-            self.core.reclaimAtStartup()
+            self.core.releaseAll()
             let ok = Helper.sleepNowPmset()
             dtrace("sleepNow: writers cleared, pmset sleepnow ok=\(ok)")
             reply(ok)
@@ -341,7 +350,7 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
         // sleep / lid-open can drop it.
         // ponytail: no expiry → a clamshell Mac woken and then abandoned (app gone,
         // never slept, lid never opened) stays awake until the next explicit sleep or a
-        // daemon restart (reclaimAtStartup clears it). By design — the user owns this
+        // daemon restart (after its grace). By design — the user owns this
         // trade. Backstops: the remote-wake battery floor gates whether a promote
         // happens at all, and opening the lid releases it.
         let ok = core.promoteRemoteHold()
@@ -369,6 +378,23 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
         remoteHoldTimer = nil
     }
 
+    /// The timer the core asks for: one shot to its next grace check, or none. Runs on
+    /// `q`, as every core call does. cancel+create for the reason in
+    /// armRemoteHoldExpiry_locked.
+    private func setGraceTimer_locked(_ on: Bool) {
+        graceTimer?.cancel()
+        graceTimer = nil
+        guard on else { return }
+        let t = SlackTimer.make(queue: q, delay: TimeInterval(LidHelperCore.graceCheckSeconds)) { [weak self] in
+            guard let self else { return }
+            let over = self.core.graceCheck()
+            dtrace("grace check: \(self.core.graceOn ? "goes on" : "over")")
+            if over { self.armIdleExit_locked() }
+        }
+        t.source.resume()
+        graceTimer = t.source
+    }
+
     /// Arm the idle exit immediately at startup so a daemon that launchd spins up
     /// for a connection that never completes the code-sign handshake still exits
     /// instead of lingering with zero clients.
@@ -376,11 +402,12 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
         q.async { self.armIdleExit_locked() }
     }
 
-    /// Clear any `disablesleep` left stuck by a prior unclean kill. Synchronous so
+    /// Take over a `disablesleep` left at 1 by a prior daemon: it gets the grace, then
+    /// goes to 0 unless a client claims it. Synchronous so
     /// it completes before we accept the first connection (no race with an
     /// incoming setOverride(true)). See LidHelperCore.reclaimAtStartup.
     func reclaimAtStartup() {
-        // Clear a stuck lid override AND reset every fan to auto, both before the
+        // Settle a stuck lid override AND reset every fan to auto, both before the
         // first connection is accepted — a fan left manual by an unclean kill is a
         // thermal hazard, so cold start always hands fans back to the OS. fanCore is
         // owned by fanQ, so its reclaim runs there (also sync — done before resume).
@@ -419,7 +446,7 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     }
 
     // Only armed once no client is connected (and, by connectionClosed, the
-    // override is already off). Must run on `q`.
+    // override is already off or passed to the grace). Must run on `q`.
     private func armIdleExit_locked(stayingSince: ContinuousClock.Instant? = nil) {
         cancelIdleExit_locked()
         let t = SlackTimer.make(queue: q, delay: TimeInterval(idleExitSeconds)) { [weak self] in
@@ -427,6 +454,8 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
             // Remote-wake keeps the daemon resident with zero clients; never exit
             // while it's armed. Otherwise defer to the lid core's idle rule.
             if self.remoteWake.isResident { return }
+            // The grace waits for its own timer, whose last check arms this again.
+            if self.core.graceOn { return }
             // #981: a tripped latch keeps the daemon (one read per fire) until cool or the bound, so a relaunched app meets it.
             let since = stayingSince ?? ContinuousClock.now
             if !self.fanQ.sync(execute: { self.fanCore.idleMayExit(self.fan, stayed: ContinuousClock.now - since) }) {
@@ -467,9 +496,9 @@ extension SMCFanController: FanHardware {
 let delegate = Helper()
 let listener = NSXPCListener(machServiceName: helperMachServiceName)
 listener.delegate = delegate
-// Self-heal a `disablesleep` left stuck by an unclean kill, THEN arm the idle
-// exit, both BEFORE accepting connections: a daemon launchd spun up for a
-// handshake that never completes still exits instead of lingering, and the
+// Settle a `disablesleep` left at 1 by a prior daemon (LidHelperCore's grace), THEN
+// arm the idle exit, both BEFORE accepting connections: a daemon launchd spun up for
+// a handshake that never completes still exits instead of lingering, and the
 // first valid connection's setOverride can't race the reclaim. The first valid
 // connection cancels the idle timer.
 delegate.reclaimAtStartup()
