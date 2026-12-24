@@ -1,0 +1,30 @@
+{
+  "entry": 2847,
+  "filter": "WebPortTests",
+  "mutants": [
+    {"name": "m1_one_port_for_all", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "at: .init(port: number, username", "new": "at: .init(port: self.listener?.port?.rawValue ?? number, username",
+     "expect": "killed", "filter": "WebPortTests/testAPortForEachBlockTakesTwelveTimesFortyAtOnce", "note": "a burst does not fit in the queue of one port; plain sockets only"},
+    {"name": "m2_a_closed_block_keeps_its_port", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        port?.close()   // last: nothing of the page asks there any more\n", "new": "",
+     "expect": "killed", "filter": "WebPortTests/testABlockKeepsItsPortInItsViewAndANewViewHasANewOne", "note": "decision 1: every open would leave a port behind"},
+    {"name": "m3_an_open_that_was_closed_keeps_its_port", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "                port?.close()\n", "new": "",
+     "expect": "killed", "filter": "WebPortTests/testWhatHappensWhileAPortStarts", "note": "decision 3"},
+    {"name": "m4_a_block_on_a_port_that_is_over", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "$0.isOver ? nil : WebBlockProxy($0.at)", "new": "WebBlockProxy($0.at)",
+     "expect": "killed", "filter": "WebPortTests/testWhatHappensWhileAPortStarts", "note": "decision 2: the store would point at a port that another program can take; nobody listens there in the row"},
+    {"name": "m5_the_end_of_a_port_is_not_told", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "if let port = door.port { DispatchQueue.main.async { door.onEnd(port) } }", "new": "_ = door.port",
+     "expect": "killed", "filter": "WebPortTests/testAPortThatEndsTakesItsBlockAlongAndNoOther", "note": "decision 2; the stranger in the row never answers, so no dialog"},
+    {"name": "m6_a_503_is_not_counted", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "            $0.door?.refuses()\n", "new": "",
+     "expect": "killed", "filter": "WebPortTests/testTheRepliesSayWhenPartsGotNoPlace", "note": "decision 4"},
+    {"name": "m7_the_count_of_the_page_before", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        refusedBefore = port?.refused ?? 0\n", "new": "",
+     "expect": "killed", "filter": "WebPortTests/testTheRepliesSayWhenPartsGotNoPlace", "note": "decision 4: since the last start of a load"},
+    {"name": "m8_the_wrong_reason", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "shown.crashed ? shown.whyOver", "new": "shown.crashed ? WebBlock.proxyEnded",
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnOpenThatWaitsForAPageThatHangsSaysWhyItEnded", "note": "decision 2: with its reason"}
+  ]
+}

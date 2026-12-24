@@ -17,6 +17,7 @@ extension WebBlockCommands {
                     throw Self.failed(.failed)
                 }
                 out["hidden"] = .bool(!page.isOnScreen)
+                if self.blocks.isIncomplete(page.owner.id) { out["incomplete"] = .bool(true) }
                 return .object(out)
             case .failure(let failure): throw Self.failed(failure, stale: Self.gone("the page changed while it was read: try again"))
             }

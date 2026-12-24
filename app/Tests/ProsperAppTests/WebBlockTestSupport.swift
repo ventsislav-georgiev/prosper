@@ -128,8 +128,10 @@ final class WebTestProxies: @unchecked Sendable {
 
     init(to site: WebTestServer) { self.site = site.port }
 
-    /// One for every start that got that far.
+    /// In the order they were made: the one of the proxy itself, then one for each new view (#2847).
     var listeners: [NWListener] { lock.withLock { _listeners } }
+    func listener(_ n: Int) -> NWListener? { listeners.dropFirst(n).first }
+    var areOver: Bool { listeners.allSatisfy { $0.state == .cancelled } }
     var fails: Bool {
         get { lock.withLock { _fails } }
         set { lock.withLock { _fails = newValue } }

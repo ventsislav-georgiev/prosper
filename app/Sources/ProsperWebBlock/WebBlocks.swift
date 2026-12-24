@@ -64,6 +64,10 @@ public struct WebBlockState: Equatable, Sendable {
 ///
 /// #2832: the proxy is its own. The first open that builds a block starts it; closeAll() and letting go of WebBlocks stop it.
 /// When it dies every open block ends with it, because a new one has another port and password.
+///
+/// #2847: each view has a port of its own at that proxy, opened before its store is made and closed with it. A block that goes
+/// on in its view keeps its port; a new view gets a new one, because what is left of the old page may still ask at the old one.
+/// A port that ends by itself ends its block only.
 @MainActor public final class WebBlocks {
     package let rules: WebRules
     let strictCheck = WebStrictCheck()
@@ -74,6 +78,12 @@ public struct WebBlockState: Equatable, Sendable {
     package var note: (String) -> Void
     /// The tests hold a start here.
     package var startProxy: @MainActor (WebProxy) async throws -> WebProxy.Endpoint = { try await $0.start() }
+    /// The tests hold a block's port here.
+    package var startPort: @MainActor (WebProxy, @escaping @Sendable (WebProxyPort) -> Void) async throws -> WebProxyPort = {
+        try await $0.openPort(onEnd: $1)
+    }
+    /// The tests make the proxy smaller here, before the first open.
+    package var limits = WebProxy.Limits()
     package var openFiles = WebOpenFiles.live
     /// #2835: told of every `close`, also of an id that has no block (its load failed), and with nil of `closeAll`. For the
     /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
@@ -154,7 +164,7 @@ public struct WebBlockState: Equatable, Sendable {
             if !takesLoads, opening[id] == mine { takesLoads = await shown.renews() }
             if opening[id] != mine {
                 guard blocks[id] === shown else { return .failed("the block was closed, or opened again") }
-                return shown.crashed ? WebBlock.proxyEnded : WebBlock.stopped
+                return shown.crashed ? shown.whyOver : WebBlock.stopped
             }
             // The strict can differ only for a reload: it waited for an open, and this is one.
             if !takesLoads || shown.crashed || shown.isStrict != strict { blocks.removeValue(forKey: id)?.close() }
@@ -177,13 +187,17 @@ public struct WebBlockState: Equatable, Sendable {
                 tell("web block: the rule list did not compile, nothing opened")
                 return .unavailable
             }
-            let proxy = await runningProxy()
-            if opening[id] != mine { return .failed("the block was closed, or opened again") }
-            guard let proxy else {
+            let port = await given == nil ? newPort() : nil
+            if opening[id] != mine {
+                port?.close()
+                return .failed("the block was closed, or opened again")
+            }
+            // Over already: its end was told before there was a block, or is about to be.
+            guard let proxy = given ?? port.flatMap({ $0.isOver ? nil : WebBlockProxy($0.at) }) else {
                 tell("web block: the proxy did not start, nothing opened")
                 return .unavailable
             }
-            block = WebBlock(kind: kind, rules: list, proxy: proxy, strict: strict)
+            block = WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
             blocks[id] = block
         }
         let state = await block.load(target, within: loadLimit)
@@ -214,6 +228,9 @@ public struct WebBlockState: Equatable, Sendable {
                              blockedHost: block.blockedHost, isLoading: block.view.isLoading, isCrashed: block.crashed,
                              isStrict: block.isStrict)
     }
+
+    /// #2847: parts of the page on screen got no place in the proxy in time, so they are missing.
+    package func isIncomplete(_ id: String) -> Bool { blocks[id]?.isIncomplete == true }
 
     /// Ends the block's page and any open that runs for it.
     public func close(_ id: String) {
@@ -254,20 +271,30 @@ public struct WebBlockState: Equatable, Sendable {
 
     // MARK: the proxy (#2832)
 
-    /// Starts it when there is none; opens at the same time share the start. nil: it did not start.
-    private func runningProxy() async -> WebBlockProxy? {
-        if let given { return given }
+    /// A port for a new view. Starts the proxy when there is none; opens at the same time share the start. nil: the proxy did
+    /// not start, or could not open one more port.
+    private func newPort() async -> WebProxyPort? {
         let run = self.run ?? beginRun()
-        if let at = await run.start.value { return WebBlockProxy(at) }
+        if await run.start.value != nil {
+            return try? await startPort(run.proxy) { [weak self] port in MainActor.assumeIsolated { self?.portEnded(port) } }
+        }
         if self.run?.id == run.id { self.run = nil }
         return nil
+    }
+
+    /// #2847: as `proxyDied`, for the one block whose port it was.
+    private func portEnded(_ port: WebProxyPort) {
+        guard let (id, block) = blocks.first(where: { $0.value.port === port }) else { return }
+        opening[id] = nil
+        note("web block: the port of a block ended, and the block with it")
+        block.proxyDied(WebBlock.portEnded)
     }
 
     private func beginRun() -> Run {
         openFiles.raise()
         runCount += 1
         let id = runCount
-        let proxy = WebProxy(parts: parts, onDeath: { [weak self] in MainActor.assumeIsolated { self?.proxyDied(id) } })
+        let proxy = WebProxy(parts: parts, limits: limits, onDeath: { [weak self] in MainActor.assumeIsolated { self?.proxyDied(id) } })
         let new = Run(id: id, proxy: proxy, start: Task { [startProxy] in try? await startProxy(proxy) })
         run = new
         return new

@@ -427,7 +427,7 @@ import XCTest
         XCTAssertEqual(state, .loaded)
         XCTAssertTrue(loops, "the control")
         let pid = process(b.view(for: "a"))
-        proxies.listeners.last?.cancel()
+        proxies.listener(0)?.cancel()
         let crashed = await until { b.state(of: "a")?.isCrashed == true }
         XCTAssertTrue(crashed)
         let sent = local.saw("/loop"), ended = await until { isGone(pid) }
@@ -442,7 +442,8 @@ import XCTest
         // Another block starts a new proxy; its death does not touch the one that is over.
         let other = await b.open("b", local.url("/one"))
         XCTAssertEqual(other, .loaded)
-        proxies.listeners.last?.cancel()
+        XCTAssertEqual(proxies.listeners.count, 4, "the first proxy, a, the second proxy, b")
+        proxies.listener(2)?.cancel()
         let second = await until { b.state(of: "b")?.isCrashed == true }
         XCTAssertTrue(second)
         XCTAssertTrue(b.view(for: "a") === view.object)
@@ -467,7 +468,7 @@ import XCTest
         await reallyOlder()
         let drawn = await until { (b.view(for: "a") as? WebBlockView)?.awaitsScreenTime == false }
         XCTAssertTrue(drawn)
-        proxies.listeners.last?.cancel()
+        proxies.listener(0)?.cancel()
         let state = await open.value
         XCTAssertEqual(state, .failed("the proxy ended"))
         XCTAssertTrue(b.state(of: "a") == nil && window.contentView?.subviews.isEmpty == true)
@@ -654,7 +655,8 @@ import XCTest
     /// Stopped or crashed, the block is still there, so the answer does not say it was closed.
     func testAnOpenThatWaitsForAPageThatHangsSaysWhyItEnded() async throws {
         let (local, proxies, b) = try ownSetup()
-        for (act, why) in [("stop", "the person stopped it"), ("gives way", "the person stopped it"), ("proxy", "the proxy ended")] {
+        for (act, why) in [("stop", "the person stopped it"), ("gives way", "the person stopped it"),
+                           ("port", "the page's port at the proxy ended"), ("proxy", "the proxy ended")] {
             b.answerLimit = .seconds(3)
             let state = await b.open("a", local.url("/loops-later")), before = local.saw("/loop")
             XCTAssertEqual(state, .loaded, act)
@@ -667,7 +669,8 @@ import XCTest
             XCTAssertTrue(waits, act)
             switch act {
             case "stop": b.stop("a")
-            case "proxy": proxies.listeners.last?.cancel()
+            case "port": proxies.listeners.last?.cancel()
+            case "proxy": proxies.listener(0)?.cancel()
             default: b.makeWay("a")
             }
             let ended = await until(.seconds(5)) { answer.value != nil }

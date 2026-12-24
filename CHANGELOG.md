@@ -27,7 +27,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: Claude can open web pages in tabs beside its session, read them, click and
   type, while you see each page and when Claude is using it. Off by default: turn on "Browser pane for Claude" in
   Settings > General > Agent control. A Strict switch on each page opens it in WebKit's lockdown from the next open on:
-  safer, but slower and without some features. (#2791, #2850)
+  safer, but slower and without some features. When parts of a page are missing because too much loaded at once, Claude
+  is told. (#2791, #2850, #2847)
 - When Claude starts a session or changes the layout while you type in the Agent Sessions window (a page, a terminal or
   the History search), your keyboard stays where it is. The new session opens in a pane beside yours, also when it takes
   minutes to start, and more sessions Claude starts open beside that one, so your pane gets smaller only once. A session

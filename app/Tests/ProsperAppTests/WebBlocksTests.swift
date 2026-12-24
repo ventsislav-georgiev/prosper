@@ -347,8 +347,6 @@ import os
         return (site, local, net, proxies, blocks(proxies.parts))
     }
 
-    private func isOver(_ l: NWListener?) -> Bool { l.map { $0.state == .cancelled } ?? false }
-
     func testTheFirstOpensShareOneStartAndLaterOnesUseIt() async throws {
         let (_, local, net, proxies, b) = try ownSetup(), gate = Gate(), steps = WebBox<[String]>([])
         let looks = OSAllocatedUnfairLock(initialState: 0)
@@ -370,13 +368,13 @@ import os
         XCTAssertEqual([again, third], [.loaded, .loaded])
         XCTAssertEqual(net.saw("/one"), 3, "the internet pages came through it")
         XCTAssertEqual(steps.value, ["start"])
-        XCTAssertEqual(proxies.listeners.count, 1)
+        XCTAssertEqual(proxies.listeners.count, 4, "the proxy, a, b and c")
         b.closeAll()
-        let stopped = await until { self.isOver(proxies.listeners.last) }
+        let stopped = await until { proxies.areOver }
         XCTAssertTrue(stopped)
         let after = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(after, .loaded)
-        XCTAssertEqual(proxies.listeners.count, 2, "a new one after closeAll")
+        XCTAssertEqual(proxies.listeners.count, 6, "a new one after closeAll, and its block")
         b.closeAll()
     }
 
@@ -446,7 +444,7 @@ import os
         b.startProxy = { try await $0.start() }
         let next = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(next, .loaded)
-        XCTAssertEqual(proxies.listeners.count, 2)
+        XCTAssertEqual(proxies.listeners.count, 3)
         b.closeAll()
     }
 
@@ -463,8 +461,8 @@ import os
         let running = Task { await b.open("runs", Self.internet + "/never") }
         let asked = await until { net.saw("/never") == 1 }
         XCTAssertTrue(asked)
-        let listener = try XCTUnwrap(proxies.listeners.last), port = try XCTUnwrap(listener.port?.rawValue)
-        listener.cancel()
+        let port = try XCTUnwrap(proxies.listener(3)?.port?.rawValue)   // that of "near"
+        proxies.listener(0)?.cancel()
         let ended = await until { ids.allSatisfy { b.state(of: $0)?.isCrashed == true } }
         XCTAssertTrue(ended)
         let took = await until { await stranger.take(port) }
@@ -499,7 +497,7 @@ import os
         XCTAssertEqual(b.state(of: "asks")?.isCrashed, false)
         XCTAssertEqual(b.state(of: "still")?.isCrashed, true, "only the one that was opened again")
         XCTAssertFalse(b.view(for: "asks") === views[1])
-        XCTAssertEqual(proxies.listeners.count, 2)
+        XCTAssertEqual(proxies.listeners.count, 7)
         b.closeAll()
     }
 
@@ -516,14 +514,14 @@ import os
         let first = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(first, .loaded)
         b.note = { lines.append($0) }
-        proxies.listeners.last?.cancel()
+        proxies.listener(0)?.cancel()
         usleep(500_000)   // on purpose: the main queue is held, the proxy's own is not
         b.closeAll()
         let next = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(next, .loaded)
         await settle()
         XCTAssertEqual(b.state(of: "a")?.isCrashed, false)
-        XCTAssertEqual(proxies.listeners.count, 2)
+        XCTAssertEqual(proxies.listeners.count, 4)
         XCTAssertFalse(lines.contains { $0.contains("proxy ended") }, "\(lines)")
         b.closeAll()
     }
@@ -540,7 +538,7 @@ import os
         gate.open()
         let state = await open.value
         XCTAssertEqual(state, .loaded)
-        let gone = await until { dropped.object == nil && self.isOver(proxies.listeners.last) }
+        let gone = await until { dropped.object == nil && proxies.areOver }
         XCTAssertTrue(gone, "blocks \(dropped.object == nil), listeners \(proxies.listeners.map(\.state))")
     }
 
@@ -553,7 +551,7 @@ import os
         let dropped = WebWeak(b), view = WebWeak(b?.view(for: "a")), held = try XCTUnwrap(b?.view(for: "b") as? WebBlockView)
         XCTAssertTrue(view.object != nil)
         b = nil
-        let gone = await until { dropped.object == nil && view.object == nil && self.isOver(proxies.listeners.last) }
+        let gone = await until { dropped.object == nil && view.object == nil && proxies.areOver }
         XCTAssertTrue(gone, "blocks \(dropped.object == nil), view \(view.object == nil), listeners \(proxies.listeners.map(\.state))")
         let over = await until { held.url == nil && !held.isLoading }   // WebKit forgets the address with the page's process
         XCTAssertTrue(over, "the held page runs on")

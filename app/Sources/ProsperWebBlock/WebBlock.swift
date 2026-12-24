@@ -230,6 +230,10 @@ import WebKit
     package let isStrict: Bool
     package let view: WebBlockView
     package private(set) var crashed = false
+    /// #2847: what its requests go through; nil with a proxy of a test. `refusedBefore`: its count at the last start of a load.
+    let port: WebProxyPort?
+    private var refusedBefore = 0
+    var isIncomplete: Bool { (port?.refused ?? 0) > refusedBefore }
     package private(set) var blockedHost: String?
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
     /// server that never answers leaves the old page up under it.
@@ -260,8 +264,8 @@ import WebKit
     /// A page committed while `isAsking`: its address is known once that load has failed.
     private var isUnnamed = false
 
-    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool = false) {
-        (self.kind, isStrict) = (kind, strict)
+    package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false) {
+        (self.kind, self.port, isStrict) = (kind, port, strict)
         let guardian = WebBlockGuard(kind: kind)
         view = WebBlockView(guardian: guardian, configuration: Self.configuration(rules: rules, proxy: proxy, strict: strict))
         guardian.block = self
@@ -389,10 +393,15 @@ import WebKit
     }
 
     static let proxyEnded = WebOpenState.failed("the proxy ended")
+    /// #2847: only the port of this block.
+    static let portEnded = WebOpenState.failed("the page's port at the proxy ended")
+    /// Once `crashed`: why.
+    private(set) var whyOver = WebBlock.proxyEnded
     /// #2832: ends the page and its process, but the block stays as a crashed one, in its view.
-    func proxyDied() {
+    func proxyDied(_ why: WebOpenState = WebBlock.proxyEnded) {
         view.input.processEnded()
-        end(Self.proxyEnded)
+        whyOver = why
+        end(why)
         crashed = true
     }
 
@@ -463,11 +472,13 @@ import WebKit
         renewed(false)
         view.stopLoading()
         WebEndedViews.endPage(view)
+        port?.close()   // last: nothing of the page asks there any more
     }
 
     // MARK: from the guard
 
     func started(_ navigation: WKNavigation?) {
+        refusedBefore = port?.refused ?? 0
         if newest != nil || navigation === asked { newest = navigation }
         let isReload = reloading != nil && navigation === reloading
         (step, stepWouldResend) = (nil, false)
