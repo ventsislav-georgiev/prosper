@@ -86,7 +86,8 @@ final class WebProxyTests: XCTestCase {
         private let lock = NSLock()
         private var _names: [String: [[String]]] = [:], _own: [WebProxyNetwork]? = [], _roads: [String: Road] = [:]
         private var _asked: [String] = [], _dialled: [String] = [], _late: [@Sendable () -> Void] = []
-        var holdLookups = false
+        private var _hold = false
+        var holdLookups: Bool { get { lock.withLock { _hold } } set { lock.withLock { _hold = newValue } } }
         let port: UInt16
         init(_ port: UInt16) { self.port = port }
 
@@ -100,14 +101,16 @@ final class WebProxyTests: XCTestCase {
 
         func parts(listen: @escaping @Sendable () throws -> NWListener = WebProxyParts.loopbackListener) -> WebProxyParts {
             WebProxyParts(listen: listen, resolve: { [self] name, done in
-                let found: [WebProxyAddress] = lock.withLock {
+                let found: [WebProxyAddress]? = lock.withLock {   // nil: held, decided before a row can see the question
                     _asked.append(name)
                     var a = _names[name] ?? []
                     let now = a.first ?? []
                     if a.count > 1 { a.removeFirst(); _names[name] = a }
-                    return now.compactMap { WebProxyAddress($0) }
+                    let all = now.compactMap { WebProxyAddress($0) }
+                    if _hold { _late.append { done(all) } }
+                    return _hold ? nil : all
                 }
-                if holdLookups { lock.withLock { _late.append { done(found) } } } else { done(found) }
+                if let found { done(found) }
             }, own: { [self] in lock.withLock { _own } }, dial: { [self] address, asked in
                 let name = address.host.map { "\($0)" } ?? "?"
                 let road = lock.withLock { () -> Road in _dialled.append("\(name) \(asked)"); return _roads[name] ?? .server }
@@ -572,10 +575,11 @@ final class WebProxyTests: XCTestCase {
         r.world.holdLookups = false
         let c2 = client(r.at)
         c2.send(head("page.test:443", r.at))
-        try await until("it is dialling") { r.world.dialled.count == 1 }
+        // Not "exactly 1": after half a second it goes on to the second address, which a stalled Mac may see first.
+        try await until("it is dialling: \(r.world.dialled)") { !r.world.dialled.isEmpty }
         c2.c.cancel()
         r.world.answerHeldLookups()
-        try await until("both went on to the second address") { r.world.dialled.count == 4 }
+        try await until("both went on to the second address: \(r.world.dialled)") { r.world.dialled.count == 4 }
         try await gone(r)
     }
 
