@@ -5950,7 +5950,7 @@ struct XrayAnchoredScroll: ViewModifier {
             // #2092: the drawer's view stays when it follows to another pane's panel: that list starts at its top, as a new one did
             .onChange(of: ObjectIdentifier(panel)) { position.scrollTo(edge: .top) }
             .onChange(of: shown) { old, new in
-                // #2090: hidden: only a tab switch's or filter's new gen moves it (to its top, as a new list would start)
+                // #2090: hidden: only a filter's new gen moves it (to its top); after a tab switch it moves when shown again (#2869)
                 guard panel.tab == tab else { if old.gen != new.gen { position.scrollTo(edge: .top) }; return }
                 switch panel.shownChanged(old: old, new: new) {
                 case .top: position.scrollTo(edge: .top)
