@@ -119,6 +119,9 @@ package struct WebTaken: Equatable, Sendable {
     /// #2878: the elements of picks: those the agent has refs of, and the last selections, of which one may still be offered.
     var offered: [Int] = []
     private var selected: [Int] = []
+    /// #2840: the elements an agent points at or is about to. They are kept as picks are, but no ref names them, so they outlive `forget`.
+    private var held: [Int] = []
+    private var keep: [Int] { offered + selected + held }
 
     package init(_ view: WKWebView) { self.view = view }
 
@@ -165,7 +168,7 @@ package struct WebTaken: Equatable, Sendable {
         let number = nextPick()
         // Enough for a pick whose blanks and marks are dropped.
         let answer: Result<Selected, WebReadFailure> = await run(["op": "selection", "snapshot": number, "max": 8 * WebPick.textLimit,
-                                                                  "seesClosedRoots": world.seesClosedRoots, "keep": offered + selected],
+                                                                  "seesClosedRoots": world.seesClosedRoots, "keep": keep],
                                                                  until: .now + limit)
         switch answer {
         case .failure(let failure): return .failure(failure)
@@ -188,7 +191,7 @@ package struct WebTaken: Equatable, Sendable {
     /// The same element, read and stored in the one call that finds it, so the page cannot change it in between.
     package func pick(_ point: CGPoint) async -> Result<WebSpot, WebReadFailure> {
         let number = nextPick()
-        return await spot(at: point, ["op": "pick", "snapshot": number, "keep": offered + selected, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
+        return await spot(at: point, ["op": "pick", "snapshot": number, "keep": keep, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
     }
 
     /// #2881: a step of the keyboard to the next part of the page, the one before or the one around, from `point` or from where the last
@@ -204,21 +207,22 @@ package struct WebTaken: Equatable, Sendable {
     /// Takes the part the last step ended on, as `pick` does at a point; `none` when it is gone.
     package func pickPresent() async -> Result<WebSpot, WebReadFailure> {
         let number = nextPick()
-        return await spot(at: .zero, ["op": "pick present", "snapshot": number, "keep": offered + selected, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
+        return await spot(at: .zero, ["op": "pick present", "snapshot": number, "keep": keep, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
     }
 
-    /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree.
-    package func locate(_ ref: String) async -> WebLocation {
+    /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree. `hold`: a number
+    /// of `holds`, under which an element that is found stays known.
+    package func locate(_ ref: String, hold: Int = 0) async -> WebLocation {
         guard let target = target(ref) else { return .failure(.stale) }
         let end = ContinuousClock.now + limit
         for _ in 0..<5 {
-            let first = await measure(target, scroll: true, until: end)
+            let first = await measure(target, scroll: true, hold: hold, until: end)
             switch first {
             case .replaced, .failure: return first
             default: break
             }
             await pause()
-            let second = await measure(target, scroll: false, until: end)
+            let second = await measure(target, scroll: false, hold: hold, until: end)
             if Self.agree(first, second) { return second }
             switch second {
             case .replaced, .failure: return second
@@ -226,6 +230,20 @@ package struct WebTaken: Equatable, Sendable {
             }
         }
         return .moving
+    }
+
+    /// #2840: a number for `locate` to hold an element under, until `releases`.
+    func holds() -> Int {
+        Self.count += 1
+        held.append(Self.count)
+        return Self.count
+    }
+
+    func releases(_ number: Int) { held.removeAll { $0 == number } }
+
+    /// Where a held element is now: one look within a second, and nothing scrolls. `stale`: the document it was in is gone.
+    func place(of number: Int) async -> WebLocation {
+        await measure(["snapshot": number, "element": 1], scroll: false, until: .now + min(limit, .seconds(1)))
     }
 
     /// Whether the element, or something inside it, is the page's focused element. False for one that is gone.
@@ -301,8 +319,8 @@ package struct WebTaken: Equatable, Sendable {
         return ["snapshot": snapshot, "element": element]
     }
 
-    private func measure(_ target: [String: Any], scroll: Bool, until end: ContinuousClock.Instant) async -> WebLocation {
-        let answer: Result<Found, WebReadFailure> = await run(target.merging(["op": "locate", "scroll": scroll]) { $1 }, until: end)
+    private func measure(_ target: [String: Any], scroll: Bool, hold: Int = 0, until end: ContinuousClock.Instant) async -> WebLocation {
+        let answer: Result<Found, WebReadFailure> = await run(target.merging(["op": "locate", "scroll": scroll, "hold": hold, "keep": keep]) { $1 }, until: end)
         switch answer {
         case .failure(let failure): return .failure(failure)
         case .success(let f):

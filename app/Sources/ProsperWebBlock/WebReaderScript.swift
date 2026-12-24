@@ -1,6 +1,6 @@
 /// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused), `snapshot`,
 /// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out), `by`, `refs`, `since`,
-/// `sinceCount` and `before`; it answers JSON, or "stale" / "failed".
+/// `sinceCount`, `before` and `hold` (0: none); it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -720,9 +720,9 @@ package enum WebReaderScript {
         return link && (address(attribute(link, 'href') ?? attribute(link, 'xlink:href'), base(link)) || undefined);
       };
       const isBlock = e => !['inline', 'contents'].includes(getComputedStyle(e).display);
-      const keepPick = el => {
-        if (el) picks.set(snapshot, [el]);
-        for (const n of [...picks.keys()]) if (n < snapshot && !keep.includes(n)) picks.delete(n);
+      const keepPick = (el, number = snapshot) => {
+        if (el) picks.set(number, [el]);
+        for (const n of [...picks.keys()]) if (n < number && !keep.includes(n)) picks.delete(n);
       };
 
       // From what has the focus, never the first selection that is not empty: a frame keeps an old one.
@@ -1071,6 +1071,7 @@ package enum WebReaderScript {
       let place = find(drawnBy.length ? drawnBy : [el]);
       // One that has a box, but where nobody can get to: far left of the page, or cut off by what is around it.
       if (place.state === 'hidden' && isBox(el) && !drawnBy.length) place = find(shownLabels(el));
+      if (hold && place.state === 'found') keepPick(el, hold);   // #2840
       return JSON.stringify(place);
     } catch { return 'failed'; }
     """#

@@ -95,7 +95,7 @@ extension WebBlockCommands {
 
     // MARK: steps
 
-    private func checkFree(_ page: WebPage) throws {
+    func checkFree(_ page: WebPage) throws {
         if page.view.realWindow == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
         try checkTaken(page)
         if page.input.isBusy { throw Self.busy("the person uses the page") }
@@ -108,8 +108,9 @@ extension WebBlockCommands {
         return isTaken(page) ? Self.interrupted(sent) : nil
     }
 
-    private func locate(_ ref: String, _ page: WebPage) async throws -> (NSPoint, WebElementKind) {
-        let place = await page.reader.locate(ref)
+    /// `hold`: see WebReader.locate.
+    func locate(_ ref: String, _ page: WebPage, hold: Int = 0) async throws -> (NSPoint, WebElementKind) {
+        let place = await page.reader.locate(ref, hold: hold)
         try check(page)
         func conflict(_ why: String) -> ControlError { ControlError("\(why); nothing was sent, take a new snapshot", code: "conflict") }
         switch place {

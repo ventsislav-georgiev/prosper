@@ -1,0 +1,24 @@
+{
+  "entry": 2840,
+  "filter": "WebPointingTests",
+  "mutants": [
+    {"name": "m1_a_pick_pushes_the_element_out", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "{ offered + selected + held }", "new": "{ offered + selected }",
+     "expect": "killed", "filter": "WebPointingTests/testItStaysWhenThePersonTakesThePageAndOutlivesSnapshotsAndPicks", "note": "the next pick of the person would end what they are shown"},
+    {"name": "m2_shown_on_a_page_the_person_took_meanwhile", "file": "app/Sources/ProsperWebBlock/WebPointing.swift",
+     "old": "                try self.checkFree(page)\n                guard page.input", "new": "                guard page.input",
+     "expect": "killed", "filter": "WebPointingTests/testWhatHappensWhileTheElementIsLocated", "note": "a click looks again right before it is sent too"},
+    {"name": "m3_shown_on_the_page_that_came_meanwhile", "file": "app/Sources/ProsperWebBlock/WebPointing.swift",
+     "old": "guard page.input === input, input.documents == documents else", "new": "guard page.input === input else",
+     "expect": "killed", "filter": "WebPointingTests/testWhatHappensWhileTheElementIsLocated", "note": "the agent would hear done for a page that is gone"},
+    {"name": "m4_it_outlives_its_document", "file": "app/Sources/ProsperWebBlock/WebPointing.swift",
+     "old": "block.view.input === input, input.documents == pointed.documents {", "new": "block.view.input === input {",
+     "expect": "killed", "filter": "WebPointingTests/testWhatEndsIt", "note": "the note would stand over another page"},
+    {"name": "m5_a_late_answer_ends_the_next_one", "file": "app/Sources/ProsperWebBlock/WebPointing.swift",
+     "old": "guard pointed(id)?.told == asked.told, let view", "new": "guard let view",
+     "expect": "killed", "filter": "WebPointingTests/testALateAnswerDoesNotEndTheNextOne", "note": "the element of the one before was removed"},
+    {"name": "m6_it_outlives_the_sharing", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        pointed = nil\n", "new": "",
+     "expect": "killed", "filter": "WebPointingTests/testWhatEndsIt", "note": "the agent's words would stay on a page it may not use any more"}
+  ]
+}

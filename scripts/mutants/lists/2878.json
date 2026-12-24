@@ -12,7 +12,7 @@
      "old": "if (more.length) { roots.push(...more); continue; }", "new": "",
      "expect": "killed", "filter": "WebSelectionTests/testWhereASelectionIsReadFrom", "note": "the ref would be the host's"},
     {"name": "m4_a_pick_the_agent_has_is_pushed_out", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
-     "old": "\"keep\": offered + selected]", "new": "\"keep\": selected]",
+     "old": "{ offered + selected + held }", "new": "{ selected + held }",
      "expect": "killed", "filter": "WebPickedTests/testARefOfAPickWorksBesideThoseOfTheSnapshots", "note": "its ref would die with the 4th selection after it"},
     {"name": "m5_picks_outlive_the_share", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        picks = []\n", "new": "",

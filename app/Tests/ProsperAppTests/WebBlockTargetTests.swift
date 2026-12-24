@@ -6,7 +6,7 @@ final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let files = ["WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebCommands.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
-                                "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
+                                "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebSteps.swift", "WebStrictCheck.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl"]
     private static let publicNames: [String: [String]] = [
@@ -21,6 +21,9 @@ final class WebBlockTargetTests: XCTestCase {
         "WebPerson.swift": [   // #2836
             "enum WebPersonAnswer", "struct WebMoves", "let canGoBack", "let isLoading", "var wouldResend", "enum WebSharing", "enum WebSelectionAnswer", "enum WebPointAnswer", "enum WebStep", "enum WebPickAnswer",
             "func openForPerson", "func setShared", "func sharing", "func selection", "func point", "func step", "func pick", "func pickPresent", "func offer", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress", "func taking", "func giveBack",
+        ],
+        "WebPointing.swift": [   // #2840
+            "struct WebPointing", "let note", "let number", "func pointing", "func pointingPlace", "func endPointing",
         ],
         "WebPick.swift": [   // #2878
             "struct WebPick", "enum Kind", "let id", "let block", "let kind", "let address", "let title", "let role", "let label", "let text", "let isLeftOut", "let isCut", "let link",
