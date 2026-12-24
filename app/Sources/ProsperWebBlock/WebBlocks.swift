@@ -92,6 +92,8 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so it has no line of it.
     /// #2865: asked after the block's close too.
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
+    /// #2950: from the one WebBlockCommands: whether the person took the page of a block over; nil: no agent may use it.
+    var taking: @MainActor (String) -> WebTaking? = { _ in nil }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
@@ -202,6 +204,7 @@ public struct WebBlockState: Equatable, Sendable {
                 return .unavailable
             }
             block = WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
+            block.taking = { [weak self] in self?.taking(id) }
             blocks[id] = block
         }
         let state = await block.load(target, within: loadLimit)

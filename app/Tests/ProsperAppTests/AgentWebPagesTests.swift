@@ -1,6 +1,7 @@
 import AppKit
 import Network
 import ProsperControl
+import SwiftUI
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
@@ -61,6 +62,16 @@ import XCTest
     func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer { .none }
     func pickPresent(of id: String) async -> WebPickAnswer { .none }
     func offer(_ pick: WebPick) -> Bool { false }
+    /// #2952: the pages the person has, with the number of their last act; what was asked back; and what comes right after.
+    var taken: [String: Int] = [:], backs: [Int?] = [], afterBack: (@MainActor () -> Void)?
+    func taking(of id: String) -> Int? { states[id] == nil ? nil : taken[id] }
+    func giveBack(_ id: String, as number: Int?) -> Bool {
+        backs.append(number)
+        guard let has = taken[id], number == nil || number == has else { return false }
+        taken[id] = nil
+        afterBack?()
+        return true
+    }
 }
 
 /// #2791: Claude's pages in the browser pane: the switch, the tabs, every way a page and the pane end. The app rows run on a
@@ -595,6 +606,210 @@ import XCTest
         if let v = view as? V { return v }
         for sub in view.subviews { if let v = find(type, in: sub) { return v } }
         return nil
+    }
+
+    // MARK: - The person has a page (#2952)
+
+    /// VoiceOver's sentences go to a list for the rest of the row.
+    private func recorded() -> () -> [String] {
+        final class Said { var all: [String] = [] }
+        let said = Said(), was = RecorderView.announce
+        RecorderView.announce = { said.all.append($0) }
+        restore.append { RecorderView.announce = was }
+        return { said.all }
+    }
+
+    private func titles(_ id: String) -> [String] { tabs()?.tabs.first { $0.id == id }.map(AgentWebTabItem.of)?.map(\.title) ?? [] }
+
+    /// The tab, its menu and VoiceOver, once; no "Claude is using this page" beside it; and back by the menu's item.
+    func testATakenPageSaysSoOnceAndIsGivenBack() async throws {
+        let said = recorded()
+        window([base.paneTarget("api")])
+        let first = try await open(), second = try await open(), engine = try XCTUnwrap(stub), back = "Give Back to Claude"
+        func tab(_ id: String) -> AgentWebPages.Tab? { tabs()?.tabs.first { $0.id == id } }
+        XCTAssertFalse(titles(first).contains(back))
+        engine.taken[first] = 1
+        pages.refresh()
+        XCTAssertEqual([tab(first)?.isTaken, tab(second)?.isTaken], [true, false])
+        XCTAssertEqual(said(), ["You have this page. Claude waits until you give it back."])
+        engine.taken[first] = 2
+        pages.refresh()
+        XCTAssertEqual(said().count, 1, "nothing at each press")
+        XCTAssertEqual([titles(first).contains(back), titles(second).contains(back)], [true, false])
+        XCTAssertEqual(AgentWebPane.spoken("docs", tab(first)), "docs, You have this page")
+        XCTAssertEqual(AgentWebPane.spoken("docs", tab(second)), "docs")
+        var used: [Bool?] = []
+        engine.during = { used += [tab(first)?.isUsed, tab(first).map { $0.running > 0 }] }
+        try await send("web.click", ["block": .string(first)])
+        XCTAssertEqual(used, [false, true])
+        pages.select(second)
+        XCTAssertEqual(tab(first)?.isTaken, true, "behind another one")
+
+        pages.choose(try XCTUnwrap(tab(first).map(AgentWebTabItem.of)?.first { $0.title == back }), for: first)
+        XCTAssertEqual(engine.backs, [nil], "whatever they did before")
+        XCTAssertEqual(tab(first)?.isTaken, false)
+        XCTAssertFalse(titles(first).contains(back))
+        XCTAssertEqual(tabs()?.front, second)
+        XCTAssertEqual(said().count, 1)
+
+        engine.taken[first] = 3
+        pages.refresh()
+        XCTAssertEqual(said().count, 2, "taken again")
+        engine.afterBack = { engine.taken[first] = 4 }
+        pages.giveBack(first)
+        XCTAssertEqual(tab(first)?.isTaken, true, "a press right after the button: the page is theirs")
+    }
+
+    /// The page closes, the session ends, the switch goes off.
+    func testWhatEndsWhileThePersonHasAPage() async throws {
+        _ = recorded()
+        let m = window([base.paneTarget("api")]), key = base.paneKey("api")
+        let first = try await open(), second = try await open(), engine = try XCTUnwrap(stub)
+        XCTAssertFalse(pages.hasPersons(key))
+        engine.taken = [first: 1, second: 1]
+        XCTAssertTrue(pages.hasPersons(key), "at once: an agent may not delete the layout under it")
+        pages.refresh()
+        pages.close(first)
+        pages.refresh()
+        XCTAssertEqual(tabs()?.tabs.map(\.id), [second])
+        XCTAssertEqual(tabs()?.tabs.last?.isTaken, true)
+        try XCTUnwrap(m.store).sessions = [base.session("db", .idle)]
+        pages.refresh()
+        XCTAssertEqual(tabs()?.tabs.last?.isTaken, true, "still theirs")
+        pages.giveBack(second)
+        XCTAssertEqual(tabs()?.tabs.last?.isTaken, false)
+        XCTAssertFalse(pages.hasPersons(key))
+        engine.taken[second] = 2
+        pages.refresh()
+        pages.switched(on: false)
+        pages.giveBack(second)
+        XCTAssertTrue(pages.pages.isEmpty && pages.engine == nil)
+        XCTAssertEqual(engine.backs.count, 1)
+    }
+
+    /// The page the person has outlives a namesake's command and the person's own address beside the namesake; both say why.
+    func testAPageThePersonHasOutlivesANamesake() async throws {
+        let said = recorded(), other = AgentSessionKey(dir: "/tmp/dch-other", name: "api")
+        let m = window([web("api"), .session(dir: other.dir, name: other.name)]), store = try XCTUnwrap(m.store)
+        store.sessions = [base.session("api", .idle)]
+        let a = try await open(), b = try await open(), engine = try XCTUnwrap(stub)
+        engine.taken[a] = 1
+        store.sessions = [base.session("api", .idle, dir: other.dir)]
+        var ran = 0
+        engine.during = { ran += 1 }
+        for command in ["web.list", "web.snapshot", "web.open"] {
+            do {
+                try await send(command, ["block": .string(a)])
+                XCTFail("\(command) ran")
+            } catch {
+                XCTAssertEqual((error as? ControlError)?.code, "busy", command)
+                XCTAssertTrue((error as? ControlError)?.message.contains("the person has the page of an earlier session") == true, "\(error)")
+            }
+        }
+        XCTAssertEqual(ran, 0)
+        XCTAssertEqual(tabs()?.tabs.map(\.id), [a])
+        XCTAssertEqual(engine.closed, [b])
+
+        XCTAssertTrue(pages.draft(for: other, in: m))
+        pages.submit("https://docs.example.test", in: try XCTUnwrap(pages.drafts[other]?.id))
+        let words = "You have the page of an earlier session with this name. Give it back to Claude or close it, then try again."
+        XCTAssertEqual(pages.drafts[other]?.said, words)
+        XCTAssertEqual(said().last, words)
+        XCTAssertEqual(tabs()?.tabs.map(\.id), [a])
+
+        pages.giveBack(a)
+        try await send("web.list")
+        XCTAssertEqual(ran, 1)
+        XCTAssertTrue(tabs() == nil)
+        XCTAssertEqual(engine.closed, [b, a])
+    }
+
+    private func taken(_ field: Bool, _ on: Bool = true, strict: Bool = false) -> AgentWebPages.Tab {
+        var tab = AgentWebPages.Tab(id: "w-1", state: WebBlockState(address: "https://docs.example.test", title: "Docs", blockedHost: "tracker.example.test", isLoading: false,
+                                                                    isCrashed: false, isStrict: strict), opensStrict: true)
+        (tab.field, tab.sharing, tab.isTaken, tab.running) = (field ? UUID() : nil, field ? .shared : .agents, on, 1)
+        return tab
+    }
+
+    /// At every width: the button, whole and with its name; the words go before it does; the line and the page under it stay.
+    func testTheButtonIsThereAtEveryWidthAndThePageStays() {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        for (field, strict) in [(true, false), (true, true), (false, false)] {
+            var worded: [CGFloat] = []
+            let widths: [CGFloat] = [300, 340, 380, 460, 540, 640, 760, 900]
+            for width in widths {
+                let what = "\(width) \(field) \(strict)"
+                var both: [[CGRect]] = []
+                for on in [false, true] {
+                    var frames: [String: CGRect] = [:]
+                    AgentPaneArea.probe = { frames[$0] = $2 }
+                    defer { AgentPaneArea.probe = nil }
+                    let (win, host) = AXTreeSupport.hosted(VStack(spacing: 0) {
+                        AgentWebLine(pages: pages, tab: taken(field, on, strict: strict), draft: nil, ended: false)
+                        Color.clear.modifier(AgentPaneProbe(kind: "page"))
+                    }.environment(\.agentPaneID, UUID()), CGSize(width: width, height: 200))
+                    defer { win.contentView = nil }
+                    let tree = AXTreeSupport.poll(host) { $0.contains { $0.named(AgentWebAsk.help) } }
+                    let buttons = tree.filter { $0.named("Give Back to Claude") && $0.role == "AXButton" }
+                    XCTAssertEqual(buttons.count, on ? 1 : 0, what)
+                    XCTAssertEqual(tree.contains { $0.named(AgentWebPane.usingText) } && on, false, what)
+                    both.append([frames["webLine"] ?? .null, frames["page"] ?? .null])
+                    guard on else { continue }
+                    let words = tree.contains { $0.named("You have this page") }
+                    if words { worded.append(width) }
+                    XCTAssertEqual(buttons.first?.help, AgentWebTabItem.backHelp, what)
+                    let button = [frames["webGiveBack"], frames["webGiveBackIcon"]].compactMap { $0 }
+                    XCTAssertTrue(button.contains { $0.minX >= 0 && $0.maxX <= width && $0.width >= 16 }, "\(what): \(button)")
+                    if width == 900 { XCTAssertGreaterThan(frames["webGiveBack"]?.width ?? 0, 100, "its words") }
+                    XCTAssertGreaterThanOrEqual(frames["webAddress"]?.width ?? 0, strict ? 136 : 160, what)
+                }
+                XCTAssertEqual(both.first, both.last, what)
+                XCTAssertEqual(both.last?.first?.height, 24, what)
+            }
+            XCTAssertEqual(worded, widths.filter { $0 >= worded.first ?? 0 }, "no gap")
+            XCTAssertTrue(worded.contains(540) && !worded.contains(300), "\(worded)")
+        }
+    }
+
+    /// PROSPER_RENDER_DIR: a sheet per look: the line free and taken, wide and narrow, the pane with a taken page behind another one,
+    /// and the ask bar.
+    func testThePicturesOfATakenPage() async throws {
+        _ = recorded()
+        let was = (ThemeRuntime.palette, ThemeRuntime.increaseContrast)
+        restore.append { (ThemeRuntime.palette, ThemeRuntime.increaseContrast) = was }
+        let m = window([base.paneTarget("api")]), key = base.paneKey("api"), first = try await open(), second = try await open(), engine = try XCTUnwrap(stub)
+        engine.taken[first] = 1
+        pages.select(second)
+        pages.refresh()
+        let pane = try XCTUnwrap(m.layout.pane(showing: web("api"))), daylight = try XCTUnwrap(ThemeVariantTests.phaseB.first { $0.title == "Daylight" })
+        let pick = WebPick(kind: .selection, block: first, address: "https://docs.example.test/pricing", title: "Pricing", text: "Buy now for 9 EUR", link: nil, number: 1)
+        for (look, palette, appearance, contrast) in [("dark", ThemePalette.default, NSAppearance.Name.darkAqua, false), ("dark-contrast", .default, .darkAqua, true),
+                                                      ("light", ThemePalette.load(for: daylight), .aqua, false), ("light-contrast", ThemePalette.load(for: daylight), .aqua, true)] {
+            (ThemeRuntime.palette, ThemeRuntime.increaseContrast) = (palette, contrast)
+            var marks = 0
+            AgentPaneArea.probe = { kind, _, _ in if kind == "webTakenMark" { marks += 1 } }
+            defer { AgentPaneArea.probe = nil }
+            let sheet = VStack(alignment: .leading, spacing: 12) {
+                ForEach([CGFloat(900), 520, 300], id: \.self) { width in
+                    ForEach([false, true], id: \.self) { on in
+                        AgentWebLine(pages: self.pages, tab: self.taken(true, on), draft: nil, ended: false).frame(width: width).border(Neon.stroke)
+                    }
+                }
+                AgentWebPane(pages: self.pages, model: m, pane: pane, session: key, title: "api", ended: false, focused: false, compact: true).frame(width: 520, height: 150).border(Neon.stroke)
+                AgentWebAskBar(pages: self.pages, tab: self.taken(true), ask: AgentWebAsk(isOpen: true, pick: pick, hasWords: true)).frame(width: 520).border(Neon.stroke)
+            }.padding(12).frame(width: 924, height: 640, alignment: .topLeading).background(Neon.sidebar).environment(\.agentPaneID, pane)
+            let (win, host) = AXTreeSupport.hosted(sheet, CGSize(width: 924, height: 640))
+            defer { win.contentView = nil }
+            win.appearance = NSAppearance(named: appearance)
+            base.settle(host)
+            XCTAssertGreaterThan(marks, 0, "\(look): the mark of the page behind")
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            if let folder = AgentWindowD1Tests.renderDir {
+                try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("taken-\(look).png"))
+            }
+        }
     }
 
     // MARK: - The Strict switch (#2850)

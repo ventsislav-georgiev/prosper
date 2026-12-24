@@ -1,0 +1,24 @@
+{
+  "entry": 2952,
+  "filter": "AgentWebPagesTests|AgentWebAskTests",
+  "mutants": [
+    {"name": "m1_a_press_after_return_loses_the_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "if let had, engine?.giveBack(id, as: had) == true { refresh() }", "new": "if engine?.giveBack(id, as: nil) == true { refresh() }",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheSendGivesBackThePageItBeganWith", "note": "the answer to a send would take the page from under the person's hands"},
+    {"name": "m2_a_namesake_ends_the_persons_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "if !has($0.id) { end($0.id) }", "new": "end($0.id)",
+     "expect": "killed", "filter": "AgentWebPagesTests/testAPageThePersonHasOutlivesANamesake", "note": "a session of the same name would close the page they type in"},
+    {"name": "m3_a_namesake_goes_on_beside_the_persons_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "return !pages.contains { $0.key.name == name && $0.key != key }", "new": "return true",
+     "expect": "killed", "filter": "AgentWebPagesTests/testAPageThePersonHasOutlivesANamesake", "note": "the engine would take the new session for the page's own"},
+    {"name": "m4_every_poll_speaks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "if theirs, now[key]?.tabs[i].isTaken == false { took = true }", "new": "if theirs { took = true }",
+     "expect": "killed", "filter": "AgentWebPagesTests/testATakenPageSaysSoOnceAndIsGivenBack", "note": "VoiceOver would say it twice a second"},
+    {"name": "m5_the_button_goes_in_a_narrow_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "if tab.isTaken { back(tab, words: false) } else {", "new": "if tab.isTaken { EmptyView() } else {",
+     "expect": "killed", "filter": "AgentWebPagesTests/testTheButtonIsThereAtEveryWidthAndThePageStays", "note": "no way to give the page back in the line of a narrow pane"},
+    {"name": "m6_an_agent_deletes_the_layout_with_the_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "$0.field != nil || has($0.id)", "new": "$0.field != nil",
+     "expect": "killed", "filter": "AgentWebPagesTests/testWhatEndsWhileThePersonHasAPage", "note": "layouts.delete would close the page the person has"}
+  ]
+}

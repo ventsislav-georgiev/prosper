@@ -18,7 +18,13 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.211.0 *(unreleased)*
+## v2.212.0 *(unreleased)*
+
+- Agent Sessions, preview of a browser pane: when you click or type in a page Claude uses, the page is yours until you press
+  Give Back to Claude. Until then Claude stops and cannot read it. The line over the page and a raised hand in its tab say
+  so. Sending a question about the page gives it back too. (#2950, #2952)
+
+## v2.211.0
 
 - New: the Agents map shows all your agent sessions on one screen: what each is doing, how much of today's use it took, and
   how much of the week is left for Claude and Codex. It is off at first: turn on "Agents map" in Settings > Extensions,

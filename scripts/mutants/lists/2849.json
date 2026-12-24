@@ -30,7 +30,7 @@
      "old": "if !shared.personCloses { isQuiet = true }", "new": "if shared.personCloses { isQuiet = true }",
      "expect": "killed", "filter": "AgentWebKeysTests/testAfterAnAgentsCloseReturnStartsNothingInTheEmptyPane", "note": "Return meant for the page would press a card's button"},
     {"name": "m10_a_namesakes_command_counts_as_the_person", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
-     "old": "mine.tabs.forEach { end($0.id) }", "new": "mine.tabs.forEach { close($0.id) }",
+     "old": "if !has($0.id) { end($0.id) }", "new": "if !has($0.id) { close($0.id) }",
      "expect": "killed", "filter": "AgentWebKeysTests/testAfterANamesakesCommandThePersonsKeysGoNowhere", "note": "what the person types would land in the terminal beside"},
     {"name": "m11_a_refused_layout_set_hands_the_keyboard_on", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
      "old": "try m.keepingTypedKeys { try putSideBySide(left, right, in: m) }", "new": "try putSideBySide(left, right, in: m)",

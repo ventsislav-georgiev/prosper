@@ -128,7 +128,9 @@ final class WebStandInWindow: WebPickerNet {
 }
 
 /// What the view has no public call for: the person composes text (an input method, an accent), pastes or drops
-/// something, and another document is shown. Its script runs in a world of its own, which the page cannot reach.
+/// something, and another document is shown. #2950: also whether a press ended as a selection: the mouse moved and what is
+/// selected is another thing than at the press; and that a Command key or the Edit menu did something to the page. None of
+/// these comes from the agent's keys and texts. Its script runs in a world of its own, which the page cannot reach.
 final class WebPageNews: NSObject, WKScriptMessageHandler {
     @MainActor static let world = WKContentWorld.world(name: "prosper-input")
     @MainActor static var script: WKUserScript {
@@ -136,8 +138,36 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         const tell = text => webkit.messageHandlers.news.postMessage(text);
         window.addEventListener('compositionstart', e => { if (e.isTrusted) tell('composing'); }, true);
         window.addEventListener('compositionend', e => { if (e.isTrusted) tell('composed'); }, true);
-        for (const name of ['mouseup', 'keyup']) window.addEventListener(name, e => { if (e.isTrusted) tell(name); }, true);
-        for (const name of ['paste', 'drop']) window.addEventListener(name, e => { if (e.isTrusted) tell('used'); }, true);
+        window.addEventListener('keyup', e => { if (e.isTrusted) tell('keyup'); }, true);
+        for (const name of ['paste', 'drop', 'cut']) window.addEventListener(name, e => { if (e.isTrusted) tell('used'); }, true);
+        let command = false;   // during a Command key, such as Command-Delete, whose edit comes in the same turn
+        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType))) tell('used'); }, true);
+        window.addEventListener('keydown', e => {
+          if (!e.isTrusted) return;
+          command = e.metaKey;
+          if (command) setTimeout(() => { command = false; if (e.defaultPrevented) tell('used'); });
+        }, true);
+        const chosen = () => {
+          const page = getSelection();
+          let field = document.activeElement;
+          while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+          const start = field?.selectionStart, end = field?.selectionEnd;
+          return [...(page?.type === 'Range' ? [page.anchorNode, page.anchorOffset, page.focusNode, page.focusOffset] : []),
+                  ...(typeof start === 'number' && start !== end ? [field, start, end] : [])];
+        };
+        let press = null;
+        window.addEventListener('mousedown', e => {
+          if (!e.isTrusted || e.button !== 0) return;
+          tell('pressed');
+          press = { x: e.clientX, y: e.clientY, had: chosen() };
+        }, true);
+        window.addEventListener('mouseup', e => {
+          if (!e.isTrusted) return;
+          const from = e.button === 0 ? press : null;
+          if (e.button === 0) press = null;
+          const moved = from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 3, now = moved ? chosen() : [];
+          tell(now.length && (now.length !== from.had.length || now.some((part, i) => part !== from.had[i])) ? 'selected' : 'mouseup');
+        }, true);
         if (window === top) {
           tell('document');
           window.addEventListener('pageshow', e => { if (e.isTrusted && e.persisted) tell('document'); }, true);
@@ -151,7 +181,13 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         switch message.body as? String {
         case "document": input.documentChanged()
         case "composing": input.composition(true)
-        case "used": input.personDid()
+        case "used":
+            input.personDid()
+            input.takesOver()
+        case "pressed": input.pressSeen()
+        case "selected":
+            input.answered("mouseup")
+            input.pressSelected()
         case let name? where name == "mouseup" || name == "keyup": input.answered(name)
         default: input.composition(false)
         }

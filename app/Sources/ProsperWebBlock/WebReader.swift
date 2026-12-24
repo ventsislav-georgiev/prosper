@@ -244,6 +244,9 @@ package struct WebTaken: Equatable, Sendable {
         }
     }
 
+    /// #2950: the refs of the snapshots so far are over, as when another page came; those of `offered` stay.
+    func forget() { recent = [] }
+
     /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two and no pick the agent has.
     private func target(_ ref: String) -> [String: Any]? {
         guard let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), let snapshot = Int(parts.1), let element = Int(parts.2),

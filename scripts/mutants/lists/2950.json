@@ -1,0 +1,24 @@
+{
+  "entry": 2950,
+  "filter": "WebTakingTests",
+  "mutants": [
+    {"name": "m1_the_page_comes_back_after_a_command_waited", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "page.owner.taking.isOn || page.owner.taking.given != page.given", "new": "page.owner.taking.isOn",
+     "expect": "killed", "filter": "WebTakingTests/testTaken", "note": "a command would go on after the person had the page in between"},
+    {"name": "m2_the_agent_reads_a_page_taken_meanwhile", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "            try self.checkTaken(page)   // #2950: what the person types is theirs\n", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testTakenWhileACommandBegins", "note": "the snapshot would hold what the person typed"},
+    {"name": "m3_an_unused_command_key_takes_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "case .keyDown: if !event.modifierFlags.contains(.command) { takesOver() }", "new": "case .keyDown: takesOver()",
+     "expect": "killed", "filter": "WebTakingTests/testACommandKeyThePageDoesNotUseTakesNothing", "note": "zoom, find and copy would stop the agent"},
+    {"name": "m4_a_selection_keeps_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "guard pressTakes, seenPresses == presses else { return }", "new": "guard pressTakes, seenPresses > presses else { return }",
+     "expect": "killed", "filter": "WebTakingTests/testASelectionLeavesThePageFreeAndThePressAfterItTakesIt", "note": "marking a text would take the page"},
+    {"name": "m5_old_refs_work_after_giving_back", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        kept?.forget()\n", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testAfterGivingBackOnlyANewSnapshotWorksAndAtOnce", "note": "the agent would click what it saw before the person changed the page"},
+    {"name": "m6_a_late_give_back_ends_a_new_press", "file": "app/Sources/ProsperWebBlock/WebPerson.swift",
+     "old": "guard isOn, number == nil || number == count else", "new": "guard isOn else",
+     "expect": "killed", "filter": "WebTakingTests/testGivingBackRacesWithANewPress", "note": "the person would lose the page they just pressed on"}
+  ]
+}

@@ -411,6 +411,8 @@ import XCTest
         let r = try await rig()
         enter(r)
         await typing(r, "ab")
+        AgentWebPages.shared.giveBack(try XCTUnwrap(r.ids.first))   // #2952: typing took the page, and only then may an agent close it
+        XCTAssertTrue(r.pageHasKeys)
         _ = try await command("web.close", ["block": .string(try XCTUnwrap(r.ids.first))])
         XCTAssertEqual(r.m.layout.order, [r.api], "the pane went with its last page")
         XCTAssertEqual(r.m.layout.focused, r.api)

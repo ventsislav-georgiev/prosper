@@ -21,7 +21,7 @@
      "old": "late.formUnion(drafts.keys.filter { opened[$0] != nil && pages[$0] == nil })", "new": "late.formUnion(drafts.keys.filter { opened[$0] == nil && pages[$0] == nil })",
      "expect": "killed", "filter": "AgentWebAddressTests/testADraftOutlivesNoPaneSwitchOrWindow", "note": "the next window would have an empty pane nobody opened"},
     {"name": "m7_the_address_gives_way_in_a_narrow_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
-     "old": ".frame(minWidth: Self.least, maxWidth: .infinity)", "new": ".frame(maxWidth: .infinity)",
+     "old": ".frame(minWidth: least, maxWidth: .infinity)", "new": ".frame(maxWidth: .infinity)",
      "expect": "killed", "filter": "AgentWebAddressTests/testTheAddressKeepsItsPlaceInANarrowPane", "note": "the Strict switch would squeeze the address"},
     {"name": "m8_back_onto_a_sent_form_says_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
      "old": "if resent { RecorderView.announce(Self.resends) }", "new": "if resent { return }",

@@ -333,7 +333,30 @@ extension WebBlockCommands {
         return OutsideText.shown(text, max: 16 * 1024)
     }
 
+    /// #2950: the person took the page of block `id` over by a press, a key, a paste or a drop on it: until `giveBack` every command
+    /// of an agent on the block answers `busy`, and nothing else ends that but the end of the block or of its sharing. The number
+    /// goes up with each of these. nil: nobody took it, there is no such block or no agent may use it, or the press that took it is
+    /// still held and may become a selection, which takes nothing over.
+    public func taking(of id: String) -> Int? {
+        guard let taking = owners[id]?.taking, taking.isOn, blocks.input(for: id)?.mayStillSelect != true else { return nil }
+        return taking.count
+    }
+
+    /// The person gives the page back; the agent's refs from before are no good any more. `number`: only when they did nothing on
+    /// it since `taking` gave that number. False: nothing changed.
+    @discardableResult public func giveBack(_ id: String, as number: Int? = nil) -> Bool {
+        guard let owner = owners[id], owner.taking.giveBack(as: number) else { return false }
+        owner.forgetsRefs()
+        blocks.input(for: id)?.handedBack()
+        return true
+    }
+
     // MARK: steps
+
+    /// A page the person took over stays: an agent's open that would take it away ends.
+    func tookOver(_ owner: WebOwner) {
+        if owner.running?.isOpen == true, blocks.blocks[owner.id]?.isLeaving == true { blocks.stop(owner.id) }
+    }
 
     /// For a command that runs on the page, and for the seconds after, this is a click of the person. An older move of the person
     /// has nothing more to tell.
@@ -380,5 +403,35 @@ extension WebBlockCommands {
         case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: reason)
         case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")
         }
+    }
+}
+
+/// #2950: whether the person has the page of one block. It belongs to the block's owner, so a new view, a crash or the end of the
+/// session changes nothing. Only WebInput takes, and only the person's `giveBack` gives back.
+@MainActor final class WebTaking {
+    private(set) var isOn = false
+    /// Goes up with every act of the person that takes the page, also while they have it.
+    private(set) var count = 0
+    /// How often the person gave it back: a command that waited meanwhile stops.
+    private(set) var given = 0
+    /// The page was free and is taken now.
+    var began: @MainActor () -> Void = {}
+
+    /// True: it was free.
+    func take() -> Bool {
+        count += 1
+        if isOn { return false }
+        isOn = true
+        began()
+        return true
+    }
+
+    /// The press was a selection, or no agent may use the block any more.
+    func letGo() { isOn = false }
+
+    func giveBack(as number: Int?) -> Bool {
+        guard isOn, number == nil || number == count else { return false }
+        (isOn, given) = (false, given + 1)
+        return true
     }
 }

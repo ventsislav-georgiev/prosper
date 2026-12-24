@@ -6,7 +6,7 @@
      "old": "if isAsking || own != nil ||", "new": "if own != nil ||",
      "expect": "killed", "filter": "WebPersonTests/testAStopRightAfterTheAddressEndsTheLoad", "note": "WebKit loses the stop and the view says it loads for good"},
     {"name": "m2_the_stop_outlives_a_new_load", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "            (isAsking, isStopping) = (true, false)\n", "new": "            isAsking = true\n",
+     "old": "            (isAsking, isStopping, awaitsCommit) = (true, false, true)\n", "new": "            (isAsking, awaitsCommit) = (true, true)\n",
      "expect": "killed", "filter": "WebPersonTests/testWhatComesRightAfterAStopIsNotStopped", "note": "the next load is stopped at its start"},
     {"name": "m3_the_asking_ends_with_the_stop", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "            reloading = own\n            isStopping = true\n", "new": "            reloading = own\n            isAsking = false\n            isStopping = true\n",

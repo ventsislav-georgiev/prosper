@@ -275,7 +275,7 @@ import XCTest
 }
 
 /// What the person drags over the page.
-@MainActor private final class WebDrag: NSObject, @preconcurrency NSDraggingInfo {
+@MainActor final class WebDrag: NSObject, @preconcurrency NSDraggingInfo {
     let draggingPasteboard: NSPasteboard, draggingLocation: NSPoint
     init(_ board: NSPasteboard, at point: NSPoint) { (draggingPasteboard, draggingLocation) = (board, point) }
     var draggingDestinationWindow: NSWindow? { nil }

@@ -90,6 +90,15 @@ import XCTest
         offered.append(pick)
         return true
     }
+    /// #2952: the pages the person has, with the number of their last act, and the numbers they were given back with.
+    var taken: [String: Int] = [:], backs: [Int?] = []
+    func taking(of id: String) -> Int? { shares[id] == nil || shares[id] == .unshared ? nil : taken[id] }
+    func giveBack(_ id: String, as number: Int?) -> Bool {
+        backs.append(number)
+        guard let has = taking(of: id), number == nil || number == has else { return false }
+        taken[id] = nil
+        return true
+    }
 }
 
 /// #2879: the bar under a page. The app rows run on a stub engine in the real panes and field, the send on a recorded dch, one
@@ -323,8 +332,9 @@ import XCTest
         for width in [CGFloat(240), 320, 600] {
             var tab = AgentWebPages.Tab(id: "w-1", state: AskEngine.state(), opensStrict: true)
             tab.field = UUID()
-            for (sharing, words) in [(WebSharing.unshared, AgentWebAsk.willShare), (.shared, "Claude can see this page.")] {
-                tab.sharing = sharing
+            for (sharing, isTaken, words) in [(WebSharing.unshared, false, AgentWebAsk.willShare), (.shared, false, "Claude can see this page."),
+                                              (.shared, true, "Sending gives this page back to Claude.")] {
+                (tab.sharing, tab.isTaken) = (sharing, isTaken)
                 var frames: [String: CGRect] = [:]
                 AgentPaneArea.probe = { frames[$0] = $2 }
                 defer { AgentPaneArea.probe = nil }
@@ -384,6 +394,59 @@ import XCTest
         XCTAssertEqual(r.engine.shares[r.id], .shared)
         XCTAssertEqual(pages.asks[r.id]?.note, "It is not sure that this was sent. Not confirmed, look at it. The page stays shared.")
         XCTAssertEqual(sent.count, 4, "nothing is tried again by itself")
+    }
+
+    /// #2952: only a send that surely went out gives the page back, and only as it was when the send began.
+    func testTheSendGivesBackThePageItBeganWith() async throws {
+        let r = try await rig()
+        pages.share(true, for: r.id)
+        func has() -> Bool? { pages.front(key)?.isTaken }
+        r.engine.taken[r.id] = 4
+        pages.refresh()
+        XCTAssertEqual(has(), true)
+        XCTAssertEqual(pages.front(key).map(AgentWebAsk.sharing), "Sending gives this page back to Claude.")
+        for refusal in [AgentWebAsk.Outcome.nothing("a prompt is waiting for you"), .unsure("Not confirmed, look at it")] {
+            let f = try await ask(r)
+            type("why?", f)
+            self.return(f)
+            answer?(refusal)
+            XCTAssertEqual(has(), true, "\(refusal)")
+            XCTAssertEqual(r.engine.backs, [], "\(refusal)")
+        }
+        self.return(try await ask(r))
+        XCTAssertEqual(r.engine.backs, [], "not before the answer")
+        answer?(.sent(queued: false))
+        XCTAssertEqual(r.engine.backs, [4])
+        XCTAssertEqual(has(), false)
+        XCTAssertEqual(pages.front(key).map(AgentWebAsk.sharing), "Claude can see this page.")
+
+        // A press after Return, on a page they had and on one they had not.
+        for had in [5, nil] as [Int?] {
+            (r.engine.taken[r.id], r.engine.backs) = (had, [])
+            let f = try await ask(r)
+            type("and this?", f)
+            self.return(f)
+            r.engine.taken[r.id] = 6
+            answer?(.sent(queued: false))
+            pages.refresh()
+            XCTAssertEqual(has(), true, "had \(String(describing: had))")
+            XCTAssertEqual(r.engine.backs, had.map { [$0] } ?? [])
+        }
+    }
+
+    /// The pane is gone when the answer comes.
+    func testTheSendOfATakenPageEndsAfterThePaneClosed() async throws {
+        let r = try await rig(), f = try await ask(r)
+        pages.share(true, for: r.id)
+        r.engine.taken[r.id] = 1
+        pages.refresh()
+        type("why?", f)
+        self.return(f)
+        pages.close(r.id)
+        XCTAssertTrue(r.m.layout.pane(showing: .web(dir: key.dir, name: key.name)) == nil)
+        answer?(.sent(queued: false))
+        XCTAssertEqual(r.engine.backs, [])
+        XCTAssertTrue(pages.asks.isEmpty && pages.pages.isEmpty)
     }
 
     /// Records each call of dch and prints `out`.

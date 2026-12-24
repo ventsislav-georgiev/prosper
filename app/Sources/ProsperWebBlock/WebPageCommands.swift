@@ -11,6 +11,7 @@ extension WebBlockCommands {
         return try await onPage(registry, args) { page in
             let answer = await page.reader.snapshot(max: Int(max))
             try self.check(page)
+            try self.checkTaken(page)   // #2950: what the person types is theirs
             switch answer {
             case .success(let shown):
                 guard case .object(var out) = try JSONDecoder().decode(ControlJSON.self, from: JSONEncoder().encode(shown)) else {
@@ -34,6 +35,7 @@ extension WebBlockCommands {
                 throw ControlError("a click here would open a menu or a panel on the person's screen: ask the person to choose", code: "invalid")
             case .button, .link, .text, .password, .toggle, .other: break
             }
+            try self.checkTaken(page)
             let result = await page.input.click(at: point)
             if let stop = try self.stopped(result, page, before: nil) { return stop }
             return try self.done(page)
@@ -60,13 +62,15 @@ extension WebBlockCommands {
             }
             let opensPanel: WebInput.Question = { await WebFocus.opensPanel(in: page.view) }
             if let text {
+                if let stop = try self.takenStop(page, before: sent) { return stop }
                 let result = await page.input.type(text, asKeys: asKeys, replacing: replace, opensPanel: opensPanel)
                 if let stop = try self.stopped(result, page, before: sent) { return stop }
                 sent = text.count
             }
             if let key {
                 // A key meant for this document must not go to the next.
-                if let ref { _ = try await self.hasFocus(ref, page) }
+                if let ref, !self.isTaken(page) { _ = try await self.hasFocus(ref, page) }
+                if let stop = try self.takenStop(page, before: sent) { return stop }
                 let result = await page.input.press(key, opensPanel: opensPanel)
                 if let stop = try self.stopped(result, page, before: sent, hasRef: ref != nil) { return stop }
             }
@@ -78,7 +82,15 @@ extension WebBlockCommands {
 
     private func checkFree(_ page: WebPage) throws {
         if page.view.realWindow == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
+        try checkTaken(page)
         if page.input.isBusy { throw Self.busy("the person uses the page") }
+    }
+
+    /// #2950: right before something is sent: the waits before it can be longer than the 3 s in which the input itself
+    /// would be busy, and the person may have taken the page and given it back meanwhile. `before` as in `stopped`.
+    private func takenStop(_ page: WebPage, before: Int?) throws -> ControlJSON? {
+        guard let before else { try checkTaken(page); return nil }
+        return isTaken(page) ? Self.interrupted(before) : nil
     }
 
     private func locate(_ ref: String, _ page: WebPage) async throws -> (NSPoint, WebElementKind) {
@@ -106,11 +118,14 @@ extension WebBlockCommands {
         case .button, .link, .select, .picker, .file, .toggle, .other:
             throw ControlError("this is no field for text: click it, or give a key without a ref", code: "invalid")
         }
+        try checkTaken(page)   // before the question too: a page given back has no ref of this command any more
         if try await hasFocus(ref, page) { return (nil, false) }
+        try checkTaken(page)
         let result = await page.input.click(at: point)
         if let stop = try stopped(result, page, before: nil) { return (stop, false) }
         let end = ContinuousClock.now + .seconds(1)
         while true {
+            if isTaken(page) { return (Self.interrupted(0), true) }
             if try await hasFocus(ref, page) { return (nil, true) }
             if page.input.isBusy { return (Self.interrupted(0), true) }
             if ContinuousClock.now >= end {
@@ -149,7 +164,10 @@ extension WebBlockCommands {
         switch result {
         case .done: return nil
         case .busy:
-            guard let before else { throw Self.busy("the person uses the page") }
+            guard let before else {
+                try checkTaken(page)
+                throw Self.busy("the person uses the page")
+            }
             return Self.interrupted(before)
         case .interrupted(let sent): return Self.interrupted((before ?? 0) + sent)
         case .gone: throw Self.gone("another page came or the pane was closed, so nothing more was sent")

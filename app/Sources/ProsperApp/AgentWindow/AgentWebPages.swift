@@ -34,6 +34,9 @@ import ProsperWebBlock
     func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer
     func pickPresent(of id: String) async -> WebPickAnswer
     @discardableResult func offer(_ pick: WebPick) -> Bool
+    // #2952: the person has the page (WebPerson.swift).
+    func taking(of id: String) -> Int?
+    @discardableResult func giveBack(_ id: String, as number: Int?) -> Bool
 }
 
 /// The engine itself.
@@ -74,6 +77,8 @@ import ProsperWebBlock
     func step(_ step: WebStep, from point: CGPoint?, of id: String) async -> WebPointAnswer { await commands.step(step, from: point, of: id) }
     func pickPresent(of id: String) async -> WebPickAnswer { await commands.pickPresent(of: id) }
     func offer(_ pick: WebPick) -> Bool { commands.offer(pick) }
+    func taking(of id: String) -> Int? { commands.taking(of: id) }
+    func giveBack(_ id: String, as number: Int?) -> Bool { commands.giveBack(id, as: number) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -111,13 +116,16 @@ import ProsperWebBlock
         var said: String?
         /// #2862: as the engine has it; nil: not asked yet, or no such block.
         var sharing: WebSharing?
+        /// #2952: the person has the page, and Claude waits until they give it back.
+        var isTaken = false
         /// As Draft.asks.
         var asks = 0
 
         /// The person opened it and has not shared it; not known counts as not shared.
         var isUnshared: Bool { field != nil && sharing != .shared }
         /// "Claude is using this page": a command that the person's Stop Sharing ends says so no more, also before it has ended.
-        var isUsed: Bool { running > 0 && !isUnshared }
+        /// Nor one on a page the person has: it is on its way to a refusal.
+        var isUsed: Bool { running > 0 && !isUnshared && !isTaken }
 
         var phase: Phase {
             guard let state else { return running > 0 || moving > 0 || moves?.isLoading == true ? .loading : .failed }
@@ -201,7 +209,7 @@ import ProsperWebBlock
             throw ControlError(Self.off, code: "unavailable")
         }
         let engine = ready()
-        endPagesOfNamesake(registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        guard endPagesOfNamesake(registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") else { throw ControlError(Self.namesakeHas, code: "busy") }
         var url = "", id: String?
         if case .string(let s)? = args["url"] { url = WebAddress.origin(URL(string: s)) }
         if case .string(let s)? = args["block"] { id = s }
@@ -283,11 +291,16 @@ import ProsperWebBlock
 
     /// The engine knows a session by its name only. A live one in another folder than that of the pages under its name is another
     /// session, so those pages, with their sign-ins, end before its command reaches the engine. Not known which: nothing ends, and
-    /// the engine refuses the command.
-    private func endPagesOfNamesake(_ name: String) {
-        guard let key = live(name)?.key else { return }
-        for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { end($0.id) } }
+    /// the engine refuses the command. #2952: a page the person has stays, and then the answer is false: the engine would take the
+    /// new session for the page's own, so nothing of it may go there before they give the page back or close it.
+    private func endPagesOfNamesake(_ name: String) -> Bool {
+        guard let key = live(name)?.key else { return true }
+        for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { if !has($0.id) { end($0.id) } } }
+        return !pages.contains { $0.key.name == name && $0.key != key }
     }
+
+    static let namesakeHas = "the person has the page of an earlier session with your session's name; nothing was sent, and trying again does not help before they give it back or close it"
+    static let youHaveNamesakes = "You have the page of an earlier session with this name. Give it back to Claude or close it, then try again."
 
     func live(_ name: String) -> AgentSession? {
         let hits = (try? ControlSessions.store())?.sessions.filter { $0.name == name } ?? []
@@ -360,8 +373,9 @@ import ProsperWebBlock
     /// knows a session by its name).
     func offers(_ key: AgentSessionKey) -> Bool { AgentPaneLayout.splitsEnabled && isOn() && live(key.name)?.key == key }
 
-    /// #2861: the browser pane of `key` has something the person opened: a page, shared or not, or a draft.
-    func hasPersons(_ key: AgentSessionKey) -> Bool { drafts[key] != nil || pages[key]?.tabs.contains { $0.field != nil } == true }
+    /// #2861: the browser pane of `key` has something the person opened: a page, shared or not, or a draft. #2952: or a page of
+    /// Claude that they have.
+    func hasPersons(_ key: AgentSessionKey) -> Bool { drafts[key] != nil || pages[key]?.tabs.contains { $0.field != nil || has($0.id) } == true }
 
     /// The draft of `key`, when it is what its pane shows.
     func frontDraft(_ key: AgentSessionKey) -> Draft? { drafts[key].flatMap { $0.isFront || pages[key]?.shown == nil ? $0 : nil } }
@@ -469,7 +483,7 @@ import ProsperWebBlock
         guard let key = drafts.first(where: { $0.value.id == field })?.key else { return }
         say(nil, in: field)
         guard live(key.name)?.key == key else { return say(Self.sessionOver, in: field) }
-        endPagesOfNamesake(key.name)
+        guard endPagesOfNamesake(key.name) else { return say(Self.youHaveNamesakes, in: field) }
         let engine = ready()
         let asked = if case .address(let whole) = WebTyped(text) { WebAddress.origin(URL(string: whole)) } else { "" }
         Task {
@@ -551,11 +565,21 @@ import ProsperWebBlock
         refresh()
     }
 
+    /// #2952: the person has the page right now. What a tab shows (`isTaken`) is as old as the last refresh.
+    private func has(_ id: String) -> Bool { engine?.taking(of: id) != nil }
+
+    /// Give Back to Claude: whatever they did on the page before this press.
+    func giveBack(_ id: String) {
+        engine?.giveBack(id, as: nil)
+        refresh()
+    }
+
     /// An item of a tab's menu.
     func choose(_ item: AgentWebTabItem, for id: String) {
         switch item.verb {
         case .strict: setStrict(!item.on, for: id)
         case .share: share(!item.on, for: id)
+        case .giveBack: giveBack(id)
         case .ask:   // the bar shows, and its field gets the keyboard, only under the page in front
             if let key = key(of: id), front(key)?.id != id { select(id) }
             ask(id)
@@ -595,7 +619,7 @@ import ProsperWebBlock
 
     /// The engine tells of no change, so the pane asks while it is on screen (AgentWebPageView), and every command at its end.
     func refresh() {
-        var now = pages, resent = false
+        var now = pages, resent = false, took = false
         for key in now.keys {
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
@@ -603,6 +627,9 @@ import ProsperWebBlock
                 now[key]?.tabs[i].state = engine?.state(of: id)
                 now[key]?.tabs[i].opensStrict = engine?.opensStrict(id)
                 now[key]?.tabs[i].sharing = engine?.sharing(of: id)
+                let theirs = has(id)
+                if theirs, now[key]?.tabs[i].isTaken == false { took = true }
+                now[key]?.tabs[i].isTaken = theirs
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
                 guard let was = now[key]?.tabs[i], was.field != nil else { continue }
                 let moves = engine?.moves(of: id), asked = WebAddress.origin(URL(string: engine?.fullAddress(of: id) ?? ""))
@@ -615,6 +642,7 @@ import ProsperWebBlock
         if now != pages { pages = now }
         refreshAsks()
         if resent { RecorderView.announce(Self.resends) }
+        if took { RecorderView.announce(AgentWebPane.takenSpoken) }
     }
 
     func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }

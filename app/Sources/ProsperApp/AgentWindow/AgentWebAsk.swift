@@ -71,7 +71,9 @@ struct AgentWebAsk: Equatable {
     static let isShared = "Claude can see this page."
     static let staysShared = "The page stays shared."
 
-    static func sharing(_ tab: AgentWebPages.Tab) -> String { tab.isUnshared ? willShare : isShared }
+    static let givesBack = "Sending gives this page back to Claude."
+
+    static func sharing(_ tab: AgentWebPages.Tab) -> String { tab.isTaken ? givesBack : tab.isUnshared ? willShare : isShared }
 
     /// Every field of the pick, as the box shows it.
     static func rows(_ pick: WebPick) -> [(label: String, value: String)] {
@@ -264,10 +266,11 @@ extension AgentWebPages {
     }
 
     /// Return and Send. The pick is there for the agent before the message is, and the page is shared before too: Claude can
-    /// ask for the pick before dch has answered.
+    /// ask for the pick before dch has answered. #2952: a page the person has goes back once the message surely went out, and not
+    /// when they used the page again after this Return.
     func sendAsk(_ id: String) {
         guard let engine, let key = key(of: id), var ask = asks[id], ask.isOpen, ask.phase == .open, !ask.isReading, !ask.isPicking, let pick = ask.pick else { return }
-        let words = askTexts[id] ?? ""
+        let words = askTexts[id] ?? "", had = engine.taking(of: id)
         ask.off = askOff(key)
         if ask != asks[id] { asks[id] = ask }
         guard AgentWebAsk.hasWords(words), ask.off == nil, let send = askSender else { return }
@@ -277,11 +280,12 @@ extension AgentWebPages {
         (ask.phase, ask.note, ask.didShare, ask.turn) = (.sending, nil, shares, turn)
         asks[id] = ask
         refresh()
-        send(key, AgentWebAsk.message(pick, words)) { [weak self] in self?.sentAsk($0, id, turn) }
+        send(key, AgentWebAsk.message(pick, words)) { [weak self] in self?.sentAsk($0, id, turn, had) }
     }
 
-    /// The page can be closed by now.
-    private func sentAsk(_ outcome: AgentWebAsk.Outcome, _ id: String, _ turn: UUID) {
+    /// The page can be closed by now. `had`: the engine's number of the person's last act on a page they had; nil: they had it not,
+    /// and one they took since stays theirs.
+    private func sentAsk(_ outcome: AgentWebAsk.Outcome, _ id: String, _ turn: UUID, _ had: Int?) {
         guard var ask = asks[id], ask.turn == turn, ask.phase == .sending else { return }
         let didShare = ask.didShare
         (ask.phase, ask.didShare) = (.open, false)
@@ -290,6 +294,7 @@ extension AgentWebPages {
             (ask.phase, ask.pick, ask.hasWords) = (.sent(queued: queued), nil, false)
             asks[id] = ask
             askTexts[id] = nil
+            if let had, engine?.giveBack(id, as: had) == true { refresh() }
             RecorderView.announce(AgentWebAskBar.sentText(queued))
             leaveAsk(id)
         case .nothing(let why):

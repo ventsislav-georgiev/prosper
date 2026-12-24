@@ -89,6 +89,10 @@ enum WebStroke {
     private var documents = 0, startDocuments = 0
     /// The person's own events in this view.
     private var events = 0, startEvents = 0, last: ContinuousClock.Instant?, held: Set<Int> = [], composing = false
+    /// #2950: the left presses this document got, the agent's too, and how many of them its script told of.
+    private var presses = 0, seenPresses = 0
+    /// The newest press is the person's, and only it took the page over: given up again when it ends as a selection.
+    private var pressTakes = false
 
     init(_ view: WebBlockView) { self.view = view }
 
@@ -215,14 +219,19 @@ enum WebStroke {
         return await steps()
     }
 
-    /// The person used the page within the last 3 s or still does, or an action runs: one that began now would answer `busy`.
+    /// The person has the page (#2950), used it within the last 3 s or still does, or an action runs: one that began now would
+    /// answer `busy`.
     package var isBusy: Bool {
         guard let view else { return false }
-        held = held.filter { buttons() & (1 << $0) != 0 }
+        if view.guardian.block?.taking()?.isOn == true { return true }
+        dropLetGo()
         let recent = last.map { now() - $0 < Self.quiet } ?? false
         if running || recent || !held.isEmpty || (composing && view.hasKeyboard) { return true }
         return false
     }
+
+    /// A menu can swallow a button's way up.
+    private func dropLetGo() { held = held.filter { buttons() & (1 << $0) != 0 } }
 
     private func begin() -> WebInputResult? {
         guard !ended, let view else { return .gone }
@@ -250,6 +259,7 @@ enum WebStroke {
         else { return }
         raiseNet(until: type == .leftMouseUp ? "mouseup" : nil)
         guards.arm(view)
+        if type == .leftMouseDown { presses += 1 }
         guards.sending = e
         switch type {
         case .leftMouseDown: view.mouseDown(with: e)
@@ -360,14 +370,20 @@ enum WebStroke {
 
     // MARK: from the view and the block
 
-    /// Before WebKit gets an event of this view. The agent's own do not count.
+    /// Before WebKit gets an event of this view. The agent's own do not count. A Command key takes nothing here, also
+    /// when AppKit sends one that nobody used on to keyDown: it can be the app's (zoom, find, copy). What the page makes of
+    /// one its script tells (WebPageNews).
     func noted(_ event: NSEvent) {
         if guards.isMine(event) { return }
         // A scroll opens no picker, and the page may still answer the agent's click.
         let scrolls = event.type == .scrollWheel
         personDid(dropsNet: !scrolls)
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: held.insert(max(0, min(event.buttonNumber, 31)))
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            held.insert(max(0, min(event.buttonNumber, 31)))
+            let isFirst = takesOver()
+            if event.type == .leftMouseDown { (presses, pressTakes) = (presses + 1, isFirst) }
+        case .keyDown: if !event.modifierFlags.contains(.command) { takesOver() }
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
         default: break
         }
@@ -386,6 +402,34 @@ enum WebStroke {
         if dropsNet { dropNet() }
     }
 
+    // MARK: the person takes the page over (#2950)
+
+    /// On a page that is there, in a block an agent may use. True: the page was free.
+    @discardableResult func takesOver() -> Bool {
+        pressTakes = false
+        guard let block = view?.guardian.block, block.hasPage else { return false }
+        return block.taking()?.take() ?? false
+    }
+
+    /// The page's script tells of each left press, in the order of the presses.
+    func pressSeen() { seenPresses = min(seenPresses + 1, presses) }
+
+    /// The press the script told of last ended as a selection. An older one lets go of nothing: a newer press is on its way.
+    func pressSelected() {
+        guard pressTakes, seenPresses == presses else { return }
+        pressTakes = false
+        view?.guardian.block?.taking()?.letGo()
+    }
+
+    /// The button of a press that may still become a selection is down: the page is taken, but nobody needs to read of it yet.
+    var mayStillSelect: Bool {
+        dropLetGo()
+        return pressTakes && !held.isEmpty
+    }
+
+    /// The agent need not wait for the 3 s after what the person did before.
+    func handedBack() { (last, pressTakes) = (nil, false) }
+
     /// A composition whose frame the page removed reports no end.
     func keyboardLeft() { composing = false }
 
@@ -393,6 +437,7 @@ enum WebStroke {
     func documentChanged() {
         documents += 1
         composing = false
+        (presses, seenPresses, pressTakes) = (0, 0, false)
         answered("document")
     }
 

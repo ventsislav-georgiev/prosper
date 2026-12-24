@@ -766,6 +766,63 @@ import XCTest
         }
     }
 
+    /// #2952: the real page and engine: the person's press, the line's button in the pane, sharing stopped and the page closed while
+    /// it is theirs. The keyboard and the page's place stay through the line's coming and the button's press.
+    func testThePersonTakesAPageAndGivesItBack() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let r = try rig(), id = try await opened(r, "/one"), page = try XCTUnwrap(view(id)), title = "Give Back to Claude"
+        page.input.guards.add = { _ in NSObject() }
+        page.input.guards.remove = { _ in }
+        page.input.buttons = { 0 }
+        /// A button the page itself never gets: a real one could open a menu.
+        func takes() throws {
+            page.input.noted(try XCTUnwrap(NSEvent.mouseEvent(with: .otherMouseDown, location: page.convert(NSPoint(x: 5, y: 5), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                              windowNumber: r.win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            pages.refresh()
+        }
+        func read() async -> String {
+            do { return try await command("web.snapshot", ["block": .string(id)])["nodes"] == nil ? "no nodes" : "read" } catch { return (error as? ControlError)?.code ?? "\(error)" }
+        }
+        try takes()
+        XCTAssertEqual(tab?.isTaken, false, "Claude cannot see it, so nothing is taken")
+        pages.share(true, for: id)
+        base.settle(r.host)
+        let place = page.convert(page.bounds, to: nil), keys = r.win.firstResponder
+        XCTAssertTrue(r.win.pageHasKeys)
+        said = []
+        try takes()
+        base.settle(r.host)
+        XCTAssertEqual(tab?.isTaken, true)
+        XCTAssertEqual(said, [AgentWebPane.takenSpoken])
+        XCTAssertEqual(titles(tab), ["Strict", "Ask About This Page…", title, "Stop Sharing"])
+        var seen = await read()
+        XCTAssertEqual(seen, "busy")
+        XCTAssertEqual(page.convert(page.bounds, to: nil), place)
+        XCTAssertTrue(r.win.firstResponder === keys)
+        await press(r.host, title)
+        base.settle(r.host)
+        XCTAssertEqual(tab?.isTaken, false)
+        XCTAssertTrue(pages.engine?.taking(of: id) == nil)
+        XCTAssertTrue(r.win.firstResponder === keys, "\(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(page.convert(page.bounds, to: nil), place)
+        seen = await read()
+        XCTAssertEqual(seen, "read")
+
+        try takes()
+        XCTAssertEqual(tab?.isTaken, true)
+        try choose("Stop Sharing", id)
+        XCTAssertEqual([tab?.isTaken, tab?.isUnshared], [false, true])
+        XCTAssertFalse(titles(tab).contains(title))
+        pages.share(true, for: id)
+        XCTAssertEqual(tab?.isTaken, false, "taken before the sharing stopped")
+        try takes()
+        pages.close(id)
+        pages.refresh()
+        XCTAssertTrue(tab == nil)
+        XCTAssertFalse(r.win.isVisible || r.win.isKeyWindow)
+    }
+
     // MARK: - What a command tells of a page that is not shared (#2862)
 
     /// A command's whole answer, or its refusal.

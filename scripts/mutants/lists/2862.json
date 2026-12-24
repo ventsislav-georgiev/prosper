@@ -3,7 +3,7 @@
   "filter": "AgentWebAddressTests|AgentsDrawerChordTests",
   "mutants": [
     {"name": "m1_the_mark_stays_after_stop", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
-     "old": "var isUsed: Bool { running > 0 && !isUnshared }", "new": "var isUsed: Bool { running > 0 }",
+     "old": "var isUsed: Bool { running > 0 && !isUnshared && !isTaken }", "new": "var isUsed: Bool { running > 0 && !isTaken }",
      "expect": "killed", "filter": "AgentWebAddressTests/testStopSharingEndsWhatRuns", "note": "Claude is using this page would stay until the ended command has unwound"},
     {"name": "m2_a_page_says_it_is_shared", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
      "old": "now[key]?.tabs[i].sharing = engine?.sharing(of: id)", "new": "now[key]?.tabs[i].sharing = .shared",

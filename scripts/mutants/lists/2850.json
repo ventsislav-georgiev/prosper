@@ -6,7 +6,7 @@
      "old": "        owner.strict = on\n", "new": "        if on { owner.strict = true }\n",
      "expect": "killed", "filter": "WebCommandsTests/testOnlyThePersonTurnsStrictOff", "note": "the switch would say normal and the next open would be strict"},
     {"name": "m2_a_busy_block_gives_its_place", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "owners.values.filter { $0.running == nil && host?", "new": "owners.values.filter { host?",
+     "old": "owners.values.filter { $0.running == nil && !$0.taking.isOn && host?", "new": "owners.values.filter { !$0.taking.isOn && host?",
      "expect": "killed", "filter": "WebCommandsTests/testAnEndedSessionGivesOnePlaceAnOpenTheOldestFirstAndNoBusyOne", "note": "a page would end under a command"},
     {"name": "m3_the_newest_goes_first", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": ".min { $0.number < $1.number }", "new": ".max { $0.number < $1.number }",

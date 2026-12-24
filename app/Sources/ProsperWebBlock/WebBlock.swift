@@ -276,6 +276,12 @@ import WebKit
     private(set) var stepWouldResend = false
     /// A page committed while `isAsking`: its address is known once that load has failed.
     private var isUnnamed = false
+    /// #2950: whether the person took the page over; nil: no agent may use the block. From WebBlocks.
+    var taking: @MainActor () -> WebTaking? = { nil }
+    /// Nothing of the load `load` asked for is on screen yet.
+    private var awaitsCommit = false
+    /// #2950: an open runs that will take the page on screen away.
+    var isLeaving: Bool { hasPage && (question != nil || pending != nil && awaitsCommit) }
 
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false) {
         (self.kind, self.port, isStrict) = (kind, port, strict)
@@ -316,7 +322,7 @@ import WebKit
             }
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
-            (isAsking, isStopping) = (true, false)
+            (isAsking, isStopping, awaitsCommit) = (true, false, true)
             (asksPart, partMayStart) = (nil, false)
             asked = view.load(URLRequest(url: url))
             // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
@@ -547,6 +553,7 @@ import WebKit
     func didCommit() {
         committed = isAsking ? nil : view.url
         isUnnamed = isAsking
+        if !isAsking { awaitsCommit = false }
     }
 
     func finished(_ navigation: WKNavigation?) {
