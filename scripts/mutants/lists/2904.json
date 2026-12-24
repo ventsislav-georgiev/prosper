@@ -1,0 +1,30 @@
+{
+  "entry": 2904,
+  "filter": "AgentPoolSessionUseTests",
+  "mutants": [
+    {"name": "m1_a_stopped_read_goes_on", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "if isStopped { return .stopped }", "new": "if false { return .stopped }",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testClosingDuringTheFirstReadStopsItAndDropsEverything", "note": "a closed map would still read the whole file"},
+    {"name": "m2_a_replaced_file_is_taken_for_the_old_one", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "day.inode != info.st_ino || ", "new": "",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testACutAReplacedAndARewrittenFileAreReadWholeAgain", "note": "rows of a file that is gone would stay"},
+    {"name": "m3_a_rewritten_file_is_read_from_the_old_place", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "Self.bytes(fd, before: day.offset) != day.mark {", "new": "Self.bytes(fd, before: day.offset) == nil {",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testACutAReplacedAndARewrittenFileAreReadWholeAgain", "note": "a file written anew and longer keeps the old rows"},
+    {"name": "m4_a_failed_read_does_not_say_it_is_old", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "last?.isOld = true", "new": "last?.isOld = false",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAFailedReadKeepsTheLastAnswerAndSaysItIsOld", "note": "an old answer would look new"},
+    {"name": "m5_a_codex_row_gives_a_number", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "guard row.harness == ClaudeHarness.id, !row.qc", "new": "guard !row.qc",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testACodexRowNeverGivesANumber", "note": "a Codex row is never a session's use"},
+    {"name": "m6_the_window_does_not_move", "file": "app/Sources/ProsperAgentPool/AgentPoolSessionUse.swift",
+     "old": "row.t <= now && row.t >= now - window", "new": "row.t <= now",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testMidnightAndTheMovingWindow", "note": "up to 48 hours would count"},
+    {"name": "m7_an_account_without_a_sample_is_free", "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Map.swift",
+     "old": "/ Double(fresh.count)", "new": "/ Double(labels.count)",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAnAccountWithoutAFreshSampleIsNotCountedAsFree", "note": "the mean is over the known accounts only"},
+    {"name": "m8_a_bench_for_the_week_is_ignored", "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime+Map.swift",
+     "old": "?.cooldown[\"seven_day\"] ?? 0) > now {", "new": "?.cooldown[\"seven_day\"] ?? 0) > .infinity {",
+     "expect": "killed", "filter": "AgentPoolSessionUseTests/testAnAccountBenchedForTheWeekIsKnownAndUsedUp", "note": "a refused account would count by its sample, or not at all"}
+  ]
+}

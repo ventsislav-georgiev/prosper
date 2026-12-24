@@ -20,17 +20,17 @@ final class AgentPoolTargetTests: XCTestCase {
     static let poolFiles = [
         "AgentPoolCapacity.swift", "AgentPoolConnection.swift", "AgentPoolCore.swift", "AgentPoolEventRecord.swift",
         "AgentPoolHarness+Codex.swift", "AgentPoolHarness.swift", "AgentPoolKeeperLink.swift", "AgentPoolPaneModel.swift",
-        "AgentPoolRuntime.swift", "AgentPoolSecrets.swift", "AgentPoolService.swift", "AgentPoolSessionEnv.swift",
+        "AgentPoolRuntime.swift", "AgentPoolSecrets.swift", "AgentPoolService.swift", "AgentPoolSessionEnv.swift", "AgentPoolSessionUse.swift",
         "AgentPoolSocket.swift", "AgentPoolStore.swift", "AgentPoolUpstream.swift", "AgentPoolUsage.swift",
         "AgentPoolUsageReader.swift", "AgentPoolUsageRecord.swift", "AgentPoolUsageStatsModel.swift", "AgentPoolUsageTap.swift",
         "AgentPoolVaultImport.swift", "CodexCredential.swift", "CodexLogin.swift", "CodexTokenKeeper.swift", "Pool.swift", "PoolConfig.swift",
     ]
     /// What stays in the app's AgentPool/ folder: the pane and its usage view (SwiftUI), the v1 migration (Preferences,
     /// the extension registry), the control verbs (the app's control registry types), the island's plan reads (island
-    /// types) and Prosper's own PoolConfig with installProsper().
+    /// types), the agents map's values (#2904) and Prosper's own PoolConfig with installProsper().
     static let appFiles = [
         "AgentPoolControl.swift", "AgentPoolMigration.swift", "AgentPoolPane.swift",   // #2739: AgentPoolControlHold moved to ProsperEngine/Control
-        "AgentPoolProsperHost.swift", "AgentPoolRuntime+Plan.swift", "AgentPoolUsageStatsView.swift",
+        "AgentPoolProsperHost.swift", "AgentPoolRuntime+Map.swift", "AgentPoolRuntime+Plan.swift", "AgentPoolUsageStatsView.swift",
     ]
 
     private func files() throws -> [URL] {
