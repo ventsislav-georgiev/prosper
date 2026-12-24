@@ -3,7 +3,7 @@
   "filter": "WebFragmentTests",
   "mutants": [
     {"name": "m1_a_fragment_answers_at_once", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "            if asked == nil { isAsking = false;", "new": "            if isPart { settle(.loaded) }\n            if asked == nil { isAsking = false;",
+     "old": "== before ? before : nil\n", "new": "== before ? before : nil\n            if asksPart != nil { settle(.loaded) }\n",
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "as before #2854: the page is not there yet"},
     {"name": "m2_a_move_within_the_page_is_not_seen", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "if key == \"loading\" || key == \"URL\" {", "new": "if key == \"none\" {",
@@ -12,7 +12,7 @@
      "old": "guard isAsking, let asksPart, !view.isLoading, ", "new": "guard isAsking, let asksPart, ",
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "view.url is the asked address at once"},
     {"name": "m4_the_limit_closes_a_page_that_loads_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "if isAsking, asksPart != nil { stayed() }", "new": "if isAsking, asksPart == nil { stayed() }",
+     "old": "if isAsking, asksPart != nil, partMayStart { return stayed() }", "new": "if isAsking, asksPart == nil, partMayStart { return stayed() }",
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAPageThatLoadsOnKeepsThePage", "note": "the page moved and would be closed"},
     {"name": "m5_the_load_after_the_move_is_not_known", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "let isPart = isAsking && partMayStart", "new": "let isPart = false",
@@ -25,6 +25,15 @@
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "the load has a navigation of its own: no address, no answer"},
     {"name": "m8_the_proxy_writes_a_line", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
      "old": "            closePort(id, .noListener)\n", "new": "            print(\"a port ended\")\n            closePort(id, .noListener)\n",
-     "expect": "killed", "filter": "WebBlockTargetTests/testOnlyWebBlocksWritesToTheLog", "note": "it does not know whose port that is"}
+     "expect": "killed", "filter": "WebBlockTargetTests/testOnlyWebBlocksWritesToTheLog", "note": "it does not know whose port that is"},
+    {"name": "m9_a_stop_leaves_the_page_loading", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "            if isAsking, asksPart != nil { view.stopLoading() }\n", "new": "",
+     "expect": "killed", "filter": "WebFragmentTests/testAStopOfAFragmentEndsThePagesOwnLoad", "note": "no start comes that the stop waits for"},
+    {"name": "m10_the_pages_own_move_does_not_answer", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": " || isPart || !isAsking { newest = navigation }", "new": " || isPart { newest = navigation }",
+     "expect": "killed", "filter": "WebFragmentTests/testAPageThatLeavesOnTheAppsFragmentAnswersTheOpen", "note": "the page is there and the open closes it"},
+    {"name": "m11_any_start_answers_the_next_load", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": " || isPart || !isAsking { newest = navigation }", "new": " || isPart || true { newest = navigation }",
+     "expect": "killed", "filter": "WebFragmentTests/testALateStartOfAnOlderMoveDoesNotAnswerTheNextLoad", "note": "as a mark that stays on after a load"}
   ]
 }

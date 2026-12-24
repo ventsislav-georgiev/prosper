@@ -298,7 +298,7 @@ import WebKit
 
     /// Loads `url` and answers after that load, or after `limit`.
     package func load(_ url: URL, within limit: Duration) async -> WebOpenState {
-        let isPart = url.fragment != nil && shown.map { Self.page($0) == Self.page(url) } == true
+        let before = url.fragment == nil ? nil : shown.map(Self.page)
         return await withCheckedContinuation { answer in
             pending = { answer.resume(returning: $0) }
             timeout = Task { [weak self] in
@@ -308,8 +308,10 @@ import WebKit
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
             (isAsking, isStopping) = (true, false)
-            (asksPart, partMayStart) = (isPart ? Self.page(url) : nil, false)
+            (asksPart, partMayStart) = (nil, false)
             asked = view.load(URLRequest(url: url))
+            // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
+            asksPart = view.url.map(Self.page) == before ? before : nil
             if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
         }
     }
@@ -341,9 +343,12 @@ import WebKit
         settle(.loaded)
     }
 
-    /// A page that never ends its own load still says it loads after a move within it, and it may stay.
+    /// A page that never ends its own load still says it loads after a move within it, and it may stay. One that hangs never
+    /// asked the guard for the move. When a refused move of the page ended the app's load, WebKit tells of neither.
     private func limitIsOver() {
-        if isAsking, asksPart != nil { stayed() } else { settle(.failed("the page did not load in time")) }
+        if isAsking, asksPart != nil, partMayStart { return stayed() }
+        if isAsking, let blockedHost { return settle(.failed("blocked \(blockedHost)")) }
+        settle(.failed("the page did not load in time"))
     }
 
     /// #2858: loads the page on screen again. nil once that has started, or when it never will without a word of WebKit's.
@@ -413,7 +418,10 @@ import WebKit
         reloadEnds(Self.stopped)
         if isAsking || own != nil || isStepping, !followed {
             reloading = own
-            return isStopping = true
+            isStopping = true
+            // A move within a page that still loads: no start comes, the stop ends the page's own load (`viewChanged`).
+            if isAsking, asksPart != nil { view.stopLoading() }
+            return
         }
         (isAsking, isStopping, isStepping) = (false, false, false)
         view.stopLoading()
@@ -514,7 +522,8 @@ import WebKit
         refusedBefore = port?.refused ?? 0
         let isPart = isAsking && partMayStart
         partMayStart = false
-        if newest != nil || navigation === asked || isPart { newest = navigation }
+        // Not asking any more: the page's own move took the place of the app's load, and its end answers (`pageMoves`).
+        if newest != nil || navigation === asked || isPart || !isAsking { newest = navigation }
         let isReload = reloading != nil && navigation === reloading
         (step, stepWouldResend) = (nil, false)
         guard navigation === asked || isReload || isStepping || isPart else { return }

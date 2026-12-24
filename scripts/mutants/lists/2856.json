@@ -9,7 +9,7 @@
      "old": "            (isAsking, isStopping) = (true, false)\n", "new": "            isAsking = true\n",
      "expect": "killed", "filter": "WebPersonTests/testWhatComesRightAfterAStopIsNotStopped", "note": "the next load is stopped at its start"},
     {"name": "m3_the_asking_ends_with_the_stop", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "            reloading = own\n            return isStopping = true\n", "new": "            reloading = own\n            isAsking = false\n            return isStopping = true\n",
+     "old": "            reloading = own\n            isStopping = true\n", "new": "            reloading = own\n            isAsking = false\n            isStopping = true\n",
      "expect": "killed", "filter": "WebPersonTests/testTheAddressAfterAStopIsThatOfThePageOnScreen", "note": "a commit of the old page gets the address that was stopped"},
     {"name": "m4_a_refused_load_leaves_its_stop", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "    func neverStarts() { (isAsking, isStopping) = (false, false) }", "new": "    func neverStarts() {}",

@@ -67,6 +67,8 @@ private final class FragmentGate: @unchecked Sendable {
         site.page("/one", "<!doctype html><title>one</title><a id=l href='#link'>x</a>")
         site.page("/two", "<!doctype html><title>two</title>")
         site.page("/slow", "<!doctype html><title>slow</title><img src=/never>")
+        site.page("/", "<!doctype html><title>root</title>")
+        site.page("/leaves", "<!doctype html><title>leaves</title><script>onhashchange=()=>{location.href='/two'}</script>")
         let answer: WebTestServer.Handler = { r, done in
             if r.path == "/one" { gate.pass { site.answer(r, done) } } else { site.answer(r, done) }
         }
@@ -210,6 +212,169 @@ private final class FragmentGate: @unchecked Sendable {
             XCTAssertEqual(next, "loaded", what)
             XCTAssertEqual(r.shown(id), one + "#b", what)
         } }
+    }
+
+    // MARK: #2854, second round: a stop, a page that leaves, a page that hangs, another spelling
+
+    /// Until the app's load is asked for. With an end: a block that was closed never asks.
+    private func asks(_ block: WebBlock, line: UInt = #line) async {
+        let end = ContinuousClock.now + .seconds(5)
+        while !block.isAsking, ContinuousClock.now < end { await Task.yield() }
+        XCTAssertTrue(block.isAsking, "nothing was asked for", line: line)
+    }
+
+    /// The page still loads, an image that never comes, and the app opens a fragment of it: no start comes. One stop ends the load.
+    func testAStopOfAFragmentEndsThePagesOwnLoad() async throws {
+        for made in [true, false] {
+            let r = try rig(), id = try await r.opens(r.near.url("/one"), "person"), block = try XCTUnwrap(r.block(id)), slow = r.near.url("/slow")
+            _ = await js(block.view, "(location.href='/slow',1)")
+            let there = await until { r.shown(id) == slow && block.view.title == "slow" }
+            XCTAssertTrue(there && block.view.isLoading, r.shown(id))
+            let going = Task { try await r.goes(id, slow + "#a", "person") }
+            await asks(block)
+            if made {
+                let moved = await until { await self.js(block.view, "location.hash") == "#a" }
+                XCTAssertTrue(moved)
+            }
+            r.commands.stop(id)
+            _ = try await going.value
+            let over = await until(.seconds(5)) { !block.isAsking && !block.isStopping && !block.view.isLoading }
+            XCTAssertTrue(over, "\(made): asking \(block.isAsking), stopping \(block.isStopping), loading \(block.view.isLoading)")
+            for _ in 0..<2 {   // the button's way, which asks whether a load runs, and the block's
+                XCTAssertEqual(r.commands.moves(of: id)?.isLoading, false)
+                XCTAssertEqual(r.commands.moves(of: id)?.canGoBack, true)
+                XCTAssertTrue(r.shown(id).hasPrefix(slow), r.shown(id))
+                XCTAssertEqual(r.blocks.state(of: id)?.address, r.near.url(""))
+                r.commands.stop(id)
+                block.stop()
+                XCTAssertFalse(block.isAsking || block.isStopping, "\(made): a second stop waits for nothing")
+            }
+            let next = try await r.goes(id, r.near.url("/one"), "person")
+            XCTAssertEqual(next, "loaded", "\(made)")
+            XCTAssertEqual(r.shown(id), r.near.url("/one"))
+        }
+    }
+
+    /// The page goes to another page when its fragment changes: that page answers the open, and the next load answers for itself.
+    func testAPageThatLeavesOnTheAppsFragmentAnswersTheOpen() async throws {
+        for far in [true, false] { for who in ["agent", "person"] {
+            let r = try rig(), base = far ? Self.internet : r.near.url(""), what = "\(base) \(who)"
+            let id = try await r.opens(base + "/leaves", who), view = r.view(id)
+            r.blocks.loadLimit = .seconds(4)
+            let answer = try await r.goes(id, base + "/leaves#a", who)
+            XCTAssertEqual(answer, "loaded", what)
+            XCTAssertTrue(view != nil && r.view(id) === view, "\(what): the block was closed")
+            let there = await until(.seconds(5)) { r.shown(id) == base + "/two" && view?.title == "two" && view?.isLoading == false }
+            XCTAssertTrue(there, "\(what): \(r.shown(id))")
+            XCTAssertEqual(r.blocks.state(of: id)?.address, base, what)
+            XCTAssertTrue(r.blocks.state(of: id)?.blockedHost == nil, what)
+
+            r.blocks.loadLimit = .seconds(15)
+            r.gate.holds = true
+            let next = WebBox("none"), server = far ? r.far : r.near, going = Task { next.value = try await r.goes(id, base + "/one", who) }
+            let asked = await until { server.saw("/one") == 1 }
+            XCTAssertTrue(asked, what)
+            await settle()
+            XCTAssertEqual(next.value, "none", "\(what): answered before its page was there")
+            r.gate.holds = false
+            try await going.value
+            XCTAssertEqual(next.value, "loaded", what)
+            XCTAssertEqual(r.shown(id), base + "/one")
+        } }
+    }
+
+    /// #2887: the page goes to another page of its host while the app's load, of no fragment, is asked for. Whichever wins answers.
+    func testAPageThatLeavesWhileTheAppAsksAnswersTheOpen() async throws {
+        for far in [true, false] {
+            var won = 0
+            for round in 0..<6 {
+                let r = try rig(), base = far ? Self.internet : r.near.url(""), what = "\(base) \(round)"
+                let id = try await r.opens(base + "/one", "person"), block = try XCTUnwrap(r.block(id)), other = try XCTUnwrap(URL(string: base + "/other"))
+                let going = Task { await block.load(other, within: .seconds(3)) }
+                await asks(block)
+                block.view.evaluateJavaScript("location.href='/two';1") { _, _ in }
+                let answer = await going.value
+                XCTAssertEqual(answer, .loaded, what)
+                let there = await until(.seconds(3)) { !block.view.isLoading && [base + "/two", base + "/other"].contains(r.shown(id)) }
+                XCTAssertTrue(there, "\(what): \(r.shown(id))")
+                XCTAssertEqual(block.address, base, what)
+                if r.shown(id) == base + "/two" { won += 1 }
+            }
+            XCTAssertGreaterThan(won, 0, "far \(far): the page never came first, so this shows nothing")
+        }
+    }
+
+    /// The page's own move is refused. After a move to a fragment the page is there and the refusal is shown with it; when it
+    /// ended the app's load, the refusal is the answer.
+    func testARefusedMoveOfThePageAnswersTheOpen() async throws {
+        for far in [true, false] {
+            let r = try rig(), base = far ? Self.internet : r.near.url(""), bad = far ? r.near.url("/two") : Self.internet + "/two"
+            let host = far ? "127.0.0.1" : "page.example.test", id = try await r.opens(base + "/one", "person"), block = try XCTUnwrap(r.block(id))
+            _ = await js(block.view, "(onhashchange=()=>{location.href='\(bad)'},1)")
+            let answer = await block.load(try XCTUnwrap(URL(string: base + "/one#a")), within: .seconds(4))
+            XCTAssertEqual(answer, .loaded, base)
+            let told = await until(.seconds(3)) { block.blockedHost == host && !block.view.isLoading }
+            XCTAssertTrue(told, "\(base): \(block.blockedHost ?? "none")")
+            XCTAssertEqual(r.shown(id), base + "/one#a")
+
+            var refused = 0
+            for round in 0..<4 {
+                let r = try rig(), base = far ? Self.internet : r.near.url(""), bad = far ? r.near.url("/two") : Self.internet + "/two"
+                let id = try await r.opens(base + "/one", "person"), block = try XCTUnwrap(r.block(id)), other = try XCTUnwrap(URL(string: base + "/other"))
+                let going = Task { await block.load(other, within: .seconds(2)) }
+                await asks(block)
+                block.view.evaluateJavaScript("location.href='\(bad)';1") { _, _ in }
+                let answer = await going.value
+                if answer == .failed("blocked \(host)") { refused += 1 } else { XCTAssertEqual(answer, .loaded, "\(base) \(round)") }
+            }
+            XCTAssertGreaterThan(refused, 0, "far \(far): the app's load always came first, so this shows nothing")
+        }
+    }
+
+    /// A move the guard let go on before the next load was asked for starts after that: it is not that load.
+    func testALateStartOfAnOlderMoveDoesNotAnswerTheNextLoad() async throws {
+        let r = try rig(), id = try await r.opens(Self.internet + "/leaves", "person"), block = try XCTUnwrap(r.block(id))
+        let first = try await r.goes(id, Self.internet + "/leaves#a", "person")
+        XCTAssertEqual(first, "loaded")
+        guard r.block(id) === block else { return XCTFail("the block was closed") }
+        let other = WKWebView(), late = try XCTUnwrap(other.loadHTMLString("", baseURL: nil))
+        r.gate.holds = true
+        let answer = WebBox("none"), going = Task { answer.value = try await r.goes(id, Self.internet + "/one", "person") }
+        await asks(block)
+        block.started(late)
+        block.finished(late)
+        let asked = await until { r.far.saw("/one") == 1 }
+        XCTAssertTrue(asked)
+        await settle()
+        XCTAssertEqual(answer.value, "none", "the older move answered")
+        r.gate.holds = false
+        try await going.value
+        XCTAssertEqual(answer.value, "loaded")
+        XCTAssertEqual(r.shown(id), Self.internet + "/one")
+    }
+
+    /// A page that hangs takes no move, and the open says so. (`WebBlocks` asks the page before; it can hang just after.)
+    func testAFragmentOfAPageThatHangsFails() async throws {
+        for far in [true, false] {
+            let r = try rig(), one = far ? Self.internet + "/one" : r.near.url("/one"), id = try await r.opens(one, "person"), block = try XCTUnwrap(r.block(id))
+            _ = await js(block.view, "setTimeout(()=>{const end=Date.now()+8000;while(Date.now()<end);},0)")
+            try await Task.sleep(for: .milliseconds(200))
+            let answer = await block.load(try XCTUnwrap(URL(string: one + "#a")), within: .seconds(2))
+            XCTAssertEqual(answer, .failed("the page did not load in time"), one)
+        }
+    }
+
+    /// WebKit compares the addresses in its own spelling, and so does the block.
+    func testAFragmentInAnotherSpellingIsOfTheSamePage() async throws {
+        for (far, path, typed) in [(false, "/", ""), (true, "/", ""), (true, "/one", "HTTP://PAGE.Example.TEST/one"), (true, "/one", "http://page.example.test:80/one")] {
+            let r = try rig(), base = far ? Self.internet : r.near.url(""), id = try await r.opens(base + path, "agent"), view = r.view(id)
+            let url = (typed.isEmpty ? base : typed) + "#a"
+            r.blocks.loadLimit = .seconds(4)
+            let answer = try await r.goes(id, url, "agent")
+            XCTAssertEqual(answer, "loaded", url)
+            XCTAssertTrue(view != nil && r.view(id) === view, "\(url): the block was closed")
+            XCTAssertEqual(r.shown(id), base + path + "#a", url)
+        }
     }
 
     // MARK: the page moves to a fragment itself
