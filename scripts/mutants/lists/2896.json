@@ -1,0 +1,15 @@
+{
+  "entry": 2896,
+  "filter": "AgentWebAskTests|WebStepTests",
+  "mutants": [
+    {"name": "m1_a_part_out_of_view_is_a_start", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "isHere(present.el) && isInView(present.el) ? present.el : null", "new": "isHere(present.el) ? present.el : null",
+     "expect": "killed", "filter": "WebStepTests/testAPresentPartOutOfViewIsNoStart", "note": "Down would scroll back to where the last mode ended"},
+    {"name": "m2_the_button_leaves_the_keys_the_lead", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "        mouseLeads()\n        (isNew, restsUntil) = (true, nil)\n", "new": "        (isNew, restsUntil) = (true, nil)\n",
+     "expect": "killed", "filter": "AgentWebAskTests/testAClickTakesThePartWithTheOutline", "note": "the click would take another part than the one with the outline"},
+    {"name": "m3_a_waiting_key_outlives_the_button", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "(place, lastMouse, waiting) = (convert(event.locationInWindow, from: nil), event.locationInWindow, nil)", "new": "(place, lastMouse) = (convert(event.locationInWindow, from: nil), event.locationInWindow)",
+     "expect": "killed", "filter": "AgentWebAskTests/testAClickTakesThePartWithTheOutline", "note": "the step would take the outline away while the button is down"}
+  ]
+}

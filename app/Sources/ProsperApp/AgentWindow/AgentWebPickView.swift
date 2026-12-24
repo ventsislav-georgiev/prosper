@@ -33,7 +33,7 @@ final class AgentWebPickView: NSView {
     /// Until then a page that did not answer is left alone: WebKit keeps each question for it.
     private var restsUntil: ContinuousClock.Instant?
     private var isDown = false
-    /// #2891: the outline is of the page's present part, not of what is under the mouse: from a step on, until the person moves the mouse.
+    /// #2891: the outline is of the page's present part, not of what is under the mouse: from a step on, until the person moves the mouse or presses its button.
     private var keysLead = false
     /// Where the mouse was last, in the window: an event at the same place is AppKit's own.
     private var lastMouse: NSPoint?
@@ -290,6 +290,11 @@ final class AgentWebPickView: NSView {
         guard !WebInput.isAgents(event), isOn else { return }
         isDown = true
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        // The click takes what is under the mouse, so the outline goes there first, also when the mouse did not move.
+        (place, lastMouse, waiting) = (convert(event.locationInWindow, from: nil), event.locationInWindow, nil)
+        mouseLeads()
+        (isNew, restsUntil) = (true, nil)
+        look()
     }
 
     /// On the way up, so that the page does not get that either.

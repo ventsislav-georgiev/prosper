@@ -1020,6 +1020,63 @@ import XCTest
         XCTAssertEqual(e.presents, 0)
     }
 
+    /// #2896: the button goes down where the mouse rested while the keys led: the outline comes there, and the click takes that part.
+    func testAClickTakesThePartWithTheOutline() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, under = CGRect(x: 1, y: 2, width: 3, height: 4)
+        (e.seen, e.stepped, e.here) = (.otherSite(under), link, link)
+        v.mouseMoved(with: try mouse(.mouseMoved, 5, 7, v))
+        let pointed = await until { v.outline == under }
+        XCTAssertTrue(pointed)
+        try press(r, v, 125)
+        let keys = await until { v.outline == self.part }
+        XCTAssertTrue(keys)
+        let asked = e.places.count
+        v.mouseDown(with: try mouse(.leftMouseDown, 5, 7, v))
+        let there = await until { v.outline == under }
+        XCTAssertTrue(there)
+        XCTAssertGreaterThan(e.places.count, asked)
+        XCTAssertEqual(e.places.last, CGPoint(x: 5, y: 7))
+        XCTAssertTrue(v.accessibilityValue() == nil)
+        let heres = e.heres, count = e.places.count
+        let followed = await until { e.places.count > count }
+        XCTAssertTrue(followed, "the mouse leads")
+        XCTAssertEqual(e.heres, heres)
+
+        // A step on its way, with the Return that waits for it; the button at a place no move told of.
+        e.stepped = nil
+        try press(r, v, 125)
+        let held = await until { e.heldSteps.count == 1 }
+        XCTAssertTrue(held)
+        try press(r, v, 36)
+        let words = said.count
+        v.mouseDown(with: try mouse(.leftMouseDown, 6, 8, v))
+        e.heldSteps.popLast()?.resume(returning: self.words)
+        let dropped = await until { e.places.last == CGPoint(x: 6, y: 8) }
+        XCTAssertTrue(dropped)
+        XCTAssertEqual(v.outline, under)
+        XCTAssertEqual(said.count, words, "nobody hears of the step")
+        XCTAssertEqual([e.presents, e.picksAt.count], [0, 0])
+
+        // A step that still waits for the answer about the mouse.
+        let steps = e.steps.count
+        e.seen = nil
+        let asks = await until { e.held.count == 1 }
+        XCTAssertTrue(asks)
+        try press(r, v, 125)
+        v.mouseDown(with: try mouse(.leftMouseDown, 7, 8, v))
+        e.seen = .otherSite(under)
+        e.held.popLast()?.resume(returning: .otherSite(under))
+        let last = await until { e.places.last == CGPoint(x: 7, y: 8) }
+        XCTAssertTrue(last)
+        XCTAssertEqual(e.steps.count, steps)
+
+        e.picked = nil
+        v.mouseUp(with: try mouse(.leftMouseUp, 7, 8, v))
+        let taken = await until { e.picksAt == [CGPoint(x: 7, y: 8)] }
+        XCTAssertTrue(taken)
+        XCTAssertEqual(e.presents, 0, "not the part of the keys")
+    }
+
     /// The page moves by itself, the part goes, the window is not key for a while. The timer says nothing.
     func testTheOutlineStaysWithThePart() async throws {
         let r = try await rig(), v = try await pickMode(r), e = r.engine, isKey = WebBox(true)

@@ -199,8 +199,9 @@ extension WebBlockCommands {
 
     /// #2881: goes from the present part of the page to the next, the previous or the one around, scrolls it into view and answers
     /// as `point` of it; that one is the present part from then on. It begins after (before, around) the part at `point` when
-    /// one is given and lies on a part, else at the present part, else at the first (last) part in view. `none`: nothing
-    /// that can be shown is left that way; the present part and the scroll stay. Another page has no present part. `failed` also when
+    /// one is given and lies on a part, else at the present part while any of it is in view, else at the first (last) part in
+    /// view (`out` nowhere). `none`: no start, or nothing that can be shown is left that way; the present part and the scroll stay.
+    /// Another page has no present part. `failed` also when
     /// the way to the next part is longer than the reader looks. Answers within a second, and after a second without an answer the page is not moved any more.
     public func step(_ step: WebStep, from point: CGPoint? = nil, of id: String) async -> WebPointAnswer {
         Self.seen(await asked(id) { await $0.step(step, from: point) })

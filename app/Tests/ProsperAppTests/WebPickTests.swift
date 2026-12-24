@@ -1000,6 +1000,53 @@ private extension ControlReply {
         XCTAssertEqual(boxed?.id, "q2")
     }
 
+    /// #2896: a present part of which nothing is in view is still told, but no step begins there.
+    func testAPresentPartOutOfViewIsNoStart() async throws {
+        let r = try rig()
+        let id = try await opened(r, "<div id=all style='padding-left:50px'></div>")
+        try await run(r, id, "all.innerHTML=Array.from({length:100},(_,i)=>`<p id=p${i} style='margin:0;height:40px'>Line ${i}</p>`).join('');scrollTo(0,1000)")
+        let height = try await number(r, id, "innerHeight")
+        let first = try await go(r, id, .next)
+        XCTAssertEqual(first?.id, "p25")
+        try await run(r, id, "scrollTo(0,2000)")
+        let told = try await go(r, id, .here), below = try await go(r, id, .next)
+        XCTAssertEqual(told?.id, "p25")
+        XCTAssertEqual(told?.rect.minY, -1000)
+        XCTAssertEqual(below?.id, "p50", "not p26 with a scroll back")
+        try await run(r, id, "scrollTo(0,1000)")
+        let last = try await go(r, id, .previous)
+        XCTAssertEqual(last?.id, "p\(Int((1000 + height - 1) / 40))", "not p49")
+        try await run(r, id, "scrollTo(0,3000)")
+        let out = try await go(r, id, .out), y = try await number(r, id, "scrollY"), still = try await go(r, id, .here)
+        XCTAssertTrue(out == nil)
+        XCTAssertEqual(y, 3000)
+        XCTAssertEqual(still?.id, last?.id)
+
+        // Partly in view, it is the start; without it these would be p25, the last in view and none.
+        try await forget(r, id)
+        try await run(r, id, "scrollTo(0,1000)")
+        let again = try await go(r, id, .next)
+        XCTAssertEqual(again?.id, "p25")
+        try await run(r, id, "scrollTo(0,1008)")
+        let after = try await go(r, id, .next)
+        XCTAssertEqual(after?.id, "p26")
+        try await run(r, id, "scrollTo(0,1048)")
+        let before = try await go(r, id, .previous)
+        XCTAssertEqual(before?.id, "p25")
+        try await run(r, id, "scrollTo(0,1008)")
+        let around = try await go(r, id, .out)
+        XCTAssertEqual(around?.id, "all")
+
+        // Scrolled out of a box, though still inside the view.
+        try await forget(r, id)
+        try await run(r, id, "scrollTo(0,0);document.body.innerHTML=`<div style='height:60px'></div><div id=box style='height:100px;overflow:auto'>${Array.from({length:20},(_,i)=>`<p id=q${i} style='margin:0;height:20px'>Line</p>`).join('')}</div>`")
+        let inside = try await go(r, id, .next)
+        XCTAssertEqual(inside?.id, "q0")
+        try await run(r, id, "box.scrollTop=45")
+        let boxed = try await go(r, id, .next)
+        XCTAssertEqual(boxed?.id, "q2")
+    }
+
     func testItScrollsToThePart() async throws {
         let r = try rig()
         let id = try await opened(r, """

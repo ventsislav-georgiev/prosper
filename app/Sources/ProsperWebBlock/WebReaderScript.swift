@@ -938,7 +938,8 @@ package enum WebReaderScript {
       const step = () => {
         if (isLate()) return {state: 'none'};
         if (to === 'here') return tellPresent(false);
-        let from = isHere(present.el) ? present.el : null;
+        // One that was scrolled away, by the person or by the page, is no place to begin: that would scroll back there.
+        let from = isHere(present.el) && isInView(present.el) ? present.el : null;
         const there = hasPlace ? pointed() : null;
         if (there) {
           const {el} = which(there), isBlank = ['html', 'body'].includes(tag(el)) || !(chain(el).some(isShut) || isPart(el, look(el), false));
