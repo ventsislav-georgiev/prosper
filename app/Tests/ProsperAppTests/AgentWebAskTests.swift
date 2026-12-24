@@ -52,6 +52,19 @@ import XCTest
         asked?()
         return answers.isEmpty ? .none : answers.removeFirst()
     }
+    /// #2880: the places asked for, and what is said of them; nil: the answer waits in `held`.
+    var places: [CGPoint] = [], seen: WebPointAnswer? = WebPointAnswer.none, held: [CheckedContinuation<WebPointAnswer, Never>] = []
+    var picksAt: [CGPoint] = [], picked: WebPickAnswer? = WebPickAnswer.none, heldPicks: [CheckedContinuation<WebPickAnswer, Never>] = []
+    func point(at point: CGPoint, of id: String) async -> WebPointAnswer {
+        places.append(point)
+        if let seen { return seen }
+        return await withCheckedContinuation { held.append($0) }
+    }
+    func pick(at point: CGPoint, of id: String) async -> WebPickAnswer {
+        picksAt.append(point)
+        if let picked { return picked }
+        return await withCheckedContinuation { heldPicks.append($0) }
+    }
     func offer(_ pick: WebPick) -> Bool {
         guard states[pick.block] != nil else { return false }
         log.append("offer")
@@ -66,7 +79,7 @@ import XCTest
     private let base = AgentWindowD1Tests()
     private var restore: [@MainActor () -> Void] = []
     private var shown: AgentWindowModel?, windows: [NSWindow] = []
-    private var said: [String] = [], control = true
+    private var said: [String] = [], control = true, cursors = 0
     /// What went to the session, and where its answer goes.
     private var sent: [(key: AgentSessionKey, text: String)] = [], answer: (@MainActor (AgentWebAsk.Outcome) -> Void)?
     private var pages: AgentWebPages { AgentWebPages.shared }
@@ -74,11 +87,12 @@ import XCTest
 
     override func setUp() async throws {
         let was = (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen, ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale)
-        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce
+        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce, cursor = AgentWebPickView.setCursor
+        AgentWebPickView.setCursor = { [unowned self] in self.cursors += 1 }
         restore = [{
             (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen) = (was.0, was.1, was.2)
             (ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale) = (was.3, was.4, was.5)
-            (ControlSessions.showWindow, AgentWebKeys.center, RecorderView.announce) = (show, center, announce)
+            (ControlSessions.showWindow, AgentWebKeys.center, RecorderView.announce, AgentWebPickView.setCursor) = (show, center, announce, cursor)
         }]
         (said, control, sent, answer) = ([], true, [], nil)
         AgentPaneLayout.splitsEnabled = true
@@ -238,7 +252,7 @@ import XCTest
     /// Nothing taken: why, and an earlier pick stays.
     func testWhatIsNotTakenSaysWhy() async throws {
         let r = try await rig()
-        for (answer, words) in [(WebSelectionAnswer.none, "Select some text on the page first."), (.secret, "A password is not sent."),
+        for (answer, words) in [(WebSelectionAnswer.none, "Click a part of the page, or press Escape"), (.secret, "A password is not sent."),
                                 (.failed("the page does not answer"), "The page does not answer.")] {
             for had in [false, true] {
                 pages.asks = [:]
@@ -249,6 +263,7 @@ import XCTest
                 XCTAssertTrue(told, "\(words) \(String(describing: pages.asks[r.id]?.note))")
                 XCTAssertEqual(said.last, words)
                 XCTAssertEqual(pages.asks[r.id]?.pick != nil, had, words)
+                XCTAssertEqual(pages.asks[r.id]?.isPicking, answer == .none, "#2880: only nothing selected starts it: \(words)")
             }
         }
     }
@@ -300,7 +315,7 @@ import XCTest
                         AgentWebAskBar(pages: pages, tab: tab, ask: ask)
                     }
                 }.environment(\.agentPaneID, UUID())
-                XCTAssertEqual(reads(view, CGSize(width: width, height: 360), [words, AgentWebAsk.help]), [], "\(width) \(sharing)")
+                XCTAssertEqual(reads(view, CGSize(width: width, height: 360), [words, AgentWebAsk.help, AgentWebAsk.pickHelp]), [], "\(width) \(sharing)")
                 XCTAssertGreaterThanOrEqual(frames["page"]?.height ?? 0, AgentWebAskStack.least, "\(width) \(sharing): \(frames)")
                 XCTAssertGreaterThanOrEqual(frames["webAskBox"]?.height ?? 0, 32, "\(width): \(frames)")
                 XCTAssertGreaterThan(frames["webAskButton"]?.width ?? 0, 10, "\(width): \(frames)")
@@ -617,6 +632,179 @@ import XCTest
         let there = await until { r.host.layoutSubtreeIfNeeded(); return r.field?.page == first.id && self.pages.asks[first.id]?.pick != nil }
         XCTAssertTrue(there, "\(String(describing: r.win.firstResponder))")
         XCTAssertEqual(pages.asks[first.id]?.pick?.text, "behind")
+    }
+
+    // MARK: - A part of the page with the mouse (#2880)
+
+    private func cover(_ r: Rig) -> AgentWebPickView? {
+        r.host.layoutSubtreeIfNeeded()
+        return base.focusViews(r.host, AgentWebPickView.self).first { $0.isOn }
+    }
+
+    /// Ask with nothing selected: the view is over the page and has the keyboard.
+    @discardableResult private func pickMode(_ r: Rig, line: UInt = #line) async throws -> AgentWebPickView {
+        r.engine.answers = []
+        pages.ask(r.id)
+        let there = await until { self.cover(r).map { r.win.firstResponder === $0 && $0.bounds.width > 100 } == true && self.pages.asks[r.id]?.isOpen == true }
+        XCTAssertTrue(there, "\(String(describing: pages.asks[r.id])) \(String(describing: r.win.firstResponder))", line: line)
+        return try XCTUnwrap(cover(r), line: line)
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ v: NSView) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: v.convert(NSPoint(x: x, y: y), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: v.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+    }
+    private func click(_ v: AgentWebPickView) throws {
+        v.mouseDown(with: try mouse(.leftMouseDown, 20, 30, v))
+        v.mouseUp(with: try mouse(.leftMouseUp, 20, 30, v))
+    }
+
+    /// Escape, the key and the button end it, the bar stays and its field has the keyboard; the pick from before is kept.
+    func testNothingSelectedStartsThePick() async throws {
+        let r = try await rig()
+        let v = try await pickMode(r)
+        XCTAssertEqual(pages.asks[r.id]?.note, "Click a part of the page, or press Escape")
+        XCTAssertTrue(v.superview?.subviews.last === v, "over the page")
+        v.keyDown(with: try key(r.win, 0, "a"))
+        v.keyDown(with: try key(r.win, 53, "\u{1b}", .shift))
+        XCTAssertTrue(v.isOn, "only Escape")
+        v.keyDown(with: try key(r.win, 53, "\u{1b}"))
+        XCTAssertEqual(pages.asks[r.id]?.isPicking, false)
+        XCTAssertEqual(pages.asks[r.id]?.isOpen, true)
+        XCTAssertEqual(pages.asks[r.id]?.note, "Select some text on the page, or pick a part of it")
+        let back = await until { r.host.layoutSubtreeIfNeeded(); return r.field != nil && self.base.focusViews(r.host, AgentWebPickView.self).isEmpty }
+        XCTAssertTrue(back, "\(String(describing: r.win.firstResponder))")
+
+        try await ask(r)
+        try await pickMode(r)
+        XCTAssertEqual(pages.asks[r.id]?.pick?.text, "Buy now for 9 EUR")
+        XCTAssertEqual(pages.asks[r.id]?.canSend, false)
+        XCTAssertTrue(try press(r))
+        XCTAssertEqual(pages.asks[r.id]?.isPicking, false, "the key")
+        XCTAssertEqual(pages.asks[r.id]?.isReading, false)
+        XCTAssertEqual(pages.asks[r.id]?.pick?.text, "Buy now for 9 EUR")
+        pages.pick(r.id)
+        XCTAssertEqual(pages.asks[r.id]?.isPicking, true, "the button")
+        pages.pick(r.id)
+        XCTAssertEqual(pages.asks[r.id]?.isPicking, false)
+        XCTAssertFalse(r.win.isVisible || r.win.isKeyWindow)
+    }
+
+    /// One question on its way and then the newest place; the same place again by itself; a scroll makes the answer on its way too old.
+    func testOneQuestionAtATimeAndTheNewestPlace() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine
+        e.seen = nil
+        for x in 1...5 { v.mouseMoved(with: try mouse(.mouseMoved, CGFloat(x), 7, v)) }
+        XCTAssertEqual(cursors, 5)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(e.places, [CGPoint(x: 1, y: 7)])
+        e.held.popLast()?.resume(returning: .element(CGRect(x: -10, y: 5, width: 9000, height: 20), role: "text", label: "x"))
+        let next = await until { e.places.count == 2 }
+        XCTAssertTrue(next)
+        XCTAssertEqual(e.places.last, CGPoint(x: 5, y: 7))
+        XCTAssertEqual(v.outline, CGRect(x: 0, y: 5, width: v.bounds.width, height: 20), "cut to the view")
+
+        let made = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -10, wheel2: 0, wheel3: 0)
+        v.scrollWheel(with: try XCTUnwrap(made.flatMap { NSEvent(cgEvent: $0) }))
+        XCTAssertTrue(v.outline == nil)
+        XCTAssertEqual(cursors, 6)
+        e.held.popLast()?.resume(returning: .element(CGRect(x: 1, y: 1, width: 5, height: 5), role: "text", label: ""))
+        let third = await until { e.places.count == 3 }
+        XCTAssertTrue(third)
+        XCTAssertTrue(v.outline == nil, "of before the scroll")
+        e.seen = .otherSite(CGRect(x: 3, y: 3, width: 30, height: 30))
+        e.held.popLast()?.resume(returning: .turned(CGRect(x: 2, y: 2, width: 20, height: 20)))
+        let turned = await until { v.outline == CGRect(x: 2, y: 2, width: 20, height: 20) }
+        XCTAssertTrue(turned, "what cannot be read has an outline too")
+        let again = await until { e.places.count > 4 && v.outline == CGRect(x: 3, y: 3, width: 30, height: 30) }
+        XCTAssertTrue(again, "asked again with the mouse still")
+        XCTAssertTrue(e.places.dropFirst().allSatisfy { $0 == CGPoint(x: 5, y: 7) })
+        v.mouseExited(with: try mouse(.mouseMoved, -5, -5, v))
+        XCTAssertTrue(v.outline == nil && v.place == nil)
+    }
+
+    /// A page that does not answer is asked again after a second, or when the mouse moves.
+    func testAPageThatHangsGetsNoStorm() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, clock = WebBox(ContinuousClock.now)
+        v.now = { clock.value }
+        e.seen = .failed("the page does not answer")
+        v.mouseMoved(with: try mouse(.mouseMoved, 5, 5, v))
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(e.places.count, 1)
+        v.mouseMoved(with: try mouse(.mouseMoved, 6, 5, v))
+        let moved = await until { e.places.count == 2 }
+        XCTAssertTrue(moved)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(e.places.count, 2)
+        clock.value = clock.value + .milliseconds(1100)
+        let later = await until { e.places.count == 3 }
+        XCTAssertTrue(later)
+    }
+
+    /// The bar says what came of the click, and a secret has no text.
+    func testWhatAClickTakes() async throws {
+        let r = try await rig(), secret = WebPick(kind: .element, block: r.id, address: "https://docs.example.test/in", title: "Sign in", role: "password", label: "Secret", text: "", number: 1)
+        let cases: [(WebPickAnswer, String?)] = [
+            (.otherSite, "This part is from another site, so Prosper cannot read it."), (.turned, "This part is turned, so Prosper cannot read it."),
+            (.failed("the page does not answer"), "The page does not answer."), (.none, AgentWebAsk.selectOrPick), (.picked(secret), nil),
+        ]
+        for (answer, words) in cases {
+            let v = try await pickMode(r)
+            r.engine.picked = answer
+            try click(v)
+            let told = await until { r.host.layoutSubtreeIfNeeded(); return self.pages.asks[r.id]?.isPicking == false && r.field != nil }
+            XCTAssertTrue(told, "\(answer)")
+            XCTAssertEqual(pages.asks[r.id]?.note, words)
+            XCTAssertEqual(pages.asks[r.id]?.isReading, false)
+        }
+        XCTAssertEqual(r.engine.picksAt, Array(repeating: CGPoint(x: 20, y: 30), count: 5))
+        XCTAssertEqual(pages.asks[r.id]?.pick, secret)
+        guard case .object(let whole) = secret.answer, case .object(var page)? = whole["page"] else { return XCTFail("no page") }
+        page["note"] = nil
+        let values = page.values.compactMap { if case .string(let s) = $0 { s } else { nil } }
+        XCTAssertEqual(Set(AgentWebAsk.rows(secret).map(\.value)), Set(values))
+        let tab = try XCTUnwrap(pages.front(key)), bar = AgentWebAskBar(pages: pages, tab: tab, ask: AgentWebAsk(isOpen: true, pick: secret))
+        XCTAssertEqual(reads(bar, CGSize(width: 500, height: 400), values + ["The text is left out because it may be a password or a code."]), [])
+        XCTAssertFalse(AgentWebAsk.leavesOut(pick("")), "a selection")
+        XCTAssertTrue(NSImage(systemSymbolName: "scope", accessibilityDescription: nil) != nil)
+    }
+
+    /// Every end without a pick, each with a click on its way: the answer has nobody to go to.
+    func testEveryEndDropsTheAnswerOnItsWay() async throws {
+        let ends: [(String, @MainActor (Rig, String) -> Void)] = [
+            ("Escape", { r, _ in self.pages.endPick(r.id) }),
+            ("the x", { r, _ in self.pages.closeAsk(r.id) }),
+            ("crash", { r, _ in r.engine.states[r.id] = AskEngine.state(crashed: true); self.pages.refresh() }),
+            ("another tab", { _, first in self.pages.select(first) }),
+            ("a new page in front", { r, _ in XCTAssertTrue(self.pages.draft(for: self.key, in: r.m)) }),
+            ("close", { r, _ in self.pages.close(r.id) }),
+            ("the pane", { r, _ in XCTAssertTrue(r.m.closeWebPane(of: self.key)) }),
+            ("the window lets it go", { r, _ in r.win.contentView = nil }),
+        ]
+        for (what, end) in ends {
+            pages.engine?.closeAll()
+            windows.forEach { $0.contentView = nil }
+            shown?.close()
+            AgentWebPages.shared = AgentWebPages()
+            pages.isOn = { true }
+            pages.agentsControl = { true }
+            pages.askSender = { _, _, _ in }
+            let r = try await rig(pages: 2), first = try XCTUnwrap(pages.pages[key]?.tabs.first?.id), v = try await pickMode(r)
+            r.engine.picked = nil
+            try click(v)
+            try click(v)
+            let asked = await until { r.engine.heldPicks.count == 1 }
+            XCTAssertTrue(asked, what)
+            XCTAssertEqual(pages.asks[r.id]?.isPicking, true, what)
+            end(r, first)
+            let over = await until { r.host.layoutSubtreeIfNeeded(); return self.pages.asks[r.id]?.isPicking != true && v.window == nil && v.timer == nil }
+            XCTAssertTrue(over, what)
+            r.engine.heldPicks.popLast()?.resume(returning: .picked(pick("late", r.id)))
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(pages.asks[r.id]?.pick == nil, what)
+            XCTAssertNotEqual(pages.asks[r.id]?.isReading, true, what)
+            XCTAssertEqual(r.engine.picksAt.count, 1, "\(what): one click is taken")
+        }
     }
 
     // MARK: - What goes into the field

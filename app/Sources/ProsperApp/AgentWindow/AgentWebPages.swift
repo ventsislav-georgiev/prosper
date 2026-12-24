@@ -29,6 +29,8 @@ import ProsperWebBlock
     func fullAddress(of id: String) -> String?
     // #2879: what the person took from a page.
     func selection(of id: String) async -> WebSelectionAnswer
+    func point(at point: CGPoint, of id: String) async -> WebPointAnswer
+    func pick(at point: CGPoint, of id: String) async -> WebPickAnswer
     @discardableResult func offer(_ pick: WebPick) -> Bool
 }
 
@@ -65,6 +67,8 @@ import ProsperWebBlock
     func setShared(_ on: Bool, for id: String) { commands.setShared(on, for: id) }
     func fullAddress(of id: String) -> String? { commands.fullAddress(of: id) }
     func selection(of id: String) async -> WebSelectionAnswer { await commands.selection(of: id) }
+    func point(at point: CGPoint, of id: String) async -> WebPointAnswer { await commands.point(at: point, of: id) }
+    func pick(at point: CGPoint, of id: String) async -> WebPickAnswer { await commands.pick(at: point, of: id) }
     func offer(_ pick: WebPick) -> Bool { commands.offer(pick) }
 }
 
@@ -148,8 +152,8 @@ import ProsperWebBlock
         var asks = 0
     }
 
-    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks() } }
-    @Published private(set) var drafts: [AgentSessionKey: Draft] = [:]
+    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks() } }
+    @Published private(set) var drafts: [AgentSessionKey: Draft] = [:] { didSet { dropPicks() } }
     /// What is typed in the drafts; not published, so a key draws nothing.
     private var draftTexts: [UUID: String] = [:]
     /// The field the person asked the keyboard for.

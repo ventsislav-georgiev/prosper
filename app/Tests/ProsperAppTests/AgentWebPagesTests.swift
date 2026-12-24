@@ -56,6 +56,8 @@ import XCTest
     func fullAddress(of id: String) -> String? { nil }
     // #2879: AgentWebAskTests'.
     func selection(of id: String) async -> WebSelectionAnswer { .none }
+    func point(at point: CGPoint, of id: String) async -> WebPointAnswer { .none }
+    func pick(at point: CGPoint, of id: String) async -> WebPickAnswer { .none }
     func offer(_ pick: WebPick) -> Bool { false }
 }
 

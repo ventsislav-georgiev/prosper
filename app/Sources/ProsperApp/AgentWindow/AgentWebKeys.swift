@@ -45,6 +45,7 @@ import ProsperWebBlock
         var view = responder as? NSView
         while let v = view {
             if let page = v as? WebBlockView { return page }
+            if let over = v as? AgentWebPickView { return over.page as? WebBlockView }   // #2880: its keys are the page's, which gets none
             view = v.superview
         }
         return nil
@@ -117,8 +118,11 @@ import ProsperWebBlock
     var typesAddress: Bool { typedField?.delegate is AgentWebAddressTextField }
     /// Whose address it is (AgentWebPages.Tab.field).
     var typedAddress: UUID? { ((typedField?.delegate as? AgentWebAddressTextField)?.delegate as? AgentWebAddressField.Coordinator)?.parent.field }
+    /// #2880: the page the person takes a part of, while the view over it has the keyboard.
+    var pickedPage: String? { (window?.firstResponder as? AgentWebPickView)?.id }
     /// The address gives the keyboard up; nobody has it then.
-    func leaveAddress() { if typesAddress { window?.makeFirstResponder(nil) } }
+    func leaveAddress() { if typesAddress { leave() } }
+    func leave() { window?.makeFirstResponder(nil) }
 
     /// The window's first responder may be another one now.
     func moved() {
@@ -172,7 +176,7 @@ import ProsperWebBlock
     private func take(_ page: WebBlockView) -> Bool {
         guard let window, Self.window(of: page) === window, !page.isHiddenOrHasHiddenAncestor else { return false }
         var took = false
-        asking(page) { took = window.makeFirstResponder(page) }
+        asking(page) { took = window.makeFirstResponder(AgentWebPickView.over(page) ?? page) }
         if took { window.sidebarFocused = false }
         return took
     }

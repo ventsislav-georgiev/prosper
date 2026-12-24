@@ -44,11 +44,22 @@ struct AgentWebAsk: Equatable {
     var didShare = false
     /// The read or the send that runs.
     var turn = UUID()
+    /// #2880: the person takes a part of the page with the mouse, and which time that is (AgentWebPickView.swift).
+    var picks: UUID?
+    /// Escape gives the keyboard back to the page, not to the bar's field.
+    var picksToPage = false
 
-    var canSend: Bool { phase == .open && !isReading && pick != nil && hasWords && off == nil }
+    var isPicking: Bool { picks != nil }
+
+    var canSend: Bool { phase == .open && !isReading && !isPicking && pick != nil && hasWords && off == nil }
 
     static let help = "Ask Claude about the selected text"
-    static let selectFirst = "Select some text on the page first."
+    static let selectOrPick = "Select some text on the page, or pick a part of it"
+    static let pickHow = "Click a part of the page, or press Escape"
+    static let pickHelp = "Pick a part of the page with the mouse"
+    static let otherSite = "This part is from another site, so Prosper cannot read it."
+    static let turned = "This part is turned, so Prosper cannot read it."
+    static let leftOut = "The text is left out because it may be a password or a code."
     static let secret = "A password is not sent."
     static let closed = "The page is closed."
     static let cut = "Cut to the first 2,000 characters"
@@ -63,7 +74,13 @@ struct AgentWebAsk: Equatable {
 
     /// Every field of the pick, as the box shows it.
     static func rows(_ pick: WebPick) -> [(label: String, value: String)] {
-        [("Selected text", pick.text), ("Link", pick.link ?? ""), ("Page", pick.title), ("Address", pick.address)].filter { !$0.1.isEmpty }
+        [("Part", pick.role), ("Name", pick.label), (pick.kind == .selection ? "Selected text" : "Text", pick.text), ("Link", pick.link ?? ""), ("Page", pick.title),
+         ("Address", pick.address)].filter { !$0.1.isEmpty }
+    }
+
+    /// The engine does not say why a text is empty. These are the parts it can keep a secret of; a picture or a check box just has none.
+    static func leavesOut(_ pick: WebPick) -> Bool {
+        pick.kind == .element && pick.text.isEmpty && ["password", "textbox", "searchbox", "spinbutton", "text"].contains(pick.role)
     }
 
     /// What goes to the session: a line of Prosper's own, without a word a page chose, then the person's words as they are, but
@@ -143,6 +160,7 @@ extension AgentWebPages {
     func ask(_ id: String, move: (from: UUID, to: UUID)? = nil) {
         guard let engine, let key = key(of: id), pages[key]?.tabs.first(where: { $0.id == id })?.phase == .page else { return }
         var ask = asks[id] ?? AgentWebAsk()
+        if ask.isPicking { return endPick(id) }   // #2880
         guard ask.phase != .sending, !ask.isReading else { return }
         if ask.phase != .open { ask = AgentWebAsk() }
         let turn = UUID()
@@ -185,13 +203,13 @@ extension AgentWebPages {
         asks[id]?.isReading = false
         switch answer {
         case .picked(let pick): asks[id]?.pick = pick
-        case .none: noteAsk(AgentWebAsk.selectFirst, id)
+        case .none: startPick(id)   // #2880
         case .secret: noteAsk(AgentWebAsk.secret, id)
         case .failed(let why): noteAsk(Self.sentence(why), id)
         }
     }
 
-    private func noteAsk(_ text: String, _ id: String) {
+    func noteAsk(_ text: String, _ id: String) {
         asks[id]?.note = text
         RecorderView.announce(text)
     }
@@ -200,6 +218,7 @@ extension AgentWebPages {
     func takesAskKeys(_ id: String) -> Bool {
         guard askWants == id else { return false }
         askWants = nil
+        if asks[id]?.isPicking == true { return false }   // the view over the page has it
         guard let m = ControlSessions.model(), m.newSession == nil, let key = m.webOwner(m.layout.focused) else { return false }
         return front(key)?.id == id
     }
@@ -214,14 +233,15 @@ extension AgentWebPages {
     /// Escape and the x: the words and the pick stay with the page. A send cannot be called back, so its bar stays too.
     func closeAsk(_ id: String) {
         guard var ask = asks[id], ask.isOpen, ask.phase != .sending else { return }
+        if ask.isPicking { (ask.picks, ask.isReading, ask.turn) = (nil, false, UUID()) }
         (ask.isOpen, ask.note) = (false, nil)
         asks[id] = ask.phase == .open ? ask : nil
         leaveAsk(id)
     }
 
-    /// The page gets the keyboard, when the field of `id` has it.
+    /// The page gets the keyboard, when the field of `id` has it, or the view over the page.
     func leaveAsk(_ id: String) {
-        guard let keys = ControlSessions.model()?.webKeys, keys.typedAsk == id else { return }
+        guard let keys = ControlSessions.model()?.webKeys, keys.typedAsk == id || keys.pickedPage == id else { return }
         keys.leaveAsk()
         keys.give()
     }
@@ -250,7 +270,7 @@ extension AgentWebPages {
     /// Return and Send. The pick is there for the agent before the message is, and the page is shared before too: Claude can
     /// ask for the pick before dch has answered.
     func sendAsk(_ id: String) {
-        guard let engine, let key = key(of: id), var ask = asks[id], ask.isOpen, ask.phase == .open, !ask.isReading, let pick = ask.pick else { return }
+        guard let engine, let key = key(of: id), var ask = asks[id], ask.isOpen, ask.phase == .open, !ask.isReading, !ask.isPicking, let pick = ask.pick else { return }
         let words = askTexts[id] ?? ""
         ask.off = askOff(key)
         if ask != asks[id] { asks[id] = ask }
@@ -313,8 +333,8 @@ extension AgentWebPages {
 extension AgentWebKeys {
     /// The page whose bar the person types in.
     var typedAsk: String? { (typedField as? AgentWebAskTextView)?.page }
-    /// The bar's field gives the keyboard up; nobody has it then.
-    func leaveAsk() { if let field = typedField as? AgentWebAskTextView { field.window?.makeFirstResponder(nil) } }
+    /// The bar's field, or the view over the page, gives the keyboard up; nobody has it then.
+    func leaveAsk() { if typedAsk != nil || pickedPage != nil { leave() } }
 }
 
 /// The page over its bar. The page keeps `least` points; what the bar misses then, its box gives.
@@ -366,7 +386,7 @@ struct AgentWebAskBar: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: sz(8)) {
-                    if let pick = ask.pick { box(pick) } else { line(ask.isReading ? "Reading the selection…" : AgentWebAsk.help).frame(maxWidth: .infinity, alignment: .leading) }
+                    if let pick = ask.pick { box(pick) } else { line(ask.isReading && !ask.isPicking ? "Reading the selection…" : AgentWebAsk.help).frame(maxWidth: .infinity, alignment: .leading) }
                     close
                 }
                 if let note = ask.note { line(note, Neon.textPrimary) }
@@ -380,10 +400,12 @@ struct AgentWebAskBar: View {
                     HStack(spacing: sz(8)) {
                         AgentPillButton(title: ask.phase == .sending ? "Sending…" : "Send", icon: "paperplane", tint: Neon.blue, enabled: ask.canSend) { pages.sendAsk(tab.id) }
                         AgentPillButton(title: "Pick Again", icon: "text.cursor", tint: Neon.textSecondary, enabled: canPick) { pages.ask(tab.id) }
+                        icon("scope", AgentWebAsk.pickHelp, on: canPick) { pages.pick(tab.id) }
                     }
                     HStack(spacing: sz(12)) {
                         icon("paperplane", "Send", on: ask.canSend) { pages.sendAsk(tab.id) }
                         icon("text.cursor", "Pick Again", on: canPick) { pages.ask(tab.id) }
+                        icon("scope", AgentWebAsk.pickHelp, on: canPick) { pages.pick(tab.id) }
                     }
                 }
             }
@@ -424,6 +446,7 @@ struct AgentWebAskBar: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                    if AgentWebAsk.leavesOut(pick) { line(AgentWebAsk.leftOut) }
                     if pick.isCut { line(AgentWebAsk.cut) }
                 }
                 .padding(sz(6))
@@ -517,7 +540,7 @@ struct AgentWebAskField: NSViewRepresentable {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
                 pages.sendAsk(page)
-            case #selector(NSResponder.cancelOperation(_:)): pages.closeAsk(page)
+            case #selector(NSResponder.cancelOperation(_:)): if pages.asks[page]?.isPicking == true { pages.endPick(page) } else { pages.closeAsk(page) }
             // The next key view can be another pane's terminal.
             case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)): pages.leaveAsk(page)
             default: return false

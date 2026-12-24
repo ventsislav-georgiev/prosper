@@ -91,7 +91,8 @@ struct AgentWebPane: View {
             Rectangle().fill(Neon.stroke).frame(height: 1)
             AgentWebAskStack {
                 ZStack {
-                    AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept)
+                    AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept,
+                                     picks: tab.flatMap { t in pages.asks[t.id]?.picks.map { (id: t.id, mode: $0) } })
                     if let tab {
                         switch tab.phase {
                         case .page: EmptyView()
@@ -305,12 +306,15 @@ struct AgentWebPageHost: NSViewRepresentable {
     let front: String?
     /// The pane is mounted but not drawn: no page is in front then.
     let kept: Bool
+    /// #2880: the page the person takes a part of, and the mode.
+    let picks: (id: String, mode: UUID)?
 
     func makeNSView(context: Context) -> AgentWebPageView { AgentWebPageView() }
 
     func updateNSView(_ view: AgentWebPageView, context: Context) {
         view.refresh = kept ? nil : { [weak pages] in pages?.refresh() }
         view.show(tabs.compactMap { tab in pages.engine?.view(for: tab.id).map { (tab.id, $0) } }, front: kept ? nil : front)
+        view.pick(kept ? nil : picks, of: pages)
     }
 
     static func dismantleNSView(_ view: AgentWebPageView, coordinator: ()) { view.end() }
@@ -334,13 +338,31 @@ final class AgentWebPageView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show(_ pages: [(id: String, view: NSView)], front: String?) {
-        for old in subviews where !pages.contains(where: { $0.view === old }) { old.removeFromSuperview() }
+        for old in subviews where !(old is AgentWebPickView) && !pages.contains(where: { $0.view === old }) { old.removeFromSuperview() }
         for (id, view) in pages {
             if view.isHidden != (id != front) { view.isHidden = id != front }
             if view.superview === self { continue }
             if !bounds.isEmpty { view.frame = bounds }
-            addSubview(view)
+            if let over { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
         }
+    }
+
+    /// #2880: the view over the page in front.
+    private var over: AgentWebPickView? { subviews.lazy.compactMap { $0 as? AgentWebPickView }.first }
+
+    /// Puts it there or takes it away; after `show`.
+    func pick(_ picks: (id: String, mode: UUID)?, of pages: AgentWebPages) {
+        if let over, over.id != picks?.id { over.removeFromSuperview() }
+        guard let picks else { return }
+        let page = pages.engine?.view(for: picks.id).flatMap { $0.superview === self ? $0 : nil }
+        if let over {
+            over.mode = picks.mode
+            return over.covers(page)
+        }
+        let new = AgentWebPickView(id: picks.id, mode: picks.mode, pages: pages)
+        new.frame = bounds
+        new.covers(page)
+        addSubview(new)
     }
 
     /// The pane is not drawn any more; the pages live on, in no window. Another pane may have them already.

@@ -1,0 +1,30 @@
+{
+  "entry": 2880,
+  "filter": "AgentWebPickViewTests|AgentWebAskTests",
+  "mutants": [
+    {"name": "m1_the_areas_stay_off", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "{ bared.addTrackingArea(area) } }", "new": "{ _ = (bared, area) } }",
+     "expect": "killed", "filter": "AgentWebPickViewTests/testThePageGetsNothingAndItsAreasReturn", "note": "the page would have no mouse after a pick"},
+    {"name": "m2_hover_stays_stuck", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "        owner.perform(leave, with: event)\n", "new": "        _ = (owner, event)\n",
+     "expect": "killed", "filter": "AgentWebPickViewTests/testThePageGetsNothingAndItsAreasReturn", "note": "the button under the mouse would stay lit"},
+    {"name": "m3_more_than_one_question", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "guard isOn, !isAsking, let place,", "new": "guard isOn, let place,",
+     "expect": "killed", "filter": "AgentWebAskTests/testOneQuestionAtATimeAndTheNewestPlace", "note": "a slow page would get a queue of questions"},
+    {"name": "m4_a_page_that_hangs_is_asked_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "restsUntil = now() + .seconds(1)", "new": "restsUntil = now()",
+     "expect": "killed", "filter": "AgentWebAskTests/testAPageThatHangsGetsNoStorm", "note": "WebKit keeps every question for when the page wakes"},
+    {"name": "m5_an_answer_of_before_the_scroll_counts", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "(turns, outline) = (turns + 1, nil)", "new": "outline = nil",
+     "expect": "killed", "filter": "AgentWebAskTests/testOneQuestionAtATimeAndTheNewestPlace", "note": "the outline would be drawn where the part was"},
+    {"name": "m6_a_late_pick_goes_in", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "guard asks[id]?.turn == turn, let mode = asks[id]?.picks else { return }", "new": "let mode = asks[id]?.picks ?? UUID()",
+     "expect": "killed", "filter": "AgentWebAskTests/testEveryEndDropsTheAnswerOnItsWay", "note": "after Escape the bar would show a pick"},
+    {"name": "m7_a_refusal_starts_the_mode", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "        case .secret: noteAsk(AgentWebAsk.secret, id)\n", "new": "        case .secret: startPick(id)\n",
+     "expect": "killed", "filter": "AgentWebAskTests/testWhatIsNotTakenSaysWhy", "note": "only nothing selected starts it"},
+    {"name": "m8_the_keys_are_nobodys", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebKeys.swift",
+     "old": "if let over = v as? AgentWebPickView { return over.page as? WebBlockView }", "new": "if v is AgentWebPickView { return nil }",
+     "expect": "killed", "filter": "AgentWebPickViewTests/testThePageGetsNothingAndItsAreasReturn", "note": "arrows and Return would act on the sidebar or a card"}
+  ]
+}

@@ -584,6 +584,7 @@ extension AgentWindowD1Tests {
                                    "AgentWindowCardResumeTests.swift",   // #1924: a typed key through sendEvent; a two-pane row turns the gate on
                                    "AgentWebKeysTests.swift",   // #2849: keys and clicks for a page through sendEvent, gate on
                                    "AgentWebAskTests.swift",   // #2879: Escape and a key for a page through sendEvent, gate on
+                                   "AgentWebPickViewTests.swift",   // #2880: clicks and keys for the view over a page through sendEvent, gate on
                                    "AgentWindowConfirmCardTests.swift"]   // #1930: Return, Escape and a pane click through sendEvent, gate on
         let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let enumerator = FileManager.default.enumerator(at: tests, includingPropertiesForKeys: nil)
