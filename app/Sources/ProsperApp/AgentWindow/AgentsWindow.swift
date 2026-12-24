@@ -380,7 +380,7 @@ final class AgentsWindow {
 }
 
 /// ⌘W closes; up/down move the selection while the sidebar has the focus (QA #626 INFO-2): the
-/// last click landed in it and Tab has not moved on since. A text field or the input box keeps every key.
+/// last click landed in it and Tab has not moved on since. A text field (the New session prompt too) keeps every key.
 /// #822: so does the terminal, except the window's own shortcuts (`route`).
 /// #845: a row click, Return and Right (on an unfolded section) move the keyboard into the session.
 final class AgentsNSWindow: NSWindow {
@@ -646,7 +646,7 @@ final class AgentsNSWindow: NSWindow {
         if mods == [.command, .option], let n = digit(event.keyCode) { return .jump(n + 9) }
         if mods == [.command] {
             if let n = digit(event.keyCode) { return .jump(n) }
-            // #1289: Cmd-Backspace with the sidebar focused only; a text field, the composer and the terminal keep it.
+            // #1289: Cmd-Backspace with the sidebar focused only; a text field (the New session prompt too) and the terminal keep it.
             if event.keyCode == 51 { return sidebarFocused && responder == .other ? .stopOrRemove : .pass }
             // #1471 b (R1471a-s1, R1): Command-T (the old mode toggle) and Command-L (by key code, as the old chapter list)
             // are swallowed in a terminal pane: no bytes, no menu.
@@ -696,7 +696,7 @@ final class AgentsNSWindow: NSWindow {
             }
             return super.performKeyEquivalent(with: event)
         }
-        // #900 B2 step 1: the tree keys first (before the terminal and the composer, 12.2), only when they acted;
+        // #900 B2 step 1: the tree keys first (before the terminal and a text field, 12.2), only when they acted;
         // otherwise (the gate off, an edge, one pane) today's route below, unchanged.
         let pane = PaneKeys.Context(responder: responderKind, keyFocus: model.keyFocus, panes: model.layout.panes.count,
                                     splitsEnabled: AgentPaneLayout.splitsEnabled)
@@ -1240,7 +1240,7 @@ final class AgentsNSWindow: NSWindow {
             // responder move in an unfocused pane); in the sidebar it stays AppKit's (a row's menu) and moves no keys.
             if left || !inSidebar { focusing = Self.mouseDown(model, at: p, in: r.size) }
             // #822: a sidebar click takes the keys from the terminal, so the arrows select again;
-            // #845: from the input box too (a row's click then moves them in again, on mouse-up).
+            // #845: from the New session prompt too (a row's click then moves them into its session, on mouse-up).
             if left, inSidebar, responderKind == .terminal || responderKind == .page || firstResponder is AgentComposerTextView { webKeys?.drop(); makeFirstResponder(nil) }
             if left, inSidebar { model.dropPendingFocus() }   // QA #694 INFO-2: a row's click asks again, on mouse-up
         }
@@ -1321,7 +1321,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     /// #1930: while the window's confirmation card shows, Return (keypad Enter too) confirms and Escape cancels, whatever
-    /// has the keys (the terminal, the sidebar, the composer): taken here, before any responder sees it. The first
+    /// has the keys (the terminal, the sidebar, a text field): taken here, before any responder sees it. The first
     /// responder is never moved, so the keys are back where they were once the card closes. Command, Option or Control
     /// held: not the card's (it passes on). Nothing taken while no card shows.
     @MainActor static func confirmKey(_ event: NSEvent, _ m: AgentWindowModel, responder: NSResponder? = nil) -> Bool {
@@ -1338,7 +1338,7 @@ final class AgentsNSWindow: NSWindow {
         return true
     }
 
-    /// #845: the keyboard into `view` (the terminal, the input box): first responder within its window only,
+    /// #845: the keyboard into `view` (the terminal): first responder within its window only,
     /// never ordered front or made key. The sidebar no longer has the focus, so its keys stand down.
     @MainActor @discardableResult static func focus(_ view: NSView) -> Bool {
         guard let window = view.window, window.makeFirstResponder(view) else { return false }
@@ -1356,7 +1356,7 @@ final class AgentsNSWindow: NSWindow {
         // #845 right: into the session; a folded selection's section (or none selected) unfolds first.
         case 124 where model.selection != nil && !model.selectionFolded: model.focusSelection()
         case 124: model.collapseSelected(false)
-        // Return, keypad Enter: #822/#845 into the terminal or the input box (Ghostty is the "⋯" menu's first item).
+        // Return, keypad Enter: #822/#845 into the terminal (Ghostty is the "⋯" menu's first item).
         // A History row, an ended session's row: nothing takes input, so it passes on.
         case 36, 76: return model.focusSelection()
         default: return false
@@ -5172,7 +5172,7 @@ private struct AgentDividerAXElement: NSViewRepresentable {
 
 /// 13: with more than one pane shown, a pane is one accessibility container under `label`; one pane: no name.
 /// R1196-a (#900 B2 step 3): one branch per window, chosen by the split gate (read at layout, fixed while a window is
-/// drawn), never by the pane count, so a pane's content keeps its identity (its @State, its NSViews: the composer, the
+/// drawn), never by the pane count, so a pane's content keeps its identity (its @State, its NSViews: the
 /// terminal) across 1, 2, 1 panes and a zoom. Gate off (always one pane, no label): the content as before, no container.
 struct AgentPaneContainer: ViewModifier {
     let label: String?
@@ -6437,7 +6437,7 @@ struct AgentPillButton: View {
     }
 }
 
-/// The input box: an NSTextView, so Return sends and Shift-Return adds a line, and the
+/// The New session prompt's field: an NSTextView (its keys: AgentComposerTextView.keyDown), so the
 /// window's sidebar keys never reach it (`firstResponder is NSText`).
 struct AgentComposerField: NSViewRepresentable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -6445,13 +6445,11 @@ struct AgentComposerField: NSViewRepresentable {
     var onSubmit: () -> Void
     /// QA #668 INFO-3: false for an ended session (NSTextView ignores SwiftUI's .disabled).
     var editable = true
-    /// #845: the window's interaction model, which moves the keyboard here (a row click, Return, Right).
-    var owner: AgentWindowInteraction?
     /// #847 D5.2: false for the New session prompt: Return adds a line and Command-Return submits.
     var returnSubmits = true
     /// #1392: VoiceOver's name for the field; nil keeps `label(editable:)`.
     var label: String?
-    /// #1822: the New session prompt's image paste; nil (every other composer): paste as before.
+    /// #1822: the New session prompt's image paste; nil: paste as before.
     var imagePaste: AgentComposerTextView.ImagePaste?
     /// #2342: false under a SwiftUI .disabled (the split under Stats): out of the key-view loop.
     @Environment(\.isEnabled) private var enabled
@@ -6477,8 +6475,6 @@ struct AgentComposerField: NSViewRepresentable {
         tv.textContainer?.widthTracksTextView = true
         tv.textContainerInset = NSSize(width: sz(4), height: sz(6))
         tv.delegate = context.coordinator
-        tv.owner = owner   // #845: before it joins the window, so a pending focus lands as it does
-        owner?.composer = tv
         let sv = NSScrollView()
         sv.documentView = tv
         sv.hasVerticalScroller = true
@@ -6503,8 +6499,6 @@ struct AgentComposerField: NSViewRepresentable {
         tv.isEditable = editable
         tv.keyLoopOff = !enabled
         tv.setAccessibilityLabel(accessibilityName)
-        tv.owner = owner
-        owner?.composer = tv
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -6536,7 +6530,6 @@ final class AgentComposerTextView: NSTextView {
     override var canBecomeKeyView: Bool { !keyLoopOff && super.canBecomeKeyView }
     /// #847 D5.2: false: Return or Enter alone adds a line, Command-Return submits.
     var returnSubmits = true
-    weak var owner: AgentWindowInteraction?
 
     /// #1822: where pasted images go and who hears of them (on main, after the path is inserted).
     struct ImagePaste: Sendable {
@@ -6570,12 +6563,6 @@ final class AgentComposerTextView: NSTextView {
             }
             sink.added(out)   // after the insert: its text change clears the note this sets
         }
-    }
-
-    /// #845: a focus asked for before the box was in the window (a row click from Terminal mode builds it next pass).
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil, owner?.composerFocusPending == true { owner?.focusComposer() }
     }
 
     /// Return or keypad Enter alone sends (returnSubmits; else adds a line, and Command-Return sends); Shift-Return

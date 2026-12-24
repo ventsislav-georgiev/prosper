@@ -1230,7 +1230,6 @@ extension AgentWindowD1Tests {
         // Open in terminal: nothing runs (`dch -n a` would start a new session named a).
         XCTAssertFalse(m.openSelected(), "nothing to open")
         XCTAssertFalse(m.focusSelection(), "#845: nothing there takes input, the focus stays")
-        XCTAssertFalse(m.interaction.composerFocusPending)
         XCTAssertEqual(opened, [a.key], "the openSession seam ran nothing")
         // Send, Interrupt and the prompt answers: no session to write to.
         XCTAssertNil(m.interaction.session, "the input box follows nothing")

@@ -765,60 +765,51 @@ import XCTest
         XCTAssertTrue(r.m.unseenStarts.isEmpty, "\(name) landed", line: line)
     }
 
-    /// #2857: the session's input box and a field of the window (the real History filter) keep the keyboard, the text and the
-    /// selection through an agent's start and its layout changes, a refused one too: no terminal gets it.
+    /// #2857: a field of the window (the real History filter) keeps the keyboard, the text and the selection through an
+    /// agent's start and its layout changes, a refused one too: no terminal gets it.
     func testAnAgentLeavesAFieldThePersonTypesInAlone() async throws {
         let two: [String: ControlJSON] = ["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]
-        for box in [true, false] {
-            let r = try await rig(), spawns = startable(r), what = box ? "box" : "filter"
-            if box {   // where the app puts it: a text view of the window that interaction.composer names
-                let tv = AgentComposerTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
-                r.host.addSubview(tv)
-                r.m.interaction.composer = tv
-                XCTAssertTrue(r.win.makeFirstResponder(tv))
-            } else {
-                r.m.store?.history = [base.record("old")]
-                r.m.toggleHistoryFilter()
-            }
-            r.m.dropPendingFocus()
+        let r = try await rig(), spawns = startable(r)
+        r.m.store?.history = [base.record("old")]
+        r.m.toggleHistoryFilter()
+        r.m.dropPendingFocus()
 
-            let has = await until { r.host.layoutSubtreeIfNeeded(); return r.win.firstResponder is NSTextView }
-            XCTAssertTrue(has, "\(what): \(String(describing: r.win.firstResponder))")
-            let typed = try XCTUnwrap(r.win.firstResponder as? NSTextView)
-            typed.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let has = await until { r.host.layoutSubtreeIfNeeded(); return r.win.firstResponder is NSTextView }
+        XCTAssertTrue(has, "\(String(describing: r.win.firstResponder))")
+        let typed = try XCTUnwrap(r.win.firstResponder as? NSTextView)
+        typed.insertText("hello", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await drawn(r)
+        typed.setSelectedRange(NSRange(location: 1, length: 3))
+        var others: [String] = []
+        let watch = r.win.publisher(for: \.firstResponder).dropFirst().sink { if $0 !== typed { others.append(String(describing: $0)) } }
+        defer { watch.cancel() }
+        func stays(_ step: String, line: UInt = #line) async throws {
             try await drawn(r)
-            typed.setSelectedRange(NSRange(location: 1, length: 3))
-            var others: [String] = []
-            let watch = r.win.publisher(for: \.firstResponder).dropFirst().sink { if $0 !== typed { others.append(String(describing: $0)) } }
-            defer { watch.cancel() }
-            func stays(_ step: String, line: UInt = #line) async throws {
-                try await drawn(r)
-                XCTAssertTrue(r.win.firstResponder === typed, "\(what), \(step): \(String(describing: r.win.firstResponder))", line: line)
-                XCTAssertEqual(others, [], "\(what), \(step)", line: line)
-                XCTAssertEqual(typed.string, "hello", "\(what), \(step)", line: line)
-                XCTAssertEqual(typed.selectedRange(), NSRange(location: 1, length: 3), "\(what), \(step)", line: line)
-                XCTAssertFalse(r.m.terminal.focusPending, "\(what), \(step): no terminal waits for the keyboard", line: line)
-            }
-            let focused = r.m.layout.focused, old = r.m.layout.id
-            try land("web", r, spawns)
-            XCTAssertEqual(r.m.layout.order.count, 3, what)
-            XCTAssertEqual(r.m.layout.focused, focused, what)
-            try await stays("sessions.new")
-            r.m.paneArea = CGRect(x: 0, y: 0, width: 400, height: 300)
-            XCTAssertThrowsError(try ControlSessions.setLayout(two))
-            XCTAssertEqual(r.m.layout.id, old, what)
-            try await stays("a refused layout.set")
-            r.m.paneArea = AgentWindowD1Tests.wideArea
-            let set = try ControlSessions.setLayout(two)
-            try await stays("layout.set")
-            set.undo?()
-            XCTAssertEqual(r.m.layout.id, old, what)
-            try await stays("its undo")
-            let new = try ControlLayouts.new([:])
-            try await stays("layouts.new")
-            new.undo?()
-            try await stays("the undo of layouts.new")
+            XCTAssertTrue(r.win.firstResponder === typed, "\(step): \(String(describing: r.win.firstResponder))", line: line)
+            XCTAssertEqual(others, [], step, line: line)
+            XCTAssertEqual(typed.string, "hello", step, line: line)
+            XCTAssertEqual(typed.selectedRange(), NSRange(location: 1, length: 3), step, line: line)
+            XCTAssertFalse(r.m.terminal.focusPending, "\(step): no terminal waits for the keyboard", line: line)
         }
+        let focused = r.m.layout.focused, old = r.m.layout.id
+        try land("web", r, spawns)
+        XCTAssertEqual(r.m.layout.order.count, 3)
+        XCTAssertEqual(r.m.layout.focused, focused)
+        try await stays("sessions.new")
+        r.m.paneArea = CGRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertThrowsError(try ControlSessions.setLayout(two))
+        XCTAssertEqual(r.m.layout.id, old)
+        try await stays("a refused layout.set")
+        r.m.paneArea = AgentWindowD1Tests.wideArea
+        let set = try ControlSessions.setLayout(two)
+        try await stays("layout.set")
+        set.undo?()
+        XCTAssertEqual(r.m.layout.id, old)
+        try await stays("its undo")
+        let new = try ControlLayouts.new([:])
+        try await stays("layouts.new")
+        new.undo?()
+        try await stays("the undo of layouts.new")
     }
 
     /// #2857: a text that is only read is no typing: the form is shown.

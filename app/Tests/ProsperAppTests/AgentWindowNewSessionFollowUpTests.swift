@@ -237,7 +237,6 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(m.newSession?.command, "claude --resume", "its edit stays")
             XCTAssertEqual(m.newSession?.folder, edited?.folder)
             XCTAssertFalse(m.terminal.focusPending, "the keys stay in the form")
-            XCTAssertFalse(m.interaction.composerFocusPending)
             XCTAssertEqual(m.newSessionStatus, "web started after all: it is in the list")
             XCTAssertEqual(m.newSessionStatus, AgentWindowModel.startedAfterAllText("web"))
             XCTAssertTrue(m.lateSpawn == nil, "said once")

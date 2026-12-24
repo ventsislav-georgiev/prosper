@@ -340,7 +340,6 @@ final class AgentWindowD1Tests: XCTestCase {
         XCTAssertFalse(AgentsNSWindow.handle(key(0), m), "other keys pass through")
         m.move(5)
         XCTAssertFalse(AgentsNSWindow.handle(key(36), m), "Return on a History row passes on")
-        XCTAssertFalse(m.interaction.composerFocusPending)
         XCTAssertEqual(opened, [], "Return on a History row opens nothing")
         XCTAssertFalse(win.isVisible, "never shown")
     }

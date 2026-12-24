@@ -170,7 +170,7 @@ extension AgentWindowD1Tests {
             XCTAssertFalse(AgentsNSWindow.handle(focusKey(36, win, "\r"), m))
             XCTAssertTrue(AgentsNSWindow.handle(focusKey(124, win, "\u{F703}"), m), "Right on History: taken, nothing moves")
             XCTAssertTrue(win.firstResponder === win)
-            XCTAssertFalse(m.terminal.focusPending || m.interaction.composerFocusPending)
+            XCTAssertFalse(m.terminal.focusPending)
             XCTAssertFalse(win.isVisible, "never shown")
         }
     }

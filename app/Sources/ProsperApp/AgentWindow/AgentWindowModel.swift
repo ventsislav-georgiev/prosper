@@ -555,9 +555,6 @@ final class AgentWindowModel: ObservableObject {
             // keeps the row) is published once, so the sidebar's "in view" glyphs redraw. Gate on only: nothing changes off.
             if !settle(), layout != oldValue, AgentPaneLayout.splitsEnabled { objectWillChange.send() }
             syncTier()   // R900-4b-1: a split or close moves the line too, so the stored tier never goes stale
-            // #900 B2 step 6b2b (7.2): the focused pane moved, so its input box is built anew in the new pane (AgentPaneArea
-            // draws the old one's as inert): forget the old box, so a focus asked for waits for the new one (pending).
-            if AgentPaneLayout.splitsEnabled, layout.focused != oldValue.focused { interaction.composer = nil }
             if dividerDrag == nil { autosave() }   // #900 B2 step 5a (8.1): a divider drag saves once, at its end
             // R1895 f1: a Swap Session… request no switcher took is dropped once the focus moves (a one-shot, never stale)
             if swapRequest != nil, layout.focused != oldValue.focused { swapRequest = nil }
@@ -1411,7 +1408,7 @@ final class AgentWindowModel: ObservableObject {
         return self.webKeys?.pagesWindow ?? self.runtimes[self.layout.focused]?.terminal?.view?.window
             ?? self.runtimes.values.lazy.compactMap { $0.terminal?.view?.window }.first
     }
-    /// #2303: who had the keys when Stats opened (a hidden terminal, the composer); given back on close.
+    /// #2303: who had the keys when Stats opened (a hidden terminal, a text field); given back on close.
     private(set) weak var statsKeys: NSResponder?
 
     /// #2303: the hidden panes give up the keys while Stats covers them, so no menu command (Paste) reaches a terminal
@@ -2945,7 +2942,7 @@ final class AgentWindowModel: ObservableObject {
 
     /// #2859: the person types in a field that goes when another layout is shown: a find bar or a rename in a header goes with
     /// its pane, the X-ray drawer turns to another session, a layout's rename ends. The History filter and the group names (the
-    /// sidebar's), the New session form and the input box (#2857) stay. #2861: nobody types in a window that is hidden or covered.
+    /// sidebar's) and the New session form with its prompt (#2857) stay. #2861: nobody types in a window that is hidden or covered.
     var typesInPaneField: Bool {
         guard visible, let typed = webKeys?.typedField, !(typed is AgentComposerTextView), newSession == nil, newGroup == nil,
               groupEdit.map({ $0.kind != .delete }) != true else { return false }
@@ -3456,10 +3453,9 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// QA #694 INFO-2: the human took the keys elsewhere (a sidebar mouse-down, a rename) before a
-    /// focus asked for landed (a terminal still attaching, an input box not built yet): it never lands.
+    /// focus asked for landed (a terminal still attaching): it never lands.
     func dropPendingFocus() {
         terminal.dropPendingFocus()
-        interaction.dropPendingFocus()
         pendingResume = nil   // #1924
     }
 
@@ -3698,12 +3694,11 @@ final class AgentWindowModel: ObservableObject {
         if newSessionTookKeys { focusSelection() }
     }
 
-    /// P1b: the form opened while the keys were in the selected session (its terminal or input box) or asked for it.
+    /// P1b: the form opened while the keys were in the selected session (its terminal or page) or asked for it.
     private var newSessionTookKeys = false
     private var sessionHasKeys: Bool {
-        if terminal.focusPending || interaction.composerFocusPending || webKeys?.pageHasKeys == true { return true }
-        let views: [NSView?] = [terminal.view, interaction.composer]
-        return views.contains { v in v.map { $0.window?.firstResponder === $0 } ?? false }
+        if terminal.focusPending || webKeys?.pageHasKeys == true { return true }
+        return terminal.view.map { $0.window?.firstResponder === $0 } ?? false
     }
 
     var newSessionDefaultFolder: String { newSessionStart.folder }

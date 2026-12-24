@@ -1137,7 +1137,7 @@ struct AgentSessionMenuReader<Content: View>: View {
 // MARK: - Strips
 
 /// R5: the inline question at the top of the detail pane. Drawn over the conversation's top,
-/// so it never moves the header, the transcript or the input box. #1361: when the question fits on one line beside
+/// so it never moves the header or the transcript. #1361: when the question fits on one line beside
 /// its buttons it is ONE row (symbol, question, Cancel, verb; the buttons a fixed sz(8) after the text, all on one
 /// vertical centre); when it does not, the question wraps whole on its own lines and the buttons sit under it,
 /// left-aligned with its start (ViewThatFits): nothing is squeezed at the narrowest pane.
@@ -1533,7 +1533,7 @@ final class AgentRenameEdit {
 /// #829 G4: the header title as a text field, prefilled with the alias (empty when there is none,
 /// the dch name as its placeholder). Return saves, Esc cancels, the focus leaving cancels; each
 /// ends it once. An NSTextField, so the keys are its own: the window's shortcuts stand down while
-/// the field editor has them (AgentsNSWindow.route), and nothing reaches the terminal or the composer.
+/// the field editor has them (AgentsNSWindow.route), and nothing reaches the terminal.
 struct AgentRenameField: NSViewRepresentable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let name: String
