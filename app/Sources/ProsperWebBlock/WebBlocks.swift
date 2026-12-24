@@ -74,8 +74,9 @@ public struct WebBlockState: Equatable, Sendable {
     package var loadLimit: Duration = .seconds(20)
     /// #2846: how long an open waits for a sign of life of the page already in the block, before the time of the load itself.
     package var answerLimit: Duration = .seconds(5)
-    /// Every line goes through here, with a host and port at most.
-    package var note: (String) -> Void
+    /// Every line goes through here. #2865: the first text is public, so no page's address is in it; `page` has scheme, host
+    /// and port at most and is private in the log, nil for a line of no page.
+    package var note: (_ line: String, _ page: String?) -> Void
     /// The tests hold a start here.
     package var startProxy: @MainActor (WebProxy) async throws -> WebProxy.Endpoint = { try await $0.start() }
     /// The tests hold a block's port here.
@@ -89,6 +90,7 @@ public struct WebBlockState: Equatable, Sendable {
     /// one WebBlockCommands of these blocks, which then forgets the block. A block that ends in an open is not told.
     package var onClose: @MainActor (String?) -> Void = { _ in }
     /// #2836: whether an agent may not know of the block. Any program of this user can read the log, so it has no line of it.
+    /// #2865: asked after the block's close too.
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
@@ -114,7 +116,9 @@ public struct WebBlockState: Equatable, Sendable {
         (self.given, self.parts) = (given, parts)
         rules = WebRules(storageRoot: host.storageRoot)
         let logger = host.log.logger(category: "web-block")
-        note = { logger.notice("\($0, privacy: .public)") }
+        note = { line, page in
+            if let page { logger.notice("\(line, privacy: .public): \(page, privacy: .private)") } else { logger.notice("\(line, privacy: .public)") }
+        }
     }
 
     /// Somebody may still hold a view, so its page ends here too, and before the proxy: then nothing asks at its old port.
@@ -152,8 +156,8 @@ public struct WebBlockState: Equatable, Sendable {
         }
         if !again, opening[id] != nil || blocks[id]?.kind != kind || blocks[id]?.isStrict != strict || blocks[id]?.crashed == true { end(id) }
         openCount += 1
-        let hidden = isHidden(id)   // a close forgets whose it was
-        func tell(_ line: String) { if !hidden, !isHidden(id) { note(line) } }
+        let hidden = isHidden(id)
+        func tell(_ line: String, _ page: String? = nil) { if !hidden, !isHidden(id) { note(line, page) } }
         let mine = openCount
         opening[id] = mine
         defer { if opening[id] == mine { opening[id] = nil } }
@@ -204,7 +208,7 @@ public struct WebBlockState: Equatable, Sendable {
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
         let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }
-        tell("web block: \(WebAddress.origin(target)) \(state == .loaded ? "loaded" : Self.failure(state))")
+        tell("web block: a page \(state == .loaded ? "loaded" : Self.failure(state))", WebAddress.origin(target))
         return state
     }
 
@@ -286,7 +290,7 @@ public struct WebBlockState: Equatable, Sendable {
     private func portEnded(_ port: WebProxyPort) {
         guard let (id, block) = blocks.first(where: { $0.value.port === port }) else { return }
         opening[id] = nil
-        note("web block: the port of a block ended, and the block with it")
+        if !isHidden(id) { note("web block: the port of a block ended, and the block with it", nil) }
         block.proxyDied(WebBlock.portEnded)
     }
 
@@ -305,8 +309,10 @@ public struct WebBlockState: Equatable, Sendable {
     private func proxyDied(_ id: Int) {
         guard run?.id == id else { return }
         run = nil
+        // #2865: with only hidden blocks, or none, the line would tell that the person had a page open.
+        let isKnown = ids.contains { !isHidden($0) }
         opening = [:]
-        note("web block: the proxy ended, and every open block with it")
+        if isKnown { note("web block: the proxy ended, and every open block with it", nil) }
         for block in blocks.values { block.proxyDied() }
     }
 }

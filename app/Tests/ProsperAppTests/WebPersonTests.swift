@@ -35,7 +35,7 @@ import XCTest
         r.changeLog = log
         commands.register(into: &r)
         registry = r
-        blocks.note = { [weak self] in self?.notes.append($0) }
+        blocks.note = { [weak self] line, page in self?.notes.append([line, page].compactMap(\.self).joined(separator: ": ")) }
     }
 
     func view(_ id: String) -> WebBlockView? { blocks.view(for: id) as? WebBlockView }
@@ -224,7 +224,7 @@ private extension ControlReply {
             XCTAssertEqual(reply.code, "busy", "\(reply)")
             XCTAssertFalse([first, mine].contains { reply.error?.contains($0) == true }, "\(reply)")
         }
-        XCTAssertTrue(full.error?.contains("all belong to other sessions") == true, "\(full)")
+        XCTAssertEqual(full.error, Self.full)
         XCTAssertTrue(own.error?.contains("your session has \(theirs.joined(separator: ", ")):") == true, "\(own)")
         let person = await r.commands.openForPerson(beside: "s1", address: url)
         guard case .refused(let why) = person else { return XCTFail("\(person)") }
@@ -240,6 +240,104 @@ private extension ControlReply {
         _ = await r.opens(url, in: "s1")
         XCTAssertEqual(host.removed, [agents, first], "a shared one is an ordinary block, and the person's open takes places too")
         XCTAssertEqual(r.blocks.ids.count, 12)
+    }
+
+    // MARK: what the log and a refusal tell (#2865)
+
+    private static let full = "12 web blocks are open, the most at once; try again later"
+
+    /// Whoever has the twelve, a session that knows of none of its own reads the same.
+    func testTheWordsForTooManyAreTheSameWhoeverHasThem() async throws {
+        for (persons, others) in [(12, 0), (0, 12), (6, 6)] {
+            let r = try rig(), url = r.server.url("/two")
+            for _ in 0..<persons { _ = await r.opens(url) }
+            for _ in 0..<others { _ = try await r.agentOpens(url, from: "api-qa") }
+            let reply = try await r.send("web.open", ["url": url])
+            XCTAssertEqual(reply.code, "busy", "\(persons) \(reply)")
+            XCTAssertEqual(reply.error, Self.full, "\(persons)")
+        }
+        let r = try rig(), url = r.server.url("/two")
+        for _ in 0..<11 { _ = await r.opens(url) }
+        let own = try await r.agentOpens(url), reply = try await r.send("web.open", ["url": url])
+        XCTAssertEqual(reply.error, "12 web blocks are open, the most at once; your session has \(own): web.close one that none of its workers needs")
+    }
+
+    /// Each way a load can end, once on a hidden block and once on a shared one.
+    func testTheLogHasNoLineOfAHiddenPageHoweverItsLoadEnds() async throws {
+        // A redirect without end: WebKit's error holds the whole address.
+        let r = try rig(), away = r.server.url("/two"), loop = r.server.url("/loop")
+        r.site.redirect("/loop", to: loop)
+        for shared in [false, true] {
+            let id = await r.opens(r.server.url("/two"))
+            r.commands.setShared(shared, for: id)
+            r.notes = []
+            let error = await r.commands.go(id, to: loop)
+            guard case .failed = error else { return XCTFail("\(error)") }
+            r.blocks.loadLimit = .seconds(1)
+            let late = await r.commands.go(id, to: Self.internet + "/never")
+            guard case .failed = late else { return XCTFail("\(late)") }
+            r.blocks.loadLimit = .seconds(20)
+            // The guard refuses the way from the internet to this Mac.
+            let over = await r.commands.go(id, to: Self.internet + "/r?u=\(away)")
+            guard case .failed = over else { return XCTFail("\(over)") }
+            let other = await r.commands.go(id, to: Self.internet + "/r?u=\(Self.two)")
+            XCTAssertEqual(other, .loaded(id))
+            let page = Self.internet, start = "web block: a page "
+            XCTAssertEqual(r.notes.count, shared ? 4 : 0, "\(r.notes)")
+            guard shared else { continue }
+            XCTAssertTrue(r.notes.first?.hasPrefix(start + "failed: the page could not be loaded (") == true, "\(r.notes)")
+            XCTAssertTrue(r.notes.first?.hasSuffix("): " + r.server.url("")) == true, "\(r.notes)")
+            XCTAssertEqual(Array(r.notes.dropFirst()), [start + "failed: the page did not load in time: " + page, start + "failed: blocked: " + page, start + "loaded: " + page])
+        }
+    }
+
+    /// The load began while the page was shared. Its line comes after the block is closed, when its owner is gone.
+    func testTheLogOfAPageThatIsHiddenAgainAndClosedWhileItLoads() async throws {
+        for hides in [false, true] {
+            for all in [false, true] {
+                let r = try rig(), id = await r.opens(r.server.url("/two"))
+                r.commands.setShared(true, for: id)
+                r.notes = []
+                let goes = Task { await r.commands.go(id, to: Self.internet + "/never") }
+                let asked = await until { r.blocks.blocks[id]?.isAsking == false && r.commands.moves(of: id)?.isLoading == true && r.view(id)?.url?.path == "/never" }
+                XCTAssertTrue(asked)
+                if hides { r.commands.setShared(false, for: id) }
+                if all { r.blocks.closeAll() } else { r.blocks.close(id) }
+                let answer = await goes.value
+                XCTAssertEqual(answer, .over)
+                XCTAssertEqual(r.notes, hides ? [] : ["web block: a page failed: the block was closed, or opened again: " + Self.internet], "\(all)")
+            }
+        }
+    }
+
+    /// The end of a port or of the proxy: an agent with no block of its own would learn that there was one.
+    func testTheLogOfAPortAndOfAProxyThatEnds() async throws {
+        for shared in [false, true] {
+            for whole in [false, true] {
+                let box = WebBox<WebTestProxies?>(nil)
+                let r = try rig { proxy in
+                    let p = WebTestProxies(to: proxy)
+                    box.value = p
+                    return self.blocks(p.parts)
+                }
+                let id = await r.opens(Self.one)
+                r.commands.setShared(shared, for: id)
+                r.notes = []
+                box.value?.listener(whole ? 0 : 1)?.cancel()
+                let ended = await until { r.blocks.state(of: id)?.isCrashed == true }
+                XCTAssertTrue(ended)
+                XCTAssertEqual(r.notes, !shared ? [] : [whole ? "web block: the proxy ended, and every open block with it"
+                                                               : "web block: the port of a block ended, and the block with it"])
+            }
+        }
+    }
+
+    /// The commands can go before the blocks; then nobody can say whose a block is.
+    func testBlocksWhoseCommandsAreGoneCountAsHidden() throws {
+        let b = blocks(try server().proxy)
+        XCTAssertFalse(b.isHidden("a"))
+        autoreleasepool { _ = WebBlockCommands(blocks: b, host: PersonHost()) }
+        XCTAssertTrue(b.isHidden("a"))
     }
 
     func testThePersonsStrictOnAnUnsharedBlockIsNotNoticed() async throws {

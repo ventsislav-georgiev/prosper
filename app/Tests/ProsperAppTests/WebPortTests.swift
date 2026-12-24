@@ -166,7 +166,7 @@ private final class Taker: @unchecked Sendable {
         let (_, net, proxies, b) = try setup(), stranger = WebTestStranger()
         addTeardownBlock { stranger.stop() }
         var lines: [String] = []
-        b.note = { lines.append($0) }
+        b.note = { lines.append([$0, $1].compactMap(\.self).joined(separator: ": ")) }
         let a = await b.open("a", "http://a.example.test/asks"), other = await b.open("b", "http://b.example.test/asks")
         XCTAssertEqual([a, other], [.loaded, .loaded])
         func ticks(_ host: String) -> Int { net.requests.filter { $0.path == "/tick" && $0.target.hasSuffix(host) }.count }
@@ -210,7 +210,7 @@ private final class Taker: @unchecked Sendable {
         var lines: [String] = []
         let first = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(first, .loaded)
-        b.note = { lines.append($0) }
+        b.note = { lines.append([$0, $1].compactMap(\.self).joined(separator: ": ")) }
         proxies.fails = true
         let none = await b.open("b", Self.internet + "/b")
         XCTAssertEqual(none, .unavailable)

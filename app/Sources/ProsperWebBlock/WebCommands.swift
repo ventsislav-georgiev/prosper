@@ -43,6 +43,8 @@ extension WebBlockHost {
     private(set) var owners: [String: WebOwner] = [:]
     /// Every id since the app started: an agent may still hold an old one.
     private var given: Set<String> = []
+    /// #2865: the ids that were hidden when they closed: the open that ran still has a line for the log to come.
+    private var closedHidden: Set<String> = []
     /// The sessions whose new blocks are strict because the person said so. Not in a block, or a close would get around it.
     private(set) var strictSessions: Set<String> = []
     private var openedCount = 0
@@ -55,7 +57,10 @@ extension WebBlockHost {
     public init(blocks: WebBlocks, host: any WebBlockHost) {
         (self.blocks, self.host) = (blocks, host)
         blocks.onClose = { [weak self] in self?.forget($0) }
-        blocks.isHidden = { [weak self] in self?.owners[$0]?.isHidden == true }
+        blocks.isHidden = { [weak self] id in
+            guard let self else { return true }   // nobody knows any more
+            return owners[id]?.isHidden ?? closedHidden.contains(id)
+        }
     }
 
     /// The person's switch on the pane of block `id`, and only the person's. The page on screen stays as it is.
@@ -189,9 +194,10 @@ extension WebBlockHost {
         owners.values.filter { $0.running == nil && host?.hasEnded(session: $0.session) == true && !$0.isHidden && $0.moving == nil }.min { $0.number < $1.number }
     }
 
+    /// #2865: the same words whoever has the others, or an agent would learn of the person's.
     private func full(for session: String) -> ControlError {
         let own = owners.values.filter { $0.session == session }.sorted { $0.number < $1.number }.filter { !$0.isHidden }.map(\.id)
-        let whose = own.isEmpty ? "all belong to other sessions, so try again later"
+        let whose = own.isEmpty ? "try again later"
             : "your session has \(own.joined(separator: ", ")): web.close one that none of its workers needs"
         return ControlError("\(Self.most) web blocks are open, the most at once; \(whose)", code: "busy")
     }
@@ -229,6 +235,7 @@ extension WebBlockHost {
     /// The block is closed, by a command or by the app; nil: all of them. What runs on it ends.
     private func forget(_ id: String?) {
         for owner in id.map({ [owners[$0]].compactMap(\.self) }) ?? Array(owners.values) {
+            if owner.isHidden { closedHidden.insert(owner.id) }
             owners[owner.id] = nil
             owner.running?.stop()
             (owner.running, owner.moving) = (nil, nil)

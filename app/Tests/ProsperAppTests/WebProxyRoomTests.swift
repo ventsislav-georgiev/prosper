@@ -65,12 +65,12 @@ import XCTest
         }
         let b = blocks(WebTestProxies(to: s).parts)
         var lines: [String] = []
-        b.note = { lines.append($0) }
+        b.note = { lines.append([$0, $1].compactMap(\.self).joined(separator: ": ")) }
         _ = await b.open("a", Self.internet + "/away")
         b.loadLimit = .milliseconds(300)
         _ = await b.open("a", Self.internet + "/secret")
-        XCTAssertEqual(lines, ["web block: http://page.example.test failed: blocked",
-                               "web block: http://page.example.test failed: the page did not load in time"])
+        XCTAssertEqual(lines, ["web block: a page failed: blocked: http://page.example.test",
+                               "web block: a page failed: the page did not load in time: http://page.example.test"])
         b.closeAll()
     }
 }

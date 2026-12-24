@@ -18,7 +18,7 @@
      "old": " || shown.crashed || shown.isStrict != strict {", "new": " || shown.crashed {",
      "expect": "killed", "filter": "WebPersonTests/testAReloadOfAPageThatHangsOpensItAgain", "note": "the strict that waits for the next open is not heeded"},
     {"name": "m6_the_log_tells_of_an_unshared_block", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "{ if !hidden, !isHidden(id) { note(line) } }", "new": "{ note(line) }",
+     "old": "{ if !hidden, !isHidden(id) { note(line, page) } }", "new": "{ note(line, page) }",
      "expect": "killed", "filter": "WebPersonTests/testAnUnsharedBlockIsNotThereForAnyAgent", "note": "any program of this user can read the log"},
     {"name": "m7_the_strict_of_an_unshared_block_counts_for_the_session", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        if owner.isHidden { return }", "new": "        if false { return }",

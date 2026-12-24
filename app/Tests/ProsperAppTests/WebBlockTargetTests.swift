@@ -62,6 +62,13 @@ final class WebBlockTargetTests: XCTestCase {
         }
     }
 
+    /// #2865: any program of this user can read what is public in the log.
+    func testAPagesAddressIsPrivateInTheLog() throws {
+        let text = try XCTUnwrap(sources()["WebBlocks.swift"])
+        XCTAssertEqual(text.matches(of: /\\\((\w+), privacy: \.(\w+)\)/).map { "\($0.1) \($0.2)" }, ["line public", "page private", "line public"])
+        XCTAssertEqual(text.ranges(of: "logger.").count, 2, "no other line")
+    }
+
     func testBothManifestsDeclareItOutsideTheUmbrella() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)

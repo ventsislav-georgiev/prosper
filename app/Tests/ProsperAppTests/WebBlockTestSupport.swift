@@ -285,14 +285,14 @@ final class WebTestSite: @unchecked Sendable {
 
     func blocks(_ proxy: WebBlockProxy) -> WebBlocks {
         let b = WebBlocks(host: host, proxy: proxy)
-        b.note = { _ in }
+        b.note = { _, _ in }
         return b
     }
 
     /// With a proxy of its own (#2832). The process's file limit is left alone.
     func blocks(_ parts: WebProxyParts) -> WebBlocks {
         let b = WebBlocks(host: host, parts: parts)
-        b.note = { _ in }
+        b.note = { _, _ in }
         b.openFiles = WebOpenFiles(read: { nil }, write: { _ in })
         return b
     }

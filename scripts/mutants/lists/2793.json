@@ -68,7 +68,7 @@
      "old": "if state != .loaded, blocks[id] === block { end(id) }", "new": "if state == .unavailable, blocks[id] === block { end(id) }",
      "expect": "killed", "filter": "WebBlocksTests/testAPageThatNeverAnswersFailsAndLeavesNothing", "note": "ruling 8"},
     {"name": "m19_the_log_holds_the_path", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "\\(WebAddress.origin(target)) \\(state", "new": "\\(target.absoluteString) \\(state",
+     "old": "Self.failure(state))\", WebAddress.origin(target))", "new": "Self.failure(state))\", target.absoluteString)",
      "expect": "killed", "filter": "WebBlocksTests/testAnOpenBlockHasAViewAndAStateWithoutThePath", "note": "ruling 9"},
     {"name": "m20_a_closed_guard_answers_as_an_open_one", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        guard block != nil else {\n            let inMainFrame", "new": "        guard block != nil || WebAddress(url).kind == kind else {\n            let inMainFrame",

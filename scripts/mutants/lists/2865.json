@@ -1,0 +1,30 @@
+{
+  "entry": 2865,
+  "filter": "WebPersonTests|WebBlocksTests|WebBlockTargetTests",
+  "mutants": [
+    {"name": "m1_a_pages_address_is_public", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "\\(page, privacy: .private)", "new": "\\(page, privacy: .public)",
+     "expect": "killed", "filter": "WebBlockTargetTests/testAPagesAddressIsPrivateInTheLog", "note": "any program of this user reads the host"},
+    {"name": "m2_the_address_is_in_the_public_part", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "Self.failure(state))\", WebAddress.origin(target))", "new": "Self.failure(state)) \\(WebAddress.origin(target))\", WebAddress.origin(target))",
+     "expect": "killed", "filter": "WebBlocksTests/testAnOpenBlockHasAViewAndAStateWithoutThePath", "note": "as before #2865"},
+    {"name": "m3_a_closed_block_was_never_hidden", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "owners[id]?.isHidden ?? closedHidden.contains(id)", "new": "owners[id]?.isHidden ?? false",
+     "expect": "killed", "filter": "WebPersonTests/testTheLogOfAPageThatIsHiddenAgainAndClosedWhileItLoads", "note": "the line of its open comes after the close"},
+    {"name": "m4_every_closed_block_was_hidden", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "if owner.isHidden { closedHidden.insert(owner.id) }", "new": "closedHidden.insert(owner.id)",
+     "expect": "killed", "filter": "WebPersonTests/testTheLogOfAPageThatIsHiddenAgainAndClosedWhileItLoads", "note": "a shared page loses its line"},
+    {"name": "m5_the_port_of_a_hidden_block_is_told", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "if !isHidden(id) { note(\"web block: the port", "new": "if true { note(\"web block: the port",
+     "expect": "killed", "filter": "WebPersonTests/testTheLogOfAPortAndOfAProxyThatEnds", "note": "tells that there was a block"},
+    {"name": "m6_the_proxy_is_always_told", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "let isKnown = ids.contains { !isHidden($0) }", "new": "let isKnown = true",
+     "expect": "killed", "filter": "WebPersonTests/testTheLogOfAPortAndOfAProxyThatEnds", "note": "tells that there was a block"},
+    {"name": "m7_without_commands_nothing_is_hidden", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "guard let self else { return true }", "new": "guard let self else { return false }",
+     "expect": "killed", "filter": "WebPersonTests/testBlocksWhoseCommandsAreGoneCountAsHidden", "note": "in doubt no line"},
+    {"name": "m8_the_words_say_whose_they_are", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "filter { !$0.isHidden }.map(\\.id)", "new": "map(\\.id)",
+     "expect": "killed", "filter": "WebPersonTests/testTheWordsForTooManyAreTheSameWhoeverHasThem", "note": "the refusal names the person's blocks"}
+  ]
+}

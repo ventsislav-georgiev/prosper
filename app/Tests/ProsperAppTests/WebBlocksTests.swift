@@ -33,8 +33,8 @@ import os
 
     func testAnOpenBlockHasAViewAndAStateWithoutThePath() async throws {
         let (_, local, proxy, b) = try setup()
-        var lines: [String] = []
-        b.note = { lines.append($0) }
+        var lines: [String] = [], pages: [String?] = []
+        b.note = { lines.append($0); pages.append($1) }
         XCTAssertTrue(b.state(of: "a") == nil && b.view(for: "a") == nil)
         let here = await b.open("a", local.url("/one?secret=1#secret")), there = await b.open("b", Self.internet + "/two?secret=2")
         XCTAssertEqual([here, there], [.loaded, .loaded])
@@ -44,9 +44,8 @@ import os
         XCTAssertEqual(b.state(of: "b")?.address, Self.internet)
         XCTAssertEqual(proxy.requests.filter { $0.path == "/two" }.map(\.host), ["page.example.test:80"], "the internet page came through the proxy")
         XCTAssertEqual(proxy.saw("/one"), 0, "the local one did not")
-        XCTAssertEqual(lines.count, 2)
-        XCTAssertTrue(lines.last?.contains("http://page.example.test loaded") == true, "\(lines)")
-        XCTAssertFalse(lines.contains { $0.contains("secret") || $0.contains("one") || $0.contains("two") }, "\(lines)")
+        XCTAssertEqual(lines, ["web block: a page loaded", "web block: a page loaded"], "the public part names no page")
+        XCTAssertEqual(pages, [local.url(""), Self.internet])
         b.closeAll()
         XCTAssertTrue(b.view(for: "a") == nil && b.view(for: "b") == nil)
     }
@@ -429,7 +428,7 @@ import os
     func testAProxyThatDiesBeforeTheFirstBlockIsBuilt() async throws {
         let (_, local, net, proxies, b) = try ownSetup(), gate = Gate()
         var lines: [String] = []
-        b.note = { lines.append($0) }
+        b.note = { lines.append([$0, $1].compactMap(\.self).joined(separator: ": ")) }
         b.startProxy = { let at = try await $0.start(); await gate.pass(); return at }
         let open = Task { await b.open("a", Self.internet + "/one") }
         let started = await until { gate.holds }
@@ -513,7 +512,7 @@ import os
         var lines: [String] = []
         let first = await b.open("a", Self.internet + "/one")
         XCTAssertEqual(first, .loaded)
-        b.note = { lines.append($0) }
+        b.note = { lines.append([$0, $1].compactMap(\.self).joined(separator: ": ")) }
         proxies.listener(0)?.cancel()
         usleep(500_000)   // on purpose: the main queue is held, the proxy's own is not
         b.closeAll()
