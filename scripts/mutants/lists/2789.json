@@ -89,8 +89,8 @@
     {
       "name": "single_view_refused_again",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "guard let host = layout.pane(showing: target(.live(other)))",
-      "new": "guard parked == nil, let host = layout.pane(showing: target(.live(other)))",
+      "old": "guard let host = other else",
+      "new": "guard parked == nil, let host = other else",
       "expect": "killed"
     },
     {

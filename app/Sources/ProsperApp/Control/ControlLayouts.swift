@@ -83,9 +83,9 @@ enum ControlLayouts {
             target = try find(id: id, name: name, in: m)
         }
         guard m.parked != nil || target.id != m.layout.id else { throw ControlError("\(target.name) is already the active layout") }
-        if let r = m.keepingPageKeys({ m.switchLayout(target.id) }) { throw ControlError(message(r)) }
+        if let r = m.keepingTypedKeys({ m.switchLayout(target.id) }) { throw ControlError(message(r)) }
         return ControlChange(summary: "switch to \(target.name)", result: .string(target.id.uuidString), verb: "shown", object: "Layout \(target.name)",
-                             undo: { [weak m] in _ = m?.switchLayout(before) })
+                             undo: { [weak m] in _ = m?.keepingTypedKeys { m?.switchLayout(before) } })   // #2852
     }
 
     // MARK: - layouts.new
@@ -95,12 +95,12 @@ enum ControlLayouts {
     static func new(_ args: [String: ControlJSON]) throws -> ControlChange {
         let m = try openModel()
         if case .string(_)? = args["name"], ControlSessions.string(args, "name") == nil { throw ControlError("argument 'name' is empty") }
-        if let r = m.keepingPageKeys({ m.newLayout() }) { throw ControlError(message(r)) }
+        if let r = m.keepingTypedKeys({ m.newLayout() }) { throw ControlError(message(r)) }
         let made = m.layout.id
         if let n = ControlSessions.string(args, "name") { m.renameLayout(made, to: n) }
         let shown = rows(m).first { $0.id == made }?.name ?? "new layout"
         return ControlChange(summary: "new layout \(shown)", result: .string(made.uuidString), verb: "made", object: "Layout \(shown)",
-                             undo: { [weak m] in _ = m?.deleteLayout(made) })
+                             undo: { [weak m] in _ = m?.keepingTypedKeys({ m?.deleteLayout(made) }) })   // #2852
     }
 
     // MARK: - layouts.rename
@@ -124,7 +124,7 @@ enum ControlLayouts {
     static func delete(_ args: [String: ControlJSON]) throws -> ControlChange {
         let m = try openModel()
         let r = try find(id: try ControlSessions.required(args, "id"), name: nil, in: m)
-        if let why = m.keepingPageKeys({ m.deleteLayout(r.id) }) { throw ControlError(message(why)) }
+        if let why = m.keepingTypedKeys({ m.deleteLayout(r.id) }) { throw ControlError(message(why)) }
         return ControlChange(summary: "\(r.name) (final: it cannot be undone)", result: .string(r.id.uuidString), verb: "deleted", object: "Layout \(r.name)", note: "Final: it cannot be undone")
     }
 }

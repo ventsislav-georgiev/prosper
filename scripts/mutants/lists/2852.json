@@ -1,0 +1,24 @@
+{
+  "entry": 2852,
+  "filter": "AgentWebKeysTests",
+  "mutants": [
+    {"name": "m1_an_agents_start_shows_the_form", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+     "old": "m.personTypes, !m.isUnseen {", "new": "m.personTypes, m.isUnseen {",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsNewSessionLeavesThePersonsKeyboard", "note": "the form covers the pane the person types in"},
+    {"name": "m2_the_new_session_takes_the_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "                _ = openPane(target(id(s.key)), beside: layout.focused)", "new": "                select(id(s.key))",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsNewSessionLeavesThePersonsKeyboard", "note": "the pane the person types in shows another session"},
+    {"name": "m3_a_terminal_that_goes_leaves_the_keys_to_a_card", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if typed, !terminalHasKeys { webKeys?.terminalWent() }", "new": "if !typed, !terminalHasKeys { webKeys?.terminalWent() }",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsLayoutChangeAndItsUndoGiveNoOtherPaneTheKeyboard", "note": "Return meant for the terminal would press a card's button"},
+    {"name": "m4_a_refused_change_costs_the_keyboard", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if let typedIn, typedIn == focusedTarget { focusSelection() }", "new": "if let typedIn, typedIn != focusedTarget { focusSelection() }",
+     "expect": "killed", "filter": "AgentWebKeysTests/testARefusedLayoutSetGivesTheKeyboardBack", "note": "nothing changed, and the person types into nothing"},
+    {"name": "m5_a_panel_that_closes_ends_the_quiet", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebKeys.swift",
+     "old": "guard isAway, isQuiet else { return }", "new": "guard isQuiet else { return }",
+     "expect": "killed", "filter": "AgentWebKeysTests/testComingBackFromAnotherAppEndsTheQuiet", "note": "a terminal would get what the person types on for the page"},
+    {"name": "m6_away_never_ends", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebKeys.swift",
+     "old": "self?.isAway = false", "new": "self?.isAway = true",
+     "expect": "killed", "filter": "AgentWebKeysTests/testComingBackFromAnotherAppEndsTheQuiet", "note": "after one visit to another app every panel that closes ends the quiet"}
+  ]
+}

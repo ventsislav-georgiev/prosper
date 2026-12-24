@@ -227,11 +227,17 @@ enum ControlSessions {
     /// its session is that Mac's). `images` go through the prompt's image paste path (written as PNGs, their paths
     /// after the prompt), then Start; that write runs off main, so a failure after the reply is a notice and the form
     /// is cancelled.
+    /// #2852: while the person types in a page or a terminal of the window the form is not shown, and the session gets a pane
+    /// beside the focused one once it is listed.
     /// #2629 3b: `group` (an extension's sessions.start only; ctl passes none) is the form's Group pick, and a pick the
     /// form would not send as `--group` (an older dch, a name dch reads as a flag) is refused, so the session never lands
     /// in a group its caller's grant scope did not name.
     static func new(_ args: [String: ControlJSON], changes: ControlChanges = .shared, group: String? = nil) throws -> ControlChange {
         let (m, _) = try window()
+        // #2852: the form covers the pane the person types in and takes the keyboard, and so does the new terminal.
+        if AgentPaneLayout.splitsEnabled, m.newSession == nil, m.personTypes, !m.isUnseen {
+            return try m.unseen { try new(args, changes: changes, group: group) }
+        }
         guard m.newSession == nil else { throw ControlError(formOpen) }
         let agent = try required(args, "agent"), prompt = string(args, "prompt"), host = string(args, "host")
         // An agent's first message is outside text: the same cap and refusals as sessions.say, before anything opens.
@@ -286,20 +292,10 @@ enum ControlSessions {
         let name = m.newSessionName
         if let dir = m.promptImagesDir, !images.isEmpty {
             m.beginNewSessionPromptPaste()   // Start waits for it, as for a paste
+            let form = m.isUnseen ? m.newSession : nil   // #2852: no one sees it, so it waits here
             storeImages(images.map(AgentPromptImages.Source.file), dir) { [weak m] out in
-                guard let m, m.newSession != nil else { return }
-                // Only into the form this call filled (its name): another one gets the paste's end and nothing else.
-                guard m.newSession?.starting == nil, m.newSessionName == name, let text = m.newSession?.prompt else {
-                    m.endNewSessionPromptPaste()   // n173 (c): nothing of this write reaches the form, its note included
-                    return changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: "the New session form changed", session: nil)
-                }
-                m.setNewSessionPrompt(text + AgentPromptImages.insertion(out.made.map(\.path), after: text.last), draft: false)
-                m.addNewSessionPromptImages(out)
-                let why: String? = out.made.count < images.count ? out.note ?? "Could not add the images"
-                    : m.startNewSession(persist: false) ? nil : m.newSession?.status ?? m.newSessionStatus ?? "New session refused"
-                guard let why else { return }
-                m.cancelNewSession()
-                changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: why, session: nil)
+                guard let m else { return }
+                if let form { m.unseen(form) { add(out, of: images, to: name, in: m, changes) } } else { add(out, of: images, to: name, in: m, changes) }
             }
             return ControlChange(summary: name, result: .string(name), verb: "starting", object: name, undo: undo(name, m),
                                  target: name, body: prompt)
@@ -310,6 +306,23 @@ enum ControlSessions {
         }
         return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: "started",
                              object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: "\(host):\(name)")
+    }
+
+    /// The images are written: their paths into the prompt, then Start.
+    private static func add(_ out: AgentPromptImages.Outcome, of images: [URL], to name: String, in m: AgentWindowModel, _ changes: ControlChanges) {
+        guard m.newSession != nil else { return }
+        // Only into the form this call filled (its name): another one gets the paste's end and nothing else.
+        guard m.newSession?.starting == nil, m.newSessionName == name, let text = m.newSession?.prompt else {
+            m.endNewSessionPromptPaste()   // n173 (c): nothing of this write reaches the form, its note included
+            return changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: "the New session form changed", session: nil)
+        }
+        m.setNewSessionPrompt(text + AgentPromptImages.insertion(out.made.map(\.path), after: text.last), draft: false)
+        m.addNewSessionPromptImages(out)
+        let why: String? = out.made.count < images.count ? out.note ?? "Could not add the images"
+            : m.startNewSession(persist: false) ? nil : m.newSession?.status ?? m.newSessionStatus ?? "New session refused"
+        guard let why else { return }
+        m.cancelNewSession()
+        changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: why, session: nil)
     }
 
     private static func undo(_ name: String, _ m: AgentWindowModel) -> @MainActor () -> Void {
@@ -332,10 +345,10 @@ enum ControlSessions {
         let left = try session(try required(args, "left"), in: st), right = try session(try required(args, "right"), in: st)
         guard left.key != right.key else { throw ControlError("left and right are the same session") }
         guard AgentPaneLayout.splitsEnabled else { throw ControlError("split panes are off in this build") }
-        // #2849: every step, the refusal's delete too: none may give a terminal the keys a page had.
-        let made = try m.keepingPageKeys { try putSideBySide(left, right, in: m) }
+        // #2849: every step, the refusal's delete too: none may give a terminal the keys a page or another terminal had.
+        let made = try m.keepingTypedKeys { try putSideBySide(left, right, in: m) }
         return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
-            _ = m?.deleteLayout(made)
+            _ = m?.keepingTypedKeys { m?.deleteLayout(made) }   // #2852
         })
     }
 

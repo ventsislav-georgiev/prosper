@@ -465,6 +465,7 @@ final class AgentsNSWindow: NSWindow {
         super.becomeKey()
         let main = AgentGoMenu.mainMenu()
         for m in menus { m.install(in: main) }
+        webKeys?.windowCame()   // #2852
     }
     private(set) lazy var goMenu = AgentGoMenu(window: self)
     private(set) lazy var menus = [AgentGoMenu(window: self, kind: .session), AgentGoMenu(window: self, kind: .view), goMenu,

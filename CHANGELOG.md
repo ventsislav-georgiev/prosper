@@ -28,6 +28,9 @@ tag from the now-released section and put it on the new top draft.
   type, while you see each page and when Claude is using it. Off by default: turn on "Browser pane for Claude" in
   Settings > General > Agent control. A Strict switch on each page opens it in WebKit's lockdown from the next open on:
   safer, but slower and without some features. (#2791, #2850)
+- When Claude starts a session or changes the layout while you type in a page or a terminal of the Agent Sessions window,
+  your keyboard stays where it is. The new session opens in a pane beside yours, also when it takes minutes to start, or
+  is only in the sidebar when there is no room for a pane. (#2852)
 
 ## v2.209.0
 

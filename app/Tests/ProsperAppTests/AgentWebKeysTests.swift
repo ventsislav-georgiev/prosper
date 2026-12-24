@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import ProsperControl
+import ProsperTerminal
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
@@ -25,6 +27,9 @@ import XCTest
         ThemeRuntime.scale = 1
         AgentWebPages.shared = AgentWebPages()
         AgentWebPages.shared.isOn = { true }
+        let center = AgentWebKeys.center, images = ControlSessions.storeImages
+        restore.append { (AgentWebKeys.center, ControlSessions.storeImages) = (center, images) }
+        AgentWebKeys.center = NotificationCenter()
         ControlSessions.model = { [unowned self] in self.shown }
         ControlSessions.windowOpen = { [unowned self] in self.shown != nil }
         ControlSessions.islandStore = { [unowned self] in self.shown?.store }
@@ -76,16 +81,16 @@ import XCTest
         return m
     }
 
-    private func command(_ name: String, _ args: [String: ControlJSON]) async throws -> [String: ControlJSON] {
+    private func command(_ name: String, _ args: [String: ControlJSON], from: String = "api") async throws -> [String: ControlJSON] {
         var r = ControlRegistry.standard()
-        r.from = "api"
+        r.from = from
         let run = try XCTUnwrap(r.commands[name]?.runAsync)
         guard case .object(let o) = try await run(r, args) else { return [:] }
         return o
     }
 
     /// The session api and its browser pane side by side, api focused, `count` pages, the first in front.
-    private func rig(_ html: String = AgentWebKeysTests.page, pages count: Int = 1, alone: Bool = false) async throws -> Rig {
+    private func rig(_ html: String = AgentWebKeysTests.page, pages count: Int = 1, alone: Bool = false, db: Bool = false) async throws -> Rig {
         if shown != nil {   // a second rig in one row starts from nothing
             AgentWebPages.shared.engine?.closeAll()
             shown?.close()
@@ -94,16 +99,23 @@ import XCTest
         }
         let site = try server { _, done in done(.init(type: "text/html", body: html)) }
         AgentWebPages.shared.makeEngine = { [unowned self] in AgentWebBlocks(self.blocks(site.proxy), host: $0) }
-        let pane = PaneTarget.web(dir: "/tmp/dch-test", name: "api"), l = base.paneLayout(alone ? [pane] : [base.paneTarget("api"), pane])
+        let pane = PaneTarget.web(dir: "/tmp/dch-test", name: "api"), l = base.paneLayout(alone ? [pane] : [base.paneTarget("api"), pane] + (db ? [base.paneTarget("db")] : []))
         let m = try model(l, in: base.layoutSuite())
         AgentWebPages.shared.attach(m)
         let (win, host) = base.focusWindow(m)
         win.raise = { _ in }   // before any click: the real call never runs
         windows.append(win)
+        if db {   // drawn at that width first: the first open is refused where three panes have no room
+            win.setContentSize(NSSize(width: 2600, height: 680))
+            base.settle(host)
+        }
         var ids: [String] = []
         for n in 0..<count {
             let r = try await command("web.open", ["url": .string(site.url("/\(n)"))])
-            guard case .string(let id)? = r["block"] else { throw ControlError("no block in \(r)") }
+            guard case .string(let id)? = r["block"] else {
+                XCTFail("no block in \(r)")   // here: for an error thrown out of a row XCTest can name another one
+                throw ControlError("no block")
+            }
             ids.append(id)
         }
         let first = try XCTUnwrap(ids.first), found = await until {
@@ -116,7 +128,7 @@ import XCTest
         let terminal = InputRecorder(frame: NSRect(x: 0, y: 0, width: 5, height: 5))
         host.addSubview(terminal)
         let page = try XCTUnwrap(AgentWebPages.shared.engine?.view(for: first) as? WebBlockView)
-        let api = try XCTUnwrap(m.layout.order.first), web = try XCTUnwrap(m.layout.order.last)
+        let api = try XCTUnwrap(m.layout.order.first), web = try XCTUnwrap(m.layout.order.dropFirst(alone ? 0 : 1).first)
         m.focusPane(api)
         XCTAssertTrue(win.makeFirstResponder(terminal))
         return Rig(m: m, win: win, host: host, api: api, web: web, terminal: terminal, ids: ids, page: page)
@@ -511,6 +523,311 @@ import XCTest
             _ = try await command("web.close", ["block": .string(try XCTUnwrap(r.ids.first))])
             XCTAssertEqual(r.win.webKeys?.isQuiet, false, "stats \(stats)")
         }
+    }
+
+    // MARK: - 2c. What an agent does while the person types (#2852)
+
+    /// Long enough for the panes to be drawn again and for a delayed first responder.
+    private func drawn(_ r: Rig) async throws {
+        for _ in 0..<20 {
+            r.host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    /// The keyboard is in the live terminal of the focused pane.
+    private func enterTerminal(_ r: Rig, line: UInt = #line) async throws -> NSView {
+        r.m.focusSelection()
+        let live = await until { r.host.layoutSubtreeIfNeeded(); return r.m.terminal.view.map { $0 === r.win.firstResponder } == true }
+        XCTAssertTrue(live, "\(String(describing: r.win.firstResponder))", line: line)
+        return try XCTUnwrap(r.m.terminal.view, line: line)
+    }
+
+    /// sessions.new with every outside effect replaced.
+    private func startable(_ r: Rig) -> AgentWindowD1Tests.SpawnCalls {
+        let spawns = AgentWindowD1Tests.SpawnCalls(), island = AgentIslandController()
+        island.historyDirs = { ["/tmp/dch-test"] }
+        island.io = AgentPromptIO(read: { _ in "" }, status: { _ in "" }, send: { _, _ in }, noMirror: { _ in true })
+        r.m.store?.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 46, 1])
+        r.m.island = { island }
+        r.m.home = "/Users/example"
+        r.m.shell = "/bin/fish"
+        r.m.folderExists = { $0.hasPrefix("/Users/example") }
+        r.m.spawnSession = { folder, argv, name, done in
+            spawns.calls.append((folder, argv, name))
+            spawns.done.append(done)
+            return AgentSessionKey(dir: "/tmp/dch-test", name: name ?? "?")
+        }
+        return spawns
+    }
+
+    private func start(_ name: String) throws {
+        _ = try ControlSessions.new(["agent": .string("claude"), "name": .string(name), "cwd": .string("/Users/example/web")])
+    }
+
+    /// dch answers the last start, and the session is in the list.
+    private func list(_ name: String, _ r: Rig, _ spawns: AgentWindowD1Tests.SpawnCalls) {
+        spawns.done.last?(base.paneKey(name), nil)
+        r.m.store?.sessions.append(base.session(name, .idle))
+    }
+
+    /// The page view stays in the window and keeps the keyboard while other panes open and close beside it: not for a moment
+    /// does something else have it.
+    func testAPaneAnAgentOpensLeavesThePageItsKeyboard() async throws {
+        let r = try await rig(db: true), page = r.page
+        try await drawn(r)
+        var others: [String] = [], times = 0
+        let watch = r.win.publisher(for: \.firstResponder).dropFirst().sink { now in
+            times += 1
+            if now !== page { others.append(String(describing: now)) }
+        }
+        defer { watch.cancel() }
+        enter(r)
+        XCTAssertGreaterThan(times, 0, "the watch sees a change")
+        others = []
+        let layout = r.m.layout.id
+        _ = try await command("web.open", ["url": .string(try XCTUnwrap(r.page.url?.absoluteString))], from: "db")
+        XCTAssertEqual(r.m.layout.order.count, 4, "the page of db has a pane")
+        try await drawn(r)
+        XCTAssertTrue(r.pageHasKeys, "web.open: \(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(others, [], "web.open")
+        await typing(r, "ab")
+
+        r.m.store?.sessions.append(base.session("web", .idle))
+        let made = try ControlSessions.beside(["session": .string("web"), "beside": .string("api")])
+        XCTAssertEqual(r.m.layout.order.count, 5)
+        try await drawn(r)
+        XCTAssertTrue(r.pageHasKeys, "layout.beside: \(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(others, [], "layout.beside")
+        made.change?.undo?()
+        XCTAssertEqual(r.m.layout.order.count, 4)
+        try await drawn(r)
+        XCTAssertTrue(r.pageHasKeys, "its undo: \(String(describing: r.win.firstResponder))")
+        XCTAssertEqual(others, [], "its undo")
+        XCTAssertEqual(r.m.layout.id, layout)
+        XCTAssertEqual(r.m.layout.focused, r.web)
+        _ = await js(r.page, "(LOG=[],1)")
+        await typing(r, "ab")
+    }
+
+    /// No form, and the new session in a pane of its own, however late it is listed.
+    func testAnAgentsNewSessionLeavesThePersonsKeyboard() async throws {
+        for page in [true, false] {
+            let r = try await rig(), spawns = startable(r)
+            var holds: NSView = r.page
+            if page { enter(r) } else { holds = try await enterTerminal(r) }
+            let focused = r.m.layout.focused, row = r.m.selection
+            r.m.paneArea = AgentWindowD1Tests.wideArea
+            try start("web")
+            XCTAssertEqual(spawns.calls.map(\.name), ["web"], "page \(page)")
+            XCTAssertTrue(r.m.newSession == nil, "page \(page): no form")
+            try await drawn(r)
+            XCTAssertTrue(r.win.firstResponder === holds, "page \(page), started: \(String(describing: r.win.firstResponder))")
+            r.m.now = { AgentWindowD1Tests.now + 600 }
+            r.m.paneArea = AgentWindowD1Tests.wideArea
+            list("web", r, spawns)
+            let landed = await until(.seconds(5)) { r.m.layout.panes.contains { $0.target == self.base.paneTarget("web") } }
+            XCTAssertTrue(landed, "page \(page): \(r.m.layout)")
+            try await drawn(r)
+            XCTAssertEqual(r.m.layout.order.count, 3, "page \(page)")
+            XCTAssertEqual(r.m.layout.focused, focused, "page \(page)")
+            XCTAssertEqual(r.m.selection, row, "page \(page)")
+            XCTAssertTrue(r.m.unseenStarts.isEmpty, "page \(page)")
+            XCTAssertTrue(r.win.firstResponder === holds, "page \(page), listed: \(String(describing: r.win.firstResponder))")
+        }
+    }
+
+    /// With the keyboard in the sidebar an agent start shows the form and takes the pane, and so does the own start of the
+    /// person, whatever has the keyboard.
+    func testEveryOtherNewSessionTakesTheKeyboard() async throws {
+        for own in [true, false] {
+            let r = try await rig(), spawns = startable(r)
+            if own {
+                enter(r)
+                r.m.openNewSession()
+                r.m.setNewSessionName("web")
+                r.m.setNewSessionFolder("/Users/example/web")
+                XCTAssertTrue(r.m.startNewSession(persist: false))
+            } else {
+                r.m.dropPendingFocus()
+                r.win.sidebarFocused = true
+                XCTAssertTrue(r.win.makeFirstResponder(nil))
+                XCTAssertFalse(r.m.personTypes)
+                try start("web")
+            }
+            XCTAssertEqual(r.m.newSession?.starting?.name, "web", "own \(own)")
+            list("web", r, spawns)
+            let landed = await until(.seconds(5)) { r.m.focusedTarget == self.base.paneTarget("web") }
+            XCTAssertTrue(landed, "own \(own)")
+            XCTAssertTrue(r.m.newSession == nil, "own \(own)")
+            XCTAssertTrue(terminalHasKeys(r), "own \(own): \(String(describing: r.win.firstResponder))")
+        }
+    }
+
+    /// The images are written after the reply; by then the person has a form of their own open. A start that fails says so.
+    func testAnUnseenStartLeavesTheFormOfThePersonAlone() async throws {
+        let r = try await rig(), spawns = startable(r)
+        r.m.promptImagesDir = tempDir("images")
+        var write: (@MainActor @Sendable (AgentPromptImages.Outcome) -> Void)?
+        ControlSessions.storeImages = { _, _, done in write = done }
+        var said: [String] = []
+        r.m.sayFirst = { key, text, _, _ in said.append("\(key.name) \(text)") }
+        enter(r)
+        _ = try ControlSessions.new(["agent": .string("claude"), "name": .string("web"), "cwd": .string("/Users/example/web"),
+                                     "prompt": .string("hello"), "images": .array([.string("/Users/example/a.png")])])
+        XCTAssertEqual(spawns.calls.count, 0, "not before the images are written")
+        XCTAssertTrue(r.m.newSession == nil)
+        r.m.openNewSession()
+        r.m.setNewSessionName("mine")
+        var out = AgentPromptImages.Outcome()
+        out.made = [.init(path: "/Users/example/b.png", thumb: nil)]
+        write?(out)
+        XCTAssertEqual(spawns.calls.map(\.name), ["web"])
+        XCTAssertEqual(r.m.newSession?.name, "mine")
+        XCTAssertTrue(r.m.newSession?.starting == nil && r.m.newSession?.images.isEmpty == true)
+        spawns.done.last?(base.paneKey("web"), nil)
+        XCTAssertEqual(r.m.unseenStarts.map { $0.key.name }, ["web"])
+        XCTAssertTrue(said.count == 1 && said.last?.contains("b.png") == true, "\(said)")
+        r.m.cancelNewSession()
+        r.m.now = { AgentWindowD1Tests.now + 600 }
+        r.m.refresh()
+        XCTAssertTrue(r.m.unseenStarts.isEmpty)
+        XCTAssertEqual(r.m.dirLine?.text, AgentWindowModel.notListedText("web", command: false))
+    }
+
+    /// No place for a pane, by a zoom of the person or by the size of the window: the session is in the sidebar, nothing else moves.
+    func testAnUnseenStartWithoutRoomIsInTheSidebarOnly() async throws {
+        for zoom in [true, false] {
+            let r = try await rig(), spawns = startable(r), web = base.paneKey("web")
+            enter(r)
+            if zoom {
+                XCTAssertTrue(r.win.performKeyEquivalent(with: key(r.win, 36, "\r", [.command, .shift])))
+                XCTAssertEqual(r.m.layout.zoomed, r.web)
+                try await drawn(r)
+                XCTAssertTrue(r.pageHasKeys, "zoomed: \(String(describing: r.win.firstResponder))")
+            }
+            try start("web")
+            spawns.done.last?(web, nil)
+            XCTAssertEqual(r.m.unseenStarts.map { $0.key.name }, ["web"], "zoom \(zoom)")
+            if !zoom { r.m.paneArea = CGRect(x: 0, y: 0, width: 700, height: 300) }   // two panes fit, a third does not
+            let before = r.m.layout, row = r.m.selection
+            r.m.store?.sessions.append(base.session("web", .idle))
+            let landed = await until(.seconds(5)) { r.m.unseenStarts.isEmpty }
+            XCTAssertTrue(landed, "zoom \(zoom)")
+            try await drawn(r)
+            XCTAssertTrue(r.m.row(.live(web))?.session != nil, "zoom \(zoom): in the sidebar")
+            XCTAssertEqual(r.m.layout, before, "zoom \(zoom)")
+            XCTAssertEqual(r.m.selection, row, "zoom \(zoom)")
+            XCTAssertTrue(r.m.newSession == nil && r.m.dirLine == nil, "zoom \(zoom)")
+            XCTAssertTrue(r.pageHasKeys, "zoom \(zoom): \(String(describing: r.win.firstResponder))")
+        }
+    }
+
+    /// dch refuses the start: its sentence is on the status line of the sidebar, and the name is free again.
+    func testAnUnseenStartThatFailsSaysSoInTheSidebar() async throws {
+        let r = try await rig(), spawns = startable(r), why = "dch: no such folder"
+        enter(r)
+        try start("web")
+        XCTAssertTrue(r.m.spawnTaken.contains("web"), "claimed until dch answers")
+        spawns.done.last?(nil, why)
+        XCTAssertEqual(r.m.dirLine?.text, why)
+        XCTAssertTrue(r.m.store?.actions.values.contains(why) == true)
+        XCTAssertTrue(r.m.unseenStarts.isEmpty)
+        XCTAssertFalse(r.m.spawnTaken.contains("web"))
+        XCTAssertTrue(r.m.newSession == nil)
+        XCTAssertEqual(r.m.layout.order, [r.api, r.web])
+        try await drawn(r)
+        XCTAssertTrue(r.pageHasKeys, "\(String(describing: r.win.firstResponder))")
+    }
+
+    /// layout.set and layouts.new take the page or the terminal off the screen: nobody has the keyboard, also after the undo.
+    func testAnAgentsLayoutChangeAndItsUndoGiveNoOtherPaneTheKeyboard() async throws {
+        let two: [String: ControlJSON] = ["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]
+        for page in [true, false] {
+            let r = try await rig(), old = r.m.layout.id
+            if page { enter(r) } else { _ = try await enterTerminal(r) }
+            try await Task.sleep(for: .seconds(1))   // the page view leaves the window below
+            r.m.paneArea = AgentWindowD1Tests.wideArea
+            let set = try ControlSessions.setLayout(two)
+            XCTAssertNotEqual(r.m.layout.id, old)
+            typeOnToNobody(r, "page \(page), set")
+            set.undo?()
+            XCTAssertEqual(r.m.layout.id, old)
+            typeOnToNobody(r, "page \(page), set undone")
+            try await drawn(r)
+            typeOnToNobody(r, "page \(page), set undone, drawn")
+            XCTAssertTrue(r.m.focusSelection())
+            func back() async -> Bool {
+                await until { r.host.layoutSubtreeIfNeeded(); return page ? r.pageHasKeys : r.m.terminal.view.map { $0 === r.win.firstResponder } == true }
+            }
+            var has = await back()
+            XCTAssertTrue(has, "page \(page)")
+
+            let new = try ControlLayouts.new([:])
+            typeOnToNobody(r, "page \(page), new")
+            XCTAssertTrue(r.m.switchLayout(old) == nil)   // the person
+            has = await back()
+            XCTAssertTrue(has, "page \(page), the person is back")
+            new.undo?()
+            try await drawn(r)
+            XCTAssertEqual(r.m.layouts?.layouts.count, 1)
+            has = await back()
+            XCTAssertTrue(has, "page \(page): the undo took a layout that is not on screen")
+        }
+    }
+
+    /// A refused layout.set comes back to the pane the person types in: that one has the keyboard again.
+    func testARefusedLayoutSetGivesTheKeyboardBack() async throws {
+        for page in [true, false] {
+            let r = try await rig(), old = r.m.layout.id
+            if page { enter(r) } else { _ = try await enterTerminal(r) }
+            try await Task.sleep(for: .seconds(1))
+            r.m.paneArea = CGRect(x: 0, y: 0, width: 400, height: 300)
+            XCTAssertThrowsError(try ControlSessions.setLayout(["layout": .string("side-by-side"), "left": .string("api"), "right": .string("db")]))
+            r.m.paneArea = AgentWindowD1Tests.wideArea
+            XCTAssertEqual(r.m.layout.id, old)
+            let back = await until {
+                r.host.layoutSubtreeIfNeeded()
+                return page ? r.pageHasKeys : r.m.terminal.view.map { $0 === r.win.firstResponder } == true
+            }
+            XCTAssertTrue(back, "page \(page): \(String(describing: r.win.firstResponder))")
+            XCTAssertEqual(r.win.webKeys?.isQuiet, false, "page \(page)")
+        }
+    }
+
+    /// "Browser pane for Claude" turned off: the page and its pane go, and no terminal gets what the person types on.
+    func testTheSettingsSwitchLeavesTheKeysToNobody() async throws {
+        let r = try await rig()
+        enter(r)
+        try await Task.sleep(for: .seconds(1))
+        AgentWebPages.shared.switched(on: false)
+        XCTAssertTrue(AgentWebPages.shared.pages.isEmpty)
+        XCTAssertEqual(r.m.layout.order, [r.api])
+        typeOnToNobody(r, "switched off")
+        try await drawn(r)
+        typeOnToNobody(r, "switched off, drawn")
+    }
+
+    /// Back from another app the focused pane has the keyboard. A panel of Prosper that closes changes nothing, also after the
+    /// person was in another app and came back to that panel.
+    func testComingBackFromAnotherAppEndsTheQuiet() async throws {
+        let r = try await rig(), center = AgentWebKeys.center
+        enter(r)
+        _ = try await command("web.close", ["block": .string(try XCTUnwrap(r.ids.first))])
+        let keys = try XCTUnwrap(r.win.webKeys)
+        keys.windowCame()
+        typeOnToNobody(r, "a panel closed")
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        keys.windowCame()
+        typeOnToNobody(r, "a panel closed later")
+        center.post(name: NSApplication.didResignActiveNotification, object: nil)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        keys.windowCame()
+        XCTAssertFalse(keys.isQuiet)
+        XCTAssertTrue(terminalHasKeys(r), "\(String(describing: r.win.firstResponder))")
+        XCTAssertFalse(r.win.isKeyWindow)
     }
 
     // MARK: - 3. A page never takes the keyboard

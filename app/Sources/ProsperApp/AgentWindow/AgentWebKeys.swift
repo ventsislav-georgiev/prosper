@@ -15,13 +15,26 @@ import ProsperWebBlock
     /// the keyboard with it, before `pages` tells of its end.
     private var held: ObjectIdentifier?
     /// That page went, and not by the person: nobody has the keyboard, and what the person goes on typing does nothing until
-    /// a click, a chord of the window, or something that takes the keyboard.
+    /// a click, a chord of the window, something that takes the keyboard, or their return from another app. #2852: so with a
+    /// terminal that an agent took off the screen.
     private(set) var isQuiet = false
     /// The focused pane is still being drawn (another layout, a closed form), so its page is in no window yet.
     private var wait: Task<Void, Never>?
+    /// #2852: the person is in another app, or this is the turn in which they come back.
+    private var isAway = false
+    private var app: [AnyCancellable] = []
+    /// The rows put their own here before they make a window.
+    static var center = NotificationCenter.default
 
     init(_ window: AgentsNSWindow) {
         self.window = window
+        app = [
+            Self.center.publisher(for: NSApplication.didResignActiveNotification)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.isAway = true } },
+            // On the next turn: the window can become key before or after this.
+            Self.center.publisher(for: NSApplication.didBecomeActiveNotification)
+                .sink { [weak self] _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.isAway = false } } },
+        ]
         // Before the panes are drawn again: AppKit gives the keyboard of a view that gets hidden to the next key view, which
         // can be another pane's terminal.
         change = AgentWebPages.shared.$pages.dropFirst().sink { [weak self] new in MainActor.assumeIsolated { self?.changed(new) } }
@@ -108,6 +121,19 @@ import ProsperWebBlock
         isQuiet = false
     }
 
+    /// #2852: an agent took the terminal with the keyboard off the screen (AgentWindowModel.keepingKeys).
+    func terminalWent() { if hasNobody { isQuiet = true } }
+
+    /// #2852: the window is key. Only when the person comes back from another app does that end the quiet, and the focused pane
+    /// takes the keyboard: a panel of Prosper that closes makes the window key too, while they go on typing.
+    func windowCame() {
+        guard isAway, isQuiet else { return }
+        isQuiet = false
+        if hasNobody, let m = window?.model, m.keyFocus == .pane { m.focusSelection() }
+    }
+
+    private var hasNobody: Bool { window.map { $0.firstResponder === $0 || $0.firstResponder === $0.contentView } ?? false }
+
     /// The person used a chord of the window.
     func personActs() { isQuiet = false }
 
@@ -121,8 +147,7 @@ import ProsperWebBlock
 
     /// Nobody took the keyboard since `give`.
     private var isFree: Bool {
-        guard let window, window.model?.keyFocus == .pane, window.model?.newSession == nil else { return false }
-        return window.firstResponder === window || window.firstResponder === window.contentView
+        window?.model?.keyFocus == .pane && window?.model?.newSession == nil && hasNobody
     }
 
     /// The page in front of the focused pane.

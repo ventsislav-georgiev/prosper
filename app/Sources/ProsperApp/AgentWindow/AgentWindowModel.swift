@@ -2416,6 +2416,7 @@ final class AgentWindowModel: ObservableObject {
 
             }
             pendingSpawn = nil   // #1096 1b: the island back later would expire it over a session that runs
+            unseenStarts = []
             claimed = [:]
             sections = []
             // #901 B3 step 2 (decision c): the pane about to be emptied and its target, once per island-off spell.
@@ -2536,6 +2537,7 @@ final class AgentWindowModel: ObservableObject {
             changed = true
         }
         let awaited = pendingSpawn.map { AgentTerminalSpawn.remoteHost($0.key) != nil } ?? false
+            || unseenStarts.contains { AgentTerminalSpawn.remoteHost($0.key) != nil }
         if changed || awaited { remoteGap = Self.remoteEvery } else if listed {
             remoteGap = min(remoteGap * 2, Self.remoteIdleMax)
         }
@@ -2706,6 +2708,7 @@ final class AgentWindowModel: ObservableObject {
         expireDirLine(sessions: sessions, actions: actions)
         endUnlisted(history)
         landSpawn()   // #847
+        landUnseen()   // #2852
         landResume()   // #1924
         // #828: the first shown row; every section folded leaves the hint, not a hidden pick.
         if !filled, !rows.isEmpty {
@@ -2913,16 +2916,31 @@ final class AgentWindowModel: ObservableObject {
     /// as the human's keys do, but the keys stay where they are, as sessions.focus leaves them: focusSelection refuses
     /// meanwhile (every pane focus path asks it) and keyFocus is put back after. The human's ⌘J never runs inside it.
     func keepingKeys<T>(_ body: () throws -> T) rethrows -> T {
-        let held = (keyFocus, keysStay)
+        let held = (keyFocus, keysStay), typed = terminalHasKeys
         keysStay = true
-        defer { (keyFocus, keysStay) = held }
+        defer {
+            (keyFocus, keysStay) = held
+            if typed, !terminalHasKeys { webKeys?.terminalWent() }   // #2852
+        }
         return try body()
     }
 
-    /// #2849: an agent's layout change: while a page has the keyboard, or lost it to an agent, no terminal gets it.
-    func keepingPageKeys<T>(_ body: () throws -> T) rethrows -> T {
-        if webKeys?.isPages == true { return try keepingKeys(body) }
-        return try body()
+    /// #2852: a terminal of the window has the keyboard, or gets it as soon as it can take it.
+    private var terminalHasKeys: Bool {
+        allTerminals.contains { t in t.focusPending || t.view.map { $0.window?.firstResponder === $0 } == true }
+    }
+
+    /// #2852: a terminal or a page of the window has the person's keyboard, or lost it to an agent (AgentWebKeys.isQuiet).
+    var personTypes: Bool { webKeys?.isPages == true || terminalHasKeys }
+
+    /// #2849, #2852: an agent's layout change (and its undo) while the person types in a page or a terminal: no other pane gets
+    /// the keyboard. The focused pane after it shows what they type in (the same session in another layout, a refusal that
+    /// put the layout back): that one has it again.
+    func keepingTypedKeys<T>(_ body: () throws -> T) rethrows -> T {
+        guard personTypes else { return try body() }
+        let typedIn = webKeys?.isQuiet == true ? nil : focusedTarget
+        defer { if let typedIn, typedIn == focusedTarget { focusSelection() } }
+        return try keepingKeys(body)
     }
 
     /// #1538: a pick on a made layout (select). A session the layout shows: the browse rule on the layout (its pane focused; from the
@@ -3284,22 +3302,22 @@ final class AgentWindowModel: ObservableObject {
     /// even for a session the layout holds. From the single-pane view (`parked`) the view and the new pane are saved as a
     /// new layout, as Open to the Side does: it keeps the view's id, so the shown pane keeps its runtime and terminal.
     func openBeside(_ key: AgentSessionKey, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
-        openPane(target(.live(key)), beside: other)
+        openPane(target(.live(key)), beside: layout.pane(showing: target(.live(other))))
     }
 
     /// #2848: `key`'s browser pane beside the pane that shows the session itself, by openBeside's own rules and refusals.
     func openWebPane(of key: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
-        openPane(.web(dir: key.dir, name: key.name), beside: key)
+        openPane(.web(dir: key.dir, name: key.name), beside: layout.pane(showing: target(.live(key))))
     }
 
-    private func openPane(_ t: PaneTarget, beside other: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
+    private func openPane(_ t: PaneTarget, beside other: UUID?) -> Result<BesidePane?, BesideRefusal> {
         guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
         guard !closed else { return .failure(.windowClosed) }
         guard newSession == nil else { return .failure(.formOpen) }
         guard layout.zoomed == nil else { return .failure(.zoomed) }
         // In the layout but not drawn: the window is too small for its panes (3.4), so there is no room for it.
         if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
-        guard let host = layout.pane(showing: target(.live(other))) else { return .failure(.besideNotShown) }
+        guard let host = other else { return .failure(.besideNotShown) }
         switch layout.beside(host, target: t, minimum: paneMinimum, in: CGRect(origin: .zero, size: paneArea.size)) {
         case .failure(.cap): return .failure(.paneCap)
         case .failure: return .failure(.noRoom)   // the pane exists and the target is in none: only the room is left
@@ -3604,9 +3622,7 @@ final class AgentWindowModel: ObservableObject {
             store?.verbGate("create").refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887: Command-N says why too
             return
         }
-        pendingSpawn = nil
-        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1): a reopened form is not the one that said it never started
-        clearDirLine()   // #948 F2: the form says its own status
+        if !isUnseen { dropStart() }   // #2852: an agent start on its own leaves the start of the person alone
         let typed = EngineSettings.current.agentIslandNewSessionCommand
         newSessionTookKeys = sessionHasKeys
         let pick = folder == nil ? newSessionStart : nil   // #2526: the one folder rule
@@ -3615,7 +3631,7 @@ final class AgentWindowModel: ObservableObject {
                                          prompt: lastPrompt)   // #847 D2.4
         newSession?.group = group
         newSession?.status = pick?.note   // #2526: This folder is missing: the form says so
-        follow()   // P1b: the form covers the pane, so the terminal detaches (its view leaves the window)
+        if !isUnseen { follow() }   // P1b: the form covers the pane, so the terminal detaches (its view leaves the window)
         guard typed.isEmpty else { return }
         island().newSessionCommand { [weak self] argv in
             guard let self, var f = self.newSession, f.starting == nil, f.command == "claude" else { return }
@@ -3624,10 +3640,17 @@ final class AgentWindowModel: ObservableObject {
         }
     }
 
+    private func dropStart() {
+        pendingSpawn = nil
+        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1): a reopened form is not the one that said it never started
+        clearDirLine()   // #948 F2: the form says its own status
+    }
+
     /// Cancel, Esc: the pane again, its terminal re-attached (a fresh client: dch redraws the screen), and the keys
     /// back in the session when the form took them from it.
     /// R2 F5: after a Start's answer (the form waits for the row), Cancel drops the pending selection too.
     func cancelNewSession() {
+        if isUnseen { newSession = nil; return }   // #2852: it covered nothing
         if newSession?.starting != nil, pendingSpawn?.key == newSession?.starting { pendingSpawn = nil }
         newSession = nil
         follow()
@@ -3832,8 +3855,13 @@ final class AgentWindowModel: ObservableObject {
         requests += 1
         let request = requests, key = AgentTerminalSpawn.remoteKey(host: host, name: name)
         let args = AgentNewSession.remoteArgs(host: host, name: name, cwd: newSessionFolder, command: argv, group: newSessionGroupArg)
+        let unseen = isUnseen
         let started = remoteVerb(key, dch, args) { [weak self] res in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.remoteSpawned(key, request: request, res) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if unseen { self?.remoteUnseenSpawned(key, res) } else { self?.remoteSpawned(key, request: request, res) }
+                }
+            }
         }
         guard started else { newSession?.status = "\(name) is busy: try again"; return false }
         newSession?.starting = key
@@ -3949,7 +3977,9 @@ final class AgentWindowModel: ObservableObject {
         requests += 1
         unlisted = nil
         let request = newSession == nil ? nil : requests, asked = now()   // nil: a quick shell, no form's
+        let unseen = isUnseen
         guard let key = spawnSession(folder, argv, name, { [weak self] key, failure in
+            if unseen { self?.unseenSpawned(key, failure, name: name, prompt: prompt, argv: argv); return }
             self?.spawned(key, failure, name: name, folder: folder, request: request, asked: asked,
                           prompt: prompt, codex: AgentIsland.isInteractiveCodex(argv), persist: persist)
         }) else {
@@ -3963,6 +3993,7 @@ final class AgentWindowModel: ObservableObject {
             return false
         }
         claimed[name] = .infinity
+        if isUnseen { return true }   // #2852: no pane shows it before its row is there (landUnseen)
         if newSession == nil { shellLoading = (layout.focused, key) }   // #2142: the click's own turn
         newSession?.starting = key
         newSession?.request = requests
@@ -4137,6 +4168,72 @@ final class AgentWindowModel: ObservableObject {
         pendingSpawn = nil
         select(.live(s.key))
         focusSelection()
+    }
+
+    // MARK: #2852 an agent start while the person types
+
+    /// Inside `unseen` only: the New session form is filled and started, and nobody sees it.
+    private(set) var isUnseen = false
+
+    /// #2852: an agent starts a session while the person types in a page or a terminal of the window (ControlSessions.new). The
+    /// form, and the started terminal under it, would cover the focused pane, the one they type in. So `body` fills and starts
+    /// `form` (nil: opens one) without a pane, in one turn: no view is drawn meanwhile. A form of the person is back after it.
+    func unseen<T>(_ form: AgentNewSessionForm? = nil, _ body: () throws -> T) rethrows -> T {
+        let was = (newSession, isUnseen)
+        (newSession, isUnseen) = (form, true)
+        defer { (newSession, isUnseen) = was }
+        return try body()
+    }
+
+    /// The starts of `unseen` that dch answered and that are not listed yet. Apart from pendingSpawn: no pick or form of the
+    /// person drops them, and they drop none of the person.
+    private(set) var unseenStarts: [(key: AgentSessionKey, at: TimeInterval)] = [] {
+        didSet {
+            guard unseenStarts.isEmpty || unseenStarts.count > oldValue.count else { return }
+            unseenDeadline?.invalidate()
+            unseenDeadline = unseenStarts.isEmpty ? nil : scheduleDeadline(Self.spawnSlack + 0.5) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+        }
+    }
+    private var unseenDeadline: Timer?
+
+    private func unseenSpawned(_ key: AgentSessionKey?, _ failure: String?, name: String, prompt: String, argv: [String]) {
+        guard let key else {
+            claimed[name] = nil
+            if let failure { sayOnDirLine(failure, until: .listed(name)) }
+            return
+        }
+        claimed[name] = now()
+        unseenStarts.append((key, now()))
+        refresh()
+        firstMessages(main: key, prompt: prompt, codex: AgentIsland.isInteractiveCodex(argv))
+    }
+
+    private func remoteUnseenSpawned(_ key: AgentSessionKey, _ res: DchActionResult) {
+        if let why = AgentNewSession.remoteFailure(res, host: String(key.dir.dropFirst()), name: key.name) { return sayOnDirLine(why) }
+        unseenStarts.append((key, now()))
+        remoteAt = nil   // the list again at once
+        remoteGap = Self.remoteEvery
+        refresh()
+    }
+
+    /// Listed: a new pane beside the focused one, which keeps the focus and the keyboard, also when the person types elsewhere
+    /// by now. No place for a pane (openPane refuses): the session is in the sidebar only.
+    private func landUnseen() {
+        func id(_ k: AgentSessionKey) -> AgentSidebar.RowID {
+            AgentTerminalSpawn.remoteHost(k).map { .remote(host: $0, name: k.name) } ?? .live(k)
+        }
+        let over = unseenStarts.filter { row(id($0.key)) != nil || now() - $0.at > Self.spawnSlack }
+        guard !over.isEmpty else { return }
+        unseenStarts.removeAll { s in over.contains { $0.key == s.key } }   // first: what follows can refresh
+        for s in over {
+            if row(id(s.key)) != nil {
+                _ = openPane(target(id(s.key)), beside: layout.focused)
+            } else {
+                sayOnDirLine(Self.notListedText(s.key.name, command: false), until: .listed(s.key.name))
+            }
+        }
     }
 
     // MARK: #829 Restart agent, Stop, Kill (ask, then act)
@@ -4427,6 +4524,7 @@ final class AgentWindowModel: ObservableObject {
         setVisible(false)
         closed = true
         pendingSpawn = nil   // its deadline timer goes with it
+        unseenStarts = []
         subscription = nil
         // 11.2 "window closed: runtime freed": every pane's model stopped, then released (no pane model outlives this).
         for r in runtimes.values { r.transcript.stop(); r.terminal?.attach(nil) }
