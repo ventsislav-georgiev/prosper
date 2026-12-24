@@ -33,7 +33,7 @@
   {
    "name": "swap-every-landing",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
-   "old": "guard t.take == builder.sent.withLock({ $0 }), let s = held else { return }",
+   "old": "guard held.map({ firstAnswer($0) }) == true || t.take == builder.sent.withLock({ $0 }), let s = held else { return }",
    "new": "guard let s = held else { return }",
    "expect": "killed"
   },

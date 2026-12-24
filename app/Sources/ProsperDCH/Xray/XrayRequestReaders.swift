@@ -23,6 +23,9 @@ package enum XrayReads {
     /// #2519: bound true around a read that serves a tab's first fill (XrayPanels.firstFill is this one TaskLocal): its
     /// ask ("xray.ask.<kind>") is timed. Every other read is not.
     package static let firstFill = TaskLocal<Bool>(wrappedValue: false)
+    /// #2870: bound true around a read that fills a tab the person is looking at: its ask is the first of those waiting
+    /// for the local reader (XrayLocalReader.rank).
+    package static let shown = TaskLocal<Bool>(wrappedValue: false)
 }
 
 /// The window's spawn of a `--requests` child (XrayRequestSpawn); nil: it did not start.
@@ -130,9 +133,11 @@ package actor XrayRequestLine {
 
     /// One request (`argv`: the flags after `--xray <name>`). nil: run it cold (the dial failed, or dch said busy).
     package func request(_ path: String, _ argv: [String], _ env: [String: String]) async -> (status: Int32, out: Data)? {
+        let turn = busy && XrayReads.firstFill.get() ? Perf.begin("xray.ask.turn") : nil   // #2870: as XrayLocalReader's
         await acquire()
         defer { release() }
         guard !Task.isCancelled else { return (-1, Data()) }
+        if let turn { Perf.end("xray.ask.turn", turn) }
         guard let child = await dial(path, env) else { return Task.isCancelled ? (-1, Data()) : nil }
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
@@ -239,6 +244,9 @@ package actor XrayRequestLine {
 
 /// #2388: the window's local reader (`dch --xray --requests --json`, no session): asks at once, up to maxAsks, each
 /// with a fresh N; one pump reads stdout and hands each line to its ask by `req` (answers come out of ask order).
+/// #2870: dch's local reader takes no cancel (dch.c xr_requests_local): an ask given up here still runs there, in one of
+/// its 8 places, and a 9th line waits unread in its stdin. So an ask keeps its slot until dch ends it (or `timeout`):
+/// the asks past 8 wait here, where one given up is dropped unsent and a shown tab's goes first.
 package actor XrayLocalReader {
     /// dch runs 8 asks at once (past that its stdin waits): the 9th waits here instead.
     static let maxAsks = 8
@@ -259,14 +267,23 @@ package actor XrayLocalReader {
     private struct Ask {
         let child: ObjectIdentifier
         var out = Data(), over = false
-        let done: CheckedContinuation<Answer?, Never>
+        /// nil (#2870): given up (cancelled); it holds its slot until dch ends it.
+        var done: CheckedContinuation<Answer?, Never>?
         /// #2519: "xray.ask.<kind>", begun at a first fill's write (nil: not timed), ended at its end line (route); a
         /// timeout, cancel or loss: none.
-        let name: StaticString, op: PerfOp?
+        let name: StaticString
+        var op: PerfOp?
+        /// #2870: ends the ask, and frees its slot, at `timeout`; it outlives a cancel.
+        let watchdog: Task<Void, Never>
     }
     private var asks: [Int32: Ask] = [:]
     private var running = 0
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// #2870: an ask waiting for a slot; `go` false: it was cancelled first.
+    private struct Waiter { let id: Int, rank: Int, go: CheckedContinuation<Bool, Never> }
+    private var waiting: [Waiter] = []
+    private var waiters = 0
+    /// #2870: the asks waiting for a slot now (rows).
+    var waitingCount: Int { waiting.count }
     /// An ask with no end line by then reads as a cold read's timeout (-1); its late lines are dropped.
     let timeout: TimeInterval
 
@@ -278,11 +295,17 @@ package actor XrayLocalReader {
     /// #2391: `kept`: its end line carried "kept_ms" (dch answered from its cache); false for -1 (a timeout, a cancel).
     package func ask(_ path: String, _ argv: [String], _ env: [String: String]) async -> Answer? {
         guard !failed else { return nil }
-        await acquire()
-        defer { release() }
+        let flag = argv.dropFirst().first, timed = XrayReads.firstFill.get()   // #2519: the flag after the session
+        // #2870: "xray.ask.turn": a first fill's wait for a slot, only when it waits (its "xray.ask.<kind>" begins at the write)
+        let turn = timed && running >= Self.maxAsks ? Perf.begin("xray.ask.turn") : nil
+        guard await acquire(Self.rank(flag, shown: XrayReads.shown.get(), first: timed)) else { return (-1, Data(), false) }
+        var sent = false
+        defer { if !sent { release() } }   // #2870: once sent, its slot goes with its end (finish)
         guard !Task.isCancelled else { return (-1, Data(), false) }
+        if let turn { Perf.end("xray.ask.turn", turn) }
         let g = generation
         guard let c = await dial(path, env) else { return Task.isCancelled || generation != g ? (-1, Data(), false) : nil }
+        guard !Task.isCancelled else { return (-1, Data(), false) }   // #2870: given up during the dial: never sent
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
         guard let line = XrayRequestLine.line(["req": Int(id), "argv": argv]), line.count <= Self.maxAsk else { return nil }
@@ -291,14 +314,32 @@ package actor XrayLocalReader {
             try? await Task.sleep(nanoseconds: ns)
             if !Task.isCancelled { await self?.finish(id, (-1, Data(), false)) }
         }
-        defer { watchdog.cancel() }
-        let name = XrayRequestForms.askOp(argv.dropFirst().first), timed = XrayReads.firstFill.get()   // #2519: the flag after the session
+        sent = true
+        let name = XrayRequestForms.askOp(flag)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { k in
-                asks[id] = Ask(child: ObjectIdentifier(c), done: k, name: name, op: timed ? Perf.begin(name) : nil)
+                asks[id] = Ask(child: ObjectIdentifier(c), done: k, name: name, op: timed ? Perf.begin(name) : nil, watchdog: watchdog)
                 c.write(line)
             }
-        } onCancel: { Task { [weak self] in await self?.finish(id, (-1, Data(), false)) } }
+        } onCancel: { Task { [weak self] in await self?.giveUp(id) } }
+    }
+
+    /// #2870: the ask's caller gets -1 now; dch goes on with it, so its slot stays taken until its end line, its
+    /// reader's end or `timeout` (finish). On a reader already closed (a hide, then the panel's cancel) it frees it now.
+    private func giveUp(_ id: Int32) {
+        guard let a = asks[id], let done = a.done else { return }
+        guard let child, ObjectIdentifier(child) == a.child else { return finish(id, (-1, Data(), false)) }
+        asks[id]?.done = nil
+        asks[id]?.op = nil   // a cancelled ask records nothing
+        asks[id]?.out = Data()
+        done.resume(returning: (-1, Data(), false))
+    }
+
+    /// #2870: who goes first when a slot frees: a shown tab's ask, then every other first fill and whatever a person
+    /// asked for (a ref, a search, a chapter), then the repeat polls.
+    static func rank(_ flag: String?, shown: Bool, first: Bool) -> Int {
+        if shown { return 2 }
+        return first || !["--json", "--tasks", "--memory", "--questions", "--schedules"].contains(flag ?? "") ? 1 : 0
     }
 
     /// Stdin EOF: dch answers the asks running, then exits 0; the next ask dials again (a failed dial is forgotten).
@@ -309,6 +350,7 @@ package actor XrayLocalReader {
         child = nil
         dialing = nil
         failed = false
+        for (id, a) in asks where a.done == nil { finish(id, nil) }   // #2870: the next reader has its own 8 places
     }
 
     private func dial(_ path: String, _ env: [String: String]) async -> (any XrayRequestChild)? {
@@ -365,7 +407,7 @@ package actor XrayLocalReader {
         let id = Int32(r)
         guard var a = asks[id] else { return }
         if let l = o["line"] {
-            guard !a.over else { return }
+            guard !a.over, a.done != nil else { return }   // #2870: a given-up ask's lines are dropped
             let bytes = (l as? String).map { Data($0.utf8) }
                 ?? (JSONSerialization.isValidJSONObject(l) ? try? JSONSerialization.data(withJSONObject: l) : nil) ?? Data()
             // the read's byte cap, checked before the append (XrayReads.maxBytes, as runBounded's outputLimit)
@@ -394,7 +436,10 @@ package actor XrayLocalReader {
     }
 
     private func finish(_ id: Int32, _ r: Answer?) {
-        asks.removeValue(forKey: id)?.done.resume(returning: r)
+        guard let a = asks.removeValue(forKey: id) else { return }
+        a.watchdog.cancel()
+        a.done?.resume(returning: r)
+        release()   // #2870: a sent ask's slot, once: here
     }
 
     /// The reader's stdout ended (dch went away, or a line past maxLine): its asks still out run cold; the next dials.
@@ -406,12 +451,26 @@ package actor XrayLocalReader {
         for (id, a) in asks where a.child == mine { finish(id, nil) }
     }
 
-    private func acquire() async {
-        if running < Self.maxAsks { running += 1 } else { await withCheckedContinuation { waiting.append($0) } }
+    /// false (#2870): cancelled while it waited, so it holds no slot.
+    private func acquire(_ rank: Int) async -> Bool {
+        if running < Self.maxAsks { running += 1; return true }
+        waiters &+= 1   // an id only: wrapping is harmless
+        let id = waiters
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting.append(Waiter(id: id, rank: rank, go: $0)) }
+        } onCancel: { Task { [weak self] in await self?.leave(id) } }
     }
 
+    /// #2870: a cancelled ask leaves the line (nothing to do when its slot came first: `ask` sees the cancel).
+    private func leave(_ id: Int) {
+        guard let k = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: k).go.resume(returning: false)
+    }
+
+    /// The slot passes to the next: #2870: the highest rank, the oldest of it.
     private func release() {
-        if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() }   // the slot passes to the next
+        guard let top = waiting.map(\.rank).max(), let k = waiting.firstIndex(where: { $0.rank == top }) else { running -= 1; return }
+        waiting.remove(at: k).go.resume(returning: true)
     }
 }
 

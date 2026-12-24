@@ -48,6 +48,7 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
   moves the drawer and loses your text; Claude is told to try again later. (#2876)
 - `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)
+- X-ray: the tab you look at no longer waits behind reads for sessions you have already left. (#2870)
 - Fixed: after an update, "keep awake with the lid closed" could lose Prosper's background helper, which holds the setting.
   The helper now comes back by itself, keeps trying when macOS refuses it, and takes the setting back at once. While
   Prosper updates, restarts or comes back from a crash, the Mac stays awake with the lid closed for up to 4 hours on mains

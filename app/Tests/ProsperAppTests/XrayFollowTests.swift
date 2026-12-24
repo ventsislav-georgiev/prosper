@@ -562,9 +562,9 @@ final class XrayFollowTests: XCTestCase {
     }
 
     /// #1631: with the hop on (the product's), the build runs on the follow's queue and main swaps in the result; two
-    /// builds asked before main turns land as one state, the newer one (the older is dropped by its generation), and
-    /// the newer one's parse reused the older one's rows. Red with the build on main (builtOnMain 2) or without the
-    /// generation check (the first state that lands is the older one, #7 at count 1).
+    /// builds asked after the first, before main turns, land as one state, the newer one (the older is dropped by its
+    /// generation), and the newer one's parse reused the older one's rows. #2870: the first build lands too (the first
+    /// rows wait for no later line). Red with the build on main (builtOnMain 3) or without the generation check (swapped 3).
     func testTheBuildRunsOffMainAndOnlyTheNewestLands() async {
         let offMain = XrayFollow.buildOffMain
         defer { XrayFollow.buildOffMain = offMain }
@@ -575,13 +575,15 @@ final class XrayFollowTests: XCTestCase {
         let sink = f.$state.dropFirst().sink { _ in landed.fulfill() }
         defer { sink.cancel() }
         f.take([Self.refsSnapshot(50)] + XrayFollowTasksTests.blocks(tasks: ["1", "2"], memories: ["m1"]).map { Data($0.utf8) })
+        f.take([Data(#"{"schema":1,"ref":"#.utf8) + Data(Self.ref(7, count: 4).utf8) + Data("}".utf8)])
         f.take([Data(#"{"schema":1,"ref":"#.utf8) + Data(Self.ref(7, count: 5).utf8) + Data("}".utf8)])
         XCTAssertTrue(f.state == nil, "main does not wait for the build")
         await fulfillment(of: [landed], timeout: 10)
-        XCTAssertEqual(f.builtOnMain, 0, "both builds ran off main")
-        XCTAssertEqual(f.swapped, 1, "the older build was overtaken: one state swapped in")
+        await f.settled()
+        XCTAssertEqual(f.builtOnMain, 0, "the builds ran off main")
+        XCTAssertEqual(f.swapped, 2, "the first rows, then the newest: the build between was overtaken")
         XCTAssertEqual(f.state?.refs?.entries.first { $0.key == "issue:#7" }?.count, 5, "the newer build's")
-        XCTAssertEqual(f.refRows, 51, "the newer build parsed #7 alone")
+        XCTAssertEqual(f.refRows, 52, "the newer builds parsed #7 alone")
         XCTAssertEqual(f.blockParses, 2, "tasks and memory parsed once, off main")
         XCTAssertEqual(f.state?.tasks?.tasks.map(\.id), ["1", "2"])
     }
@@ -699,7 +701,8 @@ final class XrayFollowTests: XCTestCase {
     /// #1631 QA rider (supervisor add-on to #1638): with the hop on, a snapshot with refs, a ref delta, a reset, a new
     /// snapshot and another ref delta (five takes) go through the real queue. The state that lands equals the one the
     /// same lines build with the hop off, and holds the new snapshot's refs and chapters plus the last delta only:
-    /// nothing from before the reset. Red with swap-every-landing (swapped 5: every older build lands first).
+    /// nothing from before the reset. Red with swap-every-landing (swapped 5: every older build lands). #2870: the first build
+    /// lands too, so two swaps.
     func testResetThroughTheQueueEqualsTheHopOff() async {
         let lines = [
             Data(Self.snapshot(#"{"schema":1,"chapters":[{"anchor":"s:10","offset":10,"i":1,"title":"old","kind":"prompt"}],"refs":["#
@@ -723,7 +726,7 @@ final class XrayFollowTests: XCTestCase {
         XCTAssertEqual(f.decodedOnMain, 0)
         XCTAssertEqual(f.builtOnMain, 0)
         XCTAssertEqual(f.applies, 5)
-        XCTAssertEqual(f.swapped, 1, "only the newest of the five builds lands")
+        XCTAssertEqual(f.swapped, 2, "the first of the five builds and the newest land")
         XCTAssertTrue(f.state?.refs != nil && f.state?.refs == plain.state?.refs, "the same refs as the hop off")
         XCTAssertEqual(f.state?.chapters?.map(\.title), plain.state?.chapters?.map(\.title))
         XCTAssertEqual(f.state?.anchors, plain.state?.anchors)

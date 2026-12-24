@@ -53,8 +53,8 @@
   {
    "name": "local-ask-kind-from-session",
    "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
-   "old": "        let name = XrayRequestForms.askOp(argv.dropFirst().first), timed = XrayReads.firstFill.get()   // #2519: the flag after the session\n",
-   "new": "        let name = XrayRequestForms.askOp(argv.first), timed = XrayReads.firstFill.get()\n",
+   "old": "        let name = XrayRequestForms.askOp(flag)\n",
+   "new": "        let name = XrayRequestForms.askOp(argv.first)\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
@@ -141,15 +141,15 @@
   {
    "name": "open-not-a-first-fill",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391\n",
-   "new": "                g.addTask { await XrayPanelModel.filling(false) { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }\n",
+   "old": "                g.addTask { await XrayPanelModel.filling(shown: onTasks) { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391\n",
+   "new": "                g.addTask { await XrayPanelModel.filling(false, shown: onTasks) { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "filling-flag-not-bound",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        await XrayPanels.firstFill.withValue(first) { await body() }\n",
+   "old": "        await XrayReads.shown.withValue(shown) { await XrayPanels.firstFill.withValue(first) { await body() } }\n",
    "new": "        await body()\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
@@ -197,7 +197,7 @@
   {
    "name": "follow-ask-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
-   "old": "            XrayPanelModel.recordWall(\"xray.ask.follow\", Double(PerfRecorder.now() &- t0) / 1e9)\n",
+   "old": "            XrayPanelModel.recordWall(\"xray.ask.follow\", Double(now &- t0) / 1e9)\n",
    "new": "            _ = t0\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"

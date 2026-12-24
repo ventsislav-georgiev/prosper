@@ -1305,12 +1305,17 @@ final class XrayPanelModel: ObservableObject {
         // #2519: the open's reads are every tab's first fill: each one's ask and decode timed (filling), the shown
         // waiting tabs marked so a poll of this show times none again (firstFill)
         fillTimed.formUnion(readyFrom.keys)
+        // #2870: the asks of the tabs on screen go before the others when the reader's slots are taken
+        var look: Set<XrayTab> = above() ? [tab] : []
+        if let b = below() { look.insert(b) }
+        let (onTasks, onMemory, onQuestions, onSchedules) = (look.contains(.tasks), look.contains(.memory), look.contains(.questions), look.contains(.schedules))
+        let onChapters = look.contains(.prompts) || look.contains(.refs)
         reading = Task { [weak self] in
             await withTaskGroup(of: XrayParsed?.self) { g in
-                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391
-                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.memory, run, dch, b, env).p } }
+                g.addTask { await XrayPanelModel.filling(shown: onTasks) { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391
+                g.addTask { await XrayPanelModel.filling(shown: onMemory) { await XrayPanelModel.readFresh(.memory, run, dch, b, env).p } }
                 g.addTask {
-                    await XrayPanelModel.filling {
+                    await XrayPanelModel.filling(shown: onChapters) {
                         guard let r = await chapters() else { return nil }
                         var p = await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
                         p.beforeFollow = c == nil
@@ -1318,14 +1323,14 @@ final class XrayPanelModel: ObservableObject {
                     }
                 }
                 g.addTask {
-                    await XrayPanelModel.filling {
+                    await XrayPanelModel.filling(shown: onQuestions) {
                         guard let r = await questions() else { return nil }
                         return await XrayPanelModel.parsed(.questions, r)
                     }
                 }
                 g.addTask {
                     guard let sc else { return nil }
-                    return await XrayPanelModel.filling { await XrayPanelModel.parsed(.schedules, await sc(dch, s, env)) }
+                    return await XrayPanelModel.filling(shown: onSchedules) { await XrayPanelModel.parsed(.schedules, await sc(dch, s, env)) }
                 }
                 for await p in g {
                     // #1368: closed or switched away: the SIGTERMed answer is not news; #1974: the reads still out end too
@@ -1461,8 +1466,9 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2519: `body` (a read and its parse) as a tab's first fill: its ask and decode are timed (XrayPanels.firstFill).
-    nonisolated static func filling(_ first: Bool = true, _ body: @Sendable () async -> XrayParsed?) async -> XrayParsed? {
-        await XrayPanels.firstFill.withValue(first) { await body() }
+    /// #2870: `shown`: the tab is on screen (XrayReads.shown).
+    nonisolated static func filling(_ first: Bool = true, shown: Bool = false, _ body: @Sendable () async -> XrayParsed?) async -> XrayParsed? {
+        await XrayReads.shown.withValue(shown) { await XrayPanels.firstFill.withValue(first) { await body() } }
     }
 
     /// #2519: a poll's read and its parse off main (#2091; `fresh`: #2391's readFresh), timed as its tab's first fill

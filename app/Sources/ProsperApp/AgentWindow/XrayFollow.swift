@@ -118,6 +118,7 @@ final class XrayFollow: ObservableObject {
         withSchedules = !schedulesRefused && XrayPanels.followSchedulesOK()
         offMain = Self.buildOffMain()
         startedAt = PerfRecorder.now()   // #2519
+        builder.heardAt.withLock { $0 = 0 }   // #2870
         stopProcess = XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules), target.env,
                                         Self.sink(builder, offMain, self), { [weak self] in self?.ended($0) })
     }
@@ -130,6 +131,7 @@ final class XrayFollow: ObservableObject {
     /// is not woken per batch); off, the take runs here on main.
     private nonisolated static func sink(_ b: XrayStateBuilder, _ offMain: Bool, _ f: XrayFollow) -> @Sendable ([Data]) -> Void {
         { [weak f] ls in
+            b.heardAt.withLock { if $0 == 0 { $0 = PerfRecorder.now() } }   // #2870: the run's first line
             guard offMain else { return MainActor.assumeIsolated { f?.land(b.take(ls, b.next())) } }
             guard b.pending.add(ls) else { return }
             let g = f   // a weak var cannot be captured by the queue's closure; this holds the follow for one wait at most
@@ -202,6 +204,8 @@ final class XrayFollow: ObservableObject {
     /// #1631, #1638: main's part of a take, in the order they were sent: count its work, replay its #1567 lines, hold
     /// its build, and swap the held state in once no newer take is on its way (a newer one lands after it, with or
     /// without a build of its own). Past the cap the follow ends and nothing held lands.
+    /// #2870: a build with a tab's first answer lands though a newer take began: else, where a build takes longer than
+    /// XrayPendingLines.wait, dch's next lines keep the first rows back for as long as they come.
     private func land(_ t: XrayStateBuilder.Taken) {
         decoded += t.decoded
         if t.onMain { decodedOnMain += t.decoded }
@@ -218,14 +222,27 @@ final class XrayFollow: ObservableObject {
             held = b.state
         }
         if t.pastCap { held = nil; failed = true; return onEnd(self) }
-        guard t.take == builder.sent.withLock({ $0 }), let s = held else { return }
+        guard held.map({ firstAnswer($0) }) == true || t.take == builder.sent.withLock({ $0 }), let s = held else { return }
         held = nil
         swapped += 1
         if let t0 = startedAt {   // #2519: the run's first state
             startedAt = nil
-            XrayPanelModel.recordWall("xray.ask.follow", Double(PerfRecorder.now() &- t0) / 1e9)
+            let now = PerfRecorder.now(), heard = builder.heardAt.withLock { $0 }
+            XrayPanelModel.recordWall("xray.ask.follow", Double(now &- t0) / 1e9)
+            // #2870: its two parts: to dch's first line (a remote host's on its own name: its dial is in it, and that
+            // host's dch logs it, not this Mac's), then our decode, build and hop to main
+            if heard >= t0, now >= heard {
+                XrayPanelModel.recordWall(target.dir == nil ? "xray.ask.follow.host" : "xray.ask.follow.dch", Double(heard - t0) / 1e9)
+                XrayPanelModel.recordWall("xray.ask.follow.land", Double(now - heard) / 1e9)
+            }
         }
         state = s
+    }
+
+    /// #2870: `s` holds a part (the snapshot, or a block) the state on screen has none of yet.
+    private func firstAnswer(_ s: State) -> Bool {
+        guard let state else { return true }
+        return state.tasks == nil && s.tasks != nil || state.memory == nil && s.memory != nil || state.schedules == nil && s.schedules != nil
     }
 
     /// #1631: a build that landed while a newer take was on its way.
@@ -256,6 +273,8 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
     let queue = DispatchQueue(label: "eu.illegible.prosper.xray-follow", qos: .utility)
     /// #1629, #1638: the lines read and not yet taken (the reader adds, a drain on `queue` takes them).
     let pending = XrayPendingLines()
+    /// #2870: when this run's first line came (uptime ns; 0: none yet), set on the reader's thread.
+    let heardAt = OSAllocatedUnfairLock(initialState: UInt64(0))
     /// #1631, #1638: the takes numbered so far (main's take numbers its own as it sends it; a drain on `queue`, as it
     /// runs): a landing whose number is below it has a newer take on its way.
     let sent = OSAllocatedUnfairLock(initialState: 0)
@@ -610,7 +629,7 @@ extension XrayPanels {
     static var follow: Follow = { path, args, env, lines, ended in
         guard NSClassFromString("XCTestCase") == nil else { return {} }
         let child = XrayChild()
-        DispatchQueue.global(qos: .utility).async {
+        inTurn(.global(qos: .utility)) {
             // #2496: a dch shim's `xray NAME --follow ...`; dch's argv unchanged. No form: ended as a refusal (exit 2).
             guard let args = routed(path, args) else { return DispatchQueue.main.async { MainActor.assumeIsolated { ended(2) } } }
             // #1638: each batch straight to the follow's sink, off main (it coalesces them on its queue, #1629)
@@ -618,6 +637,16 @@ extension XrayPanels {
             DispatchQueue.main.async { MainActor.assumeIsolated { ended(status) } }   // the follow drains what waits first
         }
         return { child.cancel() }
+    }
+
+    /// #2870: `body` on `q`, the wait for its thread there written as "xray.ask.follow.turn" (a part of the time to the
+    /// run's first line).
+    nonisolated static func inTurn(_ q: DispatchQueue, _ body: @escaping @Sendable () -> Void) {
+        let asked = PerfRecorder.now()
+        q.async {
+            XrayPanelModel.recordWall("xray.ask.follow.turn", Double(PerfRecorder.now() &- asked) / 1e9)
+            body()
+        }
     }
 
     /// The follow's blocking body: spawn, split stdout into lines (each at most XrayChapters.maxBytes: a longer one ends
