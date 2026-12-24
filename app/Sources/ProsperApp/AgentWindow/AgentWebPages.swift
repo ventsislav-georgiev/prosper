@@ -173,9 +173,8 @@ import ProsperWebBlock
     var listedDirs: @MainActor () -> [String] = { AgentIslandController.shared.listedDirs }
     var isOn: @MainActor () -> Bool = { EngineSettings.current.agentBrowserPane }
     var agentsControl: @MainActor () -> Bool = { EngineSettings.current.agentControlEnabled }
-    /// #2879: how the words go out. nil: Send is off and says so. AgentWebAsk.through() is the way, once SessionTalkCard takes
-    /// words with blanks at the end as they are (it trims them, and what the person wrote goes unchanged).
-    var askSender: AgentWebAsk.Sender?
+    /// #2879: how the words go out. nil: Send is off and says so.
+    var askSender: AgentWebAsk.Sender? = AgentWebAsk.through()
     var makeEngine: @MainActor (any WebBlockHost) -> any AgentWebEngine = { AgentWebBlocks(WebBlocks(host: EngineHost.current), host: $0) }
 
     // MARK: the commands
@@ -549,6 +548,9 @@ import ProsperWebBlock
         switch item.verb {
         case .strict: setStrict(!item.on, for: id)
         case .share: share(!item.on, for: id)
+        case .ask:   // the bar shows, and its field gets the keyboard, only under the page in front
+            if let key = key(of: id), front(key)?.id != id { select(id) }
+            ask(id)
         }
     }
 

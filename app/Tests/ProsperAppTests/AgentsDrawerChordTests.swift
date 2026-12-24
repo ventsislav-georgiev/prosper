@@ -126,7 +126,7 @@ final class AgentsDrawerChordTests: XCTestCase {
         let l = try key("l", .command, 37)
         for r in [AgentsNSWindow.ResponderKind.text, .terminal, .page, .other] { XCTAssertEqual(route(l, r), .web, "\(r)") }
         XCTAssertEqual(route(try key("l", .command, 35)), .web, "by its letter (Dvorak)")
-        XCTAssertEqual(route(try key("l", Self.sc, 37)), .pass, "exact modifiers")
+        XCTAssertEqual(route(try key("l", [.command, .control], 37)), .pass, "exact modifiers")
         XCTAssertEqual(route(l, renaming: true), .pass, "the rename field's")
         XCTAssertEqual(route(l, form: true), .swallow, "under the New session form")
         XCTAssertEqual(inMenu(), AgentGoMenu.Entry("Open Browser Pane", "l", .command, .key(.web)))
@@ -149,6 +149,38 @@ final class AgentsDrawerChordTests: XCTestCase {
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .web)
         XCTAssertEqual(route(try key("k", [.command, .control], 40)), .web, "rebound")
         XCTAssertEqual(route(l, .terminal), .swallow, "and Command-L is as before")
+    }
+
+    /// #2888: Ask About This Page, Shift-Command-L: nothing else has that key, it is there only while the browser pane is on,
+    /// and a chord the person gave the key to before wins.
+    func testTheAskChordIsFreeAndAPersonsOwnKeyThereWins() throws {
+        let was = (AgentWebPages.shared, AgentPaneLayout.splitsEnabled)
+        resetChords()
+        defer { resetChords(); (AgentWebPages.shared, AgentPaneLayout.splitsEnabled) = was }
+        var on = true
+        AgentPaneLayout.splitsEnabled = true
+        AgentWebPages.shared = AgentWebPages()
+        AgentWebPages.shared.isOn = { on }
+        func inMenu() -> AgentGoMenu.Entry? { AgentGoMenu.entries(splits: true).compactMap { $0 }.first { $0.title == "Ask About This Page" } }
+        let l = try key("l", Self.sc, 37), combo = AgentsDrawerChord.ask.defaultCombo, w = AgentsNSWindow.windowChords
+        XCTAssertEqual(AgentsDrawerChord.allCases.last, .ask, "every other chord is asked first")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .ask, windowChords: w, menuChords: []) == nil, "no key of the window or of the defaults has it")
+        for r in [AgentsNSWindow.ResponderKind.text, .terminal, .page, .other] { XCTAssertEqual(route(l, r), .ask, "\(r)") }
+        XCTAssertEqual(route(try key("l", Self.sc, 35)), .ask, "by its letter (Dvorak)")
+        XCTAssertEqual(route(l, renaming: true), .pass, "the rename field's")
+        XCTAssertEqual(route(l, form: true), .swallow, "under the New session form")
+        XCTAssertEqual(inMenu(), AgentGoMenu.Entry("Ask About This Page", "l", Self.sc, .key(.ask)))
+        on = false
+        for r in [AgentsNSWindow.ResponderKind.text, .terminal, .page, .other] { XCTAssertEqual(route(l, r), .pass, "off: \(r)") }
+        XCTAssertTrue(inMenu() == nil)
+        ShortcutStore.setDrawerCombo(combo, for: .both)
+        on = true
+        XCTAssertEqual(route(l), .xrayBoth, "the chord the person gave the key to")
+        XCTAssertEqual(inMenu()?.key, "")
+        ShortcutStore.resetDrawerCombo(.both)
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .ask)
+        XCTAssertEqual(route(try key("k", [.command, .control], 40)), .ask, "rebound")
+        XCTAssertEqual(route(l), .pass)
     }
 
     // MARK: refusal
@@ -272,13 +304,13 @@ final class AgentsDrawerChordTests: XCTestCase {
         XCTAssertTrue(ShortcutStore.savedDrawerCombo(for: .both) == nil)
     }
 
-    /// The catalog lists the three chords and Open Browser Pane as Agents Window rows with their defaults (reset offered, not user-made) when
+    /// The catalog lists the three chords, Open Browser Pane and Ask About This Page as Agents Window rows with their defaults (reset offered, not user-made) when
     /// given; none when not (the window unavailable).
     func testCatalogRowsForTheDrawerChords() {
         let none = ShortcutCatalog.build(prosperActions: [], combos: [:])
         XCTAssertFalse(none.contains { $0.kind == .agentsWindow })
         let rows = ShortcutCatalog.build(prosperActions: [], combos: [:], drawerCombos: [:]).filter { $0.kind == .agentsWindow }
-        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity", "Open Browser Pane"])
+        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity", "Open Browser Pane", "Ask About This Page"])
         XCTAssertTrue(rows.allSatisfy { $0.defaultCombo == $0.combo && !$0.isUserCreated && $0.category == "Agents Window" })
     }
 

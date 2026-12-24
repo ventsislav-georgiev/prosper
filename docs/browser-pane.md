@@ -35,13 +35,17 @@ Claude does not see a page you open: it is not in `web.list`, and no command rea
 
 ### Ask about something on a page
 
-Select text on a page and press the speech bubble at the end of the line over it. A bar opens under the page, on your pages and on Claude's:
+Select text on a page and press the speech bubble at the end of the line over it, or Shift-Command-L, or choose **Ask About This Page…** in the menu of its tab (right-click). A bar opens under the page, on your pages and on Claude's:
 
 - **The box** shows all that goes along: the text, the link it lies in, and the title and address of the page. It is a copy from the moment you asked, so it stays the same when the page changes. A long text is cut to its first 2,000 characters, and the box says so.
-- **Return** sends your words to the session of this pane, Shift-Return makes a new line, and Escape closes the bar. Your words and the pick stay with the tab until you send them or close the page.
+- **Return** sends your words to the session of this pane, without blanks and empty lines at their end. Shift-Return makes a new line, and Escape closes the bar. Your words and the pick stay with the tab until you send them or close the page.
 - **Pick Again** takes what is selected now.
 - **Sending shares the page** with Claude when it is not shared yet, and the bar says so before. When surely nothing was sent, the page is hidden again. When that is not sure, it stays shared, and the bar tells you.
 - When the message cannot go out, the bar says why, for example that a prompt waits for your answer. Prosper does not try again by itself.
+
+**Shift-Command-L** works in the browser pane and in the pane of its session. In the bar it is Pick Again. When no page shows it does nothing. Change the key in Settings > Shortcuts, with the other keys of Agent Sessions. While the browser pane is off, the key opens nothing.
+
+A few pages drop their selection as soon as you press Shift or Command: use the speech bubble there.
 
 Text in a password field is never taken.
 

@@ -372,9 +372,11 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
     case activity
     /// Both bands at once: Shift-Command-` (kVK_ANSI_Grave, matched by key code: with Shift it types "~" on US).
     case both
-    /// #2862: no drawer, but a key of the same window, kept, shown and refused as those: Open Browser Pane, Command-L. Last: a
-    /// drawer chord the person put on its key before wins.
+    /// #2862: no drawer, but a key of the same window, kept, shown and refused as those: Open Browser Pane, Command-L. After
+    /// them: a drawer chord the person put on its key before wins.
     case web
+    /// #2888: the same for the bar under a page, Shift-Command-L. Last, for the same reason.
+    case ask
 
     var title: String {
         switch self {
@@ -382,6 +384,7 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
         case .activity: return "Toggle Activity"
         case .both: return "Toggle Context and Activity"
         case .web: return "Open Browser Pane"
+        case .ask: return "Ask About This Page"
         }
     }
 
@@ -392,6 +395,7 @@ enum AgentsDrawerChord: String, CaseIterable, Sendable {
         case .activity: return KeyCombo(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: mods, display: "\u{21E7}\u{2318}Z")
         case .both: return KeyCombo(keyCode: UInt32(kVK_ANSI_Grave), carbonModifiers: mods, display: "\u{21E7}\u{2318}`")
         case .web: return KeyCombo(keyCode: UInt32(kVK_ANSI_L), carbonModifiers: UInt32(cmdKey), display: "\u{2318}L")
+        case .ask: return KeyCombo(keyCode: UInt32(kVK_ANSI_L), carbonModifiers: mods, display: "\u{21E7}\u{2318}L")
         }
     }
 

@@ -98,6 +98,7 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             drawerEntry("Show Context and Activity", .both),
         ]
         if AgentsNSWindow.isLive(.web) { e.append(drawerEntry(AgentsDrawerChord.web.title, .web)) }   // #2862
+        if AgentsNSWindow.isLive(.ask) { e.append(drawerEntry(AgentsDrawerChord.ask.title, .ask)) }   // #2888
         e += [
             nil,
             Entry("Find\u{2026}", "f", c, .key(.find)),
@@ -221,6 +222,7 @@ extension AgentsNSWindow {
         case .pane: return AgentPaneLayout.splitsEnabled && !renaming && !form
         case .key(.xray) where XrayPanels.dch() == nil: return false   // #1351: below the gate the item is off (no process)
         case .key(.xrayBoth) where XrayPanels.dch() == nil: return false   // #2522: the same gate
+        case .key(.ask) where AgentWebPages.shared.pageToAsk(in: model) == nil: return false   // #2888: no page shows
         case .key(let r):
             guard let c = Self.keyTable.first(where: { $0.route == r }), let e = Self.keyEvent(c.key, c.mods, c.keyCode) else {
                 // #2522: a cleared drawer chord has no key, nor (#2861) one whose key
@@ -229,6 +231,7 @@ extension AgentsNSWindow {
                 if case .key(.xray) = a { return !renaming && !form }
                 if case .key(.xrayBoth) = a { return !renaming && !form }
                 if case .key(.web) = a { return !renaming && !form && Self.isLive(.web) }
+                if case .key(.ask) = a { return !renaming && !form && Self.isLive(.ask) }
                 return false
             }
             return Self.route(e, responder: .other, sidebarFocused: sidebarFocused, terminalMode: model.paneHasTerminal,

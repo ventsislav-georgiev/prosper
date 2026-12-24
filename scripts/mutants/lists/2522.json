@@ -45,7 +45,7 @@
   {
    "name": "2522-activity-by-code",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "if chord == .activity || chord == .web, let letter = KeyCombo.codeToName[Int(c.keyCode)]",
+   "old": "if chord == .activity || chord == .web || chord == .ask, let letter = KeyCombo.codeToName[Int(c.keyCode)]",
    "new": "if chord == .both || chord == .web, let letter = KeyCombo.codeToName[Int(c.keyCode)]",
    "expect": "killed",
    "note": "row: AgentsDrawerChordTests/testDefaultChordsRouteByTheirRules (\"Z by its letter (QWERTZ: key 16)\")"

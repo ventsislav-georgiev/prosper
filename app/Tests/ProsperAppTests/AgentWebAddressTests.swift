@@ -701,16 +701,16 @@ import XCTest
     }
 
     /// The menu of the tab, by its entries. Shared: the agent has the page, its address stays the person's. Stopped: it is gone
-    /// for the agent. A new page is never shared, and an agent's page has only Strict.
+    /// for the agent. A new page is never shared, and an agent's page has no sharing item.
     func testSharingAPageAndStopping() async throws {
         let r = try rig(), id = try await opened(r, "/one")
-        XCTAssertEqual(titles(tab), ["Strict", "Share with Claude"])
+        XCTAssertEqual(titles(tab), ["Strict", "Ask About This Page…", "Share with Claude"])
         XCTAssertEqual(AgentWebPane.spoken("one", tab), "one, Claude cannot see this page")
         var n = try await listed()
         XCTAssertEqual(n, 0)
         try choose("Share with Claude", id)
         XCTAssertEqual(tab?.sharing, .shared)
-        XCTAssertEqual(titles(tab), ["Strict", "Stop Sharing"])
+        XCTAssertEqual(titles(tab), ["Strict", "Ask About This Page…", "Stop Sharing"])
         XCTAssertEqual(AgentWebPane.spoken("one", tab), "one")
         n = try await listed()
         XCTAssertEqual(n, 1)
@@ -728,7 +728,7 @@ import XCTest
 
         _ = try await command("web.open", ["url": .string(r.server.url("/two"))])
         let agents = try XCTUnwrap(pages.pages[key]?.tabs.last)
-        XCTAssertEqual(titles(agents), ["Strict"])
+        XCTAssertEqual(titles(agents), ["Strict", "Ask About This Page…"])
         XCTAssertFalse(agents.isUnshared)
         try choose("Strict", agents.id)
         XCTAssertEqual(pages.pages[key]?.tabs.last?.strictNote, "strict from the next open")

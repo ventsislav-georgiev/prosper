@@ -1,0 +1,24 @@
+{
+  "entry": 2888,
+  "filter": "AgentWebAskTests|AgentsDrawerChordTests",
+  "mutants": [
+    {"name": "m1_a_paste_goes_in_as_it_is", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "            if clean == text { return true }\n", "new": "            if clean == text || !clean.isEmpty { return true }\n",
+     "expect": "killed", "filter": "AgentWebAskTests/testWhatIsNotCleanGoesInCleanAndCanBeUndone", "note": "the field would hold what does not go out; cleaned later, Undo raised"},
+    {"name": "m2_the_blanks_stay_at_the_end", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "CharacterSet.whitespacesAndNewlines.contains(last) { text.removeLast() }", "new": "last == \"\\0\" { text.removeLast() }",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheWordsGoThroughTheRunnerInOneCall", "note": "the card would change the words, so nothing would go out"},
+    {"name": "m3_no_way_out", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "var askSender: AgentWebAsk.Sender? = AgentWebAsk.through()", "new": "var askSender: AgentWebAsk.Sender?",
+     "expect": "killed", "filter": "AgentWebAskTests/testANewWindowHasAWayOut", "note": "Send would be off in the app"},
+    {"name": "m4_an_agents_key_asks", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if r == .ask, event.isARepeat || WebInput.isAgents(event) { return true }", "new": "if r == .ask, event.isARepeat { return true }",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheKeyAndTheMenuItemAskAPageThatHearsNoL", "note": "a key Claude pressed in a page would open the bar"},
+    {"name": "m5_a_page_behind_a_zoomed_pane_is_asked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "              m.layout.zoomed == nil || m.layout.zoomed == pane else { return nil }", "new": "              true else { return nil }",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheKeyWithNothingToAsk", "note": "a page nobody sees would be asked"},
+    {"name": "m6_the_key_does_not_move_the_focus", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "m.layout.focused == move.from { m.focusPane(move.to) }", "new": "m.layout.focused != move.from { m.focusPane(move.to) }",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheKeyOpensTheBar", "note": "from the session's pane the bar would open without the keyboard"}
+  ]
+}

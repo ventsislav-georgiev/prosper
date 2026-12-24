@@ -3,7 +3,7 @@
   "filter": "AgentWebAskTests",
   "mutants": [
     {"name": "m1_the_keyboard_moves_before_the_page_is_asked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
-     "old": "        asks[id] = ask\n        Task { [weak self] in\n", "new": "        asks[id] = ask\n        openAsk(id, turn)\n        Task { [weak self] in\n",
+     "old": "        asks[id] = ask\n        Task { [weak self] in\n", "new": "        asks[id] = ask\n        openAsk(id, turn, nil)\n        Task { [weak self] in\n",
      "expect": "killed", "filter": "AgentWebAskTests/testTheStatesWithReturnAndEscape", "note": "a page that clears its selection on blur would have none"},
     {"name": "m2_the_share_stays_after_a_refusal", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
      "old": "            if didShare { engine?.setShared(false, for: id) }\n", "new": "            _ = didShare\n",

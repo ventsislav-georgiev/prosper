@@ -184,7 +184,7 @@ enum ShortcutCatalog {
             for chord in AgentsDrawerChord.allCases {
                 out.append(BindableAction(
                     kind: .agentsWindow, key: chord.rawValue, title: chord.title,
-                    category: BindableActionKind.agentsWindow.label, icon: chord == .web ? "globe" : "rectangle.split.1x2",
+                    category: BindableActionKind.agentsWindow.label, icon: chord == .web ? "globe" : chord == .ask ? "text.bubble" : "rectangle.split.1x2",
                     combo: drawerCombos[chord] ?? chord.defaultCombo, defaultCombo: chord.defaultCombo))
             }
         }

@@ -588,6 +588,8 @@ final class AgentsNSWindow: NSWindow {
         case xrayBoth
         /// #2862: Command-L (rebindable, as those), while the browser pane is on (AgentWebPages.openAddress).
         case web
+        /// #2888: Shift-Command-L (rebindable, as those), while the browser pane is on (AgentWebPages.ask(in:)).
+        case ask
         /// The window's, doing nothing here (a chord under the New session form, a held Command-N).
         case swallow
         case pass
@@ -619,7 +621,7 @@ final class AgentsNSWindow: NSWindow {
         let r = paneRoute(event, responder: responder, sidebarFocused: sidebarFocused, terminalMode: terminalMode,
                           renaming: renaming)
         switch r {
-        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth, .web:
+        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth, .web, .ask:
             return form ? .swallow : r
         case .card: return form ? .pass : r
         default: return r
@@ -712,6 +714,8 @@ final class AgentsNSWindow: NSWindow {
         let r = Self.route(event, responder: responderKind, sidebarFocused: sidebarFocused,
                            terminalMode: model.paneHasTerminal, renaming: model.typingName,
                            form: model.newSession != nil)
+        // #2888: a key an agent pressed in a page asks nothing, and a held one asks once; neither goes on.
+        if r == .ask, event.isARepeat || WebInput.isAgents(event) { return true }
         if perform(r) { holdCardKey(r, event); return true }
         // #1916: a pane "⋯" item shows its key as a SwiftUI shortcut; the route above stays the key's only performer. A
         // chord it passed (the rename field, the form) skips the view tree, where a menu could match it, and goes to the
@@ -798,6 +802,8 @@ final class AgentsNSWindow: NSWindow {
         case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
         case .web:   // #2862
             AgentWebPages.shared.openAddress(in: model)
+        case .ask:   // #2888: with no page nothing happens, and the key stops here, as Command-L's
+            AgentWebPages.shared.ask(in: model)
         case .swallow: break
         case .sidebar, .pass: return false
         }
@@ -836,12 +842,13 @@ final class AgentsNSWindow: NSWindow {
         case .activity: return .xray(.bottom)
         case .both: return .xrayBoth
         case .web: return .web
+        case .ask: return .ask
         }
     }
 
-    /// #2862: Open Browser Pane is no chord while the browser pane is off: its key goes where it went without it.
+    /// #2862: Open Browser Pane and Ask About This Page are no chords while the browser pane is off: a key goes where it went without them.
     static func isLive(_ chord: AgentsDrawerChord) -> Bool {
-        chord != .web || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
+        chord != .web && chord != .ask || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
     }
 
     /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key), its key has no
@@ -855,7 +862,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     /// #2522: the drawer chord `event` is, as its route; nil: none. Modifiers exactly the stored ones. The key: the Activity
-    /// chord (and Open Browser Pane, #2862) on a letter matches the letter (chordLetter, the #882/#887
+    /// chord (and Open Browser Pane, #2862, and Ask About This Page) on a letter matches the letter (chordLetter, the #882/#887
     /// rules: Shift-Command-Z as Edit > Redo matches it);
     /// every other chord, and Activity on a key with no letter, matches the key code (Shift-Command-X as #1351, any layout;
     /// Shift-Command-` types "~" on US and another character elsewhere, so only its key code holds). Edit > Redo's chord
@@ -874,7 +881,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     static func drawerKeyMatches(_ c: KeyCombo, _ chord: AgentsDrawerChord, _ event: NSEvent, _ key: String?) -> Bool {
-        if chord == .activity || chord == .web, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
+        if chord == .activity || chord == .web || chord == .ask, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
            letter.unicodeScalars.allSatisfy({ (0x61...0x7a).contains($0.value) }) {
             return key == letter
         }

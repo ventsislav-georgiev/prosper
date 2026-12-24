@@ -139,7 +139,7 @@ struct AgentWebPane: View {
             ForEach(es) { e in
                 switch e.verb {
                 case .strict: Toggle(e.title, isOn: Binding(get: { e.on }, set: { _ in run(e) }))   // the check mark
-                case .share: Button(e.title) { run(e) }
+                case .share, .ask: Button(e.title) { run(e) }.disabled(!e.isEnabled)
                 }
             }
         }
@@ -173,22 +173,24 @@ struct AgentWebPane: View {
     }
 }
 
-/// #2862: an item of a page's tab menu: Strict, which a narrow pane has no switch for, and the sharing of a page the person opened.
+/// #2862: an item of a page's tab menu: Strict, which a narrow pane has no switch for, the bar to ask about the page (#2888), and
+/// the sharing of a page the person opened.
 struct AgentWebTabItem: Equatable, Identifiable {
-    enum Verb { case strict, share }
+    enum Verb { case strict, ask, share }
     let title: String
     let verb: Verb
     /// As it is now; a choice turns it over.
     let on: Bool
+    var isEnabled = true
     var id: Verb { verb }
 
-    static let strict = "Strict", share = "Share with Claude", stop = "Stop Sharing"
+    static let strict = "Strict", ask = AgentsDrawerChord.ask.title + "\u{2026}", share = "Share with Claude", stop = "Stop Sharing"
     static let shareHelp = "Claude can read this page and act on it, wherever it goes, until you stop sharing"
     static let stopHelp = "Claude cannot see this page any more; a command that runs on it ends"
 
     static func of(_ tab: AgentWebPages.Tab) -> [AgentWebTabItem] {
         let strict = tab.opensStrict.map { AgentWebTabItem(title: Self.strict, verb: .strict, on: $0) }
-        return [strict, sharing(tab)].compactMap { $0 }
+        return [strict, AgentWebTabItem(title: ask, verb: .ask, on: false, isEnabled: tab.phase == .page), sharing(tab)].compactMap { $0 }
     }
 
     /// nil: an agent's page, or the engine does not have it yet.
