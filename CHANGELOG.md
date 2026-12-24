@@ -26,12 +26,24 @@ tag from the now-released section and put it on the new top draft.
 - In that mode you can also send a message to your sessions or stop them: "tell dobby to ...", "tell all to ...", "stop
   dobby". A card shows who gets it and the exact words; several sessions, "all" and every stop ask once more, with Cancel
   selected. Then each session's result shows as dch reports it. (#2885)
+- The Sessions mode can have a key of its own: Settings > Shortcuts, "Open Sessions Mode" (no key until you record one),
+  or type "sessions" in the launcher. A message or stop that did not go well while the launcher was closed is shown the
+  next time you open the mode. (#2886)
+- Agent Sessions, preview of a browser pane: ask Claude about text on a page. Select it and press Shift-Command-L, or the
+  speech bubble over the page, or choose "Ask About This Page…" in the menu of its tab, write a few words and press
+  Return. The bar shows what goes along, and says before you send that the page will be shared with Claude. (#2879, #2888)
+- Agent Sessions, preview of a browser pane: a one-time code in an editor no longer reaches an agent through a label or an
+  editor without a size of its own. (#2889)
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
   moves the drawer and loses your text; Claude is told to try again later. (#2876)
 - Agent Sessions, preview of a browser pane: opening another part ("#...") of an http page now answers when the page is
-  really there, and the log no longer says anything of pages you keep to yourself. (#2854)
+  really there, a page that moves on by itself while it opens is no longer closed, and the log no longer says anything of
+  pages you keep to yourself. (#2854, #2887)
 - `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)
 - X-ray: the tab you look at no longer waits behind reads for sessions you have already left. (#2870)
+- X-ray: switching tabs is lighter, the list you leave is no longer drawn once more. (#2869)
+- A search still running in the launcher no longer puts its results into a quickdir or another mode you just entered.
+  (#2890)
 
 ## v2.210.0
 
