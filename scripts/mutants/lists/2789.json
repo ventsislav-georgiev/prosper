@@ -33,15 +33,8 @@
     {
       "name": "selects_new_session",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "            return .success(BesidePane(pane: made, ",
-      "new": "            select(.live(key))\n            return .success(BesidePane(pane: made, ",
-      "expect": "killed"
-    },
-    {
-      "name": "focus_asked_in_new_terminal",
-      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "            return .success(BesidePane(pane: made, ",
-      "new": "            runtimes[made].map { paneTerminal($0).focus() }\n            return .success(BesidePane(pane: made, ",
+      "old": "        openPane(target(.live(key)), beside: layout.pane(showing: target(.live(other))))\n",
+      "new": "        let r = openPane(target(.live(key)), beside: layout.pane(showing: target(.live(other))))\n        if case .success(_?) = r { select(.live(key)) }\n        return r\n",
       "expect": "killed"
     },
     {

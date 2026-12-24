@@ -51,9 +51,9 @@ tag from the now-released section and put it on the new top draft.
   (#2890)
 - Keep-awake with the lid closed: if Prosper's helper crashes again and again on battery, the Mac may sleep after two
   minutes in all, not two minutes after each crash. On mains power nothing changes. (#2875)
-- Windows opened in the middle of a screen too small for them keep their title bar on it, an extension's panel whose title
-  bar would be off every screen comes back to the middle, and a layout zone with no gap no longer ends a point past the
-  screen's edge. (#2897)
+- Windows opened in the middle of a screen too small for them are now placed with their title bar on it, an extension's
+  panel whose title bar would be off every screen comes back to the middle, and a layout zone with no gap no longer ends a
+  point past the screen's edge. (#2897)
 
 ## v2.210.0
 
