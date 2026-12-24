@@ -24,7 +24,7 @@
      "old": "filter { seen.insert($0).inserted }", "new": "filter { _ in seen.isEmpty }",
      "expect": "killed", "filter": "SessionTalkModeTests/testANameNobodyHasOffersTheNearOnesAndAPickGoesOn", "note": "the card would name one session twice"},
     {"name": "m8_the_launchers_old_result_stays", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
-     "old": "if m.isSessions { outcome = nil; requestToken &+= 1 }", "new": "",
+     "old": "dropLauncherQueries()\n            if m.isSessions { outcome = nil }", "new": "",
      "expect": "killed", "filter": "SessionTalkModeTests/testTheLaunchersOwnResultDoesNotTakeAnEnterMeantForTheMode", "note": "Enter after \"s \" would launch an app"}
   ]
 }

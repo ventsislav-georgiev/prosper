@@ -1,5 +1,6 @@
 import AppKit
 import ProsperCore
+import ProsperLauncher
 import ProsperShortcuts
 import SwiftUI
 import XCTest
@@ -752,6 +753,67 @@ final class SessionTalkSendTests: XCTestCase {
         settle(3) { l.page?.text == "what failed" }
         XCTAssertEqual(l.page?.text, "what failed")
         l.model.reset()
+    }
+
+    /// #2890: the other two ways into a mode, the quickdirs picker and a typed prefix, keep the launcher's results out too.
+    func testWhatTheLauncherStillRunsStaysOutOfAQuickdirAndOfATypedPrefix() {
+        AppIndex.shared.install(apps: [Self.app("Zzqx Editor")])
+        defer { AppIndex.shared.install(apps: nil) }
+        let l = launcher("")
+        var seen: [RunnerOutcome] = []
+        let watch = l.model.$outcome.sink { outcome in
+            guard let outcome, l.model.mode != .universal else { return }
+            seen.append(outcome)
+        }
+        defer { watch.cancel() }
+        func search(_ waiting: Bool) {
+            l.model.exitMode()
+            seen = []
+            l.model.input = "zzqx"
+            l.model.rerun()
+            if waiting {
+                l.model.input = "zzqx e"
+                l.model.rerun()
+            }
+        }
+        func launcherRows() -> Int { seen.filter { if case .search = $0 { true } else { false } }.count }
+        for waiting in [false, true] {
+            search(waiting)
+            l.panel.model.enterQuickdirMode(name: "nope")
+            settle(1) { false }
+            XCTAssertEqual(launcherRows(), 0, "quickdir, waiting: \(waiting)")
+            XCTAssertEqual(seen.count, 1, "only the quickdir's own, waiting: \(waiting)")
+            XCTAssertFalse(l.model.isLoading)
+
+            search(waiting)
+            l.model.input = "g hello"
+            l.model.inputChanged()   // enters the mode; the field's own change may then run "hello"
+            XCTAssertEqual(l.model.input, "hello")
+            settle(1) { false }
+            XCTAssertEqual(launcherRows(), 0, "prefix, waiting: \(waiting)")
+            // The launcher's waiting text must not be run as the mode's.
+            var asked: [String] = []
+            for case .extLaunch(let hits) in seen { asked += hits.map(\.query) }
+            XCTAssertEqual(asked.filter { $0 != "hello" }, [], "prefix, waiting: \(waiting)")
+        }
+        l.model.reset()
+    }
+
+    /// q2102 f1: a word of the mode's sentences must not put Sessions above an app.
+    func testAWordOfASentenceLeavesAnAppFirstAndSessionsStillFindsTheMode() {
+        AppIndex.shared.install(apps: [Self.app("Visual Studio Code")])
+        defer { AppIndex.shared.install(apps: nil) }
+        for (q, first) in [("cod", "Visual Studio Code"), ("code", "Visual Studio Code"), ("sessions", "Sessions")] {
+            var got: RunnerOutcome?
+            Task { got = await CommandRouter.run(q) }
+            settle { got != nil }
+            guard case .search(let hits)? = got else { XCTFail(q); continue }
+            XCTAssertEqual(hits.first?.title, first, q)
+        }
+    }
+
+    private static func app(_ name: String) -> AppEntry {
+        AppEntry(name: name, url: URL(fileURLWithPath: "/Users/example/Applications/\(name).app"), bundleId: nil)
     }
 
     func testTheSameTextFromAnotherModeIsReadAgain() {

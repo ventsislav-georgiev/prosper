@@ -599,8 +599,9 @@ enum CommandRouter {
          "sparkles", .openAgentIsland),
     ]
 
-    /// #2886: what finds the Sessions mode, its sentences' first words among it; the scored text, lowercased.
-    private static let sessionsHaystack = "sessions tell ask stop all agents claude codex what waits on me"
+    /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
+    /// scores above an app with a long name, so a common word here would take Return from it.
+    private static let sessionsHaystack = "sessions agents claude"
 
     /// Bookmark extension id, shared by the snapshot + fetch.
     private static let bookmarksID = "com.prosper.bookmarks"

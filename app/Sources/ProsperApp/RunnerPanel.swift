@@ -923,6 +923,7 @@ final class RunnerModel: ObservableObject {
     /// Enters a specific quickdir's browse mode (from the `qd` picker), locking the
     /// runner to that quickdir and listing its subdirectories immediately.
     func enterQuickdirMode(name: String) {
+        dropLauncherQueries()
         mode = .ext(id: "quickdirs.run", title: name, icon: "folder", arg: name)
         input = ""
         outcome = nil
@@ -935,14 +936,18 @@ final class RunnerModel: ObservableObject {
     /// type). Mirrors typing the command's prefix; `inputChanged()` recomputes so
     /// a `list_on_empty` command lists its entries immediately.
     func enterCommandMode(_ mode: RunnerMode) {
-        // As exitMode: what the launcher still runs, or would run next, is not of this mode.
-        requestToken &+= 1
-        pendingText = nil
+        dropLauncherQueries()
         self.mode = mode
         input = ""
         outcome = nil
         selectedIndex = 0
         inputChanged()
+    }
+
+    /// Into a mode, as exitMode: what the launcher still runs, or would run next, is not of this mode.
+    private func dropLauncherQueries() {
+        requestToken &+= 1
+        pendingText = nil
     }
 
     /// Re-runs the current query immediately (no debounce). Used after a quicklink
@@ -963,7 +968,8 @@ final class RunnerModel: ObservableObject {
         if mode == .universal, let (m, stripped) = ModeTrigger.resolve(input) {
             mode = m
             // #2884: the launcher's results for "s", also those still on their way, must not take an Enter meant for the mode.
-            if m.isSessions { outcome = nil; requestToken &+= 1 }
+            dropLauncherQueries()
+            if m.isSessions { outcome = nil }
             input = stripped
             return
         }

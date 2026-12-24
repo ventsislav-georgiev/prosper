@@ -1,0 +1,15 @@
+{
+  "entry": 2890,
+  "filter": "SessionTalkSendTests",
+  "mutants": [
+    {"name": "m1_the_old_words_find_sessions", "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+     "old": "private static let sessionsHaystack = \"sessions agents claude\"", "new": "private static let sessionsHaystack = \"sessions tell ask stop all agents claude codex what waits on me\"",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAWordOfASentenceLeavesAnAppFirstAndSessionsStillFindsTheMode", "note": "Return on code would open Sessions"},
+    {"name": "m2_a_quickdir_takes_a_late_result", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "        dropLauncherQueries()\n        mode = .ext(id: \"quickdirs.run\"", "new": "        mode = .ext(id: \"quickdirs.run\"",
+     "expect": "killed", "filter": "SessionTalkSendTests/testWhatTheLauncherStillRunsStaysOutOfAQuickdirAndOfATypedPrefix", "note": "a launcher search still running puts its rows into the quickdir"},
+    {"name": "m3_a_typed_prefix_takes_a_late_result", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "            dropLauncherQueries()\n            if m.isSessions", "new": "            if m.isSessions",
+     "expect": "killed", "filter": "SessionTalkSendTests/testWhatTheLauncherStillRunsStaysOutOfAQuickdirAndOfATypedPrefix", "note": "the same through a typed prefix"}
+  ]
+}
