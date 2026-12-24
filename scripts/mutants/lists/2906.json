@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "AgentMapMotionTests/testAnOldReadingStands", "note": "an old number would look live"},
     {"name": "m8_the_animation_is_left_behind", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
      "old": "        if !runs {\n            wave.removeAnimation(forKey: Self.animationKey)\n", "new": "        if !runs {\n",
-     "expect": "killed", "filter": "AgentMapMotionTests/testClosedWhileMovingNothingIsLeft", "note": "a flat level would still be animated"}
+     "expect": "killed", "filter": "AgentMapMotionTests/testClosedWhileMovingNothingIsLeft", "note": "a flat level would still be animated"},
+    {"name": "m9_the_map_keeps_reduce_motion_to_itself", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "AgentMapVessel(level: $0, still: reduceMotion, motion", "new": "AgentMapVessel(level: $0, still: false, motion",
+     "expect": "killed", "filter": "AgentMapMotionTests/testUnderReduceMotionTheWholeMapStands", "note": "the levels would move for a person who asked for no motion"}
   ]
 }

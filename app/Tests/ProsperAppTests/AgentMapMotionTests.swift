@@ -219,9 +219,9 @@ final class AgentMapMotionTests: XCTestCase {
                              power: fake.power, now: { 1_000_000 }, after: { _, _ in AnyCancellable {} })
     }
 
-    private func hosted(_ m: AgentMapModel) -> (NSWindow, NSView) {
+    private func hosted(_ m: AgentMapModel, reduceMotion: Bool = false) -> (NSWindow, NSView) {
         let (win, host) = AXTreeSupport.hosted(AgentMapView(map: m, pick: { _ in }, close: {})
-            .environment(\._accessibilityReduceMotion, false), CGSize(width: 700, height: 600))   // not this Mac's: a test runner can have it on
+            .environment(\._accessibilityReduceMotion, reduceMotion), CGSize(width: 700, height: 600))   // not this Mac's: a test runner can have it on
         addTeardownBlock { @MainActor in m.close(); win.contentView = nil; win.close() }
         return (win, host)
     }
@@ -261,6 +261,16 @@ final class AgentMapMotionTests: XCTestCase {
         XCTAssertEqual(waves(host).count, 2)
         assertMoves(host, "opened again")
         XCTAssertEqual(fake.tells.count, 1)
+    }
+
+    func testUnderReduceMotionTheWholeMapStands() {
+        let m = map(MapPowerFake())
+        m.open([])
+        let (_, host) = hosted(m, reduceMotion: true)
+        settle(host)
+        XCTAssertEqual(m.motion?.isOn, true, "nothing else holds it")
+        XCTAssertEqual(waves(host).count, 2)
+        assertStill(host)
     }
 
     func testOpenedWhileAReasonHoldsItNeverStarts() {
