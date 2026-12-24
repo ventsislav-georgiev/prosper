@@ -430,7 +430,8 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     func caffeinateSetDisableLidSleep(extensionID: String, on: Bool, owner: Int) async {
         if !on, !ExtensionLidResources.shared.ownsLidSleepDisabled(extID: extensionID, owner: owner) { return }
         let ok = await LidSleepHelper.applyExtensionOverride(on)
-        if ok || !on { ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok, owner: owner) }
+        let held = on && (ok || LidSleepHelper.overrideWanted)   // as the plain form below
+        if held || !on { ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: held, owner: owner) }
     }
 
     /// `pmset -a disablesleep` overrides lid-close sleep, and that needs root. We
@@ -441,11 +442,12 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
     /// the override as held when the helper confirms it actually applied.
     func caffeinateSetDisableLidSleep(extensionID: String, on: Bool) async {
         let ok = await LidSleepHelper.applyExtensionOverride(on)
-        if ok || !on {
-            // On failure to turn ON, don't claim we hold it. Turning OFF always
-            // clears our bookkeeping regardless (best-effort release).
-            ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: on && ok)
-        }
+        // On failure to turn ON, don't claim we hold it, unless LidSleepHelper keeps the
+        // wish and claims it later (#2871): the teardown must then take the wish back,
+        // or the override would outlive its extension. Turning OFF always clears our
+        // bookkeeping regardless (best-effort release).
+        let held = on && (ok || LidSleepHelper.overrideWanted)
+        if held || !on { ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: held) }
     }
 
     /// Arm/disarm the daemon's remote-wake poll. The host owns the sensitive bits:
@@ -661,7 +663,11 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
 
     /// #2748: `base` first (the fs watches and every take owner under the id; #2750: and the power assertions), then
     /// what Prosper holds itself.
-    func resetResources(extensionID: String) {
+    func resetResources(extensionID: String) { resetResources(extensionID: extensionID, keepsLid: false) }
+
+    /// `keepsLid`: the app ends and the person did not choose Quit (#2871). No off is sent: the lost connection starts
+    /// the helper's grace, and the next Prosper claims the override again.
+    func resetResources(extensionID: String, keepsLid: Bool) {
         base.resetResources(extensionID: extensionID)
         let hadLid = ExtensionLidResources.shared.releaseAll(extID: extensionID)
         // Route through the SAME serial chain as set_disable_lid_sleep so this
@@ -671,6 +677,7 @@ final class LiveExtensionHostServices: ExtensionHostServicesForwarding, @uncheck
         // #1549: always enqueued, so an apply queued before this teardown has landed (and set
         // the flag) when it runs; it releases only if THIS extension held the flag.
         LidSleepHelper.enqueueApply {
+            if keepsLid { return }
             let held = ExtensionLidResources.shared.holdsLidSleepDisabled(extID: extensionID)
             ExtensionLidResources.shared.setLidSleepDisabled(extID: extensionID, on: false)
             if hadLid || held { _ = await LidSleepHelper.applyExtensionOverride(false) }

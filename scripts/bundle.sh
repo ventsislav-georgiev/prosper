@@ -290,7 +290,8 @@ if [[ -x "$LID_HELPER_BIN" ]]; then
 	     otherwise kill the feature silently until the next reboot (the dark-wake
 	     observer is resident-only; nothing re-launches it while asleep). So restart
 	     only on a non-zero/signal exit, where RunAtLoad-equivalent re-init reads the
-	     config and re-arms. A crash while disabled just re-idle-exits cleanly. -->
+	     config and re-arms. A crash while disabled just re-idle-exits cleanly,
+	     after the lid grace if it finds sleep disabled (#2872). -->
 	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>

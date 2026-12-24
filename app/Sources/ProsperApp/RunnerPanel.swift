@@ -383,7 +383,7 @@ final class RunnerPanel {
         dismiss()
         switch cmd {
         case .quit:
-            NSApp.terminate(nil)
+            AppDelegate.quitByPerson()
         case .clearClipboard:
             ClipboardStore.shared.clearAll()
         case .newQuicklink:

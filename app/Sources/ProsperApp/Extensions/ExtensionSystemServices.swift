@@ -440,6 +440,7 @@ final class SystemEventWatchers {
     /// Same `{ "<state>": bool }` shape as `lid.changed`.
     func emitScreenLocked(_ locked: Bool) {
         emit?("screen.locked", Self.json(["locked": locked]))
+        if !locked { LidSleepHelper.retryNow() }   // #2871: a locked screen may be why macOS refused the helper
     }
 
     // Battery / power-source changes via IOPSNotificationCreateRunLoopSource.

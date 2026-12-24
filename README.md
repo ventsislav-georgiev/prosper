@@ -186,7 +186,7 @@ _Opt-in — turn it on in **Settings → Extensions**._ Automatically set your k
 
 _Opt-in — off by default._ Keep your Mac awake with the lid closed — no external display or charger required. **Toggle Mac Awake** flips the clamshell-sleep override on/off, guarded by your battery, network, and AC-power state so it won't drain a disconnected laptop. **OpenLid Status** shows what's currently keeping it awake (read-only); **Toggle Display Awake** keeps the screen from sleeping / the screensaver from kicking in while the lid is open.
 
-Works **out of the box** — no `sudo`, no Terminal, no `sudoers` edit. The lid override needs root, so Prosper installs a tiny privileged helper the first time you enable it (one-time approval in **System Settings → Login Items**); it uses no memory when idle and auto-resets if the app quits or crashes. Nothing is installed unless you use the feature.
+Works **out of the box** — no `sudo`, no Terminal, no `sudoers` edit. The lid override needs root, so Prosper installs a tiny privileged helper the first time you enable it (one-time approval in **System Settings → Login Items**); it uses no memory when idle. Quit Prosper and your Mac sleeps with the lid closed again. If Prosper updates or crashes, the Mac stays awake while it comes back: up to 4 hours on mains power, about 2 minutes on battery. Nothing is installed unless you use the feature.
 
 Inspired by: https://github.com/openlid/openlid
 

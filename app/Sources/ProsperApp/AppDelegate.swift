@@ -39,6 +39,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ]
     }
 
+    /// #2871: the person chose Quit. Only then does the end of the app turn the lid override off; an update, Restart,
+    /// a move of the app, a logout or a script leaves it, so the Mac with a closed lid stays up until Prosper is back.
+    private(set) static var personQuit = false
+
+    /// Every place where a person chooses Quit. `terminate` is a seam: a row does not end the test process.
+    static func quitByPerson(terminate: @MainActor () -> Void = { NSApp.terminate(nil) }) {
+        personQuit = true
+        terminate()
+    }
+
     /// Relaunches the app: spawns a detached waiter (survives our exit — AppKit
     /// doesn't reap child processes), then terminates self. `open` re-activates
     /// the bundle once we're gone (LSUIElement, so no Dock bounce to fight).
@@ -57,7 +67,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSLog("AppDelegate.relaunch: failed to spawn relaunch waiter: \(error)")
             return
         }
-        NSApp.terminate(nil)
+        endForRelaunch()
+    }
+
+    /// relaunch()'s end, apart so a row can run it.
+    static func endForRelaunch(terminate: @MainActor () -> Void = { NSApp.terminate(nil) }) {
+        personQuit = false
+        terminate()
     }
 
     private var menuBar: MenuBarController?
@@ -480,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onCheckForUpdates: { AppUpdater.shared.checkForUpdates() },
             onRerunSetup: { [weak self] in self?.runModelSetup(force: true) },
             onRestart: { AppDelegate.relaunch() },
-            onQuit: { NSApp.terminate(nil) }
+            onQuit: { AppDelegate.quitByPerson() }
         )
         self.menuBar = menuBar
 
@@ -701,8 +717,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         action: #selector(restartFromMenu),
                         keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "Quit Prosper",
-                        action: #selector(NSApplication.terminate(_:)),
-                        keyEquivalent: "q")
+                        action: #selector(quitFromMenu),
+                        keyEquivalent: "q").target = self
 
         let editItem = NSMenuItem()
         mainMenu.addItem(editItem)
@@ -746,6 +762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettingsFromMenu() { openSettings() }
     @objc private func checkForUpdatesFromMenu() { AppUpdater.shared.checkForUpdates() }
     @objc private func restartFromMenu() { AppDelegate.relaunch() }
+    @objc private func quitFromMenu() { AppDelegate.quitByPerson() }
 
     /// (Re)registers all global hotkeys from the rebindable `ShortcutStore`.
     /// Every trigger — the command-runner triggers (⌘Space, ⌥Space, plus a spare
@@ -1275,6 +1292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ends the Text Viewer's terminal edit sessions as their windows' close does (#1109, OQ-118 Q3).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         TextViewerDirty.shared.terminateReply(endSessions: { TextViewerWindows.shared.endEditSessions() }) {
+            if !$0 { Self.personQuit = false }   // cancelled: the next end may be an update's
             sender.reply(toApplicationShouldTerminate: $0)
         }
     }
@@ -1301,9 +1319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // #2641: a follower Prosper may take the lock at once (it watches this pid's exit too).
         EngineOwnerLock.shared?.close()
         // Release every extension's native resources (power assertions, pmset lid
-        // override) so a "disable sleep" can never outlive the app.
+        // override) so a "disable sleep" can never outlive the app. The lid off only on
+        // the person's own Quit (#2871): any other end is followed by a new Prosper, or
+        // leaves the value to the helper's grace.
+        LidSleepHelper.releaseLidAtQuit(personQuit: Self.personQuit)
         for record in extensions.records {
-            LiveExtensionHostServices.shared.resetResources(extensionID: record.id)
+            LiveExtensionHostServices.shared.resetResources(extensionID: record.id, keepsLid: !Self.personQuit)
         }
         // llama.cpp's Metal backend aborts in a C++ static destructor when exit()
         // runs while a model is still resident (ggml_metal_device_free →

@@ -45,6 +45,11 @@ tag from the now-released section and put it on the new top draft.
   alone it still sees that the session waits, but not the text. (#2863)
 - Agent Sessions: while you type a name, search in the X-ray drawer, or have your own browser pages open in a layout, an
   agent that changes Agent Sessions no longer closes them. (#2861)
+- Fixed: after an update, "keep awake with the lid closed" could lose Prosper's background helper, which holds the setting.
+  The helper now comes back by itself, keeps trying when macOS refuses it, and takes the setting back at once. While
+  Prosper updates, restarts or comes back from a crash, the Mac stays awake with the lid closed for up to 4 hours on mains
+  power and about 2 minutes on battery. Quit in Prosper's own menu turns it off right away, and turning it off while the
+  helper is away is no longer lost. (#2871, #2872)
 
 ## v2.209.0
 

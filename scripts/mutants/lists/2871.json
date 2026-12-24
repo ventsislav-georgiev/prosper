@@ -1,0 +1,87 @@
+{
+ "entry": 2871,
+ "filter": "LidHelperComesBackTests",
+ "mutants": [
+  {
+   "name": "register-does-not-wait",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "if !system.wait(done, 30) {",
+   "new": "if false {",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testRegisterWaitsForTheUnregistersCompletion|LidHelperComesBackTests/testRegistersAfter30SecondsWhenTheCompletionNeverComes"
+  },
+  {
+   "name": "refusal-starts-no-line",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "        case .failed, .needsApproval: startLine(atOnce: false)\n",
+   "new": "        case .failed, .needsApproval: break\n",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testRefusedTwiceThenTakenClaimsLidThenWakeOnce"
+  },
+  {
+   "name": "registration-does-not-claim",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "if hasUnclaimed { startLine(atOnce: true) } else { finishLine(\"registered\") }",
+   "new": "finishLine(\"registered\")",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testAFanRegistrationClaimsTheLid"
+  },
+  {
+   "name": "claim-ignores-the-sleep-latch",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "if w.lid, !w.lidClaimed, !isSleepSuppressed() {",
+   "new": "if w.lid, !w.lidClaimed {",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testTheSleepLatchHoldsTheClaimBack"
+  },
+  {
+   "name": "two-lines",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "            if l.task != nil, !atOnce { return }\n            l.task?.cancel()\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testTwoCallersAtOnceMakeOneLine",
+   "note": "the second refusal starts its own line: a second pause"
+  },
+  {
+   "name": "lost-helper-not-healed",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "            _ = registerIfNeeded()\n",
+   "new": "            guard system.status() == .enabled else { return }\n            _ = registerIfNeeded()\n",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testALostHelperComesBackAtLaunch"
+  },
+  {
+   "name": "approval-status-ends-a-due-registration",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": "let due = stored != nil && (stored != currentVersion || before != .requiresApproval)",
+   "new": "let due = false",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testARefusedUpdateComesBackAtLaunchWhateverTheStatusSays|LidHelperComesBackTests/testALostHelperOfThisVersionStaysDueAfterARefusal"
+  },
+  {
+   "name": "owed-off-forgotten",
+   "file": "app/Sources/ProsperApp/LidSleepHelper.swift",
+   "old": " || (wake != nil && !wakeClaimed) || offOwed }",
+   "new": " || (wake != nil && !wakeClaimed) }",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testAnOffDuringAnUpdateIsDeliveredOnceTheHelperIsBack"
+  },
+  {
+   "name": "wish-not-recorded",
+   "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+   "old": "        let held = on && (ok || LidSleepHelper.overrideWanted)\n",
+   "new": "        let held = on && ok\n",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testAnExtensionStoppedInAPauseTakesItsWishBack"
+  },
+  {
+   "name": "every-end-sends-the-off",
+   "file": "app/Sources/ProsperApp/Extensions/LiveExtensionHostServices.swift",
+   "old": "            if keepsLid { return }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "LidHelperComesBackTests/testOnlyThePersonsQuitSendsTheOff"
+  }
+ ]
+}

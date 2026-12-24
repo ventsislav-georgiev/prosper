@@ -710,9 +710,9 @@ function on_wake(payload)
     -- Reconcile the lid override with reality after a full wake, both directions:
     --   stale  (not active, flag set)  → clear it.
     --   active (flag set)              → RE-ASSERT. A daemon crash while asleep
-    --     relaunches it (KeepAlive) and its cold-start reclaim resets disablesleep
-    --     to 0 — without this the UI says "on" while the next lid close sleeps the
-    --     Mac. Idempotent and cheap (one XPC call, no state change).
+    --     relaunches it (KeepAlive) and it keeps disablesleep only for its grace
+    --     (#2872: 120 s on battery, 4 hours on mains) — without this the UI says
+    --     "on" while a later lid close sleeps the Mac. Idempotent and cheap (one XPC call, no state change).
     local s = load_state()
     if s.active and s.lidSleepDisabled then
         host.caffeinate.set_disable_lid_sleep(true)

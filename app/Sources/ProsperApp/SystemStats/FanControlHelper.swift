@@ -297,8 +297,8 @@ enum FanInfo {
 /// App-side client for privileged fan control. Writing fan state needs root, so it
 /// goes through the SAME daemon as the lid-sleep override (`ProsperHelper`) over a
 /// SEPARATE XPC connection — the daemon counts every client, and a manual fan pin is
-/// crash-safe exactly like the lid override: when the last client drops the daemon
-/// resets every fan to auto.
+/// crash-safe: when the last client drops the daemon resets every fan to auto at once
+/// (no grace, unlike the lid override, #2872).
 ///
 /// Everything is LAZY and opt-in. Nothing touches the daemon until the user turns on
 /// manual fan control in System Stats settings (default OFF). Registration is shared
