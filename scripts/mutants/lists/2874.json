@@ -1,0 +1,30 @@
+{
+  "entry": 2874,
+  "filter": "SessionTalkAnswerTests|SessionTalkRunnerTests",
+  "mutants": [
+    {"name": "m1_an_old_report_of_another_state_counts", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkAnswer.swift",
+     "old": "wants != nil && $0.state == wants ? $0 : nil", "new": "$0",
+     "expect": "killed", "filter": "SessionTalkAnswerTests/testAReportOfAnotherStateIsAnOldOne", "note": "the words and age of an earlier turn would show"},
+    {"name": "m2_shells_are_spoken_to", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkAnswer.swift",
+     "old": "$0 == \"claude\" || $0 == \"codex\"", "new": "$0 != \"vim\"",
+     "expect": "killed", "filter": "SessionTalkAnswerTests/testOnlyLocalClaudeAndCodexSessionsAreSpokenTo", "note": "stop all would end shells"},
+    {"name": "m3_a_stop_needs_no_second_step", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+     "old": "next = one && !stop ? .send : .ask", "new": "next = one ? .send : .ask",
+     "expect": "killed", "filter": "SessionTalkAnswerTests/testAMessageToOneIsOneEnterAndTheRestIsAskedAgain", "note": "one Enter would end a session"},
+    {"name": "m4_another_conversation_gets_the_words", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+     "old": "s.title == t.title, s.claudeSessionID == t.claudeSessionID", "new": "s.title == t.title",
+     "expect": "killed", "filter": "SessionTalkAnswerTests/testCheckLeavesOutTheGoneAndTheChangedAndAddsNobody", "note": "a new session under the old name"},
+    {"name": "m5_a_card_goes_out_twice", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": "        sent.insert(card.id)\n", "new": "",
+     "expect": "killed", "filter": "SessionTalkRunnerTests/testACardGoesOutOnce", "note": "Enter twice types twice"},
+    {"name": "m6_silence_is_sent", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": "(.unconfirmed, Self.unconfirmedText, nil, r.dchLine.map(Self.shown))", "new": "(.ok, verb.done, nil, nil)",
+     "expect": "killed", "filter": "SessionTalkRunnerTests/testWhatDchDoesNotSayIsNotConfirmed", "note": "a name dch never spoke of would read as sent"},
+    {"name": "m7_the_second_step_is_not_asked_for", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": "guard card.next == .send || confirmed else { return .askFirst }", "new": "",
+     "expect": "killed", "filter": "SessionTalkRunnerTests/testEveryStopIsAskedAgain", "note": "a view that forgets the step would send"},
+    {"name": "m8_a_stops_steps_are_not_shown", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": "MainActor.assumeIsolated { run.line(line, dir: dir, names: asked, verb) }", "new": "_ = line",
+     "expect": "killed", "filter": "SessionTalkRunnerTests/testAStopsLinesComeOneByOne", "note": "minutes of silence, then everything at once"}
+  ]
+}

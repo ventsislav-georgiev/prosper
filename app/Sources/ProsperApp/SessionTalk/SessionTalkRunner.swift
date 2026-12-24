@@ -1,0 +1,182 @@
+import Combine
+import Foundation
+import ProsperDCH
+import ProsperEngineKernel
+
+/// #2874: one card on its way: a row for each of its sessions, in dch's words. It lives as long as its calls do, whether
+/// or not a view still shows it.
+@MainActor
+final class SessionTalkRun: ObservableObject {
+
+    enum State: Equatable, Sendable {
+        case running
+        case ok, skipped, failed   // dch's result
+        case unconfirmed           // dch said nothing of it: it may have gone out, so it is never tried again
+        case notSent               // Prosper did not ask dch
+    }
+
+    struct Row: Equatable, Sendable {
+        let key: AgentSessionKey
+        let title: String
+        var state: State
+        var text: String
+        /// dch's own code and words; nil or "" when it gave none.
+        var reason: String?
+        var detail: String?
+    }
+
+    @Published fileprivate(set) var rows: [Row]
+    var finished: Bool { !rows.contains { $0.state == .running } }
+
+    static let unconfirmedText = "Not confirmed, look at it"
+    static let goneText = "Ended, nothing sent"
+    static let changedText = "Changed since you asked, nothing sent"
+
+    fileprivate init(rows: [Row]) { self.rows = rows }
+
+    fileprivate func set(_ key: AgentSessionKey, _ change: (inout Row) -> Void) {
+        guard let i = rows.firstIndex(where: { $0.key == key }) else { return }
+        var row = rows[i]
+        change(&row)
+        if row != rows[i] { rows[i] = row }
+    }
+
+    /// One output line as it comes: a step, or a session's result. A session the call did not name has no row to change.
+    fileprivate func line(_ line: String, dir: String, names: Set<String>, _ verb: AgentIsland.Verb) {
+        guard let o = AgentIsland.jsonLine(line), names.contains(o.name) else { return }
+        set(AgentSessionKey(dir: dir, name: o.name)) { row in
+            if o.isFinal {
+                Self.apply(o, verb, to: &row)
+            } else if row.state == .running, let step = AgentIsland.phaseText(o) {
+                row.text = step
+            }
+        }
+    }
+
+    /// The call ended: each of its names by its last result.
+    fileprivate func done(_ r: DchActionResult, dir: String, names: [String], _ verb: AgentIsland.Verb) {
+        for name in names {
+            set(AgentSessionKey(dir: dir, name: name)) { row in
+                if AgentIsland.killedHere(r, name) {   // the person's End cut through this Stop
+                    (row.state, row.text, row.reason, row.detail) = (.ok, AgentIsland.killedText, nil, nil)
+                } else if let o = r.json.last(where: { $0.name == name && $0.isFinal }) {
+                    Self.apply(o, verb, to: &row)
+                } else {
+                    (row.state, row.text, row.reason, row.detail) = (.unconfirmed, Self.unconfirmedText, nil, r.dchLine.map(Self.shown))
+                }
+            }
+        }
+    }
+
+    private static func apply(_ o: DchJSONLine, _ verb: AgentIsland.Verb, to row: inout Row) {
+        let state: State = o.result == "ok" ? .ok : o.result == "skipped" ? .skipped : o.failed ? .failed : .unconfirmed
+        row.state = state
+        row.text = state == .unconfirmed ? unconfirmedText : shown(AgentIsland.finalText(o, verb))
+        (row.reason, row.detail) = (o.reason, o.detail.map(shown))
+    }
+
+    nonisolated private static func shown(_ s: String) -> String { OutsideText.shown(s, max: 300) }
+}
+
+/// #2874: does what a card says through dch: one `--say` or `--stop` per socket folder with exactly the card's names, on
+/// the runner the island's own Message and Stop use. dch types, queues, skips and gives the reasons.
+/// Nothing here logs, and nothing goes to ctl's change log: the words are an argument of dch's process, as today.
+@MainActor
+final class SessionTalkRunner {
+    static let shared = SessionTalkRunner()
+
+    enum Answer {
+        case started(SessionTalkRun)
+        case already            // this card went out before
+        case askFirst           // the second step was not taken
+        case refused(String)    // nothing was asked of dch, and why
+    }
+
+    private let controller: @MainActor () -> AgentIslandController
+    private var sent: Set<UUID> = []
+
+    init(controller: @escaping @MainActor () -> AgentIslandController = { .shared }) { self.controller = controller }
+
+    /// The sessions as dch's last list has them (the collapsed island's store may be older, #2866); nil while the island is off.
+    var sessions: [AgentSession]? {
+        let c = controller()
+        return c.store.map { c.deferred ?? $0.sessions }
+    }
+
+    /// A question's answer from those sessions; the island off is an answer too.
+    func answer(_ question: SessionTalkPhrase.Question, now: TimeInterval = Date().timeIntervalSince1970) -> SessionTalkAnswer {
+        guard let sessions else { return SessionTalkAnswer(summary: ControlSessions.islandOff) }
+        return SessionTalkAnswer.make(question, sessions: sessions, now: now)
+    }
+
+    /// `confirmed`: the person took the second step.
+    func send(_ card: SessionTalkCard, confirmed: Bool = false) -> Answer {
+        guard !sent.contains(card.id) else { return .already }
+        let c = controller()
+        guard let store = c.store, let now = sessions else { return .refused(ControlSessions.islandOff) }
+        if let why = card.refusal { return .refused(why) }
+        guard card.next == .send || confirmed else { return .askFirst }
+        let verb: AgentIsland.Verb = card.action == .stop ? .stop : .message
+        let gate = verb == .stop ? store.stopGate : store.verbGate("say")
+        guard case .ok(let dch) = gate else {
+            let what = store.shim == nil ? "" : verb == .stop ? "stop " : "say "
+            return .refused("Controls \(what)\(gate.refusal ?? "")")
+        }
+        sent.insert(card.id)
+
+        let checked = card.check(now: now)
+        let running = verb == .stop ? AgentIsland.stoppingText : AgentIsland.sendingText
+        let run = SessionTalkRun(rows: card.targets.map { t in
+            let left = checked.left.first { $0.target.key == t.key }
+            let not = left.map { $0.why == .gone ? SessionTalkRun.goneText : SessionTalkRun.changedText }
+                ?? (AgentIsland.passable(t.name) ? nil : SessionTalkCard.Note.dashed.text)
+            return .init(key: t.key, title: t.label, state: not == nil ? .running : .notSent, text: not ?? running)
+        })
+        let byDir = Dictionary(grouping: checked.same.filter { AgentIsland.passable($0.name) }.map(\.key), by: \.dir)
+        for (dir, keys) in byDir.sorted(by: { $0.key < $1.key }) {
+            // A dch shim's say takes one name (DchShimBackend.actArgs), as in the island's Message all.
+            for job in store.shim != nil && verb == .message ? keys.map({ [$0] }) : [keys] {
+                start(run, dir: dir, names: job.map(\.name), verb, card, dch: dch, shim: store.shim, c)
+            }
+        }
+        return .started(run)
+    }
+
+    /// The longest silence, as the island gives its own Stop and Message.
+    static func bound(_ verb: AgentIsland.Verb) -> TimeInterval {
+        verb == .stop ? DchActionRunner.restartBound : DchActionRunner.messageBound
+    }
+
+    private func start(_ run: SessionTalkRun, dir: String, names: [String], _ verb: AgentIsland.Verb, _ card: SessionTalkCard,
+                       dch: String, shim: DchShimBackend?, _ c: AgentIslandController) {
+        var args: [String]?
+        switch card.action {
+        case .stop: args = AgentIsland.stopArgs(names)
+        case .message(let words): args = AgentIsland.messageArgs(names, words)
+        }
+        if let shim { args = args.flatMap { shim.actArgs($0) } }
+        // One session's call holds that session alone; several hold their folder, as Message all and Stop all do.
+        let key = AgentSessionKey(dir: dir, name: names.count == 1 ? names[0] : ""), asked = Set(names), env = c.controlEnv
+        let shimmed = shim != nil, stop = verb == .stop
+        let started = args.map { args in
+            c.runner.start(key, rows: names, path: dch, args: args,
+                           bound: Self.bound(verb), yields: stop,
+                           env: { env(dir) },
+                           onLine: { line in DispatchQueue.main.async { MainActor.assumeIsolated { run.line(line, dir: dir, names: asked, verb) } } },
+                           done: { [weak c] r in
+                               DispatchQueue.main.async {
+                                   MainActor.assumeIsolated {
+                                       run.done(shimmed ? DchShimBackend.normalized(r, kill: nil) : r, dir: dir, names: names, verb)
+                                       if stop { c?.refreshHistory() }   // nothing while the island is off
+                                   }
+                               }
+                           })
+        } ?? false
+        guard !started else { return }
+        for name in names {
+            run.set(AgentSessionKey(dir: dir, name: name)) {
+                ($0.state, $0.text) = (.notSent, stop ? AgentIsland.stopBusyText : AgentIsland.messageBusyText)
+            }
+        }
+    }
+}
