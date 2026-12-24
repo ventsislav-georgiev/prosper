@@ -433,6 +433,156 @@ private extension ControlReply {
         XCTAssertTrue(r.view(id) === view)
     }
 
+    /// #2856: starts `go` and comes back in the turn in which the view begins to load.
+    private func begins(_ r: PersonRig, _ id: String, _ address: String, line: UInt = #line) async -> Task<WebPersonAnswer, Never> {
+        let view = r.view(id), idle = await until { view?.isLoading == false }
+        XCTAssertTrue(idle, line: line)
+        let going = Task { await r.commands.go(id, to: address) }
+        let end = ContinuousClock.now + .seconds(15)
+        while view?.isLoading == false, ContinuousClock.now < end { await Task.yield() }
+        XCTAssertEqual(view?.isLoading, true, line: line)
+        return going
+    }
+
+    /// #2856: WebKit loses a stopLoading just before an internet load starts, and the view said it loads for good.
+    func testAStopRightAfterTheAddressEndsTheLoad() async throws {
+        let r = try rig()
+        for (page, rounds) in [(Self.one, 10), (r.server.url("/one"), 3)] {
+            let id = await r.opens(page), view = r.view(id), never = page.replacingOccurrences(of: "/one", with: "/never")
+            for round in 0..<rounds {
+                let going = await begins(r, id, never)
+                if round % 2 == 1 { try await Task.sleep(for: .milliseconds(2)) }   // after the guard's yes
+                r.commands.stop(id)
+                XCTAssertEqual(r.commands.fullAddress(of: id), page, "\(round)")
+                let answer = await going.value
+                XCTAssertEqual(answer, .over, "\(round)")
+                let idle = await until { r.commands.moves(of: id)?.isLoading == false }
+                guard idle else { return XCTFail("\(page) \(round)") }
+                XCTAssertEqual(r.commands.fullAddress(of: id), page, "\(round)")
+                XCTAssertEqual(r.blocks.state(of: id)?.title, "one", "\(round)")
+                XCTAssertTrue(r.view(id) === view, "\(round)")
+            }
+        }
+    }
+
+    /// #2856: the stop that waits for the start of its load ends no later one, and that load does not come after all.
+    func testWhatComesRightAfterAStopIsNotStopped() async throws {
+        let r = try rig(), never = Self.internet + "/never", form = Self.internet + "/form"
+        for answered in [false, true] {
+            for act in ["back", "address", "reload", "load"] {
+                let id = await r.opens(Self.one), what = "\(act) \(answered)", there = await r.commands.go(id, to: form)
+                XCTAssertEqual(there, .loaded(id), what)
+                let mark = await js(r.view(id), "(window.mark=1)"), block = try XCTUnwrap(r.view(id)?.guardian.block)
+                XCTAssertEqual(mark, "1", what)
+                let going = await begins(r, id, never)
+                r.commands.stop(id)
+                if answered { _ = await going.value }
+                var want = Self.one
+                switch act {
+                case "back": XCTAssertTrue(r.commands.back(id), what)
+                case "address":
+                    want = Self.two
+                    let next = await r.commands.go(id, to: want)
+                    XCTAssertEqual(next, .loaded(id), what)
+                case "reload":
+                    want = form
+                    let next = await r.commands.reload(id)
+                    XCTAssertEqual(next, .over, what)
+                default:   // as an agent's open, which no makeWay comes before
+                    want = Self.two
+                    let next = await block.load(try XCTUnwrap(URL(string: want)), within: .seconds(15))
+                    XCTAssertEqual(next, .loaded, what)
+                }
+                let title = want == form ? "form" : want == Self.two ? "two" : "one"
+                let came = await until {
+                    guard r.commands.moves(of: id)?.isLoading == false, r.blocks.state(of: id)?.title == title else { return false }
+                    return await self.js(r.view(id), "window.mark") == "undefined"
+                }
+                guard came else { return XCTFail(what) }
+                await settle()
+                XCTAssertEqual(r.commands.moves(of: id)?.isLoading, false, what)
+                XCTAssertEqual(r.commands.fullAddress(of: id), want, what)
+                let first = await going.value
+                XCTAssertEqual(first, .over, what)
+                r.blocks.close(id)
+            }
+        }
+    }
+
+    /// #2856: the guard refuses the load after the stop, so it never starts; nothing waits for it any more.
+    func testAStoppedLoadThatIsRefusedLeavesNoStopBehind() async throws {
+        let r = try rig(), id = await r.opens(Self.one), block = try XCTUnwrap(r.view(id)?.guardian.block)
+        let bad = try XCTUnwrap(URL(string: r.server.url("/two")))   // of the other kind
+        let two = try XCTUnwrap(URL(string: Self.two)), never = try XCTUnwrap(URL(string: Self.internet + "/never"))
+        let refused = Task { await block.load(bad, within: .seconds(15)) }
+        while !block.isAsking { await Task.yield() }
+        block.stop()
+        XCTAssertTrue(block.isStopping)
+        let answer = await refused.value
+        XCTAssertEqual(answer, WebBlock.stopped)
+        let over = await until { !block.isAsking && !block.isStopping && !block.view.isLoading }
+        XCTAssertTrue(over, "asking \(block.isAsking), stopping \(block.isStopping), loading \(block.view.isLoading)")
+        XCTAssertEqual(r.server.saw("/two"), 0)
+        XCTAssertEqual(r.commands.fullAddress(of: id), Self.one)
+        let good = await block.load(two, within: .seconds(15))
+        XCTAssertEqual(good, .loaded)
+        let last = Task { await block.load(never, within: .seconds(15)) }
+        while !block.isAsking { await Task.yield() }
+        block.stop()
+        let stopped = await last.value, ended = await until { !block.view.isLoading }
+        XCTAssertEqual(stopped, WebBlock.stopped)
+        XCTAssertTrue(ended)
+        XCTAssertEqual(r.commands.fullAddress(of: id), Self.two)
+    }
+
+    /// #2856: the old page moves on while the stopped load has not started. A commit is told by hand: no page can time it.
+    func testTheAddressAfterAStopIsThatOfThePageOnScreen() async throws {
+        let r = try rig(), never = "http://other.example.test/never"
+        for (move, want) in [("history.pushState(0,'','/one?moved')", "/one?moved"), ("location.hash='part'", "/one#part"), ("commit", "/one")] {
+            let id = await r.opens(r.server.url("/one")), local = r.server.url("/never")
+            let far = await r.opens(Self.one)
+            for (id, base, never) in [(id, r.server.url(""), local), (far, Self.internet, never)] {
+                // A script's fragment on an internet page loads the page once more (WebInputLifecycleTests).
+                if move.contains("hash"), id == far { continue }
+                let block = try XCTUnwrap(r.view(id)?.guardian.block), going = await begins(r, id, never)
+                if move != "commit" { block.view.evaluateJavaScript(move + ";1") { _, _ in } }
+                r.commands.stop(id)
+                if move == "commit", block.isAsking { block.didCommit() }
+                let answer = await going.value
+                XCTAssertEqual(answer, .over, move)
+                let right = await until { r.commands.moves(of: id)?.isLoading == false && r.commands.fullAddress(of: id) == base + want }
+                XCTAssertTrue(right, "\(move): \(r.commands.fullAddress(of: id) ?? "none"), loading \(block.view.isLoading)")
+                XCTAssertEqual(r.blocks.state(of: id)?.address, base, move)
+                XCTAssertTrue(r.view(id) === block.view, move)
+                r.blocks.close(id)
+            }
+            r.blocks.close(far)
+        }
+    }
+
+    /// #2856: the page hangs before the load can start; the stop answers at once and the load ends with the hang.
+    func testAStopWhileThePageHangsAnswersAtOnce() async throws {
+        let r = try rig()
+        for page in [Self.one, r.server.url("/one")] {
+            let id = await r.opens(page), block = try XCTUnwrap(r.view(id)?.guardian.block)
+            let never = try XCTUnwrap(URL(string: page.replacingOccurrences(of: "/one", with: "/never")))
+            block.view.evaluateJavaScript("setTimeout(()=>{const e=Date.now()+2500;while(Date.now()<e);},0);1") { _, _ in }
+            try await Task.sleep(for: .milliseconds(300))
+            let load = Task { await block.load(never, within: .seconds(20)) }
+            while !block.isAsking { await Task.yield() }
+            try await Task.sleep(for: .milliseconds(5))
+            let began = ContinuousClock.now
+            block.stop()
+            let answer = await load.value
+            XCTAssertEqual(answer, WebBlock.stopped, page)
+            XCTAssertLessThan(ContinuousClock.now - began, .seconds(1), page)
+            try await Task.sleep(for: .milliseconds(700))
+            let idle = await until { !block.view.isLoading }
+            XCTAssertTrue(idle, page)
+            XCTAssertEqual(block.address, page.replacingOccurrences(of: "/one", with: ""), page)
+        }
+    }
+
     func testAMoveOfThePersonEndsACommandAsAClickDoes() async throws {
         let r = try rig(), id = try await r.agentOpens(r.server.url("/form"))
         try r.show(id)

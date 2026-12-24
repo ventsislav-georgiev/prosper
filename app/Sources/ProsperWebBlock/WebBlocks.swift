@@ -178,7 +178,7 @@ public struct WebBlockState: Equatable, Sendable {
         }
         let state = await block.load(target, within: loadLimit)
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
-        let stays = state == WebBlock.stopped && (!block.address.isEmpty || opening[id] != mine)
+        let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }
         if hidden || isHidden(id) {
             note("web block: a page of the person \(state == .loaded ? "loaded" : "failed")")
@@ -229,10 +229,12 @@ public struct WebBlockState: Equatable, Sendable {
     }
 
     /// #2836: the open that runs answers now, but its view stays for what the person does next. Without a view it goes on.
+    /// A load that was stopped and has not started (#2856) gives way too.
     func makeWay(_ id: String) {
+        if let block = blocks[id], block.isStopping { block.stop(followed: true) }
         guard opening[id] != nil, let block = blocks[id], !block.crashed else { return }
         opening[id] = nil
-        block.stop()
+        block.stop(followed: true)
     }
 
     /// Also stops the proxy; the next open starts a new one.

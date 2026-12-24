@@ -241,8 +241,13 @@ import WebKit
     private var timeout: Task<Void, Never>?
     /// The load `load` asked for, and the newest one that started since: a page may move on before its first load ends.
     private var asked: WKNavigation?, newest: WKNavigation?
-    /// From `load` until that load starts. view.url is already its address then, also when another page commits.
-    private var isAsking = false
+    /// From `load` until that load starts, fails or is refused, also after a stop. view.url is already its address then, also when another
+    /// page commits.
+    private(set) var isAsking = false
+    /// #2856: the load is stopped as soon as it starts.
+    private(set) var isStopping = false
+    /// A page committed while `isAsking`: its address is known once that load has failed.
+    private var isUnnamed = false
 
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, strict: Bool = false) {
         (self.kind, isStrict) = (kind, strict)
@@ -286,14 +291,15 @@ import WebKit
                 if !Task.isCancelled { self?.settle(.failed("the page did not load in time")) }
             }
             (newest, blockedHost) = (nil, nil)
-            isAsking = true
+            (isAsking, isStopping) = (true, false)
             asked = view.load(URLRequest(url: url))
-            if asked == nil { settle(.failed("the page could not be loaded")) }
+            if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
         }
     }
 
     /// Scheme, host and port of the page on screen; empty before the first commit and after a crash or a close.
     package var address: String { WebAddress.origin(committed) }
+    var hasPage: Bool { committed != nil || isUnnamed }
 
     /// A fragment or pushState move commits nothing and only changes view.url, within the origin. With no load running
     /// view.url is the page on screen, so it is taken from there.
@@ -315,10 +321,15 @@ import WebKit
 
     /// #2836: the person ends the load; the page on screen stays.
     static let stopped = WebOpenState.failed("the person stopped it")
-    func stop() {
-        isAsking = false
+    /// #2856: WebKit loses a stopLoading between the guard's yes and the start of an internet load: that load then neither
+    /// starts nor fails, and isLoading stays true until another load. So a load that has not started is stopped at its start;
+    /// its request may still go out. `followed`: another load comes at once, which clears that state, and nothing may be
+    /// left to stop it.
+    func stop(followed: Bool = false) {
         answer(false)
         settle(Self.stopped)
+        if isAsking, !followed { return isStopping = true }
+        (isAsking, isStopping) = (false, false)
         view.stopLoading()
     }
 
@@ -406,11 +417,19 @@ import WebKit
     // MARK: from the guard
 
     func started(_ navigation: WKNavigation?) {
-        if navigation === asked { isAsking = false }
         if newest != nil || navigation === asked { newest = navigation }
+        guard navigation === asked else { return }
+        isAsking = false
+        if isStopping {
+            isStopping = false
+            view.stopLoading()
+        }
     }
 
-    func didCommit() { committed = isAsking ? nil : view.url }
+    func didCommit() {
+        committed = isAsking ? nil : view.url
+        isUnnamed = isAsking
+    }
 
     func finished(_ navigation: WKNavigation?) {
         if let newest, navigation === newest { settle(.loaded) }
@@ -418,6 +437,10 @@ import WebKit
 
     func failed(_ navigation: WKNavigation?, _ error: any Error) {
         let e = error as NSError
+        if navigation === asked {
+            (isAsking, isStopping) = (false, false)
+            if isUnnamed { (committed, isUnnamed) = (view.url, false) }
+        }
         if newest == nil, navigation === asked { newest = navigation }
         // Cancelled: the page itself moved on and the next load answers.
         guard let newest, navigation === newest, !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) else { return }
@@ -442,6 +465,9 @@ import WebKit
         }
     }
 
+    /// The guard refused the app's load: when it had not started, WebKit tells of no start and no failure.
+    func neverStarts() { (isAsking, isStopping) = (false, false) }
+
     func blocked(_ url: URL?) {
         blockedHost = url.flatMap { WebAddress.host(of: $0) ?? $0.scheme } ?? ""
     }
@@ -450,7 +476,7 @@ import WebKit
     func processEnded() {
         last = shown ?? last
         if renewal != nil {
-            committed = nil
+            (committed, isUnnamed) = (nil, false)
             view.processRenewed()
             return renewed(true)
         }
@@ -503,7 +529,9 @@ import WebKit
         if let url, action.targetFrame?.isMainFrame == false, WebAddress.isPageMade(url) { return decisionHandler(.allow) }
         guard WebAddress(url).kind == kind else {
             block?.blocked(url)
-            return decisionHandler(.cancel)
+            decisionHandler(.cancel)
+            if isAppsLoad(action) { block?.neverStarts() }
+            return
         }
         guard action.request.httpMethod == "GET", isPagesOwnMove(action, in: webView) else {
             if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) {
