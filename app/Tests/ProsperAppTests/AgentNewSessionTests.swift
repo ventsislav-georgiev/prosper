@@ -284,16 +284,12 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// R1370-s2: the editor's name and the composer's default. #1822: the disclosure is gone; the prompt's own label.
+    /// R1370-s2: the editor's name. #1822: the disclosure is gone; the prompt's own label.
     @MainActor
     func testAgentWindowNewSessionPromptEditorSpeaksItsOwnName() {
         let field = AgentNewSessionView.promptEditor(text: .constant(""), onSubmit: {}, editable: true)
-        XCTAssertEqual(field.accessibilityName, "First prompt for the new session")
+        XCTAssertEqual(field.label, "First prompt for the new session")
         XCTAssertFalse(field.returnSubmits, "the editor is still the New session one")
-        let plain = AgentComposerField(text: .constant(""), onSubmit: {})
-        XCTAssertEqual(plain.accessibilityName, "Message Claude")
-        XCTAssertEqual(AgentComposerField(text: .constant(""), onSubmit: {}, editable: false).accessibilityName,
-                       "Message Claude, session ended")
         XCTAssertEqual(AgentNewSessionView.promptLabel, "Prompt")
         XCTAssertTrue(field.imagePaste == nil, "no image paste unless the form gives one")
     }

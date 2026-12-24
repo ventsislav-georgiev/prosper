@@ -1145,8 +1145,6 @@ final class AgentWindowInteraction: ObservableObject {
     /// Multi-select: the boxes the human ticked (digits), seeded from the screen.
     @Published var picks: Set<Int> = []
     @Published var otherText = ""
-    /// The input box's text per session, kept across selections while the window is open.
-    @Published private var drafts: [AgentSessionKey: String] = [:]
 
     private(set) var session: AgentSession?
     private var screen: String?
@@ -1184,14 +1182,6 @@ final class AgentWindowInteraction: ObservableObject {
         guard let s = session else { return nil }
         guard let resolveFocused else { return s }
         return resolveFocused().flatMap { $0.key == s.key ? $0 : nil }
-    }
-
-    /// #831 B1 (3.5): a session's draft, read-only, for a pane that does not hold the input.
-    func draft(for key: AgentSessionKey) -> String { drafts[key] ?? "" }
-
-    var draft: String {
-        get { session.flatMap { drafts[$0.key] } ?? "" }
-        set { if let k = session?.key { drafts[k] = newValue.isEmpty ? nil : newValue } }
     }
 
     /// The selection (nil: none, hidden or closed). Cheap: called on every sidebar rebuild.
@@ -1333,25 +1323,6 @@ final class AgentWindowInteraction: ObservableObject {
         act(s, prompt: e.prompt) { io in d(io).other(e, digit: o.digit, text: text) }
     }
 
-    /// The input box: one message while the session is idle or done. Kept unless confirmed.
-    func send() {
-        guard let s = actionSession, let text = AgentWindowDriver.message(draft) else { return }
-        // The list's state first: a blocked session's prompt must never be marked the human's by a message.
-        guard s.state == .idle || s.state == .done else {
-            notice = AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,
-                                           codex: AgentIsland.runsCodex(s, records: []))
-            return
-        }
-        let key = s.key, typed = draft, d = driver(s)
-        // #1994: the session's own dch record, read off main in the job (AgentIsland.runsCodex); #1996: only when the
-        // list gave no `agent`.
-        let none: @Sendable ([AgentSession]) -> [DchHistoryRecord] = { _ in [] }
-        let read = controller?.readLiveRecords ?? none
-        act(s, prompt: nil, run: { io in d(io).send(text, codex: AgentIsland.runsCodex(s, records: read([s]))) }) { [weak self] in
-            if self?.drafts[key] == typed { self?.drafts[key] = nil }
-        }
-    }
-
     // MARK: The command pill's Run (#1953)
 
     /// Why Run is off for the pane's own session `s` (its live row now, any pane, focused or not; nil: no live row), nil
@@ -1447,7 +1418,7 @@ final class AgentWindowInteraction: ObservableObject {
     /// waits on exactly that answer (dch.c:7972-8010 at v1.76.0), as it does for a phone-started Restart. Under
     /// any other running text (Resuming, Sending...) it stays refused: the session is coming up or a message is mid-write.
     private func act(_ s: AgentSession, prompt: AgentPrompt?, run: @escaping @Sendable (AgentPromptIO) -> AgentWindowOutcome,
-                     sent: (@MainActor () -> Void)? = nil, tell: (@MainActor (AgentWindowOutcome) -> Void)? = nil) {
+                     tell: (@MainActor (AgentWindowOutcome) -> Void)? = nil) {
         // #1469: `tell` (a switch from a menu, whose session need not be the followed one) gets every notice instead.
         // #2002 (gap 7): the pane's notices name Codex on a Codex row (dch's `agent`, no record read on main).
         let codex = AgentIsland.runsCodex(s, records: [])
@@ -1472,8 +1443,6 @@ final class AgentWindowInteraction: ObservableObject {
         let ok = controller.humanAction(s, prompt: prompt, run: run) { [weak self] r in
             guard let self else { return }
             self.busy = false
-            // QA #629 INFO-3: a confirmed send clears its own session's draft, selected or not.
-            if r == .done { sent?() }
             if let tell { return tell(r) }
             guard self.session?.key == key else { return }
             if case .failed(let why) = r { self.notice = AgentWindowText.named(why, codex: codex) }

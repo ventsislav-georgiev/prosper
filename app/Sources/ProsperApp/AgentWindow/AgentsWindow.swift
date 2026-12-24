@@ -4009,9 +4009,6 @@ struct AgentDetailView: View {
     /// #831 B1 step 4 (9.2): more than one pane shown: the one-line header (one pane: the full header).
     var compact = false
 
-    /// QA #668 F1: the input box's lock store; nil for an ended session's held row (the plain, ended pane).
-    var inputStore: AgentIslandStore? { model.focusedEnded ? nil : model.store }
-
     var body: some View {
         if model.launchKey != nil {
             // #2058: a local Start's own terminal from the click (blank until the agent draws); the form waits unseen.
@@ -4345,17 +4342,11 @@ struct AgentBandProbe: ViewModifier {
 /// The pane area's coordinate space (pane frames are the model's, in it).
 let agentPaneAreaSpace = "agentPaneArea"
 
-private struct AgentComposerTwoLinesKey: EnvironmentKey { static let defaultValue = false }
 private struct AgentPaneIDKey: EnvironmentKey { static let defaultValue: UUID? = nil }
 private struct AgentPaneModelKey: EnvironmentKey { static let defaultValue: AgentWindowModel? = nil }
 private struct AgentPaneKeptKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    /// 5.1: more than one row of panes is shown: the composer row is 44·s.
-    var agentComposerTwoLines: Bool {
-        get { self[AgentComposerTwoLinesKey.self] }
-        set { self[AgentComposerTwoLinesKey.self] = newValue }
-    }
     /// The pane a view is drawn in (AgentPaneProbe).
     var agentPaneID: UUID? {
         get { self[AgentPaneIDKey.self] }
@@ -4393,7 +4384,7 @@ struct AgentPaneProbe: ViewModifier {
 /// #831 B1 step 4 (spec 4.2, 5.1, 9.2, R1193-4): the pane area. One pane view per entry of the model's frames, at its
 /// frame (the model tiles; this view only places); its size is the model's `paneArea`. Split gate off (15.0): the
 /// focused pane alone at the whole area, so a person sees the one-pane window. More than one pane shown: the compact
-/// headers (9.2); more than one row of panes: the 44·s composer row (5.1). A layout property, never focus or state.
+/// headers (9.2). A layout property, never focus or state.
 struct AgentPaneArea: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
@@ -4418,7 +4409,6 @@ struct AgentPaneArea: View {
             let area = CGRect(origin: .zero, size: proxy.size)
             let frames = Self.drawn(model, in: area)
             let compact = Self.compact(model, CGSize(width: proxy.size.width + room.width, height: proxy.size.height + room.height))
-            let twoLines = Set(frames.values.map { ($0.minY * 1000).rounded() }).count > 1
             let ids = model.layout.order.filter { frames[$0] != nil }
             let kept = keptSizes.hidden(model, drawn: frames, in: area)
             ZStack(alignment: .topLeading) {
@@ -4453,7 +4443,6 @@ struct AgentPaneArea: View {
                         .environment(\.agentPaneKept, hidden)
                         .environment(\.agentPaneID, id)
                         .environment(\.agentPaneModel, model)   // #1492 (QA m1): the terminal's own row drop
-                        .environment(\.agentComposerTwoLines, twoLines)
                         .position(x: f.midX, y: f.midY)
                 }
             }
@@ -6457,17 +6446,12 @@ struct AgentComposerField: NSViewRepresentable {
     var editable = true
     /// #847 D5.2: false for the New session prompt: Return adds a line and Command-Return submits.
     var returnSubmits = true
-    /// #1392: VoiceOver's name for the field; nil keeps `label(editable:)`.
-    var label: String?
+    /// #1392: VoiceOver's name for the field.
+    var label: String
     /// #1822: the New session prompt's image paste; nil: paste as before.
     var imagePaste: AgentComposerTextView.ImagePaste?
     /// #2342: false under a SwiftUI .disabled (the split under Stats): out of the key-view loop.
     @Environment(\.isEnabled) private var enabled
-
-    var accessibilityName: String { label ?? Self.label(editable: editable) }
-
-    /// QA #672 #2: VoiceOver hears why the field takes nothing (only an ended session's is not editable).
-    static func label(editable: Bool) -> String { editable ? "Message Claude" : "Message Claude, session ended" }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -6508,7 +6492,7 @@ struct AgentComposerField: NSViewRepresentable {
         tv.isSelectable = editable
         tv.isEditable = editable
         tv.keyLoopOff = !enabled
-        tv.setAccessibilityLabel(accessibilityName)
+        tv.setAccessibilityLabel(label)
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {

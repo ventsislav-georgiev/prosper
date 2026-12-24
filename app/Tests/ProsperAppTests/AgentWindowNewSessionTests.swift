@@ -78,7 +78,6 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(island.unsentFirst[a.key], "Example task for api")
             m.select(.live(a.key))
             XCTAssertEqual(m.unsentFirst, AgentWindowModel.UnsentFirst(key: a.key, text: "Example task for api"), "the notice shows on selection")
-            XCTAssertEqual(m.interaction.draft(for: a.key), "", "no draft is seeded")
             XCTAssertEqual(island.unsentFirst[a.key], "Example task for api", "kept until Send or Dismiss")
         }
     }

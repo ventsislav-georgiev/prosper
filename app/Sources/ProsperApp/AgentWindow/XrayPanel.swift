@@ -5609,7 +5609,7 @@ struct XrayPanelView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(panel.keptTabs, id: \.self) { t in
                     let on = t == panel.tab
-                    XrayKeptList(on: on, rows: panel.has(t)) { if panel.has(t) { rows(t) } else { empty(t, on: on) } }.equatable()
+                    XrayKeptList(panel: ObjectIdentifier(panel), on: on, rows: panel.has(t)) { if panel.has(t) { rows(t) } else { empty(t, on: on) } }.equatable()
                         .opacity(on ? 1 : 0).allowsHitTesting(on).disabled(!on).accessibilityHidden(!on)
                 }
             }
@@ -5920,14 +5920,16 @@ struct XrayListTitle: Equatable {
 /// #2090: a kept tab's list. Re-evaluated while it shows and when it shows; a hidden one stays as drawn (a poll, an apply
 /// or a filter keystroke redraws only the shown list), and draws the data of the moment when shown again, from its top.
 /// #2869: hiding redraws it only with no rows (its loader becomes a plain line): a tab switch drew every row of the list
-/// it hid too.
+/// it hid too. Another panel's list is another list: a hidden one is drawn once for it, so it too starts at its top.
 struct XrayKeptList<Content: View>: View, Equatable {
+    /// The panel the list draws (the drawer's view stays when it moves to another pane's).
+    let panel: ObjectIdentifier
     let on: Bool
     /// The tab has rows (else its one line, which differs shown and hidden).
     let rows: Bool
     @ViewBuilder let content: () -> Content
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { !b.on && (!a.on || a.rows && b.rows) }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.panel == b.panel && !b.on && (!a.on || a.rows && b.rows) }
 
     var body: some View { content() }
 }

@@ -9,7 +9,7 @@ import XCTest
 /// Fakes only: /tmp/dch-test sessions, a fake dch recorder, no window shown, no event posted.
 extension AgentWindowD1Tests {
     /// A visible model whose focused pane shows "a", Ended (a ended while shown), and whose input last followed the
-    /// OTHER live session "b" in `bState` (a stale follow, as `testAgentWindowResolveSendUsesTheFocusedPaneNow` does).
+    /// OTHER live session "b" in `bState` (a stale follow, as `testAgentWindowResolveInterruptUsesTheFocusedPaneNow` does).
     /// `io` is the fake dch under the island controller the interaction acts through.
     @MainActor
     private func endedPaneStaleFollow(_ bState: AgentState, io: AgentPromptIO) throws

@@ -146,23 +146,30 @@ extension AgentWindowD1Tests {
         XCTAssertFalse(m.openSelected(), "4.3: nothing opens (no `dch -n a`)")
     }
 
-    /// 4.3: Send resolves the focused pane at action time, never the session the input last followed.
+    /// 4.3: Interrupt resolves the focused pane at action time, never the session the input last followed. Both work, so
+    /// a resolve that hands back the focused pane's session instead of refusing would send it an Esc.
     @MainActor
-    func testAgentWindowResolveSendUsesTheFocusedPaneNow() throws {
-        let st = store([session("a", .idle), session("b", .working)])
+    func testAgentWindowResolveInterruptUsesTheFocusedPaneNow() throws {
+        let st = store([session("a", .working), session("b", .working)])
         let m = windowModel(st)
         m.setVisible(true)
         defer { m.close() }
         m.select(.live(AgentSessionKey(dir: "/tmp/dch-test", name: "a")))
+        let f = AgentWindowInteractionTests.MessageFake(statuses: ["working", "idle"])
+        let c = AgentWindowInteractionTests().controller(f.io, autoAllow: false)
+        m.interaction.controller = c
+        m.interaction.pause = { _ in }
         let b = try XCTUnwrap(st.sessions.first { $0.name == "b" })
         m.interaction.follow(b)   // a stale follow: the focused pane is a
-        m.interaction.draft = "hi"
-        m.interaction.send()
-        XCTAssertTrue(m.interaction.notice == nil, "b is not the focused pane's session: nothing is checked or sent")
+        m.interaction.interrupt()
+        XCTAssertFalse(m.interaction.busy, "b is not the focused pane's session: nothing is sent")
+        XCTAssertEqual(f.lock.withLock { f.keys }, [])
         let resolve = m.interaction.resolveFocused
         m.interaction.resolveFocused = nil   // control: the followed session as is
-        m.interaction.send()
-        XCTAssertEqual(m.interaction.notice, AgentWindowText.working, "control: the send reached b's state check")
+        m.interaction.interrupt()
+        let deadline = Date().addingTimeInterval(5)
+        while m.interaction.busy, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(f.lock.withLock { f.keys }, [["esc"]], "control: the Esc reaches b")
         m.interaction.resolveFocused = resolve
     }
 
@@ -412,24 +419,29 @@ extension AgentWindowD1Tests {
     /// R6.3 (5.2, 4.3): a send racing a focus change goes to the focused pane's session only: the input still following
     /// A after B took the focus sends nothing; back on A it reaches A's state check (control).
     @MainActor
-    func testAgentWindowSendRacingAFocusChangeGoesToTheFocusedPaneOnly() throws {
+    func testAgentWindowInterruptRacingAFocusChangeGoesToTheFocusedPaneOnly() throws {
         splitsOn()
-        let st = store([session("a", .working), session("b", .idle)])
+        let st = store([session("a", .working), session("b", .working)])
         let m = windowModel(st)
         defer { m.close() }
         m.paneArea = Self.wideArea
         m.adopt(paneLayout([paneTarget("a"), paneTarget("b")]))
         m.setVisible(true)
         let sa = try XCTUnwrap(st.sessions.first { $0.name == "a" })
+        let f = AgentWindowInteractionTests.MessageFake(statuses: ["working", "idle"])
+        m.interaction.controller = AgentWindowInteractionTests().controller(f.io, autoAllow: false)
+        m.interaction.pause = { _ in }
         try focus(m, "b")
         m.interaction.follow(sa)   // the race: the input still on A
-        m.interaction.draft = "typed in a"
-        m.interaction.send()
-        XCTAssertTrue(m.interaction.notice == nil, "B is focused: nothing of A's is checked or sent")
+        m.interaction.interrupt()
+        XCTAssertFalse(m.interaction.busy, "B is focused: nothing of A's is sent")
+        XCTAssertEqual(f.lock.withLock { f.keys }, [])
         try focus(m, "a")
         m.interaction.follow(sa)
-        m.interaction.send()
-        XCTAssertEqual(m.interaction.notice, AgentWindowText.working, "control: focused A reaches A's state check")
+        m.interaction.interrupt()
+        let deadline = Date().addingTimeInterval(5)
+        while m.interaction.busy, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(f.lock.withLock { f.keys }, [["esc"]], "control: focused A gets the Esc")
     }
 
     /// R2.5 (11.2 interaction reads): a blocked session in an unfocused shown pane: 0 screen reads. #1471: the

@@ -320,7 +320,6 @@ extension AgentWindowD1Tests {
             XCTAssertTrue(m.paneHasTerminal, "Command-T stands down (#1471: no mode to switch)")
             win.sendEvent(key(7, "x"))
             XCTAssertTrue(editor.string.hasSuffix("x"), "typing lands in the field: \(editor.string)")
-            XCTAssertEqual(m.interaction.draft, "", "never in the composer")
             XCTAssertFalse(subviews(host, AgentComposerTextView.self).contains { win.firstResponder === $0 })
             editor.string = "Gamma"
             editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
@@ -941,11 +940,9 @@ extension AgentWindowD1Tests {
 
     // MARK: QA #672 carry
 
-    /// #2-#4: the ended composer field's VoiceOver label, Ended's own glyph, and the off Open button's help.
+    /// #3-#4: Ended's own glyph, and the off Open button's help.
     @MainActor
     func testAgentWindowEndedPaneSaysWhy() throws {
-        XCTAssertEqual(AgentComposerField.label(editable: true), "Message Claude")
-        XCTAssertEqual(AgentComposerField.label(editable: false), "Message Claude, session ended")
         XCTAssertEqual(AgentStateChip.endedGlyph, "○")
         XCTAssertFalse(AgentState.allCases.map(\.glyph).contains(AgentStateChip.endedGlyph), "Ended is no live state's glyph")
         XCTAssertEqual(OpenInTerminalButton(action: {}).help, "Open this session in the terminal app")

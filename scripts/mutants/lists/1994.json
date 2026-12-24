@@ -24,13 +24,6 @@
    "expect": "killed"
   },
   {
-   "name": "window-wiring",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
-   "old": "d(io).send(text, codex: AgentIsland.runsCodex(s, records: read([s])))",
-   "new": "d(io).send(text)",
-   "expect": "killed"
-  },
-  {
    "name": "runs-claude-ignored",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "s.claudeSessionID?.isEmpty != false && records().contains",

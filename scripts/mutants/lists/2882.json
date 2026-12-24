@@ -1,0 +1,14 @@
+{
+ "entry": "2882",
+ "filter": "XrayDrawCostTests",
+ "mutants": [
+  {
+   "name": "kept-list-ignores-the-panel",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "a.panel == b.panel && !b.on && (!a.on || a.rows && b.rows)",
+   "new": "!b.on && (!a.on || a.rows && b.rows)",
+   "expect": "killed",
+   "note": "testAListBackFromAnotherPanelStartsAtItsTop and testAKeptListWithNoRowsIsDrawnAgainWhenItHides"
+  }
+ ]
+}

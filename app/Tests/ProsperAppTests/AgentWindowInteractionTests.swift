@@ -847,14 +847,7 @@ final class AgentWindowInteractionTests: XCTestCase {
         XCTAssertEqual(AgentWindowDriver.message("a\u{1B}[201~b\u{7}c\u{9B}d\u{7F}e\u{0}f\tg\r\nh"), "a[201~bcdef\tg\nh")
         XCTAssertNil(AgentWindowDriver.message("\u{1B}\u{3}\n"), "nothing but controls: nothing to send")
         XCTAssertEqual(AgentWindowDriver.message("👩‍💻 o\u{200B}k"), "👩‍💻 o\u{200B}k", "only controls go: ZWJ emoji and format characters stay")
-        let f = MessageFake(statuses: ["idle", "working"])
-        let i = interaction(controller(f.io, autoAllow: false))
-        i.follow(session(.idle))
-        i.draft = "fix it\u{1B}[201~\u{1B}[A\nthen test"
-        i.send()
-        until("sent") { !i.busy }
-        XCTAssertEqual(f.says, ["fix it[201~[A\nthen test"], "what --say gets has no ESC")
-        XCTAssertEqual(i.draft, "")
+        XCTAssertEqual(AgentWindowDriver.message("fix it\u{1B}[201~\u{1B}[A\nthen test"), "fix it[201~[A\nthen test", "no ESC is left")
     }
 
     func testAgentWindowRefusesAMessageUnlessIdleOrDone() {
@@ -1057,19 +1050,10 @@ final class AgentWindowInteractionTests: XCTestCase {
         XCTAssertEqual(r.calls, [["--read", "s"]])
     }
 
-    /// #820 through the window: the list and dch say idle, the screen holds a plan approval. The
-    /// notice says why (with Open in terminal) and the draft stays.
+    /// #820 through the window: the list says working, the screen holds a plan approval. The notice says why (with Open
+    /// in terminal) and no Esc goes out.
     @MainActor
-    func testAgentWindowMessageOverAMissedPromptShowsWhyAndKeepsTheDraft() {
-        let f = MessageFake(statuses: ["idle", "working"], screens: [Self.planScreen(caret: 1)])
-        let i = interaction(controller(f.io, autoAllow: false))
-        i.follow(session(.idle))
-        i.draft = "1"
-        i.send()
-        until("refused") { !i.busy }
-        XCTAssertEqual(i.notice, AgentWindowText.promptShown)
-        XCTAssertEqual(i.draft, "1")
-        XCTAssertEqual(f.says, [])
+    func testAgentWindowInterruptOverAMissedPromptShowsWhy() {
         let g = MessageFake(statuses: ["working", "working"], screens: [Self.planScreen(caret: 1)])
         let k = interaction(controller(g.io, autoAllow: false))
         k.follow(session(.working))
@@ -1234,47 +1218,6 @@ final class AgentWindowInteractionTests: XCTestCase {
         XCTAssertTrue(AgentIsland.runsCodex(s, records: read([Self.codexRecord])), "an older dch: the record's argv")
         XCTAssertFalse(AgentIsland.runsCodex(s, records: read([shell])), "an older dch: a shell record stays Claude's check")
         XCTAssertEqual(reads, 2)
-    }
-
-    /// #1996: the window's send on a row whose list said its agent never calls readLiveRecords: "codex" goes to --say on
-    /// a caret-row screen, "" (neither) keeps Claude's check though the record says Codex.
-    @MainActor
-    func testWindowSendTakesTheListsAgentAndReadsNoRecord() {
-        final class Count: @unchecked Sendable { let lock = NSLock(); var n = 0 }
-        for agent in ["codex", ""] {
-            let f = MessageFake(statuses: ["idle", "working"], screens: [Self.codexScreen])
-            let c = controller(f.io), count = Count(), rec = Self.codexRecord
-            c.readLiveRecords = { _ in count.lock.withLock { count.n += 1 }; return [rec] }
-            let i = interaction(c)
-            var s = session(.idle)
-            s.agent = agent
-            i.follow(s)
-            i.draft = "go"
-            i.send()
-            until("sent \(agent)") { !i.busy }
-            XCTAssertEqual(f.says, agent == "codex" ? ["go"] : [], "agent \(agent)")
-            XCTAssertEqual(i.notice, agent == "codex" ? nil : AgentWindowText.promptShown, "agent \(agent)")
-            XCTAssertEqual(count.lock.withLock { count.n }, 0, "agent \(agent): no record read")
-        }
-    }
-
-    /// #1994: the window's send reads the session's own record (the controller's readLiveRecords) and hands codex to the
-    /// driver: with the Codex record the caret-row screen goes to --say; without it the window refuses as before.
-    @MainActor
-    func testWindowSendReadsTheSessionsRecordForCodex() {
-        for codex in [true, false] {
-            let f = MessageFake(statuses: ["idle", "working"], screens: [Self.codexScreen])
-            let c = controller(f.io)
-            let rec = Self.codexRecord
-            c.readLiveRecords = { _ in codex ? [rec] : [] }
-            let i = interaction(c)
-            i.follow(session(.idle))
-            i.draft = "go"
-            i.send()
-            until("sent \(codex)") { !i.busy }
-            XCTAssertEqual(f.says, codex ? ["go"] : [], "codex \(codex)")
-            XCTAssertEqual(i.notice, codex ? nil : AgentWindowText.promptShown, "codex \(codex)")
-        }
     }
 
     // MARK: - Through the controller: the window's click is the human's
@@ -1543,65 +1486,6 @@ final class AgentWindowInteractionTests: XCTestCase {
         i.sendOther()
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         XCTAssertEqual(f.log, [], "preview: nothing sent")
-    }
-
-    @MainActor
-    func testAgentWindowMessageKeepsTheTextUnlessConfirmed() {
-        let f = MessageFake(statuses: ["idle", "idle"])
-        let c = controller(f.io, autoAllow: false)
-        let i = interaction(c)
-        i.follow(session(.idle))
-        i.draft = "first line\nsecond line"
-        i.send()
-        until("sent") { !i.busy }
-        XCTAssertEqual(f.says, ["first line\nsecond line"])
-        XCTAssertEqual(i.notice, AgentWindowText.unconfirmed)
-        XCTAssertEqual(i.draft, "first line\nsecond line", "unconfirmed: the text stays in the box")
-        f.lock.withLock { f.statuses = ["idle", "working"] }
-        i.send()
-        until("sent again") { !i.busy }
-        XCTAssertNil(i.notice)
-        XCTAssertEqual(i.draft, "", "confirmed: the box is cleared")
-        // Blocked or working per the list: nothing goes to dch, nothing is marked human.
-        i.follow(session(.working))
-        i.draft = "later"
-        i.send()
-        XCTAssertFalse(i.busy)
-        XCTAssertEqual(i.notice, AgentWindowText.working)
-        XCTAssertEqual(f.says.count, 2)
-        XCTAssertEqual(i.draft, "later")
-        // The draft is per session and survives a switch.
-        i.follow(AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "t"), alias: "", activity: 1, state: .idle, agents: 0))
-        XCTAssertEqual(i.draft, "")
-        i.follow(session(.working))
-        XCTAssertEqual(i.draft, "later")
-    }
-
-    /// QA #629 INFO-3: a confirmed message clears its own session's draft even when the
-    /// selection moved during the send, so Return back on that row cannot send it twice.
-    @MainActor
-    func testAgentWindowAConfirmedMessageClearsItsDraftAfterARowSwitch() {
-        let f = MessageFake(statuses: ["idle", "working"])
-        let gate = DispatchSemaphore(value: 0)
-        let io = AgentPromptIO(read: f.io.read, status: f.io.status, send: f.io.send, keys: f.io.keys,
-                               say: { k, t in gate.wait(); return f.io.say(k, t) })
-        let i = interaction(controller(io, autoAllow: false))
-        let other = AgentSession(key: AgentSessionKey(dir: "/tmp/dch-test", name: "t"), alias: "", activity: 1, state: .idle, agents: 0)
-        i.follow(session(.idle))
-        i.draft = "hello"
-        i.send()
-        XCTAssertTrue(i.busy)
-        i.follow(other)
-        i.draft = "for t"
-        gate.signal()
-        until("sent") { !i.busy }
-        XCTAssertNil(i.notice)
-        XCTAssertEqual(i.draft, "for t", "the other row's draft is its own")
-        i.follow(session(.idle))
-        XCTAssertEqual(i.draft, "", "the sent session's draft is cleared")
-        i.send()
-        XCTAssertFalse(i.busy)
-        XCTAssertEqual(f.says, ["hello"], "sent once")
     }
 
     @MainActor
@@ -1905,33 +1789,23 @@ final class AgentWindowInteractionTests: XCTestCase {
 
     // MARK: - #1135: dch lists the session's Claude as not in front (claude_foreground false)
 
-    /// The window's Send and Esc: nothing reaches dch, the notice says why, the draft stays. Absent: today's path.
+    /// The window's Esc: nothing reaches dch, the notice says why. Absent: today's path.
     @MainActor
-    func testAgentWindowNotInFrontSendAndInterruptTypeNothing() {
-        let f = MessageFake(statuses: ["idle", "working"])
+    func testAgentWindowNotInFrontInterruptTypesNothing() {
+        let f = MessageFake(statuses: ["working", "idle"])
         let i = interaction(controller(f.io, autoAllow: false))
-        var idle = claudeSession(.idle)
-        idle.claudeForeground = false
-        i.follow(idle)
-        i.draft = "hi"
-        i.send()
-        XCTAssertFalse(i.busy)
-        XCTAssertEqual(i.notice, AgentWindowText.notForeground)
-        XCTAssertEqual(i.draft, "hi")
         var working = claudeSession(.working)
         working.claudeForeground = false
         i.follow(working)
         i.interrupt()
         XCTAssertFalse(i.busy)
         XCTAssertEqual(i.notice, AgentWindowText.notForeground)
-        XCTAssertEqual(f.lock.withLock { f.says }, [], "no --say")
         XCTAssertEqual(f.lock.withLock { f.keys }, [], "no Esc")
-        // The control: the same message with the key left out goes to dch.
-        i.follow(claudeSession(.idle))
-        i.draft = "hi"
-        i.send()
+        // The control: the same interrupt with the key left out goes to dch.
+        i.follow(claudeSession(.working))
+        i.interrupt()
         until("sent") { !i.busy }
-        XCTAssertEqual(f.lock.withLock { f.says }, ["hi"])
+        XCTAssertEqual(f.lock.withLock { f.keys }, [["esc"]])
     }
 
     /// The window's answer to a prompt: no digit while dch lists its Claude as not in front.

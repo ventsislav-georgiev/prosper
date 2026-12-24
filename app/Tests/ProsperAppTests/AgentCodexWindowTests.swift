@@ -63,17 +63,18 @@ final class AgentCodexWindowTests: XCTestCase {
     @MainActor
     func testActNoticeNamesCodexOnACodexRow() {
         let w = AgentWindowInteractionTests()
-        let draft = #"{"name":"s","result":"skipped","reason":"draft","detail":""}"#
-        for (agent, screen, want) in [("codex", AgentWindowInteractionTests.codexScreen, "Codex's input already holds a draft. Open in terminal"),
-                                      ("claude", AgentWindowInteractionTests.idleScreen, AgentWindowText.draft)] {
-            let f = AgentWindowInteractionTests.MessageFake(statuses: ["idle"], screens: [screen], reply: draft)
+        // A draft on screen with no hint under the composer: the Interrupt's refusal is the plain draft one.
+        let screen = ["\u{23FA} Done.", "", AgentWindowInteractionTests.rule, "\u{276F} 1. fix the build", "  2. then run the tests",
+                      AgentWindowInteractionTests.rule].joined(separator: "\n")
+        for (agent, want) in [("codex", "Codex's input already holds a draft. Open in terminal"), ("claude", AgentWindowText.draft)] {
+            let f = AgentWindowInteractionTests.MessageFake(statuses: ["working"], screens: [screen])
             let i = w.interaction(w.controller(f.io, autoAllow: false))
-            let s = session(agent)
+            let s = session(agent, state: .working)
             i.follow(s)
-            i.draft = "go"
-            i.send()
-            w.until("sent") { !i.busy }
+            i.interrupt()
+            w.until("refused") { !i.busy }
             XCTAssertEqual(i.notice, want, agent)
+            XCTAssertEqual(f.lock.withLock { f.keys }, [], agent)
         }
     }
 

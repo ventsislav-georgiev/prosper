@@ -319,11 +319,6 @@ extension AgentWindowD1Tests {
 
     @MainActor
     func testAgentWindowInputLocksWhileARestartOrStopTypes() {
-        let i = AgentWindowInteraction()
-        let idle = AgentSession(key: ctlKey("a"), alias: "", activity: 1, state: .idle, agents: 0)
-        let working = AgentSession(key: ctlKey("a"), alias: "", activity: 1, state: .working, agents: 0)
-        i.follow(idle)
-        i.draft = "hello"
         // #1471: the input box is gone; the lock and its words stay (the model refuses writes under it, 3.5 below).
         for t in AgentIsland.runningTexts {
             let lock = AgentWindowControls.lock(t)
@@ -335,7 +330,6 @@ extension AgentWindowD1Tests {
                   "NOT stopped — claude did not go idle; resume message typed"] {
             XCTAssertNil(AgentWindowControls.lock(t), "\(t ?? "nil") locks nothing")
         }
-        XCTAssertEqual(i.draft, "hello", "the draft is kept")
     }
 
     // MARK: QA #660 notes on #828
@@ -574,7 +568,6 @@ extension AgentWindowInteractionTests {
                 let i = self.interaction(self.controller(f.io, autoAllow: false))
                 i.rowText = { _ in row }
                 i.follow(self.session(state))
-                i.draft = "hello"
                 return (i, { f.lock.withLock { f.says.count + f.keys.count } })
             }
         }
@@ -583,7 +576,6 @@ extension AgentWindowInteractionTests {
             return w
         }
         let cases = [
-            Case(name: "send", make: message(["idle", "working"], .idle)) { $0.send() },
             Case(name: "interrupt", make: message(["working", "idle"], .working)) { $0.interrupt() },
             Case(name: "single choice", answers: true, make: form(.single, ask: Self.singleAsk)) { $0.answer(try prompt($0).buttons[0]) },
             Case(name: "preview", answers: true, make: form(.preview, ask: Self.previewAsk)) { $0.choosePreview(try prompt($0).buttons[0]) },
@@ -627,20 +619,19 @@ extension AgentWindowInteractionTests {
     /// The default lock read (no seam): the controller's own store, the one the island writes.
     @MainActor
     func testAgentWindowInteractionReadsTheLockFromTheControllersStore() {
-        let f = MessageFake(statuses: ["idle", "working"])
+        let f = MessageFake(statuses: ["working", "idle"])
         let c = controller(f.io, autoAllow: false)
         let i = interaction(c)
-        i.follow(session(.idle))
-        i.draft = "hello"
+        i.follow(session(.working))
         c.store?.actions[Self.key] = AgentIsland.restartingText
-        i.send()
+        i.interrupt()
         XCTAssertFalse(i.busy)
         XCTAssertEqual(i.notice, AgentWindowControls.lockPlaceholder(AgentIsland.restartingText))
-        XCTAssertEqual(i.draft, "hello", "the text stays in the box")
+        XCTAssertEqual(f.lock.withLock { f.keys }, [], "nothing typed under the lock")
         c.store?.actions[Self.key] = nil
-        i.send()
+        i.interrupt()
         until("sent") { !i.busy }
-        XCTAssertEqual(f.says, ["hello"])
+        XCTAssertEqual(f.lock.withLock { f.keys }, [["esc"]])
     }
 }
 
@@ -1218,8 +1209,6 @@ extension AgentWindowD1Tests {
         XCTAssertTrue(m.openSelected(), "live: Open in terminal opens it")
         XCTAssertEqual(opened, [a.key])
         XCTAssertEqual(m.selectedRow?.session?.key, a.key, "live: the pane is a's (#1471: no input box follows it in Terminal)")
-        let detail = AgentDetailView(model: m, transcript: m.transcript, scrolls: false)
-        XCTAssertTrue(detail.inputStore === st, "live: the locked input (Restart/Stop text)")
         m.ask(.stop, a)
         m.confirm(true)
         st.sessions = [session("b", .idle)]   // its row left, no record (history off, a failed record write)
@@ -1231,16 +1220,12 @@ extension AgentWindowD1Tests {
         XCTAssertFalse(m.openSelected(), "nothing to open")
         XCTAssertFalse(m.focusSelection(), "#845: nothing there takes input, the focus stays")
         XCTAssertEqual(opened, [a.key], "the openSession seam ran nothing")
-        // Send, Interrupt and the prompt answers: no session to write to.
+        // Interrupt and the prompt answers: no session to write to.
         XCTAssertNil(m.interaction.session, "the input box follows nothing")
-        m.interaction.draft = "hello"
-        m.interaction.send()
         m.interaction.interrupt()
         XCTAssertFalse(m.interaction.busy, "nothing started")
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         XCTAssertEqual(f.lock.withLock { f.says.count + f.keys.count }, 0, "nothing reaches the pty")
-        // The detail pane builds the plain, ended input (no lock store), never the live locked one.
-        XCTAssertNil(detail.inputStore, "Ended: the plain pane with ended")
         // The "⋯" (and any ask for it): no question, nothing to confirm, the follow stays.
         for verb: AgentWindowVerb in [.restart, .stop, .kill] {
             m.ask(verb, a)

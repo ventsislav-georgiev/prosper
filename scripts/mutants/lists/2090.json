@@ -40,7 +40,7 @@
   {
    "name": "kept-list-always-equal",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "nonisolated static func == (a: Self, b: Self) -> Bool { !b.on && (!a.on || a.rows && b.rows) }",
+   "old": "nonisolated static func == (a: Self, b: Self) -> Bool { a.panel == b.panel && !b.on && (!a.on || a.rows && b.rows) }",
    "new": "nonisolated static func == (a: Self, b: Self) -> Bool { a.on == b.on }",
    "expect": "killed"
   }
