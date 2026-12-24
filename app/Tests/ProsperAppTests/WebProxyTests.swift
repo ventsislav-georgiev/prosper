@@ -82,7 +82,7 @@ final class WebProxyTests: XCTestCase {
     /// What names mean, which addresses are ours, and where a dialled address really leads.
     private final class World: @unchecked Sendable {
         /// `turnsOurs`: refused, and from then on this address is one of ours.
-        enum Road { case server, refused, silent, proxied(NWParameters), turnsOurs(String) }
+        enum Road { case server, refused, silent, proxied(NWParameters), samePort(NWParameters), turnsOurs(String) }
         private let lock = NSLock()
         private var _names: [String: [[String]]] = [:], _own: [WebProxyNetwork]? = [], _roads: [String: Road] = [:]
         private var _asked: [String] = [], _dialled: [String] = [], _late: [@Sendable () -> Void] = []
@@ -113,7 +113,8 @@ final class WebProxyTests: XCTestCase {
                 let road = lock.withLock { () -> Road in _dialled.append("\(name) \(asked)"); return _roads[name] ?? .server }
                 let to = NWEndpoint.Port(rawValue: port) ?? .any
                 switch road {
-                case .server: return NWConnection(host: "127.0.0.1", port: to, using: .tcp)
+                case .server: return NWConnection(host: "127.0.0.1", port: to, using: .toTestServer)
+                case .samePort(let p): return NWConnection(host: "127.0.0.1", port: to, using: p)
                 case .refused: return NWConnection(host: "127.0.0.1", port: 1, using: .tcp)
                 case .silent: return NWConnection(host: "127.0.0.1", port: to, using: .tls)   // the server never says hello back
                 case .proxied(let p): return NWConnection(host: "proxied.test", port: 80, using: p)
@@ -139,7 +140,7 @@ final class WebProxyTests: XCTestCase {
     }
 
     private func client(_ at: WebProxy.Endpoint, host: NWEndpoint.Host = "127.0.0.1") -> Wire {
-        Wire(NWConnection(host: host, port: NWEndpoint.Port(rawValue: at.port) ?? .any, using: .tcp), queue)
+        Wire(NWConnection(host: host, port: NWEndpoint.Port(rawValue: at.port) ?? .any, using: .toTestServer), queue)
     }
     private func head(_ target: String, _ at: WebProxy.Endpoint, extra: String = "") -> String {
         let secret = Data("\(at.username):\(at.password)".utf8).base64EncodedString()
@@ -271,6 +272,37 @@ final class WebProxyTests: XCTestCase {
         let status = await ask("page.test:80", r)
         XCTAssertEqual(status, 502)
         XCTAssertEqual(other.world.asked, ["proxied.test"], "it did go through the other proxy")
+    }
+
+    /// #2873: what made every page opened at once fail in the tests: the system gave all dials one local port. Here two dials ask
+    /// for the same one; the second is over at once, not after the limit, and the first goes on.
+    func testADialWhoseLocalPortIsTakenGets502AndTheOtherGoesOn() async throws {
+        let r = try await rig(), spare = try await Server(queue), own = NWParameters.tcp
+        let port = spare.port
+        spare.listener.cancel()
+        try await until("the port is free") { spare.listener.state == .cancelled }
+        own.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any)
+        own.allowLocalEndpointReuse = true
+        r.world.road("198.51.100.1", .samePort(own))
+        let (c, s) = try await tunnel(r), start = ContinuousClock.now
+        let second = await ask("page.test:443", r)
+        XCTAssertEqual(second, 502)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        c.send("ping")
+        let ping = await s.text(4)
+        XCTAssertEqual(ping, "ping")
+    }
+
+    /// #2873: the parameters of a listener, used for a dial, give the fault above. No listener prefers no proxies.
+    func testNoDialHasTheParametersOfAListener() async throws {
+        let site = try WebTestServer()
+        defer { site.stop() }
+        let address = try XCTUnwrap(WebProxyAddress("198.51.100.1"))
+        let dials = [WebProxyParts.directConnection(address, 80), WebTestProxies(to: site).parts.dial(address, 80)]   // never started
+        XCTAssertEqual(dials.map { $0?.parameters.preferNoProxies }, [true, true])
+        let listener = try WebProxyParts.loopbackListener()
+        XCTAssertFalse(listener.parameters.preferNoProxies)
+        listener.cancel()
     }
 
     // MARK: who and what may ask
@@ -700,7 +732,7 @@ final class WebProxyTests: XCTestCase {
     /// Those without the password fill all the room there is, and a new connection takes that of the oldest of them;
     /// a tunnel is never the one that goes.
     func testManyWithoutThePasswordDoNotKeepAPageOut() async throws {
-        let r = try await rig { $0.all = 8; $0.head = 60; $0.linger = 60 }
+        let r = try await rig { $0.all = 8; $0.head = 60; $0.linger = 60; $0.exchange = 0.2 }
         let (c, s) = try await tunnel(r)
         let strangers = (0..<40).map { _ in client(r.at) }
         strangers.prefix(20).forEach { $0.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n") }
@@ -715,6 +747,49 @@ final class WebProxyTests: XCTestCase {
         XCTAssertEqual([one, two], ["one", "two"])
         XCTAssertLessThanOrEqual(r.proxy.openConnections, 8)
         strangers.forEach { $0.c.cancel() }
+    }
+
+    /// WebKit is about to send the password on it: a cut there could make macOS ask the person. A silent one goes instead, though
+    /// it is younger; with none left the new one is cut, and its block's port counts it for "incomplete".
+    func testAConnectionBetweenIts407AndThePasswordIsNotTheOneThatGoes() async throws {
+        let r = try await rig { $0.all = 2; $0.head = 60; $0.exchange = 60 }
+        let port = try await r.proxy.openPort { _ in }
+        let asked = client(port.at), silent = client(port.at)
+        asked.send("CONNECT page.test:443 HTTP/1.1\r\n\r\n")
+        let first = await asked.status()
+        XCTAssertEqual(first, 407)
+        try await until("both are there") { r.proxy.openConnections == 2 }
+        let c = client(port.at)
+        c.send(head("page.test:443", port.at))
+        let new = await c.status(), gone = await silent.rest()
+        XCTAssertEqual(new, 200)
+        XCTAssertEqual(gone, "")
+        XCTAssertEqual(port.refused, 0)
+        let third = client(port.at)
+        third.send(head("page.test:443", port.at))
+        let none = await third.status()
+        XCTAssertEqual(none, 0)
+        XCTAssertEqual(port.refused, 1)
+        asked.send(head("page.test:443", port.at))
+        let status = await asked.status()
+        XCTAssertEqual(status, 200)
+    }
+
+    /// Neither one that lets its time go by nor one that was refused after its 407 keeps the room.
+    func testA407KeepsTheRoomOnlyForAMoment() async throws {
+        let bare = "CONNECT page.test:443 HTTP/1.1\r\n\r\n"
+        let slow = try await rig { $0.all = 1; $0.head = 60; $0.exchange = 0.2 }, a = client(slow.at)
+        a.send(bare)
+        let first = await a.status()
+        try await pause(0.4)
+        let next = await ask("page.test:443", slow), end = await a.rest()
+        XCTAssertEqual([first, next], [407, 200])
+        XCTAssertEqual(end, "")
+        let wrong = try await rig { $0.all = 1; $0.linger = 60; $0.exchange = 60 }, b = client(wrong.at)
+        b.send(bare + bare)
+        let one = await b.status(), two = await b.status(), after = await ask("page.test:443", wrong)
+        XCTAssertEqual([one, two, after], [407, 403, 200])
+        b.c.cancel()
     }
 
     /// Neither the tunnel nor the one in line gives way to a third with the password: that one is cut.

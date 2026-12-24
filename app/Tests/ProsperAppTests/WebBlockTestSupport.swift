@@ -120,6 +120,17 @@ final class WebTestServer: @unchecked Sendable {
     }
 }
 
+extension NWParameters {
+    /// For a connection to a server of the test. Never plain `.tcp`: `WebTestServer` listens with that, and now and then the
+    /// system gives every connection with a listener's parameters the same local port; all but one then wait with EADDRINUSE,
+    /// which the proxy answers with 502 (#2873). The dial of the product differs from its listeners in the same way.
+    static var toTestServer: NWParameters {
+        let p = NWParameters.tcp
+        p.preferNoProxies = true
+        return p
+    }
+}
+
 /// What a WebBlocks of a row starts its own proxies from (#2832): every name leads to `site`, nothing is looked up.
 final class WebTestProxies: @unchecked Sendable {
     private let lock = NSLock()
@@ -143,7 +154,7 @@ final class WebTestProxies: @unchecked Sendable {
             lock.withLock { _listeners.append(l) }
             return l
         }, resolve: { _, done in done([WebProxyAddress("198.51.100.1")].compactMap { $0 }) }, own: { [] },
-        dial: { [site] _, _ in NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: site), using: .tcp) })
+        dial: { [site] _, _ in NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(integerLiteral: site), using: .toTestServer) })
     }
 }
 

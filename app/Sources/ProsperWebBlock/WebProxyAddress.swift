@@ -153,6 +153,8 @@ package struct WebProxyParts: Sendable {
     }
 
     /// The system may still fall back to its proxy ("prefer"), so the proxy also reads the establishment report.
+    /// Never the same parameters as a listener of this process: the system then gives many dials one local port at times, and
+    /// all but one fail with EADDRINUSE (#2873, measured on loopback). `preferNoProxies` is the difference.
     @Sendable package static func directConnection(_ a: WebProxyAddress, _ port: UInt16) -> NWConnection? {
         guard let host = a.host, let port = NWEndpoint.Port(rawValue: port) else { return nil }
         let p = tcp()

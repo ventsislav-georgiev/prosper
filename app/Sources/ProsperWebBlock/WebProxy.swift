@@ -25,6 +25,10 @@ package final class WebProxy: Sendable {
         /// `head` is for both heads of a connection, the one without the password and the one with it. `place`: the longest wait
         /// for one of the `connections`.
         package var head = 10.0, place = 15.0, lookup = 10.0, dial = 10.0, linger = 1.0
+        /// How long a connection that just got its 407 keeps its room when `all` are there. WebKit sends the password 0.2 ms later
+        /// (measured), and a cut in between could make macOS ask the person. Longer, and a program that only collects 407s
+        /// would keep a page out.
+        package var exchange = 1.0
         /// A tunnel without a byte for so long gives its place to a request in line, the longest silent one first. Otherwise one
         /// page with 300 requests that nobody answers holds all 256 (measured). With no line a silent tunnel has no limit.
         /// WebKit sends a GET that was cut again, up to three times measured, so a cut long poll comes back to the line and to
@@ -90,7 +94,7 @@ package final class WebProxyPort: Sendable {
 
     /// Nothing listens there any more, or soon: another program may get it.
     package var isOver: Bool { state.withLock { $0.isOver } }
-    /// The requests that waited for a place in vain (503).
+    /// The requests that waited for a place in vain (503) and the connections there was no room for.
     package var refused: Int { state.withLock { $0.refused } }
 
     /// Connections that came through it go on until WebKit or their limits end them: to cut one in the middle of its question
@@ -136,7 +140,8 @@ final class WebProxyCore: @unchecked Sendable {
     var authorization: String { "Basic " + Data("\(username):\(password)".utf8).base64EncodedString() }
     private(set) var peers: [ObjectIdentifier: WebProxyPeer] = [:]
     /// Every peer is in one of these. `spare`: no right password yet, or refused; oldest first, and the first to go when a new
-    /// connection needs the room, so a program without the password never keeps a page out. `waiting`: in line for a place.
+    /// connection needs the room, so a program without the password keeps a page out for `limits.exchange` at most.
+    /// `waiting`: in line for a place.
     private(set) var placed: Set<ObjectIdentifier> = []
     private var spare: [WebProxyPeer] = [], waiting: [WebProxyPeer] = []
     private let onDeath: @Sendable () -> Void
@@ -242,9 +247,10 @@ final class WebProxyCore: @unchecked Sendable {
     }
 
     private func accept(_ c: NWConnection, _ door: WebProxyPort?) {
-        if peers.count >= limits.all { spare.first?.close() }
+        if peers.count >= limits.all { spare.first { !$0.isInExchange }?.close() }
         guard !ended, peers.count < limits.all else {
             note("no room for a connection")
+            door?.refuses()
             return c.cancel()
         }
         let peer = WebProxyPeer(core: self, client: c, door: door)
@@ -325,6 +331,9 @@ final class WebProxyPeer: @unchecked Sendable {
     /// `asked`: it got its 407. `watching`: a read of the page's end is out since `waitForPlace()`. `open`: it is a tunnel.
     private var asked = false, watching = false
     private(set) var open = false
+    /// When it got its 407; nil once it is refused.
+    private var askedAt: DispatchTime?
+    var isInExchange: Bool { askedAt.map { $0 + core.limits.exchange > .now() } ?? false }
     /// `lastByte` counts from `oneEnded()` on, while `stuck` runs, and while others wait for a place.
     private var ending = false
     private(set) var lastByte = DispatchTime.now()
@@ -390,7 +399,7 @@ final class WebProxyPeer: @unchecked Sendable {
     /// WebKit asks without the password first, on every connection, and sends it on the same one when the 407 leaves it open
     /// (#2845). Only one 407 for each connection: a second one could make macOS ask the person.
     private func askForPassword() {
-        asked = true
+        asked = true; askedAt = .now()
         send(Data("HTTP/1.1 407 Refused\r\nProxy-Authenticate: Basic realm=\"web\"\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n".utf8), to: client) {
             $0.takeHead(over: false)
         }
@@ -547,6 +556,7 @@ final class WebProxyPeer: @unchecked Sendable {
     /// Answers and closes. It reads on for a moment first: closing with unread bytes would reset the answer away.
     func refuse(_ status: Int, _ kind: StaticString) {
         core.note(kind)
+        askedAt = nil
         server?.cancel(); server = nil
         request = nil
         _ = wait(core.limits.linger) { $0.close() }
