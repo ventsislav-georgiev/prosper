@@ -349,6 +349,22 @@ final class ControlSessionsBesideTests: XCTestCase {
 
     // MARK: - Undo
 
+    /// #2876: the person closed the pane: `ctl log` does not say that the undo did it.
+    @MainActor
+    func testTheUndoOfAPaneThatIsGoneIsRefused() throws {
+        try base.withPaneMenu(true) {
+            let (m, _) = model(["api"])
+            defer { m.close() }
+            let n = Notices()
+            try withSeams(m) {
+                let change = try XCTUnwrap(try beside("db", "api", n.changes).change)
+                m.closePane(try base.paneID(m, "db"))
+                XCTAssertFalse(LoggedUndo(change).run())
+                XCTAssertEqual(n.titles, ["db: pane not closed"])
+            }
+        }
+    }
+
     /// Undo closes the pane and nothing else, a one-pane layout staying a layout; a pane the person focused since hands
     /// the focus back. Nothing is said.
     @MainActor

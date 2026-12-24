@@ -29,6 +29,8 @@ final class EngineControlSessionsTests: XCTestCase {
         }
     }
 
+    @MainActor final class Refused { var count = 0 }
+
     /// A port that answers each session command with a change named after it and logs which member ran.
     final class FakePort: DCHControlPort, @unchecked Sendable {
         private let lock = NSLock()
@@ -311,6 +313,14 @@ final class EngineControlSessionsTests: XCTestCase {
         await MainActor.run { log.undos.first?() }
         while Array(argv(script).suffix(3)) != ["-m", "api", "Old"], Date() < undone { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(Array(argv(script).suffix(3)), ["-m", "api", "Old"], "undo renames back")
+        // #2876: dch fails now: each undo says so to the log that ran it, once dch has answered.
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: script)
+        let refused = await Refused()
+        await MainActor.run { for undo in log.undos { ControlChange.runUndo(undo) { refused.count += 1 } } }
+        let answered = Date().addingTimeInterval(10)
+        while await refused.count < 2, Date() < answered { try await Task.sleep(nanoseconds: 20_000_000) }
+        let count = await refused.count
+        XCTAssertEqual(count, 2)
         await e.stop()
     }
 

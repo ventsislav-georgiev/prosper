@@ -80,6 +80,31 @@ final class ControlLayoutsTests: XCTestCase {
         }
     }
 
+    /// #2876: the person deleted the layout an undo is about, or left only that one: the log does not say undone.
+    @MainActor
+    func testAnUndoWithoutItsLayoutIsRefused() throws {
+        try withModel { m in
+            let first = m.layout.id
+            let made = LoggedUndo(try ControlLayouts.new(args(["name": "Review"])))
+            let second = m.layout.id
+            let named = LoggedUndo(try ControlLayouts.rename(args(["id": second.uuidString, "name": "Docs"])))
+            let back = LoggedUndo(try ControlLayouts.switchTo(args(["id": first.uuidString])))
+            XCTAssertTrue(m.deleteLayout(second) == nil)
+            XCTAssertFalse(back.run())
+            XCTAssertFalse(named.run())
+            XCTAssertFalse(made.run())
+            XCTAssertEqual(m.layouts?.layouts.map(\.id), [first])
+
+            let only = LoggedUndo(try ControlLayouts.new([:])), present = ControlChanges.shared.present
+            defer { ControlChanges.shared.present = present }
+            var notices: [String] = []
+            ControlChanges.shared.present = { c, _, _ in notices.append(c.title) }
+            XCTAssertTrue(m.deleteLayout(first) == nil)
+            XCTAssertFalse(only.run(), "the only layout")
+            XCTAssertEqual(notices.count, 1)
+        }
+    }
+
     /// Delete: no undo, the last layout is refused; the 9-layout cap refuses new; the gate off refuses all.
     @MainActor
     func testDeleteCapAndGate() throws {

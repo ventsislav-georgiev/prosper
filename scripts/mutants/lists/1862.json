@@ -82,15 +82,15 @@
   {
    "name": "nav-undo-closes-form",
    "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
-   "old": "guard let m, !m.closed, m.newSession == nil else { return }",
+   "old": "guard let m, !m.closed, m.newSession == nil else { return ControlChange.undoRefused() }",
    "new": "guard let m, !m.closed else { return }",
    "expect": "killed"
   },
   {
    "name": "ccpool-undo-unchecked",
    "file": "app/Sources/ProsperEngine/Control/AgentPoolControl+Replies.swift",
-   "old": "guard let a = st.accounts[label], Bench(a) == after else { return }",
-   "new": "guard st.accounts[label] != nil else { return }",
+   "old": "guard let a = st.accounts[label], Bench(a) == after else { return false }",
+   "new": "guard st.accounts[label] != nil else { return false }",
    "expect": "killed"
   },
   {

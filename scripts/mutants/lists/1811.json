@@ -12,8 +12,8 @@
   {
    "name": "undo-keeps-new",
    "file": "app/Sources/ProsperApp/Control/ControlExtensions.swift",
-   "old": "try? reg.setEnabled(was, id: id)",
-   "new": "try? reg.setEnabled(on, id: id)",
+   "old": "do { try reg.setEnabled(was, id: id) }",
+   "new": "do { try reg.setEnabled(on, id: id) }",
    "expect": "killed"
   },
   {

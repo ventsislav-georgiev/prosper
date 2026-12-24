@@ -79,7 +79,7 @@ final class ControlClipboardTests: XCTestCase {
             let c = try ControlClipboard.put(text("agent text"))
             pb.clearContents()
             pb.setString("copied since", forType: .string)
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run())
             XCTAssertEqual(pb.string(forType: .string), "copied since")
             XCTAssertEqual(pb.pasteboardItems?.count, 1)
         }
@@ -91,7 +91,7 @@ final class ControlClipboardTests: XCTestCase {
             pb.clearContents()
             let c = try ControlClipboard.put(text("agent text"))
             XCTAssertEqual(pb.string(forType: .string), "agent text")
-            c.undo?()
+            XCTAssertTrue(LoggedUndo(c).run())
             XCTAssertEqual(pb.pasteboardItems?.count ?? 0, 0)
         }
     }

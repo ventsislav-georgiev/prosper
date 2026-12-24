@@ -71,6 +71,8 @@ import XCTest
         let terminal: InputRecorder
         var ids: [String] = []
         var page: WebBlockView
+        /// One more page of the test server.
+        let next: String
         var pageHasKeys: Bool { win.firstResponder === page }
     }
 
@@ -138,7 +140,7 @@ import XCTest
         let api = try XCTUnwrap(m.layout.order.first), web = try XCTUnwrap(m.layout.order.dropFirst(alone ? 0 : 1).first)
         m.focusPane(api)
         XCTAssertTrue(win.makeFirstResponder(terminal))
-        return Rig(m: m, win: win, host: host, api: api, web: web, terminal: terminal, ids: ids, page: page)
+        return Rig(m: m, win: win, host: host, api: api, web: web, terminal: terminal, ids: ids, page: page, next: site.url("/next"))
     }
 
     /// The agent's hands without an event monitor and without the person's mouse.
@@ -1482,6 +1484,71 @@ import XCTest
             XCTAssertEqual(r.m.layout.order.count, 1, "\(field)")
             try await stays(typed, r, "\(field)")
         }
+    }
+
+    /// #2876: the same for the pane of an agent's page, until the person types there no more.
+    func testAnAgentsPageWaitsForTheDrawersField() async throws {
+        for field in [PaneField.filter, .search] {
+            let r = try await alone(), typed = try await typeHello(in: field, r), before = (r.m.layout, r.m.layouts, r.m.selection)
+            let held = try await command("web.open", ["url": .string(r.next)])
+            XCTAssertEqual(held, ["shown": .bool(false), "reason": .string(ControlSessions.fieldOpen)], "\(field)")
+            XCTAssertEqual(r.m.layout, before.0, "\(field)")
+            XCTAssertTrue(r.m.layouts == before.1, "\(field)")
+            XCTAssertEqual(r.m.selection, before.2, "\(field)")
+            XCTAssertTrue(AgentWebPages.shared.pages.isEmpty, "\(field)")
+            try await stays(typed, r, "\(field)")
+            XCTAssertTrue(r.win.makeFirstResponder(r.terminal))
+            let open = try await command("web.open", ["url": .string(r.next)])
+            XCTAssertEqual(open["shown"], .bool(true), "\(field): \(open)")
+            XCTAssertEqual(r.m.shownPanes.count, 2, "\(field)")
+        }
+    }
+
+    /// The pane is there: nothing moves, so nothing holds the page back.
+    func testAnAgentsPageInAPaneOnScreenLeavesTheDrawersField() async throws {
+        let r = try await rig()
+        r.m.store?.sessions = [base.session("api", .idle, agent: "claude"), base.session("db", .idle, agent: "claude")]
+        let there = await until { r.host.layoutSubtreeIfNeeded(); return XrayTarget.of(r.m.selectedRow) != nil }
+        XCTAssertTrue(there)
+        let typed = try await typeHello(in: .search, r), order = r.m.layout.order
+        let open = try await command("web.open", ["url": .string(r.next)])
+        XCTAssertEqual(open["shown"], .bool(true), "\(open)")
+        XCTAssertEqual(r.m.layout.order, order)
+        XCTAssertEqual(AgentWebPages.shared.pages[base.paneKey("api")]?.tabs.count, 2)
+        try await stays(typed, r, "a second tab")
+    }
+
+    /// The person's own Open Browser Pane, by the menu and by the key, although they type in the drawer.
+    func testThePersonsBrowserPaneOpensOverTheDrawersField() async throws {
+        let opens: [(String, @MainActor (AgentWindowModel) -> Void)] = [
+            ("menu", { AgentWindowControls.runPane(.web, pane: $0.layout.focused, in: $0) }),
+            ("key", { AgentWebPages.shared.openAddress(in: $0) }),
+        ]
+        for (name, open) in opens {
+            let r = try await alone()
+            _ = try await typeHello(in: .search, r)
+            XCTAssertTrue(r.m.secondPaneEndsTyping, name)
+            open(r.m)
+            XCTAssertEqual(r.m.layout.order.count, 2, name)
+            XCTAssertTrue(AgentWebPages.shared.drafts[base.paneKey("api")] != nil, name)
+        }
+    }
+
+    /// The address the person sent lands after they moved to another layout and typed in the drawer there: it is still their page.
+    func testThePersonsAddressOpensOverTheDrawersField() async throws {
+        let r = try await alone(), key = base.paneKey("api")
+        AgentWindowControls.runPane(.web, pane: r.m.layout.focused, in: r.m)
+        let draft = try XCTUnwrap(AgentWebPages.shared.drafts[key]?.id)
+        XCTAssertTrue(r.m.newLayout() == nil)
+        r.m.select(.live(key))
+        let there = await until { r.host.layoutSubtreeIfNeeded(); return r.m.shownPanes.count == 1 && XrayTarget.of(r.m.selectedRow) != nil }
+        XCTAssertTrue(there)
+        _ = try await typeHello(in: .search, r)
+        XCTAssertTrue(r.m.secondPaneEndsTyping)
+        AgentWebPages.shared.submit(r.next, in: draft)
+        let placed = await until { AgentWebPages.shared.pages[key]?.tabs.count == 1 }
+        XCTAssertTrue(placed, "\(AgentWebPages.shared.drafts[key]?.said ?? "nothing said")")
+        XCTAssertEqual(r.m.shownPanes.count, 2)
     }
 
     /// Nobody types in a window that is not on screen: the agent goes on, and the name typed so far is lost.

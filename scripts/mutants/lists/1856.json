@@ -19,7 +19,7 @@
   {
    "name": "pin-undo-state",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
-   "old": ", back.pinned == pinned else { return }",
+   "old": ", back.pinned == pinned else { return ControlChange.undoRefused() }",
    "new": " else { return }",
    "expect": "killed"
   },
@@ -96,7 +96,7 @@
   {
    "name": "m168_unguarded",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
-   "old": "guard EngineSettings.current.agentIslandSessionGroups == list else { return }",
+   "old": "guard EngineSettings.current.agentIslandSessionGroups == list else { return ControlChange.undoRefused() }",
    "new": "guard true else { return }",
    "expect": "killed"
   },

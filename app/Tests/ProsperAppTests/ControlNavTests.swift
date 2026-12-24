@@ -122,7 +122,7 @@ final class ControlNavTests: XCTestCase {
             XCTAssertEqual(focusedName(m), "api-qa")
             XCTAssertNotEqual(m.layout.focused, pane)
             st.sessions = [base.session("api-qa", .idle), base.session("web", .idle)]
-            c.undo?()
+            XCTAssertTrue(LoggedUndo(c).run(), "the focus is back")
             XCTAssertEqual(m.layout.id, a.id)
             XCTAssertEqual(m.layout.focused, pane, "undo puts the focused pane back without the row's select")
         }
@@ -136,11 +136,12 @@ final class ControlNavTests: XCTestCase {
             XCTAssertEqual(focusedName(m), "api-qa")
             m.openNewSession()
             XCTAssertTrue(m.newSession != nil, "the form is open")
-            c.undo?()
+            let logged = LoggedUndo(c)
+            XCTAssertFalse(logged.run())
             XCTAssertTrue(m.newSession != nil, "the form stays open")
             XCTAssertEqual(focusedName(m), "api-qa", "nothing moved")
             m.cancelNewSession()
-            c.undo?()
+            XCTAssertTrue(logged.run())
             XCTAssertEqual(focusedName(m), "api", "with the form gone the undo works")
         }
     }
@@ -283,7 +284,7 @@ final class ControlNavTests: XCTestCase {
             XCTAssertEqual(m.layout.focused, pane)
             XCTAssertEqual(focusedName(m), "web", "the person's drop")
             XCTAssertTrue(m.wouldRetargetFocusedPane(before), "the restore would retarget the focused pane")
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run(), "nothing moved")
             XCTAssertEqual(m.layout.id, a.id)
             XCTAssertEqual(m.layout.focused, pane)
             XCTAssertEqual(focusedName(m), "web", "the undo never retargets the focused pane")

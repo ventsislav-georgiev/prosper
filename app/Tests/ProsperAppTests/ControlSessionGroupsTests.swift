@@ -168,7 +168,7 @@ final class ControlSessionGroupsTests: XCTestCase {
             let c = try ControlSessionGroups.set(groups(group("Docs", "doc")))
             let later = [SessionGroup(id: "b", name: "Web", pattern: "web")]
             Preferences.agentIslandSessionGroups = later
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run())
             XCTAssertEqual(Preferences.agentIslandSessionGroups, later)
             XCTAssertEqual(stored.count, 1, "the call's own store only")
         }
@@ -293,10 +293,11 @@ final class ControlSessionGroupsTests: XCTestCase {
             XCTAssertEqual(pinned, ["api"])
             XCTAssertEqual(c.verb, "pinned")
             // The record is not pinned yet (dch runs off main): an undo now finds it as it was and does nothing.
-            c.undo?()
+            let logged = LoggedUndo(c)
+            XCTAssertFalse(logged.run())
             XCTAssertEqual(pinned, ["api"])
             st.history[0].pinned = true
-            c.undo?()
+            XCTAssertTrue(logged.run(), "a refused undo can run again")
             XCTAssertEqual(pinned, ["api", "api"])
             let u = try ControlSessionGroups.pin(["id": .string("web")], pinned: false)
             XCTAssertEqual(pinned.last, "web")

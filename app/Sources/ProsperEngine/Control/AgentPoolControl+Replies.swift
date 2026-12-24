@@ -191,13 +191,15 @@ extension AgentPoolControlCommands {
     @MainActor
     private static func undo(_ m: AgentPoolPaneModel, _ label: String, _ b: Bench, after: Bench?) -> @MainActor () -> Void {
         { [weak m] in
-            guard let m else { return }
-            m.store.mutate { st in
-                guard let a = st.accounts[label], Bench(a) == after else { return }
+            guard let m else { return ControlChange.undoRefused() }
+            let back = m.store.mutate { st -> Bool in
+                guard let a = st.accounts[label], Bench(a) == after else { return false }
                 st.accounts[label]?.cooldown = b.cooldown
                 st.accounts[label]?.held = b.held
                 st.accounts[label]?.refused = b.refused
+                return true
             }
+            if !back { ControlChange.undoRefused() }
             m.objectWillChange.send()
         }
     }

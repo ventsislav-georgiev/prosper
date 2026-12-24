@@ -12,7 +12,7 @@
   {
    "name": "undoskip",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "guard let before, let m, !retargetsKeys(m, before) else { return }",
+   "old": "guard let before, let m, !retargetsKeys(m, before) else { return ControlChange.undoRefused() }",
    "new": "guard let before, let m else { return }",
    "expect": "killed"
   },

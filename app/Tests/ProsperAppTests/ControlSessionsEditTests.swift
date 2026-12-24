@@ -63,6 +63,11 @@ final class ControlSessionsEditTests: XCTestCase {
             XCTAssertEqual(calls.last, "web=site")
             byTitle.undo?()
             XCTAssertEqual(calls.last, "web=", "no alias before: cleared")
+            ControlSessionsEdit.rename = { _, _ in false }
+            XCTAssertFalse(LoggedUndo(byTitle).run(), "dch did not take it")
+            st.sessions = []
+            ControlSessionsEdit.rename = { _, _ in true }
+            XCTAssertFalse(LoggedUndo(byTitle).run(), "the session is gone")
         }
     }
 
@@ -118,8 +123,12 @@ final class ControlSessionsEditTests: XCTestCase {
             XCTAssertEqual(calls.last, "api /model opus")
             let effort = try ControlSessionsEdit.switchSession(args(["name": "api", "effort": "low"]), model: false)
             XCTAssertEqual(calls.last, "api /effort low")
-            effort.undo?()
+            XCTAssertTrue(LoggedUndo(effort).run())
             XCTAssertEqual(calls.last, "api /effort high")
+            let take = ControlSessionsEdit.switchTo
+            ControlSessionsEdit.switchTo = { _, _, _ in "busy" }
+            XCTAssertFalse(LoggedUndo(effort).run())
+            ControlSessionsEdit.switchTo = take
             let unknown = try ControlSessionsEdit.switchSession(args(["name": "web", "effort": "max"]), model: false)
             XCTAssertTrue(unknown.undo == nil, "the row never showed an effort: no inverse")
             XCTAssertEqual(calls.count, 5)

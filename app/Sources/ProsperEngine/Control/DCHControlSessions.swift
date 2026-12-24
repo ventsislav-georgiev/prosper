@@ -215,7 +215,8 @@ extension EngineDCHControlPort {
         guard started else { throw ControlError("dch did not start \(name)") }
         let row = SessionRow(AgentSession(key: AgentSessionKey(dir: acts.dir, name: name), alias: "", activity: 0, state: .idle, agents: 0))
         return ControlChange(summary: name, result: .string(name), verb: "started", object: name, undo: {
-            Task.detached(priority: .userInitiated) { _ = acts.stop(session: row) }
+            let refused = ControlChange.undoRefused
+            Task.detached(priority: .userInitiated) { if acts.stop(session: row) != true { await refused() } }
         }, target: name)
     }
 
@@ -297,7 +298,8 @@ extension EngineDCHControlPort {
         let failure = await Task.detached(priority: .userInitiated) { backend.rename(key, alias: to) }.value
         if let failure { throw ControlError(failure) }
         return ControlChange(summary: "\(s.title) to \(to)", result: .string(s.name), verb: "renamed to \(to)", object: s.title, undo: {
-            Task.detached(priority: .userInitiated) { _ = backend.rename(key, alias: old) }
+            let refused = ControlChange.undoRefused
+            Task.detached(priority: .userInitiated) { if backend.rename(key, alias: old) != nil { await refused() } }
         })
     }
 

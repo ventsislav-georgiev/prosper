@@ -55,12 +55,16 @@ enum ControlClipboard {
         ignoreHistory(written)
         return ControlChange(summary: OutsideText.shown(text, max: summaryMax), verb: "copied to the clipboard",
                              object: "\u{201C}\(OutsideText.shown(text, max: 40))\u{201D}",
-                             undo: { restore(previous, to: pb, ifChangeCount: written) })
+                             undo: { if !restore(previous, to: pb, ifChangeCount: written) { ControlChange.undoRefused() } })
     }
 
     /// Puts the saved clip back, and keeps that change out of the history (it is the person's clip, already there).
-    private static func restore(_ saved: Pasteboard.SavedClip, to pb: NSPasteboard, ifChangeCount written: Int) {
-        if Pasteboard.restore(saved, to: pb, ifChangeCount: written) { ignoreHistory(pb.changeCount) }
+    /// False: something was copied since, and it stays.
+    @discardableResult
+    private static func restore(_ saved: Pasteboard.SavedClip, to pb: NSPasteboard, ifChangeCount written: Int) -> Bool {
+        guard Pasteboard.restore(saved, to: pb, ifChangeCount: written) else { return false }
+        ignoreHistory(pb.changeCount)
+        return true
     }
 }
 

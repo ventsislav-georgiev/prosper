@@ -27,8 +27,8 @@
   {
    "name": "rename_undo_wrong",
    "file": "app/Sources/ProsperApp/Control/ControlLayouts.swift",
-   "old": "m?.renameLayout(r.id, to: old)",
-   "new": "m?.renameLayout(r.id, to: nil)",
+   "old": "m.renameLayout(r.id, to: old)",
+   "new": "m.renameLayout(r.id, to: nil)",
    "expect": "killed"
   }
  ],

@@ -29,7 +29,8 @@ enum ControlNav {
         var title = "a session"
         if case .live(let k)? = m.selection, let s = m.store?.sessions.first(where: { $0.key == k }) { title = s.title }
         return ControlChange(summary: "jump to \(title)", result: .string(title), verb: "shown", object: title, undo: { [weak m] in
-            guard let m, !m.closed, m.newSession == nil else { return }
+            guard let m, !m.closed, m.newSession == nil else { return ControlChange.undoRefused() }
+            let was = (m.layout, m.selection)
             m.keepingKeys {
                 if m.layout.id != layout {
                     guard m.switchLayout(layout, focus: pane) == nil else { return }
@@ -43,6 +44,7 @@ enum ControlNav {
                     m.select(selection)
                 }
             }
+            if m.layout == was.0, m.selection == was.1 { ControlChange.undoRefused() }
         })
     }
 }

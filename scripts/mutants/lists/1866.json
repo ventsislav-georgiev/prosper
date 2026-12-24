@@ -152,7 +152,7 @@
   {
    "name": "undo_declined",
    "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
-   "old": "guard KitPaneModel.line(await Task.detached { await rt.remove(ext) }.value) == \"done\" else { return }",
+   "old": "guard KitPaneModel.line(await Task.detached { await rt.remove(ext) }.value) == \"done\" else { return refused() }",
    "new": "_ = await Task.detached { await rt.remove(ext) }.value",
    "expect": "killed"
   }

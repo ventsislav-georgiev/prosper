@@ -830,10 +830,14 @@ private extension ControlReply {
         _ = try await r.open("/two", ["block": one])
         XCTAssertEqual(r.log.lines.first, "web.open opened: web page http://127.0.0.1:\(r.server.port) by title of api")
         XCTAssertEqual(r.log.undos.map { $0 != nil }, [true, true, false], "the third made no block")
-        r.log.undos.first??()
+        var refused = 0
+        @MainActor func undo(_ u: (@MainActor () -> Void)??) { ControlChange.runUndo { u??() } refused: { refused += 1 } }
+        undo(r.log.undos.first)
         XCTAssertEqual(r.blocks.ids, [two])
-        r.log.undos.first??()
+        XCTAssertEqual(refused, 0)
+        undo(r.log.undos.first)
         XCTAssertEqual(r.host.removed, [one], "once")
+        XCTAssertEqual(refused, 1, "#2876: nothing was undone")
 
         // A failed load, then the same block again: the old Undo is not for the new page.
         r.blocks.loadLimit = .milliseconds(500)
@@ -841,8 +845,9 @@ private extension ControlReply {
         let three = r.id(), old = r.log.undos.last
         r.blocks.loadLimit = .seconds(20)
         _ = try await r.open("/two", ["block": three])
-        old??()
+        undo(old)
         XCTAssertEqual(r.blocks.ids, [two, three])
+        XCTAssertEqual(refused, 2)
         r.log.undos.last??()
         XCTAssertEqual(r.blocks.ids, [two])
         XCTAssertEqual(r.host.removed, [one, three])

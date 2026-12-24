@@ -209,7 +209,8 @@ extension WebBlockHost {
         var undo: (@MainActor () -> Void)?
         if owner.isUnrecorded {
             undo = { [weak self, weak owner] in
-                if let self, let owner, owner.life == life { self.end(owner.id) }
+                guard let self, let owner, owner.life == life else { return ControlChange.undoRefused() }   // #2876
+                self.end(owner.id)
             }
         }
         owner.isUnrecorded = false

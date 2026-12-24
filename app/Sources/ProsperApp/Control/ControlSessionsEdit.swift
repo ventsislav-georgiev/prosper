@@ -35,8 +35,7 @@ enum ControlSessionsEdit {
         guard AgentIsland.renameArgs(s.name, to, current: old) != nil else { throw ControlError("\(s.title) is already named \(to)") }
         guard rename(s, to) else { throw ControlError(st.actions[key] ?? "\(s.title) can't be renamed now: dch is unavailable or the session is busy") }
         return ControlChange(summary: "\(s.title) to \(to)", result: .string(s.name), verb: "renamed to \(to)", object: s.title, undo: {
-            guard let live = st.sessions.first(where: { $0.key == key }) else { return }
-            _ = rename(live, old)
+            guard let live = st.sessions.first(where: { $0.key == key }), rename(live, old) else { return ControlChange.undoRefused() }
         })
     }
 
@@ -74,8 +73,9 @@ enum ControlSessionsEdit {
         var undo: (@MainActor () -> Void)?
         if let back {
             undo = { [weak m] in
-                guard let m, let live = m.store?.sessions.first(where: { $0.key == s.key }) else { return }
-                _ = switchTo(m, back, live)
+                guard let m, let live = m.store?.sessions.first(where: { $0.key == s.key }), switchTo(m, back, live) == nil else {
+                    return ControlChange.undoRefused()
+                }
             }
         }
         return ControlChange(summary: "\(s.title) \(key) \(value)", result: .string(value), verb: "switched to \(key) \(value)", object: s.title, undo: undo)

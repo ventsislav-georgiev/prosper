@@ -18,7 +18,7 @@
      "old": "if !strict, known?.strict ??", "new": "if !strict, known.map({ $0.strict && $0.life == 0 }) ??",
      "expect": "killed", "filter": "WebCommandsTests/testOnlyThePersonTurnsStrictOff", "note": "a command turns strict off"},
     {"name": "m6_an_old_undo_closes_the_new_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "if let self, let owner, owner.life == life {", "new": "if let self, let owner, owner.life >= life {",
+     "old": "guard let self, let owner, owner.life == life else", "new": "guard let self, let owner, owner.life >= life else",
      "expect": "killed", "filter": "WebCommandsTests/testUndoClosesTheBlockItsOpenMadeAndNoOther", "note": "undo is for its own block"},
     {"name": "m7_an_open_does_not_stop_the_text", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        owner.running?.stop()\n        owner.running = run\n", "new": "        if owner.running == nil { owner.running = run }\n",

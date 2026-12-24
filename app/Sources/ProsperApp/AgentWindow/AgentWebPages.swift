@@ -217,7 +217,7 @@ import ProsperWebBlock
         guard let key = key(of: id) ?? live(session)?.key else { return .notShown(reason: Refusal.besideNotShown.rawValue) }
         guard let m = ControlSessions.model(), ControlSessions.windowOpen() else { return .notShown(reason: Refusal.windowClosed.rawValue) }
         let before = Set(m.layout.order)
-        switch m.openWebPane(of: key) {
+        switch m.openWebPane(of: key, byAgent: Self.persons == nil) {
         case .failure(let why): return .notShown(reason: why.rawValue)
         case .success(let made): if let made { opened[key] = (made, before) }
         }
@@ -611,6 +611,7 @@ extension AgentWindowModel.BesideRefusal {
         case .paneCap: PaneRefusal.cap.notice ?? ""
         case .noRoom: PaneRefusal.noRoom.notice ?? ""
         case .layoutCap: PaneRefusal.layoutCap.notice ?? ""
+        case .fieldOpen: "A field in Agent Sessions has the keyboard, and the browser pane would close it. Finish there first, then open the browser pane."
         }
     }
 }

@@ -52,7 +52,7 @@ final class ControlAgentPoolHoldTests: XCTestCase {
         XCTAssertEqual(held.result, .string("alpha"))
         XCTAssertEqual(r.model.rows.first { $0.label == "alpha" }?.state, .held(until: Int(t0) + 7200))
         XCTAssertEqual(r.model.rows.first { $0.label == "bravo" }?.state, .ready, "only the named account")
-        held.undo?()
+        XCTAssertTrue(LoggedUndo(held).run())
         XCTAssertEqual(r.model.rows.first { $0.label == "alpha" }?.state, .ready, "undo of hold releases")
         XCTAssertEqual(r.store.snapshot.accounts["alpha"]?.held, nil)
 
@@ -79,7 +79,7 @@ final class ControlAgentPoolHoldTests: XCTestCase {
         let r = try rig()
         let held = try AgentPoolControl.hold(label: "alpha", hours: 2)
         r.model.hold("alpha", hours: 5)
-        held.undo?()
+        XCTAssertFalse(LoggedUndo(held).run())
         XCTAssertEqual(r.model.rows.first { $0.label == "alpha" }?.state, .held(until: Int(t0) + 5 * 3600), "the later hold is kept")
 
         _ = try AgentPoolControl.hold(label: "bravo", hours: 1)

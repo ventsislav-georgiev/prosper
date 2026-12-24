@@ -124,14 +124,14 @@
   {
    "name": "U1",
    "file": "app/Sources/ProsperApp/Control/ControlSnippets.swift",
-   "old": "            guard storeAll().first(where: { $0.name == name }) == saved else { return }",
+   "old": "            guard storeAll().first(where: { $0.name == name }) == saved else { return ControlChange.undoRefused() }",
    "new": "            guard true else { return }",
    "expect": "killed"
   },
   {
    "name": "U2",
    "file": "app/Sources/ProsperApp/Control/ControlSnippets.swift",
-   "old": "            guard !storeAll().contains(where: { $0.name == old.name }) else { return }",
+   "old": "            guard !storeAll().contains(where: { $0.name == old.name }) else { return ControlChange.undoRefused() }",
    "new": "            guard true else { return }",
    "expect": "killed"
   },

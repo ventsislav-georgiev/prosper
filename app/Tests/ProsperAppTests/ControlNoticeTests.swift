@@ -76,6 +76,48 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertEqual(reg.changes.undo(1), false)
     }
 
+    /// #2876: an undo that changed nothing is not undone in `ctl log`, and can run again until it did its work.
+    func testARefusedUndoIsNotUndoneAndCanRunAgain() async {
+        var reg = registry()
+        let refuses = Count(), runs = Count()
+        refuses.n = 1
+        reg.register(.change(name: "fire", summary: "fire it") { _, _ in
+            ControlChange(summary: "fired it") {
+                runs.n += 1
+                if refuses.n > 0 { ControlChange.undoRefused() }
+            }
+        })
+        _ = await call(reg, #"{"cmd":"fire"}"#)
+        XCTAssertFalse(reg.changes.undo(1))
+        var log = await logChanges(reg)
+        XCTAssertEqual(log.last?["undone"], .bool(false))
+        XCTAssertEqual(log.last?["undoable"], .bool(true))
+        refuses.n = 0
+        XCTAssertTrue(reg.changes.undo(1))
+        log = await logChanges(reg)
+        XCTAssertEqual(log.last?["undone"], .bool(true))
+        XCTAssertFalse(reg.changes.undo(1), "done once")
+        XCTAssertEqual(runs.n, 2)
+    }
+
+    /// #2876: a refusal that comes later is its own change's, also after another undo ran and after its line left the log.
+    func testALateRefusalIsOfItsOwnChange() {
+        let changes = ControlChanges()
+        changes.present = { _, _, _ in }
+        var late: [@MainActor () -> Void] = []
+        for i in 1...2 { changes.record(command: "c", summary: "change \(i)") { late.append(ControlChange.undoRefused) } }
+        XCTAssertTrue(changes.undo(1))
+        XCTAssertTrue(changes.undo(2))
+        late.first?()
+        XCTAssertEqual(changes.entries.map(\.undone), [false, true])
+        XCTAssertTrue(changes.undo(1), "again")
+        for i in 0..<ControlChanges.capacity { changes.record(command: "c", summary: "later \(i)") }
+        late.last?()
+        XCTAssertFalse(changes.undo(1), "out of the log: no undo is kept")
+        ControlChange.undoRefused()   // outside a run: of no change
+        XCTAssertFalse(changes.entries.contains(where: \.undone))
+    }
+
     func testAChangeWithNoInverseHasNoUndoAndTheLogSaysNotUndoable() async {
         var reg = registry()
         reg.register(.change(name: "fire", summary: "fire it") { _, _ in ControlChange(summary: "fired it", verb: "ran") })
@@ -638,6 +680,25 @@ final class ControlNoticeTests: XCTestCase {
         st.show(ControlNoticeContent(symbol: nil, title: "title", body: "message"), undo: nil, session: nil)
         let two = st.notices.last
         XCTAssertTrue(hit(two, \.messageFrame) === two?.bodyView, "the message's centre: the Body")
+    }
+}
+
+/// #2876: a change in a log of its own, for a row that asks whether its undo refused.
+@MainActor struct LoggedUndo {
+    let log = ControlChanges()
+    private let id: Int
+
+    init(_ change: ControlChange) {
+        log.present = { _, _, _ in }
+        log.record(command: "row", change: change, sender: nil)
+        id = log.entries.last?.id ?? -1
+    }
+
+    /// False: refused. The log says the same.
+    func run(line: UInt = #line) -> Bool {
+        let done = log.undo(id)
+        XCTAssertEqual(log.entries.last?.undone, done, "the log", line: line)
+        return done
     }
 }
 

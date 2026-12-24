@@ -331,11 +331,12 @@ enum ControlKits {
             var undo: (@MainActor () -> Void)?
             if done.first {
                 undo = { @MainActor in
+                    let refused = ControlChange.undoRefused
                     lastUndo = Task { @MainActor in
                         // the person's Undo click: the pane's path, the sheet asks
                         if let rt = o.runtime(for: id), let ext = o.record(id)?.loaded {
                             // a declined sheet (or a failed Remove) keeps the kit applied: installed and trusted as it is (F8)
-                            guard KitPaneModel.line(await Task.detached { await rt.remove(ext) }.value) == "done" else { return }
+                            guard KitPaneModel.line(await Task.detached { await rt.remove(ext) }.value) == "done" else { return refused() }
                         }
                         await putBack()
                     }

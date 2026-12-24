@@ -26,8 +26,8 @@
   {
    "name": "rename-undo-old",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsEdit.swift",
-   "old": "_ = rename(live, old)",
-   "new": "_ = rename(live, to)",
+   "old": "rename(live, old) else",
+   "new": "rename(live, to) else",
    "expect": "killed"
   },
   {

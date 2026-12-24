@@ -168,7 +168,11 @@ final class ControlSessionsTests: XCTestCase {
             let ch = try ControlSessions.focus(args(["name": "web"]))
             XCTAssertEqual(m.selection, .live(base.paneKey("web")))
             XCTAssertFalse(m.terminal.focusPending, "#1846 n133: selected, the keys not moved into its terminal")
-            ch.undo?()
+            st.sessions = [base.session("web", .idle)]
+            let logged = LoggedUndo(ch)
+            XCTAssertFalse(logged.run(), "api does not run any more")
+            st.sessions = [base.session("api", .idle), base.session("web", .idle)]
+            XCTAssertTrue(logged.run())
             XCTAssertEqual(m.selection, .live(base.paneKey("api")))
         }
         try withSeams { refused(try ControlSessions.focus(args(["name": "web"])), ControlSessions.islandOff) }
@@ -315,7 +319,7 @@ final class ControlSessionsTests: XCTestCase {
             base.paneFocusSettle(host) { win.firstResponder === webView }
             XCTAssertTrue(win.firstResponder === webView, "the keys in web's terminal")
             XCTAssertTrue(m.wouldRetargetFocusedPane(before), "the restore would retarget the focused pane")
-            ch.undo?()
+            XCTAssertFalse(LoggedUndo(ch).run())
             base.paneFocusDrain(host)
             XCTAssertEqual(focusedName(m), "web", "the undo leaves the pane under the keys")
             XCTAssertTrue(win.firstResponder === webView, "the keys stay in web's terminal")
@@ -409,10 +413,15 @@ final class ControlSessionsTests: XCTestCase {
                 m.cancelNewSession()
                 var stopped: [String] = []
                 m.stopSession = { stopped.append($0.name); return true }
-                ch.undo?()
+                let logged = LoggedUndo(ch)
+                XCTAssertFalse(logged.run())
                 XCTAssertEqual(stopped, [], "not listed yet: nothing to stop")
                 st.sessions = [base.session("api", .idle)]
-                ch.undo?()
+                let stop = m.stopSession
+                m.stopSession = { _ in false }
+                XCTAssertFalse(logged.run(), "the session is busy")
+                m.stopSession = stop
+                XCTAssertTrue(logged.run())
                 XCTAssertEqual(stopped, ["api"])
                 // #1809 (a): a draft the person kept after Cancel survives an agent's sessions.new and its start's answer.
                 m.openNewSession()

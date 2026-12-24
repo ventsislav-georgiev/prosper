@@ -388,6 +388,7 @@ final class ControlKitsTests: XCTestCase {
         await ControlKits.lastUndo?.value
         XCTAssertFalse(claudeMD(e).contains(live), "what it applied is removed")
         XCTAssertTrue(reg.record(id: Self.ext) == nil, "and the extension it installed is uninstalled")
+        XCTAssertEqual(r.changes.entries.last?.undone, true)
     }
 
     /// F8: the Undo's Remove asks the person's sheet; declined, the kit stays applied, installed and trusted.
@@ -404,6 +405,7 @@ final class ControlKitsTests: XCTestCase {
         XCTAssertEqual(e.consent.seen.count, 1, "the person's sheet was asked")
         XCTAssertTrue(claudeMD(e).contains(live), "declined: still applied")
         XCTAssertEqual(reg.record(id: Self.ext)?.trusted, true, "and still installed and trusted")
+        XCTAssertEqual(r.changes.entries.last?.undone, false, "said after the click, once the sheet was answered")
     }
 
     // MARK: #1866 follow-up: the candidate checked before the install (n185), quiet (n186), refused runs (n187), caps (n188)

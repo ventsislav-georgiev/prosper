@@ -3317,6 +3317,8 @@ final class AgentWindowModel: ObservableObject {
         case paneCap = "pane-cap"
         case noRoom = "no-room"
         case layoutCap = "layout-cap"
+        /// #2876: an agent's pane would take the field the person types in. In the words of every other command that holds back.
+        case fieldOpen = "the person uses something in Agent Sessions that this change would close: try again when they are done"
     }
 
     /// #2789: the pane `openBeside` made, for its undo. `view`: it was made from the single-pane view, so the layout is the
@@ -3337,8 +3339,9 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #2848: `key`'s browser pane beside the pane that shows the session itself, by openBeside's own rules and refusals.
-    func openWebPane(of key: AgentSessionKey) -> Result<BesidePane?, BesideRefusal> {
-        openPane(.web(dir: key.dir, name: key.name), beside: layout.pane(showing: target(.live(key))))
+    /// `byAgent`: #2876: no new pane while it would take the field the person types in.
+    func openWebPane(of key: AgentSessionKey, byAgent: Bool = false) -> Result<BesidePane?, BesideRefusal> {
+        openPane(.web(dir: key.dir, name: key.name), beside: layout.pane(showing: target(.live(key))), byAgent: byAgent)
     }
 
     /// #2853: why the person's browser pane did not open, over `pane`, where they clicked.
@@ -3347,7 +3350,7 @@ final class AgentWindowModel: ObservableObject {
         paneRefusal = .web(words)
     }
 
-    private func openPane(_ t: PaneTarget, beside other: UUID?) -> Result<BesidePane?, BesideRefusal> {
+    private func openPane(_ t: PaneTarget, beside other: UUID?, byAgent: Bool = false) -> Result<BesidePane?, BesideRefusal> {
         guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
         guard !closed else { return .failure(.windowClosed) }
         guard newSession == nil else { return .failure(.formOpen) }
@@ -3355,6 +3358,7 @@ final class AgentWindowModel: ObservableObject {
         // In the layout but not drawn: the window is too small for its panes (3.4), so there is no room for it.
         if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
         guard let host = other else { return .failure(.besideNotShown) }
+        if byAgent, secondPaneEndsTyping { return .failure(.fieldOpen) }
         switch layout.beside(host, target: t, minimum: paneMinimum, in: CGRect(origin: .zero, size: paneArea.size)) {
         case .failure(.cap): return .failure(.paneCap)
         case .failure: return .failure(.noRoom)   // the pane exists and the target is in none: only the room is left

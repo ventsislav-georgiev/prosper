@@ -129,7 +129,7 @@ enum ControlSnippets {
         guard let saved = storeAll().first(where: { $0.name == name }), saved.text == text else { throw ControlError("the snippet store did not save it") }
         return ControlChange(summary: old == nil ? "new snippet \(name)" : "replaced snippet \(name)", result: .string(name),
                              verb: "saved", object: "Snippet \(name)", undo: {
-            guard storeAll().first(where: { $0.name == name }) == saved else { return }   // edited since: theirs stays
+            guard storeAll().first(where: { $0.name == name }) == saved else { return ControlChange.undoRefused() }   // edited since: theirs stays
             if let old { storeSave(old) } else { storeRemove(name) }
         })
     }
@@ -145,7 +145,7 @@ enum ControlSnippets {
         storeRemove(old.name)
         guard storeAll().first(where: { $0.name == old.name }) == nil else { throw ControlError("the snippet store did not remove it") }
         return ControlChange(summary: old.name, result: .string(old.name), verb: "removed", object: "Snippet \(old.name)", undo: {
-            guard !storeAll().contains(where: { $0.name == old.name }) else { return }   // re-made since: theirs stays
+            guard !storeAll().contains(where: { $0.name == old.name }) else { return ControlChange.undoRefused() }   // re-made since: theirs stays
             storeSave(old)
         })
     }

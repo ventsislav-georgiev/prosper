@@ -176,7 +176,8 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 - **Change helper (#2728, first part).** `ControlChange` and `ControlCommand.change` are ProsperControl's
   (ControlChange.swift), so a host builds its state-changing commands the way Prosper does. `ControlChangeLog` is
   public: `sender(for:)` and `record(command:change:sender:)`; `.change` hands every change to the registry's
-  `changeLog` (public) after it ran. Prosper's log, `ControlChanges`, keeps the notice, its Undo button and `ctl log`
+  `changeLog` (public) after it ran. A log runs an undo through `ControlChange.runUndo(_:refused:)`; an undo that
+  changed nothing calls `ControlChange.undoRefused`, during the run or later (#2876). Prosper's log, `ControlChanges`, keeps the notice, its Undo button and `ctl log`
   in the app. A command reads `registry.sender` (public to read; only the reply path sets it) to name its caller. The
   refusal while the switch is off is the registry's `offMessage`: "agent control is off" by default, and
   `standard()` sets "agent control is off in Settings", Prosper's text since #1808. `describe` is registered by

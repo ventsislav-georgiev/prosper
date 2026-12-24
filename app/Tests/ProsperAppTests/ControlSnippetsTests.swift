@@ -242,19 +242,19 @@ final class ControlSnippetsTests: XCTestCase {
         try withStore { items in
             let c = try ControlSnippets.set(args(["name": "note", "text": "New"]))
             ControlSnippets.storeSave(edited)
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run())
             XCTAssertEqual(items(), [edited])
         }
         try withStore([mine]) { items in
             let c = try ControlSnippets.set(args(["name": "note", "text": "New"]))
             ControlSnippets.storeSave(edited)
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run())
             XCTAssertEqual(items(), [edited])
         }
         try withStore([mine]) { items in
             let c = try ControlSnippets.remove(args(["name": "note"]))
             ControlSnippets.storeSave(edited)
-            c.undo?()
+            XCTAssertFalse(LoggedUndo(c).run())
             XCTAssertEqual(items(), [edited])
         }
     }

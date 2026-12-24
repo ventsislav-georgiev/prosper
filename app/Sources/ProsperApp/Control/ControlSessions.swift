@@ -43,7 +43,7 @@ enum ControlSessions {
     static let islandOff = "Agent Island is off: turn it on in Settings > Extensions"
     /// #2859: never what is typed. Only an agent's command is refused, not its undo (the person's click). #2861: also when a
     /// page the person opened would end, so the words fit both and tell of neither.
-    static let fieldOpen = "the person uses something in Agent Sessions that this change would close: try again when they are done"
+    static let fieldOpen = AgentWindowModel.BesideRefusal.fieldOpen.rawValue
     static let formOpen = "the New session form is open in Agent Sessions: finish or cancel it first"
 
     // MARK: - Lookup
@@ -169,8 +169,8 @@ enum ControlSessions {
         m.keepingKeys { m.select(.live(s.key)) }
         return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in
             // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
-            guard let before, let m, !retargetsKeys(m, before) else { return }
-            if case .live(let k) = before, m.store?.sessions.contains(where: { $0.key == k }) != true { return }
+            guard let before, let m, !retargetsKeys(m, before) else { return ControlChange.undoRefused() }
+            if case .live(let k) = before, m.store?.sessions.contains(where: { $0.key == k }) != true { return ControlChange.undoRefused() }
             m.keepingKeys { m.select(before) }
         })
     }
@@ -333,8 +333,7 @@ enum ControlSessions {
     private static func undo(_ name: String, _ m: AgentWindowModel) -> @MainActor () -> Void {
         { [weak m] in
             // shortcut: by name in the store as listed at undo time; a session not listed yet is not stopped.
-            guard let m, let s = m.store?.sessions.first(where: { $0.name == name }) else { return }
-            _ = m.stopSession(s)
+            guard let m, let s = m.store?.sessions.first(where: { $0.name == name }), m.stopSession(s) else { return ControlChange.undoRefused() }
         }
     }
 
@@ -354,7 +353,7 @@ enum ControlSessions {
         // #2849: every step, the refusal's delete too: none may give a terminal the keys a page or another terminal had.
         let made = try m.keepingTypedKeys { try putSideBySide(left, right, in: m) }
         return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
-            if let m { ControlLayouts.undo(made, in: m, of: "layout.set", "\(left.title) and \(right.title)") }
+            ControlLayouts.undo(made, in: m, of: "layout.set", "\(left.title) and \(right.title)")
         })
     }
 
@@ -397,6 +396,7 @@ enum ControlSessions {
             return (answer(nil), ControlChange(summary: "\(title) beside \(other.title)", result: answer(nil), verb: "opened beside \(other.title)",
                                                object: title, undo: { [weak m, weak changes] in
                 guard m?.closeBeside(pane, showing: key) != true else { return }
+                ControlChange.undoRefused()
                 changes?.presentFailure(command: "layout.beside", title: "\(OutsideText.shown(title, max: 60)): pane not closed",
                                         why: "the pane or its layout was changed or closed since", session: nil)
             }))

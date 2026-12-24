@@ -215,7 +215,8 @@ final class ControlExtensionsGrantsTests: XCTestCase {
         let (reg, change) = try await revokeAnswer()
         try ext.untrust(id: "com.example.board")
         try ext.trust(id: "com.example.board")
-        XCTAssertTrue(reg.changes.undo(change))
+        XCTAssertFalse(reg.changes.undo(change))
+        XCTAssertEqual(reg.changes.entries.last?.undone, false)
         assertNothingRestored(ext)
         XCTAssertEqual(store.storedGrants("com.example.board"), [], "nothing came back, feeds included")
         guard let rec = ext.record(id: "com.example.board") else { return XCTFail("gone") }
@@ -228,7 +229,8 @@ final class ControlExtensionsGrantsTests: XCTestCase {
         let (reg, change) = try await revokeAnswer()
         // untrusted without the registry's untrust (no revokeAll): only the trust check stands in the way
         ext.record(id: "com.example.board")?.trusted = false
-        XCTAssertTrue(reg.changes.undo(change))
+        XCTAssertFalse(reg.changes.undo(change))
+        XCTAssertEqual(reg.changes.entries.last?.undone, false)
         assertNothingRestored(ext)
         XCTAssertEqual(store.storedGrants("com.example.board"), ["act.answer", "feed.questions", "feed.sessions"],
                        "the other entries untouched")
@@ -238,11 +240,15 @@ final class ControlExtensionsGrantsTests: XCTestCase {
     func testUndoWhenTheRecordIsGoneRestoresNothing() async throws {
         let ext = try fixture()
         let (reg, change) = try await revokeAnswer()
+        let off = await call(reg, "extensions.disable", ["id": .string("com.example.board")]), disabled = reg.changes.entries.last?.id ?? -1
+        XCTAssertTrue(off.ok, "\(off)")
         guard let dir = ext.directory(id: "com.example.board") else { return XCTFail("no folder") }
         try FileManager.default.moveItem(at: dir, to: tempDir().appendingPathComponent("board", isDirectory: true))
         ext.discover()
         XCTAssertTrue(ext.record(id: "com.example.board") == nil, "the record is gone")
-        XCTAssertTrue(reg.changes.undo(change))
+        XCTAssertFalse(reg.changes.undo(disabled), "nothing to turn on")
+        XCTAssertFalse(reg.changes.undo(change))
+        XCTAssertEqual(reg.changes.entries.last?.undone, false)
         assertNothingRestored(ext)
     }
 

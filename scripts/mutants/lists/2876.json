@@ -1,0 +1,30 @@
+{
+  "entry": 2876,
+  "filter": "AgentWebKeysTests|ControlNoticeTests|ControlLayoutsTests|ControlSessionsBesideTests|ControlKitsTests|ControlNavTests",
+  "mutants": [
+    {"name": "m1_an_agents_page_takes_the_drawers_field", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "if byAgent, secondPaneEndsTyping { return .failure(.fieldOpen) }", "new": "",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsPageWaitsForTheDrawersField", "note": "as before the entry: a pane is made and the text in the drawer goes"},
+    {"name": "m2_the_persons_own_page_is_held_back", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "byAgent: Self.persons == nil", "new": "byAgent: true",
+     "expect": "killed", "filter": "AgentWebKeysTests/testThePersonsAddressOpensOverTheDrawersField", "note": "the address the person sent opens nothing"},
+    {"name": "m3_the_persons_browser_pane_is_held_back", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "func openWebPane(of key: AgentSessionKey, byAgent: Bool = false)", "new": "func openWebPane(of key: AgentSessionKey, byAgent: Bool = true)",
+     "expect": "killed", "filter": "AgentWebKeysTests/testThePersonsBrowserPaneOpensOverTheDrawersField", "note": "the menu and the key open nothing"},
+    {"name": "m4_a_refused_undo_reads_as_undone", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "        entries[i].undone = false\n", "new": "",
+     "expect": "killed", "filter": "ControlNoticeTests/testARefusedUndoIsNotUndoneAndCanRunAgain", "note": "as before the entry"},
+    {"name": "m5_a_refused_undo_is_spent", "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+     "old": "        undos[id] = undo\n", "new": "",
+     "expect": "killed", "filter": "ControlNoticeTests/testARefusedUndoIsNotUndoneAndCanRunAgain", "note": "it could not run again"},
+    {"name": "m6_a_kept_layout_reads_as_undone", "file": "app/Sources/ProsperApp/Control/ControlLayouts.swift",
+     "old": "        ControlChange.undoRefused()\n        guard why == .lastLayout", "new": "        guard why == .lastLayout",
+     "expect": "killed", "filter": "ControlLayoutsTests/testAnUndoWithoutItsLayoutIsRefused", "note": "layouts.new and layout.set"},
+    {"name": "m7_a_pane_that_stays_reads_as_undone", "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
+     "old": "                ControlChange.undoRefused()\n                changes?.presentFailure", "new": "                changes?.presentFailure",
+     "expect": "killed", "filter": "ControlSessionsBesideTests/testTheUndoOfAPaneThatIsGoneIsRefused", "note": "layout.beside"},
+    {"name": "m8_a_jump_that_stays_reads_as_undone", "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
+     "old": "            if m.layout == was.0, m.selection == was.1 { ControlChange.undoRefused() }\n", "new": "            _ = was\n",
+     "expect": "killed", "filter": "ControlNavTests/testUndoNeverRetargetsTheFocusedPane", "note": "window.nextNeedsYou"}
+  ]
+}

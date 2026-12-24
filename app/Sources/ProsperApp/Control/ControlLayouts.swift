@@ -86,7 +86,9 @@ enum ControlLayouts {
         guard !m.typesInPaneField else { throw ControlError(ControlSessions.fieldOpen) }
         if let r = m.keepingTypedKeys({ m.switchLayout(target.id) }) { throw ControlError(message(r)) }
         return ControlChange(summary: "switch to \(target.name)", result: .string(target.id.uuidString), verb: "shown", object: "Layout \(target.name)",
-                             undo: { [weak m] in _ = m?.keepingTypedKeys { m?.switchLayout(before) } })   // #2852
+                             undo: { [weak m] in   // #2852
+            guard let m, m.keepingTypedKeys({ m.switchLayout(before) }) == nil else { return ControlChange.undoRefused() }
+        })
     }
 
     // MARK: - layouts.new
@@ -102,7 +104,7 @@ enum ControlLayouts {
         if let n = ControlSessions.string(args, "name") { m.renameLayout(made, to: n) }
         let shown = rows(m).first { $0.id == made }?.name ?? "new layout"
         return ControlChange(summary: "new layout \(shown)", result: .string(made.uuidString), verb: "made", object: "Layout \(shown)",
-                             undo: { [weak m] in if let m { undo(made, in: m, of: "layouts.new", "Layout \(shown)") } })
+                             undo: { [weak m] in undo(made, in: m, of: "layouts.new", "Layout \(shown)") })
     }
 
     /// #2861: deleting layout `id` ends pages the person opened: no other layout has their browser pane.
@@ -113,8 +115,12 @@ enum ControlLayouts {
 
     /// The undo of a command that made layout `made`. #2861: not with the pages of the person in it. The notice says the same
     /// for the only layout.
-    static func undo(_ made: UUID, in m: AgentWindowModel, of command: String, _ name: String) {
-        if !endsPersonsPages(made, in: m), m.keepingTypedKeys({ m.deleteLayout(made) }) != .lastLayout { return }   // #2852
+    static func undo(_ made: UUID, in m: AgentWindowModel?, of command: String, _ name: String) {
+        guard let m else { return ControlChange.undoRefused() }
+        let why: PaneRefusal? = endsPersonsPages(made, in: m) ? .lastLayout : m.keepingTypedKeys({ m.deleteLayout(made) })   // #2852
+        guard let why else { return }
+        ControlChange.undoRefused()
+        guard why == .lastLayout else { return }   // it is gone already
         ControlChanges.shared.presentFailure(command: command, title: "\(OutsideText.shown(name, max: 60)): layout not deleted",
                                              why: "it is in use, or the only one", session: nil)
     }
@@ -130,7 +136,9 @@ enum ControlLayouts {
         if let why = m.renameLayout(r.id, to: raw) { throw ControlError(message(why)) }
         let now = rows(m).first { $0.id == r.id }?.name ?? raw
         return ControlChange(summary: "\(r.name) to \(now)", result: .string(r.id.uuidString), verb: "renamed to \(now)", object: "Layout \(r.name)",
-                             undo: { [weak m] in _ = m?.renameLayout(r.id, to: old) })
+                             undo: { [weak m] in
+            guard let m, m.renameLayout(r.id, to: old) == nil else { return ControlChange.undoRefused() }
+        })
     }
 
     // MARK: - layouts.delete

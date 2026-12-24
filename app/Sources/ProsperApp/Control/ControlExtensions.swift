@@ -44,7 +44,7 @@ enum ControlExtensions {
         try reg.setEnabled(on, id: id)
         return ControlChange(summary: "\(title) \(on ? "on" : "off")", result: row(record), verb: on ? "turned on" : "turned off", object: title) {
             // The extension may be gone by the time Undo is clicked: nothing left to flip back.
-            try? reg.setEnabled(was, id: id)
+            do { try reg.setEnabled(was, id: id) } catch { ControlChange.undoRefused() }
         }
     }
 
@@ -265,6 +265,7 @@ enum ControlExtensions {
             // reinstall starts with no grant, so nothing is put back then.
             guard Self.subjectTrusted(reg, id),
                   store.restore(id, grant, before, ifGeneration: generation) else {
+                ControlChange.undoRefused()
                 changes.presentFailure(command: "extensions.revoke", title: "\(title): \(grant.rawValue) not restored",
                                        why: "it was uninstalled, untrusted or updated since the revoke", session: nil)
                 return

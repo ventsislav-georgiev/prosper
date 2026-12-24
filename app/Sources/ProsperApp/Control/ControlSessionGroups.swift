@@ -101,7 +101,7 @@ enum ControlSessionGroups {
         return ControlChange(summary: list.isEmpty ? "no session groups" : "groups " + list.map(\.name).joined(separator: ", "),
                              result: .number(Double(list.count)), verb: "set", object: "Session groups", undo: {
             // n168: only while the groups are still what this call stored (Settings or a phone may have changed them).
-            guard EngineSettings.current.agentIslandSessionGroups == list else { return }
+            guard EngineSettings.current.agentIslandSessionGroups == list else { return ControlChange.undoRefused() }
             store(old)
         })
     }
@@ -153,7 +153,7 @@ enum ControlSessionGroups {
         return ControlChange(summary: r.title, result: .string(ControlSessions.recordID(r)), verb: pinned ? "pinned" : "unpinned", object: r.title, undo: {
             // Re-read at the click: the record may have moved or been edited meanwhile.
             guard let now = try? ControlSessions.store(),
-                  let back = ControlSessions.records(now).first(where: { ControlSessions.recordID($0) == id }), back.pinned == pinned else { return }
+                  let back = ControlSessions.records(now).first(where: { ControlSessions.recordID($0) == id }), back.pinned == pinned else { return ControlChange.undoRefused() }
             pinRecord(back)
         })
     }

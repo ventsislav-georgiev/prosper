@@ -16,7 +16,8 @@ public struct ControlChange {
     /// #2523: the rollback or no-Undo note on the notice's quiet second line ("Roll back in Settings"); nil: none.
     public var note: String?
     /// nil = no known inverse: the notice has no Undo button and the log marks the entry not undoable. Only a host
-    /// that keeps a change log can call it (with no log, nothing is recorded and nothing can be undone).
+    /// that keeps a change log can call it (with no log, nothing is recorded and nothing can be undone). One that changed
+    /// nothing calls `undoRefused`.
     public var undo: (@MainActor () -> Void)?
     /// #2047: a message's session and the whole message (sessions.say, sessions.new's prompt, sessions.resume's message):
     /// the notice shows the message below its title and second line. nil: no message.
@@ -38,6 +39,20 @@ public struct ControlChange {
         self.target = target
         self.body = body
         self.session = session
+    }
+}
+
+extension ControlChange {
+    /// #2876: an undo that changed nothing says so to the log that runs it. One that learns it later (dch, a sheet) reads this
+    /// before it waits and calls it then. Outside `runUndo` it does nothing.
+    @MainActor public package(set) static var undoRefused: @MainActor () -> Void = {}
+
+    /// How a change log runs a change's `undo`: `refused` is called, during the run or later, when it changed nothing.
+    @MainActor public static func runUndo(_ undo: @MainActor () -> Void, refused: @escaping @MainActor () -> Void) {
+        let was = undoRefused
+        undoRefused = refused
+        defer { undoRefused = was }
+        undo()
     }
 }
 

@@ -145,13 +145,20 @@ final class ControlChanges {
         return e
     }
 
-    /// Run the inverse of change `id` once. False when it already ran or fell out of the log.
+    /// Run the inverse of change `id` once. False when it already ran, fell out of the log or (#2876) refused.
     @discardableResult
     func undo(_ id: Int) -> Bool {
         guard let u = undos.removeValue(forKey: id) else { return false }
-        u()
         if let i = entries.lastIndex(where: { $0.id == id }) { entries[i].undone = true }
-        return true
+        ControlChange.runUndo(u) { [weak self] in self?.refused(id, u) }
+        return entries.last { $0.id == id }?.undone != false
+    }
+
+    /// #2876: the undo changed nothing, which it can say after `undo` returned. It can run again: what stopped it may be gone by then.
+    private func refused(_ id: Int, _ undo: @escaping @MainActor () -> Void) {
+        guard let i = entries.lastIndex(where: { $0.id == id }) else { return }
+        entries[i].undone = false
+        undos[id] = undo
     }
 
     /// `ctl log`: {"changes": [{id, time, command, summary, sender?, undone, undoable}, ...]}, oldest first.

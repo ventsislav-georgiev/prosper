@@ -76,7 +76,7 @@
   {
    "name": "focus_undo_noop",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
-   "old": "guard let before, let m, !retargetsKeys(m, before) else { return }",
+   "old": "guard let before, let m, !retargetsKeys(m, before) else { return ControlChange.undoRefused() }",
    "new": "guard let before, let m, !retargetsKeys(m, before), false else { _ = (before, m); return }",
    "expect": "killed"
   },
