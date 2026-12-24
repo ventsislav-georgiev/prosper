@@ -103,7 +103,7 @@
      "expect": "killed", "filter": "WebBlockProtectionTests/testThePageHasNoClipboardCalls", "note": "read by the row's own fetch"},
     {"name": "m30_a_closed_page_that_moves_runs_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "            if inMainFrame, !allowed { WebEndedViews.endPage(webView) }\n", "new": "",
-     "expect": "killed", "filter": "WebEndedViewsTests/testWithoutTheCallTheEmptyPageEndsThePage",
+     "expect": "killed", "filter": "WebEndedViewsTests/testWithoutTheCallAMoveAfterTheEndLoadsTheEmptyPageAgain",
      "note": "without WebKit's call to end the process nothing else ends the page; every move is still cancelled, so macOS is not asked"}
   ]
 }

@@ -15,8 +15,9 @@
      "old": "        if view.awaitsScreenTime { WebEndedViews.hold(view) }\n", "new": "        WebEndedViews.hold(view)\n",
      "expect": "killed", "filter": "WebEndedViewsTests/testAHangingPageThatIsNotNewSendsNothingAfterItsEnd", "note": "a page that hangs goes on sending to this Mac"},
     {"name": "m5_an_ended_view_is_read", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
-     "old": "            guard let view, !WebEndedViews.has(view) else { return once.answer(.failure(.stale)) }\n            let clock", "new": "            guard let view else { return once.answer(.failure(.stale)) }\n            let clock",
-     "expect": "killed", "filter": "WebEndedViewsTests/testAnEndedPageThatWaitsSendsNothingAndTakesNoInput", "note": "a snapshot of the empty page instead of stale"},
+     "old": "            guard let view, !WebEndedViews.has(view) else { return once.answer(.failure(.stale)) }\n            let clock = Task { [weak view] in\n                while !Task.isCancelled {\n                    // An ended view is still there for a while (#2843).\n                    if view.map(WebEndedViews.has) ?? true {",
+     "new": "            guard let view else { return once.answer(.failure(.stale)) }\n            let clock = Task { [weak view] in\n                while !Task.isCancelled {\n                    // An ended view is still there for a while (#2843).\n                    if view == nil {",
+     "expect": "killed", "filter": "WebEndedViewsTests/testWithoutTheCallAnEndedPageIsNotRead", "note": "a snapshot of the empty page instead of stale"},
     {"name": "m6_the_first_drawing_is_not_seen", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "if key == \"underPageBackgroundColor\" {", "new": "if key == \"none\" {",
      "expect": "killed", "filter": "WebEndedViewsTests/testTheReportedColorStartsTheTimeOfAPageThatStillLoads", "note": "the observer starts there, not at the commit"},
@@ -25,6 +26,6 @@
      "expect": "killed", "filter": "WebEndedViewsTests/testTheTimeStartsWithTheFirstWindowThatShowsAPage", "note": "the observer starts once"},
     {"name": "m8_the_end_of_the_load_is_not_noted", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        (webView as? WebBlockView)?.pageFinished()\n", "new": "",
-     "expect": "killed", "filter": "WebEndedViewsTests/testAPageThatIsDrawnLateWithoutANewColorIsHeld", "note": "not every page reports its first drawing by the color"}
+     "expect": "killed", "filter": "WebEndedViewsTests/testTheEndOfTheLoadStartsTheTime", "note": "not every page reports its first drawing by the color"}
   ]
 }

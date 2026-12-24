@@ -296,7 +296,7 @@ import XCTest
     /// WebKit starts the observer when it first draws the page, and a page can hang from its commit until long after.
     func testAPageThatIsDrawnLongAfterItsCommitIsHeld() async throws { try await drawnLate("/slow") }
 
-    /// WebKit reports no color for this one, so only the load's end tells.
+    /// On a Mac in the light look WebKit reports no color for this one, so only the load's end tells.
     func testAPageThatIsDrawnLateWithoutANewColorIsHeld() async throws { try await drawnLate("/slow-same-color") }
 
     /// A page whose drawing comes late while its load goes on: only the color tells. When WebKit reports it depends on the
@@ -317,6 +317,28 @@ import XCTest
             XCTAssertTrue(shown.awaitsScreenTime)
         }
         XCTAssertEqual(b.state(of: "a")?.isLoading, true)
+        XCTAssertEqual(window.contentView?.subviews.count, 1)
+        b.close("a")
+        XCTAssertTrue(isHeld(view))
+        _ = await open.value
+    }
+
+    /// The same page: the end of its load counts too. Told by hand, because whether WebKit reports a color as well depends on
+    /// the look of the Mac.
+    func testTheEndOfTheLoadStartsTheTime() async throws {
+        let (_, local, b) = try setup()
+        waitLonger()
+        let (view, window, open) = await openInWindow(b, "a", local.url("/hold?k=1"))
+        let asked = await until { local.saw("/hold") == 1 }
+        XCTAssertTrue(asked)
+        try autoreleasepool {
+            let shown = try XCTUnwrap(view.object as? WebBlockView)
+            shown.pageCommitted()
+            older()
+            XCTAssertFalse(shown.awaitsScreenTime, "the commit is long ago")
+            shown.guardian.webView(shown, didFinish: nil)
+            XCTAssertTrue(shown.awaitsScreenTime)
+        }
         XCTAssertEqual(window.contentView?.subviews.count, 1)
         b.close("a")
         XCTAssertTrue(isHeld(view))
@@ -549,6 +571,42 @@ import XCTest
         }
         XCTAssertGreaterThan(refused.value, 0, "no page moved after its end, the row proves nothing")
         await assertSilent(local)
+    }
+
+    /// The same without the chance: a move after the end is refused, and the empty page is loaded once more.
+    func testWithoutTheCallAMoveAfterTheEndLoadsTheEmptyPageAgain() async throws {
+        let (_, local, b) = try setup(), answers = WebBox<[Bool]>([])
+        endCall("_noSuchCallOfWebKit")
+        waitLonger()
+        _ = await b.open("a", local.url("/one"))
+        let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view)
+        view.guardian.onClosedAnswer = { _, allowed in answers.value.append(allowed) }
+        b.close("a")
+        let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
+        XCTAssertTrue(empty)
+        answers.value = []
+        view.load(URLRequest(url: try XCTUnwrap(URL(string: local.url("/two")))))
+        let again = await until { answers.value.contains(false) && answers.value.last == true && !view.isLoading }
+        XCTAssertTrue(again, "\(answers.value)")
+        XCTAssertEqual(view.url?.absoluteString, "about:blank")
+        XCTAssertEqual(local.saw("/two"), 0)
+        XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
+    }
+
+    /// Its empty page would answer.
+    func testWithoutTheCallAnEndedPageIsNotRead() async throws {
+        let (_, local, b) = try setup()
+        endCall("_noSuchCallOfWebKit")
+        waitLonger()
+        _ = await b.open("a", local.url("/one"))
+        let view = try XCTUnwrap(b.view(for: "a") as? WebBlockView), window = hiddenWindow(view)
+        b.close("a")
+        let empty = await until { view.url?.absoluteString == "about:blank" && !view.isLoading }
+        XCTAssertTrue(empty)
+        XCTAssertTrue(WebEndedViews.has(view), "it still waits")
+        let read = await WebReader(view).snapshot()
+        XCTAssertEqual(read, .failure(.stale))
+        XCTAssertTrue(window.contentView?.subviews.isEmpty == true)
     }
 
     /// The call is missing, or it ends nothing.
