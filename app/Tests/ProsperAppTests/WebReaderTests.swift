@@ -53,9 +53,10 @@ import XCTest
 
 @MainActor final class WebReaderSnapshotTests: WebReaderTestCase {
     /// Loads all rows as one page, each after a marker, and compares row by row.
-    private func check(_ rows: [(String, [String])], line: UInt = #line) async throws {
+    private func check(_ rows: [(String, [String])], secret: String? = nil, line: UInt = #line) async throws {
         let p = try await page(rows.enumerated().map { "<p>row \($0.offset)</p><div>\($0.element.0)</div>" }.joined(separator: "\n"))
-        let lines = try await taken(p, max: 2000).nodes.map(Self.line)
+        let snapshot = try await taken(p, max: 2000), lines = snapshot.nodes.map(Self.line)
+        if let secret { XCTAssertFalse("\(snapshot)".contains(secret), "in the whole answer: \(snapshot)", line: line) }
         var got: [Int: [String]] = [:], row = -1
         for text in lines {
             if text == "text text=row \(row + 1)" { row += 1 } else { got[row, default: []].append(text.replacingOccurrences(of: p.server.url(""), with: "SITE")) }
@@ -183,6 +184,32 @@ import XCTest
             ("<input type=button title=Tip value=hunter2 \(dots)>", ["button 'Tip'"]),
             ("<label for=k>Key <b \(dots)>hunter2</b></label><input id=k>", ["text text=Key", "textbox 'Key' value="]),
         ])
+    }
+
+    /// The text of an editor is in the page's own nodes: not by a name that points into it, and not when it has no box.
+    func testACodeInAnEditorIsNotRead() async throws {
+        let code = "contenteditable autocomplete=one-time-code"
+        try await check([
+            ("<button aria-labelledby=k1>x</button><div \(code)><b id=k1>qzxwvk</b></div>", ["button 'x'", "textbox filled"]),
+            ("<input aria-labelledby='k2 k3'><i id=k3>Name</i><div \(code) aria-label=Code><p><b id=k2>qzxwvk</b></p></div>", ["textbox 'Name' value=", "text text=Name", "textbox 'Code' filled"]),
+            ("<label for=f1>Code <span \(code)>qzxwvk</span></label><input id=f1>", ["text text=Code", "textbox filled", "textbox 'Code' value="]),
+            ("<div \(code)><label for=f2>qzxwvk</label></div><input id=f2>", ["textbox filled", "textbox value="]),
+            ("<label>Code <span \(code)>qzxwvk</span><input></label>", ["text text=Code", "textbox filled", "textbox 'Code' value="]),
+            ("<button title=Tip>Go <span \(code)>qzxwvk</span></button>", ["button 'Go'", "textbox filled"]),
+            ("x <span \(code) style='display:contents'>qzxwvk</span> y", ["text text=x y"]),
+            ("x <div \(code) style='height:0'>qzxwvk</div> y", ["text text=x", "text text=y"]),
+            ("<div \(code) role=searchbox style='height:0'>qzxwvk</div>", []),
+            ("<div \(code) style='height:0'><h2>qzxwvk</h2><button>qzxwvk</button><div contenteditable=false><p contenteditable>qzxwvk</p></div></div>", []),
+            ("<div \(code)><h2>qzxwvk</h2><a href='/x'>qzxwvk</a></div>", ["textbox filled"]),
+            ("<div \(code)>qz<div contenteditable=false><p contenteditable>xwvk</p></div></div>", ["textbox filled"]),
+            ("<div contenteditable><h2>a note</h2></div>", ["textbox value=a note", "heading 'a note'"]),
+        ], secret: "xwvk")
+        // Nor as the name of what covers something.
+        let box = "position:absolute;left:0;top:0;width:200px;height:50px"
+        let p = try await page("<button style='\(box)'>Under</button><div \(code) style='\(box);background:#fff'><h2 style='margin:0;height:50px'>qzxwvk</h2></div>")
+        let place = await p.reader.locate(try ref(try await taken(p), "Under"))
+        guard case .covered = place else { return XCTFail("\(place)") }
+        XCTAssertFalse("\(place)".contains("xwvk"), "\(place)")
     }
 
     /// The second field is text at the snapshot, and a password only while locate meets it.

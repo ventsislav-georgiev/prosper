@@ -33,7 +33,9 @@ package enum WebReaderScript {
     static let hosts = "/-|^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/"
     /// macOS 15 to 26 show no closed root. There, something in a root of the active element has the focus when that element
     /// cannot have it itself. Two hosts look like one that has it: one with a tabindex (or contenteditable) of its own, and
-    /// body. Needs HOSTS and `seesClosedRoots` around it; WebFocus asks the same.
+    /// body. For the first, a selection is also held against the text that is seen (isUnseenIn). body as the host stays open:
+    /// it is the active element of every page where nothing has the focus, so a card selected in a closed root of body is read.
+    /// Needs HOSTS and `seesClosedRoots` around it; WebFocus asks the same.
     static let unseenFocus = #"""
     const isFocusUnseen = (el, name, attribute, editable) => !seesClosedRoots && HOSTS.test(name) && name !== 'body'
       && !(/^\s*[+-]?\d/.test(attribute(el, 'tabindex') ?? '') || (attribute(el, 'contenteditable') !== null && editable(el)));
@@ -251,6 +253,8 @@ package enum WebReaderScript {
         const out = clean(text).trim();
         return {text: cut(out, 500), whole: out.length <= 500 && text.length <= 3000, masked};
       };
+      // The same as a name for something: nothing out of an editor with a code, whether it is that editor or in one.
+      const told = el => chain(el).some(isKeptEditor) ? '' : content(el).text;
 
       // MARK: what an element is
 
@@ -296,7 +300,7 @@ package enum WebReaderScript {
       const named = (el, r, inside) => {
         const name = tag(el), t = name === 'input' ? inputType(el) : '';
         const root = rootOf(el), ids = attr(el, 'aria-labelledby').split(/\s+/).filter(Boolean).slice(0, 10);
-        const join = els => field(els.map(e => field(attr(e, 'aria-label')) || (isKeptEditor(e) ? '' : content(e).text)).join(' '));
+        const join = els => field(els.map(e => field(attr(e, 'aria-label')) || told(e)).join(' '));
         return join(ids.map(id => byID(root, id)).filter(Boolean)) || field(attr(el, 'aria-label'))
           || (labels[name] ? join([...(labels[name](el) ?? [])].slice(0, 10)) : '')
           || (BUTTONS.includes(t) && t !== 'image' ? field(isMasked(el) ? '' : values.input(el)) || {__proto__: null, submit: 'Submit', reset: 'Reset'}[t] || '' : '')
@@ -399,6 +403,8 @@ package enum WebReaderScript {
               token.listed = true;
               token.quiet = whole;
             } else if (name in values) return false;
+            // With or without a box of its own: what is in it is the code, also a heading or a plain editor.
+            if (isKeptEditor(el)) return false;
             if (token.block) blocks.push(el);
             if (token.listed) depth++;
             if (token.quiet) quiet++;
@@ -545,7 +551,7 @@ package enum WebReaderScript {
         const other = e => { const c = labelled(e); return c === el || c === asked ? null : c; };
         const near = own.find(e => role(e) || other(e) || dialog(e));
         const thing = control ?? (near && other(near)) ?? near ?? own.at(-1) ?? over, r = role(thing) || (dialog(thing) ? 'dialog' : tag(thing) in documents ? 'frame' : 'other');
-        return {state: 'covered', role: r, label: named(thing, r, content(thing).text)};
+        return {state: 'covered', role: r, label: named(thing, r, told(thing))};
       };
 
       // MARK: what the person has selected
@@ -605,6 +611,24 @@ package enum WebReaderScript {
           .some(e => (isKeptEditor(e) && isIn(e)) || (!!shadow(e) && holds(shadow(e))));
         return holds(doc);
       };
+      // Whether text comes out of a root of el that this world cannot see. WebKit names such an end by the host: the range starts
+      // right before el or ends right after it. A range can also do that by itself, so then the text is looked for in the nodes
+      // of the range, one after the other. Those that are not drawn or not said are passed over; what is left over is not seen.
+      const isUnseenIn = (el, r, text) => {
+        const side = k => get(AbstractRange, k)(r), from = side('startContainer'), to = side('endContainer'), i = side('startOffset'), j = side('endOffset');
+        if (kids(from)[i] !== el && kids(to)[j - 1] !== el) return false;
+        // Said as it is drawn (text-transform, dots, soft hyphens), and the nodes have it as it was written.
+        const bare = s => s.normalize('NFKD').toUpperCase().replace(/[\s\p{M}\p{C}\u2022\u25E6\u25AA]/gu, '');
+        const said = bare(text.slice(0, max)), span = new Range();
+        fn(Range, 'setStart')(span, from, i); fn(Range, 'setEnd')(span, to, j);
+        const nodes = fn(Document, 'createTreeWalker')(owner(el), get(Range, 'commonAncestorContainer')(span), 4), more = fn(TreeWalker, 'nextNode');
+        let at = 0;
+        for (let n = more(nodes); n && at < said.length; n = more(nodes)) {
+          const piece = bare(data(n).slice(n === from ? i : 0, n === to ? j : undefined));
+          if (piece && piece.startsWith(said.slice(at, at + piece.length)) && fn(Range, 'intersectsNode')(span, n) && drawn(n)) at += piece.length;
+        }
+        return at < said.length;
+      };
 
       const page = () => ({address: address(location.href), title: field(get(Document, 'title')(document))});
       const isDots = text => /^[\s\u2022\u25E6\u25AA]+$/.test(text);
@@ -653,6 +677,8 @@ package enum WebReaderScript {
           text = selection ? fn(Selection, 'toString')(selection) : '';
           isHidden = !!near && (isKept(near) || chain(near).some(isKeptEditor));
           if (text.trim() !== '' && holdsKeptEditor(doc, range, text)) isHidden = true;
+          const isHost = !seesClosedRoots && !!el && HOSTS.test(local(el)) && local(el) !== 'body' && !shadow(el);
+          if (isHost && (range ? isUnseenIn(el, range, text) : !near)) isHidden = true;
         }
         if (text.trim() === '') return none;
         // Only dots: a password in a root this world cannot see.

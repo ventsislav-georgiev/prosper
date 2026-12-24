@@ -277,6 +277,43 @@ private extension ControlReply {
         XCTAssertEqual(words.text, "Plain words", "no field in the root has the focus")
     }
 
+    /// As on macOS 15 to 26, with a host that can have the focus itself: only the text tells that it is not the host's own.
+    func testACardInAnUnseenRootOfAHostWithAFocusOfItsOwn() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <p id=before>before</p><div id=t tabindex=0></div><div id=light tabindex=0>Card 4000</div><div id=ce contenteditable></div><div id=o></div>
+        <style>#gen::before{content:'made '}#up{text-transform:uppercase}</style>
+        <div id=up tabindex=0>stra\u{DF}e d\u{E9}j\u{E0} vu</div><div id=soft tabindex=0>co\u{AD}operate</div><div id=gen tabindex=0>by a rule</div>
+        <div id=mixed tabindex=-1>one <span style='display:none'>unseen</span><script>'no text'</script><i style='user-select:none;-webkit-user-select:none'>kept</i> two</div>
+        <div id=note contenteditable>a note</div><p id=after>after</p>
+        <script>window.R={};const card='<p id=w>Plain words</p><input id=cc autocomplete=cc-number value=4000111122223333>';
+        o.attachShadow({mode:'open'}).innerHTML='<div id=deep tabindex=0></div>';
+        for(const [k,e] of Object.entries({t,light,ce,deep:o.shadowRoot.getElementById('deep')})){R[k]=e.attachShadow({mode:'closed'});R[k].innerHTML=card}</script>
+        """)
+        try r.reader(id).world = WebWorld("prosper-web-reader", closedRoots: false)
+        let ready = "document.activeElement?.blur();getSelection().removeAllRanges();"
+            + "const from=(a,i,b,j)=>getSelection().setBaseAndExtent(a,i,b,j),at=e=>[...e.parentNode.childNodes].indexOf(e),around=e=>{e.focus();from(e.parentNode,at(e),e.parentNode,at(e)+1)};"
+        for host in ["t", "light", "ce", "deep"] {
+            for select in ["n.select()", "n.setSelectionRange(0,4)", "n.setSelectionRange(12,16)"] {
+                try await run(r, id, ready + "const n=R.\(host).getElementById('cc');n.focus();\(select)")
+                let answer = await r.commands.selection(of: id)
+                XCTAssertEqual(answer, .secret, "\(host): \(select)")
+            }
+        }
+        for (script, words) in [
+            ("up.focus();mark(up)", ["VU"]), ("around(up)", ["VU"]), ("soft.focus();mark(soft)", ["operate"]), ("around(soft)", ["operate"]),
+            ("gen.focus();mark(gen)", ["by a rule"]), ("around(gen)", ["by a rule"]), ("mixed.focus();mark(mixed)", ["one", "two"]), ("around(mixed)", ["one", "two"]),
+            ("up.focus();from(before.firstChild,0,up.firstChild,3)", ["before", "STR"]), ("mixed.focus();from(mixed.firstChild,0,after.firstChild,5)", ["one", "two", "after"]),
+            ("mixed.focus();from(up.firstChild,0,mixed.parentNode,at(mixed)+1)", ["VU", "operate", "two"]), ("up.focus();mark(after)", ["after"]),
+            ("t.focus();mark(before)", ["before"]), ("note.focus();mark(note)", ["a note"]), ("around(note)", ["a note"]),
+        ] {
+            try await run(r, id, ready + script)
+            let answer = await r.commands.selection(of: id)
+            guard case .picked(let pick) = answer else { XCTFail("\(script): \(answer)"); continue }
+            for word in words { XCTAssertTrue(pick.text.contains(word), "\(script): \(pick.text)") }
+        }
+    }
+
     /// Its text is in the page's own nodes, so a selection over it holds the code.
     func testASelectionOverACodeEditorIsNotRead() async throws {
         let r = try rig(), code = "<div id=code contenteditable autocomplete=one-time-code>123456</div>"
@@ -597,17 +634,20 @@ private extension ControlReply {
         <div id=nest contenteditable autocomplete=one-time-code>12<div contenteditable=false><div id=own contenteditable>3456</div></div></div>
         <div id=all style='padding:20px'>before <input type=password value=hunter2><input autocomplete=cc-number value=4111222233334444><span contenteditable autocomplete=one-time-code>123456</span> after</div>
         <h2 id=h style='padding:20px'>Your code <span contenteditable autocomplete=one-time-code>123456</span></h2><button id=by aria-labelledby=code2>x</button>
-        <div id=code2 contenteditable autocomplete=one-time-code>123456</div>
+        <div id=code2 contenteditable autocomplete=one-time-code>123456</div><button id=kid aria-labelledby=in>y</button>
+        <button id=has style='padding:20px'>Go <span contenteditable autocomplete=one-time-code>123456</span></button>
         <div id=x></div><script>window.R=x.attachShadow({mode:'closed'});R.innerHTML='<input id=pw aria-label=Inside type=password value=hunter2>'</script>
         """)
         let sees = try r.reader(id).world.seesClosedRoots
         for (node, corner, role, label, text) in [
             ("pw", false, "password", "Secret", ""), ("card", false, "textbox", "Card", ""), ("dots", true, "text", "", ""), ("drawn", true, "text", "", ""),
             ("document.getElementById('in')", true, "textbox", "Code", ""), ("own", true, "textbox", "", ""), ("all", true, "text", "", "before after"),
-            ("h", true, "heading", "Your code", "Your code"), ("by", false, "button", "x", "x"), ("R.getElementById('pw')", false, sees ? "password" : "text", sees ? "Inside" : "", ""),
+            ("h", true, "heading", "Your code", "Your code"), ("by", false, "button", "x", "x"),
+            ("kid", false, "button", "y", "y"), ("has", true, "button", "Go", "Go"), ("R.getElementById('pw')", false, sees ? "password" : "text", sees ? "Inside" : "", ""),
         ] {
             let now = try await taken(r, id, try await on(r, id, node, corner: corner), node).pick
             XCTAssertEqual([now.role, now.label, now.text], [role, label, text], node)
+            for secret in ["hunter2", "123456", "4111222233334444"] { XCTAssertFalse("\(now)".contains(secret), "\(node): \(now)") }
         }
         try await run(r, id, "pw.type='text'")
         let shown = try await taken(r, id, try await on(r, id, "pw"), "the page shows it").pick
@@ -659,13 +699,25 @@ private extension ControlReply {
         XCTAssertEqual(count, 1)
     }
 
+    /// No clock here, a slow machine would fail it: what is counted is the work, and each call has its own time limit.
     func testAHugePageAnswers() async throws {
-        let r = try rig(), id = try await opened(r, "<button id=k>Go</button><div id=d style='padding:20px'></div>")
-        try await run(r, id, "d.innerHTML='<p>word</p>'.repeat(50000)")
+        let r = try rig(), id = try await opened(r, "<button id=k>Go</button><div id=e style='padding:20px'></div><div id=d style='padding:20px'></div>")
+        try await run(r, id, "d.innerHTML='<p>word</p>'.repeat(50000);e.innerHTML='<i></i>'.repeat(60000)")
         _ = await js(try r.view(id), "document.body.offsetHeight")
-        let start = ContinuousClock.now
+        let view = try r.view(id), world = try r.reader(id).world.world
+        // The reader asks once for the place of each text it looks at.
+        _ = try await view.callAsyncJavaScript("""
+        const f = Range.prototype.getBoundingClientRect; globalThis.looked = 0;
+        Range.prototype.getBoundingClientRect = function () { globalThis.looked++; return Reflect.apply(f, this, []); };
+        """, arguments: [:], in: nil, contentWorld: world)
         let button = try await taken(r, id, try await on(r, id, "k"), "beside it"), all = try await taken(r, id, try await on(r, id, "d", corner: true), "all of it")
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
+        let looked = try await view.callAsyncJavaScript("return globalThis.looked", arguments: [:], in: nil, contentWorld: world) as? Int ?? 0
+        XCTAssertGreaterThan(looked, 0)
+        XCTAssertLessThan(looked, 8 * WebPick.textLimit / 4, "it stops when it has the text, far from the 50,000th")
+        // Without a text, only the limit on the elements and the time of a call ends it: all 60,000 read would not be cut.
+        let empty = try await taken(r, id, try await on(r, id, "e", corner: true), "no text").pick
+        XCTAssertEqual(empty.text, "")
+        XCTAssertTrue(empty.isCut, "it did not go through all of it")
         XCTAssertEqual(button.pick.text, "Go")
         XCTAssertTrue(all.pick.isCut)
         XCTAssertTrue(all.pick.text.hasPrefix("word\nword\n"))

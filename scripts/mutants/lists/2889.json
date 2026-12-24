@@ -1,0 +1,21 @@
+{
+  "entry": 2889,
+  "filter": "WebSelectionTests|WebPointTests|WebReaderSnapshotTests",
+  "mutants": [
+    {"name": "m1_a_card_in_an_unseen_root_of_a_host_with_tabindex_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (isHost && (range ? isUnseenIn(el, range, text) : !near)) isHidden = true;", "new": "",
+     "expect": "killed", "filter": "WebSelectionTests/testACardInAnUnseenRootOfAHostWithAFocusOfItsOwn", "note": "r1, macOS 15 to 26"},
+    {"name": "m2_every_range_around_the_focused_host_is_refused", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "return at < said.length;", "new": "return true;",
+     "expect": "killed", "filter": "WebSelectionTests/testACardInAnUnseenRootOfAHostWithAFocusOfItsOwn", "note": "plain words would be called a secret"},
+    {"name": "m3_a_name_from_inside_a_code_editor_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "chain(el).some(isKeptEditor) ? '' : content(el).text", "new": "isKeptEditor(el) ? '' : content(el).text",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testACodeInAnEditorIsNotRead|WebPointTests/testASecretGivesItsNameOnly", "note": "r2a: aria-labelledby and label"},
+    {"name": "m4_a_code_editor_without_a_box_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (isKeptEditor(el)) return false;", "new": "",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testACodeInAnEditorIsNotRead", "note": "r2b: display:contents, height 0, and a heading in any code editor"},
+    {"name": "m5_the_text_of_a_huge_element_is_read_to_its_end", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "done: () => text.length > max,", "new": "",
+     "expect": "killed", "filter": "WebPointTests/testAHugePageAnswers", "note": "r3: the row counts the work, not the time"}
+  ]
+}
