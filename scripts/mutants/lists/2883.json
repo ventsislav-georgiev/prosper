@@ -18,7 +18,7 @@
      "old": "const text = isHidden ? '' : textIn(el);", "new": "const text = textIn(el);",
      "expect": "killed", "filter": "WebPointTests/testASecretGivesItsNameOnly", "note": "a password in plain text"},
     {"name": "m6_a_turned_frame_is_trusted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
-     "old": "if (turned) return placed('turned', turned);", "new": "",
+     "old": "if (turned) return {state: 'turned', el: turned};", "new": "",
      "expect": "killed", "filter": "WebPointTests/testFrames", "note": "another element than the one under the mouse"},
     {"name": "m7_the_scroll_of_the_viewport_is_forgotten", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
      "old": "hit(x / k + v.offsetLeft, y / k + v.offsetTop)", "new": "hit(x / k, y / k)",

@@ -147,6 +147,22 @@ package struct WebTaken: Equatable, Sendable {
         return await spot(at: point, ["op": "pick", "snapshot": number, "keep": offered + selected, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
     }
 
+    /// #2881: a step of the keyboard to the next part of the page, the one before or the one around, from `point` or from where the last
+    /// step ended. It is scrolled into view; the present part is kept in the script and nothing else is.
+    package func step(_ step: WebStep, from point: CGPoint?, within: Duration = .seconds(1)) async -> Result<WebSpot, WebReadFailure> {
+        let time = min(limit, within), end = ContinuousClock.now + time
+        // After `by` the page must not move any more: the person was told that there was no answer.
+        let by = (Date().timeIntervalSince1970 + Double(time.components.seconds) + Double(time.components.attoseconds) / 1e18) * 1000
+        let place = point.flatMap { $0.x.isFinite && $0.y.isFinite ? $0 : nil }
+        return await spot(at: place ?? .zero, ["op": "step", "to": step.rawValue, "by": by, "hasPlace": place != nil], number: nil, until: end)
+    }
+
+    /// Takes the part the last step ended on, as `pick` does at a point; `none` when it is gone.
+    package func pickPresent() async -> Result<WebSpot, WebReadFailure> {
+        let number = nextPick()
+        return await spot(at: .zero, ["op": "pick present", "snapshot": number, "keep": offered + selected, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
+    }
+
     /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree.
     package func locate(_ ref: String) async -> WebLocation {
         guard let target = target(ref) else { return .failure(.stale) }

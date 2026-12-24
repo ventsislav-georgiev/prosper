@@ -832,3 +832,297 @@ private extension ControlReply {
         XCTAssertTrue(ended, "the page navigates meanwhile")
     }
 }
+
+/// #2881: through a page with the keyboard. A part is named here by the id the page gave its element.
+@MainActor final class WebStepTests: WebPickTestCase {
+    private struct Part: Equatable { var id = "", role = "", label = "", rect = CGRect.zero }
+
+    private func inWorld(_ r: PickRig, _ id: String, _ script: String) async throws -> String {
+        let said = try await r.view(id).callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: r.reader(id).world.world)
+        return said as? String ?? "no text"
+    }
+    private func present(_ r: PickRig, _ id: String) async throws -> String {
+        try await inWorld(r, id, "const el = globalThis[Symbol.for('present')]?.el; return el ? el.id || el.localName : 'none'")
+    }
+    private func forget(_ r: PickRig, _ id: String) async throws {
+        _ = try await inWorld(r, id, "const p = globalThis[Symbol.for('present')]; if (p) p.el = null; return ''")
+    }
+    /// How many snapshots and picks the script holds.
+    private func held(_ r: PickRig, _ id: String) async throws -> String {
+        try await inWorld(r, id, "return ['snapshots', 'picks'].map(k => globalThis[Symbol.for(k)]?.size ?? 0).join()")
+    }
+
+    /// nil: there is none that way.
+    private func go(_ r: PickRig, _ id: String, _ step: WebStep, from place: CGPoint? = nil, line: UInt = #line) async throws -> Part? {
+        switch await r.commands.step(step, from: place, of: id) {
+        case .element(let rect, let role, let label): return Part(id: try await present(r, id), role: role, label: label, rect: rect)
+        case .otherSite(let rect): return Part(id: try await present(r, id), role: "other site", rect: rect)
+        case .turned(let rect): return Part(id: try await present(r, id), role: "turned", rect: rect)
+        case .none: return nil
+        case .failed(let why): XCTFail(why, line: line); return nil
+        }
+    }
+    private func way(_ r: PickRig, _ id: String, _ step: WebStep, line: UInt = #line) async throws -> [Part] {
+        var out: [Part] = []
+        while out.count < 60, let part = try await go(r, id, step, line: line) { out.append(part) }
+        return out
+    }
+    private func number(_ r: PickRig, _ id: String, _ script: String) async throws -> Double { Double(await js(try r.view(id), script)) ?? -1 }
+    private func middle(_ r: PickRig, _ id: String, _ node: String, zoom: CGFloat = 1) async throws -> CGPoint {
+        let text = await js(try r.view(id), "(()=>{const box=document.getElementById('\(node)').getBoundingClientRect();return [box.x+box.width/2,box.y+box.height/2].join()})()")
+        let parts = text.split(separator: ",").compactMap { Double($0) }
+        guard let x = parts.first, let y = parts.last, parts.count == 2 else { XCTFail("no place of \(node): \(text)"); return .zero }
+        return CGPoint(x: x * zoom, y: y * zoom)
+    }
+
+    func testThePartsInTheOrderTheyAreRead() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <h1 id=h1>Title</h1><p id=p1>Go to <a id=a1 href=/x><b>the docs</b></a> now</p><ul id=ul><li id=l1>One</li> <li id=l2>Two <a id=a2 href=/y>more</a></li></ul>
+        <table><tr><th id=c1>Key</th><td id=c2>Value</td></tr></table><button id=b1><i>Buy</i> <span onclick=''>now</span></button> <input id=f1 aria-label=Name value=abc>
+        <select id=s1 aria-label=Size><option>S<option>M</select> <img id=i1 alt=Logo width=30 height=30> <img id=i2 width=30 height=30>
+        <div id=e1 style='height:10px'></div><div id=w1><div id=w2>Around <p id=p2 style='width:60px'>Last</p></div></div><span id=c3 onclick=''>here</span>
+        <p style='display:none'>no</p><p aria-hidden=true>no</p><p style='visibility:hidden;margin:0'>no</p><p style='position:absolute;width:1px;height:1px;overflow:hidden'>no</p>
+        <h2 id=h2><a id=a3 href=/z>Linked</a></h2><a id=a4 href=/w>Way <img alt=Inner width=9 height=9></a>
+        <div id=o></div><div id=x></div><script>o.attachShadow({mode:'open'}).innerHTML='<p id=op>In</p><button id=ob><slot></slot></button>';o.append('Slot');
+        x.attachShadow({mode:'closed'}).innerHTML='<p id=cp>Shut</p>'</script>
+        """)
+        let sees = try r.reader(id).world.seesClosedRoots, before = await js(try r.view(id), "document.documentElement.outerHTML")
+        let there = try await way(r, id, .next)
+        XCTAssertEqual(there.map(\.id), ["h1", "p1", "a1", "l1", "l2", "a2", "c1", "c2", "b1", "f1", "s1", "i1", "w2", "p2", "c3", "h2", "a3", "a4", "op", "ob"] + (sees ? ["cp"] : []))
+        for (node, role, label) in [("h1", "heading", "Title"), ("p1", "text", ""), ("a1", "link", "the docs"), ("b1", "button", "Buy now"), ("f1", "textbox", "Name"),
+                                    ("s1", "combobox", "Size"), ("i1", "image", "Logo"), ("c3", "clickable", ""), ("a4", "link", "Way Inner"), ("ob", "button", "Slot")] {
+            XCTAssertEqual(there.filter { $0.id == node }.map { [$0.role, $0.label] }, [[role, label]], node)
+        }
+        let end = try await present(r, id)
+        XCTAssertEqual(end, there.last?.id, "at the end the present part stays")
+        let back = try await way(r, id, .previous)
+        XCTAssertEqual(back.map(\.id), there.dropLast().reversed().map(\.id))
+        let start = try await present(r, id)
+        XCTAssertEqual(start, "h1")
+        // The tie to the mouse: pointing at the middle of a part is that part.
+        try await forget(r, id)
+        for want in there {
+            let part = try await go(r, id, .next)
+            XCTAssertEqual(part?.id, want.id)
+            guard let part else { break }
+            let seen = await r.commands.point(at: CGPoint(x: part.rect.midX, y: part.rect.midY), of: id)
+            XCTAssertEqual(seen, .element(part.rect, role: part.role, label: part.label), part.id)
+        }
+        let after = await js(try r.view(id), "document.documentElement.outerHTML")
+        XCTAssertEqual(after, before)
+    }
+
+    func testTheWayOut() async throws {
+        let r = try rig()
+        let id = try await opened(r, "<main id=m><section id=s aria-label=News><h2 id=h>All</h2><p id=p>Go to <b><a id=a href=/x>the <i id=i>docs</i></a></b> now</p></section></main>")
+        let nothing = try await go(r, id, .out)
+        XCTAssertTrue(nothing == nil, "there is no present part yet")
+        for _ in 0..<3 { _ = try await go(r, id, .next) }
+        let from = try await present(r, id)
+        XCTAssertEqual(from, "a")
+        let out = try await way(r, id, .out), end = try await present(r, id)
+        XCTAssertEqual(out.map(\.id), ["p", "s", "m", "body"])
+        XCTAssertEqual(out.dropFirst().first?.label, "News")
+        XCTAssertEqual(end, "body")
+        let inside = try await go(r, id, .next)
+        XCTAssertEqual(inside?.id, "h", "from a block into it")
+        let place = try await middle(r, id, "i"), pointed = try await go(r, id, .out, from: place)
+        XCTAssertEqual(pointed?.id, "p", "around what the mouse pointed at")
+    }
+
+    func testWhereItStarts() async throws {
+        let r = try rig()
+        let id = try await opened(r, "<div id=all style='height:100px;padding-left:50px'></div>")
+        try await run(r, id, "all.innerHTML=Array.from({length:100},(_,i)=>`<p id=p${i} style='margin:0;height:40px'>Line ${i}</p>`).join('');scrollTo(0,1000)")
+        let height = try await number(r, id, "innerHeight"), last = "p\(Int((1000 + height - 1) / 40))"
+        let first = try await go(r, id, .next)
+        XCTAssertEqual(first?.id, "p25", "the first in view, in a block that itself is above the view")
+        try await forget(r, id)
+        try await run(r, id, "scrollTo(0,1000)")
+        let final = try await go(r, id, .previous)
+        XCTAssertEqual(final?.id, last)
+        try await run(r, id, "scrollTo(0,1000)")
+        let place = try await middle(r, id, "p30"), below = try await go(r, id, .next, from: place), above = try await go(r, id, .previous, from: place)
+        XCTAssertEqual([below?.id, above?.id], ["p31", "p29"])
+        let beside = try await go(r, id, .next, from: CGPoint(x: 10, y: 200))
+        XCTAssertEqual(beside?.id, "p25", "the mouse is on no part, so it does not go to the top of the page")
+        for place in [CGPoint(x: -9, y: 5), CGPoint(x: CGFloat.nan, y: 5)] {
+            let was = try await present(r, id), now = try await go(r, id, .next, from: place)
+            XCTAssertEqual(now?.id, "p\((Int(was.dropFirst()) ?? 0) + 1)", "outside the page is no place")
+        }
+        try await run(r, id, "p27.remove();scrollTo(0,1200)")
+        let gone = try await go(r, id, .next)
+        XCTAssertEqual(gone?.id, "p31", "the present part was taken away, and one is missing above")
+        // Scrolled out of a box, though still inside the view.
+        try await forget(r, id)
+        try await run(r, id, "scrollTo(0,0);document.body.innerHTML=`<div style='height:60px'></div><div id=box style='height:100px;overflow:auto'>${Array.from({length:20},(_,i)=>`<p id=q${i} style='margin:0;height:20px'>Line</p>`).join('')}</div>`;box.scrollTop=45")
+        let boxed = try await go(r, id, .next)
+        XCTAssertEqual(boxed?.id, "q2")
+    }
+
+    func testItScrollsToThePart() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <div id=bar style='position:fixed;top:0;left:0;width:100%;height:100px;background:#eee'></div><div style='height:150px'></div>
+        <p id=a style='margin:0'>One</p><p id=b style='margin:0'>Two</p><div style='height:3000px'></div><button id=k style='width:100px;height:30px'>Go</button><div style='height:3000px'></div>
+        """)
+        for (step, want, moves) in [(WebStep.next, "a", false), (.next, "b", false), (.next, "k", true), (.previous, "b", true)] {
+            let before = try await number(r, id, "scrollY"), part = try await go(r, id, step), now = try await number(r, id, "scrollY")
+            XCTAssertEqual(part?.id, want)
+            XCTAssertEqual(now != before, moves, "\(want): \(before) \(now)")
+            let y = try await number(r, id, "document.getElementById('\(want)').getBoundingClientRect().y"), height = try await number(r, id, "innerHeight")
+            XCTAssertEqual(part?.rect.minY ?? -1, y, accuracy: 0.01, "of after the scroll")
+            XCTAssertTrue(y >= 0 && y < height, "\(want): \(y)")
+        }
+        try await run(r, id, "scrollTo(0,130)")
+        let under = try await go(r, id, .previous)
+        XCTAssertEqual(under?.id, "a")
+        XCTAssertGreaterThanOrEqual(under?.rect.minY ?? 0, 100, "it lay under the bar")
+        try r.view(id).pageZoom = 1.5
+        let zoomed = await until(.seconds(5)) { await self.js(try? r.view(id), "innerWidth<=600") == "true" }
+        XCTAssertTrue(zoomed)
+        let place = try await middle(r, id, "a", zoom: 1.5), big = try await go(r, id, .next, from: place)
+        let y = try await number(r, id, "document.getElementById('b').getBoundingClientRect().y")
+        XCTAssertEqual(big?.id, "b")
+        XCTAssertEqual(big?.rect.minY ?? 0, y * 1.5, accuracy: 0.5)
+    }
+
+    func testAPickOfThePresentPart() async throws {
+        let r = try rig()
+        let id = try await opened(r, "<h1 id=h>All <a id=a href='/x?token=1'>the docs</a></h1><p id=p style='width:300px'>First<br>second</p><button id=k>Buy</button><p id=long style='width:300px'></p>")
+        try await run(r, id, "long.textContent='word '.repeat(5000)")
+        let nothing = await r.commands.pickPresent(of: id)
+        XCTAssertEqual(nothing, .none)
+        for want in ["h", "a", "p", "k", "long"] {
+            let part = try await go(r, id, .next)
+            XCTAssertEqual(part?.id, want)
+            let place = CGPoint(x: (part?.rect.minX ?? 0) + 5, y: (part?.rect.minY ?? 0) + 5)
+            let taken = await r.commands.pickPresent(of: id), pointed = await r.commands.pick(at: place, of: id)
+            guard case .picked(let mine) = taken, case .picked(let mouse) = pointed else { XCTFail("\(want): \(taken), \(pointed)"); continue }
+            XCTAssertEqual([mine.role, mine.label, mine.text, mine.address, mine.title, mine.link ?? "none", mine.block, mine.kind.rawValue],
+                           [mouse.role, mouse.label, mouse.text, mouse.address, mouse.title, mouse.link ?? "none", mouse.block, mouse.kind.rawValue], want)
+            XCTAssertEqual([mine.isCut, mine.isLeftOut], [want == "long", false], want)
+            XCTAssertEqual([mouse.isCut, mouse.isLeftOut], [mine.isCut, mine.isLeftOut], want)
+            let stored = try await element(r, mine)
+            XCTAssertEqual(stored, want)
+        }
+        _ = try await go(r, id, .previous)
+        try await run(r, id, "const d=document.createElement('div');d.style='position:fixed;inset:0;background:#fff';document.body.append(d)")
+        guard case .picked(let under) = await r.commands.pickPresent(of: id) else { return XCTFail("under something") }
+        XCTAssertEqual([under.role, under.text], ["button", "Buy"])
+        for how in ["k.style.display='none'", "k.style.display='';k.remove()"] {
+            try await run(r, id, how)
+            let gone = await r.commands.pickPresent(of: id)
+            XCTAssertEqual(gone, .none, how)
+        }
+    }
+
+    func testASecretGivesItsNameOnly() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <input id=pw type=password aria-label=Secret value=hunter2><input id=card aria-label=Card autocomplete=cc-number value=4111222233334444>
+        <div id=code aria-label=Code contenteditable autocomplete=one-time-code><p>123456</p></div><div id=dots style='-webkit-text-security:disc'>hunter2</div>
+        """)
+        for (want, role, label) in [("pw", "password", "Secret"), ("card", "textbox", "Card"), ("code", "textbox", "Code"), ("dots", "text", "")] {
+            let part = try await go(r, id, .next)
+            XCTAssertEqual([part?.id, part?.role, part?.label], [want, role, label])
+            guard case .picked(let pick) = await r.commands.pickPresent(of: id) else { XCTFail(want); continue }
+            XCTAssertEqual([pick.role, pick.label, pick.text], [role, label, ""], want)
+            XCTAssertTrue(pick.isLeftOut, want)
+            for secret in ["hunter2", "123456", "4111222233334444"] { XCTAssertFalse("\(pick)\(String(describing: part))".contains(secret), want) }
+        }
+    }
+
+    func testFrames() async throws {
+        let r = try rig(), other = try server(r.site)
+        r.site.page("/inner", Self.html("inner", "<button id=ib style='position:absolute;left:20px;top:10px;width:100px;height:30px'>Inner</button>"))
+        let box = "position:absolute;width:200px;height:100px;border:0;left:"
+        let id = try await opened(r, """
+        <iframe id=near src=/inner style='\(box)0;top:0'></iframe><iframe id=far src='\(other.url("/inner"))' style='\(box)210px;top:0'></iframe>
+        <iframe id=turned src=/inner style='\(box)420px;top:0;rotate:180deg'></iframe><button id=k style='position:absolute;top:200px'>Go</button>
+        """)
+        let loaded = await until { await self.js(try? r.view(id), "!!near.contentDocument?.getElementById('ib')&&!!turned.contentDocument?.getElementById('ib')") == "true" }
+        XCTAssertTrue(loaded)
+        var picks: [WebPickAnswer] = [], there: [Part] = []
+        while there.count < 9, let part = try await go(r, id, .next) {
+            there.append(part)
+            picks.append(await r.commands.pickPresent(of: id))
+        }
+        XCTAssertEqual(there.map(\.id), ["ib", "far", "turned", "k"])
+        XCTAssertEqual(there.map(\.role), ["button", "other site", "turned", "button"])
+        XCTAssertEqual(there.prefix(3).map(\.rect), [CGRect(x: 20, y: 10, width: 100, height: 30), CGRect(x: 210, y: 0, width: 200, height: 100), CGRect(x: 420, y: 0, width: 200, height: 100)])
+        XCTAssertEqual(Array(picks.dropFirst().prefix(2)), [.otherSite, .turned])
+        let back = try await way(r, id, .previous)
+        XCTAssertEqual(back.map(\.id), ["turned", "far", "ib"])
+    }
+
+    func testFiftyStepsPushNothingOutAndANewPageHasNoPresentPart() async throws {
+        let r = try rig(), id = try await opened(r, "<button id=k>Go</button><p id=p>Words</p><a id=a href=/x>More</a>"), reader = try r.reader(id)
+        guard case .success(let snapshot) = await reader.snapshot() else { return XCTFail("no snapshot") }
+        let place = try await middle(r, id, "k")
+        guard case .picked(let kept) = await r.commands.pick(at: place, of: id) else { return XCTFail("no pick") }
+        r.commands.offer(kept)
+        let before = try await held(r, id)
+        for i in 0..<50 { _ = try await go(r, id, i % 4 < 2 ? .next : .previous) }
+        let after = try await held(r, id)
+        XCTAssertEqual(after, before, "a step is neither a snapshot nor a pick")
+        XCTAssertEqual(snapshot.nodes.count, 3)
+        for ref in snapshot.nodes.map(\.ref) + [kept.ref ?? "none"] {
+            guard case .found = await reader.locate(ref) else { XCTFail("lost: \(ref)"); continue }
+        }
+        let own = await js(try r.view(id), "String(window[Symbol.for('present')])")
+        XCTAssertEqual(own, "undefined", "the page does not see it")
+        try await run(r, id, "location.href='/two'")
+        let came = await until { await self.js(try? r.view(id), "document.title+document.readyState") == "twocomplete" }
+        XCTAssertTrue(came)
+        let gone = await r.commands.pickPresent(of: id), first = try await go(r, id, .next)
+        XCTAssertEqual(gone, .none)
+        XCTAssertEqual(first?.id, "p")
+    }
+
+    func testAPageThatHangsIsNotMovedLater() async throws {
+        let r = try rig()
+        let nowhere = await r.commands.step(.next, of: "w-000000"), nothing = await r.commands.pickPresent(of: "w-000000")
+        XCTAssertEqual(nowhere, .failed("the page is closed"))
+        XCTAssertEqual(nothing, .failed("the page is closed"))
+        let id = try await opened(r, "<p id=p>One</p><div style='height:3000px'></div><p id=q>Two</p>")
+        _ = try await go(r, id, .next)
+        try await run(r, id, "setTimeout(()=>{const t=Date.now();while(Date.now()-t<3000);window.woke=1},0)")
+        try await Task.sleep(for: .milliseconds(200))
+        let start = ContinuousClock.now, answer = await r.commands.step(.next, of: id)
+        XCTAssertEqual(answer, .failed("the page does not answer"))
+        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(2200))
+        let woke = await until(.seconds(10)) { await self.js(try? r.view(id), "window.woke===1") == "true" }
+        XCTAssertTrue(woke)
+        let now = try await present(r, id), y = try await number(r, id, "scrollY")
+        XCTAssertEqual(now, "p", "the late step did nothing")
+        XCTAssertEqual(y, 0)
+    }
+
+    func testABigPage() async throws {
+        let r = try rig(), id = try await opened(r, "<main id=m><p id=p>First</p><div id=d></div></main>")
+        try await run(r, id, "d.innerHTML='<p><b>word</b></p>'.repeat(10000)")
+        _ = await js(try r.view(id), "document.body.offsetHeight")
+        var times: [String] = []
+        for (note, step, script) in [("start at the top", WebStep.next, ""), ("next", .next, ""), ("next again", .next, ""), ("previous", .previous, ""),
+                                     ("start in the middle", .next, "scrollTo(0,150000)"), ("next there", .next, ""), ("previous there", .previous, ""),
+                                     ("start at the end, back", .previous, "scrollTo(0,1e9)"), ("previous at the end", .previous, ""), ("out", .out, "")] {
+            if !script.isEmpty {
+                try await forget(r, id)
+                try await run(r, id, script)
+            }
+            let start = ContinuousClock.now, answer = await r.commands.step(step, of: id), time = ContinuousClock.now - start
+            times.append("\(note) \(Int(time / .milliseconds(1))) ms")
+            guard case .element = answer else { XCTFail("\(note): \(answer)"); continue }
+            XCTAssertLessThan(time, .milliseconds(900), note)
+        }
+        print("#2881 a step on 20,000 elements: " + times.joined(separator: ", "))
+        // Too far to look is not the end of the page.
+        try await forget(r, id)
+        try await run(r, id, "scrollTo(0,0);d.innerHTML='<i></i>'.repeat(60000)")
+        let first = try await go(r, id, .next), far = await r.commands.step(.next, of: id), still = try await present(r, id)
+        XCTAssertEqual([first?.id, still], ["p", "p"])
+        XCTAssertEqual(far, .failed("the page could not be read"))
+    }
+}

@@ -102,6 +102,14 @@ public enum WebPointAnswer: Equatable, Sendable {
     case failed(String)
 }
 
+/// #2881: where a key takes the person on a page. The parts are those `point` gives, in the order they are read: controls, links,
+/// headings, named images, and blocks with a text of their own. Nothing in a control or a link is one.
+public enum WebStep: String, Sendable {
+    case next, previous
+    /// The block around, as far as the page's body.
+    case out
+}
+
 /// #2883: how a pick ended.
 public enum WebPickAnswer: Equatable, Sendable {
     /// Its text is empty for a password or another field that is never read out.
@@ -182,7 +190,20 @@ extension WebBlockCommands {
 
     /// #2883: what a pick at `point` of the page's view would take; nothing is stored. Answers within a second.
     public func point(at point: CGPoint, of id: String) async -> WebPointAnswer {
-        switch await asked(id, { await $0.point(point) }) {
+        Self.seen(await asked(id) { await $0.point(point) })
+    }
+
+    /// #2881: goes from the present part of the page to the next, the previous or the one around, scrolls it into view and answers
+    /// as `point` of it; that one is the present part from then on. It begins after (before, around) the part at `point` when
+    /// one is given and lies on a part, else at the present part, else at the first (last) part in view. `none`: the page or the way out ends
+    /// here, and the present part stays. Another page has no present part. `failed` also when the way to the next part is longer
+    /// than the reader looks. Answers within a second, and after a second without an answer the page is not moved any more.
+    public func step(_ step: WebStep, from point: CGPoint? = nil, of id: String) async -> WebPointAnswer {
+        Self.seen(await asked(id) { await $0.step(step, from: point) })
+    }
+
+    private static func seen(_ answer: Result<WebSpot, NoAnswer>) -> WebPointAnswer {
+        switch answer {
         case .success(.element(let rect, let role, let label, _)): return .element(rect, role: role, label: OutsideText.shown(label, max: 100))
         case .success(.otherSite(let rect)): return .otherSite(rect)
         case .success(.turned(let rect)): return .turned(rect)
@@ -193,7 +214,17 @@ extension WebBlockCommands {
 
     /// #2883: takes the element at `point` of the page's view, frozen. For the person alone until `offer`, as a selection.
     public func pick(at point: CGPoint, of id: String) async -> WebPickAnswer {
-        switch await asked(id, { await $0.pick(point) }) {
+        Self.taken(await asked(id) { await $0.pick(point) }, of: id)
+    }
+
+    /// #2881: takes the present part of `step`, as `pick` takes the one at a point, also when something lies over it. `none`: there
+    /// is none, or it is gone from the page.
+    public func pickPresent(of id: String) async -> WebPickAnswer {
+        Self.taken(await asked(id) { await $0.pickPresent() }, of: id)
+    }
+
+    private static func taken(_ answer: Result<WebSpot, NoAnswer>, of id: String) -> WebPickAnswer {
+        switch answer {
         case .success(.element(_, let role, let label, let taken)):
             guard let taken else { return .failed("the page could not be read") }
             return .picked(WebPick(kind: .element, block: id, address: taken.address, title: taken.title, role: role, label: label, text: taken.text,

@@ -23,7 +23,7 @@
   {"name": "clickable_inside_is_as_good", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!inner && !clickable) return found(x, y);", "new": "if (!inner) return found(x, y);", "expect": "killed"},
   {"name": "text_boxes_not_tried", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "done: () => out.length >= 6,", "new": "done: () => true,", "expect": "killed"},
   {"name": "masked_field_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "passwords.has(el) || isMasked(el)", "new": "passwords.has(el)", "expect": "killed"},
-  {"name": "masked_text_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (stack.at(-1).seen.masked) on.masked?.();", "new": "if (false) on.masked?.();", "expect": "killed"},
+  {"name": "masked_text_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (stack.at(-1).seen.masked) on.masked?.(node);", "new": "if (false) on.masked?.(node);", "expect": "killed"},
   {"name": "switched_password_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "passwords.has(el) || isMasked(el)", "new": "isMasked(el)", "expect": "killed"},
   {"name": "table_with_a_prototype", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "const documents = {__proto__: null, ", "new": "const documents = {", "expect": "killed"},
   {"name": "label_not_counted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "|| !!labelled(e) || keeps(e)", "new": "|| keeps(e)", "expect": "killed"},

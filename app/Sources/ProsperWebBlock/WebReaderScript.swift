@@ -1,5 +1,5 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, point, pick, locate, focused), `snapshot`, `max`,
-/// `element`, `scroll`, `keep`, `seesClosedRoots`, `x` and `y`; it answers JSON, or "stale" / "failed".
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, point, pick, step, pick present, locate, focused), `snapshot`,
+/// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out) and `by`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -48,6 +48,7 @@ package enum WebReaderScript {
       const get = (C, k) => { const f = Object.getOwnPropertyDescriptor(C.prototype, k).get; return o => Reflect.apply(f, o, []); };
       const fn = (C, k) => { const f = C.prototype[k]; return (o, ...a) => Reflect.apply(f, o, a); };
       const type = get(Node, 'nodeType'), parent = get(Node, 'parentNode'), first = get(Node, 'firstChild'), next = get(Node, 'nextSibling');
+      const last = get(Node, 'lastChild'), previous = get(Node, 'previousSibling'), scrollH = get(Element, 'scrollHeight');
       const owner = get(Node, 'ownerDocument'), base = get(Node, 'baseURI'), rootOf = fn(Node, 'getRootNode'), textOf = get(Node, 'textContent');
       const local = get(Element, 'localName'), space = get(Element, 'namespaceURI'), attribute = fn(Element, 'getAttribute');
       const anyShadow = get(Element, 'shadowRoot'), slotOf = get(Element, 'assignedSlot'), matches = fn(Element, 'matches');
@@ -211,11 +212,12 @@ package enum WebReaderScript {
             const raw = data(node), text = raw.trimStart();
             if (text === '') on.blank ? on.blank(node, stack.at(-1)) : on.text(' ', null);
             else if (stack.at(-1)?.seen.visible && drawn(node)) {
-              if (stack.at(-1).seen.masked) on.masked?.();
+              if (stack.at(-1).seen.masked) on.masked?.(node);
               else on.text((text.length < raw.length ? ' ' : '') + text.slice(0, 2000), stack.at(-1), node);
             }
             return;
           }
+          if (on.skips?.(node)) return;
           meet(node);
           const seen = look(node);
           if (!seen) { on.unseen?.(node); return; }
@@ -745,22 +747,25 @@ package enum WebReaderScript {
 
       // x and y are of the view, without the page zoom; the rectangle goes back the same way. takes: the element is read and
       // stored too, all in this one call, so what is stored is what was hit.
-      const lookAt = takes => {
-        const v = visualViewport, k = v.scale, there = hit(x / k + v.offsetLeft, y / k + v.offsetTop);
-        if (!there) return {state: 'none'};
-        const placed = (state, e) => {
-          const r = toTop(e, rect(e));
-          return {state, x: (r.x - v.offsetLeft) * k, y: (r.y - v.offsetTop) * k, width: r.width * k, height: r.height * k};
-        };
+      const lookAt = takes => { const there = pointed(); return there ? tell(which(there), takes) : {state: 'none'}; };
+      const pointed = () => { const v = visualViewport, k = v.scale; return hit(x / k + v.offsetLeft, y / k + v.offsetTop); };
+      // Which element stands for this one, and whether it can be read.
+      const which = there => {
         const way = chain(there);
         // The outermost frame that is turned, or is in something that is: only up to there the hit is right.
         const turned = way.filter(e => tag(e) in documents && !isWhole(e)).reverse().find(f => way.slice(way.indexOf(f)).some(turns));
-        if (turned) return placed('turned', turned);
-        if (isWhole(there)) return placed('other site', there);
-        const el = meant(way), around = way.slice(way.indexOf(el)), r = role(el) || (isPicture(el) ? 'image' : 'text');
+        if (turned) return {state: 'turned', el: turned};
+        return isWhole(there) ? {state: 'other site', el: there} : {state: 'element', el: meant(way)};
+      };
+      // What is said of it: the only place, for the mouse and for the steps.
+      const tell = ({state, el}, takes) => {
+        const v = visualViewport, k = v.scale, box = toTop(el, rect(el));
+        const placed = {state, x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k};
+        if (state !== 'element') return placed;
+        const around = chain(el), r = role(el) || (isPicture(el) ? 'image' : 'text');
         const isHidden = isKept(el) || around.some(isKeptEditor);
         const inside = BY_CONTENT.has(r) && r !== 'clickable' && !(tag(el) in values) && !isEditor(el) && !isHidden ? content(el).text : '';
-        const spot = {...placed('element', el), role: r, label: named(el, r, inside)};
+        const spot = {...placed, role: r, label: named(el, r, inside)};
         if (!takes) return spot;
         const text = isHidden ? '' : textIn(el);
         keepPick(el);
@@ -768,6 +773,156 @@ package enum WebReaderScript {
         return {...spot, ...page(), text: out, isLeftOut: !out && (isHeld || !!kept), isCut: text.length > max || stopped, link: linkOf(around)};
       };
 
+      // MARK: from one part of the page to the next
+
+      // The part the person is on, apart from the snapshots and the picks: no ref names it. Gone with the document.
+      const PRESENT = Symbol.for('present'), present = globalThis[PRESENT] ??= {el: null};
+      const isHere = e => !!e && chain(e).at(-1) === top(document);
+
+      const viewport = () => { const v = visualViewport; return {x: v.offsetLeft, y: v.offsetTop, right: v.offsetLeft + v.width, bottom: v.offsetTop + v.height}; };
+      const overlaps = (b, c) => Math.min(b.x + b.width, c.right) > Math.max(b.x, c.x) && Math.min(b.y + b.height, c.bottom) > Math.max(b.y, c.y);
+      // What of the view is left for an element between the edges of all that scrolls or cuts around it.
+      const clipOf = el => {
+        const v = viewport();
+        for (const e of chain(el)) {
+          const name = tag(e);
+          if (name === 'html' || name === 'body' || !(name in documents || getComputedStyle(e).overflow !== 'visible')) continue;
+          const b = toTop(e, rect(e));
+          v.x = Math.max(v.x, b.x); v.y = Math.max(v.y, b.y); v.right = Math.min(v.right, b.x + b.width); v.bottom = Math.min(v.bottom, b.y + b.height);
+        }
+        return v;
+      };
+
+      // Nothing inside these is a part of its own.
+      const isShut = e => isWhole(e) || !['', 'heading', 'image', 'clickable'].includes(role(e)) || (tag(e) in documents && which(e).state === 'turned');
+      // Whether a text drawn in a block is the block's own: not in a block, control or picture inside it. inView: one that is in view.
+      const owns = (el, inView) => {
+        const clip = inView && clipOf(el);
+        let found = false;
+        const meets = node => {
+          fn(Range, 'selectNodeContents')(range, node);
+          if (!clip || overlaps(toTop(el, fn(Range, 'getBoundingClientRect')(range)), clip)) found = true;
+        };
+        walk(el, {
+          done: () => found,
+          skips: e => e !== el && (isBlock(e) || isWhole(e) || tag(e) in documents || isPicture(e) || !!role(e)),
+          text: (piece, around, node) => { if (node) meets(node); },
+          masked: meets,
+          enter: () => null,
+          leave: () => {},
+        });
+        return found;
+      };
+      // Whether the keyboard stops here: at what pointing gives, but for blocks and pictures that say nothing.
+      const isPart = (e, seen, inView) => {
+        if (!isSeen(e, seen)) return false;
+        const r = role(e);
+        if (isShut(e) || r === 'heading' || r === 'image') { if (inView && !overlaps(toTop(e, rect(e)), clipOf(e))) return false; }
+        else if (tag(e) in documents || (seen.inline && !r) || !owns(e, inView)) return false;
+        return which(e).el === e;
+      };
+
+      // Where the children of an element are: under a node, or in a list. Kept for the call, a list with the place of each.
+      const insides = new Map();
+      const insideOf = p => {
+        if (!insides.has(p)) {
+          const [node, list] = children(p);
+          insides.set(p, list ? {list, order: new Map(list.map((e, i) => [e, i]))} : {under: node && parent(node)});
+        }
+        return insides.get(p);
+      };
+      const elementFrom = (n, back) => { while (n && type(n) !== 1) n = (back ? previous : next)(n); return n; };
+      const inList = (list, i, back) => { while (list[i] && type(list[i]) !== 1) i += back ? -1 : 1; return list[i] ?? null; };
+      const child = (p, back) => {   // the first, or the last
+        const {list, under} = insideOf(p);
+        return list ? inList(list, back ? list.length - 1 : 0, back) : under ? elementFrom((back ? last : first)(under), back) : null;
+      };
+      const beside = (e, back) => {
+        const p = up(e);
+        if (!p) return null;
+        const {list, order, under} = insideOf(p);
+        if (list) return order.has(e) ? inList(list, order.get(e) + (back ? -1 : 1), back) : null;
+        return parent(e) === under ? elementFrom((back ? previous : next)(e), back) : null;
+      };
+
+      // Through the page as it is read, an element before what is in it, from right after `from` or right before it. Without
+      // `from` the first or last part in view is looked for, and what is wholly above or below the view is passed over.
+      const seek = (from, back, inView) => {
+        const isNear = e => {
+          if (!inView) return true;
+          const r = toTop(e, rect(e)), v = viewport();
+          return !(r.width > 0 && r.height > 0) || (r.y < v.bottom && (r.y + r.height > v.y || r.y + scrollH(e) > v.y));
+        };
+        const lookNear = e => isNear(e) ? look(e) : null;
+        const isOpen = (e, seen) => !!seen?.open && !isShut(e);
+        const lowest = e => {
+          for (;;) {
+            const c = spend() && isOpen(e, lookNear(e)) ? child(e, true) : null;
+            if (!c) return e;
+            e = c;
+          }
+        };
+        const move = (e, deep) => {
+          if (back) { const b = beside(e, true); return b ? lowest(b) : up(e); }
+          let n = deep ? child(e, false) : null;
+          for (; !n && e; e = up(e)) n = beside(e, false);
+          return n;
+        };
+        const shut = from && chain(from).findLast(isShut);
+        let e = from ? move(shut ?? from, !shut) : back ? lowest(top(document)) : top(document);
+        while (e && spend()) {
+          meet(e);
+          const seen = lookNear(e);
+          if (seen && isPart(e, seen, inView) && !stopped) return e;
+          e = move(e, isOpen(e, seen));
+        }
+        return null;
+      };
+
+      // Scrolls only for what is not in view as a whole or lies under something. One larger than the view has to hold its middle.
+      const show = el => {
+        const b = toTop(el, rect(el)), c = clipOf(el), v = viewport();
+        const rests = (a, size, from, to, start, end) => size <= end - start ? a >= from - 1 && a + size <= to + 1 : a <= (start + end) / 2 && a + size >= (start + end) / 2;
+        const high = rests(b.y, b.height, c.y, c.bottom, v.y, v.bottom), wide = rests(b.x, b.width, c.x, c.right, v.x, v.right);
+        const middle = (a, size, start, end) => (Math.max(a, start) + Math.min(a + size, end)) / 2;
+        const there = high && wide ? hit(middle(b.x, b.width, v.x, v.right), middle(b.y, b.height, v.y, v.bottom)) : null;
+        const isUnder = !!there && !chain(there).includes(el) && !chain(el).includes(there);
+        if (high && wide && !isUnder) return;
+        scrollTo(el, {block: (high && !isUnder) || b.height > v.bottom - v.y ? 'nearest' : 'center', inline: wide || b.width > v.right - v.x ? 'nearest' : 'center', behavior: 'instant'});
+      };
+
+      const isAround = e => {
+        if (tag(e) === 'html' || !isSeen(e)) return false;
+        const {state, el} = which(e);
+        return el === e && (state !== 'element' || !(tag(e) in documents));
+      };
+      const step = () => {
+        // WebKit keeps a call for a page that hangs. The person was told that there is no answer, so then nothing may move.
+        if (Date.now() > by) return {state: 'none'};
+        let from = isHere(present.el) ? present.el : null;
+        const there = hasPlace ? pointed() : null;
+        if (there) {
+          const {el} = which(there), isBlank = ['html', 'body'].includes(tag(el)) || !(chain(el).some(isShut) || isPart(el, look(el), false));
+          // Beside all parts the mouse says nothing about where to begin, and the block there can start far above.
+          if (to === 'out' || !isBlank) present.el = from = el;
+          else from = null;
+        }
+        const back = to === 'previous';
+        const el = to === 'out' ? from && chain(from).slice(1).find(isAround) : from ? seek(from, back, false) : seek(null, back, true) ?? seek(null, back, false);
+        if (!el) { if (stopped) throw 0; return {state: 'none'}; }   // over the limit is not the end of the page
+        present.el = el;
+        show(el);
+        return tell(which(el), false);
+      };
+      const pickPresent = () => {
+        const el = present.el, r = isHere(el) ? rect(el) : null;
+        if (!r || !(r.width > 0 && r.height > 0)) return {state: 'none'};
+        const {state, el: other} = which(el);
+        return tell({state, el: state === 'element' ? el : other}, true);
+      };
+
+      if (op === 'step') return JSON.stringify(step());
+      if (op === 'pick present') return JSON.stringify(pickPresent());
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
       if (op === 'selection') return JSON.stringify(takeSelection());
       if (op === 'point' || op === 'pick') return JSON.stringify(lookAt(op === 'pick'));
