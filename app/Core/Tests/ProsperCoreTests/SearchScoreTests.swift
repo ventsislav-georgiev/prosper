@@ -104,7 +104,9 @@ final class SearchScoreTests: XCTestCase {
         let tokens = [q]
 
         let clock = ContinuousClock()
-        let elapsed = clock.measure {
+        // The fastest of five: a pause of the shared CI runner is in one pass, a slower score() in all of them
+        // (100.12 ms once on 12-24, run 51492540103, 31 ms for the whole test in the run before).
+        let elapsed = (0..<5).map { _ in clock.measure {
             var hits = 0
             for a in apps {
                 if SearchScore.score(q: q, tokens: tokens, matchText: a, tieLen: a.count) != nil { hits += 1 }
@@ -113,7 +115,7 @@ final class SearchScoreTests: XCTestCase {
                 if SearchScore.score(q: q, tokens: tokens, matchText: b, tieLen: 30) != nil { hits += 1 }
             }
             XCTAssertEqual(hits, 4000) // every bookmark matches "pods", no app does
-        }
+        } }.min()!
         let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
         print("⏱  scored 4800 candidates in \(String(format: "%.3f", ms)) ms")
         // The 50 ms budget is the Mac app's (under the launcher debounce). The Windows CI job runs a debug build on a
