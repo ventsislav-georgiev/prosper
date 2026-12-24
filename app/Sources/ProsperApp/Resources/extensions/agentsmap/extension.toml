@@ -1,0 +1,32 @@
+# Agents map: every agent session of this Mac on one screen, over the Agent Sessions
+# window: its state, its part of today's use, and the week left per kind of agent.
+# Implemented natively (AgentWindow/AgentMapModel.swift, AgentMapView.swift); this
+# extension is the enable/disable gate and the declarative Settings header.
+[extension]
+id          = "com.prosper.agentsmap"
+name        = "agentsmap"
+title       = "Agents map"
+description = "All your agent sessions on one screen: what each is doing and how much of today's use it took."
+version     = "1.0.0"
+author      = "Prosper"
+license     = "MIT"
+icon        = "square.grid.2x2"
+system      = true
+# Opt-in: it ships OFF. The user turns it on in Settings › Extensions.
+default_disabled = true
+
+[extension.host]
+min_version = "2.0.0"
+api_level   = 1
+
+[extension.entry]
+main = "init.lua"
+
+# Declarative (Tier-A) settings header only; there is nothing to set. While Agent
+# Island is off, one native line says the map needs it (AgentsMapPane).
+[[contributes.settings_sections]]
+id        = "agentsmap"
+title     = "Agents map"
+icon      = "square.grid.2x2"
+accent    = "map"
+subtitle  = "all sessions on one screen; open it from the ⋯ menu in Agent Sessions"

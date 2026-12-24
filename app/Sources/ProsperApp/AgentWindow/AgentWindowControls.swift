@@ -77,6 +77,7 @@ struct AgentLayoutMenuEntry: Equatable, Identifiable {
 /// item's own words (Label's title is its VoiceOver label).
 enum AgentMenuSymbol {
     static let stats = "chart.bar.xaxis"   // #2303
+    static let map = "square.grid.2x2"   // #2905
     static let copy = "doc.on.doc"
     static let open = "terminal", rename = "pencil", restart = "arrow.clockwise", stop = "stop.circle"
     /// The door with an arrow: prosper-ios's exit button (TerminalScreen.swift).
@@ -177,6 +178,7 @@ extension AgentSidebarVerb {
         case .groupPattern: AgentMenuSymbol.pattern
         case .deleteGroup: AgentMenuSymbol.remove
         case .stats: AgentMenuSymbol.stats
+        case .map: AgentMenuSymbol.map
         }
     }
 }
@@ -608,6 +610,8 @@ enum AgentSidebarVerb: Equatable {
     case newSessionInGroup(String)
     /// #2166: a group header's Rename…, Pattern… and Delete…: asked in place in that header (AgentWindowModel.groupEdit).
     case renameGroup, groupPattern, deleteGroup
+    /// #2905: the agents map over the window, from the list's "..." while its extension is on.
+    case map
     /// #2303: the full-window Stats view: the overview from the list's "...", a group's level from its header.
     case stats
 }
@@ -650,7 +654,7 @@ extension AgentWindowControls {
     /// title with its reason. Resume interrupted and Clear unpinned show only while the island's History header shows
     /// their buttons. `autoAllow`: the setting now (Preferences.agentIslandAutoAllow).
     @MainActor
-    static func sidebarMenu(store: AgentIslandStore, autoAllow: Bool) -> [AgentSidebarMenuEntry] {
+    static func sidebarMenu(store: AgentIslandStore, autoAllow: Bool, map: Bool = false) -> [AgentSidebarMenuEntry] {
         let g = AgentIslandController.controlGates(store), m = store.controlsMenu, needs = g.needs
         func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb, stopHint: Bool = false) -> AgentSidebarMenuEntry {
             let asks = label.hasSuffix("\u{2026}") ? label : label + "\u{2026}"
@@ -684,6 +688,7 @@ extension AgentWindowControls {
             .item(AgentDiagnostics.menuLabel, enabled: true, checked: nil, verb: .diagnostics),
             .item(statsLabel, enabled: true, checked: nil, verb: .stats),   // #2303
         ]
+        if map { out.append(.item(AgentMapWords.title, enabled: true, checked: nil, verb: .map)) }   // #2905
         if let why = m.refused {   // #2510, #2512
             out += [.divider, .note(AgentIsland.controlsNote(why, shim: store.shim != nil, restartOn: g.restartOn, stopOn: g.stopOn))]
         }
@@ -853,7 +858,7 @@ extension AgentWindowControls {
         case .settings: openSettings()
         case .diagnostics: break   // the window's own pane (AgentSidebarTitleRow)
         case .moveToGroup, .newGroup: break   // #2062: a row's (AgentWindowModel.runMove) and the window's name field
-        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup, .stats:
+        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup, .stats, .map:
             break   // #2061, #2063, #2166: a group header's (AgentWindowModel.runGroup)
         }
     }
@@ -1304,6 +1309,8 @@ struct AgentNewGroupStrip: View {
 
 /// #897 (G9): the sidebar title row's "...": AgentWindowControls.sidebarMenu, re-read as the store changes.
 struct AgentSidebarMenuButton: View {
+    /// #2905: with the agents map's item.
+    var map = false
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var store: AgentIslandStore
     let run: (AgentSidebarVerb) -> Void
@@ -1314,7 +1321,7 @@ struct AgentSidebarMenuButton: View {
         // #1466/#1540: the store publishes about every second (ages, History); an equal list must not rebuild the open
         // menu (that closes an open submenu such as Row details): StableMenu rebuilds it only on a real change.
         StableMenu(Self.menuID, entries: AgentWindowControls.sidebarMenu(store: store,
-                                                                         autoAllow: EngineSettings.current.agentIslandAutoAllow),
+                                                                         autoAllow: EngineSettings.current.agentIslandAutoAllow, map: map),
                    run: run) { entries, run in
             AgentSidebarMenuEntries(entries: entries, run: run)
         } label: { _ in

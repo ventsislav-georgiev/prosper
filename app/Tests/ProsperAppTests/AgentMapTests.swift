@@ -325,6 +325,56 @@ final class AgentMapTests: XCTestCase {
         m.close()
     }
 
+    func testASlowFirstReadDoesNotHoldItsDropsThroughTheSecond() async {
+        let rig = MapRig(), m = rig.model()
+        m.open(mRows(2))
+        rig.time += 0.3
+        await rig.answer(0, ["id-s0": .share(0.1), "id-s1": .share(0.4)])
+        XCTAssertEqual(m.shown.tiles.map(\.area), [AgentMapDrops.area(0.1, largest: 0.4), 1])
+        rig.fire()
+        await rig.answer(1, ["id-s0": .share(0.4), "id-s1": .share(0.1)])
+        XCTAssertEqual(m.shown.tiles.map(\.use), [.share(0.4), .share(0.1)])
+        XCTAssertEqual(m.shown.tiles.map(\.area), [1, AgentMapDrops.area(0.1, largest: 0.4)], "the drops follow the words")
+        m.close()
+    }
+
+    func testASessionWhoseKeyChangedHasTheDropOfItsNumberAtOnce() async {
+        let rig = MapRig(), m = rig.model()
+        m.open(mRows(2))
+        await rig.answer(0, ["id-s0": .share(0.2), "id-s1": .share(0.4)])
+        var rows = mRows(2)
+        rows[0].key = mKey("renamed")
+        m.update(rows)
+        let tile = m.shown.tiles.first { $0.key == mKey("renamed") }
+        XCTAssertEqual(tile?.use, .share(0.2), "its number is known by its session")
+        XCTAssertEqual(tile?.area ?? 0, 0.58, accuracy: 1e-9, "its own drop, not the least one")
+        XCTAssertEqual(m.shown.tiles.first { $0.key == mKey("s1") }?.area, 1, "the others stay")
+        XCTAssertEqual(rig.asked.count, 1, "without a read")
+        m.update(rows + [mRow("new")])
+        let new = m.shown.tiles.first { $0.key == mKey("new") }
+        XCTAssertTrue(new?.use == .notKnown && new?.area == nil, "no number: the ring")
+        m.close()
+    }
+
+    /// Hosted alone, so nothing above it draws it again.
+    func testAVesselFollowsTheThemeAndTheSizeByItself() {
+        let before = ThemeRuntime.scale
+        defer { ThemeStore.shared.setScale(before) }
+        ThemeStore.shared.setScale(1)
+        let level = AgentMapLevel(harness: "claude", title: "Claude", free: 0.5, known: 1, accounts: 1, age: 1)
+        let (win, host) = AXTreeSupport.hosted(AgentMapVessel(level: level, still: true).fixedSize(), CGSize(width: 400, height: 500))
+        defer { win.contentView = nil; win.close() }
+        func width() -> CGFloat {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            return host.fittingSize.width
+        }
+        let small = width()
+        XCTAssertGreaterThan(small, 0)
+        ThemeStore.shared.setScale(1.3)
+        XCTAssertGreaterThan(width(), small, "drawn again at the new size")
+    }
+
     func testANewNumberMovesNoSlot() async {
         let rig = MapRig()
         let m = rig.model(), rows = mRows(8)

@@ -1327,6 +1327,7 @@ final class AgentWindowModel: ObservableObject {
         if v == .autoAllow, !EngineSettings.current.agentIslandAutoAllow { askingAlwaysAllow = true; return }
         if v == .newGroup { newGroup = NewGroupAsk(); return }   // #2062: the name field first
         if v == .stats { return openStats() }   // #2303
+        if v == .map { return openMap() }   // #2905
         AgentWindowControls.runSidebar(v, island: island(), openSettings: openIslandSettings)
     }
 
@@ -1377,8 +1378,9 @@ final class AgentWindowModel: ObservableObject {
         let m = AgentStatsModel(level: level, groups: groups, tool: AgentStatsRequest.toolPath(bins: statsBins()), runner: statsRunner,
                                 titles: AgentStatsRequest.titles(sessions: sessions))
         let opening = stats == nil
-        if opening { takeStatsKeys() }
+        if !covered { takeStatsKeys() }   // #2905: over the map the keys are taken already
         stats = m
+        dropMap()   // after `stats` is set, so that the panes are covered all the time
         if opening { statsLayoutChanged() }
         m.load()
     }
@@ -1446,6 +1448,75 @@ final class AgentWindowModel: ObservableObject {
         self.stats = nil
         giveStatsKeysBack()
         statsLayoutChanged()
+    }
+
+    /// #2905: something covers the sidebar and the panes: Stats or the agents map, never both. Everything that hides, or
+    /// keeps keys from, what is under them asks this.
+    var covered: Bool { stats != nil || map != nil }
+
+    /// #2905: the open agents map (nil: closed, and nothing of it exists). It covers the window as Stats does and shares
+    /// Stats' steps for the keys and the layout notice.
+    @Published private(set) var map: AgentMapModel?
+    /// The map's extension is on (AgentsWindow.mapOn tells it). Off: no way in, and an open map closes.
+    @Published private(set) var mapOn = false
+    /// Tests give one with their own pool and clock.
+    var makeMap: () -> AgentMapModel = { AgentMapModel() }
+
+    func setMapOn(_ on: Bool) {
+        guard on != mapOn else { return }
+        mapOn = on
+        if !on { closeMap() }
+    }
+
+    func openMap() {
+        guard mapOn, !closed, store != nil, map == nil else { return }
+        let m = makeMap()
+        if !covered { takeStatsKeys() }
+        map = m
+        stats?.stop()
+        stats = nil
+        m.open(mapRows(), shown: visible)
+        statsLayoutChanged()
+    }
+
+    /// `keysBack` false: the keys go somewhere else than to who had them.
+    func closeMap(keysBack: Bool = true) {
+        guard map != nil else { return }
+        dropMap()
+        if keysBack { giveStatsKeysBack() } else { statsKeys = nil }
+        statsLayoutChanged()
+    }
+
+    private func dropMap() {
+        guard let m = map else { return }
+        map = nil
+        m.close()
+    }
+
+    /// The sidebar's own last sessions and groups, as openStats takes them.
+    private func mapRows() -> [AgentMapRow] {
+        AgentMapRow.list(built?.sessions ?? store?.sessions ?? [], groups: built?.inputs.groups ?? store?.sessionGroups ?? [],
+                         blocks: store?.agentBlocks ?? false)
+    }
+
+    /// #2905: a tile's click or Return: that session as a sidebar click selects it, with the keys. The map closes first, so
+    /// that nothing covers the terminal that gets them. A session that ended meanwhile: nothing, and the map stays.
+    func pickOnMap(_ key: AgentSessionKey) {
+        guard map != nil, store?.sessions.contains(where: { $0.key == key }) == true else { return }
+        closeMap(keysBack: typingName)   // a name being typed keeps its field, as focusSelection leaves it too
+        select(.live(key))
+        focusSelection()
+    }
+
+    /// #2905: a key while the map is open. False: the map is closed.
+    func mapKey(_ k: AgentMapKey) -> Bool {
+        guard let map else { return false }
+        switch k {
+        case .close: closeMap()
+        case .move(let a): map.move(a)
+        case .open: if let s = map.selected { pickOnMap(s) }
+        }
+        return true
     }
 
     /// #2303: a key while Stats is open; Escape (or Command-[) at the overview closes it. False: not a Stats key.
@@ -2401,6 +2472,7 @@ final class AgentWindowModel: ObservableObject {
         hasStore = store != nil
         subscription = nil
         guard let store else {
+            closeMap()   // #2905: its list came from the island
             stopFollow()   // #1555: the island off lists no remote rows either way
             // QA #713 INFO-4: the island's runner drops every answer once its store is gone.
             if let k = newSession?.starting {
@@ -2676,6 +2748,7 @@ final class AgentWindowModel: ObservableObject {
                                         historyQuery: historyQuery, blocks: inputs.blocks)
         }
         built = (sessions, inputs)
+        if let map { map.update(mapRows()) }   // #2905: only while it is open
         publishing = (sessions, history)
         defer { publishing = nil }
         if new != sections { sections = new }
@@ -4571,6 +4644,7 @@ final class AgentWindowModel: ObservableObject {
             refresh()
         }
         follow()
+        map?.setShown(v)   // #2905: after the refresh, so a map seen again reads for the sessions of now
         // #2375: shown again: the drawer's session is current again; its ready clock and a cancelled open's re-read start
         // now, not at the poller's next 1 s tick (a hidden window's switch and return tells no change)
         // #2376 (QA v1187 n1): every open drawer, not only the focused pane's (the drawer may sit on another pane)
@@ -4589,6 +4663,7 @@ final class AgentWindowModel: ObservableObject {
     func close() {
         guard !closed else { return }
         closeStats()   // #2303: its call stops with the window
+        closeMap()   // #2905: and the map's reader
         dragEnded()   // R900-5a-1: a drag under way is saved once and the terminal's hold released, before saves stop
         setVisible(false)
         closed = true

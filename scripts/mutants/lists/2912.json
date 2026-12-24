@@ -15,7 +15,7 @@
      "old": "group[r.key].map { $0 != r.group } ?? false", "new": "group[r.key].map { _ in false } ?? false",
      "expect": "killed", "filter": "AgentMapTests/testOrderIsTheGroupsThenFirstSeen", "note": "a session would stay among its old group"},
     {"name": "m5_a_drop_changes_at_every_read", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
-     "old": "(now - old.at < Self.every && now >= old.at)", "new": "false",
+     "old": "(now - old.at < Self.every - 0.05 && now >= old.at)", "new": "false",
      "expect": "killed", "filter": "AgentMapTests/testADropChangesAtMostEveryTenSecondsAndOnlyByMoreThanAStep", "note": "the ten seconds rule"},
     {"name": "m6_the_pool_off_keeps_the_old_use", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
      "old": "            use = [:]\n            drops = AgentMapDrops()\n            publish", "new": "            publish",

@@ -1,0 +1,30 @@
+{
+  "entry": 2905,
+  "filter": "AgentMapOpenTests",
+  "mutants": [
+    {"name": "m1_off_still_opens", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "guard mapOn, !closed, store != nil, map == nil else { return }", "new": "guard !closed, store != nil, map == nil else { return }",
+     "expect": "killed", "filter": "AgentMapOpenTests/testOffMeansNothingExistsAndNoWayIn", "note": "the map would open with its extension off"},
+    {"name": "m2_turned_off_the_map_stays", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if !on { closeMap() }", "new": "",
+     "expect": "killed", "filter": "AgentMapOpenTests/testTurnedOffWhileOpenItClosesAndTheKeysGoBack", "note": "an open map would outlive its switch"},
+    {"name": "m3_the_map_covers_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "var covered: Bool { stats != nil || map != nil }", "new": "var covered: Bool { stats != nil }",
+     "expect": "killed", "filter": "AgentMapOpenTests/testATerminalUnderTheMapGetsNoKeyAndIsNotInTheAccessibilityTree", "note": "keys would reach the terminal under the map"},
+    {"name": "m4_an_ended_session_is_picked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "guard map != nil, store?.sessions.contains(where: { $0.key == key }) == true else { return }", "new": "guard map != nil else { return }",
+     "expect": "killed", "filter": "AgentMapOpenTests/testAPickOfAnEndedSessionSelectsNothingAndTheMapStays", "note": "the map would close on nothing"},
+    {"name": "m5_hidden_is_not_told", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        map?.setShown(v)", "new": "        map?.setShown(true)",
+     "expect": "killed", "filter": "AgentMapOpenTests/testHiddenItStopsAndSeenAgainItReads", "note": "a hidden map would go on reading"},
+    {"name": "m6_a_held_return_reaches_the_terminal", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "            if m.map == nil, [36, 76, 53].contains(event.keyCode) { heldConfirmKey = event.keyCode }", "new": "",
+     "expect": "killed", "filter": "AgentMapOpenTests/testArrowsReturnAndEscapeThroughTheWindow", "note": "the key that closed the map would be typed"},
+    {"name": "m7_the_landing_time_holds_the_drops", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
+     "old": "drops.take(useByKey, now: asked ?? now())", "new": "drops.take(useByKey, now: now())",
+     "expect": "killed", "filter": "AgentMapTests/testASlowFirstReadDoesNotHoldItsDropsThroughTheSecond", "note": "words and drops would differ for ten seconds"},
+    {"name": "m8_a_vessel_keeps_its_old_look", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "    @ObservedObject var liveTheme = ThemeStore.shared   // its colours and sizes are among no input of its own", "new": "",
+     "expect": "killed", "filter": "AgentMapTests/testAVesselFollowsTheThemeAndTheSizeByItself", "note": "a theme or size change would not reach it"}
+  ]
+}

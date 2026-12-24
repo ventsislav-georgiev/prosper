@@ -95,7 +95,15 @@ struct AgentMapView: View {
     // MARK: the slots
 
     @ViewBuilder private func grid(_ g: AgentMapGrid) -> some View {
-        if g.scrolls { ScrollView([.vertical, .horizontal]) { slots(g) } } else { slots(g) }
+        if g.scrolls {
+            ScrollViewReader { reader in
+                ScrollView([.vertical, .horizontal]) { slots(g) }
+                    // The arrows can leave what is in view: only as far as the tile needs.
+                    .onChange(of: map.selected) { _, key in if let key { reader.scrollTo(key) } }
+            }
+        } else {
+            slots(g)
+        }
     }
 
     private func slots(_ g: AgentMapGrid) -> some View {
@@ -109,7 +117,9 @@ struct AgentMapView: View {
                     pick(t.key)
                 }
                 .equatable()
-                .offset(x: f.minX, y: f.minY)
+                // Placed by its guides, not by an offset: the scroll view must find it where it is drawn.
+                .alignmentGuide(.leading) { _ in -f.minX }
+                .alignmentGuide(.top) { _ in -f.minY }
                 .accessibilitySortPriority(-Double(t.slot))
             }
         }
@@ -221,6 +231,7 @@ struct AgentMapTileButton: View, Equatable {
 
 /// The week of one kind of agent: a glass with its level, and the level in words.
 struct AgentMapVessel: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // its colours and sizes are among no input of its own
     let level: AgentMapLevel
     let still: Bool
 
@@ -230,7 +241,7 @@ struct AgentMapVessel: View {
             ZStack {
                 if let free = level.free {
                     glass.fill(Neon.card)
-                    AgentMapLiquid(part: free, ink: hc ? Neon.stroke.opacity(1) : Neon.blue, still: still)
+                    AgentMapLiquid(part: free, ink: hc ? Neon.stroke : Neon.blue, still: still)
                         // An old reading is paler; under Increase Contrast only the words say it.
                         .opacity(hc || AgentMapWords.age(level) == nil ? 1 : 0.5)
                         .clipShape(glass)

@@ -928,6 +928,9 @@ private struct SettingsRootView: View {
         // ccpool (#871): the account pool pane as the FOOTER. The page exists only while the
         // extension is live, and going live built the owner (AppDelegate's onEnabledChanged).
         case "com.prosper.agentpool": footer = AgentPoolRuntime.shared.map { AnyView(AgentPoolPane(model: $0.model)) }
+        // Agents map (#2905): nothing to set; one line while Agent Island is off.
+        case "com.prosper.agentsmap":
+            footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true)
         default: break
         }
         return ExtensionSettingsPane(registry: registry, record: record, section: section,

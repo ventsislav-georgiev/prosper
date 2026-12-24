@@ -5,7 +5,8 @@ import ProsperEngineKernel
 
 // #2912 (#2900): the agents map's model: where a session's tile is, how big its drop is, and its words. The parts are plain
 // values, checked without a window; AgentMapModel at the end puts them together for as long as the map is open.
-// AgentMapView draws it. Nothing opens it yet (#2905). The numbers come from the pool as plain values (AgentMapPool).
+// AgentMapView draws it; AgentWindowModel.openMap opens it over the Agent Sessions window (#2905). The numbers come from the
+// pool as plain values (AgentMapPool).
 
 /// One session of this Mac as the map takes it.
 struct AgentMapRow: Equatable, Sendable {
@@ -183,7 +184,8 @@ struct AgentMapDrops: Equatable {
         return 1 - (1 - least) * (1 - min(1, share / largest))
     }
 
-    mutating func take(_ use: [AgentSessionKey: AgentMapUse], now: TimeInterval) {
+    /// `now` is the time the numbers were asked for. `newOnly`: the drops there are stay, only missing ones are made.
+    mutating func take(_ use: [AgentSessionKey: AgentMapUse], now: TimeInterval, newOnly: Bool = false) {
         let largest = use.values.compactMap { if case .share(let s) = $0, s.isFinite { s } else { nil } }.max() ?? 0
         var new: [AgentSessionKey: Drop] = [:]
         for (key, u) in use {
@@ -194,7 +196,8 @@ struct AgentMapDrops: Equatable {
             case .share(let s): area = Self.area(s, largest: largest)
             }
             // A clock set back must not hold a drop for good.
-            if let old = drops[key], abs(area - old.area) <= Self.step || (now - old.at < Self.every && now >= old.at) {
+            // Two asks are `every` apart, less what the timer's clock and this one differ by.
+            if let old = drops[key], newOnly || abs(area - old.area) <= Self.step || (now - old.at < Self.every - 0.05 && now >= old.at) {
                 new[key] = old
             } else {
                 new[key] = Drop(area: area, at: now)
@@ -369,11 +372,13 @@ final class AgentMapModel: ObservableObject {
         ask()
     }
 
-    /// The list changed. No read: a new session's use comes with the next one.
+    /// The list changed. No read: a new session's use comes with the next one. One whose number is known already, as only its
+    /// key changed, has its drop at once.
     func update(_ rows: [AgentMapRow]) {
         guard isOpen, rows != self.rows else { return }
         self.rows = rows
         slots.take(rows)
+        drops.take(useByKey, now: asked ?? now(), newOnly: true)
         publish()
     }
 
@@ -460,11 +465,14 @@ final class AgentMapModel: ObservableObject {
         reading = nil
         if let answer {
             use = answer.use
-            drops.take(Dictionary(rows.map { ($0.key, use(of: $0)) }, uniquingKeysWith: { a, _ in a }), now: now())
+            // The time of the ask: a slow first read must not hold its drops through the second.
+            drops.take(useByKey, now: asked ?? now())
             publish { $0.useIsOld = answer.isOld }
         }
         schedule()
     }
+
+    private var useByKey: [AgentSessionKey: AgentMapUse] { Dictionary(rows.map { ($0.key, use(of: $0)) }, uniquingKeysWith: { a, _ in a }) }
 
     private func use(of row: AgentMapRow) -> AgentMapUse { row.sessionID.isEmpty ? .notKnown : use[row.sessionID] ?? .notKnown }
 
@@ -477,7 +485,7 @@ final class AgentMapModel: ObservableObject {
             // A drop only with a number: a session that has a new id (/clear) loses the old one's at once.
             let u = use(of: r)
             return AgentMapTile(key: key, slot: slot, title: r.title, state: r.state, fresh: r.fresh, questions: r.questions, use: u,
-                                area: u == .notKnown ? nil : drops.area(key) ?? AgentMapDrops.least)
+                                area: u == .notKnown ? nil : drops.area(key))
         }
         new.slots = slots.keys.count
         new.columns = slots.columns

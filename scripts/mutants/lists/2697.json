@@ -149,7 +149,7 @@
   {
    "name": "A4-fill-covered",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.stats != nil }",
+   "old": "v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.covered == true }",
    "new": "v.coveredBy = { _ in false }",
    "expect": "killed",
    "note": "testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree: the covered terminal stays in the tree"

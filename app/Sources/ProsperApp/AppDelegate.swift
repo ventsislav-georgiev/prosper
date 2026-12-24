@@ -231,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // #2644: the pool's config and seams first (Prosper's folder, port, Keychain service and tools).
         AgentPoolRuntime.installProsper()
         AgentPoolRuntime.setExtensionLive(ccpoolExtLive)
+        AgentsWindow.shared.mapOn = agentsMapExtLive   // #2905: opt-in; off, nothing of the map exists
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
         // until the preference is on (the controller re-checks it on reload).
@@ -456,6 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentIslandController.shared.extLive = self.agentIslandExtLive
             AgentIslandController.shared.reload()
             AgentPoolRuntime.setExtensionLive(self.ccpoolExtLive)
+            AgentsWindow.shared.mapOn = self.agentsMapExtLive
             self.reconcileMouse()
         }
 
@@ -1425,6 +1427,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the ccpool extension is enabled + trusted (#871). The proxy runs only while it is.
     private var ccpoolExtLive: Bool {
         extensions.record(id: "com.prosper.agentpool")?.isLive ?? false
+    }
+
+    /// Whether the Agents map extension is enabled + trusted (#2905).
+    private var agentsMapExtLive: Bool {
+        extensions.record(id: "com.prosper.agentsmap")?.isLive ?? false
     }
 
     /// Whether the Mouse extension is enabled + trusted. Every mouse service (scroll

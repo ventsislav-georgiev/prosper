@@ -84,6 +84,9 @@ final class AgentsWindow {
     /// #2546: the window on screen for the person (a test cannot put one there). A hidden app's windows are not visible.
     var onScreen: (NSWindow) -> Bool = { $0.isVisible }
 
+    /// #2905: the agents map's extension is on (AppDelegate tells it); the open window follows at once, a later one at its opening.
+    var mapOn = false { didSet { model?.setMapOn(mapOn) } }
+
     /// `quietly`: an agent's show (#1846 n133), through `presentQuietly`; else the person's, through `present`.
     /// #2546: both first move a window the person cannot see to the pointer's screen (followPointer).
     func show(quietly: Bool = false) {
@@ -100,6 +103,7 @@ final class AgentsWindow {
         let model = AgentWindowModel(lastLive: lastLive, layouts: EngineHost.current.defaults)
         model.interaction.controller = island
         model.bind(island.store)
+        model.setMapOn(mapOn)   // #2905
         AgentWebPages.shared.attach(model)   // #2791
         island.onStoreChanged = { [weak model, weak island] in model?.bind(island?.store) }
         island.onHoldChanged = { [weak model] in model?.interaction.holdChanged() }
@@ -688,7 +692,7 @@ final class AgentsNSWindow: NSWindow {
         if style != .standard, Self.isMinimizeChord(event) { minimize(self); return true }
         if let model, takesConfirmKey(event, model) { return true }   // #1930
         // #2303: while Stats is open its keys come first, and no pane or sidebar route runs under it (menus still do).
-        if let model, model.stats != nil {
+        if let model, model.covered {
             return statsKey(event, model) || super.performKeyEquivalent(with: event)
         }
         guard let model else {
@@ -753,7 +757,17 @@ final class AgentsNSWindow: NSWindow {
     }
 
     /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
+    /// #2905: the agents map's keys (AgentMapKey) while that is open.
     @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
+        if m.map != nil {
+            guard event.type == .keyDown,
+                  let k = AgentMapKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
+            else { return false }
+            let done = m.mapKey(k)
+            // Return or Escape closed it: the key's repeats, while still held, are not for the terminal that has the keys now.
+            if m.map == nil, [36, 76, 53].contains(event.keyCode) { heldConfirmKey = event.keyCode }
+            return done
+        }
         guard event.type == .keyDown,
               let k = AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
         else { return false }
@@ -1216,7 +1230,7 @@ final class AgentsNSWindow: NSWindow {
         // #2303: Stats covers everything: its keys, and no divider, first-click, drag or sidebar rule under it. A plain key
         // it does not use is dropped, so nothing types into a hidden terminal. #2326: Tab, Shift-Tab and Space (focus and
         // press) reach a Stats control, never a hidden pane's responder; a Tab that lands focus in a hidden pane is undone.
-        if let model, model.stats != nil {
+        if let model, model.covered {
             if event.type == .keyDown, statsKey(event, model) { return }
             if event.type == .keyDown, event.modifierFlags.intersection([.command, .control]).isEmpty {
                 guard Self.statsPassKey(event), !hiddenPaneHasKeys else { return }
@@ -1436,10 +1450,17 @@ struct AgentWindowRootView: View {
                 // kept); SwiftUI also disables its NSControls (the rename and switcher fields) until close; the
                 // terminals' representables read none of it and are not updated: no redraw, resize or pty change.
                 // #2342 (QA n1): Stats is overlaid after .disabled, so it stays enabled (AgentStatsView.enabledProbe).
-                .opacity(model.stats == nil ? 1 : 0)
-                .allowsHitTesting(model.stats == nil)
-                .disabled(model.stats != nil)
-                .overlay { if let stats = model.stats { AgentStatsView(stats: stats, close: { model.closeStats() }) } }
+                // #2905: the agents map covers it in the same way; one of the two is open at a time.
+                .opacity(model.covered ? 0 : 1)
+                .allowsHitTesting(!model.covered)
+                .disabled(model.covered)
+                .overlay {
+                    if let stats = model.stats {
+                        AgentStatsView(stats: stats, close: { model.closeStats() })
+                    } else if let map = model.map {
+                        AgentMapView(map: map, pick: { model.pickOnMap($0) }, close: { model.closeMap() })
+                    }
+                }
                 // #2629: the extensions' first-use strip (docs/extension-api-v2.md section 6), over the top of the
                 // window so no pane resizes; it draws nothing while no question waits. After Stats: always answerable.
                 .overlay(alignment: .top) { ExtensionFirstUseStrip(model: firstUse) }
@@ -1497,7 +1518,7 @@ struct AgentWindowRootView: View {
         .background { if let probe = Self.enabledProbe { EnabledProbe(report: probe) } }   // tests only (nil in the product: nothing)
         // #1923: the content's width for the sidebar's 40% line (written on a change only)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { model.sidebarWidth.content = $0 }
-        .overlay(alignment: .topLeading) { if model.sidebarMode == .slide && model.stats == nil { slideLayer } }
+        .overlay(alignment: .topLeading) { if model.sidebarMode == .slide && !model.covered { slideLayer } }
         // #1457: Mini's quick tooltip, over the panes beside its row (only Mini rows report bounds)
         .overlayPreferenceValue(AgentMiniTipAnchors.self) { AgentMiniTipLabel(tip: model.miniTip, anchors: $0) }
     }
@@ -2321,10 +2342,12 @@ struct AgentSidebarTitleRow: View {
         }
         var mini: Bool
         var store: ObjectIdentifier?
+        /// #2905: the "..." has the map's item.
+        var map: Bool
         /// The non-History rows' states and sub-agents, in order (nil in Mini, which draws no count).
         var count: [Count]?
         @MainActor init(_ m: AgentWindowModel) {
-            mini = m.sidebarMode == .mini; store = m.store.map(ObjectIdentifier.init)
+            mini = m.sidebarMode == .mini; store = m.store.map(ObjectIdentifier.init); map = m.mapOn
             count = mini ? nil : m.sections.filter { $0.id != "History" }.flatMap(\.rows)
                 .map { Count(state: $0.state, agents: max(0, $0.session?.agents ?? 0)) }
         }
@@ -2395,7 +2418,7 @@ struct AgentSidebarTitleRow: View {
             HStack(spacing: sz(4)) {
                 // #897 (G9): the list-wide "..." in its own fixed sz(18) slot, beside the count; #847's pair keeps
                 // the trailing edge.
-                AgentSidebarMenuButton(store: store) { v in
+                AgentSidebarMenuButton(map: inputs.map, store: store) { v in
                     if v == .diagnostics { diagnostics = AgentDiagnostics.text(model.transcript) } else { model.runSidebar(v) }
                 }
                 .popover(isPresented: Binding(get: { diagnostics != nil }, set: { if !$0 { diagnostics = nil } })) {

@@ -712,7 +712,7 @@ extension AgentTerminalHostView {
         v.look = { AgentTerminalLook.controller }
         v.currentLook = { AgentTerminalLook.current() }
         v.fontPoints = { AgentTerminalController.fontSize }
-        v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.stats != nil }
+        v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.covered == true }
         v.keysElsewhere = { ($0 as? AgentsNSWindow)?.sidebarFocused == true }
         v.takeKeys = { AgentsNSWindow.focus($0) }
         v.chordLetter = { AgentsNSWindow.chordLetter($0) }
