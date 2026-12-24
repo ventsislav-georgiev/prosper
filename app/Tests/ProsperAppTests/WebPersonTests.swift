@@ -121,7 +121,7 @@ private extension ControlReply {
     /// Every command that names a block, on `id` and on one that never was: the same answers.
     private func assertUnknown(_ r: PersonRig, _ id: String, from: String = "api", line: UInt = #line) async throws {
         for (command, args) in [("web.open", ["url": r.server.url("/two")]), ("web.snapshot", [:]), ("web.click", ["ref": "s1:e1"]),
-                                ("web.type", ["key": "enter"]), ("web.close", [:])] as [(String, [String: Any])] {
+                                ("web.type", ["key": "enter"]), ("web.picked", ["pick": "p-000000"]), ("web.close", [:])] as [(String, [String: Any])] {
             let reply = try await r.send(command, args.merging(["block": id]) { $1 }, from: from)
             let never = try await r.send(command, args.merging(["block": "w-000000"]) { $1 }, from: from)
             XCTAssertEqual(never.code, "gone", command, line: line)

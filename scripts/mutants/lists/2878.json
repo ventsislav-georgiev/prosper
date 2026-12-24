@@ -1,0 +1,30 @@
+{
+  "entry": 2878,
+  "filter": "WebPickTests|WebSelectionTests|WebPickedTests",
+  "mutants": [
+    {"name": "m1_a_code_in_an_editor_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (isHidden || /^[", "new": "if (/^[",
+     "expect": "killed", "filter": "WebSelectionTests/testASecretIsNotRead", "note": "a code in an editor would go to the agent"},
+    {"name": "m2_a_frame_of_another_site_reads_the_page", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (!doc) return none;", "new": "if (!doc) { doc = document; break; }",
+     "expect": "killed", "filter": "WebSelectionTests/testAnOldSelectionElsewhereIsNotTaken", "note": "an old selection of the page would be taken for the one in the frame"},
+    {"name": "m3_no_root_is_looked_into", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (more.length) { roots.push(...more); continue; }", "new": "",
+     "expect": "killed", "filter": "WebSelectionTests/testWhereASelectionIsReadFrom", "note": "the ref would be the host's"},
+    {"name": "m4_a_pick_the_agent_has_is_pushed_out", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "\"keep\": offered + selected]", "new": "\"keep\": selected]",
+     "expect": "killed", "filter": "WebPickedTests/testARefOfAPickWorksBesideThoseOfTheSnapshots", "note": "its ref would die with the 4th selection after it"},
+    {"name": "m5_picks_outlive_the_share", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        picks = []\n", "new": "",
+     "expect": "killed", "filter": "WebPickedTests/testOnlyTheSessionOfASharedPageGetsAPick", "note": "a second share would tell the old ones"},
+    {"name": "m6_the_refusal_tells_whose_page_it_is", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "try own(registry, args, or: none)", "new": "try own(registry, args)",
+     "expect": "killed", "filter": "WebPickedTests/testOnlyTheSessionOfASharedPageGetsAPick", "note": "two answers: an agent learns which block is there"},
+    {"name": "m7_a_cut_text_does_not_say_so", "file": "app/Sources/ProsperWebBlock/WebPick.swift",
+     "old": "self.isCut = isCut || isLong", "new": "self.isCut = isCut",
+     "expect": "killed", "filter": "WebPickTests/testTheLimits", "note": "the agent would take a part for the whole"},
+    {"name": "m8_any_pick_ref_is_taken", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "recent.contains(snapshot) || offered.contains(snapshot) else", "new": "recent.contains(snapshot) || offered.contains(snapshot) || selected.contains(snapshot) else",
+     "expect": "killed", "filter": "WebPickedTests/testARefOfAPickWorksBesideThoseOfTheSnapshots", "note": "the agent could use what the person only looked at"}
+  ]
+}

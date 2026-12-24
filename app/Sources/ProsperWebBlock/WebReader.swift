@@ -54,6 +54,15 @@ package enum WebLocation: Equatable, Sendable {
     case failure(WebReadFailure)
 }
 
+/// #2878: what the person has selected, bounded but not cleaned: WebPick does that.
+package enum WebSelection: Equatable, Sendable {
+    /// `isCut`: there was more. `number` names the element around it, nil when none was found.
+    case text(String, isCut: Bool, link: String?, address: String, title: String, number: Int?)
+    case none
+    /// It is in a field that is never read out. Nothing more is said.
+    case secret
+}
+
 /// #2823: reads the page of one web view: what it shows, and where an element of a snapshot is now. One reader per view.
 /// Its script (WebReaderScript) runs in a world of its own, so the page sees neither the script nor a ref, and never
 /// changes the page but for the scroll in `locate`. Nothing of a page is logged here.
@@ -74,6 +83,9 @@ package enum WebLocation: Equatable, Sendable {
     private weak var view: WKWebView?
     /// The snapshots whose refs are valid.
     private var recent: [Int] = []
+    /// #2878: the elements of picks: those the agent has refs of, and the last selections, of which one may still be offered.
+    var offered: [Int] = []
+    private var selected: [Int] = []
 
     package init(_ view: WKWebView) { self.view = view }
 
@@ -85,6 +97,27 @@ package enum WebLocation: Equatable, Sendable {
         guard case .success(let snapshot) = answer else { return answer }
         recent = Array((recent + [number]).sorted().suffix(2))
         return .success(Self.fitted(snapshot))
+    }
+
+    /// #2878: what is selected where the person is on the page now. Read in one go, and nothing on the page changes.
+    package func selection() async -> Result<WebSelection, WebReadFailure> {
+        Self.count += 1
+        let number = Self.count
+        selected = (selected + [number]).suffix(4)
+        // Enough for a pick whose blanks and marks are dropped.
+        let answer: Result<Selected, WebReadFailure> = await run(["op": "selection", "snapshot": number, "max": 8 * WebPick.textLimit, "keep": offered + selected],
+                                                                 until: .now + limit)
+        switch answer {
+        case .failure(let failure): return .failure(failure)
+        case .success(let s):
+            switch s.state {
+            case "none": return .success(.none)
+            case "secret": return .success(.secret)
+            default:
+                guard let text = s.text, let address = s.address, let title = s.title else { return .failure(.failed) }
+                return .success(.text(text, isCut: s.isCut == true, link: s.link, address: address, title: title, number: s.isPlaced == true ? number : nil))
+            }
+        }
     }
 
     /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree.
@@ -124,10 +157,16 @@ package enum WebLocation: Equatable, Sendable {
         var role, label: String?
     }
 
-    /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two.
+    private struct Selected: Decodable, Sendable {
+        var state: String
+        var text, link, address, title: String?
+        var isCut, isPlaced: Bool?
+    }
+
+    /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two and no pick the agent has.
     private func target(_ ref: String) -> [String: Any]? {
         guard let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), let snapshot = Int(parts.1), let element = Int(parts.2),
-              recent.contains(snapshot) else { return nil }
+              recent.contains(snapshot) || offered.contains(snapshot) else { return nil }
         return ["snapshot": snapshot, "element": element]
     }
 

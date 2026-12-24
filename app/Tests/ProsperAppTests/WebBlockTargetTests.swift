@@ -6,7 +6,7 @@ final class WebBlockTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
     private static let files = ["WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebCommands.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
-                                "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPickerNet.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
+                                "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebStrictCheck.swift"]
     private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl"]
     private static let publicNames: [String: [String]] = [
@@ -19,8 +19,11 @@ final class WebBlockTargetTests: XCTestCase {
             "enum WebPlacement", "protocol WebBlockHost", "func hasEnded", "class WebBlockCommands", "init", "func setStrict", "func opensStrict", "func register",
         ],
         "WebPerson.swift": [   // #2836
-            "enum WebPersonAnswer", "struct WebMoves", "let canGoBack", "let isLoading", "var wouldResend", "enum WebSharing",
-            "func openForPerson", "func setShared", "func sharing", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress",
+            "enum WebPersonAnswer", "struct WebMoves", "let canGoBack", "let isLoading", "var wouldResend", "enum WebSharing", "enum WebSelectionAnswer",
+            "func openForPerson", "func setShared", "func sharing", "func selection", "func offer", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress",
+        ],
+        "WebPick.swift": [   // #2878
+            "struct WebPick", "enum Kind", "let id", "let block", "let kind", "let address", "let title", "let text", "let isCut", "let link",
         ],
     ]
 

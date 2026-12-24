@@ -79,6 +79,16 @@ public enum WebSharing: Equatable, Sendable {
     case shared, unshared
 }
 
+/// #2878: what the person has selected on a page.
+public enum WebSelectionAnswer: Equatable, Sendable {
+    case picked(WebPick)
+    case none
+    /// It is in a password or another field that is never read out.
+    case secret
+    /// In a few words for the person.
+    case failed(String)
+}
+
 /// #2836: the person's own way to blocks. All of it is for the host's window only: no command leads here.
 ///
 /// The person's moves go through what an agent's web.open does: WebAddress, the rule list, the proxy and the guard, which
@@ -116,7 +126,7 @@ extension WebBlockCommands {
     }
 
     /// On: from now on an ordinary block of its session. Off: what an agent runs on it stops, then it is not there for an agent
-    /// again, and no ref from before is good any more. Only for a block the person opened.
+    /// again, and no ref or pick from before is good any more. Only for a block the person opened.
     public func setShared(_ on: Bool, for id: String) {
         guard let owner = owners[id], owner.isPersons, owner.isShared != on else { return }
         let run = owner.running
@@ -132,6 +142,35 @@ extension WebBlockCommands {
     /// nil: no such block.
     public func sharing(of id: String) -> WebSharing? {
         owners[id].map { $0.isPersons ? ($0.isShared ? .shared : .unshared) : .agents }
+    }
+
+    /// #2878: what the person has selected in block `id`, frozen. For the person alone until `offer`. It neither waits for a
+    /// command that runs on the page nor ends it.
+    public func selection(of id: String) async -> WebSelectionAnswer {
+        guard let owner = owners[id] else { return .failed("the page is closed") }
+        guard let block = blocks.blocks[id] else { return .failed("there is no page here") }
+        guard !block.crashed else { return .failed("the page crashed") }
+        let answer = await owner.reader(of: block.view).selection()
+        guard owners[id] === owner else { return .failed("the page is closed") }
+        switch answer {
+        case .success(.none): return .none
+        case .success(.secret): return .secret
+        case .success(.text(let text, let isCut, let link, let address, let title, let number)):
+            let pick = WebPick(kind: .selection, block: id, address: address, title: title, text: text, isCut: isCut, link: link, number: number)
+            return pick.text.isEmpty ? .none : .picked(pick)
+        case .failure(.unresponsive): return .failed("the page does not answer")
+        case .failure(.stale): return .failed(blocks.blocks[id]?.crashed == true ? "the page crashed" : "another page came")
+        case .failure(.failed): return .failed("the page could not be read")
+        }
+    }
+
+    /// #2878: from now on the agents of the block's session can read `pick` with web.picked, while the block is shared; so offer
+    /// first, then share. The last 8 of a block are kept, until sharing stops or the block closes; another page or a crash ends
+    /// none. False: the block is closed.
+    @discardableResult public func offer(_ pick: WebPick) -> Bool {
+        guard let owner = owners[pick.block] else { return false }
+        owner.offers(pick)
+        return true
     }
 
     /// The person typed another address into the field of block `id`. The page keeps its history and sign-ins unless the address

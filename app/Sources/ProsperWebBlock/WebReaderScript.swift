@@ -1,5 +1,5 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, locate, focused), `snapshot`, `max`, `element` and
-/// `scroll`; it answers JSON, or "stale" / "failed".
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, locate, focused), `snapshot`, `max`,
+/// `element`, `scroll` and `keep`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -540,8 +540,86 @@ package enum WebReaderScript {
         return {state: 'covered', role: r, label: named(thing, r, content(thing).text)};
       };
 
+      // MARK: what the person has selected
+
+      const PICKS = Symbol.for('picks'), picks = globalThis[PICKS] ??= new Map();   // apart, so that no pick pushes a snapshot out
+      const starts = {__proto__: null, input: get(HTMLInputElement, 'selectionStart'), textarea: get(HTMLTextAreaElement, 'selectionStart')};
+      const ends = {__proto__: null, input: get(HTMLInputElement, 'selectionEnd'), textarea: get(HTMLTextAreaElement, 'selectionEnd')};
+      const kids = get(Node, 'childNodes');
+      const elementAt = node => {
+        const e = node && type(node) === 3 ? parent(node) : node;
+        return !e ? null : type(e) === 1 ? e : type(e) === 11 && 'host' in e ? host(e) : type(e) === 9 ? top(e) : null;
+      };
+      // WebKit names the host of a root it was not given, so the roots are found from the outside in. macOS 15 took them as a list.
+      const placeOf = selection => {
+        const roots = [], composed = fn(Selection, 'getComposedRanges'), side = k => get(AbstractRange, k);
+        const ask = () => { try { return composed(selection, {shadowRoots: roots})[0]; } catch { return composed(selection, ...roots)[0]; } };
+        for (let n = 0; n < 50; n++) {
+          const r = ask();
+          if (!r) return null;
+          const from = side('startContainer')(r), to = side('endContainer')(r);
+          const one = kids(from)[side('startOffset')(r)] ?? null, other = kids(to)[side('endOffset')(r) - 1] ?? null;
+          const more = [one, other].map(e => e && type(e) === 1 ? shadow(e) : null).filter(s => s && !roots.includes(s));
+          if (more.length) { roots.push(...more); continue; }
+          // One field and nothing else: the selection is inside it.
+          if (one && one === other && type(one) === 1 && tag(one) in values) return one;
+          const around = new Set(chain(elementAt(to)));
+          return chain(elementAt(from)).find(e => around.has(e)) ?? null;
+        }
+        return null;
+      };
+      const isKept = el => { meet(el); return isSecret(el, tag(el) === 'input' ? inputType(el) : ''); };
+
+      // From what has the focus, never the first selection that is not empty: a frame keeps an old one.
+      const takeSelection = () => {
+        const none = {state: 'none'}, secret = {state: 'secret'};
+        let doc = document, el = activeIn(doc);
+        for (;;) {
+          const name = el ? tag(el) : '';
+          if (name === 'object' || name === 'embed') return none;
+          if (name in documents) {
+            doc = frameDocument(el);
+            if (!doc) return none;
+            el = activeIn(doc);
+            continue;
+          }
+          const inner = el && shadow(el) ? activeIn(shadow(el)) : null;
+          if (!inner) break;
+          el = inner;
+        }
+        const name = el ? tag(el) : '';
+        let text = null, near = null, isHidden = false;
+        if (name === 'textarea' || (name === 'input' && ['text', 'password'].includes(kind(el)))) {
+          near = el;
+          if (isKept(el)) return secret;
+          const from = starts[name](el);   // null for a number or an e-mail address
+          if (from !== null) text = values[name](el).slice(from, ends[name](el));
+        }
+        if (text === null) {
+          const selection = fn(Document, 'getSelection')(doc);
+          // A code in an editor, and a field that kept its selection without the focus: WebKit 27 leaves none in it.
+          near ??= selection && placeOf(selection);
+          isHidden = !!near && [near, chain(near).find(isEditor)].some(e => e && isKept(e));
+          text = selection ? fn(Selection, 'toString')(selection) : '';
+        }
+        if (text.trim() === '') return none;
+        // Only dots: a password in a root this world cannot see.
+        if (isHidden || /^[\s\u2022\u25E6\u25AA]+$/.test(text)) return secret;
+        const around = near ? chain(near) : [], isLink = e => ['a', 'svg-a', 'area'].includes(tag(e)) && (has(e, 'href') || has(e, 'xlink:href'));
+        const link = around.find(isLink);
+        const block = near && tag(near) in values ? near : around.find(e => !['inline', 'contents'].includes(getComputedStyle(e).display));
+        if (block) picks.set(snapshot, [block]);
+        for (const n of [...picks.keys()]) if (n < snapshot && !keep.includes(n)) picks.delete(n);
+        return {
+          state: 'text', address: address(location.href), title: field(get(Document, 'title')(document)), isCut: text.length > max,
+          text: text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').replace(/\p{Cs}/gu, '\uFFFD'), isPlaced: !!block,
+          link: link && (address(attribute(link, 'href') ?? attribute(link, 'xlink:href'), base(link)) || undefined),
+        };
+      };
+
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
-      const el = store.get(snapshot)?.[element - 1];
+      if (op === 'selection') return JSON.stringify(takeSelection());
+      const el = (store.get(snapshot) ?? picks.get(snapshot))?.[element - 1];
       if (!el) return 'stale';
       const around = chain(el);
       if (around.at(-1) !== top(document)) return JSON.stringify({state: 'replaced'});
