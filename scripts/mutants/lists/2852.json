@@ -6,7 +6,7 @@
      "old": "m.personTypes, !m.isUnseen {", "new": "m.personTypes, m.isUnseen {",
      "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsNewSessionLeavesThePersonsKeyboard", "note": "the form covers the pane the person types in"},
     {"name": "m2_the_new_session_takes_the_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "                _ = openPane(target(id(s.key)), beside: layout.focused)", "new": "                select(id(s.key))",
+     "old": "                if case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made.pane, new)) }", "new": "                select(id(s.key))",
      "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentsNewSessionLeavesThePersonsKeyboard", "note": "the pane the person types in shows another session"},
     {"name": "m3_a_terminal_that_goes_leaves_the_keys_to_a_card", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "if typed, !terminalHasKeys { webKeys?.terminalWent() }", "new": "if !typed, !terminalHasKeys { webKeys?.terminalWent() }",

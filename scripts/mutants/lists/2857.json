@@ -1,0 +1,24 @@
+{
+  "entry": 2857,
+  "filter": "AgentWebKeysTests",
+  "mutants": [
+    {"name": "m1_a_field_is_no_typing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "webKeys?.isPages == true || webKeys?.fieldHasKeys == true || terminalHasKeys", "new": "webKeys?.isPages == true || terminalHasKeys",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentLeavesAFieldThePersonTypesInAlone", "note": "the form takes the keyboard from the box or the search field"},
+    {"name": "m2_a_refusal_gives_the_terminal_the_keys_of_the_field", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "webKeys?.isQuiet == true || webKeys?.fieldHasKeys == true ? nil : focusedTarget", "new": "webKeys?.isQuiet == true ? nil : focusedTarget",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnAgentLeavesAFieldThePersonTypesInAlone", "note": "a refused layout.set moves the keyboard to the terminal"},
+    {"name": "m3_listed_while_hidden_is_forgotten", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "{ unseenStarts[i].seen = true }", "new": "{ unseenStarts[i].seen = false }",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnUnseenStartThatEndedWhileHiddenDidStart", "note": "a session that ran is said to have never started"},
+    {"name": "m4_listed_before_the_answer_is_forgotten", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "at: now(), asked: asked, seen: seen)", "new": "at: now(), asked: asked, seen: false)",
+     "expect": "killed", "filter": "AgentWebKeysTests/testAnUnseenStartThatEndedWhileHiddenDidStart", "note": "the same, when the list was faster than dch's answer"},
+    {"name": "m5_every_start_splits_the_persons_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "openPane(new, beside: agentHost)", "new": "openPane(new, beside: layout.focused)",
+     "expect": "killed", "filter": "AgentWebKeysTests/testSeveralAgentStartsSplitThePersonsPaneOnce", "note": "the pane the person types in shrinks with every start"},
+    {"name": "m6_a_pane_the_person_took_over_is_still_the_agents", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "$0.id == a.pane && $0.target?.identity == a.target.identity", "new": "$0.id == a.pane",
+     "expect": "killed", "filter": "AgentWebKeysTests/testWhereTheNextAgentStartGoesAfterThePersonsHand", "note": "the pane the person put another session in is split"}
+  ]
+}

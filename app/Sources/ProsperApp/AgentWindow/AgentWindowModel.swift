@@ -2930,15 +2930,15 @@ final class AgentWindowModel: ObservableObject {
         allTerminals.contains { t in t.focusPending || t.view.map { $0.window?.firstResponder === $0 } == true }
     }
 
-    /// #2852: a terminal or a page of the window has the person's keyboard, or lost it to an agent (AgentWebKeys.isQuiet).
-    var personTypes: Bool { webKeys?.isPages == true || terminalHasKeys }
+    /// #2852: a terminal, a page or (#2857) a text field of the window has the person's keyboard, or lost it to an agent (isQuiet).
+    var personTypes: Bool { webKeys?.isPages == true || webKeys?.fieldHasKeys == true || terminalHasKeys }
 
-    /// #2849, #2852: an agent's layout change (and its undo) while the person types in a page or a terminal: no other pane gets
+    /// #2849, #2852: an agent's layout change (and its undo) while the person types: a field keeps the keyboard (#2857), no other pane gets
     /// the keyboard. The focused pane after it shows what they type in (the same session in another layout, a refusal that
     /// put the layout back): that one has it again.
     func keepingTypedKeys<T>(_ body: () throws -> T) rethrows -> T {
         guard personTypes else { return try body() }
-        let typedIn = webKeys?.isQuiet == true ? nil : focusedTarget
+        let typedIn = webKeys?.isQuiet == true || webKeys?.fieldHasKeys == true ? nil : focusedTarget
         defer { if let typedIn, typedIn == focusedTarget { focusSelection() } }
         return try keepingKeys(body)
     }
@@ -3559,6 +3559,7 @@ final class AgentWindowModel: ObservableObject {
     /// #1096 1c: the store listed the pending start while the window was hidden (its sink runs, the rebuild does not).
     private(set) var spawnSeen = false
     private func seeSpawn(_ sessions: [AgentSession]) {
+        for i in unseenStarts.indices where sessions.contains(where: { $0.key == unseenStarts[i].key }) { unseenStarts[i].seen = true }   // #2857
         guard !visible, let p = pendingSpawn, sessions.contains(where: { $0.key == p.key }) else { return }
         spawnSeen = true
     }
@@ -3979,7 +3980,7 @@ final class AgentWindowModel: ObservableObject {
         let request = newSession == nil ? nil : requests, asked = now()   // nil: a quick shell, no form's
         let unseen = isUnseen
         guard let key = spawnSession(folder, argv, name, { [weak self] key, failure in
-            if unseen { self?.unseenSpawned(key, failure, name: name, prompt: prompt, argv: argv); return }
+            if unseen { self?.unseenSpawned(key, failure, name: name, asked: asked, prompt: prompt, argv: argv); return }
             self?.spawned(key, failure, name: name, folder: folder, request: request, asked: asked,
                           prompt: prompt, codex: AgentIsland.isInteractiveCodex(argv), persist: persist)
         }) else {
@@ -4185,53 +4186,81 @@ final class AgentWindowModel: ObservableObject {
         return try body()
     }
 
+    struct UnseenStart {
+        let key: AgentSessionKey
+        /// When dch answered, and when it was asked (#948 F3, as pendingSpawn's).
+        let at, asked: TimeInterval
+        /// #2857: the store listed it, so it did start, also when it is gone again before a refresh.
+        var seen = false
+    }
+
     /// The starts of `unseen` that dch answered and that are not listed yet. Apart from pendingSpawn: no pick or form of the
     /// person drops them, and they drop none of the person.
-    private(set) var unseenStarts: [(key: AgentSessionKey, at: TimeInterval)] = [] {
+    private(set) var unseenStarts: [UnseenStart] = [] {
         didSet {
             guard unseenStarts.isEmpty || unseenStarts.count > oldValue.count else { return }
             unseenDeadline?.invalidate()
-            unseenDeadline = unseenStarts.isEmpty ? nil : scheduleDeadline(Self.spawnSlack + 0.5) { [weak self] _ in
+            unseenDeadline = unseenStarts.isEmpty || closed ? nil : scheduleDeadline(Self.spawnSlack + 0.5) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
             }
         }
     }
     private var unseenDeadline: Timer?
 
-    private func unseenSpawned(_ key: AgentSessionKey?, _ failure: String?, name: String, prompt: String, argv: [String]) {
+    private func unseenSpawned(_ key: AgentSessionKey?, _ failure: String?, name: String, asked: TimeInterval, prompt: String, argv: [String]) {
         guard let key else {
             claimed[name] = nil
             if let failure { sayOnDirLine(failure, until: .listed(name)) }
             return
         }
         claimed[name] = now()
-        unseenStarts.append((key, now()))
+        // Listed before dch answered: it can be gone at the next publish.
+        let seen = store?.sessions.contains { $0.key == key } == true
+        unseenStarts.append(UnseenStart(key: key, at: now(), asked: asked, seen: seen))
         refresh()
         firstMessages(main: key, prompt: prompt, codex: AgentIsland.isInteractiveCodex(argv))
     }
 
     private func remoteUnseenSpawned(_ key: AgentSessionKey, _ res: DchActionResult) {
         if let why = AgentNewSession.remoteFailure(res, host: String(key.dir.dropFirst()), name: key.name) { return sayOnDirLine(why) }
-        unseenStarts.append((key, now()))
+        unseenStarts.append(UnseenStart(key: key, at: now(), asked: now()))
         remoteAt = nil   // the list again at once
         remoteGap = Self.remoteEvery
         refresh()
     }
 
-    /// Listed: a new pane beside the focused one, which keeps the focus and the keyboard, also when the person types elsewhere
+    /// #2857: the panes landUnseen opened, the newest last. Kept for the life of the window: the person may come back to a layout.
+    private var agentPanes: [(pane: UUID, target: PaneTarget)] = []
+
+    /// #2857: the pane the next agent start opens beside: the newest of agentPanes in this layout that still shows its session, so
+    /// the pane the person types in is split once and not by every start. None (closed, another session put in it, another
+    /// layout): the focused pane.
+    private var agentHost: UUID {
+        agentPanes.last { a in layout.panes.contains { $0.id == a.pane && $0.target?.identity == a.target.identity } }?.pane ?? layout.focused
+    }
+
+    /// Listed: a new pane beside `agentHost`. The focused pane keeps the focus and the keyboard, also when the person types elsewhere
     /// by now. No place for a pane (openPane refuses): the session is in the sidebar only.
     private func landUnseen() {
         func id(_ k: AgentSessionKey) -> AgentSidebar.RowID {
             AgentTerminalSpawn.remoteHost(k).map { .remote(host: $0, name: k.name) } ?? .live(k)
         }
-        let over = unseenStarts.filter { row(id($0.key)) != nil || now() - $0.at > Self.spawnSlack }
+        let t = now()
+        func isOver(_ s: UnseenStart) -> Bool { row(id(s.key)) != nil || s.seen || t - s.at > Self.spawnSlack }
+        let over = unseenStarts.filter(isOver)
         guard !over.isEmpty else { return }
-        unseenStarts.removeAll { s in over.contains { $0.key == s.key } }   // first: what follows can refresh
+        unseenStarts.removeAll(where: isOver)   // first: what follows can refresh
         for s in over {
             if row(id(s.key)) != nil {
-                _ = openPane(target(id(s.key)), beside: layout.focused)
-            } else {
+                let new = target(id(s.key))
+                if case let .success(made?) = openPane(new, beside: agentHost) { agentPanes.append((made.pane, new)) }
+            } else if !s.seen {   // #2857: seen and gone: it ran and ended
                 sayOnDirLine(Self.notListedText(s.key.name, command: false), until: .listed(s.key.name))
+                // As landSpawn: the History may name how it ended. An open form's own sentence keeps its place.
+                if newSession == nil, AgentTerminalSpawn.remoteHost(s.key) == nil {
+                    unlisted = (s.key, s.asked)
+                    island().refreshHistory()
+                }
             }
         }
     }

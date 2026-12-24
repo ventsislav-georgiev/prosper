@@ -227,8 +227,8 @@ enum ControlSessions {
     /// its session is that Mac's). `images` go through the prompt's image paste path (written as PNGs, their paths
     /// after the prompt), then Start; that write runs off main, so a failure after the reply is a notice and the form
     /// is cancelled.
-    /// #2852: while the person types in a page or a terminal of the window the form is not shown, and the session gets a pane
-    /// beside the focused one once it is listed.
+    /// #2852: while the person types in a page, a terminal or a field of the window the form is not shown, and the session gets a pane
+    /// beside the focused one, or beside the last such pane (#2857), once it is listed.
     /// #2629 3b: `group` (an extension's sessions.start only; ctl passes none) is the form's Group pick, and a pick the
     /// form would not send as `--group` (an older dch, a name dch reads as a flag) is refused, so the session never lands
     /// in a group its caller's grant scope did not name.
