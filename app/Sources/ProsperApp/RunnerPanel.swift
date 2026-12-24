@@ -925,6 +925,9 @@ final class RunnerModel: ObservableObject {
     /// type). Mirrors typing the command's prefix; `inputChanged()` recomputes so
     /// a `list_on_empty` command lists its entries immediately.
     func enterCommandMode(_ mode: RunnerMode) {
+        // As exitMode: what the launcher still runs, or would run next, is not of this mode.
+        requestToken &+= 1
+        pendingText = nil
         self.mode = mode
         input = ""
         outcome = nil

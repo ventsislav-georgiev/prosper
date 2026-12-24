@@ -369,7 +369,7 @@ final class SessionTalkSendTests: XCTestCase {
         let card = try XCTUnwrap(runner.card(.stop(.all), text: "stop all"))
         XCTAssertEqual(card.targets.map(\.name), ["a"])
         XCTAssertEqual(card.unable.map(\.name), ["b"])
-        XCTAssertEqual(card.unable.map { SessionTalkCardView.about($0) }, ["/Users/example/api \u{B7} Idle \u{B7} not stopped: its dch is too old, restart this session first"])
+        XCTAssertEqual(card.unable.map { SessionTalkCardView.about($0, stop: true) }, ["/Users/example/api \u{B7} Idle \u{B7} not stopped: its dch is too old, restart this session first"])
         XCTAssertEqual(runner.card(.message(.all, words: "rest"), text: "")?.targets.count, 2, "a message is dch's to judge")
         // A card made without the rule: the runner asks again.
         let loose = try XCTUnwrap(SessionTalkCard(.stop(.all), sessions: all, text: "", canStop: { _ in true }))
@@ -386,6 +386,137 @@ final class SessionTalkSendTests: XCTestCase {
         XCTAssertTrue(l.desk.asking == nil)
         controller.store?.shim = DchShimBackend(path: "/fake/shim", handshake: SessionBackendTests.info(["say"]))
         XCTAssertEqual(runner.card(.stop(.all), text: "")?.unable.count, 0, "a shim's rows carry no version: the store's rule")
+    }
+
+    /// q2099 f1: the list is sorted by state and last output, so it moves while the same sessions are there.
+    func testAListThatOnlyMovesKeepsTheCardItsStepAndItsTime() {
+        func at(_ name: String, _ state: AgentState, _ ago: TimeInterval) -> AgentSession {
+            SessionTalkAnswerTests.session(name, state, dir: "/d", ago: ago)
+        }
+        func sorted(_ all: AgentSession...) { controller.store?.sessions = AgentIslandPoller.sorted(all) }
+        for text in ["tell all to rest", "stop all"] {
+            for second in [false, true] {
+                sorted(at("api", .working, 10), at("web", .working, 20), at("doc", .idle, 100))
+                let l = launcher(text), id = l.card?.id
+                XCTAssertEqual(l.card?.targets.map(\.name), ["api", "web", "doc"])
+                if second {
+                    time += 1
+                    l.enter()
+                    XCTAssertEqual(l.desk.asking, id)
+                }
+                time += 0.2
+                sorted(at("api", .working, 10), at("web", .working, 1), at("doc", .idle, 100))   // web printed
+                l.model.refreshSessions()
+                XCTAssertEqual(l.card?.targets.map(\.name), ["web", "api", "doc"], "the drawn order may move")
+                XCTAssertEqual(l.card?.id, id, "\(text): web printed")
+                sorted(at("api", .idle, 0.5), at("web", .working, 1), at("doc", .idle, 100))     // api finished its turn
+                l.model.refreshSessions()
+                XCTAssertEqual(l.card?.id, id, "\(text): api finished")
+                XCTAssertEqual(l.desk.asking, second ? id : nil)
+                time += 0.11   // 0.31 s after the card or the question came, not after the list moved
+                if second {
+                    l.panel.view.commandReturn()
+                    XCTAssertEqual(l.desk.runs.count, 1)
+                    settle { l.desk.runs.first?.finished == true }
+                } else {
+                    l.enter()
+                    XCTAssertEqual(l.desk.asking, id)
+                    sorted(at("web", .working, 1), at("doc", .idle, 100))
+                    l.model.refreshSessions()
+                    XCTAssertNotEqual(l.card?.id, id, "one is gone")
+                    XCTAssertTrue(l.desk.asking == nil)
+                }
+                l.model.reset()
+            }
+        }
+    }
+
+    /// q2099 r1.
+    func testADoubleClickDoesNotCancelWhatItOpened() throws {
+        list(s("api"))
+        let l = launcher("stop api"), id = try XCTUnwrap(l.card?.id)
+        time += 1
+        l.model.cardAct(.go(id))
+        time += 0.15
+        l.model.cardAct(.cancel)
+        XCTAssertEqual(l.desk.asking, id, "Cancel stands where the first button was")
+        time += 0.16
+        l.model.cardAct(.cancel)
+        XCTAssertTrue(l.desk.asking == nil)
+        time += 1
+        l.model.cardAct(.go(id))
+        XCTAssertEqual(l.desk.asking, id)
+        l.panel.view.escape()
+        XCTAssertTrue(l.desk.asking == nil, "Esc at once")
+        XCTAssertEqual(proc.args, [])
+    }
+
+    /// q2099 r2.
+    func testAStopWithACodexSaysWhatDchSkips() {
+        let codex = SessionTalkAnswerTests.session("cdx", dir: "/d", agent: "codex")
+        func question(_ order: SessionTalkPhrase.Order, _ all: [AgentSession]) -> String? { SessionTalkCard(order, sessions: all, text: "")?.question }
+        XCTAssertEqual(question(.stop(.all), [codex]), "Stop 1 session, cdx? It ends; History can resume it." + AgentWindowControls.codexDaemonSentence)
+        XCTAssertEqual(question(.stop(.all), [s("api"), codex])?.hasSuffix(AgentWindowControls.codexDaemonSentence), true)
+        XCTAssertEqual(question(.stop(.all), [s("api")]), "Stop 1 session, api? It ends; History can resume it.")
+        XCTAssertEqual(question(.message(.all, words: "rest"), [codex]), "Send to 1 session, cdx?")
+    }
+
+    /// q2099 r3 and r4.
+    func testTheCardAndTheResultsTellTwoOfOneTitleApart() throws {
+        let all = [s("n1", title: "api"), s("n2", title: "api"), s("web"), s("-x")]
+        controller.store?.sessions = all
+        let card = try XCTUnwrap(SessionTalkCard(.message(.all, words: "rest"), sessions: all, text: ""))
+        XCTAssertEqual(card.targets.prefix(3).map { SessionTalkCardView.about($0, stop: false) },
+                       ["n1 \u{B7} /Users/example/api \u{B7} Idle", "n2 \u{B7} /Users/example/api \u{B7} Idle", "/Users/example/api \u{B7} Idle"])
+        guard case .started(let run) = CommandRouter.sessionTalk.send(card, confirmed: true) else { return XCTFail("not started") }
+        XCTAssertEqual(run.rows.map(\.title), ["api \u{B7} n1", "api \u{B7} n2", "web", "-x"])
+        settle { run.finished }
+        let dirs = ["/d", "/e"].map { SessionTalkAnswerTests.session("api", dir: $0, cwd: "/Users/example" + $0) }
+        let two = try XCTUnwrap(SessionTalkCard(.message(.all, words: "rest"), sessions: dirs, text: ""))
+        XCTAssertEqual(two.targets.map { two.resultTitle($0) }, ["api \u{B7} /Users/example/d", "api \u{B7} /Users/example/e"])
+
+        let stop = try XCTUnwrap(SessionTalkCard(.stop(.all), sessions: [s("-x")], text: ""))
+        XCTAssertEqual(stop.targets.first.map { SessionTalkCardView.about($0, stop: true) }?.contains("not stopped: its name starts with"), true)
+        XCTAssertEqual(stop.refusal, SessionTalkCard.unableText)
+        XCTAssertEqual(card.targets.last.map { SessionTalkCardView.about($0, stop: false) }?.contains("not sent: its name starts with"), true)
+        XCTAssertEqual(run.rows.last?.text, SessionTalkCard.Note.dashed.text(stop: false))
+    }
+
+    /// q2099 r5: a search still running, and the text waiting behind it, belong to the launcher.
+    func testWhatTheLauncherStillRunsStaysOutOfTheMode() {
+        list(s("api"))
+        let l = launcher("")
+        var seen: [String] = []
+        let watch = l.model.$outcome.sink { outcome in
+            guard let outcome, l.model.mode.isSessions else { return }
+            if case .sessions(let page) = outcome { seen.append("page: \(page.text)") } else { seen.append("launcher") }
+        }
+        defer { watch.cancel() }
+        for waiting in [false, true] {
+            l.model.exitMode()
+            seen = []
+            l.model.input = "zzqx"
+            l.model.rerun()
+            if waiting {
+                l.model.input = "what failed"
+                l.model.rerun()
+            }
+            l.model.enterCommandMode(ModeTrigger.sessions.mode)
+            settle(3) { l.page?.text == "" }
+            XCTAssertEqual(Set(seen), ["page: "], "waiting: \(waiting)")
+            XCTAssertFalse(l.model.isLoading)
+        }
+        // A text the opener gives with the mode still runs.
+        l.model.exitMode()
+        l.model.input = "zzqx"
+        l.model.rerun()
+        l.model.reset()
+        l.model.mode = ModeTrigger.sessions.mode
+        l.model.input = "what failed"
+        l.model.inputChanged()
+        settle(3) { l.page?.text == "what failed" }
+        XCTAssertEqual(l.page?.text, "what failed")
+        l.model.reset()
     }
 
     func testTheSameTextFromAnotherModeIsReadAgain() {

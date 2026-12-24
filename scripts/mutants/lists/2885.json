@@ -25,6 +25,12 @@
      "expect": "killed", "filter": "SessionTalkSendTests/testAReturnFromAHeldKeyDoesNothingInThisMode", "note": "holding Enter would go through the steps"},
     {"name": "m8_the_same_text_from_another_mode_is_dropped", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
      "old": "if next != text || token != self.requestToken || activeMode != self.mode {", "new": "if next != text {",
-     "expect": "killed", "filter": "SessionTalkSendTests/testTheSameTextFromAnotherModeIsReadAgain", "note": "\"s s\" would show nothing and load on"}
+     "expect": "killed", "filter": "SessionTalkSendTests/testTheSameTextFromAnotherModeIsReadAgain", "note": "\"s s\" would show nothing and load on"},
+    {"name": "m9_a_moved_list_is_another_card", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+     "old": "-> some Equatable { Set(all.map {", "new": "-> some Equatable { Array(all.map {",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAListThatOnlyMovesKeepsTheCardItsStepAndItsTime", "note": "the question would go away whenever a session prints"},
+    {"name": "m10_a_double_click_cancels", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "        guard card.refusal == nil, let shown, shown.id == card.id", "new": "        if press == .cancel { back(); return false }\n        guard card.refusal == nil, let shown, shown.id == card.id",
+     "expect": "killed", "filter": "SessionTalkSendTests/testADoubleClickDoesNotCancelWhatItOpened", "note": "the second click would close the question"}
   ]
 }

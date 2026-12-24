@@ -16,11 +16,11 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     enum Note: Equatable, Sendable {
         case queued, waits, dashed, old
 
-        var text: String {
+        func text(stop: Bool) -> String {
             switch self {
             case .queued: "will be queued"
             case .waits: "waits for your answer; dch will not type over it"
-            case .dashed: "not sent: its name starts with \u{201C}-\u{201D}, which dch reads as an option"
+            case .dashed: "not \(stop ? "stopped" : "sent"): its name starts with \u{201C}-\u{201D}, which dch reads as an option"
             case .old: "not stopped: its dch is too old, restart this session first"
             }
         }
@@ -34,9 +34,13 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
         let note: Note?
         /// Which conversation it was: another one under the same name is another session. Not for drawing.
         let claudeSessionID: String?
+        /// Its agent is Codex, by the rule of the window's own question.
+        let codex: Bool
         var name: String { key.name }
         /// The title as it may be drawn: it is outside text.
         var label: String { OutsideText.shown(title, max: SessionTalkAnswer.maxText) }
+        /// dch's name, drawn beside the title when it is another word: two sessions can have one title.
+        var otherName: String? { name == title ? nil : OutsideText.shown(name, max: SessionTalkAnswer.maxText) }
     }
 
     enum Why: Equatable, Sendable { case gone, changed }
@@ -83,14 +87,15 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
         func target(_ s: AgentSession, able: Bool) -> Target {
             let note: Note? = !able ? .old : !AgentIsland.passable(s.name) ? .dashed : s.state == .blocked ? .waits
                 : s.state == .working && !stop ? .queued : nil
-            return Target(key: s.key, title: s.title, folder: OutsideText.shown(s.cwd, max: SessionTalkAnswer.maxText), state: s.state, note: note, claudeSessionID: s.claudeSessionID)
+            return Target(key: s.key, title: s.title, folder: OutsideText.shown(s.cwd, max: SessionTalkAnswer.maxText), state: s.state, note: note, claudeSessionID: s.claudeSessionID,
+                          codex: AgentIsland.runsCodex(s, records: []))
         }
         targets = found.filter { !stop || canStop($0) }.map { target($0, able: true) }
         unable = found.filter { stop && !canStop($0) }.map { target($0, able: false) }
         let one = said != .all && found.count + missing.count == 1
         next = one && !stop ? .send : .ask
         if targets.allSatisfy({ $0.note == .dashed }) {
-            refusal = targets.isEmpty ? Self.unableText : Self.dashedText
+            refusal = targets.isEmpty || stop ? Self.unableText : Self.dashedText
         } else if case .message(let words) = action {
             // The island's own two limits on what it gives to dch. dch refuses "!" with --all; "all" as names would pass it.
             refusal = words.utf8.count > AgentIsland.messageCap ? AgentIsland.messageTooLongText
@@ -113,7 +118,17 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     /// The second step's question, always with the number.
     var question: String {
         let n = reached.count, who = Self.count(n) + (n == 1 ? ", " + reached.map(\.label).joined() : "")
-        return action == .stop ? "Stop \(who)? \(n == 1 ? "It ends" : "They end"); History can resume \(n == 1 ? "it" : "them")." : "Send to \(who)?"
+        guard action == .stop else { return "Send to \(who)?" }
+        return "Stop \(who)? \(n == 1 ? "It ends" : "They end"); History can resume \(n == 1 ? "it" : "them")."
+            + (reached.contains(where: \.codex) ? AgentWindowControls.codexDaemonSentence : "")
+    }
+
+    /// The title in the results: with dch's name when another one has the same title, and the folder when that is the same too.
+    func resultTitle(_ t: Target) -> String {
+        let alike = targets.filter { $0.label == t.label }
+        guard alike.count > 1 else { return t.label }
+        let folder = alike.contains { $0.key != t.key && $0.otherName == t.otherName } ? t.folder : nil
+        return [t.label, t.otherName, folder].compactMap { $0 }.joined(separator: " \u{B7} ")
     }
 
     private static func count(_ n: Int) -> String { "\(n) session\(n == 1 ? "" : "s")" }
@@ -121,7 +136,8 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     /// The same words for the same conversations as `old`: it is then that card with newer states, not another one.
     /// Anybody more, fewer or changed makes it another card, which the person has to see first.
     func continuing(_ old: SessionTalkCard?) -> SessionTalkCard {
-        func who(_ all: [Target]) -> [[String?]] { all.map { [$0.key.dir, $0.key.name, $0.title, $0.claudeSessionID] } }
+        // Without their order: the list is sorted by state and last output, so it moves while nobody comes or goes.
+        func who(_ all: [Target]) -> some Equatable { Set(all.map { [$0.key.dir, $0.key.name, $0.title, $0.claudeSessionID] as [String?] }) }
         guard let old, old.source == source, old.action == action, old.next == next, old.refusal == refusal, old.missing == missing,
               who(old.targets) == who(targets), who(old.unable) == who(unable) else { return self }
         var same = self

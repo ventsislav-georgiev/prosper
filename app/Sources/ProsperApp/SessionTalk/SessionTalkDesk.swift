@@ -70,11 +70,12 @@ final class SessionTalkDesk: ObservableObject {
 
     /// True when the card went out. The caller has checked that `card` is the one drawn and the field still says it.
     func take(_ press: Press, _ card: SessionTalkCard, runner: SessionTalkRunner) -> Bool {
-        if press == .cancel { back(); return false }
         guard card.refusal == nil, let shown, shown.id == card.id, uptime() - shown.at >= Self.settle else { return false }
         let asked = asking == card.id
         switch press {
-        case .enter where asked:   // Cancel is the selected one
+        // The click on Cancel is held to the pause above as well: it can be the second of a double-click on "Stop…".
+        case .cancel,
+             .enter where asked:   // Cancel is the selected one
             back()
             return false
         case .enter, .go(card.id):

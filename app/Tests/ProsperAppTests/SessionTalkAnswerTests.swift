@@ -158,8 +158,8 @@ final class SessionTalkAnswerTests: XCTestCase {
         XCTAssertEqual(card("tell all to rest", three)?.targets.map(\.note), [nil, .queued, .waits])
         XCTAssertEqual(card("stop all", three)?.targets.map(\.note), [nil, nil, .waits])
         XCTAssertEqual(card("tell all to rest", three)?.targets.map(\.state), [.idle, .working, .blocked])
-        XCTAssertEqual(Card.Note.queued.text, "will be queued")
-        XCTAssertEqual(Card.Note.waits.text, "waits for your answer; dch will not type over it")
+        XCTAssertEqual(Card.Note.queued.text(stop: false), "will be queued")
+        XCTAssertEqual(Card.Note.waits.text(stop: false), "waits for your answer; dch will not type over it")
         let dashed = Card(.stop(.all), sessions: [Self.session("-kl")], text: "stop all")
         XCTAssertEqual(dashed?.targets.map(\.note), [.dashed])
     }

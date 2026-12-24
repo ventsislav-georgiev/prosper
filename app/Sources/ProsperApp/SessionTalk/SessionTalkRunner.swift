@@ -136,14 +136,14 @@ final class SessionTalkRunner {
             if let left = checked.left.first(where: { $0.target.key == t.key }) {
                 return left.why == .gone ? SessionTalkRun.goneText : SessionTalkRun.changedText
             }
-            if !AgentIsland.passable(t.name) { return SessionTalkCard.Note.dashed.text }
+            if !AgentIsland.passable(t.name) { return SessionTalkCard.Note.dashed.text(stop: verb == .stop) }
             // Asked again: a card can be made without the store's rule.
-            if verb == .stop, let s = now.first(where: { $0.key == t.key }), !store.canStop(s) { return SessionTalkCard.Note.old.text }
+            if verb == .stop, let s = now.first(where: { $0.key == t.key }), !store.canStop(s) { return SessionTalkCard.Note.old.text(stop: true) }
             return nil
         }
         let run = SessionTalkRun(rows: card.targets.map { t in
             let not = whyNot(t)
-            return .init(key: t.key, title: t.label, state: not == nil ? .running : .notSent, text: not ?? running)
+            return .init(key: t.key, title: card.resultTitle(t), state: not == nil ? .running : .notSent, text: not ?? running)
         })
         let byDir = Dictionary(grouping: checked.same.filter { whyNot($0) == nil }.map(\.key), by: \.dir)
         for (dir, keys) in byDir.sorted(by: { $0.key < $1.key }) {

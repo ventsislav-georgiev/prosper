@@ -39,8 +39,8 @@ struct SessionTalkCardView: View {
     private var who: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: sz(4)) {
-                ForEach(card.targets, id: \.key) { row($0.label, Self.about($0)) }
-                ForEach(card.unable, id: \.key) { row($0.label, Self.about($0)) }
+                ForEach(card.targets, id: \.key) { row($0.label, Self.about($0, stop: card.action == .stop)) }
+                ForEach(card.unable, id: \.key) { row($0.label, Self.about($0, stop: card.action == .stop)) }
                 ForEach(card.missing, id: \.self) { row(OutsideText.shown($0.name, max: SessionTalkAnswer.maxText), Self.goneText) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -52,9 +52,9 @@ struct SessionTalkCardView: View {
 
     static let goneText = "not here any more"
 
-    /// Folder, state, and the card's own note.
-    static func about(_ t: SessionTalkCard.Target) -> String {
-        [t.folder, t.state.label, t.note?.text ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{B7} ")
+    /// dch's name when the title is another, folder, state, and the card's own note.
+    static func about(_ t: SessionTalkCard.Target, stop: Bool) -> String {
+        [t.otherName ?? "", t.folder, t.state.label, t.note?.text(stop: stop) ?? ""].filter { !$0.isEmpty }.joined(separator: " \u{B7} ")
     }
 
     private func row(_ title: String, _ about: String) -> some View {
