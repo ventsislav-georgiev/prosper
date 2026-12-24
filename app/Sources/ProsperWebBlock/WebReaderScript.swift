@@ -31,6 +31,13 @@ package enum WebReaderScript {
     /// The names of what can have a shadow root of the page's own. A world that sees closed roots also sees WebKit's inside
     /// every <input>, and that is none of the page's.
     static let hosts = "/-|^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/"
+    /// macOS 15 to 26 show no closed root. There, something in a root of the active element has the focus when that element
+    /// cannot have it itself. Two hosts look like one that has it: one with a tabindex (or contenteditable) of its own, and
+    /// body. Needs HOSTS and `seesClosedRoots` around it; WebFocus asks the same.
+    static let unseenFocus = #"""
+    const isFocusUnseen = (el, name, attribute, editable) => !seesClosedRoots && HOSTS.test(name) && name !== 'body'
+      && !(/^\s*[+-]?\d/.test(attribute(el, 'tabindex') ?? '') || (attribute(el, 'contenteditable') !== null && editable(el)));
+    """#
     package static let source = #"""
     try {
       const START = performance.now();
@@ -61,6 +68,7 @@ package enum WebReaderScript {
       const labelsUnder = root => of(root, r => fn(Document, 'querySelectorAll')(r, 'label'), r => fn(ShadowRoot, 'querySelectorAll')(r, 'label'));
 
       const HOSTS = \#(hosts), shadow = el => HOSTS.test(local(el)) ? anyShadow(el) : null;
+      \#(unseenFocus)
 
       // The HTML name, 'svg-a' for a link in a drawing, '' for the rest: an <input> made as SVG is not an input.
       const tag = el => {
@@ -551,24 +559,52 @@ package enum WebReaderScript {
         return !e ? null : type(e) === 1 ? e : type(e) === 11 && 'host' in e ? host(e) : type(e) === 9 ? top(e) : null;
       };
       // WebKit names the host of a root it was not given, so the roots are found from the outside in. macOS 15 took them as a list.
+      // Answers the element around it and the range; no range when it is inside one field.
       const placeOf = selection => {
         const roots = [], composed = fn(Selection, 'getComposedRanges'), side = k => get(AbstractRange, k);
         const ask = () => { try { return composed(selection, {shadowRoots: roots})[0]; } catch { return composed(selection, ...roots)[0]; } };
         for (let n = 0; n < 50; n++) {
           const r = ask();
-          if (!r) return null;
+          if (!r) return [];
           const from = side('startContainer')(r), to = side('endContainer')(r);
           const one = kids(from)[side('startOffset')(r)] ?? null, other = kids(to)[side('endOffset')(r) - 1] ?? null;
           const more = [one, other].map(e => e && type(e) === 1 ? shadow(e) : null).filter(s => s && !roots.includes(s));
           if (more.length) { roots.push(...more); continue; }
           // One field and nothing else: the selection is inside it.
-          if (one && one === other && type(one) === 1 && tag(one) in values) return one;
+          if (one && one === other && type(one) === 1 && tag(one) in values) return [one];
           const around = new Set(chain(elementAt(to)));
-          return chain(elementAt(from)).find(e => around.has(e)) ?? null;
+          return [chain(elementAt(from)).find(e => around.has(e)), r];
         }
-        return null;
+        return [];
       };
       const isKept = el => { meet(el); return isSecret(el, tag(el) === 'input' ? inputType(el) : ''); };
+      // An editor with a code or a password. Its text is in the page's own nodes, so whatever reads those has to ask.
+      const isKeptEditor = e => isEditor(e) && isKept(e);
+      // Whether one lies in the range or crosses an end of it, also in a root, or has its text in what was selected: with ends in a
+      // root the text can reach further than the range tells. No limit on the work: a part not looked at could hold one.
+      const holdsKeptEditor = (doc, r, text) => {
+        const lift = (n, root) => {
+          while (n && rootOf(n) !== root) { const at = rootOf(n); n = type(at) === 11 && 'host' in at ? host(at) : null; }
+          return n;
+        };
+        let span = null;
+        if (r) {
+          const side = k => get(AbstractRange, k)(r), from = side('startContainer'), to = side('endContainer');
+          // Ends in two roots are taken out to the hosts in the document, which is never less than what is selected.
+          const root = rootOf(from) === rootOf(to) ? rootOf(from) : doc, a = lift(from, root), b = lift(to, root);
+          span = new Range();
+          a === from ? fn(Range, 'setStart')(span, a, side('startOffset')) : fn(Range, 'setStartBefore')(span, a);
+          b === to ? fn(Range, 'setEnd')(span, b, side('endOffset')) : fn(Range, 'setEndAfter')(span, b);
+        }
+        const bare = s => s.replace(/\s+/g, ''), said = bare(text);
+        const isIn = e => {
+          const code = bare(textOf(e)), out = span && lift(e, rootOf(get(AbstractRange, 'startContainer')(span)));
+          return (code.length > 2 && said.includes(code)) || (!!out && fn(Range, 'intersectsNode')(span, out));
+        };
+        const holds = root => [...of(root, d => fn(Document, 'querySelectorAll')(d, '*'), s => fn(ShadowRoot, 'querySelectorAll')(s, '*'))]
+          .some(e => (isKeptEditor(e) && isIn(e)) || (!!shadow(e) && holds(shadow(e))));
+        return holds(doc);
+      };
 
       // From what has the focus, never the first selection that is not empty: a frame keeps an old one.
       const takeSelection = () => {
@@ -587,6 +623,7 @@ package enum WebReaderScript {
           if (!inner) break;
           el = inner;
         }
+        if (el && isFocusUnseen(el, local(el), attribute, editable)) return secret;   // it may be a card, a code or a password
         const name = el ? tag(el) : '';
         let text = null, near = null, isHidden = false;
         if (name === 'textarea' || (name === 'input' && ['text', 'password'].includes(kind(el)))) {
@@ -598,9 +635,11 @@ package enum WebReaderScript {
         if (text === null) {
           const selection = fn(Document, 'getSelection')(doc);
           // A code in an editor, and a field that kept its selection without the focus: WebKit 27 leaves none in it.
-          near ??= selection && placeOf(selection);
-          isHidden = !!near && [near, chain(near).find(isEditor)].some(e => e && isKept(e));
+          let range = null;
+          if (!near && selection) [near, range] = placeOf(selection);
           text = selection ? fn(Selection, 'toString')(selection) : '';
+          isHidden = !!near && (isKept(near) || chain(near).some(isKeptEditor));
+          if (text.trim() !== '' && holdsKeptEditor(doc, range, text)) isHidden = true;
         }
         if (text.trim() === '') return none;
         // Only dots: a password in a root this world cannot see.

@@ -1,0 +1,15 @@
+{
+  "entry": 2883,
+  "filter": "WebPickTests|WebSelectionTests|WebPickedTests",
+  "mutants": [
+    {"name": "m1_a_field_in_an_unseen_root_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (el && isFocusUnseen(el, local(el), attribute, editable)) return secret;", "new": "",
+     "expect": "killed", "filter": "WebSelectionTests/testASecretIsNotRead", "note": "macOS 15 to 26: a card number, a code or a password in plain text"},
+    {"name": "m2_a_code_editor_in_the_selection_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (text.trim() !== '' && holdsKeptEditor(doc, range, text)) isHidden = true;", "new": "",
+     "expect": "killed", "filter": "WebSelectionTests/testASelectionOverACodeEditorIsNotRead", "note": "Select All would give the code"},
+    {"name": "m3_only_the_nearest_editor_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "chain(near).some(isKeptEditor)", "new": "[chain(near).find(isEditor)].some(e => e && isKept(e))",
+     "expect": "killed", "filter": "WebSelectionTests/testASelectionOverACodeEditorIsNotRead", "note": "a plain editor in a code editor would give its part of the code"}
+  ]
+}

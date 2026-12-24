@@ -225,7 +225,8 @@ private extension ControlReply {
         <p id=p>text</p><button id=k>Go</button><input id=pw type=password value=hunter2><input id=card autocomplete=cc-number value=4111222233334444>
         <input id=shown autocomplete=current-password value=hunter2><div id=dots style='-webkit-text-security:disc'>hunter2</div>
         <div id=code contenteditable autocomplete=one-time-code><b id=in>123456</b></div><p id=mix>before <span style='-webkit-text-security:disc'>hunter2</span> after</p>
-        <div id=c></div><script>window.R=c.attachShadow({mode:'closed'});R.innerHTML='<input id=pw type=password value=hunter2>'</script>
+        <div id=c></div><script>window.R=c.attachShadow({mode:'closed'});R.innerHTML='<input id=pw type=password value=hunter2><input id=cc autocomplete=cc-number value=4111222233334444>'
+        +'<input id=otc autocomplete=one-time-code value=123456><input id=cur autocomplete=current-password value=hunter2><p id=w>Plain words</p>'</script>
         """)
         for (script, note) in [
             ("pw.focus();pw.select()", "a password"), ("pw.setSelectionRange(1,1)", "not even that nothing of it is selected"),
@@ -253,6 +254,46 @@ private extension ControlReply {
         try await run(r, id, "const n=R.getElementById('pw');n.focus();n.select()")
         let unseen = await r.commands.selection(of: id)
         XCTAssertEqual(unseen, .secret)
+        for field in ["cc", "otc", "cur"] {
+            try await run(r, id, "const n=R.getElementById('\(field)');n.focus();n.select()")
+            let answer = await r.commands.selection(of: id)
+            XCTAssertEqual(answer, .secret, "not drawn as dots: \(field)")
+        }
+        try await run(r, id, "R.activeElement?.blur();mark(R.getElementById('w'))")
+        let words = try await pick(r, id)
+        XCTAssertEqual(words.text, "Plain words", "no field in the root has the focus")
+    }
+
+    /// Its text is in the page's own nodes, so a selection over it holds the code.
+    func testASelectionOverACodeEditorIsNotRead() async throws {
+        let r = try rig(), code = "<div id=code contenteditable autocomplete=one-time-code>123456</div>"
+        let id = try await opened(r, """
+        <div id=nest contenteditable autocomplete=one-time-code>12<div contenteditable=false><b id=own contenteditable>3456</b></div></div>
+        <p id=before>before</p><div id=block><p id=in>words</p>\(code)<p id=after>after</p></div>
+        <div id=o></div><div id=plain contenteditable>a note</div><p id=last>last</p><script>o.attachShadow({mode:'open'}).innerHTML='<p id=op>in it</p>\(code)'</script>
+        """)
+        let from = "const from=(a,i,b,j)=>getSelection().setBaseAndExtent(a,i,b,j),code=document.getElementById('code'),root=o.shadowRoot;"
+        for (script, note) in [
+            ("mark(block)", "a block around it"), ("mark(document.body)", "all of the page"), ("getSelection().selectAllChildren(document.documentElement)", "Select All"),
+            ("mark(own)", "a plain editor in the code editor"), ("from(after.firstChild,0,last.firstChild,2)", "one in a root on the way"),
+            ("from(root,0,root,2)", "both ends in the root"),
+        ] {
+            try await run(r, id, from + "getSelection().removeAllRanges();" + script)
+            let answer = await r.commands.selection(of: id)
+            XCTAssertEqual(answer, .secret, note)
+        }
+        // WebKit may move an end that is in an editor out of it.
+        for script in ["from(document.getElementById('in').firstChild,0,code.firstChild,3)", "from(code.firstChild,3,after.firstChild,2)"] {
+            try await run(r, id, from + "getSelection().removeAllRanges();" + script)
+            let answer = await r.commands.selection(of: id)
+            if case .picked(let pick) = answer { XCTAssertNil(pick.text.firstMatch(of: /[0-9]/)?.0, script) } else { XCTAssertEqual(answer, .secret, script) }
+        }
+        for (script, text) in [("from(before.firstChild,0,document.getElementById('in').firstChild,5)", "before words"), ("mark(after)", "after"), ("mark(plain)", "a note"),
+                               ("mark(root.getElementById('op'))", "in it")] {
+            try await run(r, id, from + "getSelection().removeAllRanges();" + script)
+            let now = try await pick(r, id)
+            XCTAssertEqual(now.text.split(whereSeparator: \.isWhitespace).joined(separator: " "), text, "beside the editor")
+        }
     }
 
     func testALongSelectionIsCut() async throws {

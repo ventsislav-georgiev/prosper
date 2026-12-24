@@ -20,8 +20,7 @@ import WebKit
 /// Asks the page, in a world of its own, whether a key on what has the focus can open a system menu or panel.
 ///
 /// On macOS 15 to 26 nothing shows a closed shadow root. There the answer is yes when the active element cannot have the
-/// focus itself: then something in a root of it has. Two hosts look like an element that has it, so their key passes: one
-/// with a tabindex (or contenteditable) of its own, and body.
+/// focus itself (WebReaderScript.unseenFocus); the key of the two hosts that look as if they had it passes.
 @MainActor enum WebFocus {
     /// A row sets the one of macOS 15 to 26.
     static var world = WebWorld("prosper-web-focus")
@@ -30,6 +29,7 @@ import WebKit
     const get = (type, name, on) => Object.getOwnPropertyDescriptor(type.prototype, name).get.call(on);
     const attribute = (el, name) => Element.prototype.getAttribute.call(el, name);
     const HOSTS = \(WebReaderScript.hosts);
+    \(WebReaderScript.unseenFocus)
     const PANELS = ['date', 'time', 'datetime-local', 'month', 'week', 'color', 'file'], BUTTONS = ['button', 'submit', 'reset', 'image'];
     const type = el => get(HTMLInputElement, 'type', el), local = el => get(Element, 'localName', el), parent = el => get(Node, 'parentNode', el);
     // WebKit names no slot of a closed root, so that one is looked up from the slot's side.
@@ -71,10 +71,7 @@ import WebKit
         } else if (root) {
           el = get(ShadowRoot, 'activeElement', root);
         } else {
-          if (seesClosedRoots || !HOSTS.test(name) || name === 'body') return false;
-          const takesFocus = /^\\s*[+-]?\\d/.test(attribute(el, 'tabindex') ?? '')
-            || (attribute(el, 'contenteditable') !== null && get(HTMLElement, 'isContentEditable', el));
-          return !takesFocus;
+          return isFocusUnseen(el, name, attribute, e => get(HTMLElement, 'isContentEditable', e));
         }
       }
       return false;

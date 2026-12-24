@@ -105,7 +105,8 @@ package enum WebSelection: Equatable, Sendable {
         let number = Self.count
         selected = (selected + [number]).suffix(4)
         // Enough for a pick whose blanks and marks are dropped.
-        let answer: Result<Selected, WebReadFailure> = await run(["op": "selection", "snapshot": number, "max": 8 * WebPick.textLimit, "keep": offered + selected],
+        let answer: Result<Selected, WebReadFailure> = await run(["op": "selection", "snapshot": number, "max": 8 * WebPick.textLimit,
+                                                                  "seesClosedRoots": world.seesClosedRoots, "keep": offered + selected],
                                                                  until: .now + limit)
         switch answer {
         case .failure(let failure): return .failure(failure)
