@@ -1,0 +1,30 @@
+{
+  "entry": 2867,
+  "filter": "SessionTalkPhraseTests",
+  "mutants": [
+    {"name": "m1_stop_the_server_ends_the_session", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "if cut.rest == words.count - 1, isWord(\"stop\", cut.rest)", "new": "if cut.rest < words.count, isWord(\"stop\", cut.rest)",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testStopIsAnOrderOnlyWhenItIsTheWholeOne", "note": "a message that starts with stop would end the session"},
+    {"name": "m2_the_systems_language_decides", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "as: UTF8.self).lowercased()", "new": "as: UTF8.self).lowercased(with: Locale(identifier: \"tr_TR\"))",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testATurkishSystemChangesNothing", "note": "TELL INBOX finds no inbox on a Turkish Mac"},
+    {"name": "m3_two_readings_are_a_guess", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "return orders.count == 1 ? .order(only) : .pick(orders)", "new": "return .order(only)",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testTwoSessionsOfOneTitleAreAPick", "note": "the first of two sessions of one title would get the order"},
+    {"name": "m4_the_words_are_tidied", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "return String(tail.unicodeScalars.drop { $0.properties.isWhitespace })", "new": "return tail.split(separator: \" \").joined(separator: \" \")",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testWordsAreTheFieldsOwnBytes", "note": "a double space in the message would go"},
+    {"name": "m5_a_session_called_all_is_taken", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "if keys.count == 1, reserved.contains(keys[0]) { continue }", "new": "",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testReservedWordsAreNoSession", "note": "a title could catch what is said to all"},
+    {"name": "m6_a_joined_to_cuts_the_sentence", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "words[at].loose && words[at].key == key", "new": "words[at].key == key",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testNamesWithToAndAll", "note": "api-to would be the session api and a to"},
+    {"name": "m7_a_half_sentence_blames_the_name", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": "guard !halfSaid, let said", "new": "guard let said",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testNotUnderstood", "note": "tell dobby to: no session called dobby, while there is one"},
+    {"name": "m8_every_near_name_is_offered", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkPhrase.swift",
+     "old": ".prefix(3)", "new": ".prefix(4)",
+     "expect": "killed", "filter": "SessionTalkPhraseTests/testAtMostThreeNearNamesTheNearestFirst", "note": "the list would be longer than said"}
+  ]
+}
