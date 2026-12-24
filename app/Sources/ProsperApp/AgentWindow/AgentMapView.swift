@@ -97,7 +97,8 @@ struct AgentMapView: View {
     @ViewBuilder private func grid(_ g: AgentMapGrid) -> some View {
         if g.scrolls {
             ScrollViewReader { reader in
-                ScrollView([.vertical, .horizontal]) { slots(g) }
+                // Scroll bars that take room (a mouse, "Show scroll bars: Always") are not in the room scrollTo reckons with.
+                ScrollView([.vertical, .horizontal]) { slots(g).background(OverlayScrollerStyle()) }
                     // The arrows can leave what is in view: only as far as the tile needs.
                     .onChange(of: map.selected) { _, key in if let key { reader.scrollTo(key) } }
             }

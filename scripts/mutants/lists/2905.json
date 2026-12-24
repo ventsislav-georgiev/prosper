@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "AgentMapTests/testASlowFirstReadDoesNotHoldItsDropsThroughTheSecond", "note": "words and drops would differ for ten seconds"},
     {"name": "m8_a_vessel_keeps_its_old_look", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
      "old": "    @ObservedObject var liveTheme = ThemeStore.shared   // its colours and sizes are among no input of its own", "new": "",
-     "expect": "killed", "filter": "AgentMapTests/testAVesselFollowsTheThemeAndTheSizeByItself", "note": "a theme or size change would not reach it"}
+     "expect": "killed", "filter": "AgentMapTests/testAVesselFollowsTheThemeAndTheSizeByItself", "note": "a theme or size change would not reach it"},
+    {"name": "m9_the_scroll_bars_take_room", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "slots(g).background(OverlayScrollerStyle())", "new": "slots(g)",
+     "expect": "killed", "filter": "AgentMapOpenTests/testTheSelectedTileScrollsIntoView", "note": "with a mouse the selected tile stays cut off; only a Mac with permanent scroll bars, as CI's, can tell"}
   ]
 }
