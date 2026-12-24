@@ -15,8 +15,9 @@ import os
 /// disabled openlid, or never toggled it on), no background item is ever created.
 /// The connection's lifetime mirrors the override: turning it off tears the
 /// connection down, the daemon resets the setting and idle-exits → zero resident
-/// memory when unused. A crash drops the connection, so the daemon never leaves
-/// the lid wedged awake.
+/// memory when unused. A connection that drops with the override on (a crash, an
+/// update) starts the daemon's grace (#2872): 120 s on battery, 4 hours on mains,
+/// then it resets the setting, so the lid is never left wedged awake.
 ///
 /// THREADING: every `SMAppService` call here (`.status`, `.register()`) is a
 /// SYNCHRONOUS IPC to `smd` that can block for many seconds when the service
