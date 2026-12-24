@@ -12,7 +12,7 @@ A page opens only when there is a place for it: Agent Sessions is open, the sess
 
 ## Open a page yourself
 
-Press the globe in the header of a running session, or choose **Open Browser Pane** in the "⋯" menu of its pane. The session's browser pane opens beside it with an empty address field, and nothing is loaded yet. The plus after the last tab does the same in an open pane.
+Press the globe in the header of a running session, choose **Open Browser Pane** in the "⋯" menu of its pane, or press Command-L. The session's browser pane opens beside it with an empty address field, and nothing is loaded yet. The plus after the last tab does the same in an open pane.
 
 - **Go:** type an address and press Return. When the page is loaded, it gets the keyboard, unless you typed on meanwhile.
 - **Give up:** press Escape. The address goes back to what it was; a new page without an address is dropped.
@@ -21,7 +21,17 @@ Press the globe in the header of a running session, or choose **Open Browser Pan
 - **When something goes wrong,** a line under the address says why. If a page did not load, the page before it is closed, with its history and its sign-ins.
 - **A page that answers a form** is not loaded again by back, forward or reload, because that would send the form again.
 
-Claude does not see a page you open: it is not in `web.list`, and no command reads it or acts on it. A page Claude opened has no such buttons, and its address is only shown.
+**Command-L** in a browser pane puts the keyboard in the address. Over a page Claude opened it starts a new page. Change the key in Settings > Shortcuts, with the other keys of Agent Sessions. While the browser pane is off, the key opens nothing.
+
+A page Claude opened has no such buttons, and its address is only shown.
+
+### Share a page with Claude
+
+Claude does not see a page you open: it is not in `web.list`, and no command reads it or acts on it. A crossed-out eye in its tab says so.
+
+- **Share with Claude**, in the line over the page or in the menu of its tab (right-click), lets Claude read this page and act on it like one it opened, also after you go to another address in it. You keep the address field and the buttons.
+- **Stop Sharing**, in the same places, hides it again. A command that runs on it ends.
+- Only that page is shared. A new page is not, and nothing is remembered.
 
 ## What you see
 
@@ -47,11 +57,12 @@ Claude does not see a page you open: it is not in `web.list`, and no command rea
 
 Strict opens a page in WebKit's lockdown. WebRTC, which can go around the proxy, is then really gone. The page is slower and loses features such as IndexedDB, WebAssembly, WebGL and PDF.
 
-The switch is on the line over the page:
+The switch is on the line over the page. In a very narrow pane, use **Strict** in the menu of the tab (right-click):
 
 - It counts from the next time the page is opened, not for the page on screen. While the two differ, the line says "strict from the next open" or "normal from the next open".
 - On: new pages of the session are strict too, and Claude cannot turn that off. The session's other open pages stay as they are.
 - Off: this page and new pages of the session open normally again, unless Claude asks for strict.
+- On a page you opened and have not shared, the switch counts for that page alone. It does not change how the next page opens.
 - A page that changes between strict and normal starts with empty storage, so its sign-ins are gone.
 
 Claude can open a page as strict itself. Only you can make that page normal again.

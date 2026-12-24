@@ -112,6 +112,39 @@ final class AgentsDrawerChordTests: XCTestCase {
         XCTAssertEqual(XrayBothKeyStep.of(drawerOpen: true, hidden: .bottom), .showBoth, "Activity hidden")
     }
 
+    /// #2862: Open Browser Pane, Command-L by its letter: a chord of the window, its table and the Go menu only while the browser
+    /// pane is on; off, the key goes where it went (a terminal swallows it, anything else gets it). Rebound and refused as the others.
+    func testTheBrowserPaneChordIsThereWhileThePaneIsOn() throws {
+        let was = (AgentWebPages.shared, AgentPaneLayout.splitsEnabled)
+        resetChords()
+        defer { resetChords(); (AgentWebPages.shared, AgentPaneLayout.splitsEnabled) = was }
+        var on = true
+        AgentPaneLayout.splitsEnabled = true
+        AgentWebPages.shared = AgentWebPages()
+        AgentWebPages.shared.isOn = { on }
+        func inMenu() -> AgentGoMenu.Entry? { AgentGoMenu.entries(splits: true).compactMap { $0 }.first { $0.title == "Open Browser Pane" } }
+        let l = try key("l", .command, 37)
+        for r in [AgentsNSWindow.ResponderKind.text, .terminal, .page, .other] { XCTAssertEqual(route(l, r), .web, "\(r)") }
+        XCTAssertEqual(route(try key("l", .command, 35)), .web, "by its letter (Dvorak)")
+        XCTAssertEqual(route(try key("l", Self.sc, 37)), .pass, "exact modifiers")
+        XCTAssertEqual(route(l, renaming: true), .pass, "the rename field's")
+        XCTAssertEqual(route(l, form: true), .swallow, "under the New session form")
+        XCTAssertEqual(inMenu(), AgentGoMenu.Entry("Open Browser Pane", "l", .command, .key(.web)))
+        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.route == .web && $0.keyCode == 37 })
+        on = false
+        XCTAssertEqual(route(l, .terminal), .swallow, "off: as before in a terminal")
+        XCTAssertEqual(route(l, .page), .pass, "off: the page's")
+        XCTAssertTrue(inMenu() == nil)
+        XCTAssertFalse(AgentsNSWindow.keyTable.contains { $0.route == .web })
+        on = true
+        let w = AgentsNSWindow.windowChords, combo = AgentsDrawerChord.web.defaultCombo
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .web, windowChords: w, menuChords: []) == nil, "no key of the window or of the defaults has it")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo, for: .both, windowChords: w, menuChords: [])?.contains("Open Browser Pane") ?? false)
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .web)
+        XCTAssertEqual(route(try key("k", [.command, .control], 40)), .web, "rebound")
+        XCTAssertEqual(route(l, .terminal), .swallow, "and Command-L is as before")
+    }
+
     // MARK: refusal
 
     /// A combo another Prosper shortcut holds is refused, naming it: another drawer chord, a window key, a built-in, a
@@ -232,13 +265,13 @@ final class AgentsDrawerChordTests: XCTestCase {
         XCTAssertTrue(ShortcutStore.savedDrawerCombo(for: .both) == nil)
     }
 
-    /// The catalog lists the three chords as Agents Window rows with their defaults (reset offered, not user-made) when
+    /// The catalog lists the three chords and Open Browser Pane as Agents Window rows with their defaults (reset offered, not user-made) when
     /// given; none when not (the window unavailable).
     func testCatalogRowsForTheDrawerChords() {
         let none = ShortcutCatalog.build(prosperActions: [], combos: [:])
         XCTAssertFalse(none.contains { $0.kind == .agentsWindow })
         let rows = ShortcutCatalog.build(prosperActions: [], combos: [:], drawerCombos: [:]).filter { $0.kind == .agentsWindow }
-        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity"])
+        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity", "Open Browser Pane"])
         XCTAssertTrue(rows.allSatisfy { $0.defaultCombo == $0.combo && !$0.isUserCreated && $0.category == "Agents Window" })
     }
 

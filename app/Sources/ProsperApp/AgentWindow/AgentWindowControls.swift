@@ -94,6 +94,7 @@ enum AgentMenuSymbol {
     static let model = "cpu", effort = "speedometer"
     static let xray = "rectangle.righthalf.inset.filled"
     static let web = "globe"   // #2853
+    static let unshared = "eye.slash"   // #2862
     /// #2062: Move to group and its groups; Automatic (by name).
     static let group = "rectangle.stack", autoGroup = "wand.and.stars"
     /// #2061: a group's Colour submenu; a swatch item draws its colour instead (AgentSidebarMenuEntries).
@@ -105,7 +106,7 @@ enum AgentMenuSymbol {
     static let all: Set<String> = [open, rename, restart, stop, exit, resume, resumeNoMessage, pin, unpin, remove, duplicate, side,
                                    chapters, splitRight, splitDown, zoom, equalize, closePane, swap, newSession, folder, chooseFolder,
                                    sort, sortActivity, sortName, rowDetails, rowDetail, autoAllow, settings, diagnostics, model, effort, xray,
-                                   group, autoGroup, colour, swatch, pattern, copy, web]
+                                   group, autoGroup, colour, swatch, pattern, copy, web, unshared]
 }
 
 extension AgentWindowVerb {

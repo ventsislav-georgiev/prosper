@@ -586,6 +586,8 @@ final class AgentsNSWindow: NSWindow {
         case xray(XrayBand)
         /// #2522: Shift-Command-` (rebindable, as the two above): both bands at once (toggleXrayBoth).
         case xrayBoth
+        /// #2862: Command-L (rebindable, as those), while the browser pane is on (AgentWebPages.openAddress).
+        case web
         /// The window's, doing nothing here (a chord under the New session form, a held Command-N).
         case swallow
         case pass
@@ -617,7 +619,7 @@ final class AgentsNSWindow: NSWindow {
         let r = paneRoute(event, responder: responder, sidebarFocused: sidebarFocused, terminalMode: terminalMode,
                           renaming: renaming)
         switch r {
-        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth:
+        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth, .web:
             return form ? .swallow : r
         case .card: return form ? .pass : r
         default: return r
@@ -794,6 +796,9 @@ final class AgentsNSWindow: NSWindow {
         case .card(let v): return model.runShownRecordPill(v) || model.runEmptyPaneKey(v)
         case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
         case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
+        case .web:   // #2862
+            sidebarFocused = false
+            AgentWebPages.shared.openAddress(in: model)
         case .swallow: break
         case .sidebar, .pass: return false
         }
@@ -831,20 +836,27 @@ final class AgentsNSWindow: NSWindow {
         case .context: return .xray(.top)
         case .activity: return .xray(.bottom)
         case .both: return .xrayBoth
+        case .web: return .web
         }
+    }
+
+    /// #2862: Open Browser Pane is no chord while the browser pane is off: its key goes where it went without it.
+    static func isLive(_ chord: AgentsDrawerChord) -> Bool {
+        chord != .web || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()
     }
 
     /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key) or its key has no
     /// character a menu can show.
     static func drawerRow(_ chord: AgentsDrawerChord) -> (key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)? {
         let c = ShortcutStore.drawerCombo(for: chord)
-        guard c.carbonModifiers != 0, c.keyCode <= UInt32(UInt16.max),
+        guard isLive(chord), c.carbonModifiers != 0, c.keyCode <= UInt32(UInt16.max),
               let key = KeyCombo.menuCharacter(forKeyCode: c.keyCode) else { return nil }
         return (key, c.menuModifierMask, UInt16(c.keyCode), route(of: chord))
     }
 
     /// #2522: the drawer chord `event` is, as its route; nil: none. Modifiers exactly the stored ones. The key: the Activity
-    /// chord on a letter matches the letter (chordLetter, the #882/#887 rules: Shift-Command-Z as Edit > Redo matches it);
+    /// chord (and Open Browser Pane, #2862) on a letter matches the letter (chordLetter, the #882/#887
+    /// rules: Shift-Command-Z as Edit > Redo matches it);
     /// every other chord, and Activity on a key with no letter, matches the key code (Shift-Command-X as #1351, any layout;
     /// Shift-Command-` types "~" on US and another character elsewhere, so only its key code holds). Edit > Redo's chord
     /// (whichever drawer chord has it) is left to a text field or view. A cleared chord (no modifier) never matches.
@@ -853,7 +865,7 @@ final class AgentsNSWindow: NSWindow {
         guard mods.contains(.command) else { return nil }
         for chord in AgentsDrawerChord.allCases {
             let c = ShortcutStore.drawerCombo(for: chord)
-            guard c.carbonModifiers != 0, c.menuModifierMask == mods, drawerKeyMatches(c, chord, event, key) else { continue }
+            guard c.carbonModifiers != 0, c.menuModifierMask == mods, drawerKeyMatches(c, chord, event, key), isLive(chord) else { continue }
             if c.chord == AgentsDrawerChord.redoChord, responder == .text { return .pass }
             if c.chord == AgentsDrawerChord.redoChord, responder == .page { return .pass }   // #2849
             return route(of: chord)
@@ -862,7 +874,7 @@ final class AgentsNSWindow: NSWindow {
     }
 
     static func drawerKeyMatches(_ c: KeyCombo, _ chord: AgentsDrawerChord, _ event: NSEvent, _ key: String?) -> Bool {
-        if chord == .activity, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
+        if chord == .activity || chord == .web, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
            letter.unicodeScalars.allSatisfy({ (0x61...0x7a).contains($0.value) }) {
             return key == letter
         }

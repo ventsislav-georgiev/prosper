@@ -449,14 +449,15 @@ import XCTest
 
     // MARK: - A narrow pane
 
-    /// The address keeps its place at the least width of a pane; the Strict switch goes before the blocked host.
+    /// The address keeps its place at the least width of a pane. #2862: the Strict switch goes last, and once there it stays.
     func testTheAddressKeepsItsPlaceInANarrowPane() throws {
         let state = WebBlockState(address: "https://docs.example.test", title: "docs", blockedHost: "tracker.example.test", isLoading: false, isCrashed: false, isStrict: false)
         for field in [UUID(), nil] {
             var tab = AgentWebPages.Tab(id: "w-1", state: state, opensStrict: true)
             (tab.field, tab.running) = (field, field == nil ? 1 : 0)
             var address: [CGFloat: CGFloat] = [:], strict: [CGFloat] = []
-            let widths = Array(stride(from: CGFloat(300), through: 900, by: 20))
+            tab.sharing = field == nil ? .agents : .unshared
+            let widths = Array(stride(from: CGFloat(280), through: 900, by: 20))
             for width in widths {
                 AgentPaneArea.probe = { if $0 == "webAddress" { address[width] = $2.width } }
                 defer { AgentPaneArea.probe = nil }
@@ -470,8 +471,279 @@ import XCTest
             }
             print("#2853 widths, the person's page \(field != nil): address \(widths.map { "\(Int($0)):\(Int(address[$0] ?? -1))" }.joined(separator: " ")), Strict from \(strict.first ?? -1)")
             for width in widths { XCTAssertGreaterThanOrEqual(address[width] ?? 0, AgentWebLine.least, "\(width)") }
-            XCTAssertFalse(strict.contains(300))
-            XCTAssertTrue(strict.contains(900))
+            XCTAssertLessThanOrEqual(strict.first ?? 900, 360)
+            XCTAssertEqual(strict, widths.filter { $0 >= strict.first ?? 0 }, "no gap")
         }
+    }
+
+    // MARK: - Pressed in the real views (#2862)
+
+    /// The first element under `e` named `label` that takes a press.
+    private func pressable(_ e: Any, _ label: String, depth: Int = 0) -> NSObject? {
+        guard depth < 60, let o = e as? NSObject else { return nil }
+        if o.responds(to: Selector(("accessibilityLabel"))), o.value(forKey: "accessibilityLabel") as? String == label,
+           o.responds(to: NSSelectorFromString("accessibilityPerformPress")) { return o }
+        for k in o.value(forKey: "accessibilityChildren") as? [Any] ?? [] {
+            if let found = pressable(k, label, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    private func press(_ view: NSView, _ label: String, line: UInt = #line) async {
+        let there = await until { view.layoutSubtreeIfNeeded(); return self.pressable(view, label) != nil }
+        XCTAssertTrue(there, "no \(label)", line: line)
+        guard let o = pressable(view, label) else { return }
+        if let p = o as? NSAccessibilityProtocol { _ = p.accessibilityPerformPress() } else { _ = o.perform(NSSelectorFromString("accessibilityPerformPress")) }
+    }
+
+    /// The globe in the header and the plus after the tabs each put a draft in front with the keyboard in its address.
+    func testTheGlobeAndThePlusOpenADraft() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let r = try rig()
+        await press(r.host, AgentWebButton.help)
+        var there = await shows(r) { r.editor != nil }
+        XCTAssertTrue(there, "the globe")
+        enter(r.server.url("/one"), try XCTUnwrap(r.editor))
+        there = await shows(r) { self.tab?.phase == .page && r.win.pageHasKeys }
+        XCTAssertTrue(there)
+        XCTAssertTrue(pages.drafts.isEmpty)
+        await press(r.host, AgentWebPane.newHelp)
+        there = await shows(r) { self.pages.frontDraft(self.key) != nil && r.editor != nil }
+        XCTAssertTrue(there, "the plus")
+        XCTAssertEqual(pages.pages[key]?.tabs.count, 1)
+    }
+
+    // MARK: - The shortcut (#2862)
+
+    private func chord(_ r: Rig) throws { _ = r.win.performKeyEquivalent(with: try XCTUnwrap(AgentsNSWindow.keyEvent("l", .command, 37))) }
+
+    /// Beside a session: a draft. In a page of the person: the whole address, selected, again when they type in it. Over an
+    /// agent's page: a draft. While the switch is off: nothing.
+    func testTheShortcutPutsTheKeyboardInTheAddress() async throws {
+        let r = try rig()
+        on = false
+        try chord(r)
+        XCTAssertTrue(pages.drafts.isEmpty, "off")
+        XCTAssertNotEqual(r.win.lastPerformed, .key(.web))
+        on = true
+        try chord(r)
+        var there = await shows(r) { r.editor != nil }
+        XCTAssertTrue(there, "a draft beside the session")
+        XCTAssertEqual(r.m.layout.focused, webPane(r))
+        enter(r.server.url("/one?q=1"), try XCTUnwrap(r.editor))
+        there = await shows(r) { self.tab?.phase == .page && self.tab?.moving == 0 && r.win.pageHasKeys }
+        XCTAssertTrue(there)
+
+        for again in [false, true] {
+            if again { r.editor?.setSelectedRange(NSRange(location: 2, length: 0)) }
+            try chord(r)
+            there = await shows(r) { r.editor != nil }
+            XCTAssertTrue(there, "\(String(describing: r.win.firstResponder))")
+            XCTAssertEqual(r.editor?.string, r.server.url("/one?q=1"))
+            XCTAssertEqual(r.editor?.selectedRange(), NSRange(location: 0, length: r.server.url("/one?q=1").utf16.count), "again \(again)")
+        }
+        XCTAssertTrue(pages.drafts.isEmpty, "the page's own address, no new page")
+
+        r.editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        let opened = try await command("web.open", ["url": .string(r.server.url("/two"))])
+        guard case .string(let agents)? = opened["block"] else { return XCTFail("\(opened)") }
+        pages.select(agents)
+        try chord(r)
+        there = await shows(r) { self.pages.frontDraft(self.key) != nil && r.editor != nil }
+        XCTAssertTrue(there, "an agent's address is not typed over")
+    }
+
+    // MARK: - Sharing (#2862)
+
+    private func listed() async throws -> Int {
+        guard case .array(let blocks)? = try await command("web.list", [:])["blocks"] else { return -1 }
+        return blocks.count
+    }
+
+    private func titles(_ tab: AgentWebPages.Tab?) -> [String] { tab.map(AgentWebTabItem.of)?.map(\.title) ?? [] }
+
+    private func choose(_ title: String, _ id: String, line: UInt = #line) throws {
+        let tab = pages.pages[key]?.tabs.first { $0.id == id }
+        pages.choose(try XCTUnwrap(tab.map(AgentWebTabItem.of)?.first { $0.title == title }, line: line), for: id)
+    }
+
+    /// The menu of the tab, by its entries. Shared: the agent has the page, its address stays the person's. Stopped: it is gone
+    /// for the agent. A new page is never shared, and an agent's page has only Strict.
+    func testSharingAPageAndStopping() async throws {
+        let r = try rig(), id = try await opened(r, "/one")
+        XCTAssertEqual(titles(tab), ["Strict", "Share with Claude"])
+        XCTAssertEqual(AgentWebPane.spoken("one", tab), "one, Claude cannot see this page")
+        var n = try await listed()
+        XCTAssertEqual(n, 0)
+        try choose("Share with Claude", id)
+        XCTAssertEqual(tab?.sharing, .shared)
+        XCTAssertEqual(titles(tab), ["Strict", "Stop Sharing"])
+        XCTAssertEqual(AgentWebPane.spoken("one", tab), "one")
+        n = try await listed()
+        XCTAssertEqual(n, 1)
+        let went = try await command("web.open", ["block": .string(id), "url": .string(r.server.url("/two"))])
+        XCTAssertEqual(went["state"], .string("loaded"), "\(went)")
+        XCTAssertTrue(tab?.field != nil && tab?.moves != nil, "the address and the buttons stay")
+
+        _ = try await opened(r, "/one")
+        XCTAssertEqual(tab?.isUnshared, true, "a new page")
+        try choose("Stop Sharing", id)
+        n = try await listed()
+        XCTAssertEqual(n, 0)
+        let gone = try? await command("web.open", ["block": .string(id), "url": .string(r.server.url("/one"))])
+        XCTAssertTrue(gone == nil)
+
+        _ = try await command("web.open", ["url": .string(r.server.url("/two"))])
+        let agents = try XCTUnwrap(pages.pages[key]?.tabs.last)
+        XCTAssertEqual(titles(agents), ["Strict"])
+        XCTAssertFalse(agents.isUnshared)
+        try choose("Strict", agents.id)
+        XCTAssertEqual(pages.pages[key]?.tabs.last?.strictNote, "strict from the next open")
+        XCTAssertEqual(pages.pages[key]?.tabs.last.map(AgentWebTabItem.of)?.first?.on, true, "the check mark")
+    }
+
+    /// Stop Sharing while a command runs: the mark goes at once, the command ends, and the page stays the person's.
+    func testStopSharingEndsWhatRuns() async throws {
+        let r = try rig(), id = try await opened(r, "/one")
+        pages.share(true, for: id)
+        var ended = false
+        let run = Task { _ = try? await self.command("web.open", ["block": .string(id), "url": .string(r.server.url("/never"))]); ended = true }
+        defer { run.cancel() }
+        let runs = await until { r.server.saw("/never") == 1 && self.tab?.isUsed == true }
+        XCTAssertTrue(runs, "\(String(describing: tab))")
+        pages.share(false, for: id)
+        XCTAssertEqual(tab?.isUsed, false, "the mark")
+        let over = await until(.seconds(8)) { ended }   // the open alone would wait 20 s
+        XCTAssertTrue(over)
+        XCTAssertEqual(tab?.running, 0)
+        XCTAssertEqual(tab?.id, id)
+        XCTAssertEqual(tab?.isUnshared, true)
+    }
+
+    /// The button in the line does what the menu's item does.
+    func testTheLineHasTheSharingButton() async throws {
+        let off = AXTreeSupport.axOn()
+        defer { off() }
+        let r = try rig(), id = try await opened(r, "/one")
+        for (title, after) in [("Share with Claude", WebSharing.shared), ("Stop Sharing", .unshared)] {
+            let (win, host) = AXTreeSupport.hosted(AgentWebLine(pages: pages, tab: tab, draft: nil, ended: false), CGSize(width: 900, height: 24))
+            await press(host, title)
+            XCTAssertEqual(pages.engine?.sharing(of: id), after)
+            win.contentView = nil
+        }
+    }
+
+    // MARK: - What a command tells of a page that is not shared (#2862)
+
+    /// A command's whole answer, or its refusal.
+    private func answer(_ name: String, _ args: [String: ControlJSON] = [:]) async throws -> String {
+        var r = ControlRegistry.standard()
+        r.from = "api"
+        let c = try XCTUnwrap(r.commands[name], name)
+        do {
+            if let run = c.runAsync { return text(try await run(r, args)) }
+            return text(try c.run(r, args))
+        } catch { return "\(error)" }
+    }
+
+    /// The keys in order: two equal answers read the same.
+    private func text(_ json: ControlJSON) -> String {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? e.encode(json)).map { String(decoding: $0, as: UTF8.self) } ?? "\(json)"
+    }
+
+    private func change(_ made: () throws -> ControlChange) -> String {
+        do { let c = try made(); return "\(c.summary) \(c.result) \(c.object ?? "") \(c.verb ?? "") \(c.note ?? "")" } catch { return "\(error)" }
+    }
+
+    /// A page of the person, a draft, and both look the same to every command that meets the pane: a browser pane of the session.
+    func testNoCommandTellsOfAnUnsharedPageOrADraft() async throws {
+        let r = try rig()
+        r.site.page("/zebra", "<!doctype html><title>zebra</title>")
+        func told() async throws -> [String] {
+            var out: [String] = []
+            for name in ["layouts.list", "web.list"] { out.append(try await answer(name)) }
+            return out
+        }
+        var e = try await draft(r)
+        let withDraft = try await told()
+        XCTAssertTrue(withDraft.first?.contains("api browser") == true, "the pane may be seen: \(withDraft)")
+        enter(r.server.url("/zebra?token=quokka"), e)
+        let there = await shows(r) { self.pages.refresh(); return self.tab?.state?.title == "zebra" && r.win.pageHasKeys }
+        XCTAssertTrue(there)
+        let id = try XCTUnwrap(tab?.id), withPage = try await told()
+        XCTAssertEqual(withPage, withDraft)
+        e = try await draft(r)
+        type("walrus.example", e)
+        let withBoth = try await told()
+        XCTAssertEqual(withBoth, withDraft)
+
+        var said = withBoth
+        for name in ["sessions.list", "sessions.get", "sessions.groups.list", "sessions.history"] { said.append(try await answer(name, ["name": .string("api")])) }
+        for name in ["web.snapshot", "web.close", "web.open"] {
+            func args(_ block: String) -> [String: ControlJSON] { ["block": .string(block), "url": .string("https://example.com")] }
+            let mine = try await answer(name, args(id)), none = try await answer(name, args("w-nothere"))
+            XCTAssertEqual(mine.replacingOccurrences(of: id, with: "w-nothere"), none, name)
+            said.append(mine)
+        }
+        XCTAssertEqual(pages.pages[key]?.tabs.count, 1, "web.close closed nothing")
+        let beside: [String: ControlJSON] = ["session": .string("db"), "beside": .string("api")]
+        said.append(change { try ControlLayouts.new(["name": .string("next")]) })   // refused: the person types
+        said.append(change { try ControlSessions.focus(["name": .string("db")]) })
+        said.append(change { try ControlNav.nextNeedsYou() })
+        e.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        said.append("\(try ControlSessions.beside(beside, changes: ControlChanges()).result)")
+        said.append(change { try ControlLayouts.rename(["id": .string(r.m.layout.id.uuidString), "name": .string("")]) })
+        said.append(change { try ControlLayouts.new(["name": .string("next")]) })
+        said.append(change { try ControlLayouts.switchTo(["previous": .bool(true)]) })
+        said.append(try await answer("layouts.list"))
+        print("#2862 answers:\n" + said.joined(separator: "\n"))
+        for word in ["zebra", "quokka", "walrus", "127.0.0.1", "localhost", AgentWebPane.draftTitle, "draft"] {
+            XCTAssertEqual(said.filter { $0.localizedCaseInsensitiveContains(word) }, [], word)
+        }
+    }
+
+    // MARK: - Rows #2853 did not have
+
+    /// The session ends while the person's page loads: the page stays theirs, Stop ends the load, and the next address opens.
+    func testTheSessionEndsDuringALoad() async throws {
+        let r = try rig()
+        enter(r.server.url("/never"), try await draft(r))
+        var there = await shows(r) { r.server.saw("/never") == 1 && self.tab?.phase == .loading }
+        XCTAssertTrue(there, "\(String(describing: tab))")
+        let id = try XCTUnwrap(tab?.id), field = try XCTUnwrap(tab?.field)
+        r.m.store?.sessions = [base.session("db", .idle)]
+        pages.refresh()
+        XCTAssertEqual(tab?.id, id)
+        XCTAssertFalse(pages.offers(key), "no new page")
+        pages.stop(id)
+        there = await until { self.pages.refresh(); return self.tab?.isLoading == false }
+        XCTAssertTrue(there, "\(String(describing: tab))")
+        pages.submit(r.server.url("/one"), in: field)
+        there = await settled("one")
+        XCTAssertTrue(there, "\(String(describing: tab))")
+        XCTAssertEqual(said, [])
+        XCTAssertTrue(webPane(r) != nil)
+    }
+
+    /// 12 pages are open: the draft says so and stays; after one is closed the same Return opens it.
+    func testADraftSaysThatNoPlaceIsFree() async throws {
+        let r = try rig()
+        for _ in 0..<WebBlockCommands.most { _ = try await command("web.open", ["url": .string(r.server.url("/two"))]) }
+        XCTAssertEqual(pages.pages[key]?.tabs.count, WebBlockCommands.most)
+        let e = try await draft(r)
+        enter(r.server.url("/one"), e)
+        let full = "12 web pages are open, the most at once: close one first."
+        var there = await shows(r) { self.pages.drafts[self.key]?.said == full }
+        XCTAssertTrue(there, "\(String(describing: pages.drafts))")
+        XCTAssertTrue(r.editor === e)
+        XCTAssertEqual(r.server.saw("/one"), 0)
+        pages.close(try XCTUnwrap(pages.pages[key]?.tabs.last?.id))
+        e.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        there = await shows(r) { self.tab?.field != nil && self.tab?.phase == .page }
+        XCTAssertTrue(there, "\(String(describing: tab))")
+        XCTAssertEqual(pages.pages[key]?.tabs.count, WebBlockCommands.most)
     }
 }

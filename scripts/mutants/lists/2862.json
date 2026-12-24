@@ -1,0 +1,30 @@
+{
+  "entry": 2862,
+  "filter": "AgentWebAddressTests|AgentsDrawerChordTests",
+  "mutants": [
+    {"name": "m1_the_mark_stays_after_stop", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "var isUsed: Bool { running > 0 && !isUnshared }", "new": "var isUsed: Bool { running > 0 }",
+     "expect": "killed", "filter": "AgentWebAddressTests/testStopSharingEndsWhatRuns", "note": "Claude is using this page would stay until the ended command has unwound"},
+    {"name": "m2_a_page_says_it_is_shared", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "now[key]?.tabs[i].sharing = engine?.sharing(of: id)", "new": "now[key]?.tabs[i].sharing = .shared",
+     "expect": "killed", "filter": "AgentWebAddressTests/testSharingAPageAndStopping", "note": "the tab would not follow the engine"},
+    {"name": "m3_the_menu_shares_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "case .share: share(!item.on, for: id)", "new": "case .share: share(item.on, for: id)",
+     "expect": "killed", "filter": "AgentWebAddressTests/testSharingAPageAndStopping|AgentWebAddressTests/testTheLineHasTheSharingButton", "note": "Share with Claude would do nothing"},
+    {"name": "m4_an_agents_page_has_a_sharing_item", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "guard tab.field != nil, tab.sharing != nil else { return nil }", "new": "guard tab.sharing != nil else { return nil }",
+     "expect": "killed", "filter": "AgentWebAddressTests/testSharingAPageAndStopping", "note": "a page Claude opened would offer Stop Sharing"},
+    {"name": "m5_the_switch_goes_with_the_note", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "if let strict = AgentWebPane.strict(tab, pages) {", "new": "if room == .all, let strict = AgentWebPane.strict(tab, pages) {",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheAddressKeepsItsPlaceInANarrowPane", "note": "the old order: no Strict in a narrow pane"},
+    {"name": "m6_the_chord_is_there_while_the_pane_is_off", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "chord != .web || AgentPaneLayout.splitsEnabled && AgentWebPages.shared.isOn()", "new": "true",
+     "expect": "killed", "filter": "AgentsDrawerChordTests/testTheBrowserPaneChordIsThereWhileThePaneIsOn", "note": "Command-L would no longer go where it went before"},
+    {"name": "m7_the_chord_opens_a_page_over_the_persons", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "guard let tab = front(key), let field = tab.field else { return draft(for: key, in: m, from: pane) }\n        wants = field", "new": "guard let tab = front(key), let field = tab.field, field != tab.field else { return draft(for: key, in: m, from: pane) }\n        wants = field",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheShortcutPutsTheKeyboardInTheAddress", "note": "the page's own address would not get the keyboard"},
+    {"name": "m8_the_pages_field_may_not_take_the_keyboard", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "return (frontDraft(key)?.id ?? front(key)?.field) == field", "new": "return frontDraft(key)?.id == field",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheShortcutPutsTheKeyboardInTheAddress", "note": "only a draft's field would take it"}
+  ]
+}

@@ -52,6 +52,7 @@ import XCTest
     func stop(_ id: String) {}
     func moves(of id: String) -> WebMoves? { nil }
     func sharing(of id: String) -> WebSharing? { states[id].map { _ in .agents } }
+    func setShared(_ on: Bool, for id: String) {}
     func fullAddress(of id: String) -> String? { nil }
 }
 

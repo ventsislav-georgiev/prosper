@@ -96,6 +96,9 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             drawerEntry("Show Context", .context),
             drawerEntry("Show Activity", .activity),
             drawerEntry("Show Context and Activity", .both),
+        ]
+        if AgentsNSWindow.isLive(.web) { e.append(drawerEntry(AgentsDrawerChord.web.title, .web)) }   // #2862
+        e += [
             nil,
             Entry("Find\u{2026}", "f", c, .key(.find)),
             Entry("Find Next", "g", c, .key(.findNext(true))),
@@ -224,6 +227,7 @@ extension AgentsNSWindow {
                 // no form). Every other item has its key.
                 if case .key(.xray) = a { return !renaming && !form }
                 if case .key(.xrayBoth) = a { return !renaming && !form }
+                if case .key(.web) = a { return !renaming && !form && Self.isLive(.web) }
                 return false
             }
             return Self.route(e, responder: .other, sidebarFocused: sidebarFocused, terminalMode: model.paneHasTerminal,

@@ -183,12 +183,13 @@ import XCTest
             (48, "\t", []), (48, "\u{19}", .shift), (53, "\u{1b}", []), (0, "a", []), (0, "å", .option), (0, "a", .control),
             (8, "c", .command), (9, "v", .command), (7, "x", .command), (0, "a", .command), (6, "z", .command), (6, "z", [.command, .shift]),
             (3, "f", .command), (5, "g", .command), (5, "g", [.command, .shift]), (24, "=", .command), (24, "+", [.command, .shift]),
-            (27, "-", .command), (29, "0", .command), (17, "t", .command), (37, "l", .command), (51, "\u{7f}", .command),
+            (27, "-", .command), (29, "0", .command), (17, "t", .command), (51,"\u{7f}", .command),
             (126, "\u{F700}", .command), (125, "\u{F701}", .command),
         ]
         let kept: [(UInt16, String, NSEvent.ModifierFlags, AgentsNSWindow.KeyRoute)] = [
             (13, "w", .command, .close), (45, "n", .command, .newSession), (45, "n", [.command, .shift], .newShell),
             (18, "1", .command, .jump(1)), (25, "9", .command, .jump(9)), (18, "1", [.command, .option], .jump(10)),
+            (37, "l", .command, .web),   // #2862: Open Browser Pane
         ]
         for sidebar in [false, true] {
             for (code, text, mods) in passes {

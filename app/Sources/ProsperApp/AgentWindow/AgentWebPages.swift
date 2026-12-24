@@ -25,6 +25,7 @@ import ProsperWebBlock
     func stop(_ id: String)
     func moves(of id: String) -> WebMoves?
     func sharing(of id: String) -> WebSharing?
+    func setShared(_ on: Bool, for id: String)
     func fullAddress(of id: String) -> String?
 }
 
@@ -58,6 +59,7 @@ import ProsperWebBlock
     func stop(_ id: String) { commands.stop(id) }
     func moves(of id: String) -> WebMoves? { commands.moves(of: id) }
     func sharing(of id: String) -> WebSharing? { commands.sharing(of: id) }
+    func setShared(_ on: Bool, for id: String) { commands.setShared(on, for: id) }
     func fullAddress(of id: String) -> String? { commands.fullAddress(of: id) }
 }
 
@@ -94,6 +96,15 @@ import ProsperWebBlock
         var moves: WebMoves?
         /// How the person's last move ended, when there is something to tell; until the next one.
         var said: String?
+        /// #2862: as the engine has it; nil: not asked yet, or no such block.
+        var sharing: WebSharing?
+        /// As Draft.asks.
+        var asks = 0
+
+        /// The person opened it and has not shared it; not known counts as not shared.
+        var isUnshared: Bool { field != nil && sharing != .shared }
+        /// "Claude is using this page": a command that the person's Stop Sharing ends says so no more, also before it has ended.
+        var isUsed: Bool { running > 0 && !isUnshared }
 
         var phase: Phase {
             guard let state else { return running > 0 || moving > 0 || moves?.isLoading == true ? .loading : .failed }
@@ -216,7 +227,7 @@ import ProsperWebBlock
         if mine.front == nil { mine.front = id }
         if let (field, asked) = Self.persons, let i = mine.tabs.firstIndex(where: { $0.id == id }) {
             (mine.tabs[i].field, mine.tabs[i].asked, mine.tabs[i].moving, mine.front) = (field, asked, 1, id)
-            if drafts[key]?.id == field { drafts[key] = nil }
+            if let draft = drafts[key], draft.id == field { (mine.tabs[i].asks, drafts[key]) = (draft.asks, nil) }
             draftTexts[field] = nil
         }
         pages[key] = mine
@@ -365,7 +376,22 @@ import ProsperWebBlock
         guard wants == field else { return false }
         wants = nil
         guard let m = ControlSessions.model(), m.newSession == nil, let key = m.webOwner(m.layout.focused) else { return false }
-        return frontDraft(key)?.id == field
+        return (frontDraft(key)?.id ?? front(key)?.field) == field
+    }
+
+    /// #2862: the shortcut. In a browser pane the keyboard goes into the address, over an agent's page into that of a draft; in
+    /// any other pane it is the globe. Nothing there to open: nothing.
+    func openAddress(in m: AgentWindowModel) {
+        let pane = m.layout.focused
+        guard let key = m.webOwner(pane) else {
+            if !AgentWindowControls.webMenu(m, pane: pane).isEmpty { AgentWindowControls.runPane(.web, pane: pane, in: m) }
+            return
+        }
+        m.keyFocus = .pane
+        if let keys = m.webKeys, keys.typesAddress { keys.typedField?.selectAll(nil); return }
+        guard let tab = front(key), let field = tab.field else { return draft(for: key, in: m, from: pane) }
+        wants = field
+        change(tab.id) { $0.asks += 1 }
     }
 
     /// The x of a draft.
@@ -488,6 +514,20 @@ import ProsperWebBlock
         refresh()
     }
 
+    /// #2862: Share with Claude and Stop Sharing, for a page the person opened. Off ends what an agent runs on it (the engine).
+    func share(_ on: Bool, for id: String) {
+        engine?.setShared(on, for: id)
+        refresh()
+    }
+
+    /// An item of a tab's menu.
+    func choose(_ item: AgentWebTabItem, for id: String) {
+        switch item.verb {
+        case .strict: setStrict(!item.on, for: id)
+        case .share: share(!item.on, for: id)
+        }
+    }
+
     /// A tab's close button.
     func close(_ id: String) {
         personCloses = true
@@ -525,6 +565,7 @@ import ProsperWebBlock
                 let loaded = now[key]?.tabs[i].state?.isLoading == true
                 now[key]?.tabs[i].state = engine?.state(of: id)
                 now[key]?.tabs[i].opensStrict = engine?.opensStrict(id)
+                now[key]?.tabs[i].sharing = engine?.sharing(of: id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
                 guard let was = now[key]?.tabs[i], was.field != nil else { continue }
                 let moves = engine?.moves(of: id), asked = WebAddress.origin(URL(string: engine?.fullAddress(of: id) ?? ""))
