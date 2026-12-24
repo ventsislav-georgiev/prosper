@@ -265,6 +265,29 @@ import XCTest
         r.assertClean()
     }
 
+    /// #2839: the click waits for the page, and the wait ends with the block, its page and its document.
+    func testTheWaitForAClickEndsWithTheBlockAndThePage() async throws {
+        let ends: [(String, WebInputResult, @MainActor (InputRig, WebBlockView) -> Void)] = [
+            ("closed", .gone, { r, _ in r.blocks.close("a") }),
+            ("crashed", .gone, { _, view in view.guardian.webViewWebContentProcessDidTerminate(view) }),
+            ("another document", .done, { r, _ in r.input.documentChanged() })]
+        for (name, wanted, end) in ends {
+            let r = try await rig("<!doctype html><title>input</title><button id=b>b</button><script>var LOG=[];onmousedown=()=>{const e=Date.now()+1500;while(Date.now()<e);}</script>")
+            let view = try XCTUnwrap(r.view), point = await center(r, "b")
+            var wasPressed = false, ended: ContinuousClock.Instant?
+            r.during = {
+                if r.input.pressed { wasPressed = true; return }
+                guard wasPressed, ended == nil else { return }
+                ended = .now
+                end(r, view)
+            }
+            let result = await r.input.click(at: point)
+            XCTAssertEqual(result, wanted, name)
+            let start = try XCTUnwrap(ended, name)
+            XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(500), name)
+        }
+    }
+
     func testAnActionThatCannotStartSendsNothing() async throws {
         let r = try await rig()
         r.view?.removeFromSuperview()

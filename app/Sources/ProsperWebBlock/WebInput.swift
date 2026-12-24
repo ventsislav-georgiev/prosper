@@ -10,7 +10,7 @@ package enum WebInputResult: Equatable, Sendable {
     case interrupted(sent: Int)
     /// The block closed, its page crashed or another document came; nothing more was sent.
     case gone
-    /// The page did not take a key within 2 s: it hangs. The guards stay until it did.
+    /// The page did not take a key, or the end of a click (`sent` is 0), within 2 s: it hangs. The guards stay until it did.
     case unanswered(sent: Int)
     /// The caller's question before a key said that the key could open a menu or a panel, or got no answer (the failure).
     /// The key was not sent.
@@ -86,6 +86,8 @@ enum WebStroke {
     /// Closing a block, or dropping it, takes it from the guardian.
     private var ended: Bool { crashed || view?.guardian.block == nil }
     private(set) var pressed = false
+    /// The page answered the question of `upArrived`.
+    private var lives = false
     private var documents = 0, startDocuments = 0
     /// The person's own events in this view.
     private var events = 0, startEvents = 0, last: ContinuousClock.Instant?, held: Set<Int> = [], composing = false
@@ -129,8 +131,30 @@ enum WebStroke {
                 self.pressed = type == .leftMouseDown
                 if type != .leftMouseUp { await self.pause(.milliseconds(20)) }
             }
-            return .done
+            return await self.upArrived()
         }
+    }
+
+    /// Until the page has the end of the click, as `send` waits for a key. Its script (WebPageNews) tells of it before any
+    /// code of the page gets it, and in the same turn as the click, so what is read after this is from after the click.
+    /// No script of ours hears it where the page wrote its document anew (document.open takes every listener away) or in
+    /// a frame without scripts. So near the end the page is asked for nothing: one that answers does not hang.
+    private func upArrived() async -> WebInputResult {
+        let start = ContinuousClock.now
+        var asked = false
+        lives = false
+        while netAwaits == "mouseup" {
+            if ended { return .gone }
+            let time = ContinuousClock.now - start
+            if Task.isCancelled { return .unanswered(sent: sent) }
+            if time >= .seconds(2) { return lives ? .done : .unanswered(sent: sent) }
+            if !asked, time >= .milliseconds(1500) {
+                asked = true
+                view?.evaluateJavaScript("0", in: nil, in: WebPageNews.world) { [weak self] in if case .success = $0 { self?.lives = true } }
+            }
+            await pause(.milliseconds(5))
+        }
+        return ended ? .gone : .done   // closing can end the wait
     }
 
     /// Text without key events. The caller checks first that the page has a focused element: otherwise the text is lost.

@@ -23,6 +23,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: when you click or type in a page Claude uses, the page is yours until you press
   Give Back to Claude. Until then Claude stops and cannot read it. The line over the page and a raised hand in its tab say
   so. Sending a question about the page gives it back too. (#2950, #2952)
+- Agent Sessions, preview of a browser pane: after Claude clicks or types on a page, it is told right away what changed there,
+  so it need not read the whole page again. A click now also waits until the page has had it, so Claude no longer sees the
+  page from before its own click. (#2839)
 
 ## v2.211.0
 

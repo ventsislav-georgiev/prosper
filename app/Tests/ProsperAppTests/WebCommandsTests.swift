@@ -128,6 +128,22 @@ private extension ControlReply {
         guard case .string(let ref)? = node?["ref"] else { XCTFail("no node \(name) in \(self)", line: line); return "none" }
         return ref
     }
+    /// #2839.
+    var news: [String: ControlJSON]? { if case .object(let o)? = self["changes"] { o } else { nil } }
+    func told(_ list: String) -> [[String: ControlJSON]] {
+        guard case .array(let all)? = news?[list] else { return [] }
+        return all.compactMap { if case .object(let o) = $0 { o } else { nil } }
+    }
+    var gone: [String] {
+        guard case .array(let all)? = news?["gone"] else { return [] }
+        return all.compactMap { if case .string(let s) = $0 { s } else { nil } }
+    }
+    /// The ref of an added or changed node.
+    func newRef(_ name: String, line: UInt = #line) throws -> String {
+        let node = (told("added") + told("changed")).first { $0["label"] == .string(name) || $0["text"] == .string(name) }
+        guard case .string(let ref)? = node?["ref"] else { XCTFail("no new node \(name) in \(self)", line: line); return "none" }
+        return ref
+    }
 }
 
 /// #2821: the web.* commands over real blocks, from the line of the control socket to the page and back.
@@ -912,5 +928,218 @@ private extension ControlReply {
         view.guardian.block?.proxyDied()
         assertRefused(try await runs.value, "gone", "crashed")
         assertRefused(try await r.send("web.snapshot"), "gone", "crashed")
+    }
+
+    // MARK: what is other after a click or a text (#2839)
+
+    /// `go` is what the button does.
+    private static func live(_ go: String, _ more: String = "") -> String {
+        """
+        <!doctype html><meta charset=utf-8><title>live</title><style>body{margin:8px}input,button,a{display:block;margin:4px 0;width:300px;height:26px}</style>
+        <p id=p>Some text</p><button id=b onclick="CLICKS++;go()">Go</button><button id=n>Idle</button><input id=i aria-label=Name>
+        <input id=pw type=password aria-label=Secret><input id=code autocomplete=one-time-code aria-label=Code><input id=card autocomplete=cc-number aria-label=Card>
+        <p id=q>Quiet</p><div id=box></div>\(more)
+        <script>
+        var CLICKS=0,N=0;
+        const put=(text,tag='p')=>{const e=document.createElement(tag);e.textContent=text;box.append(e);return e};
+        const go=()=>{\(go)};
+        </script>
+        """
+    }
+
+    private func assertNothing(_ reply: ControlReply, _ note: String = "", line: UInt = #line) {
+        assertDone(reply, note, line: line)
+        XCTAssertEqual([reply.told("added").count, reply.told("changed").count, reply.gone.count], [0, 0, 0], "\(note) \(reply)", line: line)
+        XCTAssertEqual(reply.news?["truncated"], .bool(false), note, line: line)
+    }
+
+    /// Nothing was told, so no look at the page after the click can hide that it came too early.
+    func testAClickIsAnsweredWhenThePageHasHadIt() async throws {
+        let (r, view, seen) = try await opened(Self.live("p.textContent='After'", "<script>b.onmousedown=()=>{const e=Date.now()+300;while(Date.now()<e);}</script>"))
+        r.commands.owners[r.id()]?.reader(of: view).tellsNew()
+        let reply = try await r.send("web.click", ["ref": seen.ref("Go")]), after = try await r.send("web.snapshot")
+        assertDone(reply)
+        XCTAssertTrue(reply.news == nil, "\(reply)")
+        _ = try after.ref("After")
+    }
+
+    /// The page swallows the event before its own code; it wrote its document anew, so no script of ours hears it; or the
+    /// button is in a frame without scripts. The click worked each time.
+    func testAClickNoScriptOfOursHearsIsNoError() async throws {
+        let button = "<button aria-label=Written onclick=\"parent.CLICKS++\">x</button>"
+        let ways: [(String, String, String, Bool?)] = [("swallowed", "addEventListener('mouseup',e=>e.stopImmediatePropagation(),true)", "Go", false),
+                    ("written", "document.open();document.write(`\(button)`);document.close()", "Written", true),
+                    ("frame", "const f=document.createElement('iframe');f.sandbox='allow-same-origin';f.srcdoc='<button aria-label=Framed>x</button>';box.append(f)", "Framed", nil)]
+        for (way, script, name, waits) in ways {
+            let (r, view, _) = try await opened(Self.live(""))
+            _ = await js(view, "(()=>{\(script);return 1})()")
+            try await Task.sleep(for: .milliseconds(300))
+            let seen = try await r.send("web.snapshot"), start = ContinuousClock.now, reply = try await r.send("web.click", ["ref": seen.ref(name)])
+            let time = ContinuousClock.now - start
+            assertDone(reply, way)
+            XCTAssertLessThan(time, .seconds(4), way)
+            if let waits { XCTAssertEqual(time >= .milliseconds(1900), waits, "\(way) \(time)") }
+            if name != "Framed" { await has(view, "CLICKS", "1") }
+        }
+    }
+
+    func testAPageThatHangsInAClickSaysSo() async throws {
+        let (r, _, seen) = try await opened(Self.live("", "<script>b.onmousedown=()=>{const e=Date.now()+3500;while(Date.now()<e);}</script>"))
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Go")]), "unresponsive", "it got a click")
+    }
+
+    func testChangesSayWhatIsOther() async throws {
+        let (r, view, seen) = try await opened(Self.live("p.textContent='Other';put('Fresh','button');q.remove();const e=put('Unseen');e.style.display='none'"))
+        let quiet = try seen.ref("Quiet"), idle = try seen.ref("Idle"), go = try seen.ref("Go")
+        assertNothing(try await r.send("web.click", ["ref": idle]))
+        let first = try await r.send("web.click", ["ref": go])
+        XCTAssertEqual(first.told("added").compactMap { $0["label"] }, [.string("Fresh")], "\(first)")
+        XCTAssertEqual(first.told("changed").compactMap { $0["text"] }, [.string("Other")], "\(first)")
+        XCTAssertEqual(first.gone, [quiet], "\(first)")
+        XCTAssertEqual(first.news?["settled"], .bool(true))
+        XCTAssertEqual(first.news?["truncated"], .bool(false))
+        let again = try await r.send("web.type", ["ref": seen.ref("Name"), "text": "Ada"])
+        XCTAssertEqual(again.news?["base"], first.news?["snapshot"], "compared with what was told last")
+        XCTAssertEqual(again.told("changed").map { [$0["label"], $0["value"], $0["focused"]] }, [[.string("Name"), .string("Ada"), .bool(true)]], "\(again)")
+        XCTAssertEqual(again.told("added").count + again.gone.count, 0, "\(again)")
+        // The focus leaves the field; the new ref and the one that was not listed are good.
+        let fresh = try await r.send("web.click", ["ref": first.newRef("Fresh")])
+        XCTAssertEqual(fresh.told("changed").map { [$0["label"], $0["focused"]] }, [[.string("Name"), nil]], "\(fresh)")
+        assertDone(try await r.send("web.click", ["ref": go]))
+        await has(view, "CLICKS", "2")
+    }
+
+    /// One that looks the same is another one.
+    func testAnElementIsFoundByItselfNotByItsLabel() async throws {
+        let (r, _, seen) = try await opened(Self.live("const c=n.cloneNode(true);n.replaceWith(c)")), idle = try seen.ref("Idle")
+        let reply = try await r.send("web.click", ["ref": seen.ref("Go")])
+        XCTAssertEqual(reply.gone, [idle], "\(reply)")
+        XCTAssertEqual(reply.told("added").compactMap { $0["label"] }, [.string("Idle")], "\(reply)")
+        assertRefused(try await r.send("web.click", ["ref": idle]), "conflict", "replaced")
+        assertNothing(try await r.send("web.click", ["ref": reply.newRef("Idle")]))
+    }
+
+    func testASecretOnlySaysFilled() async throws {
+        let (r, _, seen) = try await opened(Self.live("i.type='password'"))
+        for name in ["Secret", "Code", "Card"] {
+            let reply = try await r.send("web.type", ["ref": seen.ref(name), "text": "4929123"]), node = reply.told("changed").first { $0["label"] == .string(name) }
+            XCTAssertEqual(node?["filled"], .bool(true), "\(name) \(reply)")
+            XCTAssertTrue(node?["value"] == nil, name)
+            XCTAssertFalse("\(reply)".contains("4929"), "\(name) \(reply)")
+        }
+        let shown = try await r.send("web.type", ["ref": seen.ref("Name"), "text": "opensesame"])
+        XCTAssertTrue("\(shown)".contains("opensesame"))
+        let turned = try await r.send("web.click", ["ref": seen.ref("Go")]), node = turned.told("changed").first { $0["label"] == .string("Name") }
+        XCTAssertEqual(node?["filled"], .bool(true), "\(turned)")
+        XCTAssertFalse("\(turned)".contains("opensesame"), "\(turned)")
+    }
+
+    /// What did not fit was not told, so it comes with the next changes.
+    func testTheListIsCut() async throws {
+        let (r, _, seen) = try await opened(Self.live("if(++N==1)for(let k=0;k<100;k++)put('Line '+k)")), go = try seen.ref("Go")
+        let many = try await r.send("web.click", ["ref": go]), rest = try await r.send("web.click", ["ref": go])
+        XCTAssertEqual(many.told("added").count, 60)
+        XCTAssertEqual(many.news?["truncated"], .bool(true))
+        XCTAssertEqual(rest.told("added").compactMap { $0["text"] }, (60..<100).map { .string("Line \($0)") })
+        XCTAssertEqual(rest.news?["truncated"], .bool(false))
+        assertNothing(try await r.send("web.click", ["ref": go]))
+
+        let (s, _, before) = try await opened(Self.live("for(let k=0;k<50;k++)put('\u{e9}'.repeat(400))"))
+        let wide = try await s.send("web.click", ["ref": before.ref("Go")]), size = try JSONEncoder().encode(XCTUnwrap(wide["changes"])).count
+        XCTAssertEqual(wide.news?["truncated"], .bool(true))
+        XCTAssertLessThanOrEqual(size, 16 * 1024)
+        XCTAssertGreaterThan(size, 12 * 1024)
+
+        let few = try await r.send("web.snapshot", ["max": 2]), cut = try await r.send("web.click", ["ref": few.ref("Go")])
+        XCTAssertEqual(cut.told("added").count + cut.gone.count, 0, "the agent was not told of the rest: \(cut)")
+        XCTAssertEqual(cut.news?["truncated"], .bool(true))
+    }
+
+    /// No timer: a page that is not on screen has slow ones.
+    func testAPageThatNeverSettlesStillAnswers() async throws {
+        let (r, _, seen) = try await opened(Self.live("const c=new MessageChannel;c.port1.onmessage=()=>{p.textContent=++N;c.port2.postMessage(0)};c.port2.postMessage(0)"))
+        let start = ContinuousClock.now, reply = try await r.send("web.click", ["ref": seen.ref("Go")])
+        assertDone(reply)
+        XCTAssertEqual(reply.news?["settled"], .bool(false), "\(reply)")
+        XCTAssertEqual(reply.told("changed").count, 1, "\(reply)")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
+    }
+
+    func testAnotherPageHasNoList() async throws {
+        for path in ["/two", "/never"] {
+            let (r, _, seen) = try await opened(Self.live("", "<a id=a href=\(path)>Away</a>"))
+            let reply = try await r.send("web.click", ["ref": seen.ref("Away")])
+            assertDone(reply, path)
+            XCTAssertEqual(reply["changes"], .object(["newPage": .bool(true)]), "\(path) \(reply)")
+            if path == "/never" { continue }
+            let key = try await r.send("web.type", ["key": "tab"])
+            assertDone(key)
+            XCTAssertTrue(key.news == nil, "nothing was told of this page yet: \(key)")
+            _ = try await r.send("web.snapshot")
+            assertNothing(try await r.send("web.type", ["key": "escape"]))
+        }
+    }
+
+    /// The click was sent, so an error would make the agent click twice.
+    func testNoTroubleAfterTheClickIsAnError() async throws {
+        let (r, view, seen) = try await opened(Self.live("const e=Date.now()+2500;while(Date.now()<e);")), hung = try await r.send("web.click", ["ref": seen.ref("Go")])
+        assertDone(hung)
+        XCTAssertEqual(hung["changes"], .null, "\(hung)")
+        XCTAssertEqual(hung["reason"], .string("the page did not answer in time"))
+        await has(view, "CLICKS", "1")
+
+        let (s, page, told) = try await opened(Self.live("p.textContent='Other'")), idle = try told.ref("Idle")
+        var second: [ControlReply] = []
+        s.commands.pause = { _ in
+            for (command, args) in [("web.snapshot", [:]), ("web.click", ["ref": idle])] {
+                if let reply = try? await s.send(command, args) { second.append(reply) }
+            }
+            page.guardian.webViewWebContentProcessDidTerminate(page)
+        }
+        let crashed = try await s.send("web.click", ["ref": told.ref("Go")])
+        assertDone(crashed)
+        XCTAssertEqual(crashed["changes"], .null, "\(crashed)")
+        XCTAssertEqual(crashed["reason"], .string("the page crashed: use web.open with this block"))
+        XCTAssertEqual(second.map(\.code), ["busy", "busy"], "one command at a time, also during the looks")
+
+        let (t, _, last) = try await opened(Self.live("p.textContent='Other'")), id = t.id()
+        t.commands.pause = { _ in t.blocks.close(id) }
+        let closed = try await t.send("web.click", ["ref": last.ref("Go")])
+        assertRefused(closed, "gone", "closed")
+        XCTAssertFalse("\(closed)".contains("Other"))
+    }
+
+    func testHowLongARefOfChangesIsGood() async throws {
+        let (r, _, seen) = try await opened(Self.live("put('B'+(++N),'button')")), go = try seen.ref("Go")
+        var refs: [String] = []
+        for n in 1...21 {
+            let reply = try await r.send("web.click", ["ref": go])
+            refs.append(try reply.newRef("B\(n)"))
+        }
+        let oldest = try XCTUnwrap(refs.first), newest = try XCTUnwrap(refs.last), next = try XCTUnwrap(refs.dropFirst().first)
+        assertRefused(try await r.send("web.click", ["ref": oldest]), "conflict", "snapshot")
+        assertNothing(try await r.send("web.click", ["ref": next]))
+        _ = try await r.send("web.snapshot")
+        assertNothing(try await r.send("web.click", ["ref": newest]), "told after the older of the two snapshots")
+        _ = try await r.send("web.snapshot")
+        assertRefused(try await r.send("web.click", ["ref": newest]), "conflict", "snapshot")
+    }
+
+    /// The numbers go to the log; a limit on them would only measure the machine.
+    func testChangesOnALargePage() async throws {
+        let (r, view, seen) = try await opened(Self.live("p.textContent='Other '+(++N)", (0..<1900).map { "<p>Line \($0)</p>" }.joined()))
+        XCTAssertTrue(seen.ok)
+        for _ in 0..<3 {
+            let all = try await r.send("web.snapshot", ["max": 2000]), go = try all.ref("Go")
+            XCTAssertGreaterThan(all.nodes.count, 1900)
+            var start = ContinuousClock.now
+            let with = try await r.send("web.click", ["ref": go]), long = ContinuousClock.now - start
+            XCTAssertEqual(with.told("changed").count, 1, "\(with)")
+            XCTAssertEqual(with.news?["truncated"], .bool(false))
+            r.commands.owners[r.id()]?.reader(of: view).tellsNew()
+            start = .now
+            assertDone(try await r.send("web.click", ["ref": go]))
+            print("#2839 cost: a click with changes \(long), without \(ContinuousClock.now - start)")
+        }
     }
 }

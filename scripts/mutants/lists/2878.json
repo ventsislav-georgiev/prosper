@@ -24,7 +24,7 @@
      "old": "self.isCut = isCut || isLong", "new": "self.isCut = isCut",
      "expect": "killed", "filter": "WebPickTests/testTheLimits", "note": "the agent would take a part for the whole"},
     {"name": "m8_any_pick_ref_is_taken", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
-     "old": "recent.contains(snapshot) || offered.contains(snapshot) else", "new": "recent.contains(snapshot) || offered.contains(snapshot) || selected.contains(snapshot) else",
+     "old": "recent.contains(snapshot) || later.contains(snapshot) || offered.contains(snapshot) else", "new": "recent.contains(snapshot) || later.contains(snapshot) || offered.contains(snapshot) || selected.contains(snapshot) else",
      "expect": "killed", "filter": "WebPickedTests/testARefOfAPickWorksBesideThoseOfTheSnapshots", "note": "the agent could use what the person only looked at"}
   ]
 }

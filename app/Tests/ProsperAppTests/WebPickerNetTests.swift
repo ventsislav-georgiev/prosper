@@ -198,7 +198,8 @@ import XCTest
         let view = try XCTUnwrap(r.view), clock = Clock(), questions = Questions()
         clock.hold(r.input)
         questions.count(r.input)
-        assertDone(await r.input.click(at: await center(r, "b")))
+        let click = await r.input.click(at: await center(r, "b"))
+        XCTAssertEqual(click, .unanswered(sent: 0))
         let down = await hangs(r.server, "down")
         XCTAssertTrue(down)
         clock.over = true

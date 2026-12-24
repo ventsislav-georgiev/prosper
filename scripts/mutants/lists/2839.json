@@ -1,0 +1,30 @@
+{
+  "entry": 2839,
+  "filter": "WebCommandsTests",
+  "mutants": [
+    {"name": "m1_a_click_does_not_wait_for_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "return await self.upArrived()", "new": "return .done",
+     "expect": "killed", "filter": "WebCommandsTests/testAClickIsAnsweredWhenThePageHasHadIt", "note": "a snapshot right after the click shows the page from before it"},
+    {"name": "m2_a_click_nobody_heard_is_an_error", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "return lives ? .done : .unanswered(sent: sent)", "new": "return .unanswered(sent: sent)",
+     "expect": "killed", "filter": "WebCommandsTests/testAClickNoScriptOfOursHearsIsNoError", "note": "the agent would click twice"},
+    {"name": "m3_what_did_not_fit_counts_as_told", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (!fits(node)) { if (o) items.push(o); return; }", "new": "if (!fits(node)) { items.push({el, said, isRun: now.runs[i], ref: node.ref}); return; }",
+     "expect": "killed", "filter": "WebCommandsTests/testTheListIsCut", "note": "the agent would never hear of the rest"},
+    {"name": "m4_a_cut_snapshot_makes_the_rest_new", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (!o && isPartial && i > end) { truncated = true; return; }", "new": "",
+     "expect": "killed", "filter": "WebCommandsTests/testTheListIsCut", "note": "old parts of the page would be listed as added"},
+    {"name": "m5_the_first_look_is_taken_as_settled", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "if now.isSame == true { return", "new": "if true { return",
+     "expect": "killed", "filter": "WebCommandsTests/testAPageThatNeverSettlesStillAnswers", "note": "a page in motion would be said to be quiet"},
+    {"name": "m6_changes_of_a_page_the_person_took", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "        if isTaken(page) {\n            out[\"taken\"] = .bool(true)\n            return .object(out)\n        }\n", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testTakenWhileTheChangesAreRead", "note": "the answer would not say that the person has the page"},
+    {"name": "m7_a_crash_after_the_click_is_an_error", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "        if state.isCrashed {\n            none(", "new": "        if false {\n            none(",
+     "expect": "killed", "filter": "WebCommandsTests/testNoTroubleAfterTheClickIsAnError", "note": "the agent would click twice"},
+    {"name": "m8_refs_of_changes_never_end", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "        later.removeAll { $0 < recent[0] }\n", "new": "",
+     "expect": "killed", "filter": "WebCommandsTests/testHowLongARefOfChangesIsGood", "note": "a ref from before both snapshots would still be used"}
+  ]
+}

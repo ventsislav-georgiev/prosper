@@ -24,6 +24,18 @@ package struct WebSnapshot: Codable, Equatable, Sendable {
     package var truncated: Bool
 }
 
+/// #2839: what is other on the page than the agent was told last. The nodes are as in a snapshot.
+struct WebChanges: Decodable, Sendable {
+    /// Another document is there, so nothing can be compared.
+    var isNew: Bool
+    /// The page is as at the read before this one.
+    var isSame: Bool?
+    var snapshot, base: Int?
+    var added, changed: [WebNode]?
+    var gone: [String]?
+    var truncated: Bool?
+}
+
 package enum WebReadFailure: String, Error, Sendable {
     /// The snapshot is an older one, the page was replaced, or the view is gone.
     case stale
@@ -98,8 +110,12 @@ package struct WebTaken: Equatable, Sendable {
     var world = WebReader.world
 
     private weak var view: WKWebView?
-    /// The snapshots whose refs are valid.
-    private var recent: [Int] = []
+    /// The snapshots whose refs are valid, and the `changes` told after the older of them.
+    private var recent: [Int] = [], later: [Int] = []
+    /// What the agent was told last of this page. `count`: how many nodes of it; nil: all.
+    private var last: (number: Int, count: Int?)?
+    /// Goes up when the person took the page: a read from before is not told any more.
+    private var life = 0
     /// #2878: the elements of picks: those the agent has refs of, and the last selections, of which one may still be offered.
     var offered: [Int] = []
     private var selected: [Int] = []
@@ -108,12 +124,40 @@ package struct WebTaken: Equatable, Sendable {
 
     package func snapshot(max: Int = 500) async -> Result<WebSnapshot, WebReadFailure> {
         Self.count += 1
-        let number = Self.count
-        let answer: Result<WebSnapshot, WebReadFailure> = await run(["op": "snapshot", "snapshot": number, "max": min(Swift.max(max, 1), 2000)],
+        let number = Self.count, life = self.life
+        let answer: Result<WebSnapshot, WebReadFailure> = await run(known(["op": "snapshot", "snapshot": number, "max": min(Swift.max(max, 1), 2000)]),
                                                                     until: .now + limit)
         guard case .success(let snapshot) = answer else { return answer }
+        let shown = Self.fitted(snapshot)
+        guard life == self.life else { return .success(shown) }
         recent = Array((recent + [number]).sorted().suffix(2))
-        return .success(Self.fitted(snapshot))
+        later.removeAll { $0 < recent[0] }
+        if number > last?.number ?? 0 { last = (number, shown.nodes.count) }
+        return .success(shown)
+    }
+
+    /// #2839: the agent was told something of this page.
+    var hasTold: Bool { last != nil }
+
+    /// One look at what is other than the agent was told last; `before`: the look before this one. Nothing counts as told by it.
+    func changes(before: Int?, until end: ContinuousClock.Instant) async -> Result<WebChanges, WebReadFailure> {
+        Self.count += 1
+        return await run(known(["op": "changes", "snapshot": Self.count, "before": before ?? 0]), until: min(end, .now + limit))
+    }
+
+    /// The agent gets these: their refs are good, and the next changes are compared with them. The oldest go after 20.
+    func tells(_ changes: WebChanges) {
+        guard let number = changes.snapshot else { return }
+        last = (number, nil)
+        if changes.added?.isEmpty == false || changes.changed?.isEmpty == false { later = (later + [number]).suffix(20) }
+    }
+
+    /// The agent was told that another page came: there is nothing to compare with before its next snapshot.
+    func tellsNew() { last = nil }
+
+    /// What the script has to know of the state here.
+    private func known(_ arguments: [String: Any]) -> [String: Any] {
+        ["refs": recent + later, "since": last?.number ?? 0, "sinceCount": (last?.count as Any?) ?? NSNull(), "before": 0].merging(arguments) { $1 }
     }
 
     /// #2878: what is selected where the person is on the page now. Read in one go, and nothing on the page changes.
@@ -244,13 +288,16 @@ package struct WebTaken: Equatable, Sendable {
         }
     }
 
-    /// #2950: the refs of the snapshots so far are over, as when another page came; those of `offered` stay.
-    func forget() { recent = [] }
+    /// #2950: the refs of the snapshots and changes so far are over, as when another page came; those of `offered` stay.
+    func forget() {
+        (recent, later, last) = ([], [], nil)
+        life += 1
+    }
 
-    /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two and no pick the agent has.
+    /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two, no `changes` after them and no pick the agent has.
     private func target(_ ref: String) -> [String: Any]? {
         guard let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), let snapshot = Int(parts.1), let element = Int(parts.2),
-              recent.contains(snapshot) || offered.contains(snapshot) else { return nil }
+              recent.contains(snapshot) || later.contains(snapshot) || offered.contains(snapshot) else { return nil }
         return ["snapshot": snapshot, "element": element]
     }
 

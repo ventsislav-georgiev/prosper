@@ -38,7 +38,7 @@ extension WebBlockCommands {
             try self.checkTaken(page)
             let result = await page.input.click(at: point)
             if let stop = try self.stopped(result, page, before: nil) { return stop }
-            return try self.done(page)
+            return try await self.done(page)
         }
     }
 
@@ -74,7 +74,7 @@ extension WebBlockCommands {
                 let result = await page.input.press(key, opensPanel: opensPanel)
                 if let stop = try self.stopped(result, page, before: sent, hasRef: ref != nil) { return stop }
             }
-            return try self.done(page)
+            return try await self.done(page)
         }
     }
 
@@ -148,9 +148,76 @@ extension WebBlockCommands {
 
     // MARK: answers
 
-    private func done(_ page: WebPage) throws -> ControlJSON {
+    /// #2839: what was asked for was sent. So no trouble of the page after that is an error: an agent that gets one sends it again.
+    private func done(_ page: WebPage) async throws -> ControlJSON {
+        let news = await settled(page)
+        // Nothing waits from here on, so what is looked at now holds for the whole answer.
+        try checkRun(page)
         guard let state = blocks.state(of: page.owner.id) else { throw Self.gone("the block was closed") }
-        return .object(["done": .bool(true), "address": .string(state.address), "loading": .bool(state.isLoading)])
+        var out: [String: ControlJSON] = ["done": .bool(true), "address": .string(state.address), "loading": .bool(state.isLoading)]
+        func none(_ why: String) { (out["changes"], out["reason"]) = (.null, .string(why)) }
+        if isTaken(page) {
+            out["taken"] = .bool(true)
+            return .object(out)
+        }
+        if state.isCrashed {
+            none("the page crashed: use web.open with this block")
+            return .object(out)
+        }
+        try check(page)
+        switch news {
+        case .untold: break
+        case .newPage:
+            page.reader.tellsNew()
+            out["changes"] = .object(["newPage": .bool(true)])
+        case .changes(let changes, let isSettled):
+            guard let json = Self.json(changes, isSettled) else { none("the page could not be read"); break }
+            page.reader.tells(changes)
+            out["changes"] = json
+        case .failed(let failure): none(failure == .unresponsive ? "the page did not answer in time" : "the page could not be read")
+        }
+        return .object(out)
+    }
+
+    private enum News {
+        /// Nothing to compare with, or nobody to tell.
+        case untold
+        case newPage
+        case changes(WebChanges, isSettled: Bool)
+        case failed(WebReadFailure)
+    }
+
+    /// Looks until two looks in a row are the same, for 1 s at most.
+    private func settled(_ page: WebPage) async -> News {
+        guard page.reader.hasTold else { return .untold }
+        let end = ContinuousClock.now + .seconds(1), step = Duration.milliseconds(100)
+        var seen: WebChanges?
+        while true {
+            if isTaken(page) || (try? check(page)) == nil { return .untold }
+            if blocks.state(of: page.owner.id)?.isLoading == true { return .newPage }
+            switch await page.reader.changes(before: seen?.snapshot, until: end) {
+            case .success(let now):
+                if now.isNew || blocks.state(of: page.owner.id)?.isLoading == true { return .newPage }
+                if now.isSame == true { return .changes(now, isSettled: true) }
+                seen = now
+            case .failure(.unresponsive): return seen.map { News.changes($0, isSettled: false) } ?? .failed(.unresponsive)
+            case .failure(.stale): return .newPage   // the document went away during the look; done() tells a crash from it
+            case .failure(.failed): return .failed(.failed)
+            }
+            if ContinuousClock.now + step >= end { return seen.map { News.changes($0, isSettled: false) } ?? .failed(.unresponsive) }
+            await pause(step)
+        }
+    }
+
+    private static func json(_ changes: WebChanges, _ isSettled: Bool) -> ControlJSON? {
+        guard let snapshot = changes.snapshot, let base = changes.base, let gone = changes.gone,
+              let added = nodes(changes.added), let changed = nodes(changes.changed) else { return nil }
+        return .object(["snapshot": .number(Double(snapshot)), "base": .number(Double(base)), "settled": .bool(isSettled),
+                        "added": added, "changed": changed, "gone": .array(gone.map { .string($0) }), "truncated": .bool(changes.truncated == true)])
+    }
+
+    private static func nodes(_ nodes: [WebNode]?) -> ControlJSON? {
+        nodes.flatMap { try? JSONDecoder().decode(ControlJSON.self, from: JSONEncoder().encode($0)) }
     }
 
     private static func interrupted(_ sent: Int) -> ControlJSON {
@@ -172,6 +239,10 @@ extension WebBlockCommands {
         case .interrupted(let sent): return Self.interrupted((before ?? 0) + sent)
         case .gone: throw Self.gone("another page came or the pane was closed, so nothing more was sent")
         case .unanswered(let sent):
+            // Every key counts itself before its wait, so 0 is a click.
+            if sent == 0 {
+                throw ControlError("the page hangs: it got a click but did not answer it, and may still act on it: take a new snapshot before you click again", code: "unresponsive")
+            }
             throw ControlError("the page hangs: it did not answer a key; \((before ?? 0) + sent) letters and keys were sent", code: "unresponsive")
         case .withheld(let failure, let sent): throw Self.withheld(failure, sent: (before ?? 0) + sent, hasRef: hasRef)
         case .refused(let reason): throw ControlError("\(reason): nothing was sent", code: "conflict")

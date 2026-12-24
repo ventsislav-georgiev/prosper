@@ -1,5 +1,6 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, point, pick, step, pick present, locate, focused), `snapshot`,
-/// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out) and `by`; it answers JSON, or "stale" / "failed".
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused), `snapshot`,
+/// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out), `by`, `refs`, `since`,
+/// `sinceCount` and `before`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -362,19 +363,20 @@ package enum WebReaderScript {
       const STORE = Symbol.for('snapshots');   // a symbol: an element's id is a property of the window here too
       const store = globalThis[STORE] ??= new Map();
 
-      const takeSnapshot = () => {
-        const nodes = [], els = [], focused = active();
+      const readPage = max => {
+        const nodes = [], els = [], said = [], runs = [], focused = active();
         let size = 0, depth = 0, quiet = 0, run = null, truncated = false;
-        const add = (el, node, depth) => {
-          size += JSON.stringify(node).length;
+        const add = (el, node, depth, isRun = false) => {   // isRun: a text in it, not the element itself
+          const text = JSON.stringify(node);
+          size += text.length;
           if (nodes.length >= max || size > 256 * 1024) { truncated = stopped = true; return false; }
-          els.push(el);
-          nodes.push({ref: `s${snapshot}:e${els.length}`, ...node, depth});
+          els.push(el); said.push(text); runs.push(isRun);
+          nodes.push({...node, depth});
           return true;
         };
         const flush = () => {
           const text = run ? field(run.text) : '';
-          if (text) add(run.el, {role: 'text', text}, run.depth);
+          if (text) add(run.el, {role: 'text', text}, run.depth, true);
           run = null;
         };
         const blocks = [];   // the nearest element around that is not inline: a text's ref is that one
@@ -423,10 +425,73 @@ package enum WebReaderScript {
           },
         });
         if (!truncated) flush();
+        return {nodes, els, said, runs, truncated: truncated || stopped};
+      };
+
+      // #2839: what the agent was told of the page after a read: each node as text, without its ref and depth, with its
+      // element and the ref the agent has. Never sent anywhere but as `changes`, which holds only what the page shows now.
+      const STATES = Symbol.for('told'), states = globalThis[STATES] ??= new Map();
+      const keepRefs = els => {
         store.set(snapshot, els);
-        // The reader decides which two are valid. A few more stay, for calls that run at once or end late.
-        for (const n of [...store.keys()].sort((a, b) => b - a).slice(4)) store.delete(n);
-        return {snapshot, address: address(location.href), title: field(get(Document, 'title')(document)), nodes, truncated: truncated || stopped};
+        // The reader decides which are valid (`refs`). A few more stay, for calls that run at once or end late.
+        for (const n of [...store.keys()].sort((a, b) => b - a).slice(4)) if (!refs.includes(n)) store.delete(n);
+        for (const n of [...states.keys()]) if (n < snapshot && n !== since && n !== before) states.delete(n);
+      };
+      const takeSnapshot = () => {
+        const {els, said, runs, truncated, ...read} = readPage(max), nodes = read.nodes.map((n, i) => ({ref: `s${snapshot}:e${i + 1}`, ...n}));
+        states.set(snapshot, {els, said, isPartial: truncated, items: els.map((el, i) => ({el, said: said[i], isRun: runs[i], ref: nodes[i].ref}))});
+        keepRefs(els);
+        return {snapshot, address: address(location.href), title: field(get(Document, 'title')(document)), nodes, truncated};
+      };
+
+      // What is other than in the state `since`, of which the agent got the first `sinceCount` nodes. What does not fit is not told,
+      // so the new state keeps the old node of it and it comes with the next changes.
+      const takeChanges = () => {
+        const from = states.get(since), last = states.get(before);
+        if (!from) return {isNew: true};   // another document
+        const now = readPage(2000), old = sinceCount === null ? from.items : from.items.slice(0, sinceCount);
+        const isPartial = from.isPartial || old.length < from.items.length;
+        const known = new Map(), used = new Set(), match = now.els.map(() => null);
+        for (const o of old) known.has(o.el) ? known.get(o.el).push(o) : known.set(o.el, [o]);
+        // An element can stand for several runs of text: those that say the same belong together, the rest by their order.
+        const pair = isSame => now.els.forEach((el, i) => {
+          if (match[i]) return;
+          const o = known.get(el)?.find(o => !used.has(o) && o.isRun === now.runs[i] && (!isSame || o.said === now.said[i]));
+          if (o) { match[i] = o; used.add(o); }
+        });
+        pair(true);
+        pair(false);
+        let room = 60, bytes = 16 * 1024 - 256, truncated = now.truncated;   // the rest: the fields around the lists
+        const fits = value => {
+          const text = JSON.stringify(value), size = new TextEncoder().encode(text).length + text.split('/').length;   // Swift writes / as \/
+          if (room < 1 || size > bytes) { truncated = true; return false; }
+          room--;
+          bytes -= size;
+          return true;
+        };
+        const added = [], changed = [], gone = [], items = [], listed = [], end = match.findLastIndex(o => o);
+        now.nodes.forEach((n, i) => {
+          const o = match[i], el = now.els[i], said = now.said[i];
+          if (o?.said === said) { items.push(o); return; }
+          // After the last node of a cut snapshot everything is new to the agent, but not to the page.
+          if (!o && isPartial && i > end) { truncated = true; return; }
+          const node = {ref: `s${snapshot}:e${listed.length + 1}`, ...n};
+          if (!fits(node)) { if (o) items.push(o); return; }
+          listed.push(el);
+          (o ? changed : added).push(node);
+          items.push({el, said, isRun: now.runs[i], ref: node.ref});
+        });
+        for (const o of old) {
+          if (used.has(o)) continue;
+          // A read that was cut did not come to all that is there.
+          const isUnread = now.truncated && chain(o.el).at(-1) === top(document);
+          if (isUnread || !fits(o.ref)) items.push(o);
+          else gone.push(o.ref);
+        }
+        states.set(snapshot, {els: now.els, said: now.said, isPartial, items});
+        keepRefs(listed);
+        const isSame = !!last && last.els.length === now.els.length && now.els.every((el, i) => el === last.els[i] && now.said[i] === last.said[i]);
+        return {isNew: false, isSame, snapshot, base: since, added, changed, gone, truncated};
       };
 
       // MARK: where an element is
@@ -960,6 +1025,7 @@ package enum WebReaderScript {
       if (op === 'step') return JSON.stringify(step());
       if (op === 'pick present') return JSON.stringify(tellPresent(true));
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
+      if (op === 'changes') return JSON.stringify(takeChanges());
       if (op === 'selection') return JSON.stringify(takeSelection());
       if (op === 'point' || op === 'pick') return JSON.stringify(lookAt(op === 'pick'));
       const el = (store.get(snapshot) ?? picks.get(snapshot))?.[element - 1];

@@ -564,4 +564,41 @@ private extension ControlReply {
         let new = try await r.send("web.open", ["url": r.server.url("/two")])
         XCTAssertEqual(new["state"], .string("loaded"), "\(new)")
     }
+
+    // MARK: while a command looks for what is other after it (#2839)
+
+    /// The click was sent, so it is no error, and nothing of the page is read out. Also when they gave it back meanwhile.
+    func testTakenWhileTheChangesAreRead() async throws {
+        for back in [false, true] {
+            let r = try await opened(), view = try r.view(), seen = try await r.send("web.snapshot"), greet = try seen.ref("Greet")
+            _ = await js(view, "b.onclick=()=>{CLICKS++;p.textContent='private words'}")
+            r.commands.pause = { _ in
+                try? r.takes()
+                if back { r.commands.giveBack(r.id) }
+            }
+            let reply = try await r.send("web.click", ["ref": greet])
+            assertDone(reply, "\(back)")
+            XCTAssertEqual(reply["taken"], .bool(true), "\(back) \(reply)")
+            XCTAssertTrue(reply["changes"] == nil, "\(back) \(reply)")
+            XCTAssertFalse("\(reply)".contains("private"), "\(back) \(reply)")
+            let clicks = await js(view, "CLICKS")
+            XCTAssertEqual(clicks, "1")
+            r.commands.pause = { try? await Task.sleep(for: $0) }
+            r.commands.giveBack(r.id)
+            let key = try await r.send("web.type", ["key": "tab"])
+            assertDone(key, "\(back)")
+            XCTAssertTrue(key["changes"] == nil, "what was told before is over: \(key)")
+        }
+    }
+
+    func testSharingStopsWhileTheChangesAreRead() async throws {
+        let r = try await opened(persons: true)
+        r.commands.setShared(true, for: r.id)
+        let view = try r.view(), seen = try await r.send("web.snapshot"), greet = try seen.ref("Greet")
+        _ = await js(view, "b.onclick=()=>{p.textContent='private words'}")
+        r.commands.pause = { _ in r.commands.setShared(false, for: r.id) }
+        let reply = try await r.send("web.click", ["ref": greet])
+        XCTAssertEqual(reply.code, "gone", "\(reply)")
+        XCTAssertFalse("\(reply)".contains("private"), "\(reply)")
+    }
 }
