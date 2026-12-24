@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "WebPortTests/testTheRepliesSayWhenPartsGotNoPlace", "note": "decision 4: since the last start of a load"},
     {"name": "m8_the_wrong_reason", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "shown.crashed ? shown.whyOver", "new": "shown.crashed ? WebBlock.proxyEnded",
-     "expect": "killed", "filter": "WebEndedViewsTests/testAnOpenThatWaitsForAPageThatHangsSaysWhyItEnded", "note": "decision 2: with its reason"}
+     "expect": "killed", "filter": "WebEndedViewsTests/testAnOpenThatWaitsForAPageThatHangsSaysWhyItEnded", "note": "decision 2: with its reason"},
+    {"name": "m9_a_port_known_by_its_address", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
+     "old": "        let id = lastDoor\n", "new": "        let id = Int(bitPattern: ObjectIdentifier(l))\n",
+     "expect": "killed", "filter": "WebPortTests/testAPortThatReplacesAnotherIsNotEndedByIt", "note": "QA q2080: an address is used twice"}
   ]
 }

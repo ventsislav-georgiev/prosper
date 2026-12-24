@@ -245,6 +245,27 @@ private final class Taker: @unchecked Sendable {
         do { _ = try await proxy.openPort { _ in }; XCTFail("it is over") } catch { XCTAssertEqual(error as? WebProxy.Failure, .stopped) }
     }
 
+    /// The late news of a port that was closed ends no other one. With the real listeners, which nothing keeps: a new one may
+    /// get the address of an old one. Keyed by the address, 2 to 3 in 100 of these opens failed.
+    func testAPortThatReplacesAnotherIsNotEndedByIt() async throws {
+        let proxy = WebProxy(parts: .live), ends = OSAllocatedUnfairLock(initialState: 0)
+        addTeardownBlock { proxy.stop() }
+        _ = try await proxy.start()
+        var failed = 0, over = 0
+        var now: WebProxyPort? = try await proxy.openPort { _ in ends.withLock { $0 += 1 } }
+        for _ in 0..<2_000 {
+            now?.close()
+            now = nil
+            let until = ContinuousClock.now + .microseconds(Int.random(in: 0...300))
+            while ContinuousClock.now < until {}
+            now = try? await proxy.openPort { _ in ends.withLock { $0 += 1 } }
+            if now == nil { failed += 1 }
+            try? await Task.sleep(for: .microseconds(500))
+            if now?.isOver == true { over += 1 }
+        }
+        XCTAssertEqual([failed, over, ends.withLock { $0 }], [0, 0, 0], "did not open, over at once, ended by themselves")
+    }
+
     /// Closed or left by its listener between the port's start and the block.
     func testWhatHappensWhileAPortStarts() async throws {
         for act in ["close", "closeAll", "ends"] {

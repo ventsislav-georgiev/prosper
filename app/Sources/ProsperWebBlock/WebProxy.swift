@@ -81,10 +81,10 @@ package final class WebProxy: Sendable {
 /// #2847: the listening port of one block. Its owner closes it.
 package final class WebProxyPort: Sendable {
     package let at: WebProxy.Endpoint
-    private let core: WebProxyCore, listener: ObjectIdentifier
+    private let core: WebProxyCore, listener: Int
     private let state = OSAllocatedUnfairLock(initialState: (isOver: false, refused: 0))
 
-    init(at: WebProxy.Endpoint, core: WebProxyCore, listener: ObjectIdentifier) {
+    init(at: WebProxy.Endpoint, core: WebProxyCore, listener: Int) {
         (self.at, self.core, self.listener) = (at, core, listener)
     }
 
@@ -147,7 +147,9 @@ final class WebProxyCore: @unchecked Sendable {
         let listener: NWListener, onEnd: @Sendable (WebProxyPort) -> Void
         var starting: CheckedContinuation<WebProxyPort, any Error>?, port: WebProxyPort?
     }
-    private var doors: [ObjectIdentifier: Door] = [:]
+    /// By a number, never by the listener's address: a new listener can get the address of one that is gone, and the late news
+    /// of the old one would then close the new port. 0 is the proxy's own listener.
+    private var doors: [Int: Door] = [:], lastDoor = 0
     private static let log = EngineHost.current.log.logger(category: "WebProxy")
 
     init(parts: WebProxyParts, limits: WebProxy.Limits, onDeath: @escaping @Sendable () -> Void) {
@@ -167,11 +169,10 @@ final class WebProxyCore: @unchecked Sendable {
         used = true
         guard let l = try? parts.listen() else { end(); return c.resume(throwing: WebProxy.Failure.noListener) }
         listener = l; starting = c
-        listen(l) { $0.listenerChanged($1) }
+        listen(l, 0) { $0.listenerChanged($1) }
     }
 
-    private func listen(_ l: NWListener, _ changed: @escaping @Sendable (WebProxyCore, NWListener.State) -> Void) {
-        let id = ObjectIdentifier(l)
+    private func listen(_ l: NWListener, _ id: Int, _ changed: @escaping @Sendable (WebProxyCore, NWListener.State) -> Void) {
         l.newConnectionHandler = { [weak self] c in
             guard let self else { return c.cancel() }
             queue.async { self.accept(c, self.doors[id]?.port) }
@@ -186,12 +187,13 @@ final class WebProxyCore: @unchecked Sendable {
     func openPort(_ onEnd: @escaping @Sendable (WebProxyPort) -> Void, _ c: CheckedContinuation<WebProxyPort, any Error>) {
         guard !ended else { return c.resume(throwing: WebProxy.Failure.stopped) }
         guard let l = try? parts.listen() else { return c.resume(throwing: WebProxy.Failure.noListener) }
-        let id = ObjectIdentifier(l)
+        lastDoor += 1
+        let id = lastDoor
         doors[id] = Door(listener: l, onEnd: onEnd, starting: c)
-        listen(l) { $0.portChanged(id, $1) }
+        listen(l, id) { $0.portChanged(id, $1) }
     }
 
-    private func portChanged(_ id: ObjectIdentifier, _ state: NWListener.State) {
+    private func portChanged(_ id: Int, _ state: NWListener.State) {
         guard let door = doors[id] else { return }   // closed
         switch state {
         case .ready:
@@ -208,7 +210,7 @@ final class WebProxyCore: @unchecked Sendable {
         }
     }
 
-    func closePort(_ id: ObjectIdentifier, _ why: WebProxy.Failure = .stopped) {
+    func closePort(_ id: Int, _ why: WebProxy.Failure = .stopped) {
         guard let door = doors.removeValue(forKey: id) else { return }
         door.port?.ends()
         door.listener.cancel()
