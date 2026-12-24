@@ -43,6 +43,16 @@ import XCTest
     func setStrict(_ on: Bool, for id: String) {}
     func close(_ id: String) { closed.append(id); (views[id], states[id]) = (nil, nil) }
     func closeAll() { all += 1; (views, states) = ([:], [:]) }
+    // The person's calls are AgentWebAddressTests', on the engine itself.
+    func openForPerson(beside session: String, address: String) async -> WebPersonAnswer { .over }
+    func go(_ id: String, to address: String) async -> WebPersonAnswer { .over }
+    func reload(_ id: String) async -> WebPersonAnswer { .over }
+    func back(_ id: String) -> Bool { false }
+    func forward(_ id: String) -> Bool { false }
+    func stop(_ id: String) {}
+    func moves(of id: String) -> WebMoves? { nil }
+    func sharing(of id: String) -> WebSharing? { states[id].map { _ in .agents } }
+    func fullAddress(of id: String) -> String? { nil }
 }
 
 /// #2791: Claude's pages in the browser pane: the switch, the tabs, every way a page and the pane end. The app rows run on a

@@ -147,9 +147,12 @@ enum PaneRefusal: Error, Equatable {
     case layoutExists
     /// #901 B3 step 1: New, Rename or Duplicate with the split gate off (15.0): nothing made, renamed or written.
     case layoutsOff
+    /// #2853: the person's browser pane has no place, in words.
+    case web(String)
 
     var notice: String? {
         switch self {
+        case .web(let words): words
         case .cap: "6 panes is the most a layout holds"
         case .layoutCap: "9 layouts is the most a window holds"   // #1700: a split of the single-pane view makes one
         case .noRoom: "No room for another pane here. Widen the window or hide the sidebar (⌃⌘S)."

@@ -10,11 +10,23 @@ Settings > General > Agent control > **Browser pane for Claude**. It is off by d
 
 A page opens only when there is a place for it: Agent Sessions is open, the session is in the layout on screen, no pane is zoomed and there is room for one more pane. Otherwise the command says why, and nothing is loaded.
 
+## Open a page yourself
+
+Press the globe in the header of a running session, or choose **Open Browser Pane** in the "⋯" menu of its pane. The session's browser pane opens beside it with an empty address field, and nothing is loaded yet. The plus after the last tab does the same in an open pane.
+
+- **Go:** type an address and press Return. When the page is loaded, it gets the keyboard, unless you typed on meanwhile.
+- **Give up:** press Escape. The address goes back to what it was; a new page without an address is dropped.
+- **Back, forward, reload:** the buttons before the address. While a page loads, reload is stop.
+- **The whole address** is shown only while you are in the field. Otherwise you see it without the path.
+- **When something goes wrong,** a line under the address says why. If a page did not load, the page before it is closed, with its history and its sign-ins.
+- **A page that answers a form** is not loaded again by back, forward or reload, because that would send the form again.
+
+Claude does not see a page you open: it is not in `web.list`, and no command reads it or acts on it. A page Claude opened has no such buttons, and its address is only shown.
+
 ## What you see
 
 - Each session has one browser pane. Each page in it is a tab. A new page does not come to the front by itself unless it is the first one.
 - The line over the page shows its address without the path, a lock when the page on screen is strict, "Claude is using this page" while a command runs, and the last host the page was blocked from.
-- You cannot type an address. Claude opens the pages.
 - The first click in a pane that is not in use only moves the keyboard to its page, as in a terminal pane. The next click is the page's.
 - A page never takes the keyboard by itself, and neither does Claude. While a page has it, the page gets every key except the window's own shortcuts.
 - When the page you type in crashes, or Claude closes it, your keys go nowhere until you click, use a shortcut, or come back from another app. So nothing you typed for the page ends up in a terminal.

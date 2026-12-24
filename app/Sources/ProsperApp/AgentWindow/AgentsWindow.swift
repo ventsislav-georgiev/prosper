@@ -5614,6 +5614,8 @@ struct AgentCompactHeader: View {
     var menu: AgentSessionMenuButton?
     /// #1476: the X-ray button before the "...", with the menu (a session's header).
     var xray: AgentXrayButton?
+    /// #2853: before the X-ray button, while the menu has its item.
+    var web: AgentWebButton?
     /// #1491: the title is the pane's session switcher; nil: a plain title.
     var switcher: AgentPaneSwitch?
 
@@ -5628,7 +5630,7 @@ struct AgentCompactHeader: View {
                            menu: AgentSessionMenuButton(store: ended ? nil : store, session: s, ask: ask, open: open, ended: ended,
                                                         panes: panes, pane: pane, keyPanes: keyPanes),
                            xray: XrayTarget.shell(row) ? nil : xrayPane.map { AgentXrayButton(pane: $0, target: XrayTarget.of(row)) },
-                           switcher: switcher)   // #2196: a shell pane draws no X-ray button
+                           web: AgentWebButton.of(panes, pane), switcher: switcher)   // #2196: a shell pane draws no X-ray button
     }
 
     var body: some View {
@@ -5643,6 +5645,7 @@ struct AgentCompactHeader: View {
             }
             if let chip { chip }
             Spacer(minLength: 0)
+            if let web { web }
             if let xray { xray }   // #1476: narrower than the icon pair it replaces (sz(22) against about 60 points times the scale)
             if let menu { menu.background(XrayCardAnchor()) }   // #1319: the list's popover hangs from it
         }
@@ -6118,6 +6121,7 @@ struct AgentSessionHeader: View {
             if switcher != nil { Color.clear.frame(width: AgentPaneSwitch.chevronRoom(15), height: 1) }   // #1491
             stateChip
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
+            if AgentWebButton.of(panes, pane) != nil { Color.clear.frame(width: AgentWebButton.width, height: sz(18)) }   // #2853
             if xrayPane != nil { Color.clear.frame(width: AgentXrayButton.width, height: sz(18)) }   // #1476: the X-ray button
             Color.clear.frame(width: sz(18), height: sz(18))   // the "⋯"
         }
@@ -6133,6 +6137,7 @@ struct AgentSessionHeader: View {
             // push the line past the header, so they sit at the right edge, where the mode does not move them.
             titleSlot.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
+            if let web = AgentWebButton.of(panes, pane) { web }   // #2853
             // #1476: just before the "..."; #2196: none for a shell pane
             if let xrayPane, !XrayTarget.shell(row) { AgentXrayButton(pane: xrayPane, target: XrayTarget.of(row)) }
             menuButton.background(XrayCardAnchor())   // #829: always last, fixed size; #1319: the list hangs from it

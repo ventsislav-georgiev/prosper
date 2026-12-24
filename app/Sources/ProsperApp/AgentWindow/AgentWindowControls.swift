@@ -57,6 +57,8 @@ enum AgentPaneVerb: Equatable {
     case equalize
     /// #1895: Swap Session…: the pane's title switcher opens (AgentWindowModel.swapRequest).
     case swap
+    /// #2853: Open Browser Pane: a draft in the session's browser pane (AgentWebPages.draft).
+    case web
 }
 
 /// #901 B3 step 4b (8.1): what a Layouts row's context menu entry runs.
@@ -91,6 +93,7 @@ enum AgentMenuSymbol {
     /// #1469: the Model and Effort submenus.
     static let model = "cpu", effort = "speedometer"
     static let xray = "rectangle.righthalf.inset.filled"
+    static let web = "globe"   // #2853
     /// #2062: Move to group and its groups; Automatic (by name).
     static let group = "rectangle.stack", autoGroup = "wand.and.stars"
     /// #2061: a group's Colour submenu; a swatch item draws its colour instead (AgentSidebarMenuEntries).
@@ -102,7 +105,7 @@ enum AgentMenuSymbol {
     static let all: Set<String> = [open, rename, restart, stop, exit, resume, resumeNoMessage, pin, unpin, remove, duplicate, side,
                                    chapters, splitRight, splitDown, zoom, equalize, closePane, swap, newSession, folder, chooseFolder,
                                    sort, sortActivity, sortName, rowDetails, rowDetail, autoAllow, settings, diagnostics, model, effort, xray,
-                                   group, autoGroup, colour, swatch, pattern, copy]
+                                   group, autoGroup, colour, swatch, pattern, copy, web]
 }
 
 extension AgentWindowVerb {
@@ -134,6 +137,7 @@ extension AgentWindowMenuEntry {
             switch verb {
             case .equalize: AgentMenuSymbol.equalize
             case .swap: AgentMenuSymbol.swap
+            case .web: AgentMenuSymbol.web
             case .action(.split(.columns)): AgentMenuSymbol.splitRight
             case .action(.split(.rows)): AgentMenuSymbol.splitDown
             case .action(.zoom): AgentMenuSymbol.zoom
@@ -348,6 +352,7 @@ enum AgentWindowControls {
 
     static let closePaneLabel = "Close Pane"   // #1817 (operator 2026-11-21): the short label
     static let swapLabel = "Swap Session\u{2026}"   // #1895 (operator 2026-11-23)
+    static let webLabel = "Open Browser Pane"   // #2853
     /// #1351: the "..." item of the X-ray panel. #1916: no typed chord; the item shows its key as a menu shortcut (keyHint).
     static let xrayLabel = "X-ray\u{2026}"
     /// #1916: the Go menu's words; a bare "Zoom" drew the Window menu's Command-M beside it.
@@ -401,7 +406,15 @@ enum AgentWindowControls {
             return nil
         }
         return paneMenu(splits: AgentPaneLayout.splitsEnabled, panes: m.layout.panes.count, right: refusal(.columns),
-                        down: refusal(.rows))
+                        down: refusal(.rows)) + webMenu(m, pane: pane)
+    }
+
+    /// #2853: Open Browser Pane, for a session of this Mac that runs, while the setting is on.
+    @MainActor
+    static func webMenu(_ m: AgentWindowModel, pane: UUID) -> [AgentWindowMenuEntry] {
+        guard case let .session(dir, name)? = m.layout.panes.first(where: { $0.id == pane })?.target,
+              AgentWebPages.shared.offers(AgentSessionKey(dir: dir, name: name)) else { return [] }
+        return [.pane(webLabel, enabled: true, verb: .web)]
     }
 
     /// #1895 (operator 2026-11-23): Swap Session…, after the pane items, for a pane that shows a session with the split gate
@@ -434,6 +447,9 @@ enum AgentWindowControls {
         case .swap:
             m.focusPane(pane)
             m.swapRequest = pane   // the pane's title switcher opens its list (AgentPaneSwitcherButton)
+        case .web:
+            guard case let .session(dir, name)? = m.layout.panes.first(where: { $0.id == pane })?.target else { return }
+            AgentWebPages.shared.draft(for: AgentSessionKey(dir: dir, name: name), in: m, from: pane)
         }
     }
 

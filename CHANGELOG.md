@@ -33,6 +33,9 @@ tag from the now-released section and put it on the new top draft.
   minutes to start, and more sessions Claude starts open beside that one, so your pane gets smaller only once. A session
   is only in the sidebar when there is no room for its pane. A layout change by Claude that would close a find bar, a rename
   or an X-ray search you are typing in is refused, and Claude is told to try again later. (#2852, #2857, #2859)
+- Agent Sessions, preview of a browser pane: you can open web pages yourself. Press the globe in the header of a running
+  session, or choose Open Browser Pane in its menu, and type an address; back, forward, reload and stop are beside it.
+  Claude does not see the pages you open. (#2853)
 
 ## v2.209.0
 

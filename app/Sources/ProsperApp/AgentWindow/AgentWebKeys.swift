@@ -84,6 +84,7 @@ import ProsperWebBlock
     /// it is no browser pane, or it has no page in front.
     @discardableResult func give() -> Bool {
         wait?.cancel()
+        if let m = window?.model, let key = m.webOwner(m.layout.focused), AgentWebPages.shared.askDraft(key) { return true }   // #2853
         guard let page = front else { return false }
         if take(page) { return true }
         held = ObjectIdentifier(page)
@@ -111,6 +112,11 @@ import ProsperWebBlock
     /// #2857: a text field or box of the window has the keyboard (a search, a name, the find bar); a text only to read does not count.
     var fieldHasKeys: Bool { typedField != nil }
     var typedField: NSTextView? { (window?.firstResponder as? NSTextView).flatMap { $0.isEditable ? $0 : nil } }
+
+    /// #2853: the person types in the address of a browser pane.
+    var typesAddress: Bool { typedField?.delegate is AgentWebAddressTextField }
+    /// The address gives the keyboard up; nobody has it then.
+    func leaveAddress() { if typesAddress { window?.makeFirstResponder(nil) } }
 
     /// The window's first responder may be another one now.
     func moved() {
@@ -157,7 +163,7 @@ import ProsperWebBlock
     /// The page in front of the focused pane.
     private var front: WebBlockView? {
         let pages = AgentWebPages.shared
-        guard let m = window?.model, let key = m.webOwner(m.layout.focused), let tab = pages.pages[key]?.shown, tab.phase == .page else { return nil }
+        guard let m = window?.model, let key = m.webOwner(m.layout.focused), let tab = pages.front(key), tab.phase == .page else { return nil }
         return pages.engine?.view(for: tab.id) as? WebBlockView
     }
 

@@ -3331,6 +3331,12 @@ final class AgentWindowModel: ObservableObject {
         openPane(.web(dir: key.dir, name: key.name), beside: layout.pane(showing: target(.live(key))))
     }
 
+    /// #2853: why the person's browser pane did not open, over `pane`, where they clicked.
+    func refuseWebPane(_ words: String, at pane: UUID?) {
+        if let pane { focusPane(pane) }
+        paneRefusal = .web(words)
+    }
+
     private func openPane(_ t: PaneTarget, beside other: UUID?) -> Result<BesidePane?, BesideRefusal> {
         guard AgentPaneLayout.splitsEnabled else { return .failure(.splitsOff) }
         guard !closed else { return .failure(.windowClosed) }

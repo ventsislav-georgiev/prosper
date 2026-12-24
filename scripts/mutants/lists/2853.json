@@ -1,0 +1,30 @@
+{
+  "entry": 2853,
+  "filter": "AgentWebAddressTests",
+  "mutants": [
+    {"name": "m1_the_switch_hides_no_way_in", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "AgentPaneLayout.splitsEnabled && isOn() && live(key.name)?.key == key", "new": "AgentPaneLayout.splitsEnabled && live(key.name)?.key == key",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheWayInIsThereForARunningSessionWhileTheSwitchIsOn", "note": "the globe would show with the setting off"},
+    {"name": "m2_a_second_return_opens_twice", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "guard drafts[key]?.id == field else { return }   // closed", "new": "// closed",
+     "expect": "killed", "filter": "AgentWebAddressTests/testADraftThenReturnOpensThePage", "note": "two pages for one address"},
+    {"name": "m3_a_loaded_page_takes_the_keyboard_from_new_text", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "case .loaded: if stays() { leave(field) }", "new": "case .loaded: leave(field)",
+     "expect": "killed", "filter": "AgentWebAddressTests/testALoadedPageTakesNoKeyboardFromNewText", "note": "what the person types next would land in the page"},
+    {"name": "m4_a_load_overwrites_what_is_typed", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAddress.swift",
+     "old": "if f.currentEditor() == nil, f.stringValue != text", "new": "if f.stringValue != text",
+     "expect": "killed", "filter": "AgentWebAddressTests/testALoadLeavesWhatIsTyped", "note": "a redraw would replace the typed address"},
+    {"name": "m5_an_unshared_page_says_claude_uses_it", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "engine.sharing(of: id) != .unshared, let key", "new": "engine.sharing(of: id) != .shared, let key",
+     "expect": "killed", "filter": "AgentWebAddressTests/testAnAgentLeavesTheAddressAlone", "note": "a refused command would mark the person's page"},
+    {"name": "m6_the_pane_of_a_draft_outlives_its_window", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "late.formUnion(drafts.keys.filter { opened[$0] != nil && pages[$0] == nil })", "new": "late.formUnion(drafts.keys.filter { opened[$0] == nil && pages[$0] == nil })",
+     "expect": "killed", "filter": "AgentWebAddressTests/testADraftOutlivesNoPaneSwitchOrWindow", "note": "the next window would have an empty pane nobody opened"},
+    {"name": "m7_the_address_gives_way_in_a_narrow_pane", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": ".frame(minWidth: Self.least, maxWidth: .infinity)", "new": ".frame(maxWidth: .infinity)",
+     "expect": "killed", "filter": "AgentWebAddressTests/testTheAddressKeepsItsPlaceInANarrowPane", "note": "the Strict switch would squeeze the address"},
+    {"name": "m8_back_onto_a_sent_form_says_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "if resent { RecorderView.announce(Self.resends) }", "new": "if resent { return }",
+     "expect": "killed", "filter": "AgentWebAddressTests/testASentFormIsNotSentAgain", "note": "VoiceOver would not say why Back did nothing"}
+  ]
+}

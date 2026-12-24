@@ -1,9 +1,11 @@
 import AppKit
 import ProsperDCH
+import ProsperWebBlock
 import SwiftUI
 
 /// #2848: a session's browser pane: the header (its drag moves the pane) over the pages Claude opened (#2791, AgentWebPages):
-/// a row of tabs when there are several, a line about the page in front, and the page. No page: the empty state. The
+/// a row of tabs, a line about the page in front, and the page. No page: the empty state. #2853: the pages the person opened
+/// too, and the draft of a new one: the line has the buttons and the address to type in, and what went wrong is under it. The
 /// refused split's notice is over its top while it is focused, as on the empty pane.
 struct AgentWebPane: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -22,6 +24,9 @@ struct AgentWebPane: View {
     static let emptyTitle = "No pages open"
     static let emptyDetail = "Pages Claude opens in this session show up here."
     static let endedText = "session ended"
+    static let draftTitle = "New page"
+    static let draftDetail = "Type an address and press Return. Claude does not see a page you open here."
+    static let newHelp = "New page"
     static let usingText = "Claude is using this page"
     static let strictHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened and for new pages of this session, not for the page on screen."
 
@@ -33,7 +38,8 @@ struct AgentWebPane: View {
                 Rectangle().fill(Neon.stroke).frame(height: 1)
             }
             Group {
-                if let mine = pages.pages[session], let tab = mine.shown { page(tab, of: mine) } else { empty }
+                let mine = pages.pages[session] ?? AgentWebPages.Pages(), draft = pages.drafts[session]
+                if draft != nil || mine.shown != nil { page(pages.front(session), of: mine, draft) } else { empty }
             }
             .modifier(AgentPaneProbe(kind: "web"))
             .overlay(alignment: .top) {
@@ -49,47 +55,70 @@ struct AgentWebPane: View {
         }
     }
 
-    private func page(_ tab: AgentWebPages.Tab, of mine: AgentWebPages.Pages) -> some View {
+    /// `tab` nil: the draft is in front.
+    private func page(_ tab: AgentWebPages.Tab?, of mine: AgentWebPages.Pages, _ draft: AgentWebPages.Draft?) -> some View {
         VStack(spacing: 0) {
-            if mine.tabs.count > 1 {
+            HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: sz(2)) { ForEach(mine.tabs) { tabButton($0, front: $0.id == tab.id) } }
-                        .padding(.horizontal, sz(6))
+                    HStack(spacing: sz(2)) {
+                        ForEach(mine.tabs) { t in
+                            tabButton(t.title, t, front: t.id == tab?.id, select: { pages.select(t.id) }, close: { pages.close(t.id) })
+                        }
+                        if draft != nil {
+                            tabButton(Self.draftTitle, nil, front: tab == nil, select: { pages.draft(for: session, in: model, from: pane) },
+                                      close: { pages.closeDraft(session) })
+                        }
+                    }
+                    .padding(.horizontal, sz(6))
                 }
-                .frame(height: sz(26))
-                .modifier(AgentPaneProbe(kind: "webTabs"))
-                Rectangle().fill(Neon.stroke).frame(height: 1)
+                if pages.offers(session) {
+                    iconButton("plus", Self.newHelp) { pages.draft(for: session, in: model, from: pane) }.padding(.trailing, sz(6))
+                }
             }
-            line(tab, alone: mine.tabs.count == 1)
+            .frame(height: sz(26))
+            .modifier(AgentPaneProbe(kind: "webTabs"))
+            Rectangle().fill(Neon.stroke).frame(height: 1)
+            AgentWebLine(pages: pages, tab: tab, draft: draft, ended: ended && !compact)
+            if let said = tab.map(\.sentence) ?? draft?.said {
+                Text(verbatim: said).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, sz(10)).padding(.bottom, sz(5))
+                    .modifier(AgentPaneProbe(kind: "webSaid"))
+            }
             Rectangle().fill(Neon.stroke).frame(height: 1)
             ZStack {
-                AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab.phase == .page ? tab.id : nil, kept: kept)
-                switch tab.phase {
-                case .page: EmptyView()
-                case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
-                case .failed: gone("The page did not load", tab)
-                case .crashed: gone("The page crashed", tab)
+                AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept)
+                if let tab {
+                    switch tab.phase {
+                    case .page: EmptyView()
+                    case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
+                    case .failed: gone("The page did not load", tab)
+                    case .crashed: gone("The page crashed", tab)
+                    }
+                } else {
+                    Text(Self.draftDetail).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).multilineTextAlignment(.center).padding(sz(16))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func tabButton(_ tab: AgentWebPages.Tab, front: Bool) -> some View {
+    /// `tab` nil: the draft's.
+    private func tabButton(_ title: String, _ tab: AgentWebPages.Tab?, front: Bool, select: @escaping () -> Void, close: @escaping () -> Void) -> some View {
         HStack(spacing: sz(4)) {
-            Button { pages.select(tab.id) } label: {
+            Button(action: select) {
                 HStack(spacing: sz(4)) {
-                    if tab.running > 0 { Image(systemName: "sparkles").foregroundStyle(Neon.blue).help(Self.usingText) }
-                    if tab.isStrict { Image(systemName: "lock.fill").help("Strict") }
-                    Text(verbatim: tab.title).lineLimit(1).truncationMode(.tail).frame(maxWidth: sz(150), alignment: .leading)
+                    if let tab, tab.running > 0 { Image(systemName: "sparkles").foregroundStyle(Neon.blue).help(Self.usingText) }
+                    if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict") }
+                    Text(verbatim: title).lineLimit(1).truncationMode(.tail).frame(maxWidth: sz(150), alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: tab.title))
+            .accessibilityLabel(Text(verbatim: title))
             .accessibilityAddTraits(front ? .isSelected : [])
-            closeButton(tab)
+            iconButton("xmark", "Close page", help: "Close this page", close)
         }
         .font(Neon.font(11, weight: front ? .semibold : .regular))
         .foregroundStyle(front ? Neon.textPrimary : Neon.textSecondary)
@@ -98,21 +127,68 @@ struct AgentWebPane: View {
         .overlay(alignment: .bottom) { if front { Rectangle().fill(Neon.blue).frame(height: sz(2)) } }
     }
 
-    /// Text only: the person cannot type an address.
-    private func line(_ tab: AgentWebPages.Tab, alone: Bool) -> some View {
+    private func iconButton(_ icon: String, _ label: String, help: String? = nil, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).font(Neon.font(11)).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .foregroundStyle(Neon.textSecondary)
+            .help(help ?? label)
+            .accessibilityLabel(label)
+    }
+
+    /// The Strict switch of a tab: none before the engine has the block.
+    static func strict(_ tab: AgentWebPages.Tab, _ pages: AgentWebPages) -> Binding<Bool>? {
+        tab.opensStrict.map { on in Binding(get: { on }, set: { pages.setStrict($0, for: tab.id) }) }
+    }
+
+    private func gone(_ what: String, _ tab: AgentWebPages.Tab) -> some View {
+        VStack(spacing: sz(10)) {
+            Text(what).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+            AgentPillButton(title: "Close Page", icon: "xmark", tint: Neon.textSecondary) { pages.close(tab.id) }
+        }
+    }
+}
+
+/// The line over the page. #2853: for a page of the person and for a draft, back, forward, reload (stop while it loads) and the
+/// address as a text field; for a page of an agent, the address as text. The address keeps `least` points: in a narrow pane the
+/// Strict switch and its note go first, then the blocked host, then the rest.
+struct AgentWebLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let pages: AgentWebPages
+    /// nil: the draft.
+    let tab: AgentWebPages.Tab?
+    let draft: AgentWebPages.Draft?
+    /// Said here only when the pane has no header.
+    let ended: Bool
+
+    static var least: CGFloat { sz(160) }
+
+    private enum Room { case all, noStrict, noBlocked }
+
+    var body: some View {
+        let field = tab == nil ? draft?.id : tab?.field
         HStack(spacing: sz(8)) {
-            if tab.isStrict { Image(systemName: "lock.fill").help("Strict").accessibilityLabel("Strict") }
-            Text(verbatim: tab.address).foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle)
-            if tab.isLoading { Text("Loading").lineLimit(1) }
-            if let blocked = tab.blocked { Text(verbatim: blocked).foregroundStyle(Neon.magenta).lineLimit(1).truncationMode(.middle) }
-            Spacer(minLength: 0)
-            if ended, !compact { Text(Self.endedText).lineLimit(1) }
-            if tab.running > 0 { Text(Self.usingText).foregroundStyle(Neon.blue).lineLimit(1) }
-            if let note = tab.strictNote { Text(note).lineLimit(1) }
-            if let strict = Self.strict(tab, pages) {
-                Toggle("Strict", isOn: strict).toggleStyle(.switch).controlSize(.mini).fixedSize().help(Self.strictHelp)
+            if let field {
+                buttons
+                lock
+                AgentWebAddressField(pages: pages, field: field, text: pages.shownAddress(field), asks: tab == nil ? draft?.asks ?? 0 : 0)
+                    .id(field)
+                    .frame(minWidth: Self.least, maxWidth: .infinity)
+                    .modifier(AgentPaneProbe(kind: "webAddress"))
+            } else {
+                lock
+                Text(verbatim: tab?.address ?? "").foregroundStyle(Neon.textPrimary).lineLimit(1).truncationMode(.middle)
+                    .frame(minWidth: Self.least, maxWidth: .infinity, alignment: .leading)
+                    .modifier(AgentPaneProbe(kind: "webAddress"))
             }
-            if alone { closeButton(tab) }   // no tab row, and the last pane of a layout cannot be closed
+            if let tab {
+                ViewThatFits(in: .horizontal) {
+                    rest(tab, .all)
+                    rest(tab, .noStrict)
+                    rest(tab, .noBlocked)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .layoutPriority(1)
+            }
         }
         .font(Neon.font(11))
         .foregroundStyle(Neon.textSecondary)
@@ -121,23 +197,44 @@ struct AgentWebPane: View {
         .modifier(AgentPaneProbe(kind: "webLine"))
     }
 
-    /// The Strict switch of a tab: none before the engine has the block.
-    static func strict(_ tab: AgentWebPages.Tab, _ pages: AgentWebPages) -> Binding<Bool>? {
-        tab.opensStrict.map { on in Binding(get: { on }, set: { pages.setStrict($0, for: tab.id) }) }
+    @ViewBuilder private var lock: some View {
+        if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict").accessibilityLabel("Strict") }
     }
 
-    private func closeButton(_ tab: AgentWebPages.Tab) -> some View {
-        Button { pages.close(tab.id) } label: { Image(systemName: "xmark").contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            .help("Close this page")
-            .accessibilityLabel("Close page")
-    }
-
-    private func gone(_ what: String, _ tab: AgentWebPages.Tab) -> some View {
-        VStack(spacing: sz(10)) {
-            Text(what).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-            AgentPillButton(title: "Close Page", icon: "xmark", tint: Neon.textSecondary) { pages.close(tab.id) }
+    @ViewBuilder private func rest(_ tab: AgentWebPages.Tab, _ room: Room) -> some View {
+        HStack(spacing: sz(8)) {
+            if tab.field == nil, tab.isLoading { Text("Loading").lineLimit(1) }
+            if room != .noBlocked, let blocked = tab.blocked {
+                Text(verbatim: blocked).foregroundStyle(Neon.magenta).lineLimit(1).truncationMode(.middle).frame(maxWidth: sz(180)).help(blocked)
+            }
+            if ended { Text(AgentWebPane.endedText).lineLimit(1) }
+            if tab.running > 0 { Text(AgentWebPane.usingText).foregroundStyle(Neon.blue).lineLimit(1) }
+            if room == .all {
+                if let note = tab.strictNote { Text(note).lineLimit(1) }
+                if let strict = AgentWebPane.strict(tab, pages) {
+                    Toggle("Strict", isOn: strict).toggleStyle(.switch).controlSize(.mini).fixedSize().help(AgentWebPane.strictHelp)
+                }
+            }
         }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        let id = tab?.id ?? ""
+        button("chevron.left", "Back", on: tab?.moves?.canGoBack == true) { pages.step(id, back: true) }
+        button("chevron.right", "Forward", on: tab?.moves?.canGoForward == true) { pages.step(id, back: false) }
+        if tab?.isLoading == true {
+            button("xmark", "Stop", on: true) { pages.stop(id) }
+        } else {
+            button("arrow.clockwise", "Reload", on: tab != nil) { pages.reload(id) }
+        }
+    }
+
+    private func button(_ icon: String, _ label: String, on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).frame(width: sz(16), height: sz(18)).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .disabled(!on).opacity(on ? 1 : 0.45)
+            .help(label)
+            .accessibilityLabel(label)
     }
 }
 

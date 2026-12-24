@@ -16,6 +16,16 @@ import ProsperWebBlock
     func setStrict(_ on: Bool, for id: String)
     func close(_ id: String)
     func closeAll()
+    // #2853: the person's own way to pages (WebPerson.swift).
+    func openForPerson(beside session: String, address: String) async -> WebPersonAnswer
+    func go(_ id: String, to address: String) async -> WebPersonAnswer
+    func reload(_ id: String) async -> WebPersonAnswer
+    @discardableResult func back(_ id: String) -> Bool
+    @discardableResult func forward(_ id: String) -> Bool
+    func stop(_ id: String)
+    func moves(of id: String) -> WebMoves?
+    func sharing(of id: String) -> WebSharing?
+    func fullAddress(of id: String) -> String?
 }
 
 /// The engine itself.
@@ -40,6 +50,15 @@ import ProsperWebBlock
     func setStrict(_ on: Bool, for id: String) { commands.setStrict(on, for: id) }
     func close(_ id: String) { blocks.close(id) }
     func closeAll() { blocks.closeAll() }
+    func openForPerson(beside session: String, address: String) async -> WebPersonAnswer { await commands.openForPerson(beside: session, address: address) }
+    func go(_ id: String, to address: String) async -> WebPersonAnswer { await commands.go(id, to: address) }
+    func reload(_ id: String) async -> WebPersonAnswer { await commands.reload(id) }
+    func back(_ id: String) -> Bool { commands.back(id) }
+    func forward(_ id: String) -> Bool { commands.forward(id) }
+    func stop(_ id: String) { commands.stop(id) }
+    func moves(of id: String) -> WebMoves? { commands.moves(of: id) }
+    func sharing(of id: String) -> WebSharing? { commands.sharing(of: id) }
+    func fullAddress(of id: String) -> String? { commands.fullAddress(of: id) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -68,12 +87,21 @@ import ProsperWebBlock
         var running = 0
         /// Which view it has: an open can make a new one.
         var view: ObjectIdentifier?
+        /// #2853: the person opened it: the id of its address field, the draft's before. nil: an agent did.
+        var field: UUID?
+        /// The person's opens, addresses and reloads that run on it.
+        var moving = 0
+        var moves: WebMoves?
+        /// How the person's last move ended, when there is something to tell; until the next one.
+        var said: String?
 
         var phase: Phase {
-            guard let state else { return running > 0 ? .loading : .failed }
+            guard let state else { return running > 0 || moving > 0 || moves?.isLoading == true ? .loading : .failed }
             return state.isCrashed ? .crashed : .page
         }
-        var isLoading: Bool { phase == .loading || phase == .page && state?.isLoading == true }
+        var isLoading: Bool { phase == .loading || moving > 0 || moves?.isLoading == true || phase == .page && state?.isLoading == true }
+        /// The line under the address.
+        var sentence: String? { said ?? (moves?.wouldResend == true ? AgentWebPages.resends : nil) }
         var isStrict: Bool { state?.isStrict == true }
         /// Said while the switch and the page on screen differ.
         var strictNote: String? {
@@ -96,7 +124,22 @@ import ProsperWebBlock
         var shown: Tab? { tabs.first { $0.id == front } }
     }
 
+    /// #2853: a new page of the person before its address: a tab without a block of the engine. In no command, and gone with the window.
+    struct Draft: Equatable {
+        let id = UUID()
+        var isFront = true
+        var said: String?
+        var asks = 0
+    }
+
     @Published private(set) var pages: [AgentSessionKey: Pages] = [:]
+    @Published private(set) var drafts: [AgentSessionKey: Draft] = [:]
+    /// What is typed in the drafts; not published, so a key draws nothing.
+    private var draftTexts: [UUID: String] = [:]
+    /// The field the person asked the keyboard for.
+    private var wants: UUID?
+    /// Around the person's open: `place` puts the page where this draft was.
+    @TaskLocal private static var persons: (field: UUID, asked: String)?
     /// The pane an open made and the panes that were there before, to put the layout back as it was.
     private var opened: [AgentSessionKey: (pane: AgentWindowModel.BesidePane, beside: Set<UUID>)] = [:]
     /// Their pages ended while the pane could not close: no window, or the New session form open in it.
@@ -126,20 +169,25 @@ import ProsperWebBlock
             if engine != nil { switched(on: false) }   // turned off by something else than the switch
             throw ControlError(Self.off, code: "unavailable")
         }
-        let engine = self.engine ?? makeEngine(self)
-        self.engine = engine
+        let engine = ready()
         endPagesOfNamesake(registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
         var url = "", id: String?
         if case .string(let s)? = args["url"] { url = WebAddress.origin(URL(string: s)) }
         if case .string(let s)? = args["block"] { id = s }
         let call = Call(asked: url)
-        // Another session's block is refused by the engine; nothing may show on it.
-        if let id, let key = key(of: id), key.name == registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) { begin(call, on: id) }
+        // Another session's block, or one the person has not shared, is refused by the engine; nothing may show on it.
+        if let id, engine.sharing(of: id) != .unshared, let key = key(of: id), key.name == registry.from?.trimmingCharacters(in: .whitespacesAndNewlines) { begin(call, on: id) }
         defer {
             if let id = call.id { change(id) { $0.running -= 1 } }
             refresh()
         }
         return try await Self.$call.withValue(call) { try await engine.run(command, registry, args) }
+    }
+
+    private func ready() -> any AgentWebEngine {
+        let engine = self.engine ?? makeEngine(self)
+        self.engine = engine
+        return engine
     }
 
     private func begin(_ call: Call, on id: String) {
@@ -166,6 +214,11 @@ import ProsperWebBlock
         var mine = pages[key] ?? Pages()
         if !mine.tabs.contains(where: { $0.id == id }) { mine.tabs.append(Tab(id: id)) }
         if mine.front == nil { mine.front = id }
+        if let (field, asked) = Self.persons, let i = mine.tabs.firstIndex(where: { $0.id == id }) {
+            (mine.tabs[i].field, mine.tabs[i].asked, mine.tabs[i].moving, mine.front) = (field, asked, 1, id)
+            if drafts[key]?.id == field { drafts[key] = nil }
+            draftTexts[field] = nil
+        }
         pages[key] = mine
         if let call = Self.call {
             change(id) { $0.asked = call.asked }
@@ -179,6 +232,7 @@ import ProsperWebBlock
         mine.tabs.remove(at: i)
         if mine.front == id { mine.front = mine.tabs.isEmpty ? nil : mine.tabs[min(i, mine.tabs.count - 1)].id }
         pages[key] = mine.tabs.isEmpty ? nil : mine   // before the pane goes: paneGone then finds nothing to end
+        if drafts[key] != nil { return }   // the person's draft keeps the pane
         if mine.tabs.isEmpty { closePane(key) }
     }
 
@@ -214,6 +268,9 @@ import ProsperWebBlock
     /// The window's model is new: once per window, before it is on screen.
     func attach(_ m: AgentWindowModel) {
         m.webPaneGone = { [weak self] in self?.paneGone($0) }
+        // #2853: the drafts went with their window, and so do the panes made for them.
+        late.formUnion(drafts.keys.filter { opened[$0] != nil && pages[$0] == nil })
+        clearDrafts()
         opened = [:]
         // Nobody was told of the panes that went with no window, or with layouts that could not be read.
         if let owners = m.layouts?.webOwners { for key in pages.keys where !owners.contains(key) { paneGone(key) } }
@@ -227,7 +284,7 @@ import ProsperWebBlock
     /// Those that still cannot close stay for the next time.
     private func closeLate(_ m: AgentWindowModel) {
         guard let owners = m.layouts?.webOwners else { return }
-        for key in late where pages[key] != nil || !owners.contains(key) || keys(m, { m.closeWebPane(of: key) }) { late.remove(key) }
+        for key in late where pages[key] != nil || drafts[key] != nil || !owners.contains(key) || keys(m, { m.closeWebPane(of: key) }) { late.remove(key) }
     }
 
     /// #2849: a pane that closes for any other reason than the person's own act gives the keyboard to no other pane.
@@ -239,6 +296,7 @@ import ProsperWebBlock
         let was = personCloses
         personCloses = ControlSessions.model()?.keysStay != true
         defer { personCloses = was }
+        if let draft = drafts.removeValue(forKey: key) { draftTexts[draft.id] = nil }
         guard let gone = pages.removeValue(forKey: key) else { return }
         for tab in gone.tabs { engine?.close(tab.id) }
     }
@@ -254,7 +312,174 @@ import ProsperWebBlock
 
     func select(_ id: String) {
         guard let key = key(of: id) else { return }
+        let keys = ControlSessions.model()?.webKeys, typed = keys?.typesAddress == true
+        if typed { keys?.leaveAddress() }   // the field goes with its tab
+        if drafts[key]?.isFront == true { drafts[key]?.isFront = false }
         pages[key]?.front = id
+        if typed { keys?.give() }
+    }
+
+    // MARK: the person's own pages (#2853)
+
+    nonisolated static let resends = "Going there would send a form again, so the page stays."
+    static let sessionOver = "The session does not run any more."
+
+    /// The person can open pages beside `key`: the switch is on and it runs on this Mac, the only one of its name (the engine
+    /// knows a session by its name).
+    func offers(_ key: AgentSessionKey) -> Bool { AgentPaneLayout.splitsEnabled && isOn() && live(key.name)?.key == key }
+
+    /// The draft of `key`, when it is what its pane shows.
+    func frontDraft(_ key: AgentSessionKey) -> Draft? { drafts[key].flatMap { $0.isFront || pages[key]?.shown == nil ? $0 : nil } }
+
+    /// The page in front of `key`'s pane; none behind a draft.
+    func front(_ key: AgentSessionKey) -> Tab? { frontDraft(key) == nil ? pages[key]?.shown : nil }
+
+    /// The globe, the menu item and the plus: a draft in front of the session's browser pane, which opens for it, and the
+    /// keyboard in its address. No place: `pane`, where the person clicked, says why.
+    func draft(for key: AgentSessionKey, in m: AgentWindowModel, from pane: UUID? = nil) {
+        guard offers(key) else { return }
+        let before = Set(m.layout.order)
+        switch m.openWebPane(of: key) {
+        case .failure(let why): return m.refuseWebPane(why.words, at: pane)
+        case .success(let made): if let made { opened[key] = (made, before) }
+        }
+        late.remove(key)
+        m.webKeys?.drop()   // before its page gets hidden: AppKit would hand the keyboard to the next key view
+        var draft = drafts[key] ?? Draft()
+        draft.isFront = true
+        drafts[key] = draft
+        if let web = m.layout.pane(showing: .web(dir: key.dir, name: key.name)) { m.focusPane(web) }
+        askDraft(key)
+    }
+
+    /// The person moved to the pane of a draft: the keyboard goes into its address. False: no draft is in front.
+    @discardableResult func askDraft(_ key: AgentSessionKey) -> Bool {
+        guard let draft = frontDraft(key) else { return false }
+        wants = draft.id
+        drafts[key]?.asks += 1
+        return true
+    }
+
+    /// Asked by the field once it is in a window: the person may have moved on meanwhile.
+    func takesKeys(_ field: UUID) -> Bool {
+        guard wants == field else { return false }
+        wants = nil
+        guard let m = ControlSessions.model(), m.newSession == nil, let key = m.webOwner(m.layout.focused) else { return false }
+        return frontDraft(key)?.id == field
+    }
+
+    /// The x of a draft.
+    func closeDraft(_ key: AgentSessionKey) {
+        guard let draft = drafts[key] else { return }
+        let was = personCloses, keys = ControlSessions.model()?.webKeys
+        personCloses = true
+        defer { personCloses = was }
+        let typed = keys?.typesAddress == true && frontDraft(key) != nil
+        if typed { keys?.leaveAddress() }
+        drafts[key] = nil
+        draftTexts[draft.id] = nil
+        if pages[key] == nil { if opened[key] != nil { closePane(key) } } else if typed { keys?.give() }
+    }
+
+    private func clearDrafts() { (drafts, draftTexts, wants) = ([:], [:], nil) }
+
+    private func tab(_ field: UUID) -> Tab? { pages.values.lazy.compactMap { $0.tabs.first { $0.field == field } }.first }
+
+    func typed(_ text: String, in field: UUID) { if drafts.values.contains(where: { $0.id == field }) { draftTexts[field] = text } }
+
+    /// The field while nobody types in it.
+    func shownAddress(_ field: UUID) -> String { tab(field)?.address ?? draftTexts[field] ?? "" }
+
+    /// The field while the person types: with path and query, which nothing else may show.
+    func wholeAddress(_ field: UUID) -> String { tab(field).flatMap { engine?.fullAddress(of: $0.id) } ?? shownAddress(field) }
+
+    /// Escape.
+    func escape(_ field: UUID) {
+        if let key = drafts.first(where: { $0.value.id == field })?.key { closeDraft(key) } else { leave(field) }
+    }
+
+    /// Tab, and Escape in the address of a page: the page gets the keyboard. A draft has none to give it to.
+    func leave(_ field: UUID) {
+        guard tab(field) != nil else { return }
+        let keys = ControlSessions.model()?.webKeys
+        keys?.leaveAddress()
+        keys?.give()
+    }
+
+    /// Return. `stays`: the keyboard is still in the field and the text is the one sent; only then the loaded page gets it.
+    func submit(_ text: String, in field: UUID, stays: @escaping @MainActor () -> Bool = { false }) {
+        if !isOn() { return switched(on: false) }   // turned off by something else than the switch
+        if let id = tab(field)?.id { return move(id, stays) { await $0.go(id, to: text) } }
+        guard let key = drafts.first(where: { $0.value.id == field })?.key else { return }
+        say(nil, in: field)
+        guard live(key.name)?.key == key else { return say(Self.sessionOver, in: field) }
+        endPagesOfNamesake(key.name)
+        let engine = ready()
+        let asked = if case .address(let whole) = WebTyped(text) { WebAddress.origin(URL(string: whole)) } else { "" }
+        Task {
+            guard drafts[key]?.id == field else { return }   // closed in the same moment, or a second Return: the first one placed the page
+            let answer = await Self.$persons.withValue((field, asked)) { await engine.openForPerson(beside: key.name, address: text) }
+            ended(answer, in: field, hadPage: false, stays)
+        }
+    }
+
+    func reload(_ id: String) { move(id, { false }) { await $0.reload(id) } }
+
+    func step(_ id: String, back: Bool) {
+        guard let engine, let field = pageField(id) else { return }
+        say(nil, in: field)
+        if back { engine.back(id) } else { engine.forward(id) }
+        refresh()
+    }
+
+    func stop(_ id: String) {
+        engine?.stop(id)
+        refresh()
+    }
+
+    private func pageField(_ id: String) -> UUID? { key(of: id).flatMap { pages[$0]?.tabs.first { $0.id == id }?.field } }
+
+    private func move(_ id: String, _ stays: @escaping @MainActor () -> Bool, _ run: @escaping @MainActor (any AgentWebEngine) async -> WebPersonAnswer) {
+        guard let engine, let field = pageField(id), let was = tab(field) else { return }
+        say(nil, in: field)
+        change(id) { $0.moving += 1 }
+        Task {
+            let answer = await run(engine)
+            ended(answer, in: field, hadPage: was.phase == .page, stays)
+        }
+    }
+
+    private func ended(_ answer: WebPersonAnswer, in field: UUID, hadPage: Bool, _ stays: @MainActor () -> Bool) {
+        if let id = tab(field)?.id { change(id) { $0.moving -= 1 } }
+        refresh()
+        switch answer {
+        case .loaded: if stays() { leave(field) }
+        case .failed(_, let reason): say(Self.failed(tab(field)?.asked ?? "", reason, hadPage: hadPage), in: field)
+        case .refused(let why): say(Self.sentence(why), in: field)
+        case .notShown(let reason): say(AgentWindowModel.BesideRefusal(rawValue: reason)?.words ?? Self.sentence(reason), in: field)
+        case .over: break
+        }
+    }
+
+    /// `address` without the path: the line can be read by others than the person.
+    static func failed(_ address: String, _ reason: String, hadPage: Bool) -> String {
+        "\(address.isEmpty ? "The page" : OutsideText.shown(address, max: 200)) did not load (\(OutsideText.shown(reason, max: 200)))."
+            + (hadPage ? " The page before it, its history and its sign-ins are closed." : "") + " Reload tries the address again."
+    }
+
+    /// The engine's few words.
+    static func sentence(_ why: String) -> String {
+        let text = OutsideText.shown(why, max: 300)
+        return text.prefix(1).uppercased() + text.dropFirst() + "."
+    }
+
+    private func say(_ text: String?, in field: UUID) {
+        if let tab = tab(field) {
+            if tab.said != text { change(tab.id) { $0.said = text } }
+        } else if let key = drafts.first(where: { $0.value.id == field })?.key {
+            if drafts[key]?.said != text { drafts[key]?.said = text }
+        } else { return }
+        if let text { RecorderView.announce(text) }
     }
 
     /// The Strict switch. It counts from the next open; the session's new pages follow it, its other open ones do not.
@@ -277,7 +502,9 @@ import ProsperWebBlock
 
     /// The switch in Settings. Off ends every page and closes every browser pane, also one without pages.
     func switched(on: Bool) {
+        ControlSessions.model()?.objectWillChange.send()   // the globe and its menu item come or go
         if on { return }
+        clearDrafts()
         let engine = self.engine, m = ControlSessions.model()
         self.engine = nil
         (pages, opened, late) = ([:], [:], [])
@@ -291,16 +518,24 @@ import ProsperWebBlock
 
     /// The engine tells of no change, so the pane asks while it is on screen (AgentWebPageView), and every command at its end.
     func refresh() {
-        var now = pages
+        var now = pages, resent = false
         for key in now.keys {
             for i in now[key]?.tabs.indices ?? 0..<0 {
                 guard let id = now[key]?.tabs[i].id else { continue }
+                let loaded = now[key]?.tabs[i].state?.isLoading == true
                 now[key]?.tabs[i].state = engine?.state(of: id)
                 now[key]?.tabs[i].opensStrict = engine?.opensStrict(id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
+                guard let was = now[key]?.tabs[i], was.field != nil else { continue }
+                let moves = engine?.moves(of: id), asked = WebAddress.origin(URL(string: engine?.fullAddress(of: id) ?? ""))
+                now[key]?.tabs[i].moves = moves
+                if !asked.isEmpty { now[key]?.tabs[i].asked = asked }
+                if was.moving == 0, was.state?.isLoading == true, !loaded { now[key]?.tabs[i].said = nil }   // the page went on by itself
+                if moves?.wouldResend == true, was.moves?.wouldResend != true { resent = true }
             }
         }
         if now != pages { pages = now }
+        if resent { RecorderView.announce(Self.resends) }
     }
 
     private func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }
@@ -309,5 +544,20 @@ import ProsperWebBlock
         guard let key = key(of: id), let i = pages[key]?.tabs.firstIndex(where: { $0.id == id }), var tab = pages[key]?.tabs[i] else { return }
         body(&tab)
         pages[key]?.tabs[i] = tab
+    }
+}
+
+extension AgentWindowModel.BesideRefusal {
+    /// #2853: for the person, who asked for a browser pane.
+    var words: String {
+        switch self {
+        case .splitsOff, .windowClosed: "A browser pane cannot open now."
+        case .formOpen: "Close the New session form first, then open the browser pane."
+        case .zoomed: "A zoomed pane has no room beside it. Unzoom it first, then open the browser pane."
+        case .besideNotShown: "The session is not on screen, so its browser pane has no place."
+        case .paneCap: PaneRefusal.cap.notice ?? ""
+        case .noRoom: PaneRefusal.noRoom.notice ?? ""
+        case .layoutCap: PaneRefusal.layoutCap.notice ?? ""
+        }
     }
 }
