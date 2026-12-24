@@ -89,18 +89,22 @@ struct AgentWebPane: View {
                     .modifier(AgentPaneProbe(kind: "webSaid"))
             }
             Rectangle().fill(Neon.stroke).frame(height: 1)
-            ZStack {
-                AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept)
-                if let tab {
-                    switch tab.phase {
-                    case .page: EmptyView()
-                    case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
-                    case .failed: gone("The page did not load", tab)
-                    case .crashed: gone("The page crashed", tab)
+            AgentWebAskStack {
+                ZStack {
+                    AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept)
+                    if let tab {
+                        switch tab.phase {
+                        case .page: EmptyView()
+                        case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
+                        case .failed: gone("The page did not load", tab)
+                        case .crashed: gone("The page crashed", tab)
+                        }
+                    } else {
+                        Text(Self.draftDetail).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).multilineTextAlignment(.center).padding(sz(16))
                     }
-                } else {
-                    Text(Self.draftDetail).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).multilineTextAlignment(.center).padding(sz(16))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let tab, let ask = pages.asks[tab.id], ask.isOpen { AgentWebAskBar(pages: pages, tab: tab, ask: ask).id(tab.id) }   // #2879
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -237,6 +241,8 @@ struct AgentWebLine: View {
                     Color.clear.frame(width: 0, height: 0)
                 }
                 .layoutPriority(1)
+                button("text.bubble", AgentWebAsk.help, on: tab.phase == .page) { pages.ask(tab.id) }   // #2879: never gives way
+                    .modifier(AgentPaneProbe(kind: "webAskButton"))
             }
         }
         .font(Neon.font(11))

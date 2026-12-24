@@ -27,6 +27,9 @@ import ProsperWebBlock
     func sharing(of id: String) -> WebSharing?
     func setShared(_ on: Bool, for id: String)
     func fullAddress(of id: String) -> String?
+    // #2879: what the person took from a page.
+    func selection(of id: String) async -> WebSelectionAnswer
+    @discardableResult func offer(_ pick: WebPick) -> Bool
 }
 
 /// The engine itself.
@@ -61,6 +64,8 @@ import ProsperWebBlock
     func sharing(of id: String) -> WebSharing? { commands.sharing(of: id) }
     func setShared(_ on: Bool, for id: String) { commands.setShared(on, for: id) }
     func fullAddress(of id: String) -> String? { commands.fullAddress(of: id) }
+    func selection(of id: String) async -> WebSelectionAnswer { await commands.selection(of: id) }
+    func offer(_ pick: WebPick) -> Bool { commands.offer(pick) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -143,12 +148,16 @@ import ProsperWebBlock
         var asks = 0
     }
 
-    @Published private(set) var pages: [AgentSessionKey: Pages] = [:]
+    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks() } }
     @Published private(set) var drafts: [AgentSessionKey: Draft] = [:]
     /// What is typed in the drafts; not published, so a key draws nothing.
     private var draftTexts: [UUID: String] = [:]
     /// The field the person asked the keyboard for.
     private var wants: UUID?
+    /// #2879: the bars under the pages, by block, their words, and the one asked the keyboard for (AgentWebAsk.swift).
+    @Published var asks: [String: AgentWebAsk] = [:]
+    var askTexts: [String: String] = [:]
+    var askWants: String?
     /// Around the person's open: `place` puts the page where this draft was.
     @TaskLocal private static var persons: (field: UUID, asked: String)?
     /// The pane an open made and the panes that were there before, to put the layout back as it was.
@@ -163,6 +172,10 @@ import ProsperWebBlock
     // The rows replace these.
     var listedDirs: @MainActor () -> [String] = { AgentIslandController.shared.listedDirs }
     var isOn: @MainActor () -> Bool = { EngineSettings.current.agentBrowserPane }
+    var agentsControl: @MainActor () -> Bool = { EngineSettings.current.agentControlEnabled }
+    /// #2879: how the words go out. nil: Send is off and says so. AgentWebAsk.through() is the way, once SessionTalkCard takes
+    /// words with blanks at the end as they are (it trims them, and what the person wrote goes unchanged).
+    var askSender: AgentWebAsk.Sender?
     var makeEngine: @MainActor (any WebBlockHost) -> any AgentWebEngine = { AgentWebBlocks(WebBlocks(host: EngineHost.current), host: $0) }
 
     // MARK: the commands
@@ -269,7 +282,7 @@ import ProsperWebBlock
         for (other, mine) in pages where other.name == name && other != key { mine.tabs.forEach { end($0.id) } }
     }
 
-    private func live(_ name: String) -> AgentSession? {
+    func live(_ name: String) -> AgentSession? {
         let hits = (try? ControlSessions.store())?.sessions.filter { $0.name == name } ?? []
         return hits.count == 1 ? hits.first : nil
     }
@@ -323,8 +336,9 @@ import ProsperWebBlock
 
     func select(_ id: String) {
         guard let key = key(of: id) else { return }
-        let keys = ControlSessions.model()?.webKeys, typed = keys?.typesAddress == true
-        if typed { keys?.leaveAddress() }   // the field goes with its tab
+        let keys = ControlSessions.model()?.webKeys, typed = keys?.typesAddress == true || keys?.typedAsk != nil
+        if typed { keys?.leaveAddress(); keys?.leaveAsk() }   // the field goes with its tab
+        askWants = nil
         if drafts[key]?.isFront == true { drafts[key]?.isFront = false }
         pages[key]?.front = id
         if typed { keys?.give() }
@@ -525,6 +539,7 @@ import ProsperWebBlock
 
     /// #2862: Share with Claude and Stop Sharing, for a page the person opened. Off ends what an agent runs on it (the engine).
     func share(_ on: Bool, for id: String) {
+        if asks[id]?.didShare == true { asks[id]?.didShare = false }   // #2879: now it is the person's choice
         engine?.setShared(on, for: id)
         refresh()
     }
@@ -541,8 +556,8 @@ import ProsperWebBlock
     func close(_ id: String) {
         personCloses = true
         defer { personCloses = false }
-        let keys = ControlSessions.model()?.webKeys, typed = pageField(id).map { $0 == keys?.typedAddress } == true
-        if typed { keys?.leaveAddress() }
+        let keys = ControlSessions.model()?.webKeys, typed = pageField(id).map { $0 == keys?.typedAddress } == true || keys?.typedAsk == id
+        if typed { keys?.leaveAddress(); keys?.leaveAsk() }
         end(id)
         if typed { keys?.give() }
     }
@@ -588,10 +603,11 @@ import ProsperWebBlock
             }
         }
         if now != pages { pages = now }
+        refreshAsks()
         if resent { RecorderView.announce(Self.resends) }
     }
 
-    private func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }
+    func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }
 
     private func change(_ id: String, _ body: (inout Tab) -> Void) {
         guard let key = key(of: id), let i = pages[key]?.tabs.firstIndex(where: { $0.id == id }), var tab = pages[key]?.tabs[i] else { return }

@@ -2951,7 +2951,7 @@ final class AgentWindowModel: ObservableObject {
 
     /// #2861: that field is one of the X-ray drawer, which is the focused pane's: not a name, the find bar or a page's address.
     private var typesInDrawer: Bool {
-        guard typesInPaneField, !typingName, XrayPanels.shared.open[layout.focused] != nil, webKeys?.typesAddress != true else { return false }
+        guard typesInPaneField, !typingName, XrayPanels.shared.open[layout.focused] != nil, webKeys?.typesAddress != true, webKeys?.typedAsk == nil else { return false }
         return (webKeys?.typedField?.delegate as? NSTextField)?.placeholderString != AgentTerminalFindBar.placeholder
     }
 
@@ -3359,6 +3359,7 @@ final class AgentWindowModel: ObservableObject {
         if let p = layout.pane(showing: t) { return shownPanes.contains(p) ? .success(nil) : .failure(.noRoom) }
         guard let host = other else { return .failure(.besideNotShown) }
         if byAgent, secondPaneEndsTyping { return .failure(.fieldOpen) }
+        if byAgent, typesInPaneField, webKeys?.typedAsk != nil { return .failure(.fieldOpen) }   // #2879: the bar under a page
         switch layout.beside(host, target: t, minimum: paneMinimum, in: CGRect(origin: .zero, size: paneArea.size)) {
         case .failure(.cap): return .failure(.paneCap)
         case .failure: return .failure(.noRoom)   // the pane exists and the target is in none: only the room is left

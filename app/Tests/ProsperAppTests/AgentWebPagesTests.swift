@@ -54,6 +54,9 @@ import XCTest
     func sharing(of id: String) -> WebSharing? { states[id].map { _ in .agents } }
     func setShared(_ on: Bool, for id: String) {}
     func fullAddress(of id: String) -> String? { nil }
+    // #2879: AgentWebAskTests'.
+    func selection(of id: String) async -> WebSelectionAnswer { .none }
+    func offer(_ pick: WebPick) -> Bool { false }
 }
 
 /// #2791: Claude's pages in the browser pane: the switch, the tabs, every way a page and the pane end. The app rows run on a

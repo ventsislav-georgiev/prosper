@@ -1250,6 +1250,9 @@ final class AgentsNSWindow: NSWindow {
         if focusClick.take(event.type, focusing: focusing) { return }   // 7.6: the first click only focuses
         // #2148: a row's or a pane header's left drag past the slop starts its AppKit drag (the drag event is taken).
         if let src = Self.rowDrag(event, pending: &rowDragPending, in: self) { src.begin(event, hints: model?.dragHints); return }
+        // #2879: the page has the keyboard after "Sent.", and Escape closes that bar.
+        if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty, pageHasKeys,
+           !WebInput.isAgents(event), let model, AgentWebPages.shared.endsSentAsk(in: model) { return }
         let routed = model.map { m in
             Self.route(event, responder: responderKind, sidebarFocused: sidebarFocused, terminalMode: m.paneHasTerminal,
                        renaming: m.typingName, form: m.newSession != nil)

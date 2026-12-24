@@ -471,7 +471,7 @@ import XCTest
             }
             print("#2853 widths, the person's page \(field != nil): address \(widths.map { "\(Int($0)):\(Int(address[$0] ?? -1))" }.joined(separator: " ")), Strict from \(strict.first ?? -1)")
             for width in widths { XCTAssertGreaterThanOrEqual(address[width] ?? 0, AgentWebLine.least, "\(width)") }
-            XCTAssertLessThanOrEqual(strict.first ?? 900, 360)
+            XCTAssertLessThanOrEqual(strict.first ?? 900, 380)   // #2879: 360 before the Ask button, which never gives way
             XCTAssertEqual(strict, widths.filter { $0 >= strict.first ?? 0 }, "no gap")
         }
     }

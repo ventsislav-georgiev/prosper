@@ -33,6 +33,18 @@ Claude does not see a page you open: it is not in `web.list`, and no command rea
 - **Stop Sharing**, in the same places, hides it again. A command that runs on it ends.
 - Only that page is shared. A new page is not, and nothing is remembered.
 
+### Ask about something on a page
+
+Select text on a page and press the speech bubble at the end of the line over it. A bar opens under the page, on your pages and on Claude's:
+
+- **The box** shows all that goes along: the text, the link it lies in, and the title and address of the page. It is a copy from the moment you asked, so it stays the same when the page changes. A long text is cut to its first 2,000 characters, and the box says so.
+- **Return** sends your words to the session of this pane, Shift-Return makes a new line, and Escape closes the bar. Your words and the pick stay with the tab until you send them or close the page.
+- **Pick Again** takes what is selected now.
+- **Sending shares the page** with Claude when it is not shared yet, and the bar says so before. When surely nothing was sent, the page is hidden again. When that is not sure, it stays shared, and the bar tells you.
+- When the message cannot go out, the bar says why, for example that a prompt waits for your answer. Prosper does not try again by itself.
+
+Text in a password field is never taken.
+
 ## What you see
 
 - Each session has one browser pane. Each page in it is a tab. A new page does not come to the front by itself unless it is the first one.

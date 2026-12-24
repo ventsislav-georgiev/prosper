@@ -1,0 +1,30 @@
+{
+  "entry": 2879,
+  "filter": "AgentWebAskTests",
+  "mutants": [
+    {"name": "m1_the_keyboard_moves_before_the_page_is_asked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "        asks[id] = ask\n        Task { [weak self] in\n", "new": "        asks[id] = ask\n        openAsk(id, turn)\n        Task { [weak self] in\n",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheStatesWithReturnAndEscape", "note": "a page that clears its selection on blur would have none"},
+    {"name": "m2_the_share_stays_after_a_refusal", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "            if didShare { engine?.setShared(false, for: id) }\n", "new": "            _ = didShare\n",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheShareIsTakenBackOnlyAfterASureRefusal", "note": "Claude would see a page nothing was asked about"},
+    {"name": "m3_the_persons_own_share_is_taken_back", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "        if asks[id]?.didShare == true { asks[id]?.didShare = false }", "new": "        ",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheShareIsTakenBackOnlyAfterASureRefusal", "note": "a refusal would undo what the person chose meanwhile"},
+    {"name": "m4_an_unsure_result_counts_as_sure", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "        case .failed: .unsure(row.text)", "new": "        case .failed: .nothing(row.text)",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheWordsGoThroughTheRunnerInOneCall", "note": "text left in the composer would name a page that is hidden"},
+    {"name": "m5_the_box_leaves_the_link_out", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "(\"Link\", pick.link ?? \"\")", "new": "(\"Link\", \"\")",
+     "expect": "killed", "filter": "AgentWebAskTests/testTheBoxShowsAllThatTheAgentGets", "note": "the agent would get what the person did not see"},
+    {"name": "m6_an_agents_page_takes_the_room", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": "        if byAgent, typesInPaneField, webKeys?.typedAsk != nil { return .failure(.fieldOpen) }", "new": "        ",
+     "expect": "killed", "filter": "AgentWebAskTests/testNoAgentMovesTheFieldAway", "note": "a pane would open while the person types in the bar"},
+    {"name": "m7_send_does_not_read_the_control_switch", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "        guard agentsControl() else { return AgentWebAsk.controlOff }\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testWhySendIsOff", "note": "Claude would be asked about a pick it cannot read"},
+    {"name": "m8_the_keys_after_a_closed_page_are_not_quiet", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebAsk.swift",
+     "old": "            if !personCloses { keys.terminalWent() }\n", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testThePageCrashesOrClosesUnderTheBar", "note": "what the person types on could reach something else"}
+  ]
+}
