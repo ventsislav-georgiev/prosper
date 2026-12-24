@@ -8,7 +8,7 @@ import ProsperEngineKernel
 /// in typing. It holds the words of sessions, so it is never logged, and goes when the launcher closes.
 struct SessionTalkPage: Equatable, Sendable {
 
-    /// What Enter or a click on a row does. No row sends or stops anything.
+    /// What Enter or a click on a row does. No row sends or stops anything: a card does (SessionTalkDesk).
     enum Act: Equatable, Sendable {
         case open(AgentSessionKey)                      // its row in Agent Sessions
         case order(SessionTalkPhrase.Order)             // this reading was meant
@@ -42,8 +42,10 @@ struct SessionTalkPage: Equatable, Sendable {
     /// Lines under the summary that are no rows.
     var notes: [String] = []
     var footer: String?
-    /// A message or a stop as it was understood. #2885 makes its SessionTalkCard from it, in SessionTalkOrderView's place.
+    /// A message or a stop as it was understood.
     var order: SessionTalkPhrase.Order?
+    /// What of it can be sent (#2885); nil when there is nobody to get it. Only SessionTalkDesk sends it.
+    var card: SessionTalkCard?
     /// The first row is selected. Never in a list to pick from: Enter must not choose who is meant.
     var selectsFirst = false
     /// The sentence was "open NAME" and this is the one.
@@ -55,7 +57,8 @@ struct SessionTalkPage: Equatable, Sendable {
 
     var rows: [Row] { sections.flatMap(\.rows) }
 
-    static let laterText = "Sending from here comes later"
+    static let nobodyText = "No Claude or Codex session to talk to"
+    static let noWordsText = "No words to send"
     static let notUnderstoodText = "I did not understand"
     static let examples = ["What waits on me", "What is running", "What failed"]
 
@@ -66,10 +69,12 @@ struct SessionTalkPage: Equatable, Sendable {
         make(text, heard: [], picked: nil, runner, now)
     }
 
-    /// The same text and picks over the sessions as they are now.
+    /// The same text and picks over the sessions as they are now. A card for the same ones stays that card.
     @MainActor
     func again(runner: SessionTalkRunner, now: TimeInterval = Date().timeIntervalSince1970) -> SessionTalkPage {
-        Self.make(text, heard: heard, picked: picked, runner, now)
+        var next = Self.make(text, heard: heard, picked: picked, runner, now)
+        next.card = next.card?.continuing(card)
+        return next
     }
 
     /// The page after a pick; self for a row that is no pick.
@@ -95,11 +100,11 @@ struct SessionTalkPage: Equatable, Sendable {
         var page: SessionTalkPage
         switch SessionTalkPhrase.read(text, names: names + live) {
         case .answer(let question): page = Self.page(runner.answer(question, now: now), text)
-        case .order(let order): page = Self.page(once(order), text, sessions, now)
+        case .order(let order): page = Self.page(once(order), text, sessions, runner, now)
         case .pick(let all):
             let orders = all.map(once)
             if let picked, orders.contains(picked) {
-                page = Self.page(picked, text, sessions, now)
+                page = Self.page(picked, text, sessions, runner, now)
             } else {
                 page = SessionTalkPage(text: text, summary: "Which one do you mean?",
                                        sections: [Section(rows: orders.map { row($0, sessions, now) })])
@@ -125,12 +130,16 @@ struct SessionTalkPage: Equatable, Sendable {
         }, footer: answer.footer, selectsFirst: true)
     }
 
-    private static func page(_ order: SessionTalkPhrase.Order, _ text: String, _ sessions: [AgentSession], _ now: TimeInterval) -> SessionTalkPage {
+    @MainActor
+    private static func page(_ order: SessionTalkPhrase.Order, _ text: String, _ sessions: [AgentSession],
+                             _ runner: SessionTalkRunner, _ now: TimeInterval) -> SessionTalkPage {
         if case .open(let key) = order, let s = sessions.first(where: { $0.key == key }) {
             return SessionTalkPage(text: text, summary: "Open in Agent Sessions",
                                    sections: [Section(rows: [row(.open(key), s, now)])], selectsFirst: true, opens: key)
         }
-        return SessionTalkPage(text: text, summary: said(order, sessions), notes: [laterText], order: order)
+        let card = runner.card(order, text: text)
+        let why = SessionTalkAnswer.sessions(sessions).isEmpty ? nobodyText : noWordsText
+        return SessionTalkPage(text: text, summary: said(order, sessions), notes: card == nil ? [why] : [], order: order, card: card)
     }
 
     static func title(_ kind: SessionTalkAnswer.Kind) -> String {

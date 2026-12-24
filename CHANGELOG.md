@@ -23,6 +23,9 @@ tag from the now-released section and put it on the new top draft.
 - The launcher has a Sessions mode: type "s " and see which agent sessions wait for you, which failed and which finished.
   Enter opens the selected one in Agent Sessions. You can also ask "what is running" or say "open" and a name. An
   extension or quicklink that already uses "s " keeps it. (#2884)
+- In that mode you can also send a message to your sessions or stop them: "tell dobby to ...", "tell all to ...", "stop
+  dobby". A card shows who gets it and the exact words; several sessions, "all" and every stop ask once more, with Cancel
+  selected. Then each session's result shows as dch reports it. (#2885)
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
   moves the drawer and loses your text; Claude is told to try again later. (#2876)
 - `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)

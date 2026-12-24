@@ -6,7 +6,7 @@ import ProsperEngineKernel
 /// #2874: one card on its way: a row for each of its sessions, in dch's words. It lives as long as its calls do, whether
 /// or not a view still shows it.
 @MainActor
-final class SessionTalkRun: ObservableObject {
+final class SessionTalkRun: ObservableObject, Identifiable {
 
     enum State: Equatable, Sendable {
         case running
@@ -32,7 +32,7 @@ final class SessionTalkRun: ObservableObject {
     static let goneText = "Ended, nothing sent"
     static let changedText = "Changed since you asked, nothing sent"
 
-    fileprivate init(rows: [Row]) { self.rows = rows }
+    init(rows: [Row]) { self.rows = rows }
 
     fileprivate func set(_ key: AgentSessionKey, _ change: (inout Row) -> Void) {
         guard let i = rows.firstIndex(where: { $0.key == key }) else { return }
@@ -54,10 +54,10 @@ final class SessionTalkRun: ObservableObject {
     }
 
     /// The call ended: each of its names by its last result.
-    fileprivate func done(_ r: DchActionResult, dir: String, names: [String], _ verb: AgentIsland.Verb) {
+    func done(_ r: DchActionResult, dir: String, names: [String], _ verb: AgentIsland.Verb) {
         for name in names {
             set(AgentSessionKey(dir: dir, name: name)) { row in
-                if AgentIsland.killedHere(r, name) {   // the person's End cut through this Stop
+                if verb == .stop, AgentIsland.killedHere(r, name) {   // the person's End cut through this Stop; a Message it cut did not arrive
                     (row.state, row.text, row.reason, row.detail) = (.ok, AgentIsland.killedText, nil, nil)
                 } else if let o = r.json.last(where: { $0.name == name && $0.isFinal }) {
                     Self.apply(o, verb, to: &row)
@@ -109,6 +109,12 @@ final class SessionTalkRunner {
         return SessionTalkAnswer.make(question, sessions: sessions, now: now)
     }
 
+    /// The card of an order over the sessions now; who can be stopped is the island's own rule. nil: nobody, or the island is off.
+    func card(_ order: SessionTalkPhrase.Order, text: String) -> SessionTalkCard? {
+        guard let store = controller().store, let sessions else { return nil }
+        return SessionTalkCard(order, sessions: sessions, text: text, canStop: { store.canStop($0) })
+    }
+
     /// `confirmed`: the person took the second step.
     func send(_ card: SessionTalkCard, confirmed: Bool = false) -> Answer {
         guard !sent.contains(card.id) else { return .already }
@@ -126,13 +132,20 @@ final class SessionTalkRunner {
 
         let checked = card.check(now: now)
         let running = verb == .stop ? AgentIsland.stoppingText : AgentIsland.sendingText
+        func whyNot(_ t: SessionTalkCard.Target) -> String? {
+            if let left = checked.left.first(where: { $0.target.key == t.key }) {
+                return left.why == .gone ? SessionTalkRun.goneText : SessionTalkRun.changedText
+            }
+            if !AgentIsland.passable(t.name) { return SessionTalkCard.Note.dashed.text }
+            // Asked again: a card can be made without the store's rule.
+            if verb == .stop, let s = now.first(where: { $0.key == t.key }), !store.canStop(s) { return SessionTalkCard.Note.old.text }
+            return nil
+        }
         let run = SessionTalkRun(rows: card.targets.map { t in
-            let left = checked.left.first { $0.target.key == t.key }
-            let not = left.map { $0.why == .gone ? SessionTalkRun.goneText : SessionTalkRun.changedText }
-                ?? (AgentIsland.passable(t.name) ? nil : SessionTalkCard.Note.dashed.text)
+            let not = whyNot(t)
             return .init(key: t.key, title: t.label, state: not == nil ? .running : .notSent, text: not ?? running)
         })
-        let byDir = Dictionary(grouping: checked.same.filter { AgentIsland.passable($0.name) }.map(\.key), by: \.dir)
+        let byDir = Dictionary(grouping: checked.same.filter { whyNot($0) == nil }.map(\.key), by: \.dir)
         for (dir, keys) in byDir.sorted(by: { $0.key < $1.key }) {
             // A dch shim's say takes one name (DchShimBackend.actArgs), as in the island's Message all.
             for job in store.shim != nil && verb == .message ? keys.map({ [$0] }) : [keys] {

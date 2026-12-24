@@ -14,13 +14,14 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     enum Step: Equatable, Sendable { case send, ask }
 
     enum Note: Equatable, Sendable {
-        case queued, waits, dashed
+        case queued, waits, dashed, old
 
         var text: String {
             switch self {
             case .queued: "will be queued"
             case .waits: "waits for your answer; dch will not type over it"
             case .dashed: "not sent: its name starts with \u{201C}-\u{201D}, which dch reads as an option"
+            case .old: "not stopped: its dch is too old, restart this session first"
             }
         }
     }
@@ -42,20 +43,24 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
     struct Left: Equatable, Sendable { let target: Target, why: Why }
 
     /// One card is sent once (SessionTalkRunner). A card made again is another card.
-    let id: UUID
+    private(set) var id: UUID
     /// The field's text the card was made from.
     let source: String
     let action: Action
     let targets: [Target]
     /// Named, but no longer a session that can be spoken to.
     let missing: [AgentSessionKey]
+    /// Meant by a stop, but their dch cannot stop them (AgentIslandStore.canStop), each with the note that says so.
+    let unable: [Target]
     /// Why this one cannot go out to anybody; nil when it can.
     let refusal: String?
     /// One Enter sends a message to one session; several, "all" and every stop are asked again.
     let next: Step
 
     /// nil: nobody is left to get it, no visible word, or an order that sends nothing (open).
-    init?(_ order: SessionTalkPhrase.Order, sessions all: [AgentSession], text: String, id: UUID = UUID()) {
+    /// `canStop`: the island's own rule; SessionTalkRunner.card gives the store's, which knows a dch shim too.
+    init?(_ order: SessionTalkPhrase.Order, sessions all: [AgentSession], text: String, id: UUID = UUID(),
+          canStop: (AgentSession) -> Bool = AgentIsland.canStop) {
         let said: SessionTalkPhrase.Targets
         switch order {
         case .open: return nil
@@ -75,14 +80,18 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
         }
         guard !found.isEmpty else { return nil }
         let stop = action == .stop
-        targets = found.map { s in
-            let note: Note? = !AgentIsland.passable(s.name) ? .dashed : s.state == .blocked ? .waits
+        func target(_ s: AgentSession, able: Bool) -> Target {
+            let note: Note? = !able ? .old : !AgentIsland.passable(s.name) ? .dashed : s.state == .blocked ? .waits
                 : s.state == .working && !stop ? .queued : nil
             return Target(key: s.key, title: s.title, folder: OutsideText.shown(s.cwd, max: SessionTalkAnswer.maxText), state: s.state, note: note, claudeSessionID: s.claudeSessionID)
         }
+        targets = found.filter { !stop || canStop($0) }.map { target($0, able: true) }
+        unable = found.filter { stop && !canStop($0) }.map { target($0, able: false) }
         let one = said != .all && found.count + missing.count == 1
         next = one && !stop ? .send : .ask
-        if case .message(let words) = action {
+        if targets.allSatisfy({ $0.note == .dashed }) {
+            refusal = targets.isEmpty ? Self.unableText : Self.dashedText
+        } else if case .message(let words) = action {
             // The island's own two limits on what it gives to dch. dch refuses "!" with --all; "all" as names would pass it.
             refusal = words.utf8.count > AgentIsland.messageCap ? AgentIsland.messageTooLongText
                 : words.hasPrefix("!") && !one ? AgentIsland.messageShellGroupText : nil
@@ -92,7 +101,37 @@ struct SessionTalkCard: Equatable, Identifiable, Sendable {
         (self.id, source) = (id, text)
     }
 
+    static let unableText = "Nothing to stop here"
+    static let dashedText = "Nobody here can get it"
+
+    /// Those that go to dch when it is sent.
+    var reached: [Target] { targets.filter { $0.note != .dashed } }
+
+    /// "Send to dobby", "Stop 5 sessions".
+    var headline: String { (action == .stop ? "Stop " : "Send to ") + (reached.count == 1 ? reached.map(\.label).joined() : Self.count(reached.count)) }
+
+    /// The second step's question, always with the number.
+    var question: String {
+        let n = reached.count, who = Self.count(n) + (n == 1 ? ", " + reached.map(\.label).joined() : "")
+        return action == .stop ? "Stop \(who)? \(n == 1 ? "It ends" : "They end"); History can resume \(n == 1 ? "it" : "them")." : "Send to \(who)?"
+    }
+
+    private static func count(_ n: Int) -> String { "\(n) session\(n == 1 ? "" : "s")" }
+
+    /// The same words for the same conversations as `old`: it is then that card with newer states, not another one.
+    /// Anybody more, fewer or changed makes it another card, which the person has to see first.
+    func continuing(_ old: SessionTalkCard?) -> SessionTalkCard {
+        func who(_ all: [Target]) -> [[String?]] { all.map { [$0.key.dir, $0.key.name, $0.title, $0.claudeSessionID] } }
+        guard let old, old.source == source, old.action == action, old.next == next, old.refusal == refusal, old.missing == missing,
+              who(old.targets) == who(targets), who(old.unable) == who(unable) else { return self }
+        var same = self
+        same.id = old.id
+        return same
+    }
+
     /// The card's sessions against the list now: those still the same, and those left out with why. Nobody is added.
+    /// Another conversation is known by Claude's session id. dch gives none for Codex, nor when its agent started, so a new
+    /// Codex session under the same name and title is NOT noticed here: it gets the words.
     func check(now all: [AgentSession]) -> (same: [Target], left: [Left]) {
         var same: [Target] = [], left: [Left] = []
         for t in targets {

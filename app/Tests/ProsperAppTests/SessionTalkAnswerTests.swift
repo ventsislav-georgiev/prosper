@@ -15,8 +15,8 @@ final class SessionTalkAnswerTests: XCTestCase {
     static func session(_ name: String, _ state: AgentState = .idle, dir: String = "/tmp/dch-test", title: String = "",
                         agent: String? = "claude", id: String? = nil, ago: TimeInterval = 360, reason: String? = nil,
                         status: Status? = nil, questions: Int? = nil, fresh: Bool = true, block: DchListRow.Block? = nil,
-                        cwd: String = "/Users/example/api") -> AgentSession {
-        AgentSession(key: AgentSessionKey(dir: dir, name: name), alias: title, activity: now - ago, state: state, agents: 0,
+                        cwd: String = "/Users/example/api", version: String = "1.299.1") -> AgentSession {
+        AgentSession(key: AgentSessionKey(dir: dir, name: name), alias: title, activity: now - ago, state: state, agents: 0, version: version,
                      claudeSessionID: id, cwd: cwd, fresh: fresh, block: block, stateReason: reason, programStatus: status,
                      agent: agent, questions: questions)
     }

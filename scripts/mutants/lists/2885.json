@@ -1,0 +1,30 @@
+{
+  "entry": 2885,
+  "filter": "SessionTalkSendTests",
+  "mutants": [
+    {"name": "m1_enter_counts_at_once", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "shown.id == card.id, uptime() - shown.at >= Self.settle else", "new": "shown.id == card.id else",
+     "expect": "killed", "filter": "SessionTalkSendTests/testEnterSendsAMessageToOneOnce", "note": "an Enter meant for what stood there before would send"},
+    {"name": "m2_enter_confirms_the_second_step", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "// Cancel is the selected one\n            back()\n            return false", "new": "\n            return send(card, confirmed: true, runner)",
+     "expect": "killed", "filter": "SessionTalkSendTests/testSeveralAllAndEveryStopAreAskedAndCancelIsSelected", "note": "two Enters would stop everything"},
+    {"name": "m3_somebody_is_added_unseen", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkCard.swift",
+     "old": "who(old.targets) == who(targets), ", "new": "",
+     "expect": "killed", "filter": "SessionTalkSendTests/testSomebodyNewMeansANewCardFirst", "note": "a session that started meanwhile would get the words"},
+    {"name": "m4_a_sent_card_stays", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "        clearLoadingNow()\n        outcome = nil\n        selectedIndex = -1\n", "new": "        clearLoadingNow()\n        selectedIndex = -1\n",
+     "expect": "killed", "filter": "SessionTalkSendTests/testEnterSendsAMessageToOneOnce", "note": "the card would stand there as if it had not gone out"},
+    {"name": "m5_an_ended_sessions_message_reads_ok", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": "if verb == .stop, AgentIsland.killedHere(r, name)", "new": "if AgentIsland.killedHere(r, name)",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAKilledSessionsMessageIsNeverEndedOk", "note": "dch said skipped, the person would read ok"},
+    {"name": "m6_the_runner_does_not_ask_canStop", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkRunner.swift",
+     "old": ", !store.canStop(s) {", "new": ", s.version == \"none\" {",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAnOldDchIsNotStoppedAndTheCardSaysWhy", "note": "a 1.23 master records the stop as a crash"},
+    {"name": "m7_a_held_return_counts", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "if e.isARepeat, e.keyCode == 36", "new": "if e.keyCode == 0, e.keyCode == 36",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAReturnFromAHeldKeyDoesNothingInThisMode", "note": "holding Enter would go through the steps"},
+    {"name": "m8_the_same_text_from_another_mode_is_dropped", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "if next != text || token != self.requestToken || activeMode != self.mode {", "new": "if next != text {",
+     "expect": "killed", "filter": "SessionTalkSendTests/testTheSameTextFromAnotherModeIsReadAgain", "note": "\"s s\" would show nothing and load on"}
+  ]
+}

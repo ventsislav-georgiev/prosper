@@ -4,6 +4,7 @@ import ProsperClipboard
 import ProsperDCH
 import ProsperLauncher
 import AppKit
+import Combine
 import ProsperEngineKernel
 import ProsperCore
 import SwiftUI
@@ -807,7 +808,11 @@ final class RunnerModel: ObservableObject {
     /// prior partial result stays on screen instead of flashing back to the
     /// spinner while the handler re-reads the pipeline snapshot.
     private var keepOutcomeOnce = false
+    /// #2885: the Sessions mode's card, its second step, and the runs of dch.
+    let talk = SessionTalkDesk()
+    private var talkMoves: AnyCancellable?
     init() {
+        talkMoves = talk.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         // Staged translate: each pipeline milestone re-invokes the locked
         // handler, which returns the newest snapshot (primary first, then the
         // enriched alternatives).
@@ -844,6 +849,7 @@ final class RunnerModel: ObservableObject {
         debounceWorkItem?.cancel()
         requestToken &+= 1
         pendingText = nil
+        talk.left()
     }
 
     /// Leaves the current locked mode back to the universal launcher (bound to
@@ -856,6 +862,7 @@ final class RunnerModel: ObservableObject {
         debounceWorkItem?.cancel()
         requestToken &+= 1
         pendingText = nil
+        talk.left()
     }
 
     /// Latched spinner transitions. `loading == true` arms a delayed show (only
@@ -950,6 +957,7 @@ final class RunnerModel: ObservableObject {
 
         debounceWorkItem?.cancel()
         selectedIndex = mode.isSessions ? -1 : 0   // #2884: the page is of older words now
+        if mode.isSessions { talk.textChanged() }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         // A locked *view* extension (e.g. `ql `) runs even with an empty query so it
         // can list all of its entries. Quicklinks/quickdirs are manifest-declared
@@ -1026,12 +1034,14 @@ final class RunnerModel: ObservableObject {
             // (stale) result instead of flashing it before the real one.
             if let next = self.pendingText {
                 self.pendingText = nil
-                if next != text { self.runQuery(next); return }
+                // #2885 (QA q2094): the same text too when this run was for another mode ("s", then "s s"): its result is dropped.
+                if next != text || token != self.requestToken || activeMode != self.mode { self.runQuery(next); return }
             }
             guard token == self.requestToken else { return } // ignore stale
             self.setLoading(false)
             self.outcome = result
             if case .sessions(let page) = result {
+                self.talk.saw(page.card)
                 self.selectFirst(of: page)
                 self.followSessions()
             } else {
@@ -1065,6 +1075,7 @@ final class RunnerModel: ObservableObject {
         }
         let next = page.after(act, runner: talk)
         outcome = .sessions(next)
+        self.talk.saw(next.card)
         selectFirst(of: next)
         return next.opens
     }
@@ -1080,8 +1091,33 @@ final class RunnerModel: ObservableObject {
         let rows = page.rows
         let held = rows.indices.contains(selectedIndex) ? rows[selectedIndex].act : nil
         outcome = .sessions(next)
+        self.talk.saw(next.card)
         selectedIndex = held.flatMap { act in next.rows.firstIndex { $0.act == act } } ?? -1
         return true
+    }
+
+    /// #2885: a key or a click for the card on screen; false when there is none. It counts only while the field says what the
+    /// card was made from, and for the sessions as they are now: did they move, the person sees the new card first.
+    @discardableResult
+    func cardAct(_ press: SessionTalkDesk.Press) -> Bool {
+        guard mode.isSessions, case .sessions(let page) = outcome, page.card != nil else { return false }
+        guard let drawn = sessionsPage?.card else { return true }
+        refreshSessions()
+        guard let card = sessionsPage?.card, card.id == drawn.id,
+              talk.take(press, card, runner: CommandRouter.sessionTalk) else { return true }
+        // It went out: nothing makes a card of this text again until the person types.
+        debounceWorkItem?.cancel()
+        requestToken &+= 1
+        pendingText = nil
+        clearLoadingNow()
+        outcome = nil
+        selectedIndex = -1
+        return true
+    }
+
+    /// #2885: "Open" at a result; nil when that session is gone.
+    func resultOpens(_ key: AgentSessionKey) -> AgentSessionKey? {
+        CommandRouter.sessionTalk.sessions?.contains { $0.key == key } == true ? key : nil
     }
 
     private var following: Task<Void, Never>?
@@ -1667,7 +1703,16 @@ struct RunnerView: View {
             )
 
             // ── Result list or loading (empty input → single line, nothing here)
-            if model.showSpinner && model.outcome == nil {
+            if model.mode.isSessions, sessionsDrawn != nil || !model.talk.runs.isEmpty {
+                NeonDivider()
+                SessionTalkView(page: sessionsDrawn, desk: model.talk, selected: model.selectedIndex,
+                                activate: { act in activateSession(act) }, press: { model.cardAct($0) },
+                                open: { key in if let key = model.resultOpens(key) { onOpenSession(key) } })
+                if let page = sessionsDrawn, !page.rows.isEmpty {
+                    NeonDivider()
+                    actionBar(outcome: .sessions(page))
+                }
+            } else if model.showSpinner && model.outcome == nil {
                 NeonDivider()
                 // #2206: the result area has nothing yet: the hand trace loader, not the system spinner.
                 RunnerResultLoader()
@@ -1677,13 +1722,6 @@ struct RunnerView: View {
                 if !rows.isEmpty {
                     NeonDivider()
                     actionBar(outcome: model.outcome!)
-                }
-            } else if case .sessions(let page) = model.outcome {
-                NeonDivider()
-                SessionTalkView(page: page, selected: model.selectedIndex) { act in activateSession(act) }
-                if !page.rows.isEmpty {
-                    NeonDivider()
-                    actionBar(outcome: .sessions(page))
                 }
             } else if let outcome = model.outcome {
                 NeonDivider()
@@ -1725,19 +1763,7 @@ struct RunnerView: View {
         }
         .background(
             RunnerKeyHandling(
-                onCancel: {
-                    // Esc in a locked mode, or with any typed text, first clears the
-                    // field and drops back to the universal launcher (Raycast-style)
-                    // — it does NOT close the runner. Only a second Esc, on an empty
-                    // universal field, dismisses the panel.
-                    if model.mode != .universal || !model.input.isEmpty {
-                        model.input = ""
-                        model.exitMode()
-                        model.inputChanged()
-                    } else {
-                        onCancel()
-                    }
-                },
+                onCancel: { escape() },
                 onCommit: { commitSelected() },
                 onDeleteWhenEmpty: {
                     // Backspace on an empty field leaves the locked mode back to
@@ -1754,7 +1780,7 @@ struct RunnerView: View {
                 // Row-action accelerators (the ⌘K menu lists them all). ⌘⏎ runs the
                 // selected row's secondary action (Reveal), ⌥⏎ the tertiary, ⌘Y
                 // Quick Look. ⌘K itself stays a native SwiftUI Menu (ActionMenuButton).
-                onSecondary: { performActionAtOffset(1) },
+                onSecondary: { commandReturn() },
                 onTertiary: { performActionAtOffset(2) },
                 onQuickLook: { quickLookSelected() },
                 // ⌘1… (or ⌃, per Preferences) — activate the Nth VISIBLE result,
@@ -1762,7 +1788,8 @@ struct RunnerView: View {
                 // clipboard history), not an absolute row index.
                 onNumber: { position in
                     activateQuickSelect(position: position)
-                }
+                },
+                dropsHeldReturn: { model.mode.isSessions }
             )
         )
     }
@@ -2035,7 +2062,30 @@ struct RunnerView: View {
 
     // MARK: - Helpers
 
+    /// #2884/#2885: the Sessions mode's page.
+    private var sessionsDrawn: SessionTalkPage? { if case .sessions(let page) = model.outcome { page } else { nil } }
+
+    /// Esc: a card's second step first goes back to the card (#2885). In a locked mode, or with any typed text, it clears
+    /// the field and drops back to the universal launcher (Raycast-style), it does NOT close the runner. Only a second Esc,
+    /// on an empty universal field, dismisses the panel.
+    func escape() {
+        if model.mode.isSessions, model.talk.back() { return }
+        if model.mode != .universal || !model.input.isEmpty {
+            model.input = ""
+            model.exitMode()
+            model.inputChanged()
+        } else {
+            onCancel()
+        }
+    }
+
+    /// ⌘⏎: the second step's Send or Stop in the Sessions mode, else the selected row's secondary action.
+    func commandReturn() {
+        if model.mode.isSessions { model.cardAct(.commandEnter) } else { performActionAtOffset(1) }
+    }
+
     func commitSelected() {
+        if model.cardAct(.enter) { return }   // #2885: a card takes Enter, whatever comes of it
         if let row = selectedRow {
             activateRow(row)
             return
@@ -3040,6 +3090,8 @@ struct RunnerKeyHandling: NSViewRepresentable {
     let onQuickLook: () -> Void
     /// ⌘1…⌘5 — activate the result at this 0-based index.
     let onNumber: (Int) -> Void
+    /// #2885: true where a Return that comes from holding the key does nothing (the Sessions mode, where it could send).
+    var dropsHeldReturn: () -> Bool = { false }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -3064,7 +3116,7 @@ struct RunnerKeyHandling: NSViewRepresentable {
         .init(cancel: onCancel, commit: onCommit,
               deleteWhenEmpty: onDeleteWhenEmpty, clear: onClear,
               secondary: onSecondary, tertiary: onTertiary, quickLook: onQuickLook,
-              number: onNumber)
+              number: onNumber, dropsHeldReturn: dropsHeldReturn)
     }
 
     /// @MainActor: every caller is main — SwiftUI's representable hooks, and the
@@ -3079,6 +3131,7 @@ struct RunnerKeyHandling: NSViewRepresentable {
             let tertiary: () -> Void
             let quickLook: () -> Void
             let number: (Int) -> Void
+            var dropsHeldReturn: () -> Bool = { false }
         }
         var handlers: Handlers?
         weak var window: NSWindow?
@@ -3131,6 +3184,7 @@ struct RunnerKeyHandling: NSViewRepresentable {
                let idx = QuickSelect.slot(forKeyCode: e.keyCode) {
                 h.number(idx); return nil
             }
+            if e.isARepeat, e.keyCode == 36 || e.keyCode == 76, h.dropsHeldReturn() { return nil }   // #2885
             // Row-action accelerators (Alfred/Raycast file actions). ⌘⏎ / ⌥⏎ run
             // the selected row's secondary / tertiary action; ⌘Y Quick Looks it.
             // Consumed so they never edit the field. (⌘K — the full actions menu —

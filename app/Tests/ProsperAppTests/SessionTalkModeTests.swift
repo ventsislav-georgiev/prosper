@@ -67,6 +67,8 @@ final class SessionTalkModeTests: XCTestCase {
         rp.onScreen = { _ in }
         rp.offScreen = { _ in seen.closed += 1 }
         rp.showSession = { seen.opened.append($0) }
+        rp.model.talk.uptime = { 0 }   // a card never settles here: SessionTalkSendTests sends
+        rp.model.talk.announce = { _ in }
         rp.model.enterCommandMode(ModeTrigger.sessions.mode)
         type(text, rp.model)
         settle { self.shownPage(rp.model)?.text == text }
@@ -287,9 +289,9 @@ final class SessionTalkModeTests: XCTestCase {
                              ("tell all to rest", "Tell all sessions: \u{201C}rest\u{201D}"), ("stop api and web", "Stop api, web")] {
             let l = launcher(text), p = shownPage(l.panel.model)
             XCTAssertEqual(p?.summary, says)
-            XCTAssertEqual(p?.notes, ["Sending from here comes later"])
+            XCTAssertEqual(p?.notes, [])
             XCTAssertEqual(p?.rows.count, 0)
-            XCTAssertTrue(p?.order != nil)
+            XCTAssertTrue(p?.order != nil && p?.card != nil)
             l.panel.view.commitSelected()
             XCTAssertEqual(l.closed(), 0, "Enter does nothing")
         }
@@ -427,7 +429,7 @@ final class SessionTalkModeTests: XCTestCase {
             controller.store?.sessions = (0..<n).map { s("s\($0)", .blocked, reason: "Which?") }
             let p = page("")
             XCTAssertEqual(p.rows.count, n)
-            let host = NSHostingView(rootView: SessionTalkView(page: p, selected: 0, activate: { _ in })
+            let host = NSHostingView(rootView: SessionTalkView(page: p, desk: SessionTalkDesk(), selected: 0, activate: { _ in }, press: { _ in }, open: { _ in })
                 .frame(width: 600).fixedSize(horizontal: false, vertical: true))
             return host.fittingSize.height
         }
@@ -441,7 +443,7 @@ final class SessionTalkModeTests: XCTestCase {
     func testTheModesOwnFilesLogAndCopyNothing() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/SessionTalk", isDirectory: true)
-        for file in ["SessionTalkPage.swift", "SessionTalkView.swift"] {
+        for file in ["SessionTalkPage.swift", "SessionTalkView.swift", "SessionTalkCardView.swift"] {
             let text = try String(contentsOf: dir.appendingPathComponent(file), encoding: .utf8)
             for word in ["Log.", "Logger", "print(", "NSLog", "Perf.", "Pasteboard", "UserDefaults", "Link(", "textSelection", ".send("] {
                 XCTAssertFalse(text.contains(word), "\(file): \(word)")

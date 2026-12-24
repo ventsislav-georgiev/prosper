@@ -1,25 +1,33 @@
+import ProsperDCH
 import SwiftUI
 
 /// #2884: the Sessions mode's result area in the launcher. Everything a session says is drawn as plain text on one line:
 /// `Text(verbatim:)`, so nothing in it becomes a link or markdown.
 struct SessionTalkView: View {
-    let page: SessionTalkPage
+    /// nil right after a card went out: only its results are there (#2885).
+    let page: SessionTalkPage?
+    @ObservedObject var desk: SessionTalkDesk
     /// Index into `page.rows`; under 0: none.
     let selected: Int
     let activate: (SessionTalkPage.Act) -> Void
+    let press: (SessionTalkDesk.Press) -> Void
+    let open: (AgentSessionKey) -> Void
 
     /// As the launcher's other lists.
     static var maxListHeight: CGFloat { sz(360) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if page.order != nil {
-                SessionTalkOrderView(page: page)
-            } else {
-                summary
-                if !page.rows.isEmpty { list }
+            ForEach(desk.runs) { SessionTalkRunView(run: $0, open: open) }
+            if let page {
+                if let card = page.card {
+                    SessionTalkCardView(card: card, asking: desk.asking == card.id, refused: desk.refused, press: press)
+                } else {
+                    summary(page)
+                    if !page.rows.isEmpty { list(page) }
+                }
+                if let footer = page.footer { line(footer).padding(.bottom, sz(8)) }
             }
-            if let footer = page.footer { line(footer).padding(.bottom, sz(8)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, sz(8))
@@ -27,7 +35,7 @@ struct SessionTalkView: View {
         .accessibilityLabel("Sessions")
     }
 
-    private var summary: some View {
+    private func summary(_ page: SessionTalkPage) -> some View {
         VStack(alignment: .leading, spacing: sz(4)) {
             Text(verbatim: page.summary)
                 .font(Neon.font(14, weight: .semibold))
@@ -49,11 +57,11 @@ struct SessionTalkView: View {
             .padding(.horizontal, sz(18))
     }
 
-    private var list: some View {
+    private func list(_ page: SessionTalkPage) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: sz(2)) {
-                    ForEach(Array(numbered.enumerated()), id: \.offset) { _, section in
+                    ForEach(Array(numbered(page).enumerated()), id: \.offset) { _, section in
                         if let title = section.title {
                             Text(verbatim: title)
                                 .font(Neon.font(11, weight: .bold))
@@ -83,33 +91,12 @@ struct SessionTalkView: View {
     private struct Numbered { let title: String?; let rows: [(index: Int, row: SessionTalkPage.Row)] }
 
     /// The sections with each row's index in `page.rows`.
-    private var numbered: [Numbered] {
+    private func numbered(_ page: SessionTalkPage) -> [Numbered] {
         var next = 0
         return page.sections.map { section in
             defer { next += section.rows.count }
             return Numbered(title: section.title, rows: section.rows.enumerated().map { (next + $0.offset, $0.element) })
         }
-    }
-}
-
-/// A message or a stop as it was understood. It sends nothing and has nothing to press.
-/// #2885: SessionTalkCard's view, with its second step, takes this view's place (`page.order` is what it is made from).
-struct SessionTalkOrderView: View {
-    let page: SessionTalkPage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: sz(4)) {
-            Text(verbatim: page.summary)
-                .font(Neon.font(14, weight: .semibold))
-                .foregroundColor(Neon.textPrimary)
-                .lineLimit(2)
-            ForEach(page.notes, id: \.self) { note in
-                Text(verbatim: note).font(Neon.font(12)).foregroundColor(Neon.textSecondary)
-            }
-        }
-        .padding(.horizontal, sz(18))
-        .padding(.bottom, sz(10))
-        .accessibilityElement(children: .combine)
     }
 }
 
