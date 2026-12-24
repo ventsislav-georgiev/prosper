@@ -220,7 +220,8 @@ final class AgentMapMotionTests: XCTestCase {
     }
 
     private func hosted(_ m: AgentMapModel) -> (NSWindow, NSView) {
-        let (win, host) = AXTreeSupport.hosted(AgentMapView(map: m, pick: { _ in }, close: {}), CGSize(width: 700, height: 600))
+        let (win, host) = AXTreeSupport.hosted(AgentMapView(map: m, pick: { _ in }, close: {})
+            .environment(\._accessibilityReduceMotion, false), CGSize(width: 700, height: 600))   // not this Mac's: a test runner can have it on
         addTeardownBlock { @MainActor in m.close(); win.contentView = nil; win.close() }
         return (win, host)
     }
