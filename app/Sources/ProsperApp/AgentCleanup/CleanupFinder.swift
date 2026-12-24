@@ -3,8 +3,8 @@ import Foundation
 import os
 
 /// #2907 (#2901, piece C1): looks for what agents left behind: git work copies and two kinds of build folders. IT ONLY
-/// READS, and it proves nothing about use: an empty `kept` means "nothing seen here speaks against it", never "unused"
-/// (that is piece C2). The caller hands in the start folders; nothing here asks the sessions, and no folder is walked
+/// READS, and it proves nothing about use: "offered" means "nothing seen here speaks against it", never "unused" (that is
+/// piece C2). Only `CleanupFinder.judge` says "offered". The caller hands in the start folders; nothing here asks the sessions, and no folder is walked
 /// to find a repository.
 
 /// Why something is left out, or why a start folder was not searched.
@@ -18,6 +18,10 @@ enum CleanupKept: Hashable, Sendable {
     case locked(String), notMutual, halfDone(String), noCommit, commitsOnNoBranch
     /// So many commits are named by nothing but the log of this copy, which goes with it.
     case commitsInLogOnly(Int)
+    /// Refs only this copy has (refs/worktree and the like).
+    case ownRefs(CleanupNames)
+    /// core.worktree: git's answers here are about that other folder.
+    case answersFor(String)
     case holdsRepository(String), holdsItem(String), submodules(CleanupNames)
     case changed(CleanupNames), untracked(CleanupNames), ignored(CleanupNames), hidden(CleanupNames)
     case marksMissing([String]), notIgnored, trackedInside, insideBuildFolder
@@ -51,7 +55,25 @@ struct CleanupItem: Equatable, Sendable {
     var seen: CleanupSeen?
     var branch: String?
     var commit: String?
-    var kept: [CleanupKept] = []
+    /// Empty is no answer yet: git does not name every repository or unreadable folder inside. `judge` has the last word.
+    var keptSoFar: [CleanupKept] = []
+}
+
+/// An item with its finished measure, made by `CleanupFinder.judge` alone, so nothing is offered that was not walked.
+/// Use: show `CleanupFound.items` at once, with their reasons so far and the size still open; then `judge` them one by
+/// one, off main, and put each answer in its row. Only a row whose answer says `offered` gets a way to act.
+struct CleanupJudged: Equatable, Sendable {
+    let item: CleanupItem
+    /// nil: it was kept before, so it was not walked.
+    let measure: CleanupFinder.Measure?
+    let kept: [CleanupKept]
+    var offered: Bool { kept.isEmpty }
+
+    fileprivate init(_ item: CleanupItem, _ measure: CleanupFinder.Measure?, _ kept: [CleanupKept]) {
+        self.item = item
+        self.measure = measure
+        self.kept = kept
+    }
 }
 
 struct CleanupFound: Equatable, Sendable {
@@ -178,7 +200,7 @@ struct CleanupFinder: Sendable {
         let known = repositories.flatMap { $0.copies.compactMap(\.path) }
         var looked: Set<String> = []
         for r in repositories {
-            var offered: [String: [String]] = [:]   // top folder: its build folders with nothing against them
+            var clear: [String: [String]] = [:]   // top folder: its build folders with nothing against them so far
             var notes: [String: CleanupKept] = [:]   // top folder: why not every package in it was looked at
             for top in r.tops where looked.insert(top).inserted {
                 guard Self.realPath(top).map({ Self.same($0, top) }) == true, never(top) == nil,
@@ -190,12 +212,12 @@ struct CleanupFinder: Sendable {
                     guard let item = await look(p, in: top, r, reals, known) else { continue }
                     if Task.isCancelled { found.stopped = true; return found }
                     found.items.append(item)
-                    if item.kept.isEmpty { offered[top, default: []].append(String(item.path.dropFirst(top.count + 1))) }
+                    if item.keptSoFar.isEmpty { clear[top, default: []].append(String(item.path.dropFirst(top.count + 1))) }
                 }
             }
             for (i, c) in r.copies.enumerated() {
-                var item = await look(c, main: i == 0, r, reals, known, offered: c.path.flatMap { offered[$0] } ?? [])
-                if let note = c.path.flatMap({ notes[$0] }) { item.kept.append(note) }
+                var item = await look(c, main: i == 0, r, reals, known, clear: c.path.flatMap { clear[$0] } ?? [])
+                if let note = c.path.flatMap({ notes[$0] }), !item.keptSoFar.contains(note) { item.keptSoFar.append(note) }
                 if Task.isCancelled { found.stopped = true; return found }
                 found.items.append(item)
             }
@@ -207,11 +229,20 @@ struct CleanupFinder: Sendable {
 
     /// The top itself, then beside every manifest git tracks. No folder is walked. The second value says what is missing.
     private func places(in top: String, _ r: Repository) async -> ([CleanupPlace], CleanupKept?) {
+        if let why = await elsewhere(top, r) { return ([], why) }
         guard case .ok(let d) = await r.git.ask(.manifests, in: top), let all = CleanupPlace.parse(d)
         else { return (CleanupPlace.top, .cannotTell("the list of packages could not be read by git")) }
         var seen = Set(CleanupPlace.top)   // a conflict lists one file up to three times
         let below = all.prefix(Self.mostManifests).filter { seen.insert($0).inserted }
         return (CleanupPlace.top + below, all.count > Self.mostManifests ? .tooManyManifests(all.count) : nil)
+    }
+
+    /// nil: git, run in this top folder, answers about this folder. A copy's own core.worktree can send it to another.
+    private func elsewhere(_ top: String, _ r: Repository) async -> CleanupKept? {
+        guard case .ok(let d) = await r.git.ask(.topFolder, in: top), d.last == 10,
+              let s = String(bytes: d.dropLast(), encoding: .utf8), let real = Self.realPath(s)
+        else { return .cannotTell("git did not say which folder it answers for") }
+        return Self.same(real, top) ? nil : .answersFor(real)
     }
 
     /// Adds the repository around `real`, or says why it cannot be searched.
@@ -235,17 +266,11 @@ struct CleanupFinder: Sendable {
             if !all[i].tops.contains(top) { all[i].tops.append(top) }
             return nil
         }
-        let filters: Data
-        switch await git.ask(.filters, in: real) {
-        case .ok(let d): filters = d
-        case .no: filters = Data()
-        case .failed(let why): return .cannotTell(why)
-        }
         guard case .ok(let d) = await git.ask(.workCopies, in: real), let copies = CleanupCopy.parse(d)
         else { return .cannotTell("git's list of work copies could not be read") }
         var tops = [top]
         for c in copies where !c.bare { if let p = c.path, !tops.contains(p) { tops.append(p) } }
-        all.append(Repository(common: common, git: git.withoutFilters(filters), copies: copies, tops: tops))
+        all.append(Repository(common: common, git: git, copies: copies, tops: tops))
         return nil
     }
 
@@ -297,10 +322,10 @@ struct CleanupFinder: Sendable {
     }
 
     /// The last word on an item: the folder is still the one the answers are about.
-    private func settled(_ item: CleanupItem) -> CleanupItem {
-        guard let seen = item.seen, let st = Self.info(item.path), st.st_dev == seen.disk, st.st_ino == seen.file else {
+    private static func settled(_ item: CleanupItem) -> CleanupItem {
+        guard let seen = item.seen, let st = info(item.path), st.st_dev == seen.disk, st.st_ino == seen.file else {
             var i = item
-            i.kept.append(.cannotTell("it changed during the look"))
+            i.keptSoFar.append(.cannotTell("it changed during the look"))
             return i
         }
         return item
@@ -310,96 +335,124 @@ struct CleanupFinder: Sendable {
     private func look(_ at: CleanupPlace, in top: String, _ r: Repository, _ starts: [String], _ known: [String]) async -> CleanupItem? {
         let b = at.build
         guard let folder = at.folder, let inside = CleanupInside(folder.isEmpty ? b.rawValue : folder + "/" + b.rawValue) else {
-            return CleanupItem(kind: .build(b), path: top + "/" + at.shown + "/" + b.rawValue, repository: r.common, kept: [.unreadableName])
+            return CleanupItem(kind: .build(b), path: top + "/" + at.shown + "/" + b.rawValue, repository: r.common, keptSoFar: [.unreadableName])
         }
         let path = top + "/" + inside.path, beside = (path as NSString).deletingLastPathComponent
         if Self.info(path) == nil, errno == ENOENT || errno == ENOTDIR { return nil }
         var item = CleanupItem(kind: .build(b), path: path, repository: r.common)
         let p = place(path, r, starts, known)
         item.seen = p.seen
-        item.kept = p.kept
+        item.keptSoFar = p.kept
         if p.end { return item }
         if folder.split(separator: "/").contains(where: { CleanupBuild(rawValue: String($0)) != nil }) {
-            item.kept.append(.insideBuildFolder)
+            item.keptSoFar.append(.insideBuildFolder)
             return item
         }
         let missing = ([beside + "/" + b.manifest] + b.marks.map { path + "/" + $0 }).filter { !Self.isFile($0) }
         guard missing.isEmpty else {
-            item.kept.append(.marksMissing(missing.map { ($0 as NSString).lastPathComponent }))
+            item.keptSoFar.append(.marksMissing(missing.map { ($0 as NSString).lastPathComponent }))
+            return item
+        }
+        // Process passes the path on in decomposed form. Where git's list has the other form (core.precomposeUnicode decides
+        // what git makes of it), git answers "ignored, nothing tracked" for a folder that holds tracked files.
+        guard inside.path.utf8.allSatisfy({ $0 < 0x80 }) else {
+            item.keptSoFar.append(.cannotTell("git may know this folder by another form of its name"))
             return item
         }
         switch await r.git.ask(.ignored(inside), in: top) {
         case .ok: break
-        case .no: item.kept.append(.notIgnored)
-        case .failed(let why): item.kept.append(.cannotTell(why))
+        case .no: item.keptSoFar.append(.notIgnored)
+        case .failed(let why): item.keptSoFar.append(.cannotTell(why))
         }
         switch await r.git.ask(.tracked(inside), in: top) {
-        case .ok(let d): if !d.isEmpty { item.kept.append(.trackedInside) }
-        case .no: item.kept.append(.cannotTell("git gave no answer"))
-        case .failed(let why): item.kept.append(.cannotTell(why))
+        case .ok(let d): if !d.isEmpty { item.keptSoFar.append(.trackedInside) }
+        case .no: item.keptSoFar.append(.cannotTell("git gave no answer"))
+        case .failed(let why): item.keptSoFar.append(.cannotTell(why))
         }
-        return settled(item)
+        return Self.settled(item)
     }
 
     /// Work git has begun here and not ended, by the files it keeps meanwhile. `git worktree`'s own check misses these.
     static let halfDone = ["index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply",
                            "BISECT_LOG", "sequencer"]
 
+    /// Nothing there, or a folder that can be read and is empty.
+    private static func holdsNothing(_ path: String) -> Bool {
+        if info(path) == nil { return errno == ENOENT || errno == ENOTDIR }
+        return (try? FileManager.default.contentsOfDirectory(atPath: path))?.isEmpty == true
+    }
+
     private func look(_ c: CleanupCopy, main: Bool, _ r: Repository, _ starts: [String], _ known: [String],
-                      offered: [String]) async -> CleanupItem {
+                      clear: [String]) async -> CleanupItem {
         var item = CleanupItem(kind: .workCopy, path: c.path ?? c.shown, repository: r.common, branch: c.branch, commit: c.commit?.hex)
-        guard let path = c.path else { item.kept = [.unreadableName]; return item }
+        guard let path = c.path else { item.keptSoFar = [.unreadableName]; return item }
         if main || c.bare {
             item.seen = Self.realPath(path).flatMap { real in
                 Self.info(real).map { CleanupSeen(real: real, disk: $0.st_dev, file: $0.st_ino) }
             }
-            item.kept = [.mainCopy]
+            item.keptSoFar = [.mainCopy]
             return item
         }
         let p = place(path, r, starts, known)
         item.seen = p.seen
-        item.kept = p.kept
-        if let why = c.locked { item.kept.append(.locked(why)) }
+        item.keptSoFar = p.kept
+        if let why = c.locked { item.keptSoFar.append(.locked(why)) }
         if p.end { return item }
-        guard let admin = entry(of: path, r) else { item.kept.append(.notMutual); return item }
-        item.kept += Self.halfDone.filter { Self.info(admin + "/" + $0) != nil }.map(CleanupKept.halfDone)
+        guard let admin = entry(of: path, r) else { item.keptSoFar.append(.notMutual); return item }
+        item.keptSoFar += Self.halfDone.filter { Self.info(admin + "/" + $0) != nil }.map(CleanupKept.halfDone)
+
+        if let why = await elsewhere(path, r) { item.keptSoFar.append(why); return item }
 
         if let commit = c.commit, !commit.isZero {
             if c.branch == nil {
                 switch await r.git.ask(.holding(commit), in: path) {
-                case .ok(let d): if d.isEmpty { item.kept.append(.commitsOnNoBranch) }
-                case .no: item.kept.append(.cannotTell("git gave no answer"))
-                case .failed(let why): item.kept.append(.cannotTell(why))
+                case .ok(let d): if d.isEmpty { item.keptSoFar.append(.commitsOnNoBranch) }
+                case .no: item.keptSoFar.append(.cannotTell("git gave no answer"))
+                case .failed(let why): item.keptSoFar.append(.cannotTell(why))
                 }
             }
-        } else { item.kept.append(.noCommit) }
-        if let why = await left(admin, c, in: path, r) { item.kept.append(why) }
+        } else { item.keptSoFar.append(.noCommit) }
+        if let why = await left(admin, c, in: path, r) { item.keptSoFar.append(why) }
+        if case .ok(let d) = await r.git.ask(.ownRefs, in: path) {
+            if let n = CleanupNames(d.split(separator: 10).map { String(decoding: $0, as: UTF8.self) }) { item.keptSoFar.append(.ownRefs(n)) }
+        } else { item.keptSoFar.append(.cannotTell("the refs of the work copy could not be read")) }
 
         guard case .ok(let d) = await r.git.ask(.files, in: path), let files = CleanupFiles.parse(d) else {
-            item.kept.append(.cannotTell("git's list of files could not be read"))
+            item.keptSoFar.append(.cannotTell("git's list of files could not be read"))
             return item
         }
-        if let n = CleanupNames(files.hidden) { item.kept.append(.hidden(n)) }
-        // A filled submodule is a repository of its own with its own settings; status would run git inside it.
-        let filled = files.submodules.filter { Self.info(path + "/" + $0 + "/.git") != nil }
+        if let n = CleanupNames(files.hidden) { item.keptSoFar.append(.hidden(n)) }
+        // A filled submodule is a repository of its own with its own settings; status would run git inside it. In the folder
+        // of one that is not filled, status passes over every file.
+        let filled = files.submodules.filter { !Self.holdsNothing(path + "/" + $0) }
         if let n = CleanupNames(filled.isEmpty && Self.info(admin + "/modules") != nil ? ["modules"] : filled) {
-            item.kept.append(.submodules(n))
-            return settled(item)
+            item.keptSoFar.append(.submodules(n))
+            return Self.settled(item)
         }
-        guard case .ok(let s) = await r.git.ask(.status, in: path), let status = CleanupStatus.parse(s) else {
-            item.kept.append(.cannotTell("git's status could not be read"))
+        // Asked here, for this copy: config.worktree and includeIf give each copy filters of its own.
+        let quiet: CleanupGit? = switch await r.git.ask(.filters, in: path) {
+        case .ok(let names): r.git.withoutFilters(names)
+        case .no: r.git
+        case .failed: nil
+        }
+        guard let quiet else {
+            item.keptSoFar.append(.cannotTell("git's filters could not be read"))
+            return item
+        }
+        guard case .ok(let s) = await quiet.ask(.status, in: path), let status = CleanupStatus.parse(s) else {
+            item.keptSoFar.append(.cannotTell("git's status could not be read"))
             return item
         }
         for n in status.untracked + status.ignored where n.hasSuffix("/") && Self.info(path + "/" + n + ".git") != nil {
             let inner = CleanupKept.holdsRepository(path + "/" + n.dropLast())
-            if !item.kept.contains(inner) { item.kept.append(inner) }
+            if !item.keptSoFar.contains(inner) { item.keptSoFar.append(inner) }
         }
-        item.kept += offered.map { .holdsItem(path + "/" + $0) }
-        if let n = CleanupNames(status.changed) { item.kept.append(.changed(n)) }
-        if let n = CleanupNames(status.untracked) { item.kept.append(.untracked(n)) }
-        let left = status.ignored.filter { n in !offered.contains { n == $0 || n.hasPrefix($0 + "/") } }
-        if let n = CleanupNames(left) { item.kept.append(.ignored(n)) }
-        return settled(item)
+        item.keptSoFar += clear.map { .holdsItem(path + "/" + $0) }
+        if let n = CleanupNames(status.changed) { item.keptSoFar.append(.changed(n)) }
+        if let n = CleanupNames(status.untracked) { item.keptSoFar.append(.untracked(n)) }
+        let left = status.ignored.filter { n in !clear.contains { n == $0 || n.hasPrefix($0 + "/") } }
+        if let n = CleanupNames(left) { item.keptSoFar.append(.ignored(n)) }
+        return Self.settled(item)
     }
 
     static let mostCommits = 4000
@@ -435,6 +488,20 @@ struct CleanupFinder: Sendable {
             if others.count == here.count + held.count { return .commitsInLogOnly(n) }
         }
         return nil
+    }
+
+    // MARK: The answer
+
+    /// The one place that can say "offered". It walks the item itself, so no other folder's measure can stand in for it.
+    /// Cancelled: kept. It takes as long as the walk.
+    static func judge(_ item: CleanupItem) async -> CleanupJudged {
+        guard item.keptSoFar.isEmpty else { return CleanupJudged(item, nil, item.keptSoFar) }
+        let m = await measure(item.path)
+        var kept = settled(item).keptSoFar
+        if let r = m.repository { kept.append(.holdsRepository(r)) }
+        if let d = m.disk { kept.append(.diskInside(d)) }
+        if m.atLeast { kept.append(.cannotTell("not every file could be looked at")) }
+        return CleanupJudged(item, m, kept)
     }
 
     // MARK: Size and last change
@@ -489,9 +556,10 @@ struct CleanupFinder: Sendable {
                 m.atLeast = true
                 continue
             }
+            // git takes .GIT for one too, and says nothing of it.
             if e.pointee.fts_level > ownLevel, m.repository == nil, e.pointee.fts_namelen == 4 {
                 let p = String(cString: e.pointee.fts_path)
-                if p.hasSuffix("/.git"), !isIn(p, path + "/checkouts") || !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) {
+                if p.lowercased().hasSuffix("/.git"), !isIn(p, path + "/checkouts") || !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) {
                     m.repository = String(p.dropLast(5))
                 }
             }

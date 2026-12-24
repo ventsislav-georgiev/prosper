@@ -4,9 +4,10 @@ import ProsperEngineKernel
 
 /// #2907 (#2901, piece C1): git for the cleanup after agents. IT ONLY READS: what git may be asked is the closed list
 /// `CleanupRead`, whose argument lists are fixed here, so nothing else can be run. Two kinds of value from outside
-/// reach an argument: commit ids, checked to be hex, and paths below the folder git runs in, passed as plain text.
+/// reach an argument: commit ids, checked to be hex, and paths below the folder git runs in, passed as plain text and
+/// only when they are ASCII (`CleanupFinder` checks): Process hands on every other name in decomposed form.
 enum CleanupRead: Hashable, Sendable {
-    case topFolder, commonFolder, workCopies, filters, status, files, manifests
+    case topFolder, commonFolder, workCopies, filters, status, files, manifests, ownRefs
     case tracked(CleanupInside), ignored(CleanupInside)
     case holding(CleanupCommit)
     case unheld([CleanupCommit], held: [CleanupCommit])
@@ -22,6 +23,8 @@ enum CleanupRead: Hashable, Sendable {
                        "--ignore-submodules=none", "--no-renames"]
         case .files: ["ls-files", "-z", "-v", "-s"]
         case .manifests: ["ls-files", "-z", "--"] + CleanupBuild.allCases.map { ":(glob)**/" + $0.manifest }
+        // The refs git keeps for one work copy alone; they go with it.
+        case .ownRefs: ["for-each-ref", "--format=%(refname)", "refs/worktree", "refs/bisect", "refs/rewritten"]
         case .tracked(let p): ["--literal-pathspecs", "ls-files", "-z", "--", p.path]
         // check-ignore ends with 128 when told --literal-pathspecs. It matches no pattern in a path, and after "./" no
         // sign at the start of a name has a meaning.
@@ -41,6 +44,9 @@ enum CleanupRead: Hashable, Sendable {
         default: false
         }
     }
+
+    /// These two end with 0 also when they passed over a folder or a ref they could not read; only a warning says so.
+    var warningMeansFailed: Bool { self == .status || self == .ownRefs }
 }
 
 /// A commit id as git printed it: 40 or 64 hex digits, so it can never read as an option.
@@ -78,8 +84,10 @@ struct CleanupGit: Sendable {
     /// Settings laid over the repository's own, for this run only.
     var settings: [(String, String)] = Self.quiet
 
-    /// No hook, no file monitor: either is a program the repository names.
-    static let quiet = [("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false")]
+    /// No hook, no file monitor: either is a program the repository names. The other three undo settings that make
+    /// status pass over a file: one whose name differs only in case, one changed with its size and time kept.
+    static let quiet = [("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false"), ("core.ignoreCase", "false"),
+                        ("core.trustctime", "true"), ("core.checkStat", "default")]
 
     init(tool: String, limit: TimeInterval = 10, extra: [String: String] = [:]) {
         self.tool = tool
@@ -104,9 +112,12 @@ struct CleanupGit: Sendable {
 
     /// The filters a repository or the person set up (Git LFS is one) are programs `status` would start, and they can
     /// store files. This copy of the runner has them blanked; a file only a filter can compare then reads as changed.
-    func withoutFilters(_ names: Data) -> CleanupGit {
+    /// nil: a name is not ASCII, so it cannot be handed back to git and its program would start. Process passes the
+    /// environment on in decomposed form, git does not compose it again, and the setting would name another filter.
+    func withoutFilters(_ names: Data) -> CleanupGit? {
         var g = self
         for raw in names.split(separator: 0) {
+            guard raw.allSatisfy({ $0 < 0x80 }) else { return nil }
             let key = String(decoding: raw, as: UTF8.self)
             if key.hasSuffix(".required") { g.settings.append((key, "false")) }
             else { g.settings.append((key, "")) }
@@ -118,6 +129,7 @@ struct CleanupGit: Sendable {
         var e = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "LANG": "C",
                  "GIT_OPTIONAL_LOCKS": "0",       // status leaves the index file as it is
                  "GIT_NO_LAZY_FETCH": "1",        // a partial clone asks no server
+                 "GIT_ALLOW_PROTOCOL": "",        // the same for a git too old to know the line above: no way out is allowed
                  "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/usr/bin/false", "SSH_ASKPASS": "/usr/bin/false",
                  "GIT_PAGER": "cat", "PAGER": "cat"]
         e.merge(extra) { $1 }
@@ -160,13 +172,13 @@ struct CleanupGit: Sendable {
         }
 
         func execute(_ git: CleanupGit, _ read: CleanupRead, in folder: String) -> Answer {
-            let p = Process(), out = Pipe()
+            let p = Process(), out = Pipe(), err = Pipe()
             p.executableURL = URL(fileURLWithPath: git.tool)
             p.arguments = read.arguments
             p.environment = git.environment
             p.currentDirectoryURL = URL(fileURLWithPath: folder, isDirectory: true)
             p.standardInput = FileHandle.nullDevice
-            p.standardError = FileHandle.nullDevice
+            p.standardError = err
             p.standardOutput = out
             lock.lock()
             guard !stopped else { lock.unlock(); return .failed("stopped") }
@@ -177,26 +189,29 @@ struct CleanupGit: Sendable {
             lock.unlock()
 
             let end = Date().addingTimeInterval(git.limit)
-            var late = false, tooMuch = false
-            var data = Data()
+            var late = false, tooMuch = false, warned = false
+            var data = Data(), got = 0
             var buf = [UInt8](repeating: 0, count: 1 << 16)
-            let fd = out.fileHandleForReading.fileDescriptor
-            while true {
+            // Both are emptied as they fill, so git never waits for a reader. Of the warnings only the fact is kept.
+            var ends = [out, err].map { pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0) }
+            while !tooMuch, ends.contains(where: { $0.fd >= 0 }) {
                 let now = Date()
                 if !late, now >= end { late = true; stop() }
                 if now >= end.addingTimeInterval(ProcessRun.killSlack) { break }
                 let exited = !p.isRunning   // before the poll: an empty pipe after it is final
-                var f = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                let ready = poll(&f, 1, exited ? 0 : 50)
+                let ready = poll(&ends, nfds_t(ends.count), exited ? 0 : 50)
                 if ready < 0 { if errno == EINTR { continue }; break }
                 if ready == 0 { if exited { break }; continue }
-                let n = Darwin.read(fd, &buf, buf.count)
-                if n < 0, errno == EINTR || errno == EAGAIN { continue }
-                if n <= 0 { break }
-                if n > git.cap - data.count { tooMuch = true; stop(); break }
-                data.append(contentsOf: buf[0..<n])
+                for i in ends.indices where ends[i].fd >= 0 && ends[i].revents != 0 {
+                    let n = Darwin.read(ends[i].fd, &buf, buf.count)
+                    if n < 0, errno == EINTR || errno == EAGAIN { continue }
+                    if n <= 0 { ends[i].fd = -1; continue }   // at its end; poll passes over it
+                    if n > git.cap - got { tooMuch = true; stop(); break }
+                    got += n
+                    if i == 0 { data.append(contentsOf: buf[0..<n]) } else { warned = true }
+                }
             }
-            try? out.fileHandleForReading.close()
+            for pipe in [out, err] { try? pipe.fileHandleForReading.close() }
             // An early end of the output is not the end of git: it has the rest of its time to finish.
             while p.isRunning, !late, !tooMuch {
                 if Date() >= end { late = true; stop() } else { usleep(5_000) }
@@ -217,7 +232,7 @@ struct CleanupGit: Sendable {
             if late { return .failed("git was too slow") }
             if wasStopped { return .failed("stopped") }
             guard p.terminationReason == .exit else { return .failed("git was ended") }
-            if p.terminationStatus == 0 { return .ok(data) }
+            if p.terminationStatus == 0 { return warned && read.warningMeansFailed ? .failed("git gave a warning") : .ok(data) }
             if p.terminationStatus == 1, read.oneMeansNo { return .no }
             return .failed("git ended with \(p.terminationStatus)")
         }
@@ -343,7 +358,7 @@ struct CleanupLog: Equatable, Sendable {
 
     /// nil: a line makes no sense, or the text is not whole. The steps of a rebase that finished are left out: they are
     /// drafts of commits the branch then got, and the branch's log has the ones from before. Those of a rebase given up
-    /// or still open stay in.
+    /// or still open stay in, and so does what a person did at one of its stops: that commit may have been dropped.
     static func parse(_ d: Data) -> CleanupLog? {
         guard d.isEmpty || d.last == 10 else { return nil }
         var log = CleanupLog(), rebase: [CleanupCommit]?
@@ -367,7 +382,7 @@ struct CleanupLog: Equatable, Sendable {
                 log.commits += rebase ?? []
                 rebase = nil
             }
-            if rebase != nil { rebase?.append(new) } else { log.commits.append(new) }
+            if rebase != nil, step { rebase?.append(new) } else { log.commits.append(new) }
         }
         log.commits = (log.commits + (rebase ?? [])).filter { !$0.isZero }
         return log

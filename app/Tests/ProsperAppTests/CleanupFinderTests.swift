@@ -92,7 +92,7 @@ private struct Scratch {
 
 private extension CleanupFound {
     func item(_ path: String) -> CleanupItem? { items.first { $0.path == path } }
-    func kept(_ path: String) -> [CleanupKept]? { item(path)?.kept }
+    func kept(_ path: String) -> [CleanupKept]? { item(path)?.keptSoFar }
 }
 
 private func names(_ n: String...) -> CleanupNames { CleanupNames(n)! }
@@ -113,7 +113,7 @@ final class CleanupFinderTests: XCTestCase {
         let found = await s.finder().find([s.path("repo")])
         XCTAssertEqual(found.kept(s.path("repo")), [.mainCopy])
         let item = try XCTUnwrap(found.item(s.path("one")))
-        XCTAssertEqual(item.kept, [])
+        XCTAssertEqual(item.keptSoFar, [])
         XCTAssertEqual(item.kind, .workCopy)
         XCTAssertEqual(item.branch, "one")
         XCTAssertEqual(item.commit, try s.git(["rev-parse", "HEAD"], in: "one"))
@@ -273,7 +273,7 @@ final class CleanupFinderTests: XCTestCase {
         XCTAssertEqual(found.kept(s.path("again")), [])
         XCTAssertEqual(found.item(s.path("again"))?.branch, "withspace")
         XCTAssertEqual(found.item(s.path("with space"))?.branch, "withspace")
-        XCTAssertEqual(found.items.filter { $0.kept == [.unreadableName] }.count, 1)
+        XCTAssertEqual(found.items.filter { $0.keptSoFar == [.unreadableName] }.count, 1)
         XCTAssertEqual(found.items.count, 5)
     }
 
@@ -547,14 +547,16 @@ final class CleanupGitTests: XCTestCase {
     }
 
     func testTheEnvironmentIsFixedAndFiltersAreBlanked() {
-        let git = CleanupGit(tool: "/x").withoutFilters(Data("filter.a=b.clean\0filter.a=b.required\0".utf8))
-        let e = git.environment
-        XCTAssertEqual(e["GIT_CONFIG_COUNT"], "4")
-        XCTAssertEqual((0..<4).map { "\(e["GIT_CONFIG_KEY_\($0)"] ?? "")>\(e["GIT_CONFIG_VALUE_\($0)"] ?? "-")" },
-                       ["core.hooksPath>/dev/null", "core.fsmonitor>false", "filter.a=b.clean>", "filter.a=b.required>false"])
+        let git: CleanupGit? = CleanupGit(tool: "/x").withoutFilters(Data("filter.a=b.clean\0filter.a=b.required\0".utf8))
+        let e = git?.environment ?? [:]
+        XCTAssertEqual(e["GIT_CONFIG_COUNT"], "7")
+        XCTAssertEqual((0..<7).map { "\(e["GIT_CONFIG_KEY_\($0)"] ?? "")>\(e["GIT_CONFIG_VALUE_\($0)"] ?? "-")" },
+                       ["core.hooksPath>/dev/null", "core.fsmonitor>false", "core.ignoreCase>false", "core.trustctime>true",
+                        "core.checkStat>default", "filter.a=b.clean>", "filter.a=b.required>false"])
         XCTAssertEqual(e["GIT_OPTIONAL_LOCKS"], "0")
         XCTAssertEqual(e["GIT_TERMINAL_PROMPT"], "0")
         XCTAssertEqual(e["GIT_NO_LAZY_FETCH"], "1")
+        XCTAssertEqual(e["GIT_ALLOW_PROTOCOL"], "")
         XCTAssertEqual(e["GIT_PAGER"], "cat")
         XCTAssertNil(e["GIT_DIR"])
     }
@@ -606,6 +608,7 @@ final class CleanupGitTests: XCTestCase {
             .status: "status --porcelain=v1 -z --untracked-files=all --ignored=matching --ignore-submodules=none --no-renames",
             .files: "ls-files -z -v -s",
             .manifests: "ls-files -z -- :(glob)**/Package.swift :(glob)**/Cargo.toml",
+            .ownRefs: "for-each-ref --format=%(refname) refs/worktree refs/bisect refs/rewritten",
             .tracked(odd): "--literal-pathspecs ls-files -z -- :(top)*/.build",
             .ignored(odd): "check-ignore -q -- ./:(top)*/.build",
             .unheld([commit], held: [commit]): "rev-list --count --ignore-missing \(commit.hex) --not --branches --tags \(commit.hex)",
@@ -615,7 +618,7 @@ final class CleanupGitTests: XCTestCase {
         let list = try XCTUnwrap(text.range(of: "enum CleanupRead"))
         let end = try XCTUnwrap(text.range(of: "var arguments", range: list.upperBound..<text.endIndex))
         XCTAssertEqual(text[list.upperBound..<end.lowerBound].components(separatedBy: "\n").filter { $0.contains(" case ") }.map {
-            $0.trimmingCharacters(in: .whitespaces) }, ["case topFolder, commonFolder, workCopies, filters, status, files, manifests",
+            $0.trimmingCharacters(in: .whitespaces) }, ["case topFolder, commonFolder, workCopies, filters, status, files, manifests, ownRefs",
                                                         "case tracked(CleanupInside), ignored(CleanupInside)", "case holding(CleanupCommit)",
                                                         "case unheld([CleanupCommit], held: [CleanupCommit])"],
                        "a new read needs a line in the table above")
@@ -681,7 +684,7 @@ extension CleanupFinderTests {
         try s.copy("one")
         let tool = try s.program("case \"$*\" in *glob*) printf 'r\\377w/Package.swift\\0';; *) exec \"$REAL\" \"$@\";; esac")
         let found = await s.finder(tool: tool).find([s.path("one")])
-        XCTAssertTrue(found.items.contains { $0.kind == .build(.swiftPM) && $0.kept == [.unreadableName] })
+        XCTAssertTrue(found.items.contains { $0.kind == .build(.swiftPM) && $0.keptSoFar == [.unreadableName] })
         XCTAssertTrue(CleanupPlace.parse(Data("a/Package.swift".utf8)) == nil)
         XCTAssertTrue(CleanupPlace.parse(Data("a/other\0".utf8)) == nil)
     }
@@ -771,5 +774,309 @@ extension CleanupFinderTests {
         let a = String(repeating: "a", count: 40)
         XCTAssertTrue(CleanupLog.parse(Data("\(a) \(a) \(who.dropLast())".utf8)) == nil, "cut short")
         XCTAssertTrue(CleanupLog.parse(Data("\(a) --all \(who)".utf8)) == nil, "only ids pass")
+    }
+}
+
+// MARK: What git does not say by itself (the round after QA)
+
+private extension Scratch {
+    /// A program that leaves a mark when it runs and hands its input on, as a filter would.
+    func marker() throws -> String { try program("echo ran >> '\(path("ran"))'; cat") }
+    var ran: Bool { access(path("ran"), F_OK) == 0 }
+    func append(_ p: String, _ d: Data) throws {
+        let old = FileManager.default.contents(atPath: path(p)) ?? Data()
+        try (old + d).write(to: URL(fileURLWithPath: path(p)))
+    }
+}
+
+extension CleanupFinderTests {
+    private func judged(_ found: CleanupFound, _ path: String) async throws -> CleanupJudged {
+        await CleanupFinder.judge(try XCTUnwrap(found.item(path)))
+    }
+
+    func testTheFiltersOfEachCopyStayOff() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        try s.put("repo/.gitattributes", "file filter=mark\nCargo.toml filter=caf\u{e9}\n")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "attributes"], in: "repo")
+        for n in ["own", "branch", "accent"] { try s.copy(n) }
+        let mark = try s.marker()
+        try s.git(["config", "extensions.worktreeConfig", "true"], in: "repo")
+        try s.git(["config", "--worktree", "filter.mark.clean", mark], in: "own")
+        try s.git(["config", "--worktree", "filter.caf\u{e9}.clean", mark], in: "accent")
+        try s.put("more", "[filter \"mark\"]\n\tclean = \(mark)\n")
+        try s.git(["config", "includeIf.onbranch:branch.path", s.path("more")], in: "repo")
+        let copies = [("own", "file"), ("branch", "file"), ("accent", "Cargo.toml")]
+        func touch() throws { for (n, f) in copies { try s.put("\(n)/\(f)") } }   // the same text at a new time: git has to compare
+        try touch()
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertFalse(s.ran)
+        for n in ["own", "branch"] { XCTAssertEqual(found.kept(s.path(n)), [], n) }
+        XCTAssertEqual(found.kept(s.path("accent")), [.cannotTell("git's filters could not be read")])
+        for (n, _) in copies {
+            try? FileManager.default.removeItem(atPath: s.path("ran"))
+            try s.git(["status"], in: n, env: ["GIT_OPTIONAL_LOCKS": "0"])
+            XCTAssertTrue(s.ran, "\(n): a plain status does start it, so the row can fail")
+        }
+    }
+
+    func testAFilterWhoseNameIsNotTextMeansNoStatus() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        try s.copy("one")
+        let raw = Data([0xff])
+        try s.append("repo/.git/config", Data("[filter \"".utf8) + raw + Data("m\"]\n\tclean = \(try s.marker())\n".utf8))
+        try s.append("repo/.git/info/attributes", Data("file filter=".utf8) + raw + Data("m\n".utf8))
+        try s.put("one/file")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertFalse(s.ran)
+        XCTAssertEqual(found.kept(s.path("one")), [.cannotTell("git's filters could not be read")])
+        for name in [raw, Data("caf\u{e9}".utf8), Data("cafe\u{301}".utf8)] {
+            XCTAssertTrue(CleanupGit(tool: "/x").withoutFilters(Data("filter.".utf8) + name + Data(".clean\0".utf8)) == nil)
+        }
+    }
+
+    /// The folder has one form on disk and in git's list; core.precomposeUnicode decides the form git asks its list for.
+    func testABuildFolderWhoseNameHasTwoFormsIsNotAskedAbout() async throws {
+        let s = try Scratch(tempDir())
+        let tool = try s.program("echo \"$*\" >> '\(s.path("asked"))'; exec \"$REAL\" \"$@\"")
+        var got: [String] = [], want: [String] = []
+        for (form, name) in [("composed", "caf\u{e9}"), ("decomposed", "cafe\u{301}")] {
+            for now in ["true", "false"] {
+                let r = "\(form)-\(now)", folder = name + "/.build"
+                try s.repository(r)
+                XCTAssertEqual(Darwin.mkdir(s.path(r + "/" + name), 0o755), 0)   // FileManager would decompose the name
+                try s.put(r + "/" + name + "/Package.swift")
+                try s.swiftBuild(r + "/" + name)
+                try s.git(["config", "core.precomposeUnicode", "false"], in: r)   // the list gets the form on disk
+                try s.git(["add", "-f", "."], in: r)
+                try s.git(["commit", "-qm", "a build folder with a tracked file"], in: r)
+                try s.git(["config", "core.precomposeUnicode", now], in: r)
+                let plain = try s.git(["--literal-pathspecs", "ls-files", "-z", "--", folder], in: r)
+                XCTAssertEqual(plain.isEmpty, (form == "composed") != (now == "true"), "\(r): git asked through Process")
+                let found = await s.finder(tool: tool).find([s.path(r)])
+                got.append("\(r) \(found.kept(s.path(r + "/" + folder)) ?? [.gone])")
+                want.append("\(r) \([CleanupKept.cannotTell("git may know this folder by another form of its name")])")
+            }
+        }
+        XCTAssertEqual(got, want)
+        let asked = try String(contentsOfFile: s.path("asked"), encoding: .utf8)
+        XCTAssertTrue(asked.contains("ls-files"))
+        for word in ["check-ignore", "--literal-pathspecs"] { XCTAssertFalse(asked.contains(word), word) }
+    }
+
+    /// The accent is in the folder git runs in, which is no argument: every answer is there.
+    func testACopyInAFolderWithAnAccentGetsItsAnswers() async throws {
+        let s = try Scratch(tempDir())
+        for now in ["true", "false"] {
+            let r = "repo-" + now, copy = "caf\u{e9}-" + now
+            try s.repository(r)
+            try s.git(["config", "core.precomposeUnicode", now], in: r)
+            try s.git(["worktree", "add", "-q", "-b", "one", s.path(copy)], in: r)
+            try s.put(copy + "/held/Package.swift")
+            try s.swiftBuild(copy + "/held")
+            try s.git(["add", "-f", "."], in: copy)
+            try s.git(["commit", "-qm", "held"], in: copy)
+            try s.swiftBuild(copy)
+            let found = await s.finder().find([s.path(r)])
+            XCTAssertEqual(found.kept(s.path(copy + "/.build")), [], now)
+            XCTAssertTrue(found.kept(s.path(copy + "/held/.build"))?.contains(.trackedInside) == true, now)
+            XCTAssertEqual(found.kept(s.path(copy)), [.holdsItem(s.path(copy + "/.build"))], now)
+        }
+    }
+
+    func testACopyWhoseSettingsNameAnotherFolder() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for n in ["one", "other"] { try s.copy(n) }
+        try s.repository("elsewhere")
+        try s.git(["config", "extensions.worktreeConfig", "true"], in: "repo")
+        try s.git(["config", "--worktree", "core.worktree", s.path("elsewhere")], in: "one")
+        try s.put("one/new.txt")
+        try s.swiftBuild("one")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("one")), [.answersFor(s.path("elsewhere"))])
+        XCTAssertNil(found.item(s.path("one/.build")), "git cannot be asked about it")
+        XCTAssertEqual(found.kept(s.path("other")), [])
+    }
+
+    func testAFileInTheFolderOfASubmoduleThatIsNotFilled() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        try s.repository("part")
+        try s.git(["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", s.path("part"), "part"], in: "repo")
+        try s.git(["commit", "-qm", "part"], in: "repo")
+        for n in ["empty", "used", "without"] { try s.copy(n) }
+        try s.put("used/part/new.txt")
+        XCTAssertEqual(rmdir(s.path("without/part")), 0)
+        XCTAssertEqual(try s.git(["status", "--porcelain"], in: "used"), "", "git says nothing of the file")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("used")), [.submodules(names("part"))])
+        XCTAssertEqual(found.kept(s.path("empty")), [])
+        XCTAssertFalse(found.kept(s.path("without"))?.contains(.submodules(names("part"))) ?? true)
+    }
+
+    func testOnlyAWholeWalkThatFoundNothingOffers() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        try s.put("repo/vend/v")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "vend"], in: "repo")
+        for n in ["clean", "vend", "broken", "capital", "build", "shut", "swapped", "env"] { try s.copy(n) }
+        try s.git(["init", "-q"], in: "vend/vend")
+        try s.git(["add", "."], in: "vend/vend")
+        try s.git(["commit", "-qm", "own"], in: "vend/vend")
+        try s.put("broken/inner/.git/config")
+        try s.put("capital/vend/.GIT/work")
+        try s.swiftBuild("build")
+        try s.put("build/.build/mine/.git/HEAD")
+        try s.swiftBuild("shut")
+        try s.put("shut/.build/priv/work")
+        XCTAssertEqual(chmod(s.path("shut/.build/priv"), 0), 0)
+        defer { chmod(s.path("shut/.build/priv"), 0o755) }
+        try s.put("env/.env")
+        let found = await s.finder().find([s.path("repo")])
+
+        let clean = try await judged(found, s.path("clean"))
+        XCTAssertTrue(clean.offered)
+        XCTAssertEqual(clean.measure?.atLeast, false)
+        for (n, inner) in [("vend", "vend/vend"), ("broken", "broken/inner"), ("build/.build", "build/.build/mine")] {
+            let j = try await judged(found, s.path(n))
+            XCTAssertFalse(j.offered, n)
+            XCTAssertTrue(j.kept.contains(.holdsRepository(s.path(inner))), n)
+        }
+        let capital = try await judged(found, s.path("capital"))
+        XCTAssertFalse(capital.offered)
+        let shut = try await judged(found, s.path("shut/.build"))
+        XCTAssertEqual(shut.kept, [.cannotTell("not every file could be looked at")])
+        let env = try await judged(found, s.path("env"))
+        XCTAssertEqual(env.kept, [.ignored(names(".env"))])
+        XCTAssertTrue(env.measure == nil, "kept before, so not walked")
+
+        let item = try XCTUnwrap(found.item(s.path("clean")))
+        let stopped = await Task { () -> CleanupJudged in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await CleanupFinder.judge(item)
+        }.value
+        XCTAssertFalse(stopped.offered, "a walk that was stopped is no answer")
+        try FileManager.default.moveItem(atPath: s.path("swapped"), toPath: s.path("away"))
+        try s.put("swapped/work")
+        let swapped = try await judged(found, s.path("swapped"))
+        XCTAssertFalse(swapped.offered, "another folder stands there now")
+    }
+
+    func testRefsOnlyTheCopyHas() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for n in ["keep", "broken", "other"] { try s.copy(n) }
+        let own = try s.git(["commit-tree", "-m", "own", "HEAD^{tree}", "-p", "HEAD"], in: "keep")
+        try s.git(["update-ref", "refs/worktree/keep", own], in: "keep")
+        try s.put("repo/.git/worktrees/broken/refs/worktree/bad", "garbage\n")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("keep")), [.ownRefs(names("refs/worktree/keep"))])
+        XCTAssertEqual(found.kept(s.path("broken")), [.cannotTell("the refs of the work copy could not be read")])
+        XCTAssertEqual(found.kept(s.path("other")), [])
+    }
+
+    func testACommitDroppedAtAStopOfARebase() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for n in ["dropped", "squash", "hand"] { try s.copy(n) }
+        try add(s, "dropped", "p", "q")
+        try s.git(["rebase", "-q", "-i", "HEAD~2"], in: "dropped", env: ["GIT_SEQUENCE_EDITOR": "/usr/bin/sed -i '' '1s/^pick/edit/'"])
+        try add(s, "dropped", "work")
+        try s.git(["reset", "-q", "--hard", "HEAD~1"], in: "dropped")
+        try s.git(["rebase", "--continue"], in: "dropped")
+        try add(s, "squash", "p", "q", "r")
+        try s.git(["rebase", "-q", "-i", "HEAD~3"], in: "squash",
+                  env: ["GIT_EDITOR": "true", "GIT_SEQUENCE_EDITOR": "/usr/bin/sed -i '' '2,$s/^pick/squash/'"])
+        try add(s, "hand", "file2", "q")
+        try s.put("repo/file2", "conflict")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "main"], in: "repo")
+        try s.git(["rebase", "-q", "main"], in: "hand", fails: true)
+        try s.put("hand/file2", "both")
+        try s.git(["add", "."], in: "hand")
+        try s.git(["commit", "-qm", "by hand"], in: "hand")
+        try s.git(["rebase", "--continue"], in: "hand", env: ["GIT_EDITOR": "true"])
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("dropped")), [.commitsInLogOnly(1)])
+        XCTAssertEqual(found.kept(s.path("squash")), [])
+        XCTAssertEqual(found.kept(s.path("hand")), [])
+    }
+
+    func testAFolderGitMayNotRead() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        try s.copy("one")
+        try s.put("one/priv/work")
+        XCTAssertEqual(chmod(s.path("one/priv"), 0), 0)
+        defer { chmod(s.path("one/priv"), 0o755) }
+        XCTAssertEqual(try s.git(["status", "--porcelain"], in: "one"), "", "git ends with 0 and lists nothing")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("one")), [.cannotTell("git's status could not be read")])
+    }
+
+    func testASettingCannotHideAChange() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for n in ["times", "letters"] { try s.copy(n) }
+        try s.git(["config", "core.trustctime", "false"], in: "repo")
+        try s.git(["config", "core.checkStat", "minimal"], in: "repo")
+        let day = [FileAttributeKey.modificationDate: Date(timeIntervalSince1970: 1_500_000_000)]
+        try FileManager.default.setAttributes(day, ofItemAtPath: s.path("times/file"))
+        try s.git(["update-index", "--refresh"], in: "times")
+        try await Task.sleep(for: .milliseconds(1100))   // git compares the time of change in whole seconds
+        try s.put("times/file", "y\n")
+        try FileManager.default.setAttributes(day, ofItemAtPath: s.path("times/file"))
+        XCTAssertEqual(try s.git(["status", "--porcelain"], in: "times", env: ["GIT_OPTIONAL_LOCKS": "0"]), "")
+        XCTAssertEqual(rename(s.path("letters/file"), s.path("letters/FILE")), 0)
+        try s.git(["config", "core.ignoreCase", "true"], in: "repo")
+        let found = await s.finder().find([s.path("repo")])
+        XCTAssertEqual(found.kept(s.path("times")), [.changed(names("file"))])
+        XCTAssertTrue(found.kept(s.path("letters"))?.contains(.untracked(names("FILE"))) == true)
+    }
+
+    /// The fake server program is what a fetch would start; a git that does not know GIT_NO_LAZY_FETCH is played by taking it away.
+    func testAPartialCloneAsksNoServer() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository("server")
+        try s.put("server/.gitattributes", "file text\n")
+        try s.git(["add", "."], in: "server")
+        try s.git(["commit", "-qm", "attributes"], in: "server")
+        try s.git(["config", "uploadpack.allowFilter", "true"], in: "server")
+        try s.git(["clone", "-q", "--no-checkout", "--filter=blob:none", "file://" + s.path("server"), s.path("repo")], in: "home")
+        try s.git(["worktree", "add", "-q", "--no-checkout", "-b", "one", s.path("one")], in: "repo")
+        try s.git(["read-tree", "HEAD"], in: "one")
+        try s.put("one/file")
+        try s.git(["config", "remote.origin.uploadpack", try s.program("echo ran >> '\(s.path("ran"))'; exit 1")], in: "repo")
+        let old = try s.program("unset GIT_NO_LAZY_FETCH\nexec \"$REAL\" \"$@\"")
+        for tool in [s.tool, old] {
+            let found = await s.finder(tool: tool).find([s.path("repo")])
+            XCTAssertFalse(s.ran, tool == old ? "without GIT_NO_LAZY_FETCH" : "with it")
+            XCTAssertFalse(found.kept(s.path("one"))?.isEmpty ?? true)
+        }
+        try s.git(["status"], in: "one", env: ["GIT_OPTIONAL_LOCKS": "0"], fails: true)
+        XCTAssertTrue(s.ran, "a plain status does ask, so the row can fail")
+    }
+}
+
+extension CleanupGitTests {
+    func testWarningsAreEmptiedAndCount() async throws {
+        let s = try Scratch(tempDir())
+        // More than a pipe holds on both: a reader of only one would wait for ever.
+        let loud = CleanupGit(tool: try s.program("/usr/bin/head -c 300000 /dev/zero >&2; /usr/bin/head -c 300000 /dev/zero; echo late >&2"), limit: 20)
+        let files = await loud.ask(.files, in: s.root), status = await loud.ask(.status, in: s.root), refs = await loud.ask(.ownRefs, in: s.root)
+        XCTAssertEqual(files, .ok(Data(count: 300_000)))
+        XCTAssertEqual(status, .failed("git gave a warning"))
+        XCTAssertEqual(refs, .failed("git gave a warning"))
+        var endless = CleanupGit(tool: try s.program("exec yes >&2"), limit: 20)
+        endless.cap = 100_000
+        let much = await endless.ask(.files, in: s.root)
+        XCTAssertEqual(much, .failed("git said too much"))
+        // Warnings that end first are not the end of the answer.
+        let early = await CleanupGit(tool: try s.program("exec 2>&-; sleep 0.3; echo x")).ask(.status, in: s.root)
+        XCTAssertEqual(early, .ok(Data("x\n".utf8)))
     }
 }
