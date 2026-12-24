@@ -536,6 +536,12 @@ enum CommandRouter {
             }
         }
 
+        // #2886: the Sessions mode; Enter locks into it, as with an extension's input command.
+        if case .ext(let id, let title, let icon, _) = ModeTrigger.sessions.mode,
+           let s = SearchScore.score(q: q, tokens: tokens, matchText: sessionsHaystack, tieLen: title.count) {
+            hits.append(SearchHit(kind: .command, title: title, subtitle: "Prosper", score: s, commandID: id, commandIcon: icon))
+        }
+
         // Frontmost app's menu bar. Capped and floored before merging — see
         // `menuHits`.
         hits.append(contentsOf: menuHits(rows: snap.menus, q: q, tokens: tokens,
@@ -592,6 +598,9 @@ enum CommandRouter {
         ("Agent Island", "agent island sessions needs input dch claude notch",
          "sparkles", .openAgentIsland),
     ]
+
+    /// #2886: what finds the Sessions mode, its sentences' first words among it; the scored text, lowercased.
+    private static let sessionsHaystack = "sessions tell ask stop all agents claude codex what waits on me"
 
     /// Bookmark extension id, shared by the snapshot + fetch.
     private static let bookmarksID = "com.prosper.bookmarks"

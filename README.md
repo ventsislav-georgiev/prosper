@@ -95,6 +95,7 @@ brew install --cask ventsislav-georgiev/tap/prosper
 | **Emoji** | `:fire` | 🔥 |
 | **Meta** | `:q` / `:c` / `:s` | quit / clear clipboard history / open Settings |
 | **Translate** | *free text* (or `⌥L`) | best translation + alternatives, on-device |
+| **Sessions** | `s tell api to run the tests` · `s what waits on me` | talk to your Claude and Codex sessions: [how it works](docs/sessions-mode.md) |
 
 
 <p align="center"><img width="960" height="724" alt="Command palette part 2 — emoji, shell, live base64, fuzzy app launch" src="https://github.com/user-attachments/assets/987e6aae-5e03-4479-9030-9d63b2f41ea0" /></p>

@@ -24,13 +24,23 @@ final class SessionTalkDesk: ObservableObject {
     /// A key or click sooner than this after the card or its question came was meant for what stood there before.
     static let settle: TimeInterval = 0.3
 
+    /// #2886: how many runs wait to be seen; one more and the oldest goes.
+    static let maxUnseen = 3
+
     /// Seams: the clock, and how VoiceOver is told.
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var announce: @MainActor (String) -> Void = { RecorderView.announce($0) }
 
     private var shown: (id: UUID, at: TimeInterval)?
     private var on = false
+    /// The field as it was last told; "" while the mode is off.
+    private var text = ""
     private var watches: [ObjectIdentifier: AnyCancellable] = [:]
+    /// The sessions of a run whose result was announced.
+    private var told: [ObjectIdentifier: Set<AgentSessionKey>] = [:]
+    /// #2886: the runs that ended while nobody looked, with something in them that did not go well, in the order they
+    /// ended. In memory only; empty while the mode is on.
+    private var unseen: [ObjectIdentifier] = []
 
     // MARK: The launcher tells
 
@@ -42,19 +52,28 @@ final class SessionTalkDesk: ObservableObject {
         refused = nil
     }
 
-    /// Another text in the field (or the mode was opened): a finished run goes, one on its way stays.
-    func textChanged() {
-        on = true
+    /// The field says `now`. The first call after `left` is the opening: what nobody saw yet is on screen now, and is said.
+    /// With another text after that a finished run goes, one on its way stays. The same text can come twice (the launcher
+    /// tells it when it empties the field, and the field tells it again): that is no other text.
+    func textChanged(_ now: String) {
         back()
         refused = nil
-        forgetFinished()
+        if !on {
+            on = true
+            unseen = []
+            say(runs.map { news(of: $0, $0.rows) })
+        } else if now != text {
+            forgetFinished()
+        }
+        text = now
     }
 
-    /// The mode was left or the launcher closed. The calls go on by themselves.
+    /// The mode was left or the launcher closed; it is told so too when the mode was not on. The calls go on by themselves.
     func left() {
+        if on { forgetFinished() }   // they were seen; while the mode is off, a finished one that is still here was not
         on = false
+        text = ""
         saw(nil)
-        forgetFinished()
     }
 
     /// One step back; false when there was no second step.
@@ -115,18 +134,37 @@ final class SessionTalkDesk: ObservableObject {
     private func follow(_ run: SessionTalkRun) {
         runs.append(run)
         let id = ObjectIdentifier(run)
-        var told = Set<AgentSessionKey>()
         // The new rows come as the value: `run.rows` is still the old one here.
-        watches[id] = run.$rows.sink { [weak self] rows in
-            guard let self else { return }
-            let new = rows.filter { $0.state != .running && told.insert($0.key).inserted }
-            if on, !new.isEmpty { announce(new.map { "\($0.title): \($0.text)" }.joined(separator: ". ")) }
-            if !on, !rows.contains(where: { $0.state == .running }) { forget(id) }   // nobody looks: nothing of it stays
+        watches[id] = run.$rows.sink { [weak self, weak run] rows in
+            guard let self, let run else { return }
+            if on { return say([news(of: run, rows)]) }
+            guard !rows.contains(where: { $0.state == .running }) else { return }
+            // Nobody looks, and it is over: only what did not go well waits for the person.
+            if rows.contains(where: { $0.state != .ok }) { keep(id) } else { forget(id) }
         }
+    }
+
+    /// The results in `rows` that were not said yet; the caller says them.
+    private func news(of run: SessionTalkRun, _ rows: [SessionTalkRun.Row]) -> String {
+        rows.filter { $0.state != .running && told[ObjectIdentifier(run), default: []].insert($0.key).inserted }
+            .map { "\($0.title): \($0.text)" }.joined(separator: ". ")
+    }
+
+    private func say(_ news: [String]) {
+        let all = news.filter { !$0.isEmpty }.joined(separator: ". ")
+        if !all.isEmpty { announce(all) }
+    }
+
+    private func keep(_ id: ObjectIdentifier) {
+        guard !unseen.contains(id) else { return }
+        unseen.append(id)
+        if unseen.count > Self.maxUnseen, let oldest = unseen.first { forget(oldest) }
     }
 
     private func forget(_ id: ObjectIdentifier) {
         watches[id] = nil
+        told[id] = nil
+        unseen.removeAll { $0 == id }
         runs.removeAll { ObjectIdentifier($0) == id }
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import ProsperCore
+import ProsperShortcuts
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -17,6 +18,7 @@ final class SessionTalkSendTests: XCTestCase {
         var out: [String] = []
         var steps: DispatchSemaphore?
         var args: [[String]] { lock.withLock { calls } }
+        func reset() { lock.withLock { calls = [] } }
         func runner() -> DchActionRunner {
             DchActionRunner(launch: { _, args, _, _, onPid, onOutput in
                 self.lock.withLock { self.calls.append(args) }
@@ -335,6 +337,239 @@ final class SessionTalkSendTests: XCTestCase {
         settle { l.desk.runs.isEmpty }
         XCTAssertTrue(l.desk.runs.isEmpty)
         XCTAssertEqual(told, [])
+        open(l)
+        XCTAssertTrue(l.desk.runs.isEmpty)
+        XCTAssertEqual(told, [], "all went well: nothing waits")
+    }
+
+    /// No app is in front, so a close hands the keyboard to nobody.
+    private func nobodyInFront() {
+        nonisolated(unsafe) let live = (WindowToggle.frontmost, WindowToggle.keyWindow, WindowToggle.openedOver)
+        addTeardownBlock { @MainActor in (WindowToggle.frontmost, WindowToggle.keyWindow, WindowToggle.openedOver) = live }
+        WindowToggle.frontmost = { nil }
+        WindowToggle.keyWindow = { nil }
+        WindowToggle.openedOver = nil
+    }
+
+    /// The mode opened again, with what the field then tells by itself: the text the launcher just set.
+    private func open(_ l: Launcher) {
+        l.model.enterCommandMode(ModeTrigger.sessions.mode)
+        l.model.inputChanged()
+    }
+
+    /// Sends one message whose result comes when `steps` is signalled twice.
+    private func sendHeld(_ result: String, _ detail: String = "") -> (Launcher, DispatchSemaphore) {
+        list(s("api"))
+        let steps = DispatchSemaphore(value: 0)
+        proc.steps = steps
+        proc.out = [said("api", result, detail)]
+        let l = launcher("tell api to rest")
+        time += 1
+        l.enter()
+        settle { self.proc.args.count == 1 }
+        XCTAssertEqual(l.desk.runs.count, 1)
+        return (l, steps)
+    }
+
+    func testARunThatWentWrongBehindAClosedLauncherWaitsForTheNextOpening() {
+        for result in ["failed", "skipped", "unheard of"] {
+            told = []
+            proc.reset()
+            let (l, steps) = sendHeld(result, "no such session")
+            l.panel.dismiss()
+            steps.signal()
+            steps.signal()
+            settle { l.desk.runs.first?.finished == true }
+            XCTAssertEqual(l.desk.runs.count, 1, result)
+            XCTAssertEqual(told, [], "nobody looks yet")
+            l.panel.dismiss()   // the launcher opened and closed in another mode
+            l.model.reset()
+            XCTAssertEqual(l.desk.runs.count, 1, "not seen, so it stays")
+            open(l)
+            XCTAssertEqual(l.desk.runs.count, 1, result)
+            XCTAssertEqual(told.count, 1, "said once: \(told)")
+            XCTAssertEqual(told.first?.hasPrefix("api: "), true)
+            l.model.refreshSessions()
+            XCTAssertEqual(told.count, 1)
+            if result == "failed" {
+                l.model.input = "w"
+                l.model.inputChanged()
+                XCTAssertTrue(l.desk.runs.isEmpty, "it goes with the next text")
+            } else {
+                l.panel.dismiss()
+                XCTAssertTrue(l.desk.runs.isEmpty, "or with the next close")
+            }
+            l.model.reset()
+            open(l)
+            XCTAssertTrue(l.desk.runs.isEmpty)
+            XCTAssertEqual(told.count, 1)
+            l.model.reset()
+        }
+    }
+
+    func testARunThatWentWrongInAnotherModeWaitsToo() {
+        nobodyInFront()
+        let (l, steps) = sendHeld("failed", "no such session")
+        l.panel.view.escape()
+        l.model.input = "calc"
+        l.model.inputChanged()
+        steps.signal()
+        steps.signal()
+        settle { l.desk.runs.first?.finished == true }
+        l.model.input = "calculator"
+        l.model.inputChanged()
+        XCTAssertEqual(l.desk.runs.count, 1, "a text in another mode is not the next one")
+        XCTAssertEqual(told, [])
+        l.panel.present(mode: ModeTrigger.sessions.mode)
+        XCTAssertEqual(l.desk.runs.count, 1)
+        XCTAssertEqual(told, ["api: no such session"])
+        l.model.reset()
+    }
+
+    func testAFourthBadRunPushesTheOldestOut() {
+        list(s("api"), s("web"), s("ops"), s("log"))
+        let steps = DispatchSemaphore(value: 0)
+        proc.steps = steps
+        proc.out = []   // dch says nothing of it: not confirmed
+        let l = launcher("tell api to rest")
+        l.model.reset()
+        l.model.enterCommandMode(ModeTrigger.sessions.mode)
+        for name in ["api", "web", "ops", "log"] {
+            type("tell \(name) to rest", l)
+            time += 1
+            l.enter()
+        }
+        settle { self.proc.args.count == 4 }
+        XCTAssertEqual(l.desk.runs.count, 4)
+        l.panel.dismiss()
+        // All four wait on one signal, so which one ends next is not known; the order they end in is read.
+        var ended: [String] = []
+        for n in 1...4 {
+            steps.signal()
+            let before = Set(l.desk.runs.filter(\.finished).compactMap { $0.rows.first?.title })
+            settle { l.desk.runs.contains { $0.finished && !before.contains($0.rows.first?.title ?? "") } }
+            ended += l.desk.runs.filter(\.finished).compactMap { $0.rows.first?.title }.filter { !before.contains($0) }
+            XCTAssertEqual(ended.count, n)
+        }
+        XCTAssertEqual(l.desk.runs.count, 3)
+        XCTAssertEqual(Set(l.desk.runs.compactMap { $0.rows.first?.title }), Set(ended.dropFirst()))
+        open(l)
+        XCTAssertEqual(l.desk.runs.count, 3)
+        XCTAssertEqual(told.count, 1)
+        for name in ended.dropFirst() { XCTAssertEqual(told.first?.contains("\(name): Not confirmed"), true, name) }
+        XCTAssertEqual(told.first?.contains("\(ended.first ?? "?"): "), false)
+        l.model.reset()
+    }
+
+    func testARunHalfDoneAtTheOpeningIsSaidOncePerSession() {
+        list(s("a"), s("b"))
+        let steps = DispatchSemaphore(value: 0)
+        proc.steps = steps
+        proc.out = [said("a", "failed", "no such session"), said("b", "ok")]
+        let l = launcher("tell all to rest")
+        time += 1
+        l.enter()
+        time += 1
+        l.panel.view.commandReturn()
+        settle { self.proc.args.count == 1 }
+        told = []
+        l.panel.dismiss()
+        steps.signal()
+        settle { l.desk.runs.first?.rows.first?.state == .failed }
+        XCTAssertEqual(told, [])
+        open(l)
+        XCTAssertEqual(l.desk.runs.first?.rows.map(\.state), [.failed, .running])
+        XCTAssertEqual(told, ["a: no such session"])
+        steps.signal()
+        steps.signal()
+        settle { l.desk.runs.first?.finished == true }
+        XCTAssertEqual(told, ["a: no such session", "b: Sent"])
+        l.panel.dismiss()
+        XCTAssertTrue(l.desk.runs.isEmpty, "all of it was seen")
+    }
+
+    // MARK: The way in (#2886)
+
+    func testTheShortcutOpensTheModeWhoeverHasThePrefix() throws {
+        nobodyInFront()
+        nonisolated(unsafe) let live = WindowToggle.state
+        var up = false
+        WindowToggle.state = { _ in (shown: up, focused: up) }
+        addTeardownBlock { @MainActor in WindowToggle.state = live }
+        list(s("api"))
+        let l = launcher(""), rp = l.panel
+        var on = 0, off = 0
+        rp.onScreen = { _ in on += 1; up = true }
+        rp.offScreen = { _ in off += 1; up = false }
+        rp.dismiss()
+        off = 0
+        let press = try XCTUnwrap(AppDelegate.windowHotkey(.sessionsMode, runner: { rp }, clipboard: { fatalError() }, settings: { fatalError() }))
+
+        press()
+        XCTAssertTrue(l.model.mode.isSessions && on == 1 && off == 0, "from closed")
+        l.model.input = "what failed"
+        l.model.inputChanged()
+        press()
+        XCTAssertTrue(off == 1 && !up, "pressed again it closes, with a text in the field too")
+
+        rp.present()
+        on = 0
+        press()
+        XCTAssertTrue(l.model.mode.isSessions && on == 1 && off == 1, "from the plain launcher it switches")
+        rp.present(mode: .ext(id: "x", title: "X", icon: ""))
+        l.model.input = "words"
+        press()
+        XCTAssertTrue(l.model.mode.isSessions && l.model.input.isEmpty && off == 1, "from another mode too")
+        l.panel.view.escape()
+        press()
+        XCTAssertTrue(l.model.mode.isSessions && off == 1, "left with Esc: back into the mode")
+
+        // Somebody else answers to "s ".
+        let d = Preferences.defaults, name = "ext.com.prosper.quicklinks.links"
+        nonisolated(unsafe) let was = d.object(forKey: name)
+        d.set(#"{"s":"https://example.com/?q={query}"}"#, forKey: name)
+        addTeardownBlock { @MainActor in
+            if let was { Preferences.defaults.set(was, forKey: name) } else { Preferences.defaults.removeObject(forKey: name) }
+        }
+        XCTAssertTrue(ModeTrigger.resolve("s ") == nil)
+        press()
+        XCTAssertTrue(off == 2 && !up, "pressed again it closes")
+        press()
+        XCTAssertTrue(l.model.mode.isSessions && l.model.input.isEmpty && up)
+        rp.dismiss()
+        l.model.reset()
+    }
+
+    func testTheShortcutHasNoKeyAndGoesWithTheIsland() {
+        let a = ShortcutAction.sessionsMode
+        XCTAssertEqual(a.defaultCombo, unsetKeyCombo)
+        XCTAssertEqual(ShortcutAction.allCases.filter { $0.hotKeyId == a.hotKeyId }, [a])
+        XCTAssertEqual(a.owningExtensionID, ShortcutAction.agentSessions.owningExtensionID)
+        XCTAssertFalse(a.isAvailable(registry: nil))
+        XCTAssertTrue(ShortcutStore.builtInRegistrations([(action: a, payload: 1)], isAvailable: { _ in true }, held: []).isEmpty)
+        let row = ShortcutCatalog.build(prosperActions: [a], combos: [:]).first
+        XCTAssertEqual(row?.title, "Open Sessions Mode")
+        XCTAssertEqual(row?.isBound, false)
+    }
+
+    func testTypingSessionsFindsTheModeAndEnterOpensIt() {
+        for q in ["sessions", "sess", "Sessions"] {
+            var got: RunnerOutcome?
+            Task { got = await CommandRouter.run(q) }
+            settle { got != nil }
+            guard case .search(let hits)? = got else { XCTFail(q); continue }
+            let hit = hits.first { $0.commandID == CommandRouterCore.sessionsCommandID }
+            XCTAssertEqual(hit?.title, "Sessions", q)
+            guard let hit else { continue }
+            let l = launcher("")
+            l.model.exitMode()
+            l.model.input = q
+            l.model.outcome = .search([hit])
+            l.enter()
+            XCTAssertEqual(l.model.mode, ModeTrigger.sessions.mode)
+            XCTAssertEqual(l.model.input, "")
+            l.model.reset()
+        }
     }
 
     func testWhatTheRunnerRefusesIsSaidOnTheCard() {

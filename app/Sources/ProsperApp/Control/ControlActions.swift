@@ -53,6 +53,7 @@ enum ControlActions {
         .clipboard,
         .agent, .agentSessions,
         .agentIsland,
+        .sessionsMode,
         .calendarTogglePopup,
     ]
 

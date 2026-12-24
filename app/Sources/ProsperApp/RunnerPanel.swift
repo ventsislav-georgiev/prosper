@@ -263,6 +263,16 @@ final class RunnerPanel {
     /// shortcut's when the prefix leaves nothing to type ("l ", "g "; not "g x").
     func toggle(prefix: String) {
         let (mode, prefill) = ModeTrigger.resolve(prefix) ?? (mode: .universal, stripped: prefix)
+        toggle(prefix: prefix, mode: mode, prefill: prefill)
+    }
+
+    /// #2886: the Sessions shortcut: the rule of toggle(prefix:), but straight into the mode. "s " can belong to a
+    /// quicklink or an extension of the person, and going by the prefix would then open that.
+    func toggleSessions() {
+        toggle(prefix: ModeTrigger.sessions.prefix, mode: ModeTrigger.sessions.mode, prefill: "")
+    }
+
+    private func toggle(prefix: String, mode: RunnerMode, prefill: String) {
         let own = shortcutPrefix == prefix || (shortcutPrefix == nil && mode != .universal && prefill.isEmpty)
         if own, model.mode == mode, model.input.hasPrefix(prefill) {
             toggle(mode: mode, prefill: prefill)
@@ -960,7 +970,7 @@ final class RunnerModel: ObservableObject {
 
         debounceWorkItem?.cancel()
         selectedIndex = mode.isSessions ? -1 : 0   // #2884: the page is of older words now
-        if mode.isSessions { talk.textChanged() }
+        if mode.isSessions { talk.textChanged(input) }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         // A locked *view* extension (e.g. `ql `) runs even with an empty query so it
         // can list all of its entries. Quicklinks/quickdirs are manifest-declared

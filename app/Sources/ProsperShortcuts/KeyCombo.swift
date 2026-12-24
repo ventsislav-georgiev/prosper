@@ -403,6 +403,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
     case pickColor
     case agentSessions
     case agentIsland
+    case sessionsMode
 
     package var title: String {
         switch self {
@@ -428,6 +429,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .pickColor: return "Screen: Pick Color"
         case .agentSessions: return "Open Agent Sessions"
         case .agentIsland: return "Open Agent Island"
+        case .sessionsMode: return "Open Sessions Mode"
         }
     }
 
@@ -456,6 +458,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .mixerToggleMicMute: return 20
         case .agentSessions: return 21
         case .agentIsland: return 22
+        case .sessionsMode: return 23
         }
     }
 
@@ -471,7 +474,8 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .calendarTogglePopup: return "com.prosper.calendar"
         // #858: the Agent Sessions window reads the island's store, so it goes with the island.
         // #1536: the island it opens is the extension's own.
-        case .agentSessions, .agentIsland: return "com.prosper.agentisland"
+        // #2886: the launcher's Sessions mode reads that store too, and only says so while it is off.
+        case .agentSessions, .agentIsland, .sessionsMode: return "com.prosper.agentisland"
         default: return nil
         }
     }
@@ -543,6 +547,9 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentSessions:
             // #1177: ⇧⌥S, the same shape as Clipboard History's ⇧⌥A. A saved choice, cleared included, still wins.
             return KeyCombo(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: UInt32(optionKey | shiftKey), display: "⇧⌥S")
+        case .sessionsMode:
+            // #2886: opt-in; the launcher's Sessions entry and its "s " prefix are there without a key.
+            return unsetKeyCombo
         case .agentIsland:
             // #1536 (OQ-95): opt-in; the launcher's Open Agent Island command is the always-available trigger.
             return unsetKeyCombo

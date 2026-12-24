@@ -339,6 +339,7 @@ extension ShortcutAction {
         case .pickColor: return "eyedropper"
         case .agentSessions: return "sidebar.left"
         case .agentIsland: return "sparkles"
+        case .sessionsMode: return "bubble.left.and.bubble.right"
         }
     }
 }

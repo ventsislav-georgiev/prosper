@@ -896,6 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .agentSessions: return { AgentsWindow.toggleFromShortcut() }
         // #1536: opens the island expanded on its first card needing input; #1581: pressed again, closes it.
         case .agentIsland: return { AgentIslandController.shared.toggleFocused() }
+        case .sessionsMode: return { runner().toggleSessions() }   // #2886
         case .calendarTogglePopup: return { CalendarBarController.shared.toggleFromShortcut() }
         default: return nil
         }
@@ -967,6 +968,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(.pickColor) { ScreenTools.pickColor() }
         addWindow(.agentSessions)
         addWindow(.agentIsland)   // #1536: off by default (no combo), so nothing registers until one is recorded
+        addWindow(.sessionsMode)  // #2886: off by default too
 
         // Built-in window management: snap the frontmost window to a screen edge,
         // maximize, or centre it. Applied via Accessibility to whatever app is

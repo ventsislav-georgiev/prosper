@@ -1,0 +1,21 @@
+{
+  "entry": 2886,
+  "filter": "SessionTalkSendTests",
+  "mutants": [
+    {"name": "m1_the_shortcut_goes_by_the_prefix", "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+     "old": "toggle(prefix: ModeTrigger.sessions.prefix, mode: ModeTrigger.sessions.mode, prefill: \"\")", "new": "toggle(prefix: ModeTrigger.sessions.prefix)",
+     "expect": "killed", "filter": "SessionTalkSendTests/testTheShortcutOpensTheModeWhoeverHasThePrefix", "note": "with a quicklink named s the key would open the plain launcher"},
+    {"name": "m2_a_bad_result_is_lost", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "{ keep(id) } else { forget(id) }", "new": "{ forget(id) } else { forget(id) }",
+     "expect": "killed", "filter": "SessionTalkSendTests/testARunThatWentWrongBehindAClosedLauncherWaitsForTheNextOpening", "note": "the person would never hear that it failed"},
+    {"name": "m3_the_opening_told_twice_takes_it_away", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "} else if now != text {", "new": "} else {",
+     "expect": "killed", "filter": "SessionTalkSendTests/testARunThatWentWrongBehindAClosedLauncherWaitsForTheNextOpening", "note": "the field tells the same text again after the launcher set it"},
+    {"name": "m4_a_close_in_another_mode_takes_it_away", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "if on { forgetFinished() }", "new": "forgetFinished()",
+     "expect": "killed", "filter": "SessionTalkSendTests/testARunThatWentWrongBehindAClosedLauncherWaitsForTheNextOpening", "note": "gone before it was seen"},
+    {"name": "m5_a_fourth_one_stays", "file": "app/Sources/ProsperApp/SessionTalk/SessionTalkDesk.swift",
+     "old": "static let maxUnseen = 3", "new": "static let maxUnseen = 4",
+     "expect": "killed", "filter": "SessionTalkSendTests/testAFourthBadRunPushesTheOldestOut", "note": "the limit"}
+  ]
+}
