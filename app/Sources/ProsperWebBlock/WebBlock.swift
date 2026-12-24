@@ -211,6 +211,15 @@ import WebKit
     /// two of them in one process. A page that hangs otherwise runs on, up to a whole core, until the app quits, also when
     /// its view is gone, and no public call ends it (#2846). The view stays and can load again: WebKit tells its delegate of the end.
     /// False: this macOS lacks the call.
+    ///
+    /// Today every frame is in the page's process, also one of another site; if a later macOS gives frames their own, measure
+    /// again (#2855).
+    ///
+    /// Not reached: a page that hangs while it is left (in `pagehide`) when the next page got a process of its own. The old one
+    /// uses up to a core until WebKit's own limit ends it, 10 to 11 s after the move (32 of 32 on macOS 27.2.1), or at once
+    /// when the view goes. This call cannot end it sooner: before the commit it ends the new load too, in `didCommit` it
+    /// crashes the app, and after that it ends the page on screen. Dropping all kept pages of the store ends it (public,
+    /// 4 of 4), but nothing public tells a page that hangs from an honest one, which would lose its kept state for Back.
     static func endProcess(of view: WKWebView) -> Bool {
         let call = NSSelectorFromString(endCall)
         guard view.responds(to: call) else { return false }

@@ -476,6 +476,26 @@ import XCTest
         await assertSilent(local)
     }
 
+    /// #2855: nothing of ours ends the page that was left; this is WebKit's own limit, which docs/browser-pane.md names.
+    func testAPageThatHangsWhileItIsLeftIsEndedByWebKit() async throws {
+        let (site, local, b) = try setup()
+        site.page("/leaves", "<title>leaves</title>x<script>addEventListener('pagehide',()=>{while(true);})</script>")
+        let (view, window, open) = await openInWindow(b, "a", Self.internet + "/leaves")
+        let state = await open.value, old = process(b.view(for: "a"))
+        XCTAssertEqual(state, .loaded)
+        let next = await b.open("a", "http://other.example.test/one"), new = process(b.view(for: "a"))
+        XCTAssertEqual(next, .loaded)
+        XCTAssertTrue(old > 0 && new > 0 && old != new, "\(old) \(new)")
+        XCTAssertFalse(isGone(old), "the control: it hangs")
+        let ended = await until(.seconds(30)) { isGone(old) }
+        XCTAssertTrue(ended)
+        XCTAssertTrue(b.view(for: "a") === view.object && window.contentView?.subviews.count == 1)
+        let title = await js(b.view(for: "a"), "document.title")
+        XCTAssertEqual(title, "one", "the page on screen goes on")
+        XCTAssertEqual(process(b.view(for: "a")), new)
+        XCTAssertEqual(local.connections, 0)
+    }
+
     private nonisolated static let hangs = "<title>hangs</title>x<script>setTimeout(()=>{fetch('/now');setTimeout(()=>{while(true);},100)},500)</script>"
 
     /// The other block's page goes on, and the block opens again.
