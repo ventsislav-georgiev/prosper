@@ -1,0 +1,48 @@
+{
+ "entry": 2897,
+ "filter": "WindowPlacementGeneratedTests",
+ "mutants": [
+  {
+   "name": "zone-width-past-the-edge",
+   "file": "app/Sources/ProsperShortcuts/WindowManager.swift",
+   "old": "width: max(1, min(placed.width.rounded(), (v.maxX - x).rounded(.down))),",
+   "new": "width: max(1, placed.width.rounded()),",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-height-past-the-edge",
+   "file": "app/Sources/ProsperShortcuts/WindowManager.swift",
+   "old": "height: max(1, min(placed.height.rounded(), (v.maxY - y).rounded(.down))))",
+   "new": "height: max(1, placed.height.rounded()))",
+   "expect": "killed"
+  },
+  {
+   "name": "centred-title-row-above-the-screen",
+   "file": "app/Sources/ProsperApp/PanelPlacement.swift",
+   "old": "y: min(vf.midY - size.height / 2, vf.maxY - size.height))",
+   "new": "y: max(vf.minY, vf.midY - size.height / 2))",
+   "expect": "killed"
+  },
+  {
+   "name": "centred-left-edge-off-the-screen",
+   "file": "app/Sources/ProsperApp/PanelPlacement.swift",
+   "old": "NSPoint(x: max(vf.minX, vf.midX - size.width / 2),",
+   "new": "NSPoint(x: vf.midX - size.width / 2,",
+   "expect": "killed"
+  },
+  {
+   "name": "extension-panel-any-part-on-a-screen",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if screens.contains(where: { $0.intersects(title) }) { return kept }",
+   "new": "if screens.contains(where: { $0.intersects(kept) }) { return kept }",
+   "expect": "killed"
+  },
+  {
+   "name": "xray-card-to-the-very-edge",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "x: min(max(r.minX, screen.minX + m), screen.maxX - m - w),",
+   "new": "x: min(max(r.minX, screen.minX + m), screen.maxX - w),",
+   "expect": "killed"
+  }
+ ]
+}

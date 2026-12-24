@@ -117,8 +117,8 @@
   {
    "name": "saved-origin-offscreen",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
-   "old": "if let saved, screens.contains(where: { $0.intersects(saved) }) {",
-   "new": "if let saved {",
+   "old": "if screens.contains(where: { $0.intersects(title) }) { return kept }",
+   "new": "return kept",
    "expect": "killed"
   },
   {

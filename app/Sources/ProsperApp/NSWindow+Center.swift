@@ -16,14 +16,6 @@ extension NSWindow {
             center()
             return
         }
-        let size = frame.size
-        var origin = NSPoint(
-            x: visible.midX - size.width / 2,
-            y: visible.midY - size.height / 2
-        )
-        // Keep fully on-screen if the window is taller/wider than the visible area.
-        origin.x = max(visible.minX, min(origin.x, visible.maxX - size.width))
-        origin.y = max(visible.minY, min(origin.y, visible.maxY - size.height))
-        setFrameOrigin(origin)
+        setFrameOrigin(PanelGeometry.middleOrigin(size: frame.size, in: visible))
     }
 }

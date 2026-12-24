@@ -136,7 +136,8 @@ enum ExtensionPanelGeometry {
     /// `size`: the manifest size; `saved`: the last frame of this panel, if any; `active`: the visible frame of the
     /// active screen; `screens`: every screen's visible frame. The size is the saved one (else the manifest's), never
     /// below the minimum and never larger than the active screen. `top` sits at the top centre of the active screen.
-    /// `center` keeps the saved origin while the saved frame is still on some screen, else centres on the active one.
+    /// `center` keeps the saved origin while the panel's title row there is still on some screen (#2897: not just any part
+    /// of the frame, which a screen that is gone or a cut to this one's size can leave), else centres on the active one.
     static func frame(size: CGSize, anchor: ExtensionPanelAnchor, saved: NSRect?, active: NSRect,
                       screens: [NSRect]) -> NSRect {
         let want = saved?.size ?? size
@@ -146,8 +147,10 @@ enum ExtensionPanelGeometry {
         case .top:
             return NSRect(x: (active.midX - w / 2).rounded(), y: active.maxY - h, width: w, height: h)
         case .center:
-            if let saved, screens.contains(where: { $0.intersects(saved) }) {
-                return NSRect(x: saved.origin.x, y: saved.origin.y, width: w, height: h)
+            if let saved {
+                let kept = NSRect(x: saved.origin.x, y: saved.origin.y, width: w, height: h)
+                let title = NSRect(x: kept.minX, y: kept.maxY - 28, width: w, height: 28)
+                if screens.contains(where: { $0.intersects(title) }) { return kept }
             }
             return NSRect(x: (active.midX - w / 2).rounded(), y: (active.midY - h / 2).rounded(), width: w, height: h)
         }

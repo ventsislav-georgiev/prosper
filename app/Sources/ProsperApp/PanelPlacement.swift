@@ -82,6 +82,13 @@ enum PanelGeometry {
         NSPoint(x: clamp(origin.x, vf.minX + edgeInset, vf.maxX - size.width - edgeInset),
                 y: clamp(origin.y, vf.minY + edgeInset, vf.maxY - size.height - edgeInset))
     }
+
+    /// `NSWindow.centerOnScreen`: the exact middle of `vf`, with no inset. A window wider or taller than `vf` keeps its
+    /// left edge and its top in it (#2897: it kept the bottom, with the title row above the screen).
+    static func middleOrigin(size: NSSize, in vf: CGRect) -> NSPoint {
+        NSPoint(x: max(vf.minX, vf.midX - size.width / 2),
+                y: min(vf.midY - size.height / 2, vf.maxY - size.height))
+    }
 }
 
 extension NSScreen {

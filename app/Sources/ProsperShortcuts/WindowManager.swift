@@ -164,9 +164,11 @@ package enum WindowManager {
         let placed = raw.insetBy(dx: hx, dy: hy)
         // ponytail: independent per-rect rounding can drift adjacent equal zones by
         // ≤1px; a shared integer-edge table would kill even that, not worth it.
-        return CGRect(x: placed.minX.rounded(), y: placed.minY.rounded(),
-                      width: max(1, placed.width.rounded()),
-                      height: max(1, placed.height.rounded()))
+        // #2897: with no gap both roundings up put the last zone a point past the screen: its size gives way.
+        let x = placed.minX.rounded(), y = placed.minY.rounded()
+        return CGRect(x: x, y: y,
+                      width: max(1, min(placed.width.rounded(), (v.maxX - x).rounded(.down))),
+                      height: max(1, min(placed.height.rounded(), (v.maxY - y).rounded(.down))))
     }
 
     /// Snap a window into a layout zone (normalized AX rect) on a screen — the
