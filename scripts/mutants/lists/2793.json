@@ -77,9 +77,6 @@
     {"name": "m21_the_address_is_the_asked_one", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "address: block.address", "new": "address: WebAddress.origin(block.view.url)",
      "expect": "killed", "filter": "WebBlocksTests/testTheAddressIsTheOneOfThePageOnScreen", "note": "QA q1993"},
-    {"name": "m22_the_fragment_shortcut_trusts_the_asked_address", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
-     "old": "if let now = shown, ", "new": "if let now = view.url, ",
-     "expect": "killed", "filter": "WebBlocksTests/testTheAddressIsTheOneOfThePageOnScreen", "note": "QA q1993: loaded for a page that never came"},
     {"name": "m23_a_push_state_move_is_forgotten", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        return now\n", "new": "        return now == committed ? now : committed\n",
      "expect": "killed", "filter": "WebBlocksTests/testAMoveInsideThePageKeepsTheAddressRight", "note": "the open waits for a load WebKit never reports"},
@@ -105,5 +102,8 @@
      "old": "            if inMainFrame, !allowed { WebEndedViews.endPage(webView) }\n", "new": "",
      "expect": "killed", "filter": "WebEndedViewsTests/testWithoutTheCallAMoveAfterTheEndLoadsTheEmptyPageAgain",
      "note": "without WebKit's call to end the process nothing else ends the page; every move is still cancelled, so macOS is not asked"}
+  ],
+  "retired": [
+    {"name": "m22_the_fragment_shortcut_trusts_the_asked_address", "note": "#2854 removed the shortcut: an open of a fragment waits for WebKit's word (2854.json)"}
   ]
 }

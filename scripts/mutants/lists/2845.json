@@ -6,7 +6,7 @@
      "old": "case .failure(.credential) where !asked: askForPassword()", "new": "case .failure(.credential): askForPassword()",
      "expect": "killed", "filter": "WebProxyTests/testThePasswordMayComeOnTheSameConnectionAfterOne407", "note": "plain sockets only, so no dialog can come"},
     {"name": "m2_no_line_for_a_place", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
-     "old": "            p.waitForPlace()\n", "new": "            p.refuse(503, \"no room in time\")\n",
+     "old": "            p.waitForPlace()\n", "new": "            p.refuse(503)\n",
      "expect": "killed", "filter": "WebProxyTests/testATunnelOverTheLimitWaitsForAPlace", "note": "an immediate 503 loses parts of pages that open together"},
     {"name": "m3_a_refused_one_keeps_its_place", "file": "app/Sources/ProsperWebBlock/WebProxy.swift",
      "old": "        core.release(self)\n", "new": "",

@@ -2,7 +2,6 @@ import Darwin
 import Foundation
 import Network
 import os
-import ProsperEngineKernel
 
 /// #2819: the checking proxy of the web block (docs: entry #2800's trial). A page's web view sends every connection here as
 /// `CONNECT name:port`. The proxy looks the name up itself, refuses this Mac and private networks, and dials the very address
@@ -13,6 +12,10 @@ import ProsperEngineKernel
 /// #2847: each block has a port of its own (`openPort`). The system keeps 128 new connections for one port and resets the rest
 /// before anything here sees them: 480 at once lost 180 to 235 at one port and none at twelve. Limits, places and password are
 /// one for all ports. No block uses the port of `start()`: its end is the end of the proxy.
+///
+/// It writes nothing to the log (#2854). Any program of this user can read that, and the proxy runs only for pages and does not
+/// know which of them an agent may know of: any line of it, also one of a refused request, would tell that a page is open.
+/// WebBlocks writes the end of a port, of the proxy and of a load, for the blocks that are no secret.
 package final class WebProxy: Sendable {
     package struct Endpoint: Sendable {
         package let host = "127.0.0.1"
@@ -152,7 +155,6 @@ final class WebProxyCore: @unchecked Sendable {
     /// By a number, never by the listener's address: a new listener can get the address of one that is gone, and the late news
     /// of the old one would then close the new port. 0 is the proxy's own listener.
     private var doors: [Int: Door] = [:], lastDoor = 0
-    private static let log = EngineHost.current.log.logger(category: "WebProxy")
 
     init(parts: WebProxyParts, limits: WebProxy.Limits, onDeath: @escaping @Sendable () -> Void) {
         self.parts = parts; self.limits = limits; self.onDeath = onDeath
@@ -161,9 +163,6 @@ final class WebProxyCore: @unchecked Sendable {
     private static func secret() -> String {
         (0..<4).map { _ in String(UInt64.random(in: .min ... .max), radix: 36) }.joined()
     }
-
-    /// Kinds and counts only: a StaticString cannot carry a host name, an address or a size.
-    func note(_ kind: StaticString) { Self.log.info("\(kind, privacy: .public), open \(self.peers.count, privacy: .public)") }
 
     func start(_ c: CheckedContinuation<WebProxy.Endpoint, any Error>) {
         guard !ended else { return c.resume(throwing: WebProxy.Failure.stopped) }
@@ -205,7 +204,6 @@ final class WebProxyCore: @unchecked Sendable {
             doors[id]?.starting = nil
             c.resume(returning: port)
         case .waiting, .failed, .cancelled:
-            note("a port ended")
             closePort(id, .noListener)
             if let port = door.port { DispatchQueue.main.async { door.onEnd(port) } }
         default: break
@@ -228,7 +226,6 @@ final class WebProxyCore: @unchecked Sendable {
             c.resume(returning: .init(port: port, username: username, password: password))
         case .waiting, .failed, .cancelled:
             let running = starting == nil
-            note("listener ended")
             end(.noListener)
             if running { DispatchQueue.main.async(execute: onDeath) }
         default: break
@@ -246,7 +243,6 @@ final class WebProxyCore: @unchecked Sendable {
     private func accept(_ c: NWConnection, _ door: WebProxyPort?) {
         if peers.count >= limits.all { spare.first?.close() }
         guard !ended, peers.count < limits.all else {
-            note("no room for a connection")
             door?.refuses()
             return c.cancel()
         }
@@ -362,7 +358,7 @@ final class WebProxyPeer: @unchecked Sendable {
     }
 
     func begin() {
-        _ = wait(core.limits.head) { $0.asked ? $0.close() : $0.refuse(400, "head too slow") }
+        _ = wait(core.limits.head) { $0.asked ? $0.close() : $0.refuse(400) }
         readHead()
     }
 
@@ -377,7 +373,7 @@ final class WebProxyPeer: @unchecked Sendable {
 
     private func takeHead(over: Bool) {
         let end = self.head.range(of: Data("\r\n\r\n".utf8))
-        if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400, "head too big") }
+        if (end?.upperBound ?? self.head.count) > self.core.limits.headBytes { return self.refuse(400) }
         guard let end else { return over ? close() : readHead() }
         let request = WebProxyRequest.parse(self.head[..<end.lowerBound], authorization: self.core.authorization)
         self.head = Data(self.head[end.upperBound...])   // what came right behind it belongs to the tunnel
@@ -386,7 +382,7 @@ final class WebProxyPeer: @unchecked Sendable {
             self.request = r
             core.admit(self)
         case .failure(.credential) where !asked: askForPassword()
-        case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue, "request refused")
+        case .failure(let no): self.refuse(no == .credential ? 403 : no.rawValue)
         }
     }
 
@@ -403,7 +399,7 @@ final class WebProxyPeer: @unchecked Sendable {
     func waitForPlace() {
         _ = wait(core.limits.place) {
             $0.door?.refuses()
-            $0.refuse(503, "no room in time")
+            $0.refuse(503)
         }
         guard head.isEmpty else { return }
         watching = true
@@ -420,11 +416,11 @@ final class WebProxyPeer: @unchecked Sendable {
         guard let r = request else { return close() }
         request = nil
         port = r.port
-        let mine = wait(core.limits.lookup) { $0.refuse(504, "lookup too slow") }
+        let mine = wait(core.limits.lookup) { $0.refuse(504) }
         core.parts.resolve(r.host) { [weak self, queue = core.queue] found in
             queue.async { [weak self] in
                 guard let self, self.step == mine else { return }
-                if found.isEmpty { return self.refuse(502, "name not found") }
+                if found.isEmpty { return self.refuse(502) }
                 self.left = found[...]
                 self.dialNext()
             }
@@ -434,7 +430,7 @@ final class WebProxyPeer: @unchecked Sendable {
     /// The next address that passes, read against this Mac's own networks as they are now.
     private func dialNext() {
         server?.cancel(); server = nil
-        guard let own = core.parts.own() else { return refuse(403, "own addresses unknown") }
+        guard let own = core.parts.own() else { return refuse(403) }
         left = WebProxyAddress.choose(left, own: own, most: core.limits.addresses)[...]
         while let a = left.popFirst() {
             dialled = true
@@ -451,7 +447,7 @@ final class WebProxyPeer: @unchecked Sendable {
             }
             return s.start(queue: core.queue)
         }
-        if dialled { refuse(502, "no address answered") } else { refuse(403, "no public address") }
+        if dialled { refuse(502) } else { refuse(403) }
     }
 
     /// `preferNoProxies` is only a preference: a connection that went through a system proxy is dropped before any page byte.
@@ -548,8 +544,7 @@ final class WebProxyPeer: @unchecked Sendable {
     }
 
     /// Answers and closes. It reads on for a moment first: closing with unread bytes would reset the answer away.
-    func refuse(_ status: Int, _ kind: StaticString) {
-        core.note(kind)
+    func refuse(_ status: Int) {
         server?.cancel(); server = nil
         request = nil
         _ = wait(core.limits.linger) { $0.close() }

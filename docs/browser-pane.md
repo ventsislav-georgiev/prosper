@@ -112,4 +112,5 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 - Sites whose address is on a private network do not open, also when this Mac reaches them through a VPN.
 - When very many parts of pages load at the same moment, some can get no place in Prosper's proxy within 15 seconds and are then missing. `web.open` and `web.snapshot` say `"incomplete": true`: open the page again.
 - `web.open` waits at most 20 seconds for a page to load. On a page that hangs it first waits up to 5 seconds for a sign of life, and at most 5 more until macOS has ended that page.
+- On an `http` site that is not on this Mac, a link to a part of the same page (`#…`) loads the page again: what you did in it is lost, and Back leads to the same page. Every plain macOS web view does this; `https` sites and pages of this Mac stay as they are.
 - An address is at most 2 KB, a text at most 16 KB, or 4 KB when it is typed key by key.

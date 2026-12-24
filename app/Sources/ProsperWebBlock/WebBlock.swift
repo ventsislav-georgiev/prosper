@@ -147,6 +147,7 @@ import WebKit
     /// let one that hangs go on sending.
     package override nonisolated func didChangeValue(forKey key: String) {
         super.didChangeValue(forKey: key)
+        if key == "loading" || key == "URL" { MainActor.assumeIsolated { guardian.block?.viewChanged() } }
         if key == "underPageBackgroundColor" { MainActor.assumeIsolated { observerStarts(surely: true) } }
     }
 
@@ -248,6 +249,9 @@ import WebKit
     /// From `load` until that load starts, fails or is refused, also after a stop. view.url is already its address then, also when another
     /// page commits.
     private(set) var isAsking = false
+    /// #2854: set when a fragment of the page on screen is asked for: that page. `partMayStart`: the guard let a move to a
+    /// fragment go on, the app's or the page's own, so the next start is that of its load (`loadsPartsAnew`).
+    private var asksPart: Substring?, partMayStart = false
     /// #2856: the load is stopped as soon as it starts.
     private(set) var isStopping = false
     /// #2858: the person's reload, until it starts or is refused, also after a stop. `reloadAnswer` waits for the same.
@@ -294,23 +298,52 @@ import WebKit
 
     /// Loads `url` and answers after that load, or after `limit`.
     package func load(_ url: URL, within limit: Duration) async -> WebOpenState {
-        // Only the fragment differs: the page stays and WebKit reports no load.
-        if let now = shown, url.fragment != nil, Self.page(now) == Self.page(url) {
-            view.load(URLRequest(url: url))
-            return .loaded
-        }
+        let isPart = url.fragment != nil && shown.map { Self.page($0) == Self.page(url) } == true
         return await withCheckedContinuation { answer in
             pending = { answer.resume(returning: $0) }
             timeout = Task { [weak self] in
                 try? await Task.sleep(for: limit)
-                if !Task.isCancelled { self?.settle(.failed("the page did not load in time")) }
+                if !Task.isCancelled { self?.limitIsOver() }
             }
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
             (isAsking, isStopping) = (true, false)
+            (asksPart, partMayStart) = (isPart ? Self.page(url) : nil, false)
             asked = view.load(URLRequest(url: url))
             if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
         }
+    }
+
+    /// #2854, measured on macOS 27.2, in a plain web view too: on an http page that is not on this Mac a move to a fragment, by the
+    /// app, a link, a script or the history, is made within the page and then the page is loaded anew. That load has a WKNavigation
+    /// of its own and the guard is not asked again. An https page and one of this Mac stay. Between the move and the load WebKit
+    /// says nothing of what comes, so only the address tells whether to wait for a start. Whether it comes, WebKit says.
+    private var loadsPartsAnew: Bool { kind != .local && view.url?.scheme == "http" }
+    /// The longest wait for that start. A macOS that does not load the page anew costs an open this much.
+    private static let startTime: Duration = .seconds(1)
+
+    /// From the view, when its address or `isLoading` changed. After a move within the page `isLoading` is false without a start.
+    func viewChanged() {
+        guard isAsking, let asksPart, !view.isLoading, view.url.map(Self.page) == asksPart else { return }
+        guard loadsPartsAnew else { return stayed() }
+        let mine = asked
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.startTime)
+            if let self, isAsking, asked === mine, !view.isLoading { stayed() }
+        }
+    }
+
+    /// The guard let the app's load go on.
+    func takesPart() { partMayStart = asksPart != nil }
+
+    private func stayed() {
+        neverStarts()
+        settle(.loaded)
+    }
+
+    /// A page that never ends its own load still says it loads after a move within it, and it may stay.
+    private func limitIsOver() {
+        if isAsking, asksPart != nil { stayed() } else { settle(.failed("the page did not load in time")) }
     }
 
     /// #2858: loads the page on screen again. nil once that has started, or when it never will without a word of WebKit's.
@@ -479,10 +512,12 @@ import WebKit
 
     func started(_ navigation: WKNavigation?) {
         refusedBefore = port?.refused ?? 0
-        if newest != nil || navigation === asked { newest = navigation }
+        let isPart = isAsking && partMayStart
+        partMayStart = false
+        if newest != nil || navigation === asked || isPart { newest = navigation }
         let isReload = reloading != nil && navigation === reloading
         (step, stepWouldResend) = (nil, false)
-        guard navigation === asked || isReload || isStepping else { return }
+        guard navigation === asked || isReload || isStepping || isPart else { return }
         (isAsking, isStepping) = (false, false)
         if isReload { reloadEnds(nil) }
         if isStopping {
@@ -517,14 +552,17 @@ import WebKit
     func replaced(by navigation: WKNavigation?) {
         asked = navigation
         isAsking = navigation != nil
+        (asksPart, partMayStart) = (nil, false)
         if newest != nil { newest = navigation }
     }
 
     /// The page's own move, allowed after the app's load, takes that load's place. Only a move to a fragment of the same page
-    /// commits nothing and leaves the asking on; `loadsAnew`: a reload or a POST, which load the page whatever the fragment.
+    /// leaves the asking on, until it starts: most commit nothing, but see `loadsPartsAnew`. `loadsAnew`: a reload or a POST, which load the page whatever the fragment.
     func pageMoves(to url: URL, loadsAnew: Bool = false) {
         if loadsAnew || url.fragment == nil || view.backForwardList.currentItem.map({ Self.page($0.url) != Self.page(url) }) ?? true {
             isAsking = false
+        } else {
+            partMayStart = isAsking
         }
     }
 
@@ -608,6 +646,8 @@ import WebKit
             if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) {
                 block?.pageMoves(to: url, loadsAnew: action.navigationType == .reload || action.request.httpMethod != "GET")
                 if action.navigationType == .backForward { block?.steps() }
+            } else if isAppsLoad(action) {
+                block?.takesPart()
             }
             return decisionHandler(action.targetFrame == nil ? .cancel : .allow)
         }

@@ -28,6 +28,8 @@ tag from the now-released section and put it on the new top draft.
   selected. Then each session's result shows as dch reports it. (#2885)
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer
   moves the drawer and loses your text; Claude is told to try again later. (#2876)
+- Agent Sessions, preview of a browser pane: opening another part ("#...") of an http page now answers when the page is
+  really there, and the log no longer says anything of pages you keep to yourself. (#2854)
 - `ProsperApp ctl log` marks a change as undone only when its Undo really put it back. (#2876)
 - X-ray: the tab you look at no longer waits behind reads for sessions you have already left. (#2870)
 

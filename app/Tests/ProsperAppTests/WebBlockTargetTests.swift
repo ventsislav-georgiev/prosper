@@ -72,6 +72,15 @@ final class WebBlockTargetTests: XCTestCase {
         XCTAssertEqual(text.ranges(of: "logger.").count, 2, "no other line")
     }
 
+    /// #2854: only WebBlocks knows which block is hidden from agents, so nothing else writes to the log.
+    func testOnlyWebBlocksWritesToTheLog() throws {
+        for (name, text) in try sources() where name != "WebBlocks.swift" {
+            for word in ["logger", "Logger", "OSLog", "os_log", "NSLog", "print(", ".log.", "signpost"] {
+                XCTAssertFalse(text.contains(word), "\(name) contains \(word)")
+            }
+        }
+    }
+
     func testBothManifestsDeclareItOutsideTheUmbrella() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
