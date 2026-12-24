@@ -1413,7 +1413,7 @@ final class AgentWindowInteraction: ObservableObject {
 
     /// Through the controller's human-click path; on a result, one fresh read refreshes the panel.
     /// #829 (spec 3.5): every write passes here, so while a Restart or Stop's running text shows on the row
-    /// (dch types into Claude's composer) a send or an interrupt reaches nothing and the notice says why.
+    /// (dch types into Claude's composer) a command pill's Run, a menu's switch or an interrupt reaches nothing; the notice (or `tell`) says why.
     /// #1333: a prompt answer (prompt != nil) is not locked under the Restarting or Stopping text only: dch's pause
     /// waits on exactly that answer (dch.c:7972-8010 at v1.76.0), as it does for a phone-started Restart. Under
     /// any other running text (Resuming, Sending...) it stays refused: the session is coming up or a message is mid-write.

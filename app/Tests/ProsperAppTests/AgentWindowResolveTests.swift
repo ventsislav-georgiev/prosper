@@ -416,8 +416,8 @@ extension AgentWindowD1Tests {
         XCTAssertTrue(m.interaction.plan == nil)
     }
 
-    /// R6.3 (5.2, 4.3): a send racing a focus change goes to the focused pane's session only: the input still following
-    /// A after B took the focus sends nothing; back on A it reaches A's state check (control).
+    /// R6.3 (5.2, 4.3): an interrupt racing a focus change goes to the focused pane's session only: the input still following
+    /// A after B took the focus sends nothing; back on A its Esc reaches A (control).
     @MainActor
     func testAgentWindowInterruptRacingAFocusChangeGoesToTheFocusedPaneOnly() throws {
         splitsOn()

@@ -632,6 +632,7 @@ extension AgentWindowInteractionTests {
         i.interrupt()
         until("sent") { !i.busy }
         XCTAssertEqual(f.lock.withLock { f.keys }, [["esc"]])
+        XCTAssertTrue(i.notice == nil, "the good interrupt takes the lock's notice away")
     }
 }
 

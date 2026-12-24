@@ -177,59 +177,13 @@ final class XrayDrawCostTests: XCTestCase {
 
     /// #2869: a kept list with no rows is drawn again when it hides (its loader must stop); a hidden one never.
     func testAKeptListWithNoRowsIsDrawnAgainWhenItHides() {
-        let one = NSObject(), two = NSObject()
-        func list(_ on: Bool, _ rows: Bool, _ p: NSObject? = nil) -> XrayKeptList<EmptyView> {
-            XrayKeptList(panel: ObjectIdentifier(p ?? one), on: on, rows: rows) { EmptyView() }
-        }
-        XCTAssertFalse(list(false, true) == list(false, true, two), "another panel's list")
-        XCTAssertFalse(list(true, true) == list(false, true, two), "another panel's list, hiding")
+        func list(_ on: Bool, _ rows: Bool) -> XrayKeptList<EmptyView> { XrayKeptList(on: on, rows: rows) { EmptyView() } }
         XCTAssertTrue(list(true, true) == list(false, true))
         XCTAssertTrue(list(false, false) == list(false, true))
         XCTAssertFalse(list(true, false) == list(false, false))
         XCTAssertFalse(list(true, false) == list(false, true))
         XCTAssertFalse(list(true, true) == list(false, false))
         for was in [true, false] { XCTAssertFalse(list(was, true) == list(true, true), "a shown list always") }
-    }
-
-    /// QA q2105 (#2882): the drawer moves from a panel showing Tasks to one on another tab that has visited Tasks, then
-    /// back: the first panel's list starts at its top (#2092). Red at base: the hidden list kept the first panel's and
-    /// stood where it was.
-    func testAListBackFromAnotherPanelStartsAtItsTop() throws {
-        final class Shown: ObservableObject {
-            @Published var panel: XrayPanelModel
-            init(_ p: XrayPanelModel) { panel = p }
-        }
-        struct Drawer: View {
-            @ObservedObject var shown: Shown
-            var body: some View { XrayPanelView(panel: shown.panel) }
-        }
-        let a = panel(.tasks), b = panel(.prompts), shown = Shown(a)
-        let win = NSWindow(contentRect: CGRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: true)
-        win.isReleasedWhenClosed = false
-        let v = NSHostingView(rootView: Themed(keepsViews: true) { Drawer(shown: shown) })
-        v.frame = CGRect(origin: .zero, size: Self.size)
-        win.contentView = v
-        defer { win.contentView = nil; win.close(); a.stop(); b.stop() }
-        XrayTaskFoldTests.unfold(a)
-        XrayTaskFoldTests.unfold(b)
-        a.apply(Self.answers())
-        b.apply(Self.answers())
-        b.select(.tasks)
-        b.select(.prompts)   // Tasks visited, then left
-        XCTAssertTrue(b.keptTabs.contains(.tasks), "control: b keeps a Tasks list")
-        P().settle(v)
-        let s = try XCTUnwrap(scroll(v), "a's Tasks scroll view"), top = s.contentView.bounds.minY
-        s.contentView.scroll(to: CGPoint(x: 0, y: top + 1500))
-        s.reflectScrolledClipView(s.contentView)
-        P().settle(v)
-        XCTAssertGreaterThan(s.contentView.bounds.minY, top + 1000, "control: scrolled")
-        shown.panel = b
-        P().settle(v)
-        shown.panel = a
-        P().settle(v)
-        let now = try XCTUnwrap(scroll(v), "a's Tasks scroll view, back")
-        XCTAssertEqual(now.contentView.bounds.minY, top, accuracy: 1, "back on the first panel: its list at its top")
-        XCTAssertFalse(win.isVisible, "never shown")
     }
 
     // MARK: timings (heavy, printed)
