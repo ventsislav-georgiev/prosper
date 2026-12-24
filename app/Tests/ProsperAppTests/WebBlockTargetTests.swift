@@ -23,7 +23,7 @@ final class WebBlockTargetTests: XCTestCase {
             "func openForPerson", "func setShared", "func sharing", "func selection", "func point", "func pick", "func offer", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress",
         ],
         "WebPick.swift": [   // #2878
-            "struct WebPick", "enum Kind", "let id", "let block", "let kind", "let address", "let title", "let role", "let label", "let text", "let isCut", "let link",
+            "struct WebPick", "enum Kind", "let id", "let block", "let kind", "let address", "let title", "let role", "let label", "let text", "let isLeftOut", "let isCut", "let link",
         ],
     ]
 
