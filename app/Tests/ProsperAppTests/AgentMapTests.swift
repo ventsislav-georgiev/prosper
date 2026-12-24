@@ -41,7 +41,7 @@ private func mRows(_ n: Int, group: String = "") -> [AgentMapRow] { (0..<n).map 
     var timers: [TimeInterval] { waits.filter(\.isOn).map(\.delay) }
 
     func model() -> AgentMapModel {
-        AgentMapModel(pool: { self.isOn ? self.pool : nil }, now: { self.time }, after: { delay, fire in
+        AgentMapModel(pool: { self.isOn ? self.pool : nil }, power: MapPowerFake().power, now: { self.time }, after: { delay, fire in
             let w = Wait(delay, fire)
             self.waits.append(w)
             return AnyCancellable { w.isOn = false }

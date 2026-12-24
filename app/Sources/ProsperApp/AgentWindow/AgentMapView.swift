@@ -3,8 +3,8 @@ import ProsperDCH
 import SwiftUI
 
 // #2912 (#2900): the drawing of the agents map (AgentMapModel has its slots, sizes and words). Layout A: one fixed slot per
-// session with a drop in it, and one vessel per kind of agent beside them. Everything is still; the level is a view of its
-// own (AgentMapLiquid) that #2906 makes move.
+// session with a drop in it, and one vessel per kind of agent beside them. Everything is still but
+// the surface of a level (AgentMapLiquid), and that only while AgentMapMotion lets it.
 
 /// The map's marks and colours, all from the theme and the sidebar's state colours.
 enum AgentMapLook {
@@ -134,7 +134,7 @@ struct AgentMapView: View {
                 Text(line).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(map.shown.levels, id: \.harness) { AgentMapVessel(level: $0, still: reduceMotion) }
+            ForEach(map.shown.levels, id: \.harness) { AgentMapVessel(level: $0, still: reduceMotion, motion: map.motion ?? .inert) }
             Spacer(minLength: 0)
         }
         .frame(width: sz(132))
@@ -234,6 +234,7 @@ struct AgentMapVessel: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // its colours and sizes are among no input of its own
     let level: AgentMapLevel
     let still: Bool
+    var motion = AgentMapMotion.inert
 
     var body: some View {
         let hc = ThemeRuntime.increaseContrast, glass = RoundedRectangle(cornerRadius: sz(18))
@@ -241,10 +242,10 @@ struct AgentMapVessel: View {
             ZStack {
                 if let free = level.free {
                     glass.fill(Neon.card)
-                    AgentMapLiquid(part: free, ink: hc ? Neon.stroke : Neon.blue, still: still)
-                        // An old reading is paler; under Increase Contrast only the words say it.
-                        .opacity(hc || AgentMapWords.age(level) == nil ? 1 : 0.5)
-                        .clipShape(glass)
+                    AgentMapLiquid(part: free, ink: hc ? Neon.stroke : Neon.blue, still: still,
+                                   // An old reading is paler; under Increase Contrast only the words say it.
+                                   opacity: hc || AgentMapWords.age(level) == nil ? 1 : 0.5, glass: glass,
+                                   waves: !still && !hc && AgentMapWords.age(level) == nil, motion: motion)
                     glass.strokeBorder(hc ? Neon.textPrimary : Neon.textSecondary, lineWidth: hc ? 2 : 1)
                 } else {
                     glass.strokeBorder(Neon.textSecondary, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
@@ -264,21 +265,51 @@ struct AgentMapVessel: View {
     }
 }
 
-/// The liquid in a vessel, `part` of its height (0 to 1). Still here; #2906 replaces this one view with a moving one.
+/// The liquid in a vessel, `part` of its height (0 to 1). Its surface waves (#2906) while `waves` and `motion` both let it; then
+/// the liquid ends where the wave is lowest, and AgentMapWave draws the rest.
 struct AgentMapLiquid: View {
     let part: Double
     let ink: Color
     let still: Bool
+    let opacity: Double
+    let glass: RoundedRectangle
+    /// Nothing about this level or the settings is against it.
+    let waves: Bool
+    @ObservedObject var motion: AgentMapMotion
 
     /// The liquid's height in a vessel this high; 0 for a number that is none.
     static func height(_ part: Double, in whole: CGFloat) -> CGFloat { part.isFinite ? whole * CGFloat(max(0, min(1, part))) : 0 }
 
+    /// How far a wave goes above and below a level this high: a few points, and less near the bottom and the top, so that it
+    /// stays in the vessel and an empty or full one has none.
+    static func lift(_ height: CGFloat, in whole: CGFloat) -> CGFloat { max(0, min(sz(3), 0.3 * min(height, whole - height))) }
+
+    private func sizes(_ whole: CGFloat) -> (height: CGFloat, lift: CGFloat) {
+        let height = Self.height(part, in: whole)
+        return (height, waves && motion.isOn ? Self.lift(height, in: whole) : 0)
+    }
+
     var body: some View {
         GeometryReader { geo in
+            let (height, lift) = sizes(geo.size.height)
             Rectangle().fill(ink)
-                .frame(height: Self.height(part, in: geo.size.height))
+                .frame(height: height - lift)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .animation(AgentMapLook.motion(reduceMotion: still), value: part)
+        .opacity(opacity)
+        .clipShape(glass)
+        // Beside the liquid with a clip of its own: inside the same clip its view alone changed the edge of a full level.
+        .overlay {
+            GeometryReader { geo in
+                let (height, lift) = sizes(geo.size.height), foot = min(1, height - lift)   // they overlap: no line between
+                AgentMapWave(ink: ink, lift: lift, foot: foot, motion: motion)
+                    .frame(height: 2 * lift + foot)
+                    .padding(.bottom, height - lift - foot)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            .animation(AgentMapLook.motion(reduceMotion: still), value: part)
+            .clipShape(glass)
+        }
     }
 }

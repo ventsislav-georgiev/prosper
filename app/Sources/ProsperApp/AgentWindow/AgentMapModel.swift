@@ -327,10 +327,13 @@ final class AgentMapModel: ObservableObject {
     @Published private(set) var selected: AgentSessionKey?
     private(set) var isOpen = false
     private(set) var isShown = false
+    /// #2906: says whether the levels may move; there only while the map is open.
+    private(set) var motion: AgentMapMotion?
     /// The grid's room, told by the view; the arrows go by it.
     var size = CGSize.zero
 
     private let pool: @MainActor () -> AgentMapPool?
+    private let power: AgentMapPower
     private let now: @MainActor () -> TimeInterval
     private let after: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> AnyCancellable
     private var rows: [AgentMapRow] = []
@@ -346,11 +349,13 @@ final class AgentMapModel: ObservableObject {
     private var turn = 0
 
     /// `pool` is asked at each read, nil while the pool is off. `now` and `after` (runs once after a delay, until its
-    /// answer is let go of) are the tests' clock.
+    /// answer is let go of) are the tests' clock; `power` is what the levels' motion asks.
     init(pool: @escaping @MainActor () -> AgentMapPool? = { AgentMapPool.current() },
+         power: AgentMapPower = .system,
          now: @escaping @MainActor () -> TimeInterval = { Date().timeIntervalSince1970 },
          after: @escaping @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> AnyCancellable = AgentMapModel.timer) {
         self.pool = pool
+        self.power = power
         self.now = now
         self.after = after
     }
@@ -366,6 +371,9 @@ final class AgentMapModel: ObservableObject {
         close()
         isOpen = true
         isShown = shown
+        let motion = AgentMapMotion()
+        motion.start(shown: shown, power: power)
+        self.motion = motion
         self.rows = rows
         slots.take(rows)
         publish()
@@ -386,6 +394,7 @@ final class AgentMapModel: ObservableObject {
     func setShown(_ on: Bool) {
         guard isOpen, on != isShown else { return }
         isShown = on
+        motion?.setShown(on)
         schedule()
     }
 
@@ -393,6 +402,8 @@ final class AgentMapModel: ObservableObject {
         turn += 1
         isOpen = false
         isShown = false
+        motion?.stop()   // a view may hold it a little longer
+        motion = nil
         timer = nil
         reading?.cancel()
         reading = nil

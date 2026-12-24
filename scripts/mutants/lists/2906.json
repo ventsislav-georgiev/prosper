@@ -1,0 +1,30 @@
+{
+  "entry": 2906,
+  "filter": "AgentMapMotionTests",
+  "mutants": [
+    {"name": "m1_hidden_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
+     "old": "let on = power != nil && shown && key && !battery && !low", "new": "let on = power != nil && key && !battery && !low",
+     "expect": "killed", "filter": "AgentMapMotionTests/testHiddenItStands", "note": "a window nobody sees would be animated"},
+    {"name": "m2_not_key_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
+     "old": "let on = power != nil && shown && key && !battery && !low", "new": "let on = power != nil && shown && !battery && !low",
+     "expect": "killed", "filter": "AgentMapMotionTests/testInAWindowThatIsNotKeyItStands", "note": "it would move beside the window in use"},
+    {"name": "m3_on_battery_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
+     "old": "let on = power != nil && shown && key && !battery && !low", "new": "let on = power != nil && shown && key && !low",
+     "expect": "killed", "filter": "AgentMapMotionTests/testOnBatteryItStands", "note": "it would cost battery"},
+    {"name": "m4_in_low_power_mode_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
+     "old": "let on = power != nil && shown && key && !battery && !low", "new": "let on = power != nil && shown && key && !battery",
+     "expect": "killed", "filter": "AgentMapMotionTests/testInLowPowerModeItStands", "note": "Low Power Mode asks for less"},
+    {"name": "m5_under_reduce_motion_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "waves: !still && !hc && AgentMapWords.age(level) == nil", "new": "waves: !hc && AgentMapWords.age(level) == nil",
+     "expect": "killed", "filter": "AgentMapMotionTests/testUnderReduceMotionItStands", "note": "the person asked for no motion"},
+    {"name": "m6_under_increase_contrast_it_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "waves: !still && !hc && AgentMapWords.age(level) == nil", "new": "waves: !still && AgentMapWords.age(level) == nil",
+     "expect": "killed", "filter": "AgentMapMotionTests/testUnderIncreaseContrastItStands", "note": "the surface would not be a clear line"},
+    {"name": "m7_an_old_reading_moves", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapView.swift",
+     "old": "waves: !still && !hc && AgentMapWords.age(level) == nil", "new": "waves: !still && !hc",
+     "expect": "killed", "filter": "AgentMapMotionTests/testAnOldReadingStands", "note": "an old number would look live"},
+    {"name": "m8_the_animation_is_left_behind", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapMotion.swift",
+     "old": "        if !runs {\n            wave.removeAnimation(forKey: Self.animationKey)\n", "new": "        if !runs {\n",
+     "expect": "killed", "filter": "AgentMapMotionTests/testClosedWhileMovingNothingIsLeft", "note": "a flat level would still be animated"}
+  ]
+}

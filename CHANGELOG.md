@@ -22,7 +22,9 @@ tag from the now-released section and put it on the new top draft.
 
 - New: the Agents map shows all your agent sessions on one screen: what each is doing, how much of today's use it took, and
   how much of the week is left for Claude and Codex. It is off at first: turn on "Agents map" in Settings > Extensions,
-  then open it from the ... menu in the Agent Sessions window. (#2905)
+  then open it from the ... menu in the Agent Sessions window. The level in each plan's glass moves gently like a liquid; it
+  stands still on battery, in Low Power Mode, with Reduce Motion or Increase Contrast, and when the window is not the active
+  one. (#2905, #2906)
 - The launcher has a Sessions mode: type "s " and see which agent sessions wait for you, which failed and which finished.
   Enter opens the selected one in Agent Sessions. You can also ask "what is running" or say "open" and a name. An
   extension or quicklink that already uses "s " keeps it. (#2884)
