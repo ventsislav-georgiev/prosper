@@ -1,0 +1,22 @@
+{
+ "entry": 2875,
+ "filter": "LidGraceRestartTests",
+ "mutants": [
+  {"name": "battery-start-begins-anew", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "onMains() ? .missing : storedGrace()", "new": ".missing", "expect": "killed"},
+  {"name": "mains-start-counts-the-stored-time", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "onMains() ? .missing : storedGrace()", "new": "storedGrace()", "expect": "killed"},
+  {"name": "resume-with-the-whole-time", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "graceTimer(Self.graceCheckSeconds - ago)", "new": "graceTimer(Self.graceCheckSeconds)", "expect": "killed"},
+  {"name": "mains-look-not-stored", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "            storeGrace(true)   // the battery time counts from the last look that saw mains\n", "new": "", "expect": "killed"},
+  {"name": "claim-forgets-too-late", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "        if on { storeGrace(false) }\n", "new": "", "expect": "killed"},
+  {"name": "leftover-stays-at-zero", "file": "app/Sources/ProsperHelperProtocol/LidHelperCore.swift",
+   "old": "        storeGrace(false)   // left by a daemon killed between its 0 and its own removal\n", "new": "", "expect": "killed"},
+  {"name": "an-update-reads-as-a-crash", "file": "app/Sources/ProsperHelperProtocol/LidGraceFile.swift",
+   "old": "        guard parts[2] == binary else { return .missing }\n", "new": "", "expect": "killed"},
+  {"name": "a-link-is-followed", "file": "app/Sources/ProsperHelperProtocol/LidGraceFile.swift",
+   "old": "O_RDONLY | O_NOFOLLOW | O_NONBLOCK", "new": "O_RDONLY | O_NONBLOCK", "expect": "killed"}
+ ]
+}

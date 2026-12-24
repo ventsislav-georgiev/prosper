@@ -47,6 +47,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: switching tabs is lighter, the list you leave is no longer drawn once more. (#2869)
 - A search still running in the launcher no longer puts its results into a quickdir or another mode you just entered.
   (#2890)
+- Keep-awake with the lid closed: if Prosper's helper crashes again and again on battery, the Mac may sleep after two
+  minutes in all, not two minutes after each crash. On mains power nothing changes. (#2875)
 
 ## v2.210.0
 

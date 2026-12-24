@@ -45,11 +45,15 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     private var remoteHoldTimer: DispatchSourceTimer?
     // The next check of the grace (#2872, rules in LidHelperCore.graceCheck).
     private var graceTimer: DispatchSourceTimer?
+    // #2875: when the grace began, for a restart after a crash. Used on `q` only.
+    private let graceFile = LidGraceFile(path: LidGraceFile.systemPath, binary: LidGraceFile.thisBinaryName(),
+                                         log: { lidLog.error("\($0, privacy: .public)") })
     // lazy for `self` in the grace's timer. First touched in reclaimAtStartup, on `q`
     // like every later use.
     private lazy var core = LidHelperCore(apply: Helper.applyPmset, read: Helper.readDisableSleep,
                                           onMains: RemoteWakeObserver.onAC,
                                           graceTimer: { [weak self] in self?.setGraceTimer_locked($0) },
+                                          storedGrace: graceFile.load, storeGrace: graceFile.keep,
                                           onIdle: { exit(0) })
     // Remote-wake lives in its own observer with its own state machine — zero
     // shared mutable state with `core` (the only coupling is the idle-exit guard
@@ -381,11 +385,11 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     /// The timer the core asks for: one shot to its next grace check, or none. Runs on
     /// `q`, as every core call does. cancel+create for the reason in
     /// armRemoteHoldExpiry_locked.
-    private func setGraceTimer_locked(_ on: Bool) {
+    private func setGraceTimer_locked(_ seconds: Int?) {
         graceTimer?.cancel()
         graceTimer = nil
-        guard on else { return }
-        let t = SlackTimer.make(queue: q, delay: TimeInterval(LidHelperCore.graceCheckSeconds)) { [weak self] in
+        guard let seconds else { return }
+        let t = SlackTimer.make(queue: q, delay: TimeInterval(seconds)) { [weak self] in
             guard let self else { return }
             let over = self.core.graceCheck()
             dtrace("grace check: \(self.core.graceOn ? "goes on" : "over")")

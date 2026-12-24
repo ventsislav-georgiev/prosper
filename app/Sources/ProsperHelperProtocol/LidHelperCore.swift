@@ -65,20 +65,28 @@ public final class LidHelperCore {
     public static let graceMainsSeconds = 4 * 3600
     private let now: () -> ContinuousClock.Instant
     private let onMains: () -> Bool
-    /// true: call `graceCheck` once, `graceCheckSeconds` from now. false: drop that call.
-    private let graceTimer: (Bool) -> Void
+    /// Seconds: call `graceCheck` once, that far from now. nil: drop that call.
+    private let graceTimer: (Int?) -> Void
+    /// #2875: when the battery time of the grace began, kept outside the process (LidGraceFile).
+    private let storedGrace: () -> StoredGrace
+    /// true: it begins now. false: forget it.
+    private let storeGrace: (Bool) -> Void
 
     public init(apply: @escaping (Bool) -> Bool,
                 read: @escaping () -> Bool? = { nil },
                 now: @escaping () -> ContinuousClock.Instant = { .now },
                 onMains: @escaping () -> Bool = { false },
-                graceTimer: @escaping (Bool) -> Void = { _ in },
+                graceTimer: @escaping (Int?) -> Void = { _ in },
+                storedGrace: @escaping () -> StoredGrace = { .missing },
+                storeGrace: @escaping (Bool) -> Void = { _ in },
                 onIdle: @escaping () -> Void) {
         self.apply = apply
         self.read = read
         self.now = now
         self.onMains = onMains
         self.graceTimer = graceTimer
+        self.storedGrace = storedGrace
+        self.storeGrace = storeGrace
         self.onIdle = onIdle
     }
 
@@ -96,13 +104,15 @@ public final class LidHelperCore {
 
     private func beginGrace() {
         graceBegan = now()
-        graceTimer(true)
+        storeGrace(true)
+        graceTimer(Self.graceCheckSeconds)
     }
 
     private func endGrace() {
         guard graceOn else { return }
         graceBegan = nil
-        graceTimer(false)
+        storeGrace(false)
+        graceTimer(nil)
     }
 
     /// The grace's timer fired. Goes on while the Mac is on mains power and
@@ -113,11 +123,12 @@ public final class LidHelperCore {
     public func graceCheck() -> Bool {
         guard let began = graceBegan else { return false }
         if onMains(), now() - began < .seconds(Self.graceMainsSeconds) {
-            graceTimer(true)
+            storeGrace(true)   // the battery time counts from the last look that saw mains
+            graceTimer(Self.graceCheckSeconds)
             return false
         }
         guard applyEffective(lid: overrideOn, remote: remoteHoldOn, grace: false) else {
-            graceTimer(true)
+            graceTimer(Self.graceCheckSeconds)
             return false
         }
         endGrace()
@@ -152,12 +163,29 @@ public final class LidHelperCore {
     /// replaced daemon, whose client may be on its way back, so it gets the grace and
     /// then goes to 0 unless claimed. Any other value, or an unreadable one, is forced
     /// to 0 at once.
+    ///
+    /// #2875: launchd restarts a crashed daemon without a limit. On mains each start has
+    /// the whole grace. On battery a start goes on from the stored time, so all restarts of
+    /// one binary share `graceCheckSeconds`; a stored time that is over or unreadable ends
+    /// the grace at once. A client can claim after that as at any time.
     public func reclaimAtStartup() {
         overrideOn = false
         remoteHoldOn = false
         remoteHoldSticky = false
-        if read() == true { beginGrace(); return }
+        if read() == true { resumeGrace(); return }
         _ = applyEffective(lid: false, remote: false, grace: false)
+        storeGrace(false)   // left by a daemon killed between its 0 and its own removal
+    }
+
+    private func resumeGrace() {
+        let stored: StoredGrace = onMains() ? .missing : storedGrace()
+        if stored == .missing { beginGrace(); return }
+        graceBegan = now()
+        if case .began(let ago) = stored, (0..<Self.graceCheckSeconds).contains(ago) {
+            graceTimer(Self.graceCheckSeconds - ago)
+        } else {
+            _ = graceCheck()   // to 0 now; a failed pmset is tried again by its timer
+        }
     }
 
     /// Explicit "sleep now": every holder OFF at once, the grace included.
@@ -174,6 +202,9 @@ public final class LidHelperCore {
     /// ends the grace: on, the client owns the value again; off acts at once.
     @discardableResult
     public func setOverride(_ on: Bool) -> Bool {
+        // Before the claim holds: a daemon killed between the two must not leave a time
+        // that a later start counts against this client.
+        if on { storeGrace(false) }
         let ok = applyEffective(lid: on, remote: remoteHoldOn, grace: false)
         if ok {
             overrideOn = on

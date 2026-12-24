@@ -8,6 +8,9 @@ import os
 ///   log show --last 1h --predicate 'subsystem == "eu.illegible.prosper" AND category == "fanhelper"'
 let fanLog = Logger(subsystem: "eu.illegible.prosper", category: "fanhelper")
 
+/// #2875: failures of the lid grace's file, at most one line per process.
+let lidLog = Logger(subsystem: "eu.illegible.prosper", category: "lidhelper")
+
 /// Daemon-wide verbose trace gate, mirrored from `RemoteWakeConfig.trace` whenever a
 /// config is applied (see RemoteWakeObserver). NSLog → the unified log, which the
 /// user reads AFTER the fact with:

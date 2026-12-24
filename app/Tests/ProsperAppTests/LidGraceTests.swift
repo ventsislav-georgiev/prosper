@@ -29,8 +29,8 @@ final class LidGraceTests: XCTestCase {
                 read: { [unowned self] in self.system },
                 now: { [unowned self] in self.time },
                 onMains: { [unowned self] in self.mains },
-                graceTimer: { [unowned self] on in
-                    self.checkDue = on ? self.time + .seconds(LidHelperCore.graceCheckSeconds) : nil
+                graceTimer: { [unowned self] seconds in
+                    self.checkDue = seconds.map { self.time + .seconds($0) }
                 },
                 onIdle: { [unowned self] in self.exits += 1 })
         }
@@ -346,7 +346,9 @@ final class LidGraceTests: XCTestCase {
         let s = try String(contentsOf: url, encoding: .utf8)
         for text in ["onMains: RemoteWakeObserver.onAC",
                      "graceTimer: { [weak self] in self?.setGraceTimer_locked($0) }",
-                     "SlackTimer.make(queue: q, delay: TimeInterval(LidHelperCore.graceCheckSeconds))",
+                     "SlackTimer.make(queue: q, delay: TimeInterval(seconds)) {",
+                     "LidGraceFile(path: LidGraceFile.systemPath, binary: LidGraceFile.thisBinaryName(),",
+                     "storedGrace: graceFile.load, storeGrace: graceFile.keep,",
                      "let over = self.core.graceCheck()",
                      "if over { self.armIdleExit_locked() }",
                      "self.core.releaseAll()\n            let ok = Helper.sleepNowPmset()"] {
