@@ -3,7 +3,7 @@
   "filter": "WebPickTests|WebSelectionTests|WebPickedTests",
   "mutants": [
     {"name": "m1_a_code_in_an_editor_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
-     "old": "if (isHidden || /^[", "new": "if (/^[",
+     "old": "if (isHidden || isDots(text))", "new": "if (isDots(text))",
      "expect": "killed", "filter": "WebSelectionTests/testASecretIsNotRead", "note": "a code in an editor would go to the agent"},
     {"name": "m2_a_frame_of_another_site_reads_the_page", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
      "old": "if (!doc) return none;", "new": "if (!doc) { doc = document; break; }",

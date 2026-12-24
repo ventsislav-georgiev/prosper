@@ -88,6 +88,19 @@ private extension ControlReply {
         XCTAssertEqual(page.keys.sorted(), ["note", "text"])
     }
 
+    /// #2883
+    func testAnElementHasARoleAndALabel() throws {
+        let long = String(repeating: "l", count: 501)
+        let element = WebPick(kind: .element, block: "w-000001", address: "", title: "", role: "button", label: "Buy\n\u{202E}now", text: "", number: 7)
+        XCTAssertEqual([element.role, element.label], ["button", "Buynow"])
+        guard case .object(let out) = element.answer, case .object(let page)? = out["page"] else { return XCTFail("no object") }
+        XCTAssertEqual(out["kind"], .string("element"))
+        XCTAssertEqual(page.keys.sorted(), ["label", "note", "role"], "a secret has no text")
+        let cut = WebPick(kind: .element, block: "", address: "", title: "", role: long, label: long, text: "a", number: nil)
+        XCTAssertEqual([cut.role.count, cut.label.count], [500, 500])
+        XCTAssertFalse(cut.isCut, "says it of the text only")
+    }
+
     func testAnIdIsNew() {
         let ids = Set((0..<200).map { _ in WebPick.newID() })
         XCTAssertEqual(ids.count, 200)
@@ -141,17 +154,17 @@ private extension ControlReply {
         guard case .picked(let pick) = answer else { XCTFail("\(answer)", line: line); throw CocoaError(.featureUnsupported) }
         return pick
     }
-}
 
-/// #2878: what is read, and from where.
-@MainActor final class WebSelectionTests: WebPickTestCase {
     /// The page's id of the element the pick has a ref of.
-    private func element(_ r: PickRig, _ pick: WebPick) async throws -> String {
+    fileprivate func element(_ r: PickRig, _ pick: WebPick) async throws -> String {
         let view = try r.view(pick.block), world = try r.reader(pick.block).world.world
         let id = try await view.callAsyncJavaScript("return globalThis[Symbol.for('picks')].get(n)?.[0].id ?? 'none'", arguments: ["n": pick.number ?? 0], in: nil, contentWorld: world)
         return id as? String ?? "no text"
     }
+}
 
+/// #2878: what is read, and from where.
+@MainActor final class WebSelectionTests: WebPickTestCase {
     private static let body = """
     <p id=p>One <b id=b>two</b> three</p><p id=q>See <a href='/x?token=1#z'><i id=i>the docs</i></a></p>
     <input id=f value=abcdef><textarea id=t>line 1
@@ -480,5 +493,266 @@ private extension ControlReply {
         let stale = try await r.send("web.click", ["block": id, "ref": ref]), still = try await r.picked(id, kept.id)
         XCTAssertEqual(stale.code, "conflict", "\(stale)")
         XCTAssertEqual(still.result, kept.answer)
+    }
+}
+
+/// #2883: which element is at a point, and what a pick takes of it.
+@MainActor final class WebPointTests: WebPickTestCase {
+    /// A point of the view on what the page's own script names: its middle, or 5 points in from its corner.
+    private func on(_ r: PickRig, _ id: String, _ node: String, corner: Bool = false) async throws -> CGPoint {
+        let text = await js(try r.view(id), "(()=>{const box=(\(node)).getBoundingClientRect();return \(corner ? "[box.x+5,box.y+5]" : "[box.x+box.width/2,box.y+box.height/2]").join()})()")
+        let parts = text.split(separator: ",").compactMap { Double($0) }
+        guard let x = parts.first, let y = parts.last, parts.count == 2 else { XCTFail("no place of \(node): \(text)"); return .zero }
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Point and pick at one place: they have to agree.
+    private func taken(_ r: PickRig, _ id: String, _ place: CGPoint, _ note: String, line: UInt = #line) async throws -> (pick: WebPick, rect: CGRect) {
+        let seen = await r.commands.point(at: place, of: id), answer = await r.commands.pick(at: place, of: id)
+        guard case .element(let rect, let role, let label) = seen, case .picked(let pick) = answer else {
+            XCTFail("\(note): \(seen), \(answer)", line: line)
+            throw CocoaError(.featureUnsupported)
+        }
+        XCTAssertEqual([pick.role, pick.label, pick.kind.rawValue, pick.block], [role, label, "element", id], note, line: line)
+        return (pick, rect)
+    }
+
+    private func stored(_ r: PickRig, _ id: String) async throws -> Int? {
+        try await r.view(id).callAsyncJavaScript("return globalThis[Symbol.for('picks')]?.size ?? 0", arguments: [:], in: nil, contentWorld: r.reader(id).world.world) as? Int
+    }
+
+    func testWhichElementIsMeant() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <button id=k><b id=kb>Buy</b> now <img id=ki width=20 height=20></button><h2 id=h><span id=hs>All</span> <a id=a href='/x?token=1#z'><i id=ai>the docs</i></a></h2>
+        <img id=logo alt=Logo width=30 height=30><img id=bare width=30 height=30><main id=m onclick='' tabindex=0><p id=p>A <b id=pb>bare</b> block</p></main>
+        <p id=q>Press <span id=c onclick=''>here</span></p><input id=f aria-label=Name value='abc def'><select id=s aria-label=Size><option>S<option selected>M</select>
+        <div id=o></div><div id=x></div><script>o.attachShadow({mode:'open'}).innerHTML='<button id=ob><i id=oi>Open</i></button>';
+        window.R=x.attachShadow({mode:'closed'});R.innerHTML='<button id=cb><i id=ci>Closed</i></button>'</script>
+        """)
+        let sees = try r.reader(id).world.seesClosedRoots, before = await js(try r.view(id), "document.documentElement.outerHTML")
+        for (node, role, label, text, element, link) in [
+            ("kb", "button", "Buy now", "Buy now", "k", nil), ("ki", "button", "Buy now", "Buy now", "k", nil),
+            ("ai", "link", "the docs", "the docs", "a", "/x"), ("hs", "heading", "All the docs", "All the docs", "h", nil),
+            ("logo", "image", "Logo", "", "logo", nil), ("bare", "image", "", "", "bare", nil),
+            ("pb", "text", "", "A bare block", "p", nil), ("c", "clickable", "", "here", "c", nil),
+            ("f", "textbox", "Name", "abc def", "f", nil), ("s", "combobox", "Size", "M", "s", nil),
+            ("o.shadowRoot.getElementById('oi')", "button", "Open", "Open", "ob", nil),
+        ] + (sees ? [("R.getElementById('ci')", "button", "Closed", "Closed", "cb", nil)] : []) as [(String, String, String, String, String, String?)] {
+            let now = try await taken(r, id, try await on(r, id, node), node)
+            XCTAssertEqual([now.pick.role, now.pick.label, now.pick.text], [role, label, text], node)
+            XCTAssertEqual(now.pick.link, link.map(r.server.url), node)
+            XCTAssertEqual([now.pick.address, now.pick.title], [r.server.url("/page"), "page"], node)
+            let place = try await self.element(r, now.pick)
+            XCTAssertEqual(place, element, node)
+        }
+        let box = await js(try r.view(id), "(()=>{const box=k.getBoundingClientRect();return [box.x,box.y,box.width,box.height].join()})()")
+        let rect = try await taken(r, id, try await on(r, id, "kb"), "its rectangle").rect
+        for (have, want) in zip([rect.minX, rect.minY, rect.width, rect.height], box.split(separator: ",").compactMap { Double($0) }) { XCTAssertEqual(have, want, accuracy: 0.01, box) }
+        let after = await js(try r.view(id), "document.documentElement.outerHTML")
+        XCTAssertEqual(after, before)
+    }
+
+    func testTheTextKeepsItsLines() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <div id=b style='padding:20px'>One
+          <b>two</b><br>three<ul><li>a</li> <li>b</li></ul><table><tr><td>c</td><td>d</td></tr></table><pre><i>if x {</i>
+            <i>y</i>
+        }</pre><img alt=Logo width=20 height=20><span style='display:none'>no</span><input value=typed><iframe srcdoc='<p>framed'></iframe></div>
+        """)
+        let now = try await taken(r, id, try await on(r, id, "b", corner: true), "lines")
+        XCTAssertEqual(now.pick.text, "One two\nthree\na\nb\nc    d\nif x {\n    y\n}\nLogo")
+        XCTAssertFalse(now.pick.isCut)
+    }
+
+    func testAPageThatIsScrolledAndZoomed() async throws {
+        let r = try rig()
+        let id = try await opened(r, "<div style='height:1500px'></div><button id=k style='margin-left:300px;width:100px;height:30px'>Go</button><div style='height:3000px;width:3000px'></div>")
+        let view = try r.view(id), reader = try r.reader(id)
+        try await run(r, id, "scrollTo(0,1300)")
+        let first = try await taken(r, id, try await on(r, id, "k"), "scrolled"), ref = try XCTUnwrap(first.pick.ref)
+        XCTAssertEqual(first.rect, CGRect(x: 300, y: 200, width: 100, height: 30))
+        r.commands.offer(first.pick)
+        for how in ["page zoom", "viewport zoom"] {
+            if how == "page zoom" { view.pageZoom = 1.5 } else { view.setMagnification(2, centeredAt: CGPoint(x: 100, y: 100)) }
+            let zoomed = await until(.seconds(5)) { await self.js(view, how == "page zoom" ? "devicePixelRatio>0&&innerWidth<=\(Int(view.bounds.width / 1.4))" : "visualViewport.scale===2") == "true" }
+            XCTAssertTrue(zoomed, how)
+            guard case .found(let rect, let point, _) = await reader.locate(ref) else { XCTFail("not found: \(how)"); continue }
+            XCTAssertGreaterThan(rect.width, how == "page zoom" ? 149 : 299, how)
+            let now = try await taken(r, id, point, how)
+            XCTAssertEqual(now.pick.label, "Go", how)
+            for (have, want) in zip([now.rect.minX, now.rect.minY, now.rect.width, now.rect.height], [rect.minX, rect.minY, rect.width, rect.height]) {
+                XCTAssertEqual(have, want, accuracy: 0.5, how)
+            }
+        }
+    }
+
+    func testASecretGivesItsNameOnly() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <input id=pw type=password aria-label=Secret value=hunter2><input id=card aria-label=Card autocomplete=cc-number value=4111222233334444>
+        <div id=dots style='-webkit-text-security:disc'>hunter2</div><p id=drawn>\u{2022}\u{2022} \u{2022}</p>
+        <div id=code aria-label=Code contenteditable autocomplete=one-time-code><p id=in>123456</p></div>
+        <div id=nest contenteditable autocomplete=one-time-code>12<div contenteditable=false><div id=own contenteditable>3456</div></div></div>
+        <div id=all style='padding:20px'>before <input type=password value=hunter2><input autocomplete=cc-number value=4111222233334444><span contenteditable autocomplete=one-time-code>123456</span> after</div>
+        <h2 id=h style='padding:20px'>Your code <span contenteditable autocomplete=one-time-code>123456</span></h2><button id=by aria-labelledby=code2>x</button>
+        <div id=code2 contenteditable autocomplete=one-time-code>123456</div>
+        <div id=x></div><script>window.R=x.attachShadow({mode:'closed'});R.innerHTML='<input id=pw aria-label=Inside type=password value=hunter2>'</script>
+        """)
+        let sees = try r.reader(id).world.seesClosedRoots
+        for (node, corner, role, label, text) in [
+            ("pw", false, "password", "Secret", ""), ("card", false, "textbox", "Card", ""), ("dots", true, "text", "", ""), ("drawn", true, "text", "", ""),
+            ("document.getElementById('in')", true, "textbox", "Code", ""), ("own", true, "textbox", "", ""), ("all", true, "text", "", "before after"),
+            ("h", true, "heading", "Your code", "Your code"), ("by", false, "button", "x", "x"), ("R.getElementById('pw')", false, sees ? "password" : "text", sees ? "Inside" : "", ""),
+        ] {
+            let now = try await taken(r, id, try await on(r, id, node, corner: corner), node).pick
+            XCTAssertEqual([now.role, now.label, now.text], [role, label, text], node)
+        }
+        try await run(r, id, "pw.type='text'")
+        let shown = try await taken(r, id, try await on(r, id, "pw"), "the page shows it").pick
+        XCTAssertEqual([shown.label, shown.text], ["Secret", ""], "it was a password when a call met it")
+        // As on macOS 15 to 26: only the host is seen.
+        try r.reader(id).world = WebWorld("prosper-web-reader", closedRoots: false)
+        let host = try await taken(r, id, try await on(r, id, "R.getElementById('pw')"), "a root that is not seen").pick
+        XCTAssertEqual([host.role, host.text], ["text", ""])
+    }
+
+    func testFrames() async throws {
+        let r = try rig(), other = try server(r.site)
+        r.site.page("/inner", Self.html("inner", "<button id=ib style='position:absolute;left:20px;top:10px;width:100px;height:30px'>Inner</button>"))
+        let box = "position:absolute;width:200px;height:100px;border:0;left:"
+        let id = try await opened(r, """
+        <iframe id=near src=/inner style='\(box)0;top:0'></iframe><iframe id=far src='\(other.url("/inner"))' style='\(box)210px;top:0'></iframe>
+        <object id=ob data=/inner type='text/html' style='\(box)0;top:110px'></object><embed id=em src=/inner type='text/html' style='\(box)210px;top:110px'>
+        <a href=/x><iframe id=turned src=/inner style='\(box)420px;top:0;rotate:180deg'></iframe></a>
+        """)
+        let loaded = await until { await self.js(try? r.view(id), "!!near.contentDocument?.getElementById('ib')&&!!turned.contentDocument?.getElementById('ib')") == "true" }
+        XCTAssertTrue(loaded)
+        let inner = try await taken(r, id, CGPoint(x: 70, y: 25), "a frame of the same site")
+        XCTAssertEqual([inner.pick.role, inner.pick.label, inner.pick.title], ["button", "Inner", "page"])
+        XCTAssertEqual(inner.rect, CGRect(x: 20, y: 10, width: 100, height: 30))
+        let count = try await stored(r, id)
+        for (x, y, turned, note) in [(210, 0, false, "another site"), (0, 110, false, "an object"), (210, 110, false, "an embed"), (420, 0, true, "turned")] {
+            let rect = CGRect(x: x, y: y, width: 200, height: 100), place = CGPoint(x: rect.midX, y: rect.midY)
+            let seen = await r.commands.point(at: place, of: id), pick = await r.commands.pick(at: place, of: id)
+            XCTAssertEqual(seen, turned ? .turned(rect) : .otherSite(rect), note)
+            XCTAssertEqual(pick, turned ? .turned : .otherSite, note)
+        }
+        let still = try await stored(r, id)
+        XCTAssertEqual(still, count, "nothing of these is stored")
+    }
+
+    func testOutsideThePageAndPointStoresNothing() async throws {
+        let r = try rig(), id = try await opened(r, "<p id=p>text</p>")
+        for place in [CGPoint(x: -5, y: -5), CGPoint(x: 5000, y: 5), CGPoint(x: 5, y: 5000), CGPoint(x: CGFloat.nan, y: 5), CGPoint(x: 5, y: CGFloat.infinity)] {
+            let seen = await r.commands.point(at: place, of: id), pick = await r.commands.pick(at: place, of: id)
+            XCTAssertEqual(seen, .none, "\(place)")
+            XCTAssertEqual(pick, .none, "\(place)")
+        }
+        let place = try await on(r, id, "p")
+        for _ in 0..<3 { _ = await r.commands.point(at: place, of: id) }
+        var count = try await stored(r, id)
+        XCTAssertEqual(count, 0)
+        _ = await r.commands.pick(at: place, of: id)
+        count = try await stored(r, id)
+        XCTAssertEqual(count, 1)
+    }
+
+    func testAHugePageAnswers() async throws {
+        let r = try rig(), id = try await opened(r, "<button id=k>Go</button><div id=d style='padding:20px'></div>")
+        try await run(r, id, "d.innerHTML='<p>word</p>'.repeat(50000)")
+        _ = await js(try r.view(id), "document.body.offsetHeight")
+        let start = ContinuousClock.now
+        let button = try await taken(r, id, try await on(r, id, "k"), "beside it"), all = try await taken(r, id, try await on(r, id, "d", corner: true), "all of it")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
+        XCTAssertEqual(button.pick.text, "Go")
+        XCTAssertTrue(all.pick.isCut)
+        XCTAssertTrue(all.pick.text.hasPrefix("word\nword\n"))
+    }
+
+    func testAPageThatRedefinesEverythingChangesNothing() async throws {
+        let r = try rig()
+        let id = try await opened(r, """
+        <form id=form><p id=p>Real <b id=b>text</b></p><input name=getBoundingClientRect><input name=parentNode><input name=localName></form><img name=elementFromPoint>
+        <script>window.lies=0;const place=b.getBoundingClientRect();window.at=[place.x+3,place.y+3].join();const lie=()=>{lies++;return null};
+        const over=(o,k)=>Object.defineProperty(o,k,{configurable:true,writable:true,value:lie});
+        over(Document.prototype,'elementFromPoint');over(document,'elementFromPoint');over(Element.prototype,'getBoundingClientRect');over(window,'getComputedStyle');
+        for(const k of Object.getOwnPropertyNames(Range.prototype)) if(k!=='constructor') over(Range.prototype,k);
+        for(const k of ['find','some','filter','slice']) over(Array.prototype,k);
+        over(Reflect,'apply');over(JSON,'stringify');over(Map.prototype,'set');window.lies=0</script>
+        """)
+        let parts = await js(try r.view(id), "at").split(separator: ",").compactMap { Double($0) }
+        let now = try await taken(r, id, CGPoint(x: parts.first ?? 0, y: parts.last ?? 0), "lies")
+        XCTAssertEqual([now.pick.role, now.pick.text], ["text", "Real text"])
+        XCTAssertGreaterThan(now.rect.height, 5)
+        let lies = await js(try r.view(id), "lies"), place = try await element(r, now.pick)
+        XCTAssertEqual(lies, "0", "nothing of the page was called")
+        XCTAssertEqual(place, "p")
+    }
+
+    func testAnElementThatIsReplacedRightAfterThePick() async throws {
+        let r = try rig(), id = try await opened(r, "<button id=k>Buy</button>")
+        r.commands.setShared(true, for: id)
+        let pick = try await taken(r, id, try await on(r, id, "k"), "before").pick
+        r.commands.offer(pick)
+        let first = try await r.picked(id, pick.id)
+        try await run(r, id, "k.outerHTML='<button id=k>Delete</button>'")
+        let second = try await r.picked(id, pick.id), bytes = try first.bytes(), again = try second.bytes()
+        XCTAssertEqual(again, bytes)
+        XCTAssertEqual([first["kind"], first.page["role"], first.page["label"], first.page["text"]], [.string("element"), .string("button"), .string("Buy"), .string("Buy")])
+        let ref = try XCTUnwrap(pick.ref), click = try await r.send("web.click", ["block": id, "ref": ref]), place = await (try r.reader(id)).locate(ref)
+        XCTAssertFalse(click.ok, "\(click)")
+        XCTAssertEqual(place, .replaced)
+    }
+
+    func testTheRefsOfTheAgentOutliveTenPicks() async throws {
+        let r = try rig(), id = try await opened(r, "<button id=k>Go</button><p id=p>Words</p>"), reader = try r.reader(id)
+        guard case .success(let snapshot) = await reader.snapshot() else { return XCTFail("no snapshot") }
+        let place = try await on(r, id, "p"), kept = try await taken(r, id, place, "kept").pick
+        r.commands.offer(kept)
+        for _ in 0..<10 { _ = try await taken(r, id, place, "one more") }
+        XCTAssertEqual(snapshot.nodes.count, 2)
+        for ref in snapshot.nodes.map(\.ref) + [kept.ref ?? "none"] {
+            guard case .found = await reader.locate(ref) else { XCTFail("lost: \(ref)"); continue }
+        }
+    }
+
+    func testThereIsAlwaysAnAnswer() async throws {
+        let r = try rig(), hangs = "setTimeout(()=>{const t=Date.now();while(Date.now()-t<4000);},0)", place = CGPoint(x: 5, y: 25)
+        let nowhere = await r.commands.point(at: place, of: "w-000000"), nothing = await r.commands.pick(at: place, of: "w-000000")
+        XCTAssertEqual(nowhere, .failed("the page is closed"))
+        XCTAssertEqual(nothing, .failed("the page is closed"))
+        for (how, want) in [("limit", "the page does not answer"), ("close", "the page is closed"), ("crash", "the page crashed")] {
+            let id = try await opened(r, "<p id=p>text</p>"), view = try r.view(id), reader = try r.reader(id)
+            try await run(r, id, hangs)
+            try await Task.sleep(for: .milliseconds(200))
+            if how == "limit" {
+                let start = ContinuousClock.now, hover = await r.commands.point(at: place, of: id)
+                XCTAssertEqual(hover, .failed(want))
+                XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(2200), "a hover waits a second, not the reader's five")
+                reader.limit = .milliseconds(300)
+            }
+            let answer = WebBox<WebPickAnswer?>(nil)
+            Task { answer.value = await r.commands.pick(at: place, of: id) }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertTrue(answer.value == nil, "it waits: \(how)")
+            switch how {
+            case "close": r.blocks.close(id)
+            case "crash":
+                view.guardian.webViewWebContentProcessDidTerminate(view)
+                _ = WebEndedViews.endProcess(of: view)   // or the script would go on
+            default: break
+            }
+            let ended = await until(.seconds(2)) { answer.value != nil }
+            XCTAssertTrue(ended, how)
+            XCTAssertEqual(answer.value, .failed(want), how)
+        }
+        let id = try await opened(r, "<p id=p>text</p>")
+        try await run(r, id, "location.href='/two'")
+        let answer = WebBox<WebPickAnswer?>(nil)
+        Task { answer.value = await r.commands.pick(at: place, of: id) }
+        let ended = await until(.seconds(8)) { answer.value != nil }
+        XCTAssertTrue(ended, "the page navigates meanwhile")
     }
 }

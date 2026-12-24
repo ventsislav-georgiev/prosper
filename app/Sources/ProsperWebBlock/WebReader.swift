@@ -63,6 +63,23 @@ package enum WebSelection: Equatable, Sendable {
     case secret
 }
 
+/// #2883: what is at a point. The rectangles are of the view and can be larger than it.
+package enum WebSpot: Equatable, Sendable {
+    /// `role` is of the snapshots' list, or `text` for a block and `image` for any picture. `taken` only for a pick.
+    case element(CGRect, role: String, label: String, taken: WebTaken?)
+    /// A frame of another site, an object or an embed: one whole that is not read.
+    case otherSite(CGRect)
+    /// A frame that is turned, mirrored or skewed, so no place in it can be trusted.
+    case turned(CGRect)
+    /// Outside the page.
+    case none
+}
+
+/// The element of a pick, bounded but not cleaned: WebPick does that. `text` is empty for a secret.
+package struct WebTaken: Equatable, Sendable {
+    package let text: String, isCut: Bool, link: String?, address: String, title: String, number: Int
+}
+
 /// #2823: reads the page of one web view: what it shows, and where an element of a snapshot is now. One reader per view.
 /// Its script (WebReaderScript) runs in a world of its own, so the page sees neither the script nor a ref, and never
 /// changes the page but for the scroll in `locate`. Nothing of a page is logged here.
@@ -101,9 +118,7 @@ package enum WebSelection: Equatable, Sendable {
 
     /// #2878: what is selected where the person is on the page now. Read in one go, and nothing on the page changes.
     package func selection() async -> Result<WebSelection, WebReadFailure> {
-        Self.count += 1
-        let number = Self.count
-        selected = (selected + [number]).suffix(4)
+        let number = nextPick()
         // Enough for a pick whose blanks and marks are dropped.
         let answer: Result<Selected, WebReadFailure> = await run(["op": "selection", "snapshot": number, "max": 8 * WebPick.textLimit,
                                                                   "seesClosedRoots": world.seesClosedRoots, "keep": offered + selected],
@@ -119,6 +134,17 @@ package enum WebSelection: Equatable, Sendable {
                 return .success(.text(text, isCut: s.isCut == true, link: s.link, address: address, title: title, number: s.isPlaced == true ? number : nil))
             }
         }
+    }
+
+    /// #2883: the element at a point of the view. Nothing is stored and nothing on the page changes.
+    package func point(_ point: CGPoint, within: Duration = .seconds(1)) async -> Result<WebSpot, WebReadFailure> {
+        await spot(at: point, ["op": "point"], number: nil, until: .now + min(limit, within))
+    }
+
+    /// The same element, read and stored in the one call that finds it, so the page cannot change it in between.
+    package func pick(_ point: CGPoint) async -> Result<WebSpot, WebReadFailure> {
+        let number = nextPick()
+        return await spot(at: point, ["op": "pick", "snapshot": number, "keep": offered + selected, "max": 8 * WebPick.textLimit], number: number, until: .now + limit)
     }
 
     /// Scrolls the element into view when no point of it can be hit, and answers once two measurements agree.
@@ -162,6 +188,43 @@ package enum WebSelection: Equatable, Sendable {
         var state: String
         var text, link, address, title: String?
         var isCut, isPlaced: Bool?
+    }
+
+    private struct Spot: Decodable, Sendable {
+        var state: String
+        var x, y, width, height: Double?
+        var role, label, text, link, address, title: String?
+        var isCut: Bool?
+    }
+
+    private func nextPick() -> Int {
+        Self.count += 1
+        selected = (selected + [Self.count]).suffix(4)
+        return Self.count
+    }
+
+    private func spot(at point: CGPoint, _ arguments: [String: Any], number: Int?, until end: ContinuousClock.Instant) async -> Result<WebSpot, WebReadFailure> {
+        guard point.x.isFinite, point.y.isFinite else { return .success(.none) }
+        // One zoom for the way in and the way back.
+        guard let zoom = view?.pageZoom, zoom > 0 else { return .failure(.stale) }
+        let place: [String: Any] = ["x": Double(point.x / zoom), "y": Double(point.y / zoom)]
+        let answer: Result<Spot, WebReadFailure> = await run(arguments.merging(place) { $1 }, until: end)
+        switch answer {
+        case .failure(let failure): return .failure(failure)
+        case .success(let s):
+            if s.state == "none" { return .success(.none) }
+            guard let x = s.x, let y = s.y, let width = s.width, let height = s.height else { return .failure(.failed) }
+            let rect = CGRect(x: x * zoom, y: y * zoom, width: width * zoom, height: height * zoom)
+            switch s.state {
+            case "turned": return .success(.turned(rect))
+            case "other site": return .success(.otherSite(rect))
+            default:
+                guard let role = s.role, let label = s.label else { return .failure(.failed) }
+                guard let number else { return .success(.element(rect, role: role, label: label, taken: nil)) }
+                guard let text = s.text, let address = s.address, let title = s.title else { return .failure(.failed) }
+                return .success(.element(rect, role: role, label: label, taken: WebTaken(text: text, isCut: s.isCut == true, link: s.link, address: address, title: title, number: number)))
+            }
+        }
     }
 
     /// The parts of "s7:e12"; nil when that snapshot is no longer one of the last two and no pick the agent has.

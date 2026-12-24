@@ -89,6 +89,29 @@ public enum WebSelectionAnswer: Equatable, Sendable {
     case failed(String)
 }
 
+/// #2883: what lies at a point of a page, for the outline. Every rectangle is of the page's view, and can be larger than it.
+public enum WebPointAnswer: Equatable, Sendable {
+    /// `label` is short, cleaned and written by the page.
+    case element(CGRect, role: String, label: String)
+    /// A frame of another site, an object or an embed.
+    case otherSite(CGRect)
+    /// A frame that is turned or mirrored.
+    case turned(CGRect)
+    case none
+    /// In a few words for the person.
+    case failed(String)
+}
+
+/// #2883: how a pick ended.
+public enum WebPickAnswer: Equatable, Sendable {
+    /// Its text is empty for a password or another field that is never read out.
+    case picked(WebPick)
+    /// Not read, and nothing was picked: see WebPointAnswer.
+    case otherSite, turned, none
+    /// In a few words for the person.
+    case failed(String)
+}
+
 /// #2836: the person's own way to blocks. All of it is for the host's window only: no command leads here.
 ///
 /// The person's moves go through what an agent's web.open does: WebAddress, the rule list, the proxy and the guard, which
@@ -147,20 +170,56 @@ extension WebBlockCommands {
     /// #2878: what the person has selected in block `id`, frozen. For the person alone until `offer`. It neither waits for a
     /// command that runs on the page nor ends it.
     public func selection(of id: String) async -> WebSelectionAnswer {
-        guard let owner = owners[id] else { return .failed("the page is closed") }
-        guard let block = blocks.blocks[id] else { return .failed("there is no page here") }
-        guard !block.crashed else { return .failed("the page crashed") }
-        let answer = await owner.reader(of: block.view).selection()
-        guard owners[id] === owner else { return .failed("the page is closed") }
-        switch answer {
+        switch await asked(id, { await $0.selection() }) {
         case .success(.none): return .none
         case .success(.secret): return .secret
         case .success(.text(let text, let isCut, let link, let address, let title, let number)):
             let pick = WebPick(kind: .selection, block: id, address: address, title: title, text: text, isCut: isCut, link: link, number: number)
             return pick.text.isEmpty ? .none : .picked(pick)
-        case .failure(.unresponsive): return .failed("the page does not answer")
-        case .failure(.stale): return .failed(blocks.blocks[id]?.crashed == true ? "the page crashed" : "another page came")
-        case .failure(.failed): return .failed("the page could not be read")
+        case .failure(let no): return .failed(no.words)
+        }
+    }
+
+    /// #2883: what a pick at `point` of the page's view would take; nothing is stored. Answers within a second.
+    public func point(at point: CGPoint, of id: String) async -> WebPointAnswer {
+        switch await asked(id, { await $0.point(point) }) {
+        case .success(.element(let rect, let role, let label, _)): return .element(rect, role: role, label: OutsideText.shown(label, max: 100))
+        case .success(.otherSite(let rect)): return .otherSite(rect)
+        case .success(.turned(let rect)): return .turned(rect)
+        case .success(.none): return .none
+        case .failure(let no): return .failed(no.words)
+        }
+    }
+
+    /// #2883: takes the element at `point` of the page's view, frozen. For the person alone until `offer`, as a selection.
+    public func pick(at point: CGPoint, of id: String) async -> WebPickAnswer {
+        switch await asked(id, { await $0.pick(point) }) {
+        case .success(.element(_, let role, let label, let taken)):
+            guard let taken else { return .failed("the page could not be read") }
+            return .picked(WebPick(kind: .element, block: id, address: taken.address, title: taken.title, role: role, label: label, text: taken.text, isCut: taken.isCut,
+                                   link: taken.link, number: taken.number))
+        case .success(.otherSite): return .otherSite
+        case .success(.turned): return .turned
+        case .success(.none): return .none
+        case .failure(let no): return .failed(no.words)
+        }
+    }
+
+    private struct NoAnswer: Error { let words: String }
+
+    /// One question of the person to the page of block `id`, or why there is no answer.
+    private func asked<T: Sendable>(_ id: String, _ question: @MainActor (WebReader) async -> Result<T, WebReadFailure>) async -> Result<T, NoAnswer> {
+        guard let owner = owners[id] else { return .failure(NoAnswer(words: "the page is closed")) }
+        guard let block = blocks.blocks[id] else { return .failure(NoAnswer(words: "there is no page here")) }
+        guard !block.crashed else { return .failure(NoAnswer(words: "the page crashed")) }
+        let answer = await question(owner.reader(of: block.view))
+        guard owners[id] === owner else { return .failure(NoAnswer(words: "the page is closed")) }
+        return answer.mapError {
+            switch $0 {
+            case .unresponsive: NoAnswer(words: "the page does not answer")
+            case .stale: NoAnswer(words: blocks.blocks[id]?.crashed == true ? "the page crashed" : "another page came")
+            case .failed: NoAnswer(words: "the page could not be read")
+            }
         }
     }
 

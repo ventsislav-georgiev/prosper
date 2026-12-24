@@ -1,5 +1,5 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, locate, focused), `snapshot`, `max`,
-/// `element`, `scroll` and `keep`; it answers JSON, or "stale" / "failed".
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, selection, point, pick, locate, focused), `snapshot`, `max`,
+/// `element`, `scroll`, `keep`, `seesClosedRoots`, `x` and `y`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -205,7 +205,7 @@ package enum WebReaderScript {
           if ((t !== 1 && t !== 3) || !spend()) return;
           if (t === 3) {
             const raw = data(node), text = raw.trimStart();
-            if (text === '') on.text(' ', null);
+            if (text === '') on.blank ? on.blank(node, stack.at(-1)) : on.text(' ', null);
             else if (stack.at(-1)?.seen.visible && drawn(node)) {
               if (stack.at(-1).seen.masked) on.masked?.();
               else on.text((text.length < raw.length ? ' ' : '') + text.slice(0, 2000), stack.at(-1), node);
@@ -244,7 +244,7 @@ package enum WebReaderScript {
             const name = tag(e), own = e === el ? '' : field(name === 'img' ? attr(e, 'alt') : attr(e, 'aria-label'));
             if (name === 'br') text += ' ';
             if (own && seen.shown) text += own;
-            return own || name in values || name in documents ? false : null;
+            return own || name in values || name in documents || (e !== el && isKeptEditor(e)) ? false : null;
           },
           leave: (e, seen) => gap(seen),
         });
@@ -296,7 +296,7 @@ package enum WebReaderScript {
       const named = (el, r, inside) => {
         const name = tag(el), t = name === 'input' ? inputType(el) : '';
         const root = rootOf(el), ids = attr(el, 'aria-labelledby').split(/\s+/).filter(Boolean).slice(0, 10);
-        const join = els => field(els.map(e => field(attr(e, 'aria-label')) || content(e).text).join(' '));
+        const join = els => field(els.map(e => field(attr(e, 'aria-label')) || (isKeptEditor(e) ? '' : content(e).text)).join(' '));
         return join(ids.map(id => byID(root, id)).filter(Boolean)) || field(attr(el, 'aria-label'))
           || (labels[name] ? join([...(labels[name](el) ?? [])].slice(0, 10)) : '')
           || (BUTTONS.includes(t) && t !== 'image' ? field(isMasked(el) ? '' : values.input(el)) || {__proto__: null, submit: 'Submit', reset: 'Reset'}[t] || '' : '')
@@ -606,6 +606,19 @@ package enum WebReaderScript {
         return holds(doc);
       };
 
+      const page = () => ({address: address(location.href), title: field(get(Document, 'title')(document))});
+      const isDots = text => /^[\s\u2022\u25E6\u25AA]+$/.test(text);
+      const given = text => text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').replace(/\p{Cs}/gu, '\uFFFD');
+      const linkOf = around => {
+        const link = around.find(e => ['a', 'svg-a', 'area'].includes(tag(e)) && (has(e, 'href') || has(e, 'xlink:href')));
+        return link && (address(attribute(link, 'href') ?? attribute(link, 'xlink:href'), base(link)) || undefined);
+      };
+      const isBlock = e => !['inline', 'contents'].includes(getComputedStyle(e).display);
+      const keepPick = el => {
+        if (el) picks.set(snapshot, [el]);
+        for (const n of [...picks.keys()]) if (n < snapshot && !keep.includes(n)) picks.delete(n);
+      };
+
       // From what has the focus, never the first selection that is not empty: a frame keeps an old one.
       const takeSelection = () => {
         const none = {state: 'none'}, secret = {state: 'secret'};
@@ -643,21 +656,88 @@ package enum WebReaderScript {
         }
         if (text.trim() === '') return none;
         // Only dots: a password in a root this world cannot see.
-        if (isHidden || /^[\s\u2022\u25E6\u25AA]+$/.test(text)) return secret;
-        const around = near ? chain(near) : [], isLink = e => ['a', 'svg-a', 'area'].includes(tag(e)) && (has(e, 'href') || has(e, 'xlink:href'));
-        const link = around.find(isLink);
-        const block = near && tag(near) in values ? near : around.find(e => !['inline', 'contents'].includes(getComputedStyle(e).display));
-        if (block) picks.set(snapshot, [block]);
-        for (const n of [...picks.keys()]) if (n < snapshot && !keep.includes(n)) picks.delete(n);
-        return {
-          state: 'text', address: address(location.href), title: field(get(Document, 'title')(document)), isCut: text.length > max,
-          text: text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '').replace(/\p{Cs}/gu, '\uFFFD'), isPlaced: !!block,
-          link: link && (address(attribute(link, 'href') ?? attribute(link, 'xlink:href'), base(link)) || undefined),
+        if (isHidden || isDots(text)) return secret;
+        const around = near ? chain(near) : [];
+        const block = near && tag(near) in values ? near : around.find(isBlock);
+        keepPick(block);
+        return {state: 'text', ...page(), isCut: text.length > max, text: given(text), isPlaced: !!block, link: linkOf(around)};
+      };
+
+      // MARK: the element at a point
+
+      // Of these nothing can be read, so each is one whole.
+      const isWhole = e => ['object', 'embed'].includes(tag(e)) || (tag(e) in documents && !frameDocument(e));
+      const isPicture = e => ['img', 'canvas', 'video'].includes(tag(e)) || (space(e) === 'http://www.w3.org/2000/svg' && local(e) === 'svg');
+      // What the person means there, out of the way up from the hit: the nearest control, link, heading or named image in the
+      // same document. Else the nearest block, picture, or thing that only reacts to clicks: a whole page can be one of those,
+      // so it does not win over a block inside it.
+      const meant = way => {
+        const edge = way.findIndex((e, i) => i > 0 && tag(e) in documents), here = edge < 0 ? way : way.slice(0, edge);
+        return here.find(e => role(e) && !isClickable(e)) ?? here.find(e => isClickable(e) || isPicture(e) || tag(e) in documents || isBlock(e)) ?? way[0];
+      };
+
+      // The text of an element as it is drawn, with its lines. Fields, frames and kept editors inside it are left out.
+      const textIn = el => {
+        const name = tag(el);
+        if (name === 'select') return [...chosen(el)].slice(0, 50).map(e => clean(attr(e, 'label') || textOf(e)).trim()).join(', ');
+        if (name in values) return ['toggle', 'file'].includes(kind(el)) ? '' : values[name](el);
+        let text = '', gap = '';
+        const wide = g => { if (g === '\n' || gap === '' || (g === '\t' && gap === ' ')) gap = g; };
+        const add = s => { text += (text && gap) + s.slice(0, max + 1); gap = ''; };
+        const put = (node, around) => {
+          if (/^(pre|break)/.test(getComputedStyle(around.node).whiteSpace)) { add(data(node)); return; }
+          const s = data(node).replace(/\s+/g, ' '), words = s.trim();
+          if (s.startsWith(' ')) wide(' ');
+          if (words) { add(words); if (s.endsWith(' ')) wide(' '); }
         };
+        const edge = (e, seen) => {
+          if (!seen.inline) wide(['td', 'th'].includes(tag(e)) ? '\t' : getComputedStyle(e).display.startsWith('inline') ? ' ' : '\n');
+        };
+        walk(el, {
+          done: () => text.length > max,
+          text: (piece, around, node) => put(node, around),
+          blank: (node, around) => { if (around?.seen.visible && !around.seen.masked) put(node, around); },
+          enter: (e, seen) => {
+            const name = tag(e);
+            edge(e, seen);
+            if (name === 'br') wide('\n');
+            if (e === el) return null;
+            const alt = name === 'img' && seen.shown ? field(attr(e, 'alt')) : '';
+            if (alt) add(alt);
+            return name in values || name in documents || isKeptEditor(e) ? false : null;
+          },
+          leave: edge,
+        });
+        return text;
+      };
+
+      // x and y are of the view, without the page zoom; the rectangle goes back the same way. takes: the element is read and
+      // stored too, all in this one call, so what is stored is what was hit.
+      const lookAt = takes => {
+        const v = visualViewport, k = v.scale, there = hit(x / k + v.offsetLeft, y / k + v.offsetTop);
+        if (!there) return {state: 'none'};
+        const placed = (state, e) => {
+          const r = toTop(e, rect(e));
+          return {state, x: (r.x - v.offsetLeft) * k, y: (r.y - v.offsetTop) * k, width: r.width * k, height: r.height * k};
+        };
+        const way = chain(there);
+        // The outermost frame that is turned, or is in something that is: only up to there the hit is right.
+        const turned = way.filter(e => tag(e) in documents && !isWhole(e)).reverse().find(f => way.slice(way.indexOf(f)).some(turns));
+        if (turned) return placed('turned', turned);
+        if (isWhole(there)) return placed('other site', there);
+        const el = meant(way), around = way.slice(way.indexOf(el)), r = role(el) || (isPicture(el) ? 'image' : 'text');
+        const isHidden = isKept(el) || around.some(isKeptEditor);
+        const inside = BY_CONTENT.has(r) && r !== 'clickable' && !(tag(el) in values) && !isEditor(el) && !isHidden ? content(el).text : '';
+        const spot = {...placed('element', el), role: r, label: named(el, r, inside)};
+        if (!takes) return spot;
+        const text = isHidden ? '' : textIn(el);
+        keepPick(el);
+        return {...spot, ...page(), text: isDots(text) ? '' : given(text), isCut: text.length > max || stopped, link: linkOf(around)};
       };
 
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
       if (op === 'selection') return JSON.stringify(takeSelection());
+      if (op === 'point' || op === 'pick') return JSON.stringify(lookAt(op === 'pick'));
       const el = (store.get(snapshot) ?? picks.get(snapshot))?.[element - 1];
       if (!el) return 'stale';
       const around = chain(el);

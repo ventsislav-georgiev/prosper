@@ -1,6 +1,6 @@
 {
   "entry": 2883,
-  "filter": "WebPickTests|WebSelectionTests|WebPickedTests",
+  "filter": "WebPickTests|WebSelectionTests|WebPickedTests|WebPointTests",
   "mutants": [
     {"name": "m1_a_field_in_an_unseen_root_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
      "old": "if (el && isFocusUnseen(el, local(el), attribute, editable)) return secret;", "new": "",
@@ -10,6 +10,21 @@
      "expect": "killed", "filter": "WebSelectionTests/testASelectionOverACodeEditorIsNotRead", "note": "Select All would give the code"},
     {"name": "m3_only_the_nearest_editor_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
      "old": "chain(near).some(isKeptEditor)", "new": "[chain(near).find(isEditor)].some(e => e && isKept(e))",
-     "expect": "killed", "filter": "WebSelectionTests/testASelectionOverACodeEditorIsNotRead", "note": "a plain editor in a code editor would give its part of the code"}
+     "expect": "killed", "filter": "WebSelectionTests/testASelectionOverACodeEditorIsNotRead", "note": "a plain editor in a code editor would give its part of the code"},
+    {"name": "m4_a_code_editor_in_the_element_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "return name in values || name in documents || isKeptEditor(e) ? false : null;", "new": "return name in values || name in documents ? false : null;",
+     "expect": "killed", "filter": "WebPointTests/testASecretGivesItsNameOnly", "note": "a pick of the block around it would give the code"},
+    {"name": "m5_a_secret_field_is_read", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "const text = isHidden ? '' : textIn(el);", "new": "const text = textIn(el);",
+     "expect": "killed", "filter": "WebPointTests/testASecretGivesItsNameOnly", "note": "a password in plain text"},
+    {"name": "m6_a_turned_frame_is_trusted", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (turned) return placed('turned', turned);", "new": "",
+     "expect": "killed", "filter": "WebPointTests/testFrames", "note": "another element than the one under the mouse"},
+    {"name": "m7_the_scroll_of_the_viewport_is_forgotten", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "hit(x / k + v.offsetLeft, y / k + v.offsetTop)", "new": "hit(x / k, y / k)",
+     "expect": "killed", "filter": "WebPointTests/testAPageThatIsScrolledAndZoomed", "note": "another element than the one under the mouse, when zoomed"},
+    {"name": "m8_a_hover_waits_as_long_as_a_click", "file": "app/Sources/ProsperWebBlock/WebReader.swift",
+     "old": "until: .now + min(limit, within))", "new": "until: .now + limit)",
+     "expect": "killed", "filter": "WebPointTests/testThereIsAlwaysAnAnswer", "note": "the outline of a page that hangs would stand still for 5 s"}
   ]
 }
