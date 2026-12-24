@@ -1,0 +1,14 @@
+{
+ "entry": 2866,
+ "filter": "DchListParseTests|DchListMappingTests",
+ "mutants": [
+  {"name": "reason_raw", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "let t = OutsideText.shown(s, max: maxLine).trimmingCharacters(in: .whitespaces)", "new": "let t = s", "expect": "killed", "filter": "DchListParseTests"},
+  {"name": "line_cap", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "package static let maxLine = 200", "new": "package static let maxLine = 400", "expect": "killed", "filter": "DchListParseTests"},
+  {"name": "later_word_dropped", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "$0.isEmpty ? nil : W(rawValue: $0) ?? unknown", "new": "$0.isEmpty ? nil : W(rawValue: $0)", "expect": "killed", "filter": "DchListParseTests"},
+  {"name": "since_any_number", "file": "app/Sources/ProsperDCH/DchListRow.swift", "old": "since: DchListRow.wholeNumber(o[\"since\"]).flatMap { $0 > 0 ? $0 : nil }", "new": "since: DchListRow.wholeNumber(o[\"since\"])", "expect": "killed", "filter": "DchListParseTests"},
+  {"name": "library_drops_report", "file": "app/Sources/ProsperDCH/DchListMapping.swift", "old": "stateReason: row.stateReason, programStatus: row.programStatus,", "new": "stateReason: nil, programStatus: nil,", "expect": "killed", "filter": "DchListMappingTests"},
+  {"name": "app_drops_report", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift", "old": "programStatus: edit ? nil : p.programStatus,", "new": "programStatus: nil,", "expect": "killed", "filter": "DchListMappingTests"},
+  {"name": "edit_session_keeps_reason", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift", "old": "stateReason: edit ? nil : p.stateReason,", "new": "stateReason: p.stateReason,", "expect": "killed", "filter": "DchListMappingTests"},
+  {"name": "report_is_a_list_change", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift", "old": "(s.stateReason, s.programStatus) = (nil, nil); ", "new": "", "expect": "killed", "filter": "DchListMappingTests"}
+ ]
+}

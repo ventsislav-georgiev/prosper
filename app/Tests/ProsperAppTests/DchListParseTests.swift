@@ -109,6 +109,92 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(rows.map(\.agents), [1, 1, 1, 1])
     }
 
+    /// #2866: one row of dch 1.299.1 with a `state_reason` and a `program_status`, the keys in ls_row's order.
+    private func reported(_ keys: String, state: String = "blocked") -> DchListRow? {
+        DchCommand.parseListJSON(Data((#"[{"name":"api","alias":"","harness":"","activity_epoch":7,"state":"\#(state)","state_source":"program""#
+            + keys + #","cwd":"/p"}]"#).utf8)).first
+    }
+
+    /// #2866: each report dch's own tests send (dch 1.299.1 tests/program_state_test.py "# 2", tests/program_status_test.py
+    /// "# B"), printed as ls_put_status prints it: the session's state, its reason and the program's own words are read.
+    func testAProgramsReportIsReadInEachState() {
+        typealias S = DchListRow.ProgramStatus
+        let rows: [(state: String, reason: String, status: String, want: String?, says: S)] = [
+            ("working", "null", #"{"state":"working","kind":null,"app":"claude-code","msg":null,"progress":null,"since":1798060000,"children":1}"#,
+             nil, S(state: .working, since: 1_798_060_000)),
+            ("working", "null", #"{"state":"working","kind":null,"app":null,"msg":"Reading","progress":40,"since":1798060001,"children":0}"#,
+             nil, S(state: .working, msg: "Reading", since: 1_798_060_001)),
+            ("blocked", #""approve Bash: touch made.txt && sleep 3""#,
+             #"{"state":"blocked","kind":"permission","app":"claude-code","msg":"approve Bash: touch made.txt && sleep 3","progress":null,"since":1798060002,"children":0}"#,
+             "approve Bash: touch made.txt && sleep 3",
+             S(state: .blocked, kind: .permission, msg: "approve Bash: touch made.txt && sleep 3", since: 1_798_060_002)),
+            ("blocked", #""answer: Tea or coffee? (Tea · Coffee)""#,
+             #"{"state":"blocked","kind":"question","app":"claude-code","msg":"answer: Tea or coffee? (Tea · Coffee)","progress":null,"since":1798060003,"children":0}"#,
+             "answer: Tea or coffee? (Tea · Coffee)",
+             S(state: .blocked, kind: .question, msg: "answer: Tea or coffee? (Tea · Coffee)", since: 1_798_060_003)),
+            ("blocked", #""say \"hi\"""#, #"{"state":"blocked","kind":"auth","app":"claude-code","msg":"say \"hi\"","progress":null,"since":1798060004,"children":0}"#,
+             #"say "hi""#, S(state: .blocked, kind: .auth, msg: #"say "hi""#, since: 1_798_060_004)),
+            ("idle", #""no network""#, #"{"state":"error","kind":null,"app":null,"msg":"no network","progress":null,"since":1798060005,"children":0}"#,
+             "no network", S(state: .error, msg: "no network", since: 1_798_060_005)),
+            ("idle", "null", #"{"state":"done","kind":null,"app":"claude-code","msg":null,"progress":null,"since":1798060006,"children":0}"#,
+             nil, S(state: .done, since: 1_798_060_006)),
+            ("idle", "null", #"{"state":"idle","kind":null,"app":"claude-code","msg":null,"progress":null,"since":1798060007,"children":0}"#,
+             nil, S(state: .idle, since: 1_798_060_007)),
+        ]
+        for r in rows {
+            let row = reported(#","state_reason":\#(r.reason),"program_status":\#(r.status)"#, state: r.state)
+            XCTAssertEqual(row?.state, r.state, r.status)
+            XCTAssertEqual(row?.stateReason, r.want, r.status)
+            XCTAssertEqual(row?.programStatus, r.says, r.status)
+        }
+    }
+
+    /// #2866: null, no key (an older dch, a --remote row) and another JSON type are nil for that value alone, the rest of the
+    /// row read as without it.
+    func testAMissingOrWrongReportValueIsNilAlone() {
+        let bare = reported("")
+        XCTAssertTrue(bare != nil && bare?.stateReason == nil && bare?.programStatus == nil, "no key")
+        for value in ["null", "7", "true", "\"\"", "\" \"", #"["x"]"#, #"{"a":"b"}"#, #""\u202e\u0007""#] {
+            XCTAssertEqual(reported(#","state_reason":\#(value)"#), bare, "state_reason \(value)")
+        }
+        for value in ["null", "7", "true", #""working""#, #"["working"]"#, "{}", #"{"app":"claude-code","progress":3,"children":2}"#,
+                      #"{"state":null,"kind":1,"msg":[],"since":"1798060000"}"#] {
+            XCTAssertEqual(reported(#","program_status":\#(value)"#), bare, "program_status \(value)")
+        }
+        // One bad value leaves the other three, and the reason beside them.
+        typealias S = DchListRow.ProgramStatus
+        let at = 1_798_060_000
+        for (json, want) in [(#""state":3,"kind":"auth","msg":"m","since":1798060000"#, S(state: nil, kind: .auth, msg: "m", since: at)),
+                             (#""state":"blocked","kind":{},"msg":"m","since":1798060000"#, S(state: .blocked, msg: "m", since: at)),
+                             (#""state":"blocked","kind":"auth","msg":9,"since":1798060000"#, S(state: .blocked, kind: .auth, since: at)),
+                             (#""state":"blocked","kind":"auth","msg":"m""#, S(state: .blocked, kind: .auth, msg: "m"))] {
+            let row = reported(#","state_reason":"why","program_status":{\#(json)}"#)
+            XCTAssertEqual(row?.programStatus, want, json)
+            XCTAssertEqual(row?.stateReason, "why", json)
+        }
+        for since in ["0", "-5", "true", "1.5", "1e300", "99999999999999999999", #""1798060000""#, "null"] {
+            XCTAssertEqual(reported(#","program_status":{"state":"done","since":\#(since)}"#)?.programStatus, S(state: .done), "since \(since)")
+        }
+    }
+
+    /// #2866: a later dch's state or kind is `unknown`, as a later `prompt` word is; its text is not kept.
+    func testALaterReportWordIsUnknown() {
+        let s = reported(#","program_status":{"state":"paused","kind":"payment","msg":"m","since":1798060000}"#)?.programStatus
+        XCTAssertEqual(s, DchListRow.ProgramStatus(state: .unknown, kind: .unknown, msg: "m", since: 1_798_060_000))
+    }
+
+    /// #2866: `state_reason` and `msg` are outside text: one line, no control or bidi character (the hidden characters of
+    /// dch's tests/program_status_test.py "# C"), at most 200 characters.
+    func testReasonAndMsgAreOneCleanCappedLine() {
+        for (raw, want) in [(#"\u202ea\u200b\u2066\ufeff\udb40\udc41bc"#, "abc"), (#" one\u001b[31m\u2028two\n "#, "one[31mtwo"),
+                            (String(repeating: "x", count: 200), String(repeating: "x", count: 200)),
+                            (String(repeating: "x", count: 5000), String(repeating: "x", count: 199) + "…")] {
+            let row = reported(#","state_reason":"\#(raw)","program_status":{"state":"blocked","msg":"\#(raw)"}"#)
+            XCTAssertEqual(row?.stateReason, want)
+            XCTAssertEqual(row?.programStatus?.msg, want)
+        }
+    }
+
     /// `dch -l` labels a session with its alias, else the Claude Code session name
     /// running inside it. The phone shows the same, so an empty alias falls back to
     /// `harness` and only then to the raw socket name.

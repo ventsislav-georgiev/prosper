@@ -124,12 +124,59 @@ package struct DchListRow: Equatable, Sendable {
         }
     }
 
+    /// #2866: dch's `state_reason`, why the session is in its state (dch 1.299.1: the question or prompt of a blocked one, a
+    /// failed turn's error on an idle one, "compacting" on a working one), as `line(_:)` reads it. A --remote row has no key.
+    package var stateReason: String? = nil
+    /// #2866: dch 1.298's `program_status`, what the program itself reported last (OSC 7501); nil for null, no key (an older
+    /// dch, a --remote row) and another JSON type. It may outlive its program: `state` stays the session's state.
+    package var programStatus: ProgramStatus? = nil
+
+    /// #2866: `progress`, `children` and `app` are left out: nothing reads them, and the first two change often.
+    package struct ProgramStatus: Equatable, Sendable {
+        /// As Prompt: `unknown` is a later dch's word, which is not kept.
+        package enum State: String, Equatable, Sendable { case idle, working, done, blocked, error, unknown }
+        /// What a blocked program needs.
+        package enum Kind: String, Equatable, Sendable { case permission, question, auth, unknown }
+        package let state: State?, kind: Kind?
+        /// The program's own line, outside text: cleaned here (`line(_:)`), shown as plain text only.
+        package let msg: String?
+        /// Epoch seconds of the last report that changed `state`, `kind` or `msg`; nil when not a whole number above 0.
+        package let since: Int?
+
+        package init(state: State?, kind: Kind? = nil, msg: String? = nil, since: Int? = nil) {
+            (self.state, self.kind, self.msg, self.since) = (state, kind, DchListRow.line(msg), since)
+        }
+
+        /// Each value is read on its own: null, no key, another JSON type or "" is nil for that one. An object with none of
+        /// the four says nothing: nil.
+        package init?(json: Any?) {
+            guard let o = json as? [String: Any] else { return nil }
+            func word<W: RawRepresentable>(_ v: Any?, else unknown: W) -> W? where W.RawValue == String {
+                (v as? String).flatMap { $0.isEmpty ? nil : W(rawValue: $0) ?? unknown }
+            }
+            self.init(state: word(o["state"], else: .unknown), kind: word(o["kind"], else: .unknown),
+                      msg: o["msg"] as? String, since: DchListRow.wholeNumber(o["since"]).flatMap { $0 > 0 ? $0 : nil })
+            if state == nil, kind == nil, msg == nil, since == nil { return nil }
+        }
+    }
+
+    /// #2866: the cap on `state_reason` and a report's `msg`, in characters; dch's own cap on a `msg` is 200 bytes.
+    package static let maxLine = 200
+    /// #2866: outside text as one clean line (OutsideText.shown: no control, line or bidi character), at most maxLine
+    /// characters; nil when it is not a string or nothing of it can be seen.
+    package static func line(_ v: Any?) -> String? {
+        guard let s = v as? String else { return nil }
+        let t = OutsideText.shown(s, max: maxLine).trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : t
+    }
+
     /// #2689: the memberwise init, spelled out so ProsperApp (another module) builds a row as before.
     package init(name: String, alias: String, activityEpoch: Int, state: String, agents: Int, meta: DchSessionMeta? = nil,
                  metaEpoch: Int = 0, version: String = "", autoAllowed: DchAutoAllowed? = nil, cwd: String = "",
                  harness: String = "", model: String = "", effort: String = "", subagents: [DchSubagent]? = nil,
                  viewing: String? = nil, shells: [DchShell]? = nil, agent: String? = nil,
-                 relaunch: Relaunch? = nil, prompt: Prompt? = nil, block: Block? = nil, group: String? = nil,
+                 relaunch: Relaunch? = nil, prompt: Prompt? = nil, block: Block? = nil,
+                 stateReason: String? = nil, programStatus: ProgramStatus? = nil, group: String? = nil,
                  groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.name, self.alias, self.activityEpoch, self.state, self.agents) = (name, alias, activityEpoch, state, agents)
         (self.meta, self.metaEpoch, self.version, self.autoAllowed, self.cwd) = (meta, metaEpoch, version, autoAllowed, cwd)
@@ -137,6 +184,7 @@ package struct DchListRow: Equatable, Sendable {
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
         (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
+        (self.stateReason, self.programStatus) = (stateReason, programStatus)
     }
     /// #2159: the cap on `schedules`, as maxQuestions.
     package static let maxSchedules = 9_999
@@ -152,9 +200,15 @@ package struct DchListRow: Equatable, Sendable {
 
     /// #2138: a JSON whole number >= 0, capped at maxQuestions; a bool, a float, a string, a negative number or no key is nil.
     package static func questionsCount(_ v: Any?) -> Int? {
+        guard let i = wholeNumber(v) else { return nil }
+        return min(i, maxQuestions)
+    }
+
+    /// #2866: questionsCount's rule without its cap: a JSON whole number >= 0 that fits an Int, else nil.
+    package static func wholeNumber(_ v: Any?) -> Int? {
         guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),
               let i = v as? Int, i >= 0 else { return nil }
-        return min(i, maxQuestions)
+        return i
     }
 
     /// #2159: as questionsCount, capped at maxSchedules.

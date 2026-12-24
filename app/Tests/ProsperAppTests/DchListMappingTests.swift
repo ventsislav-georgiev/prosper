@@ -189,6 +189,72 @@ final class DchListMappingTests: XCTestCase {
         XCTAssertEqual(DchFrame.listPayload(rows), DchFrame.listPayload(rows.map { var r = $0; r.block = nil; return r }))
     }
 
+    /// #2866: dch 1.299.1's rows of a program's own report (its tests/program_state_test.py "# 2"), one per kind of session.
+    private static func reportRows(_ msg: String = "approve Bash: ls", with keys: Bool = true) -> Data {
+        func keysOf(_ reason: String, _ status: String) -> String { keys ? #","state_reason":\#(reason),"program_status":\#(status)"# : "" }
+        let ask = #"{"state":"blocked","kind":"permission","app":"claude-code","msg":"\#(msg)","progress":null,"since":1798060000,"children":0}"#
+        let failed = #"{"state":"error","kind":null,"app":null,"msg":"no network","progress":null,"since":1798060005,"children":0}"#
+        let asks = keysOf("\"\(msg)\"", ask), fails = keysOf("\"no network\"", failed)
+        return Data("""
+        [{"name":"api","alias":"","activity_epoch":1700000000,"state":"blocked"\(asks)},
+         {"name":"api-qa","alias":"","activity_epoch":1700000000,"state":"idle"\(fails)},
+         {"name":"edit-notes-0123456789abcdef","alias":"","activity_epoch":1700000000,"state":"blocked"\(asks)}]
+        """.utf8)
+    }
+
+    private static func followed(_ json: Data) -> [AgentSession] {
+        AgentIsland.followed(json, dir: dir, keeping: [], modelIO: noReads, known: AgentKnownCounts()) ?? []
+    }
+
+    /// #2866: the library's mapping and the app's (a poll and a follow line) both carry the reason and the report; a Text
+    /// Viewer edit session gets neither from the app, and a row without the keys (as a --remote row's) has none.
+    func testBothMappingsCarryTheReasonAndTheReportButNotForAnEditSession() {
+        let json = Self.reportRows()
+        let ask = DchListRow.ProgramStatus(state: .blocked, kind: .permission, msg: "approve Bash: ls", since: 1_798_060_000)
+        let failed = DchListRow.ProgramStatus(state: .error, msg: "no network", since: 1_798_060_005)
+        let library = DchCommand.parseListJSON(json).map { DchListMapping.session($0, dir: Self.dir) }
+        XCTAssertEqual(library.map(\.stateReason), ["approve Bash: ls", "no network", "approve Bash: ls"])
+        XCTAssertEqual(library.map(\.programStatus), [ask, failed, ask])
+        let polled = AgentIsland.list(dirs: [Self.dir], keeping: [], run: { args, _ in args == ["--ls-json"] ? json : nil },
+                                      modelIO: Self.noReads, known: AgentKnownCounts())
+        for (way, got) in [("poll", polled), ("follow", Self.followed(json))] {
+            XCTAssertEqual(got.map(\.stateReason), ["approve Bash: ls", "no network", nil], way)
+            XCTAssertEqual(got.map(\.programStatus), [ask, failed, nil], way)
+        }
+        let without = Self.followed(Self.reportRows(with: false))
+        XCTAssertEqual(without.count, 3)
+        XCTAssertTrue(without.allSatisfy { $0.stateReason == nil && $0.programStatus == nil }, "no key")
+    }
+
+    /// #2866: the phone's list frame, from a fork's rows and from the island's list, is byte for byte the one without the keys.
+    func testThePhonesFrameSaysNothingOfTheReasonOrTheReport() throws {
+        let row = #""name":"api","state":"blocked"},{"activity":1699999980,"name":"api-qa","state":"idle"},"#
+        func want(edit: String) -> String {
+            #"[{"activity":1699999980,"# + row + #"{"activity":1699999980,"name":"edit-notes-0123456789abcdef","state":"\#(edit)"}]"#
+        }
+        for json in [Self.reportRows(), Self.reportRows(with: false)] {
+            XCTAssertEqual(String(decoding: DchFrame.listPayload(DchCommand.parseListJSON(json)), as: UTF8.self), want(edit: "blocked"))
+            let cache = try XCTUnwrap(DchWatchHub.cache(island: Self.followed(json), dirs: [Self.dir], remote: Self.dir))
+            XCTAssertEqual(String(decoding: DchFrame.listPayload(cache.rows), as: UTF8.self), want(edit: "idle"))
+        }
+    }
+
+    /// #2866: a new message alone, or a report where none was, is no change to the lists that do not show it (the collapsed
+    /// island's store and the sidebar's build); the session's state still is one.
+    func testAReportAloneIsNoListChange() {
+        let first = Self.followed(Self.reportRows()), second = Self.followed(Self.reportRows("approve Bash: pwd"))
+        XCTAssertEqual(first.count, 3)
+        XCTAssertNotEqual(first, second, "the sessions themselves differ")
+        XCTAssertTrue(AgentIsland.onlyActivityMoved(second, first), "another message")
+        XCTAssertTrue(AgentIsland.onlyActivityMoved(Self.followed(Self.reportRows(with: false)), first), "no report")
+        func rebuilt(_ state: AgentState?) -> [AgentSession] {
+            first.map { AgentSession(key: $0.key, alias: $0.alias, activity: $0.activity, state: state ?? $0.state, agents: $0.agents,
+                                     wireState: $0.wireState) }
+        }
+        XCTAssertTrue(AgentIsland.onlyActivityMoved(rebuilt(nil), first), "the same states")
+        XCTAssertFalse(AgentIsland.onlyActivityMoved(rebuilt(.working), first), "another state")
+    }
+
     // MARK: Prosper.app's mapping, unchanged
 
     /// The app's mapping (a follow line, a poll) gives the same sessions as its 9dc49ef0 body, field by field, with a

@@ -155,6 +155,11 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
     package var prompt: DchListRow.Prompt? = nil
     /// #2790: DchListRow.block; nil for an ordinary session and for a Text Viewer edit session. Never on the phone's wire.
     package var block: DchListRow.Block? = nil
+    /// #2866: DchListRow.stateReason and .programStatus; nil when dch did not say, and for a Text Viewer edit session. No list
+    /// draws them: AgentIsland.onlyActivityMoved leaves them out, so the store and the sidebar rows may hold older ones than
+    /// the last list (the controller's `deferred` has the newest). Never on the phone's wire, in a log or in ctl's answers.
+    package var stateReason: String? = nil
+    package var programStatus: DchListRow.ProgramStatus? = nil
     /// #2802: a relaunched Claude or Codex still coming up. dch reads one as working; any other program keeps its usual
     /// state and may say `relaunching` for good, so the word alone is not enough.
     package var restarting: Bool { relaunch == .relaunching && state == .working }
@@ -166,7 +171,8 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
                  fresh: Bool = true, model: String? = nil, effort: String? = nil, modelReadSize: UInt64? = nil,
                  modelCarried: Int = 0, harness: String = "", wireState: String? = nil, pty: AgentSessionPty? = nil,
                  subagents: [DchSubagent]? = nil, viewing: String? = nil, relaunch: DchListRow.Relaunch? = nil,
-                 prompt: DchListRow.Prompt? = nil, block: DchListRow.Block? = nil, shells: [DchShell] = [],
+                 prompt: DchListRow.Prompt? = nil, block: DchListRow.Block? = nil, stateReason: String? = nil,
+                 programStatus: DchListRow.ProgramStatus? = nil, shells: [DchShell] = [],
                  agent: String? = nil,
                  group: String? = nil, groupManual: String? = nil, questions: Int? = nil, schedules: Int? = nil) {
         (self.key, self.alias, self.activity, self.state, self.agents) = (key, alias, activity, state, agents)
@@ -177,6 +183,7 @@ package struct AgentSession: Equatable, Identifiable, Sendable {
         (self.shells, self.agent, self.group, self.groupManual) = (shells, agent, group, groupManual)
         (self.questions, self.schedules) = (questions, schedules)
         (self.relaunch, self.prompt, self.block) = (relaunch, prompt, block)
+        (self.stateReason, self.programStatus) = (stateReason, programStatus)
     }
 
     package var id: AgentSessionKey { key }
