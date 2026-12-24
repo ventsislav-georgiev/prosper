@@ -78,11 +78,6 @@ struct AgentWebAsk: Equatable {
          ("Address", pick.address)].filter { !$0.1.isEmpty }
     }
 
-    /// The engine does not say why a text is empty. These are the parts it can keep a secret of; a picture or a check box just has none.
-    static func leavesOut(_ pick: WebPick) -> Bool {
-        pick.kind == .element && pick.text.isEmpty && ["password", "textbox", "searchbox", "spinbutton", "text"].contains(pick.role)
-    }
-
     /// What goes to the session: a line of Prosper's own, without a word a page chose, then the person's words as they are, but
     /// for the blanks and line ends after them: SessionTalkCard takes those away.
     static func message(_ pick: WebPick, _ words: String) -> String {
@@ -446,7 +441,7 @@ struct AgentWebAskBar: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    if AgentWebAsk.leavesOut(pick) { line(AgentWebAsk.leftOut) }
+                    if pick.isLeftOut { line(AgentWebAsk.leftOut) }
                     if pick.isCut { line(AgentWebAsk.cut) }
                 }
                 .padding(sz(6))

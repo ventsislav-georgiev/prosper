@@ -25,6 +25,15 @@
      "expect": "killed", "filter": "AgentWebAskTests/testWhatIsNotTakenSaysWhy", "note": "only nothing selected starts it"},
     {"name": "m8_the_keys_are_nobodys", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebKeys.swift",
      "old": "if let over = v as? AgentWebPickView { return over.page as? WebBlockView }", "new": "if v is AgentWebPickView { return nil }",
-     "expect": "killed", "filter": "AgentWebPickViewTests/testThePageGetsNothingAndItsAreasReturn", "note": "arrows and Return would act on the sidebar or a card"}
+     "expect": "killed", "filter": "AgentWebPickViewTests/testThePageGetsNothingAndItsAreasReturn", "note": "arrows and Return would act on the sidebar or a card"},
+    {"name": "m9_no_text_is_a_secret", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "isLeftOut: !out && (isHeld || !!kept)", "new": "isLeftOut: !out",
+     "expect": "killed", "filter": "WebPointTests/testNoTextIsNotATextLeftOut", "note": "an empty field would be told to hold a password"},
+    {"name": "m10_asked_without_the_keyboard", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPickView.swift",
+     "old": "guard isFollowing else { return outline = nil }", "new": "",
+     "expect": "killed", "filter": "AgentWebAskTests/testNothingIsAskedWhileTheWindowIsNotKey", "note": "four questions a second while the person is elsewhere"},
+    {"name": "m11_dots_are_no_secret", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "masked: () => { isHeld = true; },", "new": "",
+     "expect": "killed", "filter": "WebPointTests/testNoTextIsNotATextLeftOut", "note": "a text drawn as dots is kept back without a word"}
   ]
 }

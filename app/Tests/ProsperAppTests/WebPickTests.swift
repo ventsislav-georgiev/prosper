@@ -96,6 +96,8 @@ private extension ControlReply {
         guard case .object(let out) = element.answer, case .object(let page)? = out["page"] else { return XCTFail("no object") }
         XCTAssertEqual(out["kind"], .string("element"))
         XCTAssertEqual(page.keys.sorted(), ["label", "note", "role"], "a secret has no text")
+        let secret = WebPick(id: element.id, kind: .element, block: "w-000001", address: "", title: "", role: "button", label: "Buynow", text: "", isLeftOut: true, number: 7)
+        XCTAssertEqual(secret.answer, element.answer, "only the person is told")
         let cut = WebPick(kind: .element, block: "", address: "", title: "", role: long, label: long, text: "a", number: nil)
         XCTAssertEqual([cut.role.count, cut.label.count], [500, 500])
         XCTAssertFalse(cut.isCut, "says it of the text only")
@@ -647,15 +649,37 @@ private extension ControlReply {
         ] {
             let now = try await taken(r, id, try await on(r, id, node, corner: corner), node).pick
             XCTAssertEqual([now.role, now.label, now.text], [role, label, text], node)
+            XCTAssertEqual(now.isLeftOut, text.isEmpty && (sees || !node.hasPrefix("R.")), "\(node): a root that is not seen keeps nothing back")
             for secret in ["hunter2", "123456", "4111222233334444"] { XCTAssertFalse("\(now)".contains(secret), "\(node): \(now)") }
         }
         try await run(r, id, "pw.type='text'")
         let shown = try await taken(r, id, try await on(r, id, "pw"), "the page shows it").pick
         XCTAssertEqual([shown.label, shown.text], ["Secret", ""], "it was a password when a call met it")
+        XCTAssertTrue(shown.isLeftOut)
         // As on macOS 15 to 26: only the host is seen.
         try r.reader(id).world = WebWorld("prosper-web-reader", closedRoots: false)
         let host = try await taken(r, id, try await on(r, id, "R.getElementById('pw')"), "a root that is not seen").pick
         XCTAssertEqual([host.role, host.text], ["text", ""])
+        XCTAssertFalse(host.isLeftOut)
+    }
+
+    /// #2880: the person is told that a text was kept back only where there was one.
+    func testNoTextIsNotATextLeftOut() async throws {
+        let r = try rig(), box = "style='padding:20px'"
+        let id = try await opened(r, """
+        <input id=pw type=password value=hunter2><input id=nopw type=password><input id=field aria-label=Name><input id=blank value='  '>
+        <textarea id=area></textarea><button id=button aria-label=Go style='width:40px;height:20px'></button><img id=image width=30 height=30>
+        <input id=box type=checkbox autocomplete=cc-type><div id=code \(box) contenteditable autocomplete=one-time-code></div><div id=empty \(box)></div>
+        <div id=around \(box)><span contenteditable autocomplete=one-time-code>123456</span></div><div id=dots \(box)><i style='-webkit-text-security:disc'>123456</i></div>
+        <div id=bare \(box)><span contenteditable autocomplete=one-time-code></span></div><div id=form \(box)><input type=password value=hunter2></div>
+        """)
+        for (node, isLeftOut) in [("pw", true), ("nopw", false), ("field", false), ("blank", false), ("area", false), ("button", false), ("image", false), ("box", false),
+                                  ("code", false), ("empty", false), ("around", true), ("dots", true), ("bare", false), ("form", false)] {
+            let place = try await on(r, id, "document.getElementById('\(node)')", corner: ["code", "empty", "around", "dots", "bare", "form"].contains(node))
+            let now = try await taken(r, id, place, node).pick
+            XCTAssertEqual(now.text, "", node)
+            XCTAssertEqual(now.isLeftOut, isLeftOut, node)
+        }
     }
 
     func testFrames() async throws {

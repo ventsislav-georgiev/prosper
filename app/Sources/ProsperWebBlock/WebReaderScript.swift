@@ -705,6 +705,8 @@ package enum WebReaderScript {
       };
 
       // The text of an element as it is drawn, with its lines. Fields, frames and kept editors inside it are left out.
+      // isHeld: a secret in it has a text.
+      let isHeld = false;
       const textIn = el => {
         const name = tag(el);
         if (name === 'select') return [...chosen(el)].slice(0, 50).map(e => clean(attr(e, 'label') || textOf(e)).trim()).join(', ');
@@ -725,6 +727,7 @@ package enum WebReaderScript {
           done: () => text.length > max,
           text: (piece, around, node) => put(node, around),
           blank: (node, around) => { if (around?.seen.visible && !around.seen.masked) put(node, around); },
+          masked: () => { isHeld = true; },
           enter: (e, seen) => {
             const name = tag(e);
             edge(e, seen);
@@ -732,6 +735,7 @@ package enum WebReaderScript {
             if (e === el) return null;
             const alt = name === 'img' && seen.shown ? field(attr(e, 'alt')) : '';
             if (alt) add(alt);
+            if (isKeptEditor(e) && textOf(e).trim()) isHeld = true;
             return name in values || name in documents || isKeptEditor(e) ? false : null;
           },
           leave: edge,
@@ -760,7 +764,8 @@ package enum WebReaderScript {
         if (!takes) return spot;
         const text = isHidden ? '' : textIn(el);
         keepPick(el);
-        return {...spot, ...page(), text: isDots(text) ? '' : given(text), isCut: text.length > max || stopped, link: linkOf(around)};
+        const out = isDots(text) ? '' : given(text), kept = !isHidden ? text.trim() : tag(el) in values ? textIn(el) : textOf(el).trim();
+        return {...spot, ...page(), text: out, isLeftOut: !out && (isHeld || !!kept), isCut: text.length > max || stopped, link: linkOf(around)};
       };
 
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());

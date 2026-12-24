@@ -196,8 +196,8 @@ extension WebBlockCommands {
         switch await asked(id, { await $0.pick(point) }) {
         case .success(.element(_, let role, let label, let taken)):
             guard let taken else { return .failed("the page could not be read") }
-            return .picked(WebPick(kind: .element, block: id, address: taken.address, title: taken.title, role: role, label: label, text: taken.text, isCut: taken.isCut,
-                                   link: taken.link, number: taken.number))
+            return .picked(WebPick(kind: .element, block: id, address: taken.address, title: taken.title, role: role, label: label, text: taken.text,
+                                   isLeftOut: taken.isLeftOut, isCut: taken.isCut, link: taken.link, number: taken.number))
         case .success(.otherSite): return .otherSite
         case .success(.turned): return .turned
         case .success(.none): return .none

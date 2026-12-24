@@ -6,8 +6,73 @@ import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperWebBlock
 
+/// One window that only says it is key, main and visible, as the person's is while they pick: in another one WebKit gives a page
+/// no move and leaves :hover as it is after an exit. It is never shown, and what would show it or make it key is refused and written
+/// down. AgentsNSWindow is final, so it gets the methods here; every other window answers as before.
+private enum SaysKey {
+    nonisolated(unsafe) static weak var window: AgentsNSWindow?
+    /// Where the mouse is said to be, in the window: never where the real one is.
+    nonisolated(unsafe) static var mouse = NSPoint.zero
+    nonisolated(unsafe) static var refused: [String] = []
+
+    @MainActor static func start(_ w: AgentsNSWindow) -> Bool {
+        (window, mouse, refused) = (w, .zero, [])
+        w.disableCursorRects()
+        return isReady
+    }
+
+    private typealias Me = AnyObject
+    private static let isReady: Bool = {
+        var done = true
+        func put(_ name: String, _ make: (Selector, IMP) -> Any) {
+            let selector = NSSelectorFromString(name)
+            guard let method = class_getInstanceMethod(AgentsNSWindow.self, selector) else { done = false; return }
+            // False: the window has one of its own by now.
+            let added = class_addMethod(AgentsNSWindow.self, selector, imp_implementationWithBlock(make(selector, method_getImplementation(method))), method_getTypeEncoding(method))
+            done = done && added
+        }
+        for name in ["isKeyWindow", "isMainWindow", "isVisible"] {
+            put(name) { s, old in
+                let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector) -> Bool).self)
+                let now: @convention(block) (Me) -> Bool = { $0 === window ? true : was($0, s) }
+                return now
+            }
+        }
+        put("occlusionState") { s, old in
+            let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector) -> UInt).self)
+            let now: @convention(block) (Me) -> UInt = { $0 === window ? NSWindow.OcclusionState.visible.rawValue : was($0, s) }
+            return now
+        }
+        put("mouseLocationOutsideOfEventStream") { s, old in
+            let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector) -> NSPoint).self)
+            let now: @convention(block) (Me) -> NSPoint = { $0 === window ? mouse : was($0, s) }
+            return now
+        }
+        for name in ["makeKeyWindow", "makeMainWindow", "orderFrontRegardless"] {
+            put(name) { s, old in
+                let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector) -> Void).self)
+                let now: @convention(block) (Me) -> Void = { if $0 === window { refused.append(name) } else { was($0, s) } }
+                return now
+            }
+        }
+        for name in ["orderFront:", "makeKeyAndOrderFront:"] {
+            put(name) { s, old in
+                let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector, AnyObject?) -> Void).self)
+                let now: @convention(block) (Me, AnyObject?) -> Void = { if $0 === window { refused.append(name) } else { was($0, s, $1) } }
+                return now
+            }
+        }
+        put("orderWindow:relativeTo:") { s, old in
+            let was = unsafeBitCast(old, to: (@convention(c) (Me, Selector, Int, Int) -> Void).self)
+            let now: @convention(block) (Me, Int, Int) -> Void = { if $0 === window { refused.append("order \($1)") } else { was($0, s, $1, $2) } }
+            return now
+        }
+        return done
+    }()
+}
+
 /// #2880: the view over a page while the person takes a part of it, on WebKit in the real panes. The window is never on screen or
-/// key, every event is built and goes through the window's or the view's own methods, and no cursor is set.
+/// key (one row's only says it is), every event is built and goes through the window's or the view's own methods, and no cursor is set.
 @MainActor final class AgentWebPickViewTests: WebBlockTestCase {
     private let base = AgentWindowD1Tests()
     private var restore: [@MainActor () -> Void] = []
@@ -39,6 +104,7 @@ import XCTest
     }
 
     override func tearDown() async throws {
+        SaysKey.window = nil
         pages.engine?.closeAll()
         windows.forEach { $0.contentView = nil }
         windows = []
@@ -61,7 +127,8 @@ import XCTest
 
     @MainActor private struct Rig { let win: AgentsNSWindow, host: NSView, id: String, page: WebBlockView }
 
-    private func rig() async throws -> Rig {
+    /// `saysKey`: SaysKey, from before the page comes into the window.
+    private func rig(saysKey: Bool = false) async throws -> Rig {
         let site = try server { r, done in done(.init(type: "text/html", body: Self.html(r.path == "/two" ? "two" : "one"))) }
         pages.makeEngine = { [unowned self] in AgentWebBlocks(self.blocks(site.proxy), host: $0) }
         let l = base.paneLayout([base.paneTarget("api"), .web(dir: "/tmp/dch-test", name: "api")]), d = base.layoutSuite()
@@ -73,6 +140,7 @@ import XCTest
         shown = m
         pages.attach(m)
         let (win, host) = base.focusWindow(m)
+        if saysKey { XCTAssertTrue(SaysKey.start(win)) }
         win.raise = { _ in }
         windows.append(win)
         XCTAssertTrue(pages.draft(for: key, in: m))
@@ -85,6 +153,7 @@ import XCTest
         win.webKeys?.give()
         let has = await until { host.layoutSubtreeIfNeeded(); return win.firstResponder === page && page.frame.width > 100 }
         XCTAssertTrue(has, "\(String(describing: win.firstResponder))")
+        if saysKey { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: win) }   // WebKit reads it again
         return Rig(win: win, host: host, id: id, page: page)
     }
 
@@ -115,6 +184,7 @@ import XCTest
                                                      windowNumber: r.win.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseDown ? 1 : 0))
             r.win.sendEvent(e)
             let under = try XCTUnwrap((r.win.contentView?.superview ?? r.win.contentView)?.hitTest(p), line: line)
+            (under as? AgentWebPickView)?.updateTrackingAreas()   // AppKit asks for them only in a window that is shown
             switch type {
             case .leftMouseDown: under.mouseDown(with: e)
             case .leftMouseUp: under.mouseUp(with: e)
@@ -151,20 +221,25 @@ import XCTest
     /// A click, the other buttons, moves and keys reach no listener; what lay under the mouse is not hovered any more; WebKit's two
     /// areas go and the same ones return, twice; the click takes the part and the page has the mouse again after it.
     func testThePageGetsNothingAndItsAreasReturn() async throws {
-        let r = try await rig(), areas = AgentWebPickView.mouseAreas(of: r.page), all = r.page.trackingAreas
+        let r = try await rig(saysKey: true), areas = AgentWebPickView.mouseAreas(of: r.page), all = r.page.trackingAreas
+        SaysKey.mouse = spot(r)
+        XCTAssertTrue(r.win.isKeyWindow && r.win.isVisible, "premise: it says so")
         XCTAssertEqual(areas.count, 2, "\(all)")
         try send(r, [.mouseMoved, .leftMouseDown, .leftMouseUp])
-        let control = await until(.seconds(5)) { await self.log(r).contains("click") }
-        XCTAssertTrue(control, "the page has the mouse")
+        let control = await until(.seconds(5)) { let heard = await self.log(r); return heard.contains("mousemove") && heard.contains("click") }
+        let first = await log(r)
+        XCTAssertTrue(control, "the page has the mouse, moves too: \(first)")
         let hovered = await js(r.page, "p.matches(':hover')")
         XCTAssertEqual(hovered, "true", "premise")
+        _ = await js(r.page, "(LOG=[])")
 
         var v = try await pickMode(r) { pages.ask(r.id) }
         XCTAssertEqual(AgentWebPickView.mouseAreas(of: r.page), [])
         XCTAssertEqual(r.page.trackingAreas.count, all.count - 2, "the web view's own stays")
         XCTAssertEqual(r.win.responderKind, .page)
         let left = await until(.seconds(5)) { await self.js(r.page, "p.matches(':hover')") == "false" }
-        XCTAssertTrue(left, "one exit was handed on")
+        let parting = await log(r)
+        XCTAssertTrue(left, "one exit was handed on; the page heard: \(parting)")
         _ = await js(r.page, "(LOG=[])")
         try send(r, [.mouseMoved, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp])
         r.win.sendEvent(try stroke(r, 0, "a"))
@@ -205,7 +280,9 @@ import XCTest
         try send(r, [.leftMouseDown, .leftMouseUp])
         let again = await until(.seconds(5)) { await self.log(r).contains("click") }
         XCTAssertTrue(again)
+        SaysKey.window = nil
         XCTAssertFalse(r.win.isVisible || r.win.isKeyWindow)
+        XCTAssertEqual(SaysKey.refused, [], "nothing asked to show it")
     }
 
     /// The page goes on to another one: the mode stays and takes from the new page. The wheel scrolls it.

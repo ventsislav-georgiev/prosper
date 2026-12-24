@@ -75,9 +75,9 @@ package enum WebSpot: Equatable, Sendable {
     case none
 }
 
-/// The element of a pick, bounded but not cleaned: WebPick does that. `text` is empty for a secret.
+/// The element of a pick, bounded but not cleaned: WebPick does that. `text` is empty for a secret; `isLeftOut`: there was one.
 package struct WebTaken: Equatable, Sendable {
-    package let text: String, isCut: Bool, link: String?, address: String, title: String, number: Int
+    package let text: String, isLeftOut: Bool, isCut: Bool, link: String?, address: String, title: String, number: Int
 }
 
 /// #2823: reads the page of one web view: what it shows, and where an element of a snapshot is now. One reader per view.
@@ -194,7 +194,7 @@ package struct WebTaken: Equatable, Sendable {
         var state: String
         var x, y, width, height: Double?
         var role, label, text, link, address, title: String?
-        var isCut: Bool?
+        var isCut, isLeftOut: Bool?
     }
 
     private func nextPick() -> Int {
@@ -222,7 +222,8 @@ package struct WebTaken: Equatable, Sendable {
                 guard let role = s.role, let label = s.label else { return .failure(.failed) }
                 guard let number else { return .success(.element(rect, role: role, label: label, taken: nil)) }
                 guard let text = s.text, let address = s.address, let title = s.title else { return .failure(.failed) }
-                return .success(.element(rect, role: role, label: label, taken: WebTaken(text: text, isCut: s.isCut == true, link: s.link, address: address, title: title, number: number)))
+                return .success(.element(rect, role: role, label: label, taken: WebTaken(text: text, isLeftOut: s.isLeftOut == true, isCut: s.isCut == true, link: s.link, address: address,
+                                                                                              title: title, number: number)))
             }
         }
     }

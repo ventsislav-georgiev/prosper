@@ -21,6 +21,9 @@ public struct WebPick: Equatable, Sendable {
     public let label: String
     /// Empty for a field that is never read out and for an element without text. Line breaks stay, with at most one empty line in a row.
     public let text: String
+    /// `text` is empty because the reader kept one back: a password, a code or what is drawn as dots. For the person's bar only,
+    /// not in `answer`. False for a selection, an empty field and an element without text.
+    public let isLeftOut: Bool
     /// `text` is only the first part of what was there.
     public let isCut: Bool
     /// Where the link goes that it is or lies in, without the query.
@@ -29,8 +32,9 @@ public struct WebPick: Equatable, Sendable {
     let number: Int?
     var ref: String? { number.map { "s\($0):e1" } }
 
-    init(id: String = WebPick.newID(), kind: Kind, block: String, address: String, title: String, role: String = "", label: String = "", text: String, isCut: Bool = false, link: String? = nil, number: Int?) {
-        (self.id, self.kind, self.block, self.number) = (id, kind, block, number)
+    init(id: String = WebPick.newID(), kind: Kind, block: String, address: String, title: String, role: String = "", label: String = "", text: String, isLeftOut: Bool = false, isCut: Bool = false,
+         link: String? = nil, number: Int?) {
+        (self.id, self.kind, self.block, self.isLeftOut, self.number) = (id, kind, block, isLeftOut, number)
         self.address = OutsideText.shown(address, max: Self.addressLimit)
         self.title = OutsideText.shown(title, max: Self.titleLimit)
         self.role = OutsideText.shown(role, max: Self.nameLimit)

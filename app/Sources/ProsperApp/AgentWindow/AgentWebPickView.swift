@@ -29,6 +29,7 @@ final class AgentWebPickView: NSView {
 
     // The rows replace these.
     static var setCursor: @MainActor () -> Void = { NSCursor.crosshair.set() }
+    static var isKey: @MainActor (NSWindow) -> Bool = { $0.isKeyWindow }
     var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
 
     init(id: String, mode: UUID, pages: AgentWebPages) {
@@ -138,8 +139,12 @@ final class AgentWebPickView: NSView {
         look()
     }
 
+    /// Without the keyboard the window hears of no move, so nobody is pointing. The timer goes on when it is key again.
+    private var isFollowing: Bool { window.map(Self.isKey) ?? false }
+
     /// One question at a time, for the newest place; the timer asks again for a page that moves by itself.
     func look() {
+        guard isFollowing else { return outline = nil }
         guard isOn, !isAsking, let place, let pages, let engine = pages.engine, pages.asks[id]?.isReading == false,
               restsUntil.map({ now() >= $0 }) ?? true else { return }
         (isAsking, isNew, restsUntil) = (true, false, nil)
@@ -152,7 +157,7 @@ final class AgentWebPickView: NSView {
 
     private func sees(_ answer: WebPointAnswer, _ asked: Int) {
         isAsking = false
-        guard isOn, place != nil else { return outline = nil }
+        guard isOn, place != nil, isFollowing else { return outline = nil }
         if asked == turns {
             switch answer {
             case .element(let rect, _, _), .otherSite(let rect), .turned(let rect): outline = Self.cut(rect, to: bounds)
@@ -180,6 +185,10 @@ final class AgentWebPickView: NSView {
         line.lineWidth = 3
         NSColor(Neon.blue).setStroke()
         line.stroke()
+        guard outline.width > 8, outline.height > 8 else { return }
+        let light = NSBezierPath(rect: outline.insetBy(dx: 3.5, dy: 3.5))   // for a part that is blue itself
+        NSColor.white.setStroke()
+        light.stroke()
     }
 
     // MARK: the mouse; an agent's own events go straight to the page, and what WebKit sends back of them is not the person's

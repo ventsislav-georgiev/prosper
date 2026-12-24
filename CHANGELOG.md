@@ -32,6 +32,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: ask Claude about text on a page. Select it and press Shift-Command-L, or the
   speech bubble over the page, or choose "Ask About This Page…" in the menu of its tab, write a few words and press
   Return. The bar shows what goes along, and says before you send that the page will be shared with Claude. (#2879, #2888)
+- Agent Sessions, preview of a browser pane: Ask About This Page can also take a part of the page with the mouse. With
+  nothing selected, point at a paragraph, button, link or picture and click it; the page never sees the click, and Escape
+  cancels. (#2880)
 - Agent Sessions, preview of a browser pane: a one-time code in an editor no longer reaches an agent through a label or an
   editor without a size of its own. (#2889)
 - Agent Sessions, preview of a browser pane: while you type in a field of the X-ray drawer, a page Claude opens no longer

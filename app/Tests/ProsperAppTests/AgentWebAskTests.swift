@@ -87,12 +87,14 @@ import XCTest
 
     override func setUp() async throws {
         let was = (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen, ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale)
-        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce, cursor = AgentWebPickView.setCursor
+        let show = ControlSessions.showWindow, center = AgentWebKeys.center, announce = RecorderView.announce, cursor = AgentWebPickView.setCursor, isKey = AgentWebPickView.isKey
+        AgentWebPickView.isKey = { _ in true }
         AgentWebPickView.setCursor = { [unowned self] in self.cursors += 1 }
         restore = [{
             (AgentWebPages.shared, ControlSessions.model, ControlSessions.windowOpen) = (was.0, was.1, was.2)
             (ControlSessions.islandStore, AgentPaneLayout.splitsEnabled, ThemeRuntime.scale) = (was.3, was.4, was.5)
             (ControlSessions.showWindow, AgentWebKeys.center, RecorderView.announce, AgentWebPickView.setCursor) = (show, center, announce, cursor)
+            AgentWebPickView.isKey = isKey
         }]
         (said, control, sent, answer) = ([], true, [], nil)
         AgentPaneLayout.splitsEnabled = true
@@ -741,9 +743,38 @@ import XCTest
         XCTAssertTrue(later)
     }
 
+    /// The page is asked only while the window is key; the outline goes, also when the answer was on its way, and comes back by itself.
+    func testNothingIsAskedWhileTheWindowIsNotKey() async throws {
+        let r = try await rig(), v = try await pickMode(r), e = r.engine, isKey = WebBox(true), part = CGRect(x: 3, y: 3, width: 30, height: 30)
+        AgentWebPickView.isKey = { _ in isKey.value }
+        e.seen = .otherSite(part)
+        v.mouseMoved(with: try mouse(.mouseMoved, 5, 5, v))
+        let there = await until { v.outline == part }
+        XCTAssertTrue(there)
+        isKey.value = false
+        let gone = await until { v.outline == nil }
+        XCTAssertTrue(gone)
+        let count = e.places.count
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(e.places.count, count)
+        XCTAssertTrue(v.isOn && v.place != nil)
+        e.seen = nil
+        isKey.value = true
+        let asked = await until { e.held.count == 1 }
+        XCTAssertTrue(asked, "it goes on")
+        isKey.value = false
+        e.held.popLast()?.resume(returning: .otherSite(part))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(v.outline == nil, "an answer that came too late")
+        e.seen = .otherSite(part)
+        isKey.value = true
+        let back = await until { v.outline == part }
+        XCTAssertTrue(back)
+    }
+
     /// The bar says what came of the click, and a secret has no text.
     func testWhatAClickTakes() async throws {
-        let r = try await rig(), secret = WebPick(kind: .element, block: r.id, address: "https://docs.example.test/in", title: "Sign in", role: "password", label: "Secret", text: "", number: 1)
+        let r = try await rig(), secret = WebPick(kind: .element, block: r.id, address: "https://docs.example.test/in", title: "Sign in", role: "password", label: "Secret", text: "", isLeftOut: true, number: 1)
         let cases: [(WebPickAnswer, String?)] = [
             (.otherSite, "This part is from another site, so Prosper cannot read it."), (.turned, "This part is turned, so Prosper cannot read it."),
             (.failed("the page does not answer"), "The page does not answer."), (.none, AgentWebAsk.selectOrPick), (.picked(secret), nil),
@@ -765,7 +796,9 @@ import XCTest
         XCTAssertEqual(Set(AgentWebAsk.rows(secret).map(\.value)), Set(values))
         let tab = try XCTUnwrap(pages.front(key)), bar = AgentWebAskBar(pages: pages, tab: tab, ask: AgentWebAsk(isOpen: true, pick: secret))
         XCTAssertEqual(reads(bar, CGSize(width: 500, height: 400), values + ["The text is left out because it may be a password or a code."]), [])
-        XCTAssertFalse(AgentWebAsk.leavesOut(pick("")), "a selection")
+        let empty = WebPick(kind: .element, block: r.id, address: "", title: "", role: "textbox", label: "Name", text: "", number: 1)
+        XCTAssertEqual(reads(AgentWebAskBar(pages: pages, tab: tab, ask: AgentWebAsk(isOpen: true, pick: empty)), CGSize(width: 500, height: 400), ["Name", AgentWebAsk.leftOut]), [AgentWebAsk.leftOut],
+                       "an empty field keeps nothing back")
         XCTAssertTrue(NSImage(systemSymbolName: "scope", accessibilityDescription: nil) != nil)
     }
 
