@@ -70,7 +70,7 @@ import XCTest
         assertDone(await r.input.insert(""))
     }
 
-    /// Only a drop is tried: a paste would read the person's clipboard. The page script treats both alike.
+    /// Only a drop is tried: a paste would read the person's clipboard. The app side treats both alike (WebTakingTests).
     func testADropByThePersonCountsAsTheirs() async throws {
         let r = try await rig(), view = try XCTUnwrap(r.view)
         let board = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.webdrop.\(UUID().uuidString)"))

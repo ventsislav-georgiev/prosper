@@ -78,6 +78,8 @@ enum WebStroke {
     var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     /// Every wait of an action.
     var pause: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Before WebKit cuts or pastes, which uses the clipboard of the Mac. The tests answer false here.
+    var usesClipboard: (Selector) -> Bool = { _ in true }
     /// The mouse buttons that are down: a menu can swallow the button's way up.
     var buttons: () -> Int = { NSEvent.pressedMouseButtons }
 
@@ -146,7 +148,7 @@ enum WebStroke {
 
     /// Until the page has the end of the click, as `send` waits for a key. Its script (WebPageNews) tells of it before any
     /// code of the page gets it, and in the same turn as the click, so what is read after this is from after the click.
-    /// No script of ours hears it where the page wrote its document anew (document.open takes every listener away) or in
+    /// No script of ours hears it where the page wrote its document anew (document.open) and hides its events from us, or in
     /// a frame without scripts. So near the end the page is asked for nothing: one that answers does not hang.
     private func upArrived() async -> WebInputResult {
         let start = ContinuousClock.now
@@ -430,7 +432,7 @@ enum WebStroke {
 
     /// Before WebKit gets an event of this view. The agent's own do not count. A Command key takes nothing here, also
     /// when AppKit sends one that nobody used on to keyDown: it can be the app's (zoom, find, copy). What the page makes of
-    /// one its script tells (WebPageNews).
+    /// one its script tells (WebPageNews); when it tells nothing, WebConsole takes the page.
     func noted(_ event: NSEvent) {
         if guards.isMine(event) { return }
         // A scroll opens no picker, and the page may still answer the agent's click.
@@ -444,7 +446,7 @@ enum WebStroke {
             if event.type == .leftMouseDown { (presses, pressTakes) = (presses + 1, isFirst) }
         case .keyDown:
             if !event.isARepeat { unusedPress = .persons }
-            if !event.modifierFlags.contains(.command) { takesOver() }
+            if !event.modifierFlags.contains(.command) { takesOver() } else { view?.guardian.block?.console()?.commandSent(at: event.timestamp) }
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
         default: break
         }
@@ -456,6 +458,12 @@ enum WebStroke {
     /// out, an input method may still answer it, so nobody can tell whose a text is: it counts as the agent's.
     func edited() {
         if knows || guards.keyIsOut { return }
+        personDid()
+        takesOver()
+    }
+
+    /// #2976: an edit that no key or text of the agent can be: paste, cut, a drop, Undo, a Command key the page used.
+    func surelyEdited() {
         personDid()
         takesOver()
     }

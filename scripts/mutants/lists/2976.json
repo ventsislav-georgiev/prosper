@@ -1,0 +1,30 @@
+{
+  "entry": 2976,
+  "filter": "WebTakingTests",
+  "mutants": [
+    {"name": "m1_our_listeners_do_not_come_back", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "        new MutationObserver(() => {\n          listen();\n", "new": "        new MutationObserver(() => {\n",
+     "expect": "killed", "filter": "WebTakingTests/testASelectionOnAPageThatWroteItselfAnew", "note": "after document.open() a selection would take the page for good"},
+    {"name": "m2_a_key_without_a_word_is_not_used", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "            view.input.surelyEdited()\n            commandsEnd()\n", "new": "            commandsEnd()\n",
+     "expect": "killed", "filter": "WebTakingTests/testAPageThatHidesTheirCommandKey", "note": "a page that hides the key keeps out of 'the page is yours'"},
+    {"name": "m3_the_app_does_not_say_that_a_key_went_out", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": " else { view?.guardian.block?.console()?.commandSent(at: event.timestamp) }", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testAPageThatHidesTheirCommandKey", "note": "nobody waits for a word that never comes"},
+    {"name": "m4_a_key_that_comes_back_counts_again", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "        guard time > newestKey else {\n            isBack = true\n", "new": "        guard time > newestKey else {\n",
+     "expect": "killed", "filter": "WebTakingTests/testACommandKeyNobodyUsesOnAPageThatWroteItselfAnew", "note": "Command-C would take every page"},
+    {"name": "m5_a_busy_page_gets_no_more_time", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "            if !wasLate, ContinuousClock.now - asked > .milliseconds(200) {", "new": "            if false {",
+     "expect": "killed", "filter": "WebTakingTests/testACommandKeyOnAPageThatIsBusyTakesNothing", "note": "the key still waits behind one of the agent when the page answers"},
+    {"name": "m6_paste_and_cut_are_not_said", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "                    view.input.surelyEdited()\n", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testEachWayToTakeAPageThatWroteItselfAnew", "note": "the row never lets WebKit use the clipboard; the drop is m23 of 2820.json"},
+    {"name": "m7_undo_is_not_said_at_once", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        input.surelyEdited()\n        _ = nextResponder?.tryToPerform(action, with: sender)", "new": "        _ = nextResponder?.tryToPerform(action, with: sender)",
+     "expect": "killed", "filter": "WebTakingTests/testEachWayToTakeAPageThatWroteItselfAnew", "note": "the page has it before it is the person's"},
+    {"name": "m8_a_line_goes_in_before_the_page_said_a_word", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "        if commands + unheard == 0 { return goIn(all) }", "new": "        if commands == 0 { return goIn(all) }",
+     "expect": "killed", "filter": "WebConsoleTests/testAPageThatWroteItselfAnewAndACommandKey", "note": "the line of a hidden key would be told"}
+  ]
+}

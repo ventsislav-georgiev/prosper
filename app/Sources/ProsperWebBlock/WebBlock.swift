@@ -173,6 +173,32 @@ import WebKit
         if hasKeyboard { input.noted(event) }
         return input.knowingly { super.performKeyEquivalent(with: event) }
     }
+
+    // MARK: a drop, Undo and Redo (#2976)
+
+    package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        input.surelyEdited()
+        return super.performDragOperation(sender)
+    }
+
+    /// The Edit menu asks the first responder before the window, which does the work. A page that undoes something itself
+    /// goes to the undo manager and never comes here.
+    @objc package func undo(_ sender: Any?) { undoes(Self.undoing, sender) }
+    @objc package func redo(_ sender: Any?) { undoes(Self.redoing, sender) }
+    private static let undoing = #selector(undo(_:)), redoing = #selector(redo(_:))
+
+    private func undoes(_ action: Selector, _ sender: Any?) {
+        input.surelyEdited()
+        _ = nextResponder?.tryToPerform(action, with: sender)
+    }
+
+    /// Whoever does it also says whether there is anything to undo, and names it in the menu.
+    package override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        guard let action = item.action, action == Self.undoing || action == Self.redoing else { return super.validateUserInterfaceItem(item) }
+        var next = nextResponder
+        while let n = next, !n.responds(to: action) { next = n.nextResponder }
+        return (next as? any NSUserInterfaceValidations)?.validateUserInterfaceItem(item) ?? false
+    }
 }
 
 /// #2843: holds a view for a while after its end, so that its last release does not meet the Mac's answer about Screen Time.

@@ -131,7 +131,7 @@ final class WebStandInWindow: WebPickerNet {
 /// chosen correction, the Edit and Format menus. All of it reaches WebKit as one of these calls of AppKit to the view, and
 /// nothing the page does comes this way. So the page is taken before it gets the edit. WebKit has these methods, but its
 /// Swift interface does not show them all, so no `override` can name them: each is put on our class, over the one it inherits.
-/// Undo goes through the undo manager and past the view: WebPageNews tells of it.
+/// #2976: also paste and cut, which no page can keep from us this way. Undo and Redo: WebBlockView.undo.
 @MainActor enum WebEdits {
     static let watch: Void = {
         typealias Action = @convention(c) (WebBlockView, Selector, AnyObject?) -> Void
@@ -143,6 +143,16 @@ final class WebStandInWindow: WebPickerNet {
                 let new: @convention(block) (WebBlockView, AnyObject?) -> Void = { view, sender in
                     view.input.edited()
                     old(view, name, sender)
+                }
+                return imp_implementationWithBlock(new)
+            }
+        }
+        for name in clipboard {
+            put(name) { old in
+                let old = unsafeBitCast(old, to: Action.self)
+                let new: @convention(block) (WebBlockView, AnyObject?) -> Void = { view, sender in
+                    view.input.surelyEdited()
+                    if view.input.usesClipboard(name) { old(view, name, sender) }
                 }
                 return imp_implementationWithBlock(new)
             }
@@ -177,7 +187,10 @@ final class WebStandInWindow: WebPickerNet {
     /// The second is a picture of the emoji panel.
     private static let inserts = [#selector(NSTextInputClient.insertText(_:replacementRange:)), #selector(NSTextInputClient.insert(_:replacementRange:))]
 
-    /// Those of WebKit that change the page. Not cut and paste, which WebPageNews tells of, nor what only selects or moves.
+    private static let clipboard = [#selector(NSText.cut(_:)), #selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)),
+                                    #selector(NSText.pasteFont(_:))]
+
+    /// Those of WebKit that change the page. Not what only selects or moves.
     private static let actions: [Selector] = [
         #selector(NSText.delete(_:)), #selector(NSChangeSpelling.changeSpelling(_:)), #selector(NSResponder.insertText(_:)),
         #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)),
@@ -198,29 +211,30 @@ final class WebStandInWindow: WebPickerNet {
     ]
 }
 
-/// What the view has no public call for: the person composes text (an input method, an accent), pastes or drops
-/// something, and another document is shown. #2950: also whether a press ended as a selection: the mouse moved and what is
-/// selected is another thing than at the press; and that a Command key or the Edit menu did something to the page. None of
+/// What the view has no public call for: the person composes text (an input method, an accent), and another document is
+/// shown. #2950: also whether a press ended as a selection: the mouse moved and what is
+/// selected is another thing than at the press; and that a Command key or an Undo did something to the page. None of
 /// these comes from the agent's keys and texts. Its script runs in a world of its own, which the page cannot reach.
 final class WebPageNews: NSObject, WKScriptMessageHandler {
     @MainActor static let world = WKContentWorld.world(name: "prosper-input")
     @MainActor static var script: WKUserScript {
         WKUserScript(source: """
         const tell = text => webkit.messageHandlers.news.postMessage(text);
-        window.addEventListener('compositionstart', e => { if (e.isTrusted) tell('composing'); }, true);
-        window.addEventListener('compositionend', e => { if (e.isTrusted) tell('composed'); }, true);
-        window.addEventListener('keyup', e => { if (e.isTrusted) tell('keyup'); }, true);
-        for (const name of ['paste', 'drop', 'cut']) window.addEventListener(name, e => { if (e.isTrusted) tell('edited'); }, true);
+        const heard = [], hear = (name, f) => heard.push([name, f]);
+        let field = null;   // of the composition
+        hear('compositionstart', e => { if (e.isTrusted) { field = e.target; tell('composing'); } });
+        hear('compositionend', e => { if (e.isTrusted) { field = null; tell('composed'); } });
+        hear('keyup', e => { if (e.isTrusted) tell('keyup'); });
         let command = false;   // during a Command key, such as Command-Delete, whose edit comes in the same turn
         // An edit that the page's own script makes (execCommand) has that call below this listener on the stack; the person's has nothing.
-        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType) && !new Error().stack.includes('\\n'))) tell('edited'); }, true);
-        window.addEventListener('keydown', e => {
+        hear('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType) && !new Error().stack.includes('\\n'))) tell('edited'); });
+        hear('keydown', e => {
           if (!e.isTrusted) return;
           command = e.metaKey;
           if (!command) return;
           tell('command');   // before any handler of the page; always one more word follows
           setTimeout(() => { command = false; tell(e.defaultPrevented ? 'used' : 'unused'); });
-        }, true);
+        });
         const chosen = () => {
           const page = getSelection();
           let field = document.activeElement;
@@ -230,22 +244,29 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
                   ...(typeof start === 'number' && start !== end ? [field, start, end] : [])];
         };
         let press = null;
-        window.addEventListener('mousedown', e => {
+        hear('mousedown', e => {
           if (!e.isTrusted || e.button !== 0) return;
           tell('pressed');
           press = { x: e.clientX, y: e.clientY, had: chosen() };
-        }, true);
-        window.addEventListener('mouseup', e => {
+        });
+        hear('mouseup', e => {
           if (!e.isTrusted) return;
           const from = e.button === 0 ? press : null;
           if (e.button === 0) press = null;
           const moved = from && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 3, now = moved ? chosen() : [];
           tell(now.length && (now.length !== from.had.length || now.some((part, i) => part !== from.had[i])) ? 'selected' : 'mouseup');
-        }, true);
+        });
         if (window === top) {
           tell('document');
-          window.addEventListener('pageshow', e => { if (e.isTrusted && e.persisted) tell('document'); }, true);
+          hear('pageshow', e => { if (e.isTrusted && e.persisted) tell('document'); });
         }
+        const listen = () => { for (const [name, f] of heard) window.addEventListener(name, f, true); };
+        listen();
+        // #2976: document.open() takes every listener away and changes what the document holds. One that is still there is not put on twice.
+        new MutationObserver(() => {
+          listen();
+          if (field?.isConnected === false) { field = null; tell('composed'); }
+        }).observe(document, { childList: true });
         """, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
     }
     weak var view: WebBlockView?
@@ -263,8 +284,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         case "command": console?.commandCame()
         case "unused": console?.commandEnded()
         case let name? where name == "used" || name == "edited":
-            input.personDid()
-            input.takesOver()
+            input.surelyEdited()
             if name == "used" { console?.commandEnded() }   // after the page was taken
         case "pressed": input.pressSeen()
         case "selected":

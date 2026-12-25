@@ -569,13 +569,51 @@ private extension ControlReply {
         gate.isOpen = true
         let isNew = await until { console.turn > turn }
         XCTAssertTrue(isNew)
-        XCTAssertFalse(isTaken(r))
+        let taken = await until { self.isTaken(r) }
+        XCTAssertTrue(taken, "nobody can say that the key was not used (#2976)")
+        XCTAssertTrue(r.commands.giveBack(r.id))
         _ = await js(view, "console.log('after')")
         let isAfter = await until { ((try? await r.texts()) ?? []).count > 1 }
         XCTAssertTrue(isAfter)
         let all = try await r.entries()
         XCTAssertEqual(all.map(\.text), ["before", "after"])
         XCTAssertEqual(all.last?.n, next)
+    }
+
+    /// #2976: after document.open() the page's own listeners can come before ours and keep the key from them.
+    func testAPageThatWroteItselfAnewAndACommandKey() async throws {
+        withoutMenu()
+        let r = try await rig("console.log('before')"), view = try r.view(), console = try r.console()
+        try await ready(r)
+        func rewrites(_ script: String) async throws {
+            _ = await js(view, "setTimeout(()=>{document.open();\(script);document.write('<p>Anew</p>');document.close();window.isAnew=(window.isAnew??0)+1},0)")
+        }
+        try await rewrites("addEventListener('keydown',e=>{if(e.metaKey)console.log('heard '+e.key)},true)")
+        let isAnew = await until { await self.js(view, "window.isAnew") == "1" }
+        XCTAssertTrue(isAnew)
+        view.keyDown(with: try r.key("j", 38))
+        let isTold = await until { ((try? await r.texts()) ?? []) == ["before", "heard j"] }
+        XCTAssertTrue(isTold, "our listeners are back: a key nobody used")
+        XCTAssertFalse(isTaken(r))
+
+        try await rewrites("addEventListener('keydown',e=>{e.stopImmediatePropagation();e.preventDefault();console.log('hidden '+e.key)},true)")
+        let isHidden = await until { await self.js(view, "window.isAnew") == "2" }
+        XCTAssertTrue(isHidden)
+        try await Task.sleep(for: .milliseconds(150))
+        let gate = Gate(), came = console.came
+        console.commandWait = { await gate.opens() }
+        view.keyDown(with: try r.key("k", 40))
+        let isAside = await until { console.came > came }
+        XCTAssertTrue(isAside)
+        let meanwhile = try await r.texts()
+        XCTAssertEqual(meanwhile, ["before", "heard j"])
+        gate.isOpen = true
+        let taken = await until { self.isTaken(r) }
+        XCTAssertTrue(taken, "no word came")
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        await settle()
+        let after = try await r.texts()
+        XCTAssertEqual(after, ["before", "heard j"])
     }
 
     /// Its word comes after the limit, and after a line that already has the new number.

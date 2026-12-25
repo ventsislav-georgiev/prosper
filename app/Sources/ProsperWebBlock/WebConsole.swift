@@ -26,8 +26,8 @@ struct WebConsoleLine: Equatable {
 /// A Command key can be the app's, so it takes the page only once the page used it, and the page can write a line before our
 /// side hears of that. So from the word that such a key came (before any handler of the page) to the word whether the
 /// page used it, what comes is put aside: it goes in after the last of these keys, unless the page was taken by then. An answer
-/// meanwhile is as if it had not come. A word that never comes, because the frame removed itself, counts after a second as a
-/// change of the turn.
+/// meanwhile is as if it had not come. A word that never comes, because the frame removed itself or the page hides its keys from
+/// us, counts after a second as a change of the turn, and as a used key once the page answers something else (#2976).
 @MainActor final class WebConsole {
     nonisolated static let most = 500, textMost = 2 * 1024, answerMost = 64 * 1024
     /// What one answer cleans at most, in UTF-16.
@@ -110,7 +110,7 @@ struct WebConsoleLine: Equatable {
         let all = bundle.lines.enumerated().map { i, new in
             Came(lost: i == 0 ? bundle.dropped : 0, level: new.level, text: new.text, at: max(0, new.at + after / 1000), count: new.count)
         }
-        if commands == 0 { return goIn(all) }
+        if commands + unheard == 0 { return goIn(all) }
         aside += all
         let over = aside.count - Self.most
         guard over > 0 else { return }
@@ -141,17 +141,42 @@ struct WebConsoleLine: Equatable {
     // MARK: a Command key of which nobody knows yet whether the page uses it
 
     private var aside: [Came] = []
-    /// Keys whose second word has not come.
-    private var commands = 0
+    /// Keys the view got and of which the page said nothing yet, and those whose second word has not come.
+    private var unheard = 0, commands = 0
+    private var newestKey = -TimeInterval.infinity
+    /// Until the end of this turn: the app tries a key that the page did not use.
+    private var isBack = false
+    /// The page hung since its last word.
+    private var wasLate = false
     /// One for each start of the second and for its end: what an earlier one asked the page counts no more.
     private var commandRound = 0
     private var commandClock: Task<Void, Never>?
     /// The second; the tests hold or end it here.
     var commandWait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
 
+    /// WebKit is about to get such a key. One that the page did not use comes through the app again, with the time it had, and in
+    /// the same call AppKit can try another in its place (Command-"+" for "="): the page gets neither.
+    func commandSent(at time: TimeInterval) {
+        if isBack { return }
+        guard time > newestKey else {
+            isBack = true
+            Task { isBack = false }
+            return
+        }
+        newestKey = time
+        unheard += 1
+        commandClockStarts()
+    }
+
     /// The page gets such a key now, in whatever frame.
     func commandCame() {
+        unheard = max(0, unheard - 1)
         commands += 1
+        wasLate = false
+        commandClockStarts()
+    }
+
+    private func commandClockStarts() {
         commandRound += 1
         commandClock?.cancel()
         let wait = commandWait, round = commandRound
@@ -163,12 +188,13 @@ struct WebConsoleLine: Equatable {
 
     /// The page used the key or did not; when it did, the page was taken just before and nothing is aside any more.
     func commandEnded() {
-        if commands == 1 { commandsEnd() }
         commands = max(0, commands - 1)
+        if commands + unheard == 0 { return commandsEnd() }
+        commandClockStarts()   // the page goes on, and WebKit gives it the next key only now
     }
 
     private func commandsEnd() {
-        (commands, commandRound) = (0, commandRound + 1)
+        (unheard, commands, wasLate, commandRound) = (0, 0, false, commandRound + 1)
         commandClock?.cancel()
         let all = aside
         aside = []
@@ -176,12 +202,20 @@ struct WebConsoleLine: Equatable {
     }
 
     /// The frame is gone, or the page hangs in its handler. In doubt left out. What comes from now on stays aside until the page
-    /// answers: a page that hung says its word before that, since its timer is the older one.
+    /// answers: a page that hung says its word before that, since its timer is the older one. One that answers and still said nothing
+    /// may have used the key, so the page is the person's. A page that answers late gets one more second: keys can still wait for it.
     private func commandIsLost(_ round: Int) {
         turns()
         guard let view = view() else { return commandsEnd() }
+        let asked = ContinuousClock.now
         view.callAsyncJavaScript("await new Promise(done => setTimeout(done))", arguments: [:], in: nil, in: WebPageNews.world) { [weak self] _ in
-            if let self, commandRound == round { commandsEnd() }
+            guard let self, commandRound == round else { return }
+            if !wasLate, ContinuousClock.now - asked > .milliseconds(200) {
+                wasLate = true
+                return commandClockStarts()
+            }
+            view.input.surelyEdited()
+            commandsEnd()
         }
     }
 

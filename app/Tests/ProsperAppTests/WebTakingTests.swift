@@ -522,6 +522,221 @@ private extension ControlReply {
         XCTAssertTrue(taken)
     }
 
+    // MARK: a page that wrote itself anew (#2976)
+
+    /// document.open() takes every listener of the window away, also ours. `hides`: the page then keeps the keys from ours, which
+    /// come back when the document gets something to hold.
+    private func rewrites(_ r: TakingRig, _ document: String = "document", times: Int = 1, hides: Bool = false, then: String = "") async throws {
+        let first = hides ? "d.defaultView.addEventListener('keydown',e=>e.stopImmediatePropagation(),true);" : ""
+        let view = try r.view(), text = String(decoding: try JSONEncoder().encode(Self.page), as: UTF8.self)
+        _ = await js(view, "window.isAnew=false")
+        _ = await js(view, "setTimeout(()=>{const d=\(document);for(let i=0;i<\(times);i++){d.open();\(first)d.write(\(text));d.close()}\(then);window.isAnew=true},0)")
+        let isAnew = await until(.seconds(10)) { await self.js(view, "window.isAnew") == "true" }
+        XCTAssertTrue(isAnew, document)
+    }
+
+    /// WebKit sends an unused Command key through the app again.
+    private func withoutMenu() {
+        let app = NSApplication.shared, menu = app.mainMenu
+        app.mainMenu = nil
+        addTeardownBlock { @MainActor in app.mainMenu = menu }
+    }
+
+    private let undoes = Selector(("undo:")), redoes = Selector(("redo:"))
+
+    func testEachWayToTakeAPageThatWroteItselfAnew() async throws {
+        withoutMenu()
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        var clipboard: [Selector] = []
+        view.input.usesClipboard = { clipboard.append($0); return false }   // never the Mac's own
+        let board = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.webtaking.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("dropped", forType: .string)
+        let edits: [Selector] = [#selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)), #selector(NSText.cut(_:))]
+        for times in [1, 3] {
+            try await rewrites(r, times: times)
+            let notes = try await at(r, "ta"), button = try await at(r, "b")
+            var ways: [(String, Bool, @MainActor () async throws -> Void)] = [
+                ("a click", true, { try r.click(button) }),
+                ("a key", true, { view.keyDown(with: try r.key("x", 7)) }),
+                ("dictation", true, { client.insertText("hi", replacementRange: self.nowhere) }),
+                ("Undo", true, { XCTAssertTrue(r.window.firstResponder?.tryToPerform(self.undoes, with: nil) == true) }),
+                ("Redo", true, { XCTAssertTrue(r.window.firstResponder?.tryToPerform(self.redoes, with: nil) == true) }),
+                ("a Command key the page uses", false, { view.keyDown(with: try r.key("k", 40, .command)) }),
+                ("a drop", true, {
+                    let drag = WebDrag(board, at: view.convert(notes, to: nil))
+                    _ = view.draggingEntered(drag)
+                    let ready = await self.until(.seconds(5)) { view.draggingUpdated(drag) != [] }
+                    XCTAssertTrue(ready)
+                    XCTAssertTrue(r.number == nil, "over the page is not in it")
+                    XCTAssertTrue(view.prepareForDragOperation(drag) && view.performDragOperation(drag))
+                }),
+            ]
+            for edit in edits { ways.append(("\(edit)", true, { _ = view.perform(edit, with: nil) })) }
+            for (name, isAtOnce, act) in ways {
+                let note = "\(name), written \(times) times"
+                if name == "dictation" { _ = await js(view, "ta.value='',ta.focus()") }
+                XCTAssertTrue(r.number == nil, note)
+                try await act()
+                if isAtOnce { XCTAssertTrue(r.number != nil, "\(note): before the page can have it") }
+                let taken = await until(.seconds(5)) { r.number != nil }
+                XCTAssertTrue(taken, note)
+                let text = name == "dictation" || name == "Redo" ? "hi" : name == "Undo" ? "" : nil
+                if let text {
+                    let isDone = await until(.seconds(5)) { await self.js(view, "ta.value") == text }
+                    XCTAssertTrue(isDone, note)
+                }
+                try? await Task.sleep(for: .milliseconds(150))   // what the script tells of it too
+                _ = await js(view, "1")
+                XCTAssertTrue(r.commands.giveBack(r.id), note)
+            }
+        }
+        XCTAssertEqual(clipboard, edits + edits)
+    }
+
+    func testUndoIsOfferedOnlyWhenThereIsSomethingToUndo() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        func isOffered(_ action: Selector) -> Bool { view.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
+        XCTAssertFalse(isOffered(undoes) || isOffered(redoes))
+        _ = await js(view, "ta.focus()")
+        client.insertText("hi", replacementRange: nowhere)
+        let isIn = await until(.seconds(5)) { isOffered(self.undoes) }
+        XCTAssertTrue(isIn)
+        XCTAssertFalse(isOffered(redoes))
+        _ = r.window.firstResponder?.tryToPerform(undoes, with: nil)
+        let isOut = await until(.seconds(5)) { isOffered(self.redoes) }
+        XCTAssertTrue(isOut)
+    }
+
+    func testACommandKeyNobodyUsesOnAPageThatWroteItselfAnew() async throws {
+        withoutMenu()
+        let r = try await opened(), view = try r.view()
+        _ = try await listens(r)
+        try await rewrites(r, times: 2)
+        for (text, code) in [("c", 8), ("f", 3), ("+", 24)] as [(String, UInt16)] {
+            let key = try r.key(text, code, .command)
+            _ = view.performKeyEquivalent(with: key)
+            try await arrived(r, "keydown")
+            // As the app sends it on after the page did not use it.
+            view.input.noted(key)
+            view.input.noted(try r.key("+", 24, .command))   // AppKit tries this one for Command-=
+            try await Task.sleep(for: .milliseconds(1600))   // the second after which no word counts as a used key, and the page's answer
+            XCTAssertEqual(r.taking?.count, 0, text)
+            try await forgets(r)
+        }
+    }
+
+    /// Two keys at once: WebKit gives the page the second one only after its answer to the first.
+    func testACommandKeyOnAPageThatIsBusyTakesNothing() async throws {
+        withoutMenu()
+        let r = try await opened(), view = try r.view(), console = try XCTUnwrap(r.commands.owners[r.id]).console
+        console.commandWait = { try? await Task.sleep(for: .milliseconds(100)) }
+        _ = await js(view, "ta.focus()")
+        try await hold(r)
+        let agents = Task { @MainActor in await view.input.press(.left) }
+        let isOut = await until(.seconds(5)) { view.input.guards.keyIsOut }
+        XCTAssertTrue(isOut)
+        for _ in 0..<2 { view.keyDown(with: try r.key("f", 3, .command)) }
+        _ = await agents.value
+        try await arrived(r, "keydown", 3)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(r.taking?.count, 0)
+    }
+
+    /// The page's own listeners come first after document.open(), and one can keep the key from ours: nobody knows what it did with it.
+    func testAPageThatHidesTheirCommandKey() async throws {
+        withoutMenu()
+        let r = try await opened(), view = try r.view()
+        for text in ["k", "f"] {
+            try await rewrites(r, hides: true)
+            let count = r.taking?.count ?? -1
+            view.keyDown(with: try r.key(text, text == "k" ? 40 : 3, .command))
+            let taken = await until(.seconds(5)) { r.number != nil }
+            XCTAssertTrue(taken, text)
+            XCTAssertEqual(r.taking?.count, count + 1, text)
+            XCTAssertTrue(r.commands.giveBack(r.id))
+        }
+    }
+
+    func testASelectionOnAPageThatWroteItselfAnew() async throws {
+        let r = try await opened(), view = try r.view()
+        try await rewrites(r)
+        try r.drag(from: try await at(r, "p", 0.02), to: try await at(r, "p", 0.4))
+        XCTAssertTrue(r.taking?.isOn == true)
+        let free = await until(.seconds(5)) { r.taking?.isOn == false }
+        XCTAssertTrue(free)
+        let chosen = await js(view, "getSelection().toString().length>3")
+        XCTAssertEqual(chosen, "true")
+    }
+
+    /// The field of the composition is gone with the old document, and its end is told by nothing else.
+    func testACompositionInAPageThatWritesItselfAnew() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        _ = await js(view, "ta.focus()")
+        client.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0), replacementRange: nowhere)
+        try await arrived(r, "input")
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        r.later += .seconds(60)
+        XCTAssertTrue(view.input.isBusy, "they still compose")
+        try await rewrites(r)
+        try? await Task.sleep(for: .milliseconds(150))
+        r.later += .seconds(60)
+        XCTAssertFalse(view.input.isBusy)
+    }
+
+    func testTheAgentsInputOnAPageThatWroteItselfAnewTakesNothing() async throws {
+        let r = try await opened(), view = try r.view()
+        _ = try await listens(r)
+        try await rewrites(r, times: 2, then: ";ta.insertAdjacentHTML('beforebegin','<select id=s aria-label=Size><option>Small<option>Large</select>')")
+        let seen = try await r.send("web.snapshot")
+        let start = ContinuousClock.now
+        assertDone(try await r.send("web.click", ["ref": seen.ref("Greet")]))
+        XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(1400), "the end of the click was heard")
+        for more in [["text": "a b"], ["text": "k f", "keys": true], ["text": "", "replace": true], ["key": "enter"]] as [[String: Any]] {
+            assertDone(try await r.send("web.type", more.merging(["ref": seen.ref("Notes")]) { a, _ in a }), "\(more)")
+        }
+        assertDone(try await r.send("web.choose", ["ref": seen.ref("Size"), "options": ["Large"]]))
+        let made = await js(view, "CLICKS+s.value")
+        XCTAssertEqual(made, "1Large")
+        XCTAssertEqual(r.taking?.count, 0)
+    }
+
+    /// Or a page could stop the agent at will.
+    func testAPageThatWritesItselfAnewAgainAndAgainTakesNothing() async throws {
+        let r = try await opened(), view = try r.view()
+        _ = try await listens(r)
+        try await rewrites(r, times: 50)
+        _ = await js(view, "ta.focus(),document.execCommand('insertText',false,'own'),document.execCommand('undo')")
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(r.taking?.count, 0)
+        XCTAssertFalse(view.input.isBusy)
+        let seen = try await r.send("web.snapshot")
+        assertDone(try await r.send("web.click", ["ref": seen.ref("Greet")]))
+        view.keyDown(with: try r.key("k", 40, .command))
+        let taken = await until(.seconds(5)) { r.number != nil }
+        XCTAssertTrue(taken)
+    }
+
+    func testAFrameThatWasWrittenAnew() async throws {
+        withoutMenu()
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        r.site.page("/inner", "<!doctype html><p>inner</p>")
+        _ = await js(view, "(()=>{const f=document.createElement('iframe');f.id='f';f.src='/inner';document.body.prepend(f)})()")
+        let isThere = await until(.seconds(5)) { await self.js(view, "f.contentDocument?.body?.textContent") == "inner" }
+        XCTAssertTrue(isThere)
+        for (hides, text, takes) in [(false, "k", true), (false, "f", false), (true, "f", true)] {
+            try await rewrites(r, "f.contentDocument", times: 2, hides: hides)
+            _ = await js(view, "f.contentWindow.focus(),f.contentDocument.getElementById('ta').focus()")
+            view.keyDown(with: try r.key(text, text == "k" ? 40 : 3, .command))
+            let taken = await until(.milliseconds(takes ? 5000 : 1800)) { r.number != nil }
+            XCTAssertEqual(taken, takes, "\(text) \(hides)")
+            if taken { XCTAssertTrue(r.commands.giveBack(r.id)) }
+        }
+        client.insertText("hi", replacementRange: nowhere)
+        XCTAssertTrue(r.number != nil)
+    }
+
     // MARK: while it is taken
 
     func testEveryCommandOnATakenPageIsBusyAndSendsNothing() async throws {
