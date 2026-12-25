@@ -635,11 +635,19 @@ final class CleanupGitTests: XCTestCase {
             XCTAssertTrue(one.contains("IT ONLY\n/// READS") || one.contains("IT ONLY READS"), name)
             text += one
         }
-        for name in ["ProcessFolders.swift", "CleanupModel.swift"] { text += try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
-        for word in ["remove", "trash", "move", "write", "prune", "unlink", "rmdir", "rename(", "renamex", "createfile", "createdirectory",
+        text += try String(contentsOf: folder.appendingPathComponent("ProcessFolders.swift"), encoding: .utf8)
+        // #2967: the model talks of removals and hands an approved one to the one file that removes. It touches no file itself.
+        let model = try String(contentsOf: folder.appendingPathComponent("CleanupModel.swift"), encoding: .utf8)
+        XCTAssertEqual(model.components(separatedBy: "CleanupRemover()").count, 2, "one place hands a removal on")
+        XCTAssertFalse(model.contains("FileManager"))
+        let talk = ["remove", "trash", "move"]
+        for word in talk { XCTAssertFalse(model.lowercased().contains(word + "item"), word) }
+        for word in talk + ["write", "prune", "unlink", "rmdir", "rename(", "renamex", "createfile", "createdirectory",
                      "copyitem", "replaceitem", "setattributes", "--force", "/bin/sh", "system(", "posix_spawn", "truncate", "fopen"] {
             XCTAssertFalse(text.lowercased().contains(word), word)
+            if !talk.contains(word) { XCTAssertFalse(model.lowercased().contains(word), "the model: \(word)") }
         }
+        text += model
         XCTAssertEqual(text.components(separatedBy: "Process()").count, 2, "one place starts a program")
         XCTAssertEqual(text.components(separatedBy: ".arguments = ").count, 2)
         XCTAssertTrue(text.contains("p.arguments = read.arguments\n"))
