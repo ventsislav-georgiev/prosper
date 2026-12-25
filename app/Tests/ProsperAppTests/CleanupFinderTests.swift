@@ -1287,9 +1287,14 @@ extension CleanupFinderTests {
         }
         // The kill takes a second for the first signal and at most one more; the rest is room for a busy machine.
         let room: TimeInterval = 15
-        let (late, a) = await answer(CleanupGit(tool: try s.program(deaf + "exec 1>&- 2>&-; while :; do sleep 1; done"), limit: 3))
+        let closed = try s.program(deaf + "exec 1>&- 2>&-; while :; do sleep 1; done")
+        var limit: TimeInterval = 3, (late, a) = await answer(CleanupGit(tool: closed, limit: limit))
+        if s.pids.isEmpty {   // its time was over before it began, so the first signal ended it: that shows nothing
+            limit = 30
+            (late, a) = await answer(CleanupGit(tool: closed, limit: limit))
+        }
         XCTAssertEqual(late, .failed("git was too slow"))
-        XCTAssertLessThan(a, 3 + room)
+        XCTAssertLessThan(a, limit + room)
         var loud = CleanupGit(tool: try s.program(deaf + "trap '' PIPE\nwhile :; do echo xxxxxxxxxxxxxxxx; done"), limit: 60)
         loud.cap = 10_000
         let (much, b) = await answer(loud)
