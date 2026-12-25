@@ -1,0 +1,15 @@
+{
+  "entry": 2981,
+  "filter": "WebPickerNetTests",
+  "mutants": [
+    {"name": "m1_webkit_asks_the_net_for_the_next_responder", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "return isResigning ? real : standIn ?? net ?? real", "new": "return standIn ?? net ?? real",
+     "expect": "killed", "filter": "WebPickerNetTests/testThePersonLeavesThePageWhileTheNetIsUp", "note": "AppKit raises -_newFirstResponderAfterResigning inside the row's assertion"},
+    {"name": "m2_the_net_goes_with_the_keyboard", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        defer { isResigning = false }\n", "new": "        defer { isResigning = false }\n        dropNet()\n",
+     "expect": "killed", "filter": "WebPickerNetTests/testThePersonLeavesThePageWhileTheNetIsUp", "note": "a picker the page opens late for the agent's click gets on the screen"},
+    {"name": "m3_the_real_window_stays_the_answer", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        defer { isResigning = false }\n", "new": "",
+     "expect": "killed", "filter": "WebPickerNetTests/testThePersonLeavesThePageWhileTheNetIsUp", "note": "the net is there, but the page's picker goes to the real window"}
+  ]
+}

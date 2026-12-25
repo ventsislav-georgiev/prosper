@@ -355,6 +355,145 @@ import XCTest
         XCTAssertTrue(view.window == nil)
     }
 
+    // MARK: the keyboard leaves the page while the net is up (#2981)
+
+    /// The person had clicked into the page, then the agent clicked: the web view is the first responder and the net is up.
+    private func clickedWithTheKeyboard(line: UInt = #line) async throws -> (r: InputRig, view: WebBlockView, clock: Clock) {
+        let (r, view, clock) = try await held()
+        try await clicksWithTheKeyboard(r, view, line: line)
+        return (r, view, clock)
+    }
+
+    private func clicksWithTheKeyboard(_ r: InputRig, _ view: WebBlockView, line: UInt = #line) async throws {
+        let point = await center(r, "b")
+        r.personTakesTheWebView()
+        assertDone(await r.input.click(at: point), line: line)
+        XCTAssertTrue(view.hasNet, line: line)
+        XCTAssertTrue(r.window.firstResponder === view, line: line)
+    }
+
+    /// Inside its expression XCTest turns an exception of AppKit into a failure of the row, with its text.
+    private func raisesNothing(_ name: String = "", line: UInt = #line, _ act: @MainActor () -> Void) {
+        func did() -> Bool { act(); return true }
+        XCTAssertTrue(did(), name, line: line)
+    }
+
+    func testThePersonLeavesThePageWhileTheNetIsUp() async throws {
+        let (r, view, clock) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        XCTAssertTrue(r.window.makeFirstResponder(r.recorder))
+        XCTAssertTrue(r.window.firstResponder === r.recorder)
+        XCTAssertTrue(view.hasNet, "the page may still answer the agent's click")
+        let stopped = await stops(view, r.window)
+        XCTAssertTrue(stopped)
+        clock.over = true
+        let ended = await until { !view.hasNet }
+        XCTAssertTrue(ended, "it goes with its time")
+        r.personTakesTheWebView()
+        XCTAssertTrue(r.window.makeFirstResponder(r.recorder), "and once more without a net")
+    }
+
+    func testThePageIsTakenOutWhileItHasTheKeyboardAndTheNetIsUp() async throws {
+        let (r, view, _) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        raisesNothing("the view") { view.removeFromSuperview() }
+        XCTAssertFalse(r.window.firstResponder === view)
+        XCTAssertTrue(view.window == nil)
+        r.box.addSubview(view)
+        let stopped = await stops(view, r.window)
+        XCTAssertTrue(stopped, "back in the window")
+        try await clicksWithTheKeyboard(r, view)
+        raisesNothing("all of the window's content") { r.window.contentView = nil }
+        XCTAssertFalse(r.window.firstResponder === view)
+    }
+
+    func testThePageIsHiddenWhileItHasTheKeyboardAndTheNetIsUp() async throws {
+        let (r, view, _) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        raisesNothing("the view") { view.isHidden = true }
+        XCTAssertFalse(view.hasKeyboard)
+        XCTAssertTrue(view.hasNet)
+        view.isHidden = false
+        try await clicksWithTheKeyboard(r, view)
+        raisesNothing("what it is in") { r.box.isHidden = true }
+        XCTAssertFalse(view.hasKeyboard)
+        XCTAssertTrue(view.hasNet)
+    }
+
+    func testTheWindowClosesWhileThePageHasTheKeyboardAndTheNetIsUp() async throws {
+        let (r, view, _) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        raisesNothing { r.window.close() }
+        raisesNothing("then the keyboard goes") { _ = r.window.makeFirstResponder(nil) }
+        XCTAssertFalse(view.hasKeyboard)
+    }
+
+    func testThePageMovesToAnotherWindowWithTheKeyboardWhileTheNetIsUp() async throws {
+        let (r, view, _) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        let next = InputWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: .borderless, backing: .buffered, defer: true)
+        next.isReleasedWhenClosed = false
+        raisesNothing { next.contentView?.addSubview(view) }
+        XCTAssertFalse(r.window.firstResponder === view)
+        let stopped = await stops(view, next)
+        XCTAssertTrue(stopped)
+        view.removeFromSuperview()
+    }
+
+    /// The way WebKit goes for a Tab past the page's last or first field: it asks the view's window.
+    func testTabLeavesThePageWhileTheNetIsUp() async throws {
+        let (r, view, _) = try await clickedWithTheKeyboard()
+        defer { r.input.dropNet() }
+        raisesNothing("Tab") { view.window?.selectKeyView(following: view) }
+        XCTAssertTrue(r.window.firstResponder === r.after)
+        try await clicksWithTheKeyboard(r, view)
+        raisesNothing("Shift-Tab") { view.window?.selectKeyView(preceding: view) }
+        XCTAssertTrue(r.window.firstResponder === r.before)
+        XCTAssertTrue(view.hasNet)
+    }
+
+    /// A window that does not drop the net first, as `mayTakeKeyboard` does.
+    func testAPlainWindowGivesThePageTheKeyboardWhileTheNetIsUp() async throws {
+        let (r, view, _) = try await held()
+        defer { r.input.dropNet() }
+        let plain = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        plain.isReleasedWhenClosed = false
+        plain.contentView?.addSubview(view)
+        assertDone(await r.input.click(at: await center(r, "b")))
+        XCTAssertTrue(view.hasNet)
+        raisesNothing("to the page") { _ = plain.makeFirstResponder(view) }
+        raisesNothing("and away") { _ = plain.makeFirstResponder(nil) }
+        XCTAssertFalse(view.hasKeyboard)
+        view.removeFromSuperview()
+    }
+
+    /// The other window the view names: while WebKit is told of a focus, before the agent's first event.
+    func testTheKeyboardAndThePageMoveWhileTheStandInIsUp() async throws {
+        func check(_ name: String, _ act: @escaping @MainActor (InputRig, WebBlockView) -> Void) async throws {
+            let (r, view, _) = try await held(), point = await center(r, "b")
+            var came = false
+            r.during = {
+                guard !came else { return }
+                came = true
+                XCTAssertTrue(view.window is WebStandInWindow, name)
+                self.raisesNothing(name) { act(r, view) }
+                XCTAssertFalse(view.hasKeyboard, name)
+            }
+            _ = await r.input.click(at: point)
+            XCTAssertTrue(came, name)
+            r.during = nil
+            r.input.dropNet()
+        }
+        try await check("in and out") { r, _ in
+            r.personTakesTheWebView()
+            XCTAssertTrue(r.window.makeFirstResponder(r.recorder))
+        }
+        try await check("taken out") { $1.removeFromSuperview() }
+        try await check("hidden") { $1.isHidden = true }
+        try await check("closed") { r, _ in r.window.close() }
+        try await check("Tab") { r, _ in _ = r.window.makeFirstResponder(r.before); r.window.selectNextKeyView(nil) }
+    }
+
     func testADroppedViewIsFreedWithItsNet() async throws { try await checkFreed(asks: false) }
     func testADroppedViewIsFreedWhileTheQuestionIsOut() async throws { try await checkFreed(asks: true) }
 

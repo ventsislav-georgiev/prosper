@@ -9,6 +9,9 @@ import WebKit
     /// #2820: the agent's hands.
     package private(set) lazy var input = WebInput(self)
     private var standIn: WebStandInWindow?, knowsFocus = false
+    /// #2981: WebKit asks `window` for the next first responder then, and AppKit raises when that is not the window which
+    /// takes the keyboard away. The net stays up: the page may still answer the agent's click.
+    private var isResigning = false
 
     init(guardian: WebBlockGuard, configuration: WKWebViewConfiguration) {
         self.guardian = guardian
@@ -37,7 +40,7 @@ import WebKit
 
     package override var window: NSWindow? {
         guard let real = super.window else { return nil }
-        return standIn ?? net ?? real
+        return isResigning ? real : standIn ?? net ?? real
     }
 
     /// The window the view is in. `window` is what WebKit is told.
@@ -90,6 +93,8 @@ import WebKit
     package override func resignFirstResponder() -> Bool {
         knowsFocus = false
         input.keyboardLeft()
+        isResigning = true
+        defer { isResigning = false }
         return super.resignFirstResponder()
     }
 

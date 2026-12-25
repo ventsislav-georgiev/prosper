@@ -49,6 +49,8 @@ tag from the now-released section and put it on the new top draft.
   returns. Before, nothing happened. A sign-in window that talks back to its page still cannot work. (#2966)
 - Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
   press. It still never opens the file question itself. (#2962)
+- Agent Sessions, preview of a browser pane: when you left a page with a click in the first seconds after Claude used it, that
+  click could get lost. It no longer does. (#2981)
 - Agent Sessions, preview of a browser pane: a page that Claude opened is unloaded to save memory when its session has ended
   and nobody has looked at it for 30 minutes. Its tab stays, and Open Again loads the page anew. A page you opened, clicked
   or typed in is never unloaded. (#2796)
