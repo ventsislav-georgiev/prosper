@@ -1145,6 +1145,11 @@ final class AgentIslandController {
         feed.refresh(force: force, before: before)
     }
 
+    /// #2796: a list read now, past the gate; `done` once it is in the store. Not told while dch does not answer.
+    func freshList(_ done: @escaping @MainActor @Sendable () -> Void) {
+        refreshList(force: true) { DispatchQueue.main.async { MainActor.assumeIsolated { done() } } }
+    }
+
     /// The "⋯" menu's Stop all in <tab>, or (#744 `global`) Stop all: only asks (the inline line).
     /// QA #572 F2: the rows are fixed now; the answer acts on no other row.
     /// #2060: `group`, a group header's name and its rows: the question and its answer reach those rows only.

@@ -32,6 +32,7 @@ struct AgentWebPane: View {
     static let takenText = "You have this page", takenSymbol = "hand.raised.fill"
     static let takenSpoken = "You have this page. Claude waits until you give it back."
     static let pointsText = "Claude points at something", pointsSymbol = "cursorarrow.rays"
+    static let unloadedText = "Unloaded to save memory", unloadedSymbol = "moon.zzz", openAgain = "Open Again"
     static let strictHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened and for new pages of this session, not for the page on screen."
     /// A page the person has not shared: the engine keeps its choice from the session, or an agent would learn of the page.
     static let strictHereHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened, not for the page on screen. It counts for this page alone."
@@ -103,6 +104,7 @@ struct AgentWebPane: View {
                         case .loading: Text("Loading").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
                         case .failed: gone("The page did not load", tab)
                         case .crashed: gone("The page crashed", tab)
+                        case .unloaded: gone(Self.unloadedText, tab)   // #2796
                         }
                     } else {
                         Text(Self.draftDetail).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).multilineTextAlignment(.center).padding(sz(16))
@@ -128,6 +130,9 @@ struct AgentWebPane: View {
                         Image(systemName: Self.pointsSymbol).foregroundStyle(Neon.blue).help(Self.pointsText).modifier(AgentPaneProbe(kind: "webPointMark"))
                     }
                     if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict") }
+                    if tab?.unloaded != nil {   // #2796
+                        Image(systemName: Self.unloadedSymbol).help(Self.unloadedText).modifier(AgentPaneProbe(kind: "webUnloadedMark"))
+                    }
                     if tab?.isUnshared == true { Image(systemName: AgentMenuSymbol.unshared).help(Self.unsharedText) }   // #2862
                     Text(verbatim: title).lineLimit(1).truncationMode(.tail).frame(maxWidth: sz(150), alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -160,6 +165,7 @@ struct AgentWebPane: View {
 
     /// The tab's name for VoiceOver.
     static func spoken(_ title: String, _ tab: AgentWebPages.Tab?, front: Bool = true) -> String {
+        if tab?.unloaded != nil { return "\(title), \(unloadedText)" }
         let name = tab?.isTaken == true ? "\(title), \(takenText)" : tab?.isUnshared == true ? "\(title), \(unsharedText)" : title
         return !front && tab?.pointing != nil ? "\(name), \(pointsText)" : name
     }
@@ -180,7 +186,10 @@ struct AgentWebPane: View {
     private func gone(_ what: String, _ tab: AgentWebPages.Tab) -> some View {
         VStack(spacing: sz(10)) {
             Text(what).font(Neon.font(13, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-            AgentPillButton(title: "Close Page", icon: "xmark", tint: Neon.textSecondary) { pages.close(tab.id) }
+            HStack(spacing: sz(8)) {
+                if tab.phase == .unloaded { AgentPillButton(title: Self.openAgain, icon: "arrow.clockwise", tint: Neon.blue) { pages.openAgain(tab.id) } }
+                AgentPillButton(title: "Close Page", icon: "xmark", tint: Neon.textSecondary) { pages.close(tab.id) }
+            }
         }
     }
 }
@@ -347,7 +356,11 @@ struct AgentWebPageHost: NSViewRepresentable {
     /// #2954: what an agent points at on the page in front.
     let points: (id: String, told: WebPointing)?
 
-    func makeNSView(context: Context) -> AgentWebPageView { AgentWebPageView() }
+    func makeNSView(context: Context) -> AgentWebPageView {
+        let view = AgentWebPageView()
+        view.moved = { [weak pages] in pages?.looksSoon() }
+        return view
+    }
 
     func updateNSView(_ view: AgentWebPageView, context: Context) {
         view.refresh = kept ? nil : { [weak pages] in pages?.refresh() }
@@ -362,11 +375,19 @@ struct AgentWebPageHost: NSViewRepresentable {
 final class AgentWebPageView: NSView {
     /// Asks the engine for the pages' state; nil: not while the pane is not drawn.
     var refresh: (() -> Void)? { didSet { poll() } }
+    /// #2796: told when what the person sees of the pages may be other than before.
+    var moved: (() -> Void)?
     /// Twice a second, only in a window on screen.
     private(set) var timer: Timer?
     private var occlusion: NSObjectProtocol?
     /// The rows' windows are never on screen.
     static var onScreen: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) }
+
+    /// #2796: the view of a page is in front in a pane that is drawn, in a window on screen.
+    static func isSeen(_ page: NSView?) -> Bool {
+        guard let page, !page.isHiddenOrHasHiddenAncestor, page.superview is AgentWebPageView, let window = page.window, !window.isMiniaturized else { return false }
+        return onScreen(window)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -439,8 +460,12 @@ final class AgentWebPageView: NSView {
         poll()
     }
 
+    override func viewDidHide() { super.viewDidHide(); moved?() }
+    override func viewDidUnhide() { super.viewDidUnhide(); moved?() }
+
     private func poll() {
         pointer?.poll()
+        moved?()
         guard refresh != nil, let window, Self.onScreen(window) else {
             timer?.invalidate()
             timer = nil

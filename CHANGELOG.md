@@ -48,6 +48,9 @@ tag from the now-released section and put it on the new top draft.
   returns. Before, nothing happened. A sign-in window that talks back to its page still cannot work. (#2966)
 - Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
   press. It still never opens the file question itself. (#2962)
+- Agent Sessions, preview of a browser pane: a page that Claude opened is unloaded to save memory when its session has ended
+  and nobody has looked at it for 30 minutes. Its tab stays, and Open Again loads the page anew. A page you opened, clicked
+  or typed in is never unloaded. (#2796)
 - New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
   Agent Sessions sidebar. When you press Look, it lists the work copies and build folders that agent sessions left behind on
   this Mac, how big they are, and why each looks unused or is still needed. A folder that an earlier Claude or Codex

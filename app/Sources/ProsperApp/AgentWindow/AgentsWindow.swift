@@ -108,7 +108,10 @@ final class AgentsWindow {
         model.setMapOn(mapOn)   // #2905
         model.setCleanupOn(cleanupOn)   // #2965
         AgentWebPages.shared.attach(model)   // #2791
-        island.onStoreChanged = { [weak model, weak island] in model?.bind(island?.store) }
+        island.onStoreChanged = { [weak model, weak island] in
+            model?.bind(island?.store)
+            AgentWebPages.shared.looksSoon()   // #2796
+        }
         island.onHoldChanged = { [weak model] in model?.interaction.holdChanged() }
         let win = build(model)
         window = win

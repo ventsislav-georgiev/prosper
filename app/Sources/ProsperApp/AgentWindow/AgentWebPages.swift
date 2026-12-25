@@ -41,6 +41,9 @@ import ProsperWebBlock
     func pointing(of id: String) -> WebPointing?
     func pointingPlace(of id: String) async -> CGRect?
     func endPointing(_ id: String, _ number: Int?)
+    // #2796: a page that is closed to save memory, and its way back (WebPerson.swift).
+    func isSpare(_ id: String) -> Bool
+    func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer
 }
 
 /// The engine itself.
@@ -86,6 +89,10 @@ import ProsperWebBlock
     func pointing(of id: String) -> WebPointing? { commands.pointing(of: id) }
     func pointingPlace(of id: String) async -> CGRect? { await commands.pointingPlace(of: id) }
     func endPointing(_ id: String, _ number: Int?) { commands.endPointing(id, number) }
+    func isSpare(_ id: String) -> Bool { commands.isSpare(id) }
+    func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer {
+        await commands.openAgain(id, beside: session, address: address, strict: strict)
+    }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -102,7 +109,12 @@ import ProsperWebBlock
     nonisolated static let off = "the browser pane is off: only a person can turn on \"\(setting)\", in Settings > General > Agent control"
 
     struct Tab: Equatable, Identifiable {
-        enum Phase { case loading, page, failed, crashed }
+        enum Phase { case loading, page, failed, crashed, unloaded }
+        /// #2796: what is left of a page that was closed to save memory. In memory only; `address` is the whole one, for the way back
+        /// alone: a tab shows `asked`.
+        struct Unloaded: Equatable {
+            let address: String, title: String, strict: Bool
+        }
         let id: String
         /// Scheme, host and port the last open asked for: all there is to show before the page is there, or when it failed.
         var asked = ""
@@ -130,6 +142,8 @@ import ProsperWebBlock
         var saidPoint: Int?
         /// As Draft.asks.
         var asks = 0
+        /// #2796: the engine has no block of it until the person opens it again.
+        var unloaded: Unloaded?
 
         /// The person opened it and has not shared it; not known counts as not shared.
         var isUnshared: Bool { field != nil && sharing != .shared }
@@ -138,6 +152,7 @@ import ProsperWebBlock
         var isUsed: Bool { running > 0 && !isUnshared && !isTaken }
 
         var phase: Phase {
+            if unloaded != nil { return .unloaded }
             guard let state else { return running > 0 || moving > 0 || moves?.isLoading == true ? .loading : .failed }
             return state.isCrashed ? .crashed : .page
         }
@@ -153,7 +168,7 @@ import ProsperWebBlock
         // What a page wrote or chose, on one line: no control or direction character, and cut.
         var address: String { OutsideText.shown(state.map { $0.address.isEmpty ? asked : $0.address } ?? asked, max: 200) }
         var title: String {
-            let title = OutsideText.shown(state?.title ?? "", max: 60).trimmingCharacters(in: .whitespaces)
+            let title = OutsideText.shown(state?.title ?? unloaded?.title ?? "", max: 60).trimmingCharacters(in: .whitespaces)
             return title.isEmpty ? address : title
         }
         var blocked: String? { (state?.blockedHost).map { "blocked \(OutsideText.shown($0, max: 100))" } }
@@ -174,7 +189,7 @@ import ProsperWebBlock
         var asks = 0
     }
 
-    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks() } }
+    @Published private(set) var pages: [AgentSessionKey: Pages] = [:] { didSet { dropAsks(); dropPicks(); looksSoon() } }
     @Published private(set) var drafts: [AgentSessionKey: Draft] = [:] { didSet { dropPicks() } }
     /// What is typed in the drafts; not published, so a key draws nothing.
     private var draftTexts: [UUID: String] = [:]
@@ -194,8 +209,22 @@ import ProsperWebBlock
     private(set) var engine: (any AgentWebEngine)?
     /// #2849: inside the person's own close of a tab or a pane: only that hands the keyboard on to another pane.
     private(set) var personCloses = false
+    /// #2796: since when each page is idle, by block; the timer for the first that is due, and when that is; a look is on its way;
+    /// and the session lists it goes by.
+    private var idle: [String: ContinuousClock.Instant] = [:]
+    private(set) var timer: Task<Void, Never>?
+    private var armed: ContinuousClock.Instant?
+    private var willLook = false
+    /// When a new list was asked for that has not come.
+    private var question: ContinuousClock.Instant?
+    private weak var listStore: AgentIslandStore?
+    private var lists: AnyCancellable?
 
     // The rows replace these.
+    /// It goes on while the Mac sleeps, and so does the wait.
+    var clock: @MainActor () -> ContinuousClock.Instant = { .now }
+    var nap: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0, tolerance: .seconds(30), clock: .continuous) }
+    var freshList: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { AgentIslandController.shared.freshList($0) }
     var listedDirs: @MainActor () -> [String] = { AgentIslandController.shared.listedDirs }
     var isOn: @MainActor () -> Bool = { EngineSettings.current.agentBrowserPane }
     var agentsControl: @MainActor () -> Bool = { EngineSettings.current.agentControlEnabled }
@@ -242,6 +271,7 @@ import ProsperWebBlock
     private func begin(_ call: Call, on id: String) {
         guard call.id == nil else { return }
         call.id = id
+        idle[id] = nil   // #2796: it can be over before the next look
         change(id) { $0.running += 1 }
     }
 
@@ -329,6 +359,7 @@ import ProsperWebBlock
         // Nobody was told of the panes that went with no window, or with layouts that could not be read.
         if let owners = m.layouts?.webOwners { for key in pages.keys where !owners.contains(key) { paneGone(key) } }
         if !isOn() { late.formUnion(m.layouts?.webOwners ?? []) }
+        looksSoon()   // #2796
         closeLate(m)
         // On the next turn: the form also closes in the middle of a pick, which has its own layout to write first.
         formClosed = m.$newSession.map { $0 == nil }.removeDuplicates().dropFirst().filter { $0 }.receive(on: DispatchQueue.main)
@@ -623,6 +654,117 @@ import ProsperWebBlock
         guard let m else { return }   // no window: attach
         late = m.layouts?.webOwners ?? []
         closeLate(m)
+    }
+
+    // MARK: pages that nobody needs (#2796)
+
+    /// So long a page is idle before it is closed to save memory.
+    static let unloadsAfter = Duration.seconds(30 * 60)
+    /// And so long a list may take that is asked for then, before the next one is.
+    static let asksAgainAfter = Duration.seconds(60)
+
+    deinit { timer?.cancel() }
+
+    /// After anything that can begin or end an idle time: the sessions, the pages, what is on screen. On the next turn, because
+    /// some of these come in the middle of a view's update or before the new value is there.
+    func looksSoon() {
+        if willLook { return }
+        willLook = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.willLook = false
+                self?.look()
+            }
+        }
+    }
+
+    /// Counts anew for what is not idle now, and sets the timer. A page that is due is closed only on a list that was read after
+    /// that (`isFresh`): the one that is here can be from before the Mac slept. No list comes: it stays, and the timer asks again.
+    private func look(isFresh: Bool = false) {
+        follow(try? (pages.isEmpty ? nil : ControlSessions.store()))
+        let now = clock()
+        var still: [String: ContinuousClock.Instant] = [:]
+        for (key, mine) in pages where hasEnded(session: key.name) {
+            for tab in mine.tabs where isIdle(tab) { still[tab.id] = idle[tab.id] ?? now }
+        }
+        idle = still
+        let due = still.filter { $0.value.duration(to: now) >= Self.unloadsAfter }.keys
+        if due.isEmpty { return arm(still.values.min()?.advanced(by: Self.unloadsAfter)) }
+        if isFresh { return due.forEach { unload($0) } }   // the pages changed: the next look sets the timer for the rest
+        if let question, question.duration(to: now) < Self.asksAgainAfter { return arm(question.advanced(by: Self.asksAgainAfter)) }
+        question = now
+        arm(now.advanced(by: Self.asksAgainAfter))
+        freshList { [weak self] in self?.answered(now) }
+    }
+
+    /// Too late is no answer: that list too can be from before a sleep.
+    private func answered(_ at: ContinuousClock.Instant) {
+        guard question == at, at.duration(to: clock()) < Self.asksAgainAfter else { return }
+        question = nil
+        look(isFresh: true)
+    }
+
+    /// Another store than before: nobody saw the sessions in between.
+    private func follow(_ store: AgentIslandStore?) {
+        guard store !== listStore else { return }
+        (listStore, idle) = (store, [:])
+        lists = store.map { store in
+            store.$sessions.map { _ in }.merge(with: store.$actions.map { _ in }).sink { [weak self] _ in MainActor.assumeIsolated { self?.looksSoon() } }
+        }
+    }
+
+    /// Words or a pick for Claude under the page are the person's work on it.
+    private func isIdle(_ tab: Tab) -> Bool {
+        guard tab.field == nil, tab.running == 0, tab.moving == 0, asks[tab.id] == nil, let engine, engine.isSpare(tab.id) else { return false }
+        return !AgentWebPageView.isSeen(engine.view(for: tab.id))
+    }
+
+    private func arm(_ at: ContinuousClock.Instant?) {
+        if at == armed { return }
+        timer?.cancel()
+        (timer, armed) = (nil, at)
+        guard let at else { return }
+        timer = Task { [weak self, nap, wait = clock().duration(to: at)] in
+            await nap(wait)
+            guard !Task.isCancelled, let self else { return }
+            (self.timer, self.armed) = (nil, nil)
+            self.look()
+        }
+    }
+
+    /// The block ends as by any close; the tab stays.
+    private func unload(_ id: String) {
+        guard let engine, let state = engine.state(of: id), let address = engine.fullAddress(of: id) else { return }
+        let left = Tab.Unloaded(address: address, title: state.title, strict: engine.opensStrict(id) == true)
+        change(id) {
+            if !state.address.isEmpty { $0.asked = state.address }
+            ($0.unloaded, $0.said) = (left, nil)
+        }
+        engine.close(id)
+        refresh()
+    }
+
+    /// The person's press on an unloaded page. It did not load: it is unloaded again, and the line over it says why.
+    func openAgain(_ id: String) {
+        if !isOn() { return switched(on: false) }   // turned off by something else than the switch
+        guard let engine, let key = key(of: id), let left = pages[key]?.tabs.first(where: { $0.id == id })?.unloaded else { return }
+        change(id) { ($0.unloaded, $0.said, $0.moving) = (nil, nil, $0.moving + 1) }
+        Task {
+            guard self.key(of: id) != nil else { return }   // closed in the same moment
+            let answer = await engine.openAgain(id, beside: key.name, address: left.address, strict: left.strict)
+            change(id) { $0.moving -= 1 }
+            let why: String
+            switch answer {
+            case .loaded, .over: return refresh()
+            case .failed(_, let reason): why = "The page did not load (\(OutsideText.shown(reason, max: 200)))."
+            case .refused(let reason), .notShown(let reason): why = Self.sentence(reason)
+            }
+            guard self.key(of: id) != nil else { return }
+            engine.close(id)
+            change(id) { ($0.unloaded, $0.said) = (left, why) }
+            refresh()
+            RecorderView.announce(why)
+        }
     }
 
     // MARK: what the tabs show

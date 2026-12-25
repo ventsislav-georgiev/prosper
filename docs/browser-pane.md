@@ -68,6 +68,7 @@ Claude can point at a part of a page, for example the button you should press. Y
 - When the page you type in crashes, or Claude closes it, your keys go nowhere until you click, use a shortcut, or come back from another app. So nothing you typed for the page ends up in a terminal.
 - The x closes a page. Closing the pane closes all of its pages.
 - When the session ends, its pages stay until you close them, until another session needs the place (see Limits), or until a session of the same name in another session folder uses the browser pane. A page you have taken over stays even then, and the new session has to wait until you give it back or close it.
+- A page that Claude opened is unloaded to save memory once its session has ended and nobody has looked at it for 30 minutes. Its tab stays, with a moon, and **Open Again** loads the address anew, signed out. This never happens to a page you opened, to one you have clicked or typed on, or to one with words or a pick for Claude under it.
 - After Prosper restarts, the pane is there but empty.
 
 ## What a page can and cannot do
@@ -185,7 +186,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 
 ## Limits
 
-- 12 pages are open at once, in all sessions together. When all places are taken, a new page takes the place of the oldest page whose session has ended. If there is none, `web.open` answers `busy`.
+- 12 pages are open at once, in all sessions together. When all places are taken, a new page takes the place of the oldest page whose session has ended. If there is none, `web.open` answers `busy`. An unloaded page has no place: for a command it is closed (`gone`), and `web.list` does not have it until the person opens it again.
 - Claude cannot click lists, file fields, colour fields and date fields, because they would open a menu or a panel on your screen. It sets a list, a date, a time or a colour without opening anything (`web.choose`), and asks you to choose a file.
 - An upload field that is hidden behind its label is one `file` node in a snapshot, with the place of the label: Claude can show you where to press. When a button opens the file question by script and the field has no label, a snapshot does not say so. A click of Claude on such a button gives the page no file.
 - A frame that cannot be read counts as such a list: Claude cannot click in it or send keys to it.

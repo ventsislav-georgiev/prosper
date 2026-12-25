@@ -20,7 +20,7 @@ final class WebBlockTargetTests: XCTestCase {
         ],
         "WebPerson.swift": [   // #2836
             "enum WebPersonAnswer", "struct WebMoves", "let canGoBack", "let isLoading", "var wouldResend", "enum WebSharing", "enum WebSelectionAnswer", "enum WebPointAnswer", "enum WebStep", "enum WebPickAnswer",
-            "func openForPerson", "func setShared", "func sharing", "func selection", "func point", "func step", "func pick", "func pickPresent", "func offer", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress", "func taking", "func giveBack",
+            "func openForPerson", "func setShared", "func sharing", "func isSpare", "func openAgain", "func selection", "func point", "func step", "func pick", "func pickPresent", "func offer", "func go", "func back", "func forward", "func reload", "func stop", "func moves", "func fullAddress", "func taking", "func giveBack",
         ],
         "WebPointing.swift": [   // #2840
             "struct WebPointing", "let note", "let number", "func pointing", "func pointingPlace", "func endPointing",

@@ -1,0 +1,78 @@
+{
+ "entry": 2796,
+ "filter": "AgentWebUnloadTests",
+ "mutants": [
+  {
+   "name": "u1_a_page_the_person_had_goes_too",
+   "file": "app/Sources/ProsperWebBlock/WebPerson.swift",
+   "old": "!owner.isPersons, owner.taking.count == 0, owner.running == nil",
+   "new": "!owner.isPersons, !owner.taking.isOn, owner.running == nil",
+   "expect": "killed",
+   "filter": "WebTakingTests/testAPageThePersonEverHadIsNeverSpare",
+   "note": "given back, but they may have signed in on it"
+  },
+  {
+   "name": "u2_not_known_counts_as_ended",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "for (key, mine) in pages where hasEnded(session: key.name) {",
+   "new": "for (key, mine) in pages where !isLive(session: key.name) {",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testEachNever",
+   "note": "a restart, a list that has not come, the island off"
+  },
+  {
+   "name": "u3_the_time_does_not_start_anew",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "        idle = still\n",
+   "new": "        idle.merge(still) { was, _ in was }\n",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testEachBreakStartsTheTimeAnew",
+   "note": "a page on a stub engine"
+  },
+  {
+   "name": "u4_the_tab_goes_with_the_page",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "        engine.close(id)\n        refresh()\n    }\n\n    /// The person's press on an unloaded page.",
+   "new": "        end(id)\n        refresh()\n    }\n\n    /// The person's press on an unloaded page.",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testAnIdlePageIsUnloadedAndThePressOpensItAgain",
+   "note": "a made-up page of the row's own server"
+  },
+  {
+   "name": "u5_the_old_list_is_enough",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "        if isFresh { return due.forEach { unload($0) } }",
+   "new": "        if isFresh || !due.isEmpty { return due.forEach { unload($0) } }",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testOnlyANewListClosesAPage",
+   "note": "the Mac slept"
+  },
+  {
+   "name": "u6_on_screen_does_not_count",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "        return !AgentWebPageView.isSeen(engine.view(for: tab.id))",
+   "new": "        return true",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testTheUnloadedTab",
+   "note": "the page in front goes too"
+  },
+  {
+   "name": "u7_a_pane_that_goes_is_not_told",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+   "old": "        view.moved = { [weak pages] in pages?.looksSoon() }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testTheUnloadedTab",
+   "note": "the front page's time never begins"
+  },
+  {
+   "name": "u8_every_trigger_asks_for_a_list",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+   "old": "        if let question, question.duration(to: now) < Self.asksAgainAfter { return",
+   "new": "        if let question, question.duration(to: now) < .zero { return",
+   "expect": "killed",
+   "filter": "AgentWebUnloadTests/testAListThatNeverComesIsAskedForOnceAMinute",
+   "note": "each a dch process"
+  }
+ ]
+}

@@ -151,7 +151,7 @@ extension WebBlockCommands {
         var leaving: WebOwner?
         if isFull {
             leaving = firstOfEnded()
-            if leaving == nil { return (nil, .refused("\(Self.most) web pages are open, the most at once: close one first")) }
+            if leaving == nil { return (nil, .refused(Self.noPlace)) }
         }
         let owner = WebOwner(id: freshID(), session: session, isPersons: true)
         if case .notShown(let reason) = host.place(owner.id, beside: session) { return (nil, .notShown(reason: reason)) }
@@ -180,6 +180,28 @@ extension WebBlockCommands {
     public func sharing(of id: String) -> WebSharing? {
         owners[id].map { $0.isPersons ? ($0.isShared ? .shared : .unshared) : .agents }
     }
+
+    /// #2796: the host may close block `id` to save memory: an agent opened it, it has a page, nothing runs on it, and the person
+    /// never took it: they may have signed in there. A press that became a selection counts as taken here.
+    public func isSpare(_ id: String) -> Bool {
+        guard let owner = owners[id], !owner.isPersons, owner.taking.count == 0, owner.running == nil, owner.moving == nil else { return false }
+        return blocks.state(of: id)?.isCrashed == false
+    }
+
+    /// #2796: the person's press on a page the host closed to save memory: block `id` of `session` is there again, as an agent's
+    /// and signed out. `session` need not run. `strict` as it was; the session's own choice since then counts too.
+    public func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer {
+        guard host != nil, owners[id] == nil else { return .over }
+        if isFull {
+            guard let leaving = firstOfEnded() else { return .refused(Self.noPlace) }
+            end(leaving.id)
+        }
+        let owner = WebOwner(id: id, session: session)
+        seat(owner)
+        return await load(address, in: owner, strict: strict || strictSessions.contains(session))
+    }
+
+    private static let noPlace = "\(most) web pages are open, the most at once: close one first"
 
     /// #2878: what the person has selected in block `id`, frozen. For the person alone until `offer`. It neither waits for a
     /// command that runs on the page nor ends it.

@@ -48,6 +48,8 @@ import XCTest
         shares[id] = on ? .shared : .unshared
     }
     func fullAddress(of id: String) -> String? { nil }
+    func isSpare(_ id: String) -> Bool { false }
+    func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer { .over }
     func selection(of id: String) async -> WebSelectionAnswer {
         asked?()
         return answers.isEmpty ? .none : answers.removeFirst()

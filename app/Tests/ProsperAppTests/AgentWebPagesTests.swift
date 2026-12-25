@@ -54,7 +54,17 @@ import XCTest
     func moves(of id: String) -> WebMoves? { nil }
     func sharing(of id: String) -> WebSharing? { states[id].map { _ in .agents } }
     func setShared(_ on: Bool, for id: String) {}
-    func fullAddress(of id: String) -> String? { nil }
+    func fullAddress(of id: String) -> String? { states[id] == nil ? nil : whole }
+    /// #2796 (AgentWebUnloadTests): the whole address of every page, the pages the person had, the presses, and their answers; none
+    /// left: it loads.
+    var whole: String?, had: Set<String> = [], opens: [String] = [], answers: [WebPersonAnswer] = []
+    func isSpare(_ id: String) -> Bool { states[id]?.isCrashed == false && taken[id] == nil && !had.contains(id) }
+    func openAgain(_ id: String, beside session: String, address: String, strict: Bool) async -> WebPersonAnswer {
+        opens.append("\(id) \(session) \(address) \(strict)")
+        if !answers.isEmpty { return answers.removeFirst() }
+        (views[id], states[id]) = (NSView(), Self.state("Page \(id)"))
+        return .loaded(id)
+    }
     // #2879: AgentWebAskTests'.
     func selection(of id: String) async -> WebSelectionAnswer { .none }
     func point(at point: CGPoint, of id: String) async -> WebPointAnswer { .none }

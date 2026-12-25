@@ -538,6 +538,22 @@ private extension ControlReply {
         XCTAssertTrue(r.commands.owners[r.id] == nil)
     }
 
+    /// #2796: only a page of an agent that nothing runs on and the person never had may be closed to save memory.
+    func testAPageThePersonEverHadIsNeverSpare() async throws {
+        let r = try await opened(), owner = try XCTUnwrap(r.commands.owners[r.id])
+        XCTAssertTrue(r.commands.isSpare(r.id))
+        XCTAssertFalse(r.commands.isSpare("w-none"))
+        owner.running = WebRun()
+        XCTAssertFalse(r.commands.isSpare(r.id), "a command runs")
+        (owner.running, owner.moving) = (nil, WebRun())
+        XCTAssertFalse(r.commands.isSpare(r.id), "it is being moved")
+        owner.moving = nil
+        try r.takes()
+        XCTAssertFalse(r.commands.isSpare(r.id), "they have it")
+        r.commands.giveBack(r.id)
+        XCTAssertFalse(r.commands.isSpare(r.id), "they may have signed in")
+    }
+
     func testTheSessionEndsWhileItIsTaken() async throws {
         let r = try await opened()
         r.host.ended = ["api"]
