@@ -106,7 +106,7 @@ private final class Fake: @unchecked Sendable {
         return try! JSONSerialization.data(withJSONObject: rows)
     }
 
-    func dch(sockets: [String] = ["/sockets"], version: [Int] = [1, 303, 0],
+    func dch(sockets: [String] = ["/sockets"], version: [Int] = [1, 303, 1],
              _ instead: (@Sendable ([String]) async -> CleanupDch.Ran)? = nil) -> CleanupDch {
         CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: version) }, sockets: { sockets }, run: { _, args, env, _ in
             self.lock.withLock {
@@ -294,17 +294,17 @@ final class CleanupUseTests: XCTestCase {
 
     func testAnOldOrMissingDchCannotTell() async {
         let fake = Fake(), now = self.now
-        for version in [[1, 302, 0], [0, 999, 0]] {
+        for version in [[1, 303, 0], [0, 999, 0]] {
             let a = await fake.dch(version: version).ask(["/a", "/b"]) { now }
-            XCTAssertEqual(a["/a"], .no(.needsDch("1.303.0")))
+            XCTAssertEqual(a["/a"], .no(.needsDch("1.303.1")))
             XCTAssertEqual(a["/b"]?.blocks, true)
         }
         var none = fake.dch()
         none.binary = { nil }
         let a = await none.ask(["/a"]) { now }
-        XCTAssertEqual(a["/a"], .no(.needsDch("1.303.0")))
+        XCTAssertEqual(a["/a"], .no(.needsDch("1.303.1")))
         XCTAssertEqual(fake.asked.count, 0)
-        XCTAssertTrue(CleanupUse.Unclear.needsDch("1.303.0").words.contains("1.303.0"))
+        XCTAssertTrue(CleanupUse.Unclear.needsDch("1.303.1").words.contains("1.303.1"))
         XCTAssertNil(CleanupDch().binary(), "no test reaches the real one")
     }
 
@@ -714,7 +714,7 @@ final class CleanupUseTests: XCTestCase {
         let s = try Repo(tempDir())
         try s.copy("one")
         let tool = try s.script("echo $$ >> \"$PIDS\"; exec sleep 60")
-        let dch = CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 0]) }, sockets: { ["/nowhere"] })
+        let dch = CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 1]) }, sockets: { ["/nowhere"] })
         let proof = s.proof(dch), start = s.path("repo")
         var look: CleanupLook<CleanupLooked>? = CleanupLook { await proof.look([start]) }
         for _ in 0..<1000 where s.pids.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

@@ -63,7 +63,7 @@ private struct Repo {
         try put("bin/dch", "#!/bin/sh\necho $$ >> '\(path("pids"))'\nexec sleep 60\n")
         let tool = path("bin/dch")
         XCTAssertEqual(chmod(tool, 0o755), 0)
-        return CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 0]) }, sockets: { ["/nowhere"] })
+        return CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 1]) }, sockets: { ["/nowhere"] })
     }
 
     var pids: [pid_t] {
@@ -83,7 +83,7 @@ private struct By: Sendable {
 
 /// dch as a function: `by` says who is tied to a folder.
 /// `talks`: the times of the conversations of Claude outside dch.
-private func fakeDch(_ by: [String: [By]] = [:], talks: [String: [Int]] = [:], version: [Int]? = [1, 303, 0]) -> CleanupDch {
+private func fakeDch(_ by: [String: [By]] = [:], talks: [String: [Int]] = [:], version: [Int]? = [1, 303, 1]) -> CleanupDch {
     CleanupDch(binary: { version.map { DchCommand.Binary(path: "/nowhere/dch", version: $0) } }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
         let rows: [[String: Any]] = args.dropFirst(4).map { f in
             let own = by[f] ?? [], users = own.filter { $0.how != "listed" }
@@ -324,10 +324,10 @@ final class CleanupModelTests: XCTestCase {
         let s = try Repo(tempDir())
         try s.copy("one")
         try s.copy("two")
-        for version in [nil, [1, 302, 0]] as [[Int]?] {
+        for version in [nil, [1, 303, 0]] as [[Int]?] {
             let l = await looked(s, fakeDch(version: version))
             XCTAssertEqual(l?.rows.map(\.group), [.kept, .kept, .kept])
-            XCTAssertEqual(l?.notes, ["dch 1.303.0 or newer is needed to tell what is unused. Until then everything found is kept."])
+            XCTAssertEqual(l?.notes, ["dch 1.303.1 or newer is needed to tell what is unused. Until then everything found is kept."])
             XCTAssertEqual(l?.rows.first?.facts, ["The sessions could not be asked: dch is missing or too old."])
         }
     }
@@ -377,7 +377,7 @@ final class CleanupModelTests: XCTestCase {
             .notMutual, .noCommit, .commitsOnNoBranch, .commitsInLogOnly(1), .commitsInLogOnly(2), .ownRefs(n), .answersFor(x),
             .holdsRepository(x), .holdsItem(x), .submodules(n), .changed(n), .untracked(n), .ignored(n), .hidden(n), .marksMissing([x]),
             .notIgnored, .trackedInside, .insideBuildFolder, .tooManyManifests(300)] + (CleanupFinder.halfDone + [x]).map(CleanupKept.halfDone)
-        let unclear: [CleanupUse.Unclear] = [.needsDch("1.303.0"), .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice,
+        let unclear: [CleanupUse.Unclear] = [.needsDch("1.303.1"), .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice,
                                              .incomplete, .future, .contradiction, .word(x), .nameForm, .dataPlace]
         let hows: [CleanupUse.How] = [.cwd, .shell, .process, .named, .listed]
         var findings: [CleanupUse.Finding] = []
@@ -404,7 +404,7 @@ final class CleanupModelTests: XCTestCase {
         let all = try reasons("api").map { CleanupWords.reason($0, item: "/item", now: now) }
         XCTAssertEqual(all.count, 47 + 14 + 40 + 8 + 5 + 4 + 2)
         for (text, n) in Dictionary(all.map { ($0, 1) }, uniquingKeysWith: +) where n > 1 { XCTFail("\(n) reasons read: \(text)") }
-        let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.303.0")]
+        let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.303.1")]
         for text in words {
             XCTAssertTrue(text.hasSuffix("."), text)
             for no in ["safe", "worktree", "remove", "delete", "trash"] { XCTAssertFalse(text.lowercased().contains(no), text) }

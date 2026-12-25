@@ -11,8 +11,8 @@ import ProsperEngineKernel
 // MARK: What agent sessions still need
 
 enum CleanupUse {
-    /// `--path-use` with the conversations that no session of dch holds.
-    static let needs = [1, 303, 0]
+    /// `--path-use` with the conversations that no session of dch holds, and `complete` false for every damaged file.
+    static let needs = [1, 303, 1]
     static let quietFor: TimeInterval = 14 * 86_400
 
     /// Within the 14 days, the last second included. A date ahead of the clock is recent too.

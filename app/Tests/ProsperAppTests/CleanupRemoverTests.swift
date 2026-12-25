@@ -146,7 +146,7 @@ private final class Sessions: Sendable {
     func hang(_ on: Bool) { hangs.withLock { $0 = on } }
 
     var dch: CleanupDch {
-        CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 303, 0]) }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
+        CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 303, 1]) }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
             self.asked.add()
             if self.hangs.withLock({ $0 }) {
                 while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }

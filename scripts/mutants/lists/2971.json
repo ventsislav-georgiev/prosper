@@ -25,7 +25,7 @@
      "old": "if !users.isEmpty || total < 1 {", "new": "if total < 1 {",
      "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "dch says live or revivable then, so something in it is wrong"},
     {"name": "o8_the_dch_before_is_enough", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
-     "old": "static let needs = [1, 303, 0]", "new": "static let needs = [1, 301, 0]",
+     "old": "static let needs = [1, 303, 1]", "new": "static let needs = [1, 303, 0]",
      "expect": "killed", "filter": "CleanupUseTests/testAnOldOrMissingDchCannotTell", "note": "that one knows no conversation outside itself"}
   ]
 }

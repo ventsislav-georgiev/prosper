@@ -77,7 +77,7 @@ private struct Made: Sendable {
             root + "/repo": ["use": "revivable", "by": [by("api", "revivable", "cwd")],
                              "conversations": [["agent": "claude", "id": "c-1", "cwd": root + "/repo", "last": long]], "conversations_total": 1]]
         let answers = try rows.mapValues { try JSONSerialization.data(withJSONObject: $0) }
-        let dch = CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 303, 0]) }, sockets: { ["/sockets"] },
+        let dch = CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 303, 1]) }, sockets: { ["/sockets"] },
                              run: { _, args, _, _ in
             let all = args.dropFirst(4).map { f -> [String: Any] in
                 let own = answers[f].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
