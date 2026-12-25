@@ -531,6 +531,33 @@ final class AgentIslandController {
         }
     }
 
+    /// #2965: History for a caller that has to know whether it was read: asked as refreshHistory asks, but nil when there is
+    /// no shim and no control binary, or when one dir gave no answer or one that is not a list of records. Made on the main
+    /// actor, where the dirs are read; the reading itself waits for dch, so it runs off it.
+    func historyReader() -> @Sendable () -> [DchHistoryRecord]? {
+        let dirs = historyDirs(), probe = controlDch, run = runDch, shimSeam = actionShim
+        return {
+            let one: (String) -> [DchHistoryRecord]?
+            if let shim = shimSeam() {
+                one = { shim.history(dir: $0) }
+            } else if let dch = probe(), DchCommand.isAtLeast(dch.version, AgentIsland.controlMinimum) {
+                one = { dir in
+                    guard let data = run(dch.path, ["--history", "--json"], AgentIsland.listEnv(dir: dir)),
+                          (try? JSONSerialization.jsonObject(with: data)) is [[String: Any]] else { return nil }
+                    return AgentIsland.parseHistory(data, dir: dir)
+                }
+            } else {
+                return nil
+            }
+            var all: [DchHistoryRecord] = []
+            for dir in dirs {
+                guard let records = one(dir) else { return nil }
+                all += records
+            }
+            return AgentIsland.newestFirst(all)
+        }
+    }
+
     /// #1460: a live master newer than the cached control binary (a dch installed or
     /// upgraded since the last read) probes again (cached per path and mtime, so cheap);
     /// a newer binary re-reads History with it, so the controls follow the newest dch.

@@ -931,6 +931,9 @@ private struct SettingsRootView: View {
         // Agents map (#2905): nothing to set; one line while Agent Island is off.
         case "com.prosper.agentsmap":
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true)
+        case "com.prosper.agentscleanup":   // #2965: the same
+            footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true,
+                                          CleanupPageWords.needsIsland)
         default: break
         }
         return ExtensionSettingsPane(registry: registry, record: record, section: section,

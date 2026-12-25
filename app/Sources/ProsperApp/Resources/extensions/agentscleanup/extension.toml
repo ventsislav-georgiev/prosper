@@ -1,0 +1,33 @@
+# Cleanup after agents: the work copies and build folders that agent sessions left
+# behind on this Mac and that look unused, listed over the Agent Sessions window. It
+# reads only; nothing is removed, moved or changed.
+# Implemented natively (AgentCleanup/CleanupModel.swift, CleanupView.swift); this
+# extension is the enable/disable gate and the declarative Settings header.
+[extension]
+id          = "com.prosper.agentscleanup"
+name        = "agentscleanup"
+title       = "Cleanup after agents"
+description = "Lists the work copies and build folders that agent sessions left behind and that look unused. It removes nothing."
+version     = "1.0.0"
+author      = "Prosper"
+license     = "MIT"
+icon        = "folder.badge.questionmark"
+system      = true
+# Opt-in: it ships OFF. The user turns it on in Settings › Extensions.
+default_disabled = true
+
+[extension.host]
+min_version = "2.0.0"
+api_level   = 1
+
+[extension.entry]
+main = "init.lua"
+
+# Declarative (Tier-A) settings header only; there is nothing to set. While Agent
+# Island is off, one native line says it is needed (AgentsMapPane, shared).
+[[contributes.settings_sections]]
+id        = "agentscleanup"
+title     = "Cleanup after agents"
+icon      = "folder.badge.questionmark"
+accent    = "agents"
+subtitle  = "folders sessions left behind that look unused; it removes nothing; open it from the ⋯ menu in Agent Sessions"

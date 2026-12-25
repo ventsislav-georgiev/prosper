@@ -1328,6 +1328,7 @@ final class AgentWindowModel: ObservableObject {
         if v == .newGroup { newGroup = NewGroupAsk(); return }   // #2062: the name field first
         if v == .stats { return openStats() }   // #2303
         if v == .map { return openMap() }   // #2905
+        if v == .cleanup { return openCleanup() }   // #2965
         AgentWindowControls.runSidebar(v, island: island(), openSettings: openIslandSettings)
     }
 
@@ -1380,7 +1381,7 @@ final class AgentWindowModel: ObservableObject {
         let opening = stats == nil
         if !covered { takeStatsKeys() }   // #2905: over the map the keys are taken already
         stats = m
-        dropMap()   // after `stats` is set, so that the panes are covered all the time
+        dropCovers(but: .stats)   // after `stats` is set, so that the panes are covered all the time
         if opening { statsLayoutChanged() }
         m.load()
     }
@@ -1443,16 +1444,30 @@ final class AgentWindowModel: ObservableObject {
     }
 
     func closeStats() {
-        guard let stats else { return }
-        stats.stop()
-        self.stats = nil
-        giveStatsKeysBack()
-        statsLayoutChanged()
+        guard stats != nil else { return }
+        uncover()
     }
 
-    /// #2905: something covers the sidebar and the panes: Stats or the agents map, never both. Everything that hides, or
-    /// keeps keys from, what is under them asks this.
-    var covered: Bool { stats != nil || map != nil }
+    /// #2905: something covers the sidebar and the panes: Stats, the agents map or (#2965) the cleanup, one at a time.
+    /// Everything that hides, or keeps keys from, what is under them asks this.
+    var covered: Bool { stats != nil || map != nil || cleanup != nil }
+
+    /// #2965: what can cover the window.
+    private enum Cover { case stats, map, cleanup }
+
+    /// Ends whichever is open, but not `kept`, which was just opened over it.
+    private func dropCovers(but kept: Cover? = nil) {
+        if kept != .stats, let s = stats { stats = nil; s.stop() }
+        if kept != .map, let m = map { map = nil; m.close() }
+        if kept != .cleanup, let c = cleanup { cleanup = nil; c.stop() }
+    }
+
+    /// The open one closes and nothing comes in its place. `keysBack` false: the keys go somewhere else than to who had them.
+    private func uncover(keysBack: Bool = true) {
+        dropCovers()
+        if keysBack { giveStatsKeysBack() } else { statsKeys = nil }
+        statsLayoutChanged()
+    }
 
     /// #2905: the open agents map (nil: closed, and nothing of it exists). It covers the window as Stats does and shares
     /// Stats' steps for the keys and the layout notice.
@@ -1473,24 +1488,52 @@ final class AgentWindowModel: ObservableObject {
         let m = makeMap()
         if !covered { takeStatsKeys() }
         map = m
-        stats?.stop()
-        stats = nil
+        dropCovers(but: .map)
         m.open(mapRows(), shown: visible)
         statsLayoutChanged()
     }
 
-    /// `keysBack` false: the keys go somewhere else than to who had them.
     func closeMap(keysBack: Bool = true) {
         guard map != nil else { return }
-        dropMap()
-        if keysBack { giveStatsKeysBack() } else { statsKeys = nil }
+        uncover(keysBack: keysBack)
+    }
+
+    /// #2965: the open cleanup page (nil: closed). It covers the window as the map does.
+    @Published private(set) var cleanup: CleanupModel?
+    /// The same one, kept while it is closed, so that its answer is there when it is opened again. Made at the first opening.
+    private(set) var keptCleanup: CleanupModel?
+    /// Its extension is on (AgentsWindow.cleanupOn tells it). Off: no way in, and nothing of it is kept.
+    @Published private(set) var cleanupOn = false
+    /// Tests give their own: the real one walks folders.
+    var cleanupFind: @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) }
+
+    func setCleanupOn(_ on: Bool) {
+        guard on != cleanupOn else { return }
+        cleanupOn = on
+        if !on { letGoOfCleanup() }
+    }
+
+    func openCleanup() {
+        guard cleanupOn, !closed, store != nil, cleanup == nil else { return }
+        let c = keptCleanup ?? CleanupModel(sessions: { [weak self] in self?.built?.sessions ?? self?.store?.sessions ?? [] },
+                                            reader: { [weak self] in self?.island().historyReader() ?? { nil } }, find: cleanupFind)
+        keptCleanup = c
+        if !covered { takeStatsKeys() }
+        cleanup = c
+        dropCovers(but: .cleanup)
         statsLayoutChanged()
     }
 
-    private func dropMap() {
-        guard let m = map else { return }
-        map = nil
-        m.close()
+    /// A look under way ends with it; an answer stays.
+    func closeCleanup() {
+        guard cleanup != nil else { return }
+        uncover()
+    }
+
+    /// The extension or Agent Island went off, or the window closed.
+    private func letGoOfCleanup() {
+        closeCleanup()
+        keptCleanup = nil
     }
 
     /// The sidebar's own last sessions and groups, as openStats takes them.
@@ -2473,6 +2516,7 @@ final class AgentWindowModel: ObservableObject {
         subscription = nil
         guard let store else {
             closeMap()   // #2905: its list came from the island
+            letGoOfCleanup()   // #2965: and its folders
             stopFollow()   // #1555: the island off lists no remote rows either way
             // QA #713 INFO-4: the island's runner drops every answer once its store is gone.
             if let k = newSession?.starting {
@@ -4664,6 +4708,7 @@ final class AgentWindowModel: ObservableObject {
         guard !closed else { return }
         closeStats()   // #2303: its call stops with the window
         closeMap()   // #2905: and the map's reader
+        letGoOfCleanup()   // #2965: and a look under way
         dragEnded()   // R900-5a-1: a drag under way is saved once and the terminal's hold released, before saves stop
         setVisible(false)
         closed = true

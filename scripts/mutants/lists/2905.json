@@ -9,7 +9,7 @@
      "old": "        if !on { closeMap() }", "new": "",
      "expect": "killed", "filter": "AgentMapOpenTests/testTurnedOffWhileOpenItClosesAndTheKeysGoBack", "note": "an open map would outlive its switch"},
     {"name": "m3_the_map_covers_nothing", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-     "old": "var covered: Bool { stats != nil || map != nil }", "new": "var covered: Bool { stats != nil }",
+     "old": "var covered: Bool { stats != nil || map != nil || cleanup != nil }", "new": "var covered: Bool { stats != nil || cleanup != nil }",
      "expect": "killed", "filter": "AgentMapOpenTests/testATerminalUnderTheMapGetsNoKeyAndIsNotInTheAccessibilityTree", "note": "keys would reach the terminal under the map"},
     {"name": "m4_an_ended_session_is_picked", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
      "old": "guard map != nil, store?.sessions.contains(where: { $0.key == key }) == true else { return }", "new": "guard map != nil else { return }",

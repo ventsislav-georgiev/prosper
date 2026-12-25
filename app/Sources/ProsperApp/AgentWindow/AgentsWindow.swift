@@ -86,6 +86,8 @@ final class AgentsWindow {
 
     /// #2905: the agents map's extension is on (AppDelegate tells it); the open window follows at once, a later one at its opening.
     var mapOn = false { didSet { model?.setMapOn(mapOn) } }
+    /// #2965: the same for Cleanup after agents.
+    var cleanupOn = false { didSet { model?.setCleanupOn(cleanupOn) } }
 
     /// `quietly`: an agent's show (#1846 n133), through `presentQuietly`; else the person's, through `present`.
     /// #2546: both first move a window the person cannot see to the pointer's screen (followPointer).
@@ -104,6 +106,7 @@ final class AgentsWindow {
         model.interaction.controller = island
         model.bind(island.store)
         model.setMapOn(mapOn)   // #2905
+        model.setCleanupOn(cleanupOn)   // #2965
         AgentWebPages.shared.attach(model)   // #2791
         island.onStoreChanged = { [weak model, weak island] in model?.bind(island?.store) }
         island.onHoldChanged = { [weak model] in model?.interaction.holdChanged() }
@@ -751,7 +754,8 @@ final class AgentsNSWindow: NSWindow {
     /// #2326: the first responder is a hidden pane's (a terminal or a view inside one; any text field: Stats has
     /// none), which no key may reach under Stats.
     var hiddenPaneHasKeys: Bool {
-        if firstResponder is NSText { return true }
+        // #2965: a path selected in the cleanup page is a text nobody can type in; any other text field lies under it.
+        if let t = firstResponder as? NSText { return model?.cleanup == nil || t.isEditable }
         guard let v = firstResponder as? NSView else { return false }
         return pageHasKeys || sequence(first: v, next: \.superview).contains { $0 is AgentTerminalHostView }   // #2849: a page too
     }
@@ -759,6 +763,14 @@ final class AgentsNSWindow: NSWindow {
     /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
     /// #2905: the agents map's keys (AgentMapKey) while that is open.
     @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
+        if m.cleanup != nil {   // #2965: only what closes it; the rest is for the page's own controls
+            guard event.type == .keyDown,
+                  AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) == .back
+            else { return false }
+            m.closeCleanup()
+            if event.keyCode == 53 { heldConfirmKey = event.keyCode }   // as for the map, below
+            return true
+        }
         if m.map != nil {
             guard event.type == .keyDown,
                   let k = AgentMapKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
@@ -1450,7 +1462,7 @@ struct AgentWindowRootView: View {
                 // kept); SwiftUI also disables its NSControls (the rename and switcher fields) until close; the
                 // terminals' representables read none of it and are not updated: no redraw, resize or pty change.
                 // #2342 (QA n1): Stats is overlaid after .disabled, so it stays enabled (AgentStatsView.enabledProbe).
-                // #2905: the agents map covers it in the same way; one of the two is open at a time.
+                // #2905: the agents map covers it in the same way; one of them is open at a time (#2965: the cleanup too).
                 .opacity(model.covered ? 0 : 1)
                 .allowsHitTesting(!model.covered)
                 .disabled(model.covered)
@@ -1459,6 +1471,8 @@ struct AgentWindowRootView: View {
                         AgentStatsView(stats: stats, close: { model.closeStats() })
                     } else if let map = model.map {
                         AgentMapView(map: map, pick: { model.pickOnMap($0) }, close: { model.closeMap() })
+                    } else if let cleanup = model.cleanup {
+                        CleanupView(model: cleanup, close: { model.closeCleanup() })
                     }
                 }
                 // #2629: the extensions' first-use strip (docs/extension-api-v2.md section 6), over the top of the
@@ -2342,12 +2356,12 @@ struct AgentSidebarTitleRow: View {
         }
         var mini: Bool
         var store: ObjectIdentifier?
-        /// #2905: the "..." has the map's item.
-        var map: Bool
+        /// #2905: the "..." has the map's item. #2965: and the cleanup's.
+        var map: Bool, cleanup: Bool
         /// The non-History rows' states and sub-agents, in order (nil in Mini, which draws no count).
         var count: [Count]?
         @MainActor init(_ m: AgentWindowModel) {
-            mini = m.sidebarMode == .mini; store = m.store.map(ObjectIdentifier.init); map = m.mapOn
+            mini = m.sidebarMode == .mini; store = m.store.map(ObjectIdentifier.init); map = m.mapOn; cleanup = m.cleanupOn
             count = mini ? nil : m.sections.filter { $0.id != "History" }.flatMap(\.rows)
                 .map { Count(state: $0.state, agents: max(0, $0.session?.agents ?? 0)) }
         }
@@ -2418,7 +2432,7 @@ struct AgentSidebarTitleRow: View {
             HStack(spacing: sz(4)) {
                 // #897 (G9): the list-wide "..." in its own fixed sz(18) slot, beside the count; #847's pair keeps
                 // the trailing edge.
-                AgentSidebarMenuButton(map: inputs.map, store: store) { v in
+                AgentSidebarMenuButton(map: inputs.map, cleanup: inputs.cleanup, store: store) { v in
                     if v == .diagnostics { diagnostics = AgentDiagnostics.text(model.transcript) } else { model.runSidebar(v) }
                 }
                 .popover(isPresented: Binding(get: { diagnostics != nil }, set: { if !$0 { diagnostics = nil } })) {

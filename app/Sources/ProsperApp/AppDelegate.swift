@@ -232,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentPoolRuntime.installProsper()
         AgentPoolRuntime.setExtensionLive(ccpoolExtLive)
         AgentsWindow.shared.mapOn = agentsMapExtLive   // #2905: opt-in; off, nothing of the map exists
+        AgentsWindow.shared.cleanupOn = agentsCleanupExtLive   // #2965: opt-in too
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
         // until the preference is on (the controller re-checks it on reload).
@@ -458,6 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentIslandController.shared.reload()
             AgentPoolRuntime.setExtensionLive(self.ccpoolExtLive)
             AgentsWindow.shared.mapOn = self.agentsMapExtLive
+            AgentsWindow.shared.cleanupOn = self.agentsCleanupExtLive
             self.reconcileMouse()
         }
 
@@ -1432,6 +1434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the Agents map extension is enabled + trusted (#2905).
     private var agentsMapExtLive: Bool {
         extensions.record(id: "com.prosper.agentsmap")?.isLive ?? false
+    }
+
+    /// Whether the Cleanup after agents extension is enabled + trusted (#2965).
+    private var agentsCleanupExtLive: Bool {
+        extensions.record(id: "com.prosper.agentscleanup")?.isLive ?? false
     }
 
     /// Whether the Mouse extension is enabled + trusted. Every mouse service (scroll

@@ -25,15 +25,17 @@ enum AgentMapKey: Equatable {
 }
 
 /// The Agents map page in Settings: nothing to set. Its sessions are Agent Island's, so with that off it says so.
+/// #2965: the page of Cleanup after agents too, with its own words.
 struct AgentsMapPane: View {
     static let needsIsland = "The map needs Agent Island, which is off: its list of sessions comes from there."
+    var text = needsIsland
 
     /// nil: Agent Island is on, and the page is its header alone.
-    static func footer(islandLive: Bool) -> AnyView? { islandLive ? nil : AnyView(AgentsMapPane()) }
+    static func footer(islandLive: Bool, _ text: String = needsIsland) -> AnyView? { islandLive ? nil : AnyView(AgentsMapPane(text: text)) }
 
     var body: some View {
         NeonSection {
-            Text(Self.needsIsland).font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
+            Text(text).font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

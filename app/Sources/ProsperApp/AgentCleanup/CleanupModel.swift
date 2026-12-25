@@ -101,21 +101,29 @@ final class CleanupModel: ObservableObject {
     @Published private(set) var state = State.notLooked
 
     private let sessions: @MainActor () -> [AgentSession]
-    private let history: @Sendable () -> [DchHistoryRecord]?
+    private let reader: @MainActor () -> @Sendable () -> [DchHistoryRecord]?
     private let find: @Sendable ([String]) async -> CleanupLooked
     private let now: @Sendable () -> Date
     /// Held here alone; what it runs holds the model weakly.
     private var running: CleanupLook<Void>?
     private var turn = 0
 
-    /// `sessions`: the list as it is shown now. `history`: read off the main thread; nil when it could not be read.
-    init(sessions: @escaping @MainActor () -> [AgentSession], history: @escaping @Sendable () -> [DchHistoryRecord]?,
+    /// `sessions`: the list as it is shown now. `reader`: asked when a look starts; what it gives reads History off the main
+    /// thread, and says nil when it could not be read.
+    init(sessions: @escaping @MainActor () -> [AgentSession], reader: @escaping @MainActor () -> @Sendable () -> [DchHistoryRecord]?,
          find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
          now: @escaping @Sendable () -> Date = { Date() }) {
         self.sessions = sessions
-        self.history = history
+        self.reader = reader
         self.find = find
         self.now = now
+    }
+
+    /// With a History that needs nothing from the main actor.
+    convenience init(sessions: @escaping @MainActor () -> [AgentSession], history: @escaping @Sendable () -> [DchHistoryRecord]?,
+                     find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
+                     now: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(sessions: sessions, reader: { history }, find: find, now: now)
     }
 
     /// The real one. In a test process it has no git, no dch and no list of programs.
@@ -129,7 +137,7 @@ final class CleanupModel: ObservableObject {
         if case .looking = state { return }
         turn += 1
         state = .looking(since: now())
-        let turn = turn, sessions = sessions(), history = history, find = find, now = now
+        let turn = turn, sessions = sessions(), history = reader(), find = find, now = now
         running = CleanupLook { [weak self] in
             let records = await withCheckedContinuation { c in
                 DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: history()) }

@@ -30,11 +30,13 @@ enum CleanupWords {
         return first.map { quoted($0) }.joined(separator: ", ") + (n.count > first.count ? " and \(n.count - first.count) more" : "")
     }
 
-    /// Each line once, at most 20 and how many more there are.
+    static let mostLines = 20
+
+    /// Each line once, at most `mostLines` and how many more there are.
     static func capped(_ lines: [String]) -> [String] {
         var seen: Set<String> = []
         let all = lines.filter { seen.insert($0).inserted }
-        return all.count > 20 ? all.prefix(20) + ["And \(all.count - 20) more."] : all
+        return all.count > mostLines ? all.prefix(mostLines) + ["And \(all.count - mostLines) more."] : all
     }
 
     private static func days(_ seconds: TimeInterval) -> Int { seconds.isFinite ? Int(min(max(seconds / 86_400, 0), 1_000_000)) : 0 }

@@ -11,11 +11,15 @@ enum CleanupPageWords {
     static let nothingFound = "No work copies or build folders were found."
     static let nothingUnused = "Nothing looks unused."
     static let fewer = "Fewer reasons"
+    static let needsIsland = "This needs Agent Island, which is off: it opens in Agent Sessions and looks where those sessions worked."
 
     static func since(_ date: Date) -> String { "Looking since " + date.formatted(date: .omitted, time: .shortened) }
     static func looked(_ date: Date) -> String { "Looked: " + date.formatted(date: .abbreviated, time: .shortened) }
     static func group(_ g: CleanupRow.Group, _ n: Int) -> String { (g == .unused ? "Looks unused" : "Kept") + " (\(n))" }
-    static func more(_ n: Int) -> String { n == 1 ? "1 more reason" : "\(n) more reasons" }
+    /// Of so many behind the first one the list was cut (CleanupWords.capped), so the number is the least there are.
+    static func more(_ n: Int) -> String {
+        n == 1 ? "1 more reason" : n < CleanupWords.mostLines ? "\(n) more reasons" : "\(CleanupWords.mostLines) or more other reasons"
+    }
     static func skipped(_ n: Int) -> String { n == 1 ? "1 folder was not searched" : "\(n) folders were not searched" }
     static func andMore(_ n: Int) -> String { "And \(n) more." }
     static func lost(_ text: String) -> String { "Would be lost: " + text }
@@ -45,6 +49,14 @@ struct CleanupPage: View {
     let stop: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Tests: the event a press comes from.
+    static var event: () -> NSEvent? = { NSApp?.currentEvent }
+
+    /// #2965: the second click of a double click. VoiceOver presses without an event, and then the last one is an old one.
+    static func isSecondClick(_ e: NSEvent?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard let e, [.leftMouseDown, .leftMouseUp].contains(e.type) else { return false }
+        return e.clickCount > 1 && now - e.timestamp < 1
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +80,8 @@ struct CleanupPage: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: sz(8))
             // One button whose name and work follow the state, so the keyboard and VoiceOver stay on it.
-            Button(action: ask.action) {
+            // Its name changes under the pointer: a double click on Look must not stop that look, nor one on Stop begin another.
+            Button { if state == .notLooked || !Self.isSecondClick(Self.event()) { ask.action() } } label: {
                 Text(verbatim: ask.name).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                     .padding(.horizontal, sz(10)).padding(.vertical, sz(3))
                     .background(RoundedRectangle(cornerRadius: sz(6)).fill(Neon.card))
@@ -84,6 +97,7 @@ struct CleanupPage: View {
         .background(AgentWindowDragArea())
     }
 
+    /// Before the first look no earlier click of this button did anything, so there a second one counts.
     private var ask: (name: String, action: () -> Void) {
         switch state {
         case .notLooked: ("Look", look)

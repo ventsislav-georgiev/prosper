@@ -136,6 +136,57 @@ final class CleanupViewTests: XCTestCase {
         }
     }
 
+    /// #2965. The events are made up and handed over; none is posted.
+    func testTheSecondClickOfADoubleClickDoesNothing() async {
+        let now = ProcessInfo.processInfo.systemUptime
+        func click(_ n: Int, ago: TimeInterval = 0) -> NSEvent? {
+            NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: now - ago, windowNumber: 0, context: nil,
+                               eventNumber: 0, clickCount: n, pressure: 0)
+        }
+        let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now, windowNumber: 0, context: nil,
+                                     characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)
+        XCTAssertEqual([click(1), click(2), click(3), click(2, ago: 5), space, nil].map { CleanupPage.isSecondClick($0, now: now) },
+                       [false, true, true, false, false, false])
+        let prior = CleanupPage.event
+        defer { CleanupPage.event = prior }
+        let asked = Tally()
+        let model = CleanupModel(sessions: { asked.n += 1; return [] }, history: { nil }, find: { _ in
+            try? await Task.sleep(for: .seconds(60))
+            return CleanupLooked(verdicts: [], skipped: [:], stopped: true)
+        }, now: { [at] in at })
+        defer { model.stop() }
+        func fresh(_ n: Int) -> () -> NSEvent? {
+            { NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                 windowNumber: 0, context: nil, eventNumber: 0, clickCount: n, pressure: 0) }
+        }
+        await on(CleanupView(model: model, close: {}).environment(\._accessibilityReduceMotion, true)) { host, _ in
+            CleanupPage.event = fresh(2)
+            self.press(host, "Look")
+            XCTAssertEqual(model.state, .looking(since: self.at), "before the first look a second click counts: the first only woke the window")
+            self.press(host, "Stop")
+            XCTAssertEqual(model.state, .looking(since: self.at), "the same double click does not stop it")
+            CleanupPage.event = fresh(1)
+            self.press(host, "Stop")
+            XCTAssertEqual(model.state, .stopped, "a single click does, at once")
+            CleanupPage.event = fresh(2)
+            self.press(host, "Look again")
+            XCTAssertEqual(asked.n, 1, "a double click on Stop begins no new look")
+            CleanupPage.event = { nil }
+            self.press(host, "Look again")
+            XCTAssertEqual(asked.n, 2, "VoiceOver has no event")
+        }
+    }
+
+    /// #2965: the list is cut at 20, so of more than that only the least number is known.
+    func testTheButtonNamesNoNumberThatIsTooLow() async {
+        func lines(_ n: Int) -> [String] { CleanupWords.capped((0..<n).map { "Reason number \($0)." }) }
+        for (n, name) in [(2, "1 more reason"), (20, "19 more reasons"), (21, "20 or more other reasons"), (90, "20 or more other reasons")] {
+            await on(page(.looked(at: at, CleanupList(rows: [row("a", facts: lines(n))])))) { host, _ in
+                XCTAssertEqual(self.buttons(AXTreeSupport.poll(host) { self.has($0, name) }), ["Back", "Look again", name], "\(n) reasons")
+            }
+        }
+    }
+
     /// The real view over the real model, fed by hand.
     func testTheViewFollowsItsModel() async {
         let gate = AsyncStream<Void>.makeStream(), at = self.at
