@@ -94,10 +94,10 @@ package struct WebTaken: Equatable, Sendable {
 
 /// #2823: reads the page of one web view: what it shows, and where an element of a snapshot is now. One reader per view.
 /// Its script (WebReaderScript) runs in a world of its own, so the page sees neither the script nor a ref, and never
-/// changes the page but for the scroll in `locate`. Nothing of a page is logged here.
+/// changes the page but for the scroll in `locate` and what `choose` is asked to set (#2955). Nothing of a page is logged here.
 @MainActor package final class WebReader {
     package static let byteLimit = 256 * 1024
-    private static let world = WebWorld("prosper-web-reader")
+    static let world = WebWorld("prosper-web-reader")
     /// One count for all views, so a ref of another block or of an earlier reader is never taken for one of this.
     private static var count = 0
 
@@ -251,6 +251,25 @@ package struct WebTaken: Equatable, Sendable {
         guard let target = target(ref) else { return .failure(.stale) }
         let answer: Result<Found, WebReadFailure> = await run(target.merging(["op": "focused"]) { $1 }, until: .now + limit)
         return answer.map { $0.state == "focused" }
+    }
+
+    /// #2955: what can be chosen in a list or set in a date, time, colour or slider. Nothing on the page changes, nor scrolls.
+    func choices(_ ref: String) async -> Result<WebChoiceAnswer, WebReadFailure> {
+        guard let target = target(ref) else { return .failure(.stale) }
+        return await run(target.merging(["op": "choices"]) { $1 }, until: .now + limit)
+    }
+
+    /// Sets it and lets the page hear of it. The script looks and changes in one go. It begins none in the last half second
+    /// of the time or later, so a call that got no answer and no `mark` changed nothing and will not.
+    func choose(_ choice: WebChoice, mark: Int) async -> Result<WebChoiceAnswer, WebReadFailure> {
+        guard let target = target(choice.ref) else { return .failure(.stale) }
+        let end = ContinuousClock.now + limit, time = limit.components
+        let by = (Date().timeIntervalSince1970 + Double(time.seconds) + Double(time.attoseconds) / 1e18 - 0.5) * 1000
+        let what: [String: Any] = switch choice.what {
+        case .options(let options): ["options": options.map { ["label": $0.label, "nth": $0.nth] as [String: Any] }]
+        case .value(let value): ["value": value]
+        }
+        return await run(target.merging(["op": "choose", "choice": what, "mark": mark, "by": by]) { $1 }, until: end)
     }
 
     // MARK: -

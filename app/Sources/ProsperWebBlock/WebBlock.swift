@@ -21,6 +21,7 @@ import WebKit
         news.view = self
         configuration.userContentController.addUserScript(WebPageNews.script)
         configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "news")
+        configuration.userContentController.add(news, contentWorld: WebReader.world.world, name: "choice")   // #2955
     }
 
     @available(*, unavailable)

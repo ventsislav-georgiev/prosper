@@ -1,6 +1,6 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused), `snapshot`,
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused, choices, choose), `snapshot`,
 /// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out), `by`, `refs`, `since`,
-/// `sinceCount`, `before` and `hold` (0: none); it answers JSON, or "stale" / "failed".
+/// `sinceCount`, `before`, `hold` (0: none), `choice` ({options: [{label, nth}]} or {value}) and `mark`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -1034,6 +1034,85 @@ package enum WebReaderScript {
         return tell(which(el), false);
       };
 
+      // MARK: a list, a date, a colour or a slider (#2955)
+
+      const setter = (C, k) => { const f = Object.getOwnPropertyDescriptor(C.prototype, k).set; return (o, v) => Reflect.apply(f, o, [v]); };
+      const optionsOf = get(HTMLSelectElement, 'options'), isChosen = get(HTMLOptionElement, 'selected'), send = fn(EventTarget, 'dispatchEvent');
+      const isOff = e => matches(e, ':disabled');   // also by a fieldset or a group around it
+      // The options a call told, so that the nth of those with one label is still the one the agent saw.
+      const CHOICES = Symbol.for('choices'), choices = globalThis[CHOICES] ??= new WeakMap();
+      const optionsNow = el => [...optionsOf(el)].map(o => {
+        if (!spend()) throw 0;
+        return {o, label: field(attr(o, 'label') || textOf(o)), off: isOff(o)};
+      });
+      const enabled = (list, label) => list.filter(x => x.label === label && !x.off).map(x => x.o);
+
+      // Why an element is not for this, or null.
+      const unfit = el => {
+        const name = tag(el), t = name === 'input' ? inputType(el) : '';
+        if (name === 'select' || PICKERS.includes(t) || t === 'range') return null;
+        if (t === 'file') return 'file';
+        if (isWhole(el)) return 'frame';
+        if (['text', 'password'].includes(kind(el))) return 'text';
+        return ['combobox', 'listbox'].includes(role(el)) ? 'drawn' : 'other';
+      };
+
+      const tellChoices = el => {
+        const name = tag(el), t = name === 'input' ? inputType(el) : '';
+        if (isSecret(el, t)) return {filled: values[name](el) !== ''};
+        const limit = k => has(el, k) ? field(attr(el, k)) : undefined;
+        if (name !== 'select') return {value: field(values.input(el)), min: limit('min'), max: limit('max'), step: limit('step')};
+        const now = optionsNow(el), options = [], utf8 = new TextEncoder();
+        let size = 0, truncated = false;
+        for (const {o, label, off} of now) {
+          const group = nearest(o, 'optgroup'), one = {label, chosen: isChosen(o), disabled: off, group: group ? field(attr(group, 'label')) : undefined};
+          size += utf8.encode(JSON.stringify(one)).length + JSON.stringify(one).split('/').length;   // Swift writes / as \/
+          if (options.length === 200 || size > 16 * 1024 - 64) { truncated = true; break; }   // the rest: the fields around the list
+          options.push(one);
+        }
+        choices.set(el, now.slice(0, options.length));
+        return {options, truncated};
+      };
+
+      // Looks and changes in one go, so nothing of the page comes in between. All that can refuse comes before `change`.
+      const choose = el => {
+        const name = tag(el), t = name === 'input' ? inputType(el) : '', isList = name === 'select';
+        if (isList !== !!choice.options) return {state: isList ? 'list' : 'no list'};
+        if (isOff(el)) return {state: 'disabled'};
+        if (PICKERS.includes(t) && t !== 'color' && has(el, 'readonly')) return {state: 'read-only'};   // HTML knows none for the others
+        const change = make => {
+          if (Date.now() > by) return {state: 'late'};   // the agent was told that nothing was changed
+          globalThis.webkit?.messageHandlers?.choice?.postMessage(mark);   // before the page's code, which may hang or go away
+          make();
+          send(el, new Event('input', {bubbles: true, composed: true}));
+          send(el, new Event('change', {bubbles: true}));
+          return {state: 'done'};
+        };
+        if (!isList) {
+          // Tried on a field that is not on the page, so the real one is as before when it does not take the value.
+          const trial = fn(Document, 'createElement')(owner(el), 'input'), set = setter(HTMLInputElement, 'value');
+          for (const k of ['type', 'min', 'max', 'step', 'value', 'alpha', 'colorspace']) if (has(el, k)) fn(Element, 'setAttribute')(trial, k, attribute(el, k));
+          set(trial, choice.value);
+          if (values.input(trial) !== choice.value) return {state: 'not taken'};
+          return values.input(el) === choice.value ? {state: 'same'} : change(() => set(el, choice.value));
+        }
+        const several = has(el, 'multiple'), now = optionsNow(el), wanted = new Set();
+        if (!several && choice.options.length !== 1) return {state: 'one'};
+        for (const [index, {label: given, nth}] of choice.options.entries()) {
+          const label = field(given), on = enabled(now, label);
+          if (!on.length) return {state: now.some(x => x.label === label) ? 'option off' : 'no option', index};
+          if (!nth && on.length > 1) return {state: 'shared', index};
+          if (nth > on.length) return {state: 'too few', index};
+          const told = nth && choices.has(el) ? enabled(choices.get(el), label) : [];
+          if (told.some((o, i) => o !== on[i])) return {state: 'changed', index};
+          wanted.add(on[(nth || 1) - 1]);
+        }
+        const others = now.filter(x => isChosen(x.o) !== wanted.has(x.o));
+        if (!others.length) return {state: 'same'};
+        const select = setter(HTMLOptionElement, 'selected');
+        return change(() => { for (const {o} of several ? others : others.filter(x => wanted.has(x.o))) select(o, wanted.has(o)); });
+      };
+
       if (op === 'step') return JSON.stringify(step());
       if (op === 'pick present') return JSON.stringify(tellPresent(true));
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
@@ -1046,6 +1125,10 @@ package enum WebReaderScript {
       if (around.at(-1) !== top(document)) return JSON.stringify({state: 'replaced'});
       if (op === 'focused') { const a = active(); return JSON.stringify({state: a && chain(a).includes(el) ? 'focused' : 'not focused'}); }
       meet(el);
+      if (op === 'choices' || op === 'choose') {
+        const why = unfit(el);
+        return JSON.stringify(why ? {state: why} : op === 'choices' ? {state: 'told', told: tellChoices(el)} : choose(el));
+      }
       const frame = around.findIndex((e, i) => i > 0 && tag(e) in documents);
       if (frame > 0 && around.slice(frame).some(turns)) return JSON.stringify({state: 'turned'});
       // The first that gives a point; else the first that is covered.

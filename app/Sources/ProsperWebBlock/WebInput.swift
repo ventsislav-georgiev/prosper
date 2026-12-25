@@ -88,6 +88,9 @@ enum WebStroke {
     private(set) var pressed = false
     /// The page answered the question of `upArrived`.
     private var lives = false
+    /// #2955: the present or last `change`, and whether the page told that it was begun.
+    private var changeMark = 0
+    private(set) var hasChanged = false
     private(set) var documents = 0
     private var startDocuments = 0
     /// The person's own events in this view.
@@ -227,6 +230,30 @@ enum WebStroke {
             if ended { return .gone }   // closing can end the wait
         }
         return .done
+    }
+
+    /// #2955: `script` changes a field of the page and gets a number for it, which the page's side sends right before the
+    /// change (`changeBegan`). No event of macOS goes out, but the page's own code for the change runs, and it can open a picker as
+    /// it can for a click: so the net is up.
+    func change(_ script: @MainActor (_ mark: Int) async -> Void) async -> WebInputResult {
+        if let no = begin() { return no }
+        defer {
+            running = false
+            guards.end()
+        }
+        changeMark += 1
+        hasChanged = false
+        raiseNet(until: "choice")
+        await script(changeMark)
+        answered("choice")   // it was refused
+        return .done
+    }
+
+    /// Of an earlier one nobody waits for any more.
+    func changeBegan(_ mark: Int?) {
+        guard mark == changeMark else { return }
+        hasChanged = true
+        answered("choice")
     }
 
     // MARK: one action

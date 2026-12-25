@@ -33,19 +33,20 @@ extension WebBlockCommands {
         try await one(.type(try Self.typing(args)), registry, args)
     }
 
-    private func one(_ action: WebAction, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
+    func one(_ action: WebAction, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         try await onPage(registry, args) { page in
             if let stop = try await self.act(action, page) { return stop }
             return try await self.done(page)
         }
     }
 
-    /// What web.click, web.type and each step of web.steps do (#2953). nil: all of it was sent; else the answer that the person came in between.
+    /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent; else the answer that the person came in between.
     func act(_ action: WebAction, _ page: WebPage) async throws -> ControlJSON? {
         try checkFree(page)
         switch action {
         case .click(let ref): return try await click(ref, page)
         case .type(let typing): return try await type(typing, page)
+        case .choose(let choice): return try await choose(choice, page)
         }
     }
 
@@ -53,7 +54,8 @@ extension WebBlockCommands {
         let (point, kind) = try await locate(ref, page)
         switch kind {
         case .select, .picker, .file:
-            throw ControlError("a click here would open a menu or a panel on the person's screen: ask the person to choose", code: "invalid")
+            let how = kind == .file ? "ask the person to choose" : "set a list, date, time or colour with web.choose and its own ref, which opens nothing; in a frame that cannot be read, ask the person"
+            throw ControlError("a click here would open a menu or a panel on the person's screen: \(how)", code: "invalid")
         case .button, .link, .text, .password, .toggle, .other: break
         }
         try checkTaken(page)
@@ -131,7 +133,9 @@ extension WebBlockCommands {
         let (point, kind) = try await locate(ref, page)
         switch kind {
         case .text, .password: break
-        case .button, .link, .select, .picker, .file, .toggle, .other:
+        case .select, .picker: throw ControlError("this is no field for text: set it with web.choose", code: "invalid")
+        case .file: throw ControlError("this is no field for text: ask the person to choose the file", code: "invalid")
+        case .button, .link, .toggle, .other:
             throw ControlError("this is no field for text: click it, or give a key without a ref", code: "invalid")
         }
         try checkTaken(page)   // before the question too: a page given back has no ref of this command any more
@@ -242,7 +246,7 @@ extension WebBlockCommands {
 
     /// nil: go on. `before`: what this action sent so far, nil when it did nothing to the page yet; only then is
     /// the answer `busy`, which promises that.
-    private func stopped(_ result: WebInputResult, _ page: WebPage, hasRef: Bool = true) throws -> ControlJSON? {
+    func stopped(_ result: WebInputResult, _ page: WebPage, hasRef: Bool = true) throws -> ControlJSON? {
         let before = page.run.sent
         switch result {   // before the check: a step that ran out of time says it too
         case .done: page.run.sent = before ?? 0

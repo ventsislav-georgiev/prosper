@@ -31,6 +31,8 @@ tag from the now-released section and put it on the new top draft.
   pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
 - Agent Sessions, preview of a browser pane: Claude can now show you where to press. It puts a ring around the button or field
   on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
+- Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
+  itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
 
 ## v2.211.0
 

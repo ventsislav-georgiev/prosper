@@ -375,7 +375,7 @@ private extension ControlReply {
         r.later += .seconds(3600)
         try await forgets(r)
         for (command, args) in [("web.open", ["url": r.server.url("/two")]), ("web.snapshot", [:]), ("web.click", ["ref": greet]),
-                                ("web.type", ["ref": notes, "text": "x"]), ("web.type", ["key": "tab"]), ("web.point", ["ref": greet, "note": "here"]), ("web.close", [:])] as [(String, [String: Any])] {
+                                ("web.type", ["ref": notes, "text": "x"]), ("web.type", ["key": "tab"]), ("web.choose", ["ref": notes]), ("web.choose", ["ref": notes, "value": "x"]), ("web.point", ["ref": greet, "note": "here"]), ("web.close", [:])] as [(String, [String: Any])] {
             assertBusy(try await r.send(command, args), command)
         }
         let log = await js(view, "LOG.length+' '+CLICKS+document.title")

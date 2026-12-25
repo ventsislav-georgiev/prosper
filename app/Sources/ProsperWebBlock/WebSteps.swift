@@ -1,10 +1,11 @@
 import Foundation
 import ProsperControl
 
-/// One web.click or web.type whose arguments are good.
+/// One web.click, web.type or web.choose whose arguments are good.
 enum WebAction: Sendable {
     case click(String)
     case type(WebTyping)
+    case choose(WebChoice)
 
     /// About how long its keys take, 7.5 ms each: a text that cannot be finished in time is not begun.
     var time: Duration {
@@ -18,7 +19,7 @@ struct WebTyping: Sendable {
     var key: WebKey?
 }
 
-/// #2953: web.steps, several clicks and texts in one command. Each runs through the code of the single command.
+/// #2953: web.steps, several clicks, texts and choices in one command. Each runs through the code of the single command.
 extension WebBlockCommands {
     nonisolated static let stepsMost = 20
     /// The command line gives up after 70 s (ControlCLI.replyTimeout). A step that still runs after this is ended, which takes 5 s
@@ -75,8 +76,13 @@ extension WebBlockCommands {
                 try ControlCommand(name: "type", summary: "", args: typeArgs, mutates: true, run: { _, _ in .null }).validate(args)
                 return .type(try typing(args))
             }
+            if case .object(let args)? = one["choose"] {
+                try ControlCommand(name: "choose", summary: "", args: chooseArgs, mutates: true, run: { _, _ in .null }).validate(args)
+                guard let choice = try choosing(args) else { throw ControlError("choose needs options or a value") }
+                return .choose(choice)
+            }
         }
-        throw ControlError("it is not {\"click\": ref} or {\"type\": {ref, text, replace, keys, key}}")
+        throw ControlError("it is not {\"click\": ref}, {\"type\": {ref, text, replace, keys, key}} or {\"choose\": {ref, options or value}}")
     }
 
     /// The look after a single command, for what stops the rest. Nothing of it counts as told.

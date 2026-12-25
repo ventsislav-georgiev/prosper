@@ -655,7 +655,11 @@ private extension ControlReply {
 
     func testNothingOpensAMenuOnThePersonsScreen() async throws {
         let (r, view, seen) = try await opened()
-        for name in ["Color", "Day", "File"] { assertRefused(try await r.send("web.click", ["ref": seen.ref(name)]), "invalid", "menu") }
+        for (name, how) in [("Color", "web.choose"), ("Day", "web.choose"), ("File", "ask the person to choose")] {
+            for (command, args) in [("web.click", [:]), ("web.type", ["text": "x"])] as [(String, [String: Any])] {
+                assertRefused(try await r.send(command, args.merging(["ref": seen.ref(name)]) { a, _ in a }), "invalid", how)
+            }
+        }
         for name in ["Color", "Day", "File", "Tick", "Greet"] {
             assertRefused(try await r.send("web.type", ["ref": seen.ref(name), "text": "x"]), "invalid", "field")
         }

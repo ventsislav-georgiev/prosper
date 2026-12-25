@@ -1,0 +1,30 @@
+{
+  "entry": 2955,
+  "filter": "WebChoosingTests",
+  "mutants": [
+    {"name": "m1_the_field_itself_is_not_looked_at_for_disabled", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "        if (isOff(el)) return {state: 'disabled'};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testWhatAListRefusesChangesNothing", "note": "a list in a disabled fieldset would be set"},
+    {"name": "m2_a_shared_label_takes_the_first", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (!nth && on.length > 1) return {state: 'shared', index};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testWhatAListRefusesChangesNothing", "note": "the agent would not learn that there are two"},
+    {"name": "m3_the_nth_after_the_options_moved", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (told.some((o, i) => o !== on[i])) return {state: 'changed', index};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testTheNthOfOneLabel", "note": "another option than the one the agent read"},
+    {"name": "m4_a_value_the_field_changes_is_taken", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (values.input(trial) !== choice.value) return {state: 'not taken'};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testEachFieldTakesItsOwnFormAndNoOther", "note": "a bad date would empty the field"},
+    {"name": "m5_a_late_script_still_changes_the_page", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (Date.now() > by) return {state: 'late'};", "new": "          ",
+     "expect": "killed", "filter": "WebChoosingTests/testAChoiceThePageGetsTooLateIsNotMade", "note": "the agent was told that nothing was changed"},
+    {"name": "m6_the_word_that_it_began_is_not_heard", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        hasChanged = true\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testAPageThatHangsInItsOwnCodeHasTheChoice", "note": "a choice that was made would be an error"},
+    {"name": "m7_a_secret_list_is_read_out", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "        if (isSecret(el, t)) return {filled: values[name](el) !== ''};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testReadingTellsWhatThereIsAndTouchesNothing", "note": "the month of a card"},
+    {"name": "m8_the_same_again_sends_events", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "        if (!others.length) return {state: 'same'};\n", "new": "",
+     "expect": "killed", "filter": "WebChoosingTests/testAListTakesAnOptionAndThePageHearsOnlyOfTheChoice", "note": "the page would act on a choice nobody made"}
+  ]
+}
