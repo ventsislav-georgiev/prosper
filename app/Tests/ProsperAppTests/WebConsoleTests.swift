@@ -620,7 +620,7 @@ private extension ControlReply {
     func testAPageThatHangsInItsHandlerForLonger() async throws {
         let r = try await rig("""
         console.log('before');
-        const pipe = new MessageChannel(); pipe.port1.onmessage = () => { console.log('late'); };
+        const pipe = new MessageChannel(); pipe.port1.onmessage = () => { console.log('late'); window.isLate = 1; };
         addEventListener('keydown', e => {
           e.preventDefault(); console.log('at once'); pipe.port2.postMessage(0);
           const end = Date.now() + 1500; while (Date.now() < end);
@@ -640,6 +640,9 @@ private extension ControlReply {
         XCTAssertFalse(isTaken(r), "still in the handler")
         let taken = await until { self.isTaken(r) }
         XCTAssertTrue(taken)
+        // On a slow Mac the message can come after they gave the page back, and then its line is Claude's to read.
+        let isLate = await until { await self.js(view, "window.isLate") == "1" }
+        XCTAssertTrue(isLate)
         XCTAssertTrue(r.commands.giveBack(r.id))
         await settle()
         try await assertOnlyBefore(r, "none of the three")

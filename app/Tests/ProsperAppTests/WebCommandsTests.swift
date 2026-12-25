@@ -477,6 +477,10 @@ private extension ControlReply {
         await has(view, "scrollY+LOG.join()", "0")
         let read = try await r.send("web.snapshot")
         XCTAssertTrue(read.ok, "reading changes nothing: \(read)")
+        // Read, so theirs no more (#2950: nothing on it changed). They still used it a moment ago: a click may not scroll it.
+        let soon = try await r.send("web.click", ["ref": far])
+        assertRefused(soon, "busy", "the person uses the page")
+        await has(view, "scrollY+LOG.join()", "0")
         r.later += .seconds(60)
         assertDone(try await r.send("web.click", ["ref": far]))
         await has(view, "scrollY>0 && CLICKS", "1")

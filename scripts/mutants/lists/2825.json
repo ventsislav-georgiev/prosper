@@ -5,9 +5,6 @@
     {"name": "m1_strict_without_lockdown", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "        if strict { c.defaultWebpagePreferences.isLockdownModeEnabled = true }\n", "new": "",
      "expect": "killed", "filter": "WebStrictTests/testWebRTCIsGoneFromTheTopPageWithoutOurScript", "note": "point 1: without our script the page has WebRTC"},
-    {"name": "m2_the_other_value_goes_on_in_the_view", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "blocks[id]?.isStrict != strict || ", "new": "",
-     "expect": "killed", "filter": "WebStrictTests/testStrictIsFixedForTheLifeOfTheView", "note": "point 1: the old view is not freed"},
     {"name": "m3_the_check_is_not_heeded", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "guard passed else {", "new": "guard passed || strict else {",
      "expect": "killed", "filter": "WebStrictTests/testACheckThatDoesNotPassOpensNothingAndTheNextOpenAsksAgain", "note": "point 2: a false promise"},
@@ -33,5 +30,8 @@
     {"name": "m10_the_state_does_not_say_strict", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "isStrict: block.isStrict)", "new": "isStrict: block.isStrict && !block.crashed)",
      "expect": "killed", "filter": "WebStrictTests/testStrictIsOffByDefaultAndTakesWebRTCFromBothKindsOfPage", "note": "point 1: also true while crashed"}
+  ],
+  "retired": [
+    {"name": "m2_the_other_value_goes_on_in_the_view", "note": "#2858: open() asks for the same strict once more before it uses the view again, so without this check the old page only closes a little later and the result is the same. That second one is m5 of 2858; with both gone WebStrictTests/testStrictIsFixedForTheLifeOfTheView is red (2026-12-25)."}
   ]
 }
