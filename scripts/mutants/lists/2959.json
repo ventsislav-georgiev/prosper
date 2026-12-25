@@ -1,0 +1,30 @@
+{
+  "entry": 2959,
+  "filter": "ProcessFoldersTests",
+  "mutants": [
+    {"name": "m1_a_refused_process_reads_free", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "if !unread.isEmpty {", "new": "if false {",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAProcessThatCannotBeReadIsToldAndHidesNoUse", "note": "the rule of the plan: not read means cannot tell"},
+    {"name": "m2_a_refused_file_is_passed_over", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "catch let e as NotTold { refused.append(e) }", "new": "catch is NotTold {}",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAFileThatIsRefusedOrHasNoPathIsNotPassedOver", "note": "an open file without a path would read free"},
+    {"name": "m3_a_full_list_is_taken", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "if n < count {", "new": "if n <= count {",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAListThatIsFullIsAskedAgainAndOneThatStaysFullOrIsShortIsNoAnswer", "note": "half of the programs would be all of them"},
+    {"name": "m4_new_programs_are_forgotten", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "late > 0 ? .cannotTell(.keepsStarting(late)) : .free", "new": ".free",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAProgramThatStartsDuringTheLookIsLookedAtTwiceAtMost", "note": "programs never looked at would read free"},
+    {"name": "m5_an_ended_program_counts_as_unread", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "case .ended: return false", "new": "case .ended: return true",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAnEndedProgramThatIsStillListedHasNothingOpen", "note": "one ended program would block every folder for good"},
+    {"name": "m6_mapped_files_are_not_seen", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "{ seen(p, .mapped) }", "new": "{ _ = p }",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAMappedFileOfThisProcessIsAUse", "note": "a running program's own files would go unsaid"},
+    {"name": "m7_a_name_that_starts_the_same_is_inside", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "parent.last == 47 ? parent : parent + [47]", "new": "parent",
+     "expect": "killed", "filter": "ProcessFoldersTests/testPathsAreComparedAsTheFinderDoes", "note": "/a/bc would be in /a/b"},
+    {"name": "m8_a_cancel_reads_as_too_slow", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "run.stop(.cancelled)", "new": "run.stop(.tooSlow)",
+     "expect": "killed", "filter": "ProcessFoldersTests/testALookThatHangsEndsAtTheLimitAndWhenItIsCancelled", "note": "the window would tell the person the Mac is slow"}
+  ]
+}
