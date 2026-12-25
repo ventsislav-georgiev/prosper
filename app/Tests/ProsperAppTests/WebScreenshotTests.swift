@@ -218,13 +218,20 @@ private struct Dots {
         plain.loadHTMLString(Self.html(body), baseURL: nil)
         let isThere = await until { plain.title == "page" && !plain.isLoading }
         XCTAssertTrue(isThere)
-        let image = try await plain.takeSnapshot(configuration: nil)
+        // An error here says something of this machine and nothing of ours. XCTest can show another in its place, so it is printed.
+        let image: NSImage
+        do { image = try await plain.takeSnapshot(configuration: nil) } catch {
+            print("web.screenshot a plain web view gives no picture: \(error as NSError)")
+            return false
+        }
         let d = try Dots(XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
         XCTAssertGreaterThan(d.count(.cyan), 0, "the picture has the page")
         if d.count(.green) > 0 { return true }
         // Missing in WebKit's picture, or never drawn on this machine?
-        let own = try await plain.evaluateJavaScript("[...c.getContext('2d').getImageData(10,10,1,1).data].join()")
-        print("web.screenshot a dot of the canvas itself: \(own ?? "nothing")")
+        do {
+            let own = try await plain.evaluateJavaScript("[...c.getContext('2d').getImageData(10,10,1,1).data].join()")
+            print("web.screenshot a dot of the canvas itself: \(own ?? "nothing")")
+        } catch { print("web.screenshot the canvas itself cannot be read: \(error as NSError)") }
         return false
     }
 
