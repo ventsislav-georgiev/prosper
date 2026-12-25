@@ -1,0 +1,30 @@
+{
+  "entry": 2909,
+  "filter": "CleanupModelTests",
+  "mutants": [
+    {"name": "c1_folders_of_other_macs", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "history.filter { $0.key.remoteHost == nil }.flatMap", "new": "history.flatMap",
+     "expect": "killed", "filter": "CleanupModelTests/testTheFoldersOfThisMacEachOnce", "note": "a path of another Mac may exist here too, as something else"},
+    {"name": "c2_a_second_look_beside_the_first", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "if case .looking = state { return }", "new": "",
+     "expect": "killed", "filter": "CleanupModelTests/testALookRunsOnlyWhenAskedAndOneAtATime", "note": "dch holds a lock for the whole Mac while it reads"},
+    {"name": "c3_a_late_answer_lands", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "guard turn == self.turn else { return }", "new": "",
+     "expect": "killed", "filter": "CleanupModelTests/testStopAndALateAnswer", "note": "the first look's answer would end the second"},
+    {"name": "c4_goes_on_after_a_stopped_read", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "            guard !Task.isCancelled else { return }\n            let looked = await find(", "new": "            let looked = await find(",
+     "expect": "killed", "filter": "CleanupModelTests/testStopWhileHistoryIsRead", "note": "Stop during History's read would still ask git and dch"},
+    {"name": "c5_stop_leaves_dch_running", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "running = nil   // ends", "new": "// ends",
+     "expect": "killed", "filter": "CleanupModelTests/testStopAndLettingGoEndDch", "note": ""},
+    {"name": "c6_kept_rows_say_nothing_is_lost", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "lost = v.offered ? CleanupWords.lost(v.lost) : nil", "new": "lost = CleanupWords.lost(v.lost)",
+     "expect": "killed", "filter": "CleanupModelTests/testTheRowsOfALook", "note": "a kept copy can hold changes that are not in git"},
+    {"name": "c7_unsent_commits_left_out", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupWords.swift",
+     "old": "default: \". Git did not say how many of its commits are not on any server.\"", "new": "default: \".\"",
+     "expect": "killed", "filter": "CleanupModelTests/testWhatWouldBeLost", "note": ""},
+    {"name": "c8_a_path_as_it_came", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupWords.swift",
+     "old": "OutsideText.shown(path, max: 1024)", "new": "path",
+     "expect": "killed", "filter": "CleanupModelTests/testNoTextHoldsAnUnseenCharacter", "note": ""}
+  ]
+}
