@@ -241,6 +241,18 @@ package struct WebTaken: Equatable, Sendable {
 
     func releases(_ number: Int) { held.removeAll { $0 == number } }
 
+    /// The last snapshot whose refs are good.
+    var newest: Int? { recent.last }
+
+    /// #2957: what a picture of the page must cover now and, with `number`, where the controls of that snapshot are. One look, and
+    /// nothing scrolls. `stale`: the snapshot is of another document.
+    func places(marks number: Int?) async -> Result<WebPlaces, WebReadFailure> {
+        guard let zoom = view?.pageZoom, zoom > 0 else { return .failure(.stale) }
+        let answer: Result<WebPlaces.Told, WebReadFailure> = await run(["op": "places", "snapshot": number ?? 0, "most": number == nil ? 0 : WebPlaces.most,
+                                                                       "seesClosedRoots": world.seesClosedRoots], until: .now + limit)
+        return answer.flatMap { told in WebPlaces(told, zoom: zoom).map { .success($0) } ?? .failure(.failed) }
+    }
+
     /// Where a held element is now: one look within a second, and nothing scrolls. `stale`: the document it was in is gone.
     func place(of number: Int) async -> WebLocation {
         await measure(["snapshot": number, "element": 1], scroll: false, until: .now + min(limit, .seconds(1)))

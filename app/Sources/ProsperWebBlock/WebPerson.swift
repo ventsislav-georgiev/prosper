@@ -169,6 +169,7 @@ extension WebBlockCommands {
             run?.stop()
             owner.running = nil
             owner.endsSharing()
+            pictures.drop(id)
         }
         owner.isShared = on
         if !on, run?.isOpen == true { blocks.stop(id) }
@@ -355,6 +356,7 @@ extension WebBlockCommands {
 
     /// A page the person took over stays: an agent's open that would take it away ends.
     func tookOver(_ owner: WebOwner) {
+        pictures.drop(owner.id)
         if owner.running?.isOpen == true, blocks.blocks[owner.id]?.isLeaving == true { blocks.stop(owner.id) }
     }
 

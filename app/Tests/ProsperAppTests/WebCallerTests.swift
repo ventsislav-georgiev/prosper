@@ -46,7 +46,7 @@ import XCTest
         let commands = WebBlockCommands(blocks: b, host: host)
         var r = ControlRegistry()
         commands.register(into: &r)
-        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.choose", "web.click", "web.close", "web.list", "web.open", "web.picked", "web.point", "web.snapshot", "web.steps", "web.type"])
+        XCTAssertEqual(r.commands.values.filter(\.endsWithCaller).map(\.name).sorted(), ["web.choose", "web.click", "web.close", "web.list", "web.open", "web.picked", "web.point", "web.screenshot", "web.snapshot", "web.steps", "web.type"])
         let server = ControlServer(path: tempDir("webcall").appendingPathComponent("c.sock").path, registry: r), path = server.path
         XCTAssertTrue(server.start())
         addTeardownBlock { @MainActor in

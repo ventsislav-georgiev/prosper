@@ -179,7 +179,7 @@ import XCTest
     func testOffEveryCommandNamesTheSwitchAndNoEngineIsMade() async throws {
         on = false
         let m = window([base.paneTarget("api")])
-        for command in ["web.open", "web.snapshot", "web.click", "web.type", "web.choose", "web.steps", "web.point", "web.picked", "web.close", "web.list"] {
+        for command in ["web.open", "web.snapshot", "web.screenshot", "web.click", "web.type", "web.choose", "web.steps", "web.point", "web.picked", "web.close", "web.list"] {
             let said = await refusal { try await self.send(command, ["url": .string("https://docs.example.test")]) }
             XCTAssertEqual(said, AgentWebPages.off, command)
         }

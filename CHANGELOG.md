@@ -31,6 +31,9 @@ tag from the now-released section and put it on the new top draft.
   pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
 - Agent Sessions, preview of a browser pane: Claude can now show you where to press. It puts a ring around the button or field
   on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
+- Agent Sessions, preview of a browser pane: Claude can now take a picture of a page, with small numbers on the buttons and
+  fields it can use, so it also understands charts, maps and drawings. Filled passwords, codes and card fields, and frames
+  of other sites, are covered in grey. (#2957)
 - Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
   itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
 - Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that

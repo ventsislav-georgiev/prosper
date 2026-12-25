@@ -1,6 +1,6 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused, choices, choose), `snapshot`,
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused, choices, choose, places), `snapshot`,
 /// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out), `by`, `refs`, `since`,
-/// `sinceCount`, `before`, `hold` (0: none), `choice` ({options: [{label, nth}]} or {value}) and `mark`; it answers JSON, or "stale" / "failed".
+/// `sinceCount`, `before`, `hold` (0: none), `choice` ({options: [{label, nth}]} or {value}), `mark` and `most`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -1260,6 +1260,106 @@ package enum WebReaderScript {
         return change(() => { for (const {o} of several ? others : others.filter(x => wanted.has(x.o))) select(o, wanted.has(o)); });
       };
 
+      // MARK: for a picture of the page (#2957)
+
+      const PAGE = Symbol.for('page');
+      const scaled = (r, z) => ({x: r.x * z, y: r.y * z, width: r.width * z, height: r.height * z});
+      const plain = r => scaled(r, 1);
+      // The part of the way up that is in the element's own document.
+      const within = el => { const all = chain(el), end = all.findIndex((e, i) => i > 0 && tag(e) in documents); return end < 0 ? all : all.slice(0, end); };
+      // WebKit versions differ in whether a place is told with the CSS `zoom` around it or without: then both are taken.
+      const eitherWay = (el, r) => {
+        const z = within(el).reduce((z, e) => z * (parseFloat(getComputedStyle(e).zoom) || 1), 1);
+        return z === 1 ? [plain(r)] : [plain(r), scaled(r, z)];
+      };
+      // Rectangles in the page's own coordinates that surely hold these of `el`. A frame with something turned or zoomed from it up is
+      // taken whole, because no place in it is certain.
+      const outward = (el, list) => {
+        let out = list.flatMap(r => eitherWay(el, r)).filter(r => r.width > 0 && r.height > 0);
+        for (let f = windowOf(owner(el))?.frameElement; f && out.length; f = windowOf(owner(f))?.frameElement) {
+          const whole = eitherWay(f, rect(f));
+          out = whole.length > 1 || within(f).some(turns) ? whole : out.map(r => {
+            const m = mapping(f);
+            return shared({x: m.x + r.x * m.sx, y: m.y + r.y * m.sy, width: r.width * m.sx, height: r.height * m.sy}, whole[0]);
+          }).filter(r => r.width > 0 && r.height > 0);
+        }
+        return out;
+      };
+      // One that may have a closed root, which macOS 15 to 26 do not show. A name that the page never registered is only a tag, such as
+      // the one around a whole page of Angular; a closed root in it is as unknown as one in a <div>.
+      const isUnseen = el => !seesClosedRoots && tag(el).includes('-') && matches(el, ':defined') && !shadow(el);
+      const everyIn = root => of(root, r => fn(Document, 'querySelectorAll')(r, '*'), r => fn(ShadowRoot, 'querySelectorAll')(r, '*'));
+      // What a picture must not show: every field whose value is never read out and that has one, text drawn as dots, and what is not
+      // read at all. All elements are looked at, also those a snapshot leaves out: one with aria-hidden is in the picture too. null: too
+      // many for the time.
+      const takeCovers = () => {
+        const covers = new Map(), roots = [document], end = START + 2000;
+        const cover = (el, list) => { if (list.length) covers.set(el, [...(covers.get(el) ?? []), ...list]); };
+        let met = 0, hasUnseen = false;
+        while (roots.length) {
+          for (const el of everyIn(roots.pop())) {
+            if (++met % 128 === 0 && performance.now() > end) return null;
+            const name = tag(el), root = shadow(el), frame = frameDocument(el), t = name === 'input' ? inputType(el) : '';
+            if (root) roots.push(root);
+            if (frame) { roots.push(frame); continue; }
+            meet(el);
+            if (name in documents || name === 'object' || name === 'embed') cover(el, outward(el, [rect(el)]));
+            else if (isUnseen(el)) { hasUnseen = true; cover(el, outward(el, [rect(el)])); }
+            else if (name in values) {
+              if (!['checkbox', 'radio'].includes(t) && values[name](el) !== '' && isSecret(el, t)) cover(el, outward(el, [rect(el)]));
+              continue;
+            } else if (isKeptEditor(el) && (first(el) || root)) cover(el, outward(el, [rect(el), textRect(el)]));
+            for (let c = first(el); c; c = next(c)) {
+              if (type(c) !== 3 || !data(c).trim()) continue;
+              if (!isMasked(el)) break;   // the same for every text in it
+              const editor = nearest(el, '[contenteditable]'), whole = editor && isEditor(editor) ? editor : null;
+              cover(whole ?? el, outward(whole ?? el, whole ? [rect(whole), textRect(whole)] : [textRect(c)]));
+            }
+          }
+        }
+        // What such a root draws outside of its element: a click there still names the element.
+        const step = Math.max(12, Math.sqrt(innerWidth * innerHeight / 4000));
+        for (let y = step / 2; hasUnseen && y < innerHeight; y += step) {
+          if (performance.now() > end) return null;
+          for (let x = step / 2; x < innerWidth; x += step) {
+            const el = hit(x, y);
+            if (!el || !isUnseen(el)) continue;
+            const isIn = r => x >= r.x && y >= r.y && x <= r.x + r.width && y <= r.y + r.height;
+            if (!covers.get(el)?.some(isIn)) cover(el, [{x: x - step, y: y - step, width: 2 * step, height: 2 * step}]);
+          }
+        }
+        return covers;
+      };
+      // Where a click on a control goes now, as `locate` finds it but without a scroll; null: it is not in view.
+      const spotOf = el => {
+        const around = chain(el);
+        if (around.at(-1) !== top(document)) return null;
+        const own = within(el).length, b = toTop(el, rect(el));
+        if (around.slice(own).some(turns)) return null;
+        if (!isBox(el) && !isField(el) && !(b.x < innerWidth && b.y < innerHeight && b.x + b.width > 0 && b.y + b.height > 0)) return null;
+        const by = isBox(el) && !isSeen(el) ? shownLabels(el) : [];
+        for (const e of by.length ? by : [el]) { const p = probe(e, chain(e), el); if (p.state === 'found') return p; }
+        return null;
+      };
+      // `most`: how many numbers at most, 0: none.
+      const takePlaces = () => {
+        const els = most ? store.get(snapshot) : [];
+        if (!els) return null;
+        const covers = takeCovers(), marks = [], known = new Set(), v = visualViewport, k = v.scale;
+        if (!covers) return {state: 'late'};
+        for (let i = 0; i < els.length && marks.length < most; i++) {
+          const el = els[i], r = known.has(el) ? '' : role(el);   // a text in a control has a ref too: the first is the control's own
+          known.add(el);
+          if (['', 'heading', 'image', 'frame'].includes(r)) continue;
+          const p = spotOf(el);
+          if (p) marks.push([i + 1, p.x, p.y, p.width, p.height]);
+        }
+        const list = [...covers.values()].flatMap((rs, i) => rs.map(r => [i, (r.x - v.offsetLeft) * k, (r.y - v.offsetTop) * k, r.width * k, r.height * k]));
+        return {state: 'places', page: globalThis[PAGE] ??= String(Math.random()), width: innerWidth, height: innerHeight, covers: list, marks,
+          address: address(location.href)};
+      };
+
+      if (op === 'places') { const places = takePlaces(); return places ? JSON.stringify(places) : 'stale'; }
       if (op === 'step') return JSON.stringify(step());
       if (op === 'pick present') return JSON.stringify(tellPresent(true));
       if (op === 'snapshot') return JSON.stringify(takeSnapshot());
