@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 @testable import ProsperApp
 import ProsperEngineKernel
 import XCTest
@@ -546,7 +547,7 @@ final class CleanupGitTests: XCTestCase {
         let s = try Scratch(tempDir())
         let git = CleanupGit(tool: try s.program("exit 1"))
         let build = try XCTUnwrap(CleanupInside(".build"))
-        let ignored = await git.ask(.ignored(build), in: s.root), filters = await git.ask(.filters, in: s.root)
+        let ignored = await git.ask(.ignored([build]), in: s.root), filters = await git.ask(.filters, in: s.root)
         XCTAssertEqual(ignored, .no)
         XCTAssertEqual(filters, .no)
         let status = await git.ask(.status, in: s.root)
@@ -600,12 +601,13 @@ final class CleanupGitTests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: "Process()").count, 2, "one place starts a program")
         XCTAssertEqual(text.components(separatedBy: ".arguments = ").count, 2)
         XCTAssertTrue(text.contains("p.arguments = read.arguments\n"))
+        XCTAssertFalse(text.contains("waitUntilExit"), "it does not always come back; isRunning is asked instead")
         let gitWords = "add am apply bisect checkout cherry-pick clean clone commit fetch gc init merge mv notes pull push rebase reflog repack replace reset restore revert rm stash submodule switch symbolic-ref tag update-index update-ref"
         // "branch" is missing here: it is a field of the list of copies, read in CleanupCopy.parse.
         for word in gitWords.split(separator: " ") { XCTAssertFalse(text.contains("\"\(word)\""), String(word)) }
 
         let commit = try XCTUnwrap(CleanupCommit(String(repeating: "a", count: 40)))
-        let odd = try XCTUnwrap(CleanupInside(":(top)*/.build"))
+        let odd = try XCTUnwrap(CleanupInside(":(top)*/.build")), plain = try XCTUnwrap(CleanupInside("a/target"))
         for bad in ["", "/a", "a/../b", "..", "a//b", "a/", "./a", "a\0b"] { XCTAssertTrue(CleanupInside(bad) == nil, bad) }
         let allowed: [CleanupRead: String] = [
             .topFolder: "rev-parse --show-toplevel",
@@ -616,8 +618,10 @@ final class CleanupGitTests: XCTestCase {
             .files: "ls-files -z -v -s",
             .manifests: "ls-files -z -- :(glob)**/Package.swift :(glob)**/Cargo.toml",
             .ownRefs: "for-each-ref --format=%(refname) refs/worktree refs/bisect refs/rewritten",
-            .tracked(odd): "--literal-pathspecs ls-files -z -- :(top)*/.build",
-            .ignored(odd): "check-ignore -q -- ./:(top)*/.build",
+            .tracked([odd]): "--literal-pathspecs ls-files -z -- :(top)*/.build",
+            .tracked([odd, plain]): "--literal-pathspecs ls-files -z -- :(top)*/.build a/target",
+            .ignored([odd]): "check-ignore -q -- ./:(top)*/.build",
+            .ignored([plain, plain]): "check-ignore -- ./a/target ./a/target",
             .unheld([commit], held: [commit]): "rev-list --count --ignore-missing \(commit.hex) --not --branches --tags \(commit.hex)",
             .unsent(commit): "rev-list --count \(commit.hex) --not --remotes",
             .holding(commit): "for-each-ref --count=1 --format=%(refname) --contains \(commit.hex) refs/heads refs/tags",
@@ -627,7 +631,7 @@ final class CleanupGitTests: XCTestCase {
         let end = try XCTUnwrap(text.range(of: "var arguments", range: list.upperBound..<text.endIndex))
         XCTAssertEqual(text[list.upperBound..<end.lowerBound].components(separatedBy: "\n").filter { $0.contains(" case ") }.map {
             $0.trimmingCharacters(in: .whitespaces) }, ["case topFolder, commonFolder, workCopies, filters, status, files, manifests, ownRefs",
-                                                        "case tracked(CleanupInside), ignored(CleanupInside)", "case holding(CleanupCommit)",
+                                                        "case tracked([CleanupInside]), ignored([CleanupInside])", "case holding(CleanupCommit)",
                                                         "case unheld([CleanupCommit], held: [CleanupCommit])",
                                                         "case unsent(CleanupCommit)"],
                        "a new read needs a line in the table above")
@@ -1087,5 +1091,172 @@ extension CleanupGitTests {
         // Warnings that end first are not the end of the answer.
         let early = await CleanupGit(tool: try s.program("exec 2>&-; sleep 0.3; echo x")).ask(.status, in: s.root)
         XCTAssertEqual(early, .ok(Data("x\n".utf8)))
+    }
+}
+
+// MARK: One question about many build folders
+
+extension CleanupFinderTests {
+    /// 200 build folders of one repository, which is all a look takes: 198 below the top and the two at the top.
+    func testManyBuildFoldersAreAskedAboutTogether() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        let named = ["a", "a b", "x", "x/.build2", "q\"uote"]
+        let folders = named + (100..<293).map { "p\($0)" }
+        var shown: Set<String> = [], held: Set<String> = ["a b", "x/.build2"]
+        for (i, f) in folders.enumerated() {
+            try s.put("repo/\(f)/Package.swift")
+            try s.swiftBuild("repo/" + f)
+            guard i >= named.count else { continue }
+            if i % 5 == 1 { shown.insert(f); try s.put("repo/\(f)/.gitignore", "!.build/\n") }
+            if i % 5 == 2 { held.insert(f) }
+        }
+        try s.git(["add", "--"] + folders.map { $0 + "/Package.swift" }, in: "repo")
+        try s.git(["add", "-f", "--"] + held.map { $0 + "/.build/workspace-state.json" }, in: "repo")
+        try s.git(["commit", "-qm", "packages"], in: "repo")
+        try s.swiftBuild("repo")
+        try s.put("repo/target/CACHEDIR.TAG")
+        try s.put("repo/target/.rustc_info.json")
+        let tool = try s.program("echo \"$1\" >> '\(s.path("asked"))'; exec \"$REAL\" \"$@\"")
+        let found = await s.finder(tool: tool).find([s.path("repo")])
+        let builds = found.items.filter { $0.kind != .workCopy }
+        XCTAssertEqual(builds.count, 200)
+        XCTAssertEqual(Array(builds.prefix(2).map(\.path)), [s.path("repo/.build"), s.path("repo/target")])
+        let listed = folders.map { s.path("repo/\($0)/Package.swift") }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        XCTAssertEqual(builds.dropFirst(2).map { ($0.path as NSString).deletingLastPathComponent + "/Package.swift" }, listed,
+                       "the order is that of git's list")
+        for f in folders {
+            // git does not call a folder ignored that holds a file it tracks.
+            let want: [CleanupKept] = held.contains(f) ? [.notIgnored, .trackedInside] : shown.contains(f) ? [.notIgnored] : []
+            XCTAssertEqual(found.kept(s.path("repo/\(f)/.build")), want, f)
+        }
+        XCTAssertEqual(found.kept(s.path("repo/.build")), [])
+        XCTAssertEqual(found.kept(s.path("repo/target")), [])
+        let asked = try String(contentsOfFile: s.path("asked"), encoding: .utf8).split(separator: "\n")
+        XCTAssertLessThanOrEqual(asked.count, 12, "\(asked)")
+        XCTAssertEqual(asked.filter { $0 == "check-ignore" }.count, 3, "two for 199 plain names, one for the quote sign")
+        XCTAssertEqual(asked.filter { $0 == "--literal-pathspecs" }.count, 3)
+    }
+
+    /// No part of an answer that is not whole is used, for any of the folders it is about.
+    func testAnAnswerAboutManyFoldersThatIsNotWholeKeepsThemAll() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for f in ["a", "b"] { try s.put("repo/\(f)/Package.swift") }
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "packages"], in: "repo")
+        for f in ["a", "b"] { try s.swiftBuild("repo/" + f) }
+        let whole = await s.finder().find([s.path("repo")])
+        for f in ["a", "b"] { XCTAssertEqual(whole.kept(s.path("repo/\(f)/.build")), [], f) }
+
+        let unread = CleanupKept.cannotTell("git's answer about the build folders could not be read")
+        let rows: [(String, CleanupKept)] = [
+            ("printf './a/.build\\n./b/.bui'", unread),                     // cut
+            ("printf 'a/.build/one\\0b/.bui'", unread),
+            ("printf './a/.build\\n./b/.build\\n./c/.build\\n'", unread),    // one that was not asked for
+            ("printf 'a/.build/one\\0c/.build/one\\0'", unread),
+            ("\"$REAL\" \"$@\"; exit 3", .cannotTell("git ended with 3")),
+            ("\"$REAL\" \"$@\"; kill -9 $$", .cannotTell("git was ended")),
+            ("exec yes", .cannotTell("git said too much")),
+        ]
+        for word in ["check-ignore", "--literal-pathspecs"] {
+            for (text, why) in rows {
+                var f = s.finder(tool: try s.program("[ \"$1\" = \(word) ] || exec \"$REAL\" \"$@\"\n\(text)"))
+                f.git?.cap = 100_000
+                let found = await f.find([s.path("repo")])
+                for b in ["a", "b"] { XCTAssertEqual(found.kept(s.path("repo/\(b)/.build")), [why], "\(word) \(text)") }
+            }
+        }
+        // Ends well and names nothing: git ends with 1 when none is ignored.
+        let silent = await s.finder(tool: try s.program("[ \"$1\" = check-ignore ] && exit 0\nexec \"$REAL\" \"$@\"")).find([s.path("repo")])
+        let none = await s.finder(tool: try s.program("[ \"$1\" = check-ignore ] && exit 1\nexec \"$REAL\" \"$@\"")).find([s.path("repo")])
+        for b in ["a", "b"] {
+            XCTAssertEqual(silent.kept(s.path("repo/\(b)/.build")), [unread])
+            XCTAssertEqual(none.kept(s.path("repo/\(b)/.build")), [.notIgnored])
+        }
+    }
+
+    func testWhichFolderAnAnswerIsAbout() throws {
+        func inside(_ p: String) throws -> CleanupInside { try XCTUnwrap(CleanupInside(p)) }
+        let one = try inside("x/.build"), two = try inside("x/.build2"), spaced = try inside("a b/.build"), short = try inside("a")
+        let all = [one, two, short, spaced]
+        func tracked(_ t: String) -> Set<CleanupInside>? { CleanupInside.tracked(Data(t.utf8), of: all) }
+        func ignored(_ t: String) -> Set<CleanupInside>? { CleanupInside.ignored(Data(t.utf8), of: all) }
+        XCTAssertEqual(tracked(""), [])
+        XCTAssertEqual(tracked("x/.build2/f\0"), [two])
+        XCTAssertEqual(tracked("a b/.build/f\0a b/.build/g\0x/.build/f\0"), [spaced, one])
+        XCTAssertEqual(tracked("x/.build\0"), [one], "a file or a submodule in its place")
+        XCTAssertEqual(tracked("x/.build/\u{301}f\0"), [one], "an accent right after the slash")
+        for bad in ["x/.build3/f\0", "x\0", "x/.build/f", "x/.build/f\0b\0", "/x/.build/f\0"] { XCTAssertTrue(tracked(bad) == nil, bad) }
+        XCTAssertEqual(ignored("./x/.build2\n./a b/.build\n"), [two, spaced])
+        for bad in ["", "\n", "./x/.build", "x/.build\n", "./x/.build/\n", "./x/.build3\n", "\"./x/.build\"\n", "./a\n\n"] {
+            XCTAssertTrue(ignored(bad) == nil, bad)
+        }
+        for plain in ["a b/.build", "A-z_0.9+/target"] { XCTAssertTrue(try inside(plain).isPlain, plain) }
+        for odd in ["q\"/.build", "b\\/.build", "l\n/.build", "t\t/.build", "caf\u{e9}/.build", "*/.build", ":a/.build"] {
+            XCTAssertFalse(try inside(odd).isPlain, odd)
+        }
+    }
+
+    /// Stopped while the folders are looked at on disk: the rest is not looked at and git is not asked.
+    func testAStopBetweenTwoBuildFolders() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        for f in ["a", "b", "c"] { try s.put("repo/\(f)/Package.swift") }
+        try s.git(["add", "."], in: "repo")
+        for f in ["a", "b", "c"] { try s.swiftBuild("repo/" + f) }
+        let tool = try s.program("echo \"$1\" >> '\(s.path("asked"))'; exec \"$REAL\" \"$@\"")
+        let seen = OSAllocatedUnfairLock(initialState: [String]())
+        let f = s.finder(tool: tool, place: { path in
+            guard path.hasSuffix("/.build") else { return nil }
+            seen.withLock { $0.append(path) }
+            if path.hasSuffix("/b/.build") { withUnsafeCurrentTask { $0?.cancel() } }
+            return nil
+        }), start = s.path("repo")
+        let found = await CleanupLook { await f.find([start]) }.value
+        XCTAssertTrue(found.stopped)
+        XCTAssertEqual(found.items, [])
+        XCTAssertEqual(seen.withLock { $0 }, [s.path("repo/a/.build"), s.path("repo/b/.build")])
+        let asked = try String(contentsOfFile: s.path("asked"), encoding: .utf8)
+        XCTAssertFalse(asked.contains("check-ignore"))
+    }
+
+    // MARK: The runner always answers
+
+    /// A git that passes over the first signal: stopped, over its time (also when it has closed its output), saying too much.
+    func testAGitThatDoesNotEndIsAnsweredInTime() async throws {
+        let s = try Scratch(tempDir())
+        let deaf = "trap '' TERM\necho $$ >> \"$PIDS\"\n", root = s.root
+        func answer(_ git: CleanupGit) async -> (CleanupGit.Answer, TimeInterval) {
+            let began = Date()
+            return (await git.ask(.status, in: root), Date().timeIntervalSince(began))
+        }
+        // The kill takes a second for the first signal and at most one more; the rest is room for a busy machine.
+        let room: TimeInterval = 15
+        let (late, a) = await answer(CleanupGit(tool: try s.program(deaf + "exec 1>&- 2>&-; while :; do sleep 1; done"), limit: 3))
+        XCTAssertEqual(late, .failed("git was too slow"))
+        XCTAssertLessThan(a, 3 + room)
+        var loud = CleanupGit(tool: try s.program(deaf + "trap '' PIPE\nwhile :; do echo xxxxxxxxxxxxxxxx; done"), limit: 60)
+        loud.cap = 10_000
+        let (much, b) = await answer(loud)
+        XCTAssertEqual(much, .failed("git said too much"))
+        XCTAssertLessThan(b, room)
+
+        let before = s.pids.count
+        XCTAssertEqual(before, 2)
+        let git = CleanupGit(tool: try s.program(deaf + "while :; do sleep 1; done"), limit: 60)
+        let first = Task.detached { await git.ask(.status, in: root) }
+        for _ in 0..<500 where s.pids.count == before { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(s.pids.count, before + 1)
+        let began = Date()
+        first.cancel()
+        // Another question while the first is being ended: neither waits for the other.
+        let quick = await CleanupGit(tool: try s.program("echo x")).ask(.status, in: root)
+        XCTAssertEqual(quick, .ok(Data("x\n".utf8)))
+        let stopped = await first.value
+        XCTAssertEqual(stopped, .failed("stopped"))
+        XCTAssertLessThan(Date().timeIntervalSince(began), room)
+        let gone = await allGone(s.pids)
+        XCTAssertTrue(gone)
     }
 }

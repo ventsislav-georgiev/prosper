@@ -8,7 +8,7 @@ import ProsperEngineKernel
 /// only when they are ASCII (`CleanupFinder` checks): Process hands on every other name in decomposed form.
 enum CleanupRead: Hashable, Sendable {
     case topFolder, commonFolder, workCopies, filters, status, files, manifests, ownRefs
-    case tracked(CleanupInside), ignored(CleanupInside)
+    case tracked([CleanupInside]), ignored([CleanupInside])
     case holding(CleanupCommit)
     case unheld([CleanupCommit], held: [CleanupCommit])
     case unsent(CleanupCommit)
@@ -26,10 +26,11 @@ enum CleanupRead: Hashable, Sendable {
         case .manifests: ["ls-files", "-z", "--"] + CleanupBuild.allCases.map { ":(glob)**/" + $0.manifest }
         // The refs git keeps for one work copy alone; they go with it.
         case .ownRefs: ["for-each-ref", "--format=%(refname)", "refs/worktree", "refs/bisect", "refs/rewritten"]
-        case .tracked(let p): ["--literal-pathspecs", "ls-files", "-z", "--", p.path]
+        case .tracked(let ps): ["--literal-pathspecs", "ls-files", "-z", "--"] + ps.map(\.path)
         // check-ignore ends with 128 when told --literal-pathspecs. It matches no pattern in a path, and after "./" no
-        // sign at the start of a name has a meaning.
-        case .ignored(let p): ["check-ignore", "-q", "--", "./" + p.path]
+        // sign at the start of a name has a meaning. About one folder the exit says it all (-q takes no second one);
+        // about several it prints those that are ignored, so they must be plain names (`CleanupInside.isPlain`).
+        case .ignored(let ps): ["check-ignore"] + (ps.count == 1 ? ["-q"] : []) + ["--"] + ps.map { "./" + $0.path }
         case .holding(let c): ["for-each-ref", "--count=1", "--format=%(refname)", "--contains", c.hex,
                                "refs/heads", "refs/tags"]
         // How many commits only `ids` lead to. An id git no longer has is passed over.
@@ -220,7 +221,10 @@ struct CleanupGit: Sendable {
                 if Date() >= end { late = true; stop() } else { usleep(5_000) }
             }
             if p.isRunning { stop() }
-            p.waitUntilExit()
+            // Only isRunning is asked, here as above: a thread that waits for the exit is not always woken. The end is the
+            // time the group kill needs.
+            let last = Date().addingTimeInterval(ProcessRun.killSlack)
+            while p.isRunning, Date() < last { usleep(5_000) }
             let wasStopped = lock.withLock { () -> Bool in
                 defer { pid = 0; stopped = true }   // reaped: a late cancel must not signal a used-again pid
                 return stopped
@@ -234,7 +238,8 @@ struct CleanupGit: Sendable {
             if tooMuch { return .failed("git said too much") }
             if late { return .failed("git was too slow") }
             if wasStopped { return .failed("stopped") }
-            guard p.terminationReason == .exit else { return .failed("git was ended") }
+            // How it ended may be asked only of a program that did.
+            guard !p.isRunning, p.terminationReason == .exit else { return .failed("git was ended") }
             if p.terminationStatus == 0 { return warned && read.warningMeansFailed ? .failed("git gave a warning") : .ok(data) }
             if p.terminationStatus == 1, read.oneMeansNo { return .no }
             return .failed("git ended with \(p.terminationStatus)")
@@ -327,6 +332,40 @@ struct CleanupInside: Hashable, Sendable {
         let parts = p.utf8.split(separator: 47, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
         guard !p.utf8.contains(0), parts.allSatisfy({ !["", ".", ".."].contains($0) }) else { return nil }
         path = p
+    }
+
+    /// check-ignore prints such a name as it is; any other it may put in quotes.
+    var isPlain: Bool {
+        path.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || " ._-/+".utf8.contains($0)
+        }
+    }
+
+    /// The answer to `.ignored` about several folders: those it names. nil: it is not whole, or names one not asked for.
+    static func ignored(_ d: Data, of asked: [CleanupInside]) -> Set<CleanupInside>? {
+        guard d.last == 10 else { return nil }   // when none is ignored git ends with 1
+        var all: Set<CleanupInside> = []
+        for line in d.dropLast().split(separator: 10, omittingEmptySubsequences: false) {
+            guard line.starts(with: "./".utf8),
+                  let one = asked.first(where: { $0.path.utf8.elementsEqual(line.dropFirst(2)) }) else { return nil }
+            all.insert(one)
+        }
+        return all
+    }
+
+    /// The answer to `.tracked`: the folders that hold a file it names, or are one. nil: as above. Bytes are compared: in
+    /// text an accent at the start of a file's name joins the "/" before it.
+    static func tracked(_ d: Data, of asked: [CleanupInside]) -> Set<CleanupInside>? {
+        guard d.isEmpty || d.last == 0 else { return nil }
+        let folders = asked.map { Array($0.path.utf8) + [47] }
+        var all: Set<CleanupInside> = [], last: Int?
+        for file in d.split(separator: 0) {
+            if let last, file.starts(with: folders[last]) { continue }   // the files of one folder come together
+            last = folders.firstIndex { file.starts(with: $0) || file.elementsEqual($0.dropLast()) }
+            guard let last else { return nil }
+            all.insert(asked[last])
+        }
+        return all
     }
 }
 

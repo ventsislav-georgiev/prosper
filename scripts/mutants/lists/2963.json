@@ -1,0 +1,30 @@
+{
+  "entry": 2963,
+  "filter": "CleanupFinderTests|CleanupGitTests",
+  "mutants": [
+    {"name": "g1_every_folder_is_asked_about_alone", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "static let mostAsked = 100", "new": "static let mostAsked = 1",
+     "expect": "killed", "filter": "CleanupFinderTests/testManyBuildFoldersAreAskedAboutTogether", "note": "about 400 starts of git"},
+    {"name": "g2_not_named_as_ignored_goes_unsaid", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "{ add(.notIgnored) { !yes.contains($0) } }", "new": "{ _ = yes }",
+     "expect": "killed", "filter": "CleanupFinderTests/testManyBuildFoldersAreAskedAboutTogether", "note": "a folder git would show as new files"},
+    {"name": "g3_an_unread_list_of_tracked_files_is_empty", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "{ add(.trackedInside) { yes.contains($0) } } else { add(unread) }", "new": "{ add(.trackedInside) { yes.contains($0) } }",
+     "expect": "killed", "filter": "CleanupFinderTests/testAnAnswerAboutManyFoldersThatIsNotWholeKeepsThemAll", "note": "half an answer would read as nothing tracked"},
+    {"name": "g4_a_cut_list_of_tracked_files_is_taken", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "guard d.isEmpty || d.last == 0 else { return nil }\n        let folders", "new": "let folders",
+     "expect": "killed", "filter": "CleanupFinderTests/testWhichFolderAnAnswerIsAbout", "note": "the last name may be a part of one"},
+    {"name": "g5_a_folder_takes_the_files_of_a_longer_name", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "asked.map { Array($0.path.utf8) + [47] }", "new": "asked.map { Array($0.path.utf8) }",
+     "expect": "killed", "filter": "CleanupFinderTests/testWhichFolderAnAnswerIsAbout", "note": "x/.build and x/.build2"},
+    {"name": "g6_a_quote_sign_is_plain", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "\" ._-/+\".utf8", "new": "\" ._-/+\\\"\".utf8",
+     "expect": "killed", "filter": "CleanupFinderTests/testManyBuildFoldersAreAskedAboutTogether", "note": "git prints that name in quotes, and the whole answer goes unread"},
+    {"name": "g7_a_stopped_look_goes_on", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "if Task.isCancelled { return items }", "new": "",
+     "expect": "killed", "filter": "CleanupFinderTests/testAStopBetweenTwoBuildFolders", "note": "every folder of the copy would still be looked at"},
+    {"name": "g8_the_runner_waits_for_the_exit", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "while p.isRunning, Date() < last { usleep(5_000) }", "new": "p.waitUntilExit(); _ = last",
+     "expect": "killed", "filter": "CleanupGitTests/testTheTwoFilesOnlyRead", "note": "a wait that does not always come back; the row reads the source"}
+  ]
+}

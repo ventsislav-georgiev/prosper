@@ -210,9 +210,9 @@ struct CleanupFinder: Sendable {
                 let (places, note) = await self.places(in: top, r)
                 if Task.isCancelled { found.stopped = true; return found }
                 notes[top] = note
-                for p in places {
-                    guard let item = await look(p, in: top, r, reals, known) else { continue }
-                    if Task.isCancelled { found.stopped = true; return found }
+                let items = await look(places, in: top, r, reals, known)
+                if Task.isCancelled { found.stopped = true; return found }
+                for item in items {
                     found.items.append(item)
                     if item.keptSoFar.isEmpty { clear[top, default: []].append(String(item.path.dropFirst(top.count + 1))) }
                 }
@@ -334,11 +334,53 @@ struct CleanupFinder: Sendable {
         return item
     }
 
+    /// So many folders go into one question that its arguments stay far below what the system lets a program have.
+    static let mostAsked = 100
+
+    /// The build folders of one work copy, in the order of `places`. Each is first looked at on disk; then git is asked
+    /// about all that are left together, because every start of it takes its time. A stopped look has a part of them.
+    private func look(_ places: [CleanupPlace], in top: String, _ r: Repository, _ starts: [String], _ known: [String]) async -> [CleanupItem] {
+        var items: [CleanupItem] = [], plain: [(at: Int, inside: CleanupInside)] = [], questions: [[(at: Int, inside: CleanupInside)]] = []
+        for p in places {
+            if Task.isCancelled { return items }
+            guard let (item, ask) = look(p, in: top, r, starts, known) else { continue }
+            if let ask, ask.isPlain { plain.append((items.count, ask)) } else if let ask { questions.append([(items.count, ask)]) }
+            items.append(item)
+        }
+        questions += stride(from: 0, to: plain.count, by: Self.mostAsked).map { Array(plain[$0..<min($0 + Self.mostAsked, plain.count)]) }
+        for q in questions {
+            let folders = q.map(\.inside), unread = CleanupKept.cannotTell("git's answer about the build folders could not be read")
+            func add(_ why: CleanupKept, _ to: (CleanupInside) -> Bool = { _ in true }) {
+                for (at, inside) in q where to(inside) { items[at].keptSoFar.append(why) }
+            }
+            switch await r.git.ask(.ignored(folders), in: top) {
+            case .ok(let d):
+                // About one folder the exit was the answer, and nothing is printed.
+                if folders.count > 1 {
+                    if let yes = CleanupInside.ignored(d, of: folders) { add(.notIgnored) { !yes.contains($0) } } else { add(unread) }
+                }
+            case .no: add(.notIgnored)
+            case .failed(let why): add(.cannotTell(why))
+            }
+            switch await r.git.ask(.tracked(folders), in: top) {
+            case .ok(let d):
+                if let yes = CleanupInside.tracked(d, of: folders) { add(.trackedInside) { yes.contains($0) } } else { add(unread) }
+            case .no: add(.cannotTell("git gave no answer"))
+            case .failed(let why): add(.cannotTell(why))
+            }
+            for (at, _) in q { items[at] = Self.settled(items[at]) }
+        }
+        return items
+    }
+
+    /// What the disk alone says about one place. `ask`: nothing ended the look here, so git is to be asked about this folder.
     /// nil: there is no such folder, so nothing to answer for.
-    private func look(_ at: CleanupPlace, in top: String, _ r: Repository, _ starts: [String], _ known: [String]) async -> CleanupItem? {
+    private func look(_ at: CleanupPlace, in top: String, _ r: Repository, _ starts: [String], _ known: [String])
+        -> (item: CleanupItem, ask: CleanupInside?)? {
         let b = at.build
         guard let folder = at.folder, let inside = CleanupInside(folder.isEmpty ? b.rawValue : folder + "/" + b.rawValue) else {
-            return CleanupItem(kind: .build(b), path: top + "/" + at.shown + "/" + b.rawValue, repository: r.common, keptSoFar: [.unreadableName])
+            return (CleanupItem(kind: .build(b), path: top + "/" + at.shown + "/" + b.rawValue, repository: r.common,
+                                keptSoFar: [.unreadableName]), nil)
         }
         let path = top + "/" + inside.path, beside = (path as NSString).deletingLastPathComponent
         if Self.info(path) == nil, errno == ENOENT || errno == ENOTDIR { return nil }
@@ -346,33 +388,23 @@ struct CleanupFinder: Sendable {
         let p = place(path, r, starts, known)
         item.seen = p.seen
         item.keptSoFar = p.kept
-        if p.end { return item }
+        if p.end { return (item, nil) }
         if folder.split(separator: "/").contains(where: { CleanupBuild(rawValue: String($0)) != nil }) {
             item.keptSoFar.append(.insideBuildFolder)
-            return item
+            return (item, nil)
         }
         let missing = ([beside + "/" + b.manifest] + b.marks.map { path + "/" + $0 }).filter { !Self.isFile($0) }
         guard missing.isEmpty else {
             item.keptSoFar.append(.marksMissing(missing.map { ($0 as NSString).lastPathComponent }))
-            return item
+            return (item, nil)
         }
         // Process passes the path on in decomposed form. Where git's list has the other form (core.precomposeUnicode decides
         // what git makes of it), git answers "ignored, nothing tracked" for a folder that holds tracked files.
         guard inside.path.utf8.allSatisfy({ $0 < 0x80 }) else {
             item.keptSoFar.append(.cannotTell("git may know this folder by another form of its name"))
-            return item
+            return (item, nil)
         }
-        switch await r.git.ask(.ignored(inside), in: top) {
-        case .ok: break
-        case .no: item.keptSoFar.append(.notIgnored)
-        case .failed(let why): item.keptSoFar.append(.cannotTell(why))
-        }
-        switch await r.git.ask(.tracked(inside), in: top) {
-        case .ok(let d): if !d.isEmpty { item.keptSoFar.append(.trackedInside) }
-        case .no: item.keptSoFar.append(.cannotTell("git gave no answer"))
-        case .failed(let why): item.keptSoFar.append(.cannotTell(why))
-        }
-        return Self.settled(item)
+        return (item, inside)
     }
 
     /// Work git has begun here and not ended, by the files it keeps meanwhile. `git worktree`'s own check misses these.
