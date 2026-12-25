@@ -44,6 +44,8 @@ struct WebConsoleLine: Equatable {
     private var vouched = -1
     /// From a commit until the document tells of itself: what comes then can still be of the page before.
     private var isBetween = true
+    /// A timer of ours ran in this document. Without scripts our start script still runs, but no timer and no listener.
+    private var runsScripts = false
     private var site: [String] = []
     /// An agent may use the block and the person does not have the page.
     var isFree: @MainActor () -> Bool = { false }
@@ -75,16 +77,18 @@ struct WebConsoleLine: Equatable {
     func committed() {
         clear()
         commandsEnd()   // the keys were the older document's
-        isBetween = true
+        (isBetween, runsScripts) = (true, false)
     }
 
     /// The main frame's document started, or came back from the history.
     func began(_ origin: WKSecurityOrigin) {
         clear()
         commandsEnd()
-        (site, isBetween) = (Self.site(origin), false)
+        (site, isBetween, runsScripts) = (Self.site(origin), false, false)
         turns(keeps: vouched == turn)
     }
+
+    func scriptsRun() { runsScripts = true }
 
     /// The process ended or the block did.
     func ended() { committed() }
@@ -155,10 +159,10 @@ struct WebConsoleLine: Equatable {
     var commandWait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
 
     /// WebKit is about to get such a key. One that the page did not use comes through the app again, with the time it had, and in
-    /// the same call AppKit can try another in its place (Command-"+" for "="): the page gets neither. A document of which our
-    /// script never told runs no scripts (raw files of a code host come so), so no script can have used the key.
+    /// the same call AppKit can try another in its place (Command-"+" for "="): the page gets neither. A document that runs no
+    /// scripts (raw files of a code host come so) cannot use a key, and would never say so.
     func commandSent(at time: TimeInterval) {
-        if isBack || isBetween { return }
+        if isBack || !runsScripts { return }
         guard time > newestKey else {
             isBack = true
             Task { isBack = false }

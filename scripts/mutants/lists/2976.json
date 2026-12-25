@@ -27,7 +27,7 @@
      "old": "        if commands + unheard == 0 { return goIn(all) }", "new": "        if commands == 0 { return goIn(all) }",
      "expect": "killed", "filter": "WebConsoleTests/testAPageThatWroteItselfAnewAndACommandKey", "note": "the line of a hidden key would be told"},
     {"name": "m9_a_page_without_scripts_is_asked", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
-     "old": "if isBack || isBetween { return }", "new": "if isBack { return }",
+     "old": "if isBack || !runsScripts { return }", "new": "if isBack { return }",
      "expect": "killed", "filter": "WebTakingTests/testACommandKeyOnAPageWithoutScriptsTakesNothing", "note": "Command-C would take a raw file of a code host (QA q2166)"}
   ]
 }

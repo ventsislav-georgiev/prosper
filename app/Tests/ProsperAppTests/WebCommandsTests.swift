@@ -971,12 +971,12 @@ private extension ControlReply {
         _ = try after.ref("After")
     }
 
-    /// The page swallows the event before its own code; it wrote its document anew, so no script of ours hears it; or the
-    /// button is in a frame without scripts. The click worked each time.
+    /// The page swallows the event before its own code, or wrote its document anew (ours listens again, #2976); or the button
+    /// is in a frame without scripts, where no script of ours hears it. The click worked each time.
     func testAClickNoScriptOfOursHearsIsNoError() async throws {
         let button = "<button aria-label=Written onclick=\"parent.CLICKS++\">x</button>"
         let ways: [(String, String, String, Bool?)] = [("swallowed", "addEventListener('mouseup',e=>e.stopImmediatePropagation(),true)", "Go", false),
-                    ("written", "document.open();document.write(`\(button)`);document.close()", "Written", true),
+                    ("written", "document.open();document.write(`\(button)`);document.close()", "Written", false),
                     ("frame", "const f=document.createElement('iframe');f.sandbox='allow-same-origin';f.srcdoc='<button aria-label=Framed>x</button>';box.append(f)", "Framed", nil)]
         for (way, script, name, waits) in ways {
             let (r, view, _) = try await opened(Self.live(""))

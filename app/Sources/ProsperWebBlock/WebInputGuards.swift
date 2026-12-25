@@ -258,7 +258,8 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         });
         if (window === top) {
           tell('document');
-          hear('pageshow', e => { if (e.isTrusted && e.persisted) tell('document'); });
+          setTimeout(() => tell('runs'));
+          hear('pageshow', e => { if (e.isTrusted && e.persisted) { tell('document'); tell('runs'); } });
         }
         const listen = () => { for (const [name, f] of heard) window.addEventListener(name, f, true); };
         listen();
@@ -280,6 +281,7 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         case "document":
             input.documentChanged()
             console?.began(message.frameInfo.securityOrigin)
+        case "runs": console?.scriptsRun()
         case "composing": input.composition(true)
         case "command": console?.commandCame()
         case "unused": console?.commandEnded()
