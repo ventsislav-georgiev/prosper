@@ -181,8 +181,8 @@ enum Drawn {
             ("<input type=checkbox id=b6 style='display:none'><div style='opacity:0'><p><label for=b6>Pin</label></p></div>", []),
             ("<input type=checkbox aria-label=Pin style='opacity:0'><input type=checkbox aria-label=Pin \(forReaders)>", []),
             ("<label><input type=checkbox aria-hidden=true style='opacity:0'>Pin</label>", ["text text=Pin"]),
+            ("<label><input type=file style='display:none'>Upload</label>", ["file 'Upload' value="]),
             // The known gap.
-            ("<label><input type=file style='display:none'>Upload</label>", ["text text=Upload"]),
             ("<label><input style='opacity:0'>Name</label>", ["text text=Name"]),
             ("<label><select style='opacity:0'><option>1</select>Size</label>", ["text text=Size"]),
         ])
@@ -199,6 +199,68 @@ enum Drawn {
             XCTAssertEqual(s.nodes.map(Self.line), wanted, body, line: line)
             XCTAssertFalse(s.truncated, body, line: line)
         }
+    }
+
+    // MARK: an upload field that only its label shows (#2962)
+
+    func testAnUploadFieldThatOnlyItsLabelShows() async throws {
+        let none = "onclick='return false' style='display:none'", icon = "<svg width=24 height=24><path d='M3 3h18v18H3z'/></svg>", one = ["file 'Upload' value="]
+        func hidden(_ style: String, _ label: String = "") -> String { "<label \(label)>Upload<input type=file onclick='return false' style='\(style)'></label>" }
+        try await alone([
+            // The ways to hide it.
+            (hidden("display:none"), one), ("<label>Upload<input type=file onclick='return false' hidden></label>", one), (hidden("visibility:hidden"), one),
+            (hidden("width:0;height:0;padding:0;border:0"), one), (hidden("position:absolute;left:-9999px"), one), (hidden("position:absolute;top:-9999px"), one),
+            (hidden("position:fixed;top:-900px"), one), (hidden("position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)"), one),
+            (hidden("position:absolute;left:300px;opacity:0"), one), ("<label>Upload<span style='display:none'><input type=file onclick='return false'></span></label>", one),
+            (hidden("position:absolute;left:500px;top:0", "style='position:relative;display:inline-block;overflow:hidden'"), one),
+            // The ways to give it a label.
+            ("<input type=file id=z \(none)><p>Before</p><label for=z>Upload</label><p>After</p>", ["text text=Before", "file 'Upload' value=", "text text=After"]),
+            ("<label for=z>Upload</label><input type=file id=z \(none)>", one),
+            ("<input type=file id=z \(none)><label for=z style='display:none;border:1px solid'>Old</label><label for=z>Upload</label>", one),
+            ("<input type=file id=z \(none)><label for=z>One</label> and <label for=z>Two</label>", ["file 'One Two' value=", "text text=and"]),
+            ("<input type=file id=z aria-label=Photo \(none)><label for=z>One</label><p></p><label for=z role=button>Two</label>", ["file 'Photo' text=One value=", "text text=Two"]),
+            ("<label style='display:contents'>Upload<input type=file \(none)></label>", one),
+            // Its name, and what is in the label.
+            ("<label>Upload<input type=file aria-label=Photo \(none)></label>", ["file 'Photo' text=Upload value="]),
+            ("<b id=n1>Photo</b><label>Upload<input type=file aria-labelledby=n1 \(none)></label>", ["text text=Photo", "file 'Photo' text=Upload value="]),
+            ("<label>\(icon)<input type=file aria-label=Photo \(none)></label>", ["file 'Photo' value="]),
+            ("<label>\(icon)<input type=file \(none)></label>", ["file value="]),
+            ("<label style='display:block;width:300px;height:200px'>\(icon)<img alt=Cloud width=9 height=9><h3>Drop files here</h3><p>or click to browse</p><input type=file multiple \(none)></label>",
+             ["file 'Cloud Drop files here or click to browse' value="]),
+            ("<label role=button tabindex=0>Upload<input type=file \(none)></label>", one),
+            ("<label><span role=button tabindex=0>Upload</span><input type=file \(none)></label>", ["file 'Upload' value=", "button 'Upload'"]),
+            ("<label>Upload<input type=file disabled \(none)></label>", ["file 'Upload' value= disabled"]),
+        ])
+    }
+
+    func testWhatIsNoUploadFieldBehindALabel() async throws {
+        let none = "onclick='return false' style='display:none'"
+        try await alone([
+            ("<input type=file aria-label=A \(none)>", []),
+            ("<label style='display:none'>Upload<input type=file></label>", []), ("<label style='visibility:hidden'>Upload<input type=file \(none)></label>", []),
+            ("<label style='opacity:0'>Upload<input type=file \(none)></label>", []), ("<div style='opacity:0'><p><label>Upload<input type=file \(none)></label></p></div>", []),
+            ("<label aria-hidden=true>Upload<input type=file \(none)></label>", []),
+            ("<label style='display:block;height:30px'><input type=file aria-label=A \(none)></label>", []),
+            ("<label>Upload<input type=file aria-hidden=true \(none)></label>", ["text text=Upload"]),
+            // One that can be seen, one over its drawing, and one that is away together with its label: as before.
+            ("<label>Upload<input type=file></label>", ["text text=Upload", "file 'Upload' value="]),
+            ("<label><span style='position:relative;display:inline-block'><span>Upload</span><input type=file style='\(Drawn.over)'></span></label>", ["text text=Upload", "file 'Upload' value="]),
+            ("<div style='position:absolute;left:-600px;width:500px'><label>Upload<input type=file></label></div>", ["text text=Upload", "file 'Upload' value="]),
+            // In a list that scrolls, and beside a part it is not placed in.
+            ("<div style='height:40px;overflow:auto'><label>Upload<p style='height:90px'></p><input type=file></label></div>", ["text text=Upload", "file 'Upload' value="]),
+            ("<label>Upload<span style='display:block;width:5px;height:5px;overflow:hidden'><input type=file style='position:absolute;left:100px;top:100px'></span></label>", ["text text=Upload", "file 'Upload' value="]),
+        ])
+        // Longer than a name can be: nothing of it is lost.
+        let p = try await page("<label>\(String(repeating: "word ", count: 150))end<input type=file \(none)></label>"), s = try await taken(p)
+        XCTAssertEqual(s.nodes.map(\.role), ["file", "text"])
+    }
+
+    func testAnUploadFieldInAFrameAndInAShadowRoot() async throws {
+        let site = WebTestSite(), field = "<label>NAME<input type=file onclick='return false' style='display:none'></label>"
+        site.page("/inner", Self.html(field.replacingOccurrences(of: "NAME", with: "Framed")))
+        let p = try await page("<iframe src=/inner></iframe><div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML=\"\(field.replacingOccurrences(of: "NAME", with: "Shadow"))\"</script>", site: site)
+        let s = try await taken(p)
+        XCTAssertEqual(s.nodes.map(Self.line), ["file 'Framed' value=", "file 'Shadow' value="])
     }
 
     func testAControlThatOnlyItsDrawingShows() async throws {

@@ -17,6 +17,9 @@
 /// #2826: a checkbox or radio that is not shown itself is listed when one of its labels is: that is how most drawn
 /// switches are made, and a click on the label switches it, also when it is display:none.
 ///
+/// #2962: an upload field that nobody can see is one node at the place of its first shown label with a word or a drawing in
+/// it (uploadBy). Not known: a button that opens the field by script, because nothing in the page says so.
+///
 /// #2956: with no label, a checkbox, a radio, a file, date or colour field or a list with opacity 0 is listed when it lies
 /// over a drawing of its own (drawingOf): something close to it in the page is visible, at least half of that is under the
 /// control, and the page gives a click there to the control. Where the view does not show it the page cannot be asked, so
@@ -223,8 +226,11 @@ package enum WebReaderScript {
       const textRect = node => { fn(Range, 'selectNodeContents')(range, node); return fn(Range, 'getBoundingClientRect')(range); };
       // Some places of what is drawn in a label that has no box of its own: display: contents, or an inline one around blocks.
       const piecesOf = label => {
-        const seen = look(label), out = [];
-        if (!seen?.inline || seen.away() || !isReached(label)) return out;
+        const seen = look(label);
+        return !seen?.inline || seen.away() || !isReached(label) ? [] : drawnIn(label);
+      };
+      const drawnIn = label => {
+        const out = [];
         walk(label, {
           done: () => out.length >= 6,
           text: (piece, frame, node) => { if (node) out.push(textRect(node)); },
@@ -324,6 +330,38 @@ package enum WebReaderScript {
         }
         return {box, parts: [found], unseen: new Set(unseen), holder};
       };
+      // MARK: an upload field that only its label shows (#2962)
+
+      const isUpload = el => tag(el) === 'input' && inputType(el) === 'file';
+      // Moved to where nobody gets: before the start of the page, or out of something around it that cuts it off and has no scroll bar.
+      const isOut = el => {
+        const doc = owner(el), w = windowOf(doc), r = rect(el);
+        let position = getComputedStyle(el).position;
+        const isFixed = position === 'fixed', x = r.x + (isFixed ? 0 : w.scrollX), y = r.y + (isFixed ? 0 : w.scrollY);
+        if (y + r.height <= 0 || (getComputedStyle(top(doc)).direction === 'rtl' ? x >= w.innerWidth : x + r.width <= 0)) return true;
+        for (let e = up(el); e && position !== 'fixed' && !['html', 'body'].includes(tag(e)) && !(tag(e) in documents); e = up(e)) {
+          const s = getComputedStyle(e);
+          if (s.display === 'contents' || (position === 'absolute' && s.position === 'static')) continue;   // not what it is placed in
+          position = s.position;
+          if (!/^(hidden|clip)( (hidden|clip))?$/.test(s.overflow)) continue;
+          const both = shared(rect(e), r);
+          if (!(both.width > 0 && both.height > 0)) return true;
+        }
+        return false;
+      };
+      // The shown labels that stand for an upload field nobody can see; the first is its place. [] for one that can be seen, one
+      // over its drawing, and everything else.
+      const uploads = new Map();
+      const uploadBy = el => {
+        if (!isUpload(el)) return [];
+        if (!uploads.has(el)) {
+          const seen = isSeen(el), out = seen && isOut(el);
+          uploads.set(el, (seen && !out) || nearest(el, '[aria-hidden=true]') || drawingOf(el) ? []
+            : shownLabels(el).filter(l => (isDrawing(l) || drawnIn(l).length > 0) && !(out && isOut(l))));
+        }
+        return uploads.get(el);
+      };
+
       // The real box that a part with role=checkbox, radio or switch stands for: the one of the label it is or is in, else the
       // hidden one inside it. Not a button or link: a click on those does not go on to the label.
       const isTwin = e => !['input', 'button', 'a', 'summary'].includes(tag(e)) && ['checkbox', 'radio', 'switch'].includes(role(e));
@@ -505,7 +543,7 @@ package enum WebReaderScript {
 
       const readPage = max => {
         const nodes = [], els = [], said = [], runs = [], focused = active();
-        let size = 0, depth = 0, quiet = 0, run = null, truncated = false;
+        let size = 0, depth = 0, quiet = 0, calm = 0, run = null, truncated = false;   // calm: in the label of an upload field
         const add = (el, node, depth, isRun = false) => {   // isRun: a text in it, not the element itself
           const text = JSON.stringify(node);
           size += text.length;
@@ -541,23 +579,31 @@ package enum WebReaderScript {
             if (run && run.text.length < 3000) run.text += piece;
           },
           enter: (el, seen) => {
-            const name = tag(el), shown = isBox(el) && !isSeen(el, seen) ? shownLabels(el).length > 0 : seen.shown;
-            const real = shown ? realBox(el) : null, own = shown && !(real && isListed(real)) ? role(el) : '', r = quiet && own === 'image' ? '' : own;
+            const name = tag(el), shown = isBox(el) && !isSeen(el, seen) ? shownLabels(el).length > 0 : seen.shown && !(name === 'input' && uploadBy(el).length);
+            // The upload field that this label stands for: listed here when it is the first that does.
+            const control = name === 'label' ? controlOf(el) : null, places = control ? uploadBy(control) : [];
+            const upload = places.includes(el) ? control : null, isPlace = !!upload && places[0] === el, words = upload ? content(el) : null;
+            const real = shown ? realBox(el) : null, own = shown && !(real && isListed(real)) ? role(el) : '';
+            const r = isPlace ? role(upload) : upload || (quiet && own === 'image') || (calm && own === 'heading') ? '' : own;
             if (!seen.inline || r) flush();
             if (name === 'br' && run) run.text += ' ';
-            const token = {block: !seen.inline, listed: false, quiet: false};
+            const token = {block: !seen.inline, listed: false, quiet: false, calm: false};
             if (r) {
-              const {quiet: whole, ...node} = describe(el, r, focused);
+              const {quiet: whole, ...node} = describe(isPlace ? upload : el, r, focused);
+              if (isPlace && !node.label?.includes(words.text)) node.text = words.text || undefined;
               if (stopped && nodes.length < max) { truncated = true; return false; }
-              if (!add(el, node, depth) || name in values || r === 'frame' || r === 'image') return false;
+              if (!add(isPlace ? upload : el, node, depth) || name in values || r === 'frame' || r === 'image') return false;
               token.listed = true;
               token.quiet = whole;
             } else if (name in values) return false;
+            // Its words are told by the field, unless they were cut or the field has a name without them.
+            if (upload) token.calm = token.quiet = words.whole && (isPlace || named(upload, 'file', '').includes(words.text));
             // With or without a box of its own: what is in it is the code, also a heading or a plain editor.
             if (isKeptEditor(el)) return false;
             if (token.block) blocks.push(el);
             if (token.listed) depth++;
             if (token.quiet) quiet++;
+            if (token.calm) calm++;
             return token;
           },
           leave: (el, seen, token) => {
@@ -565,6 +611,7 @@ package enum WebReaderScript {
             if (token.block) blocks.pop();
             if (token.listed) depth--;
             if (token.quiet) quiet--;
+            if (token.calm) calm--;
           },
         });
         if (!truncated) flush();
@@ -747,7 +794,7 @@ package enum WebReaderScript {
         const points = [...(role(el) ? [...middles, ...text] : [...text, ...middles]), ...spots.map(s => [inBox, ...s])];
         const found = (x, y) => {
           const v = visualViewport, k = v.scale;
-          return {state: 'found', kind: panel(hit(x, y)) ?? kind(asked), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
+          return {state: 'found', kind: isUpload(asked) ? 'file' : panel(hit(x, y)) ?? kind(asked), x: (box.x - v.offsetLeft) * k, y: (box.y - v.offsetTop) * k, width: box.width * k, height: box.height * k,
             pointX: (x - v.offsetLeft) * k, pointY: (y - v.offsetTop) * k};
         };
         // A label and its control: a click on one is a click on the other. Not for a list or a slider: a label only focuses those.
@@ -760,6 +807,8 @@ package enum WebReaderScript {
             const way = chain(there), between = way.slice(0, way.indexOf(el));
             const inner = between.find(e => isControl(e) && !same(e) && !(asked !== el && realBox(e) === asked)) ?? (asked === el ? null : between.find(stops)), clickable = between.find(isClickable);
             if (!inner && !clickable) return found(x, y);
+            // The label of an upload field is only shown to the person, never clicked: a part of it will do.
+            if (asked !== el && isUpload(asked)) { second ??= [x, y]; continue; }
             // A click on something clickable inside a link or button still does what the link or button does, and wrappers
             // like that are common. A mere clickable has no action of its own to count on: the inner one may be another.
             if (!inner && isControl(el)) second ??= [x, y];
@@ -1337,7 +1386,7 @@ package enum WebReaderScript {
         const own = within(el).length, b = toTop(el, rect(el));
         if (around.slice(own).some(turns)) return null;
         if (!isBox(el) && !isField(el) && !(b.x < innerWidth && b.y < innerHeight && b.x + b.width > 0 && b.y + b.height > 0)) return null;
-        const by = isBox(el) && !isSeen(el) ? shownLabels(el) : [];
+        const by = isBox(el) && !isSeen(el) ? shownLabels(el) : uploadBy(el);
         for (const e of by.length ? by : [el]) { const p = probe(e, chain(e), el); if (p.state === 'found') return p; }
         return null;
       };
@@ -1400,7 +1449,8 @@ package enum WebReaderScript {
         return place;
       };
       const drawnBy = isBox(el) && !isSeen(el) ? shownLabels(el) : [];
-      let place = find(drawnBy.length ? drawnBy : [el]);
+      const places = drawnBy.length ? drawnBy : uploadBy(el);
+      let place = find(places.length ? places : [el]);
       // One that has a box, but where nobody can get to: far left of the page, or cut off by what is around it.
       if (place.state === 'hidden' && isBox(el) && !drawnBy.length) place = find(shownLabels(el));
       if (hold && place.state === 'found') keepPick(el, hold);   // #2840

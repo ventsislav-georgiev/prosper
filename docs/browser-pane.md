@@ -161,6 +161,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 
 - 12 pages are open at once, in all sessions together. When all places are taken, a new page takes the place of the oldest page whose session has ended. If there is none, `web.open` answers `busy`.
 - Claude cannot click lists, file fields, colour fields and date fields, because they would open a menu or a panel on your screen. It sets a list, a date, a time or a colour without opening anything (`web.choose`), and asks you to choose a file.
+- An upload field that is hidden behind its label is one `file` node in a snapshot, with the place of the label: Claude can show you where to press. When a button opens the file question by script and the field has no label, a snapshot does not say so. A click of Claude on such a button gives the page no file.
 - A frame that cannot be read counts as such a list: Claude cannot click in it or send keys to it.
 - Sites whose address is on a private network do not open, also when this Mac reaches them through a VPN.
 - When very many parts of pages load at the same moment, some can get no place in Prosper's proxy within 15 seconds and are then missing. `web.open` and `web.snapshot` say `"incomplete": true`: open the page again.

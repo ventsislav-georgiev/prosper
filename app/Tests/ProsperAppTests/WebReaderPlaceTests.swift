@@ -366,6 +366,57 @@ import XCTest
         XCTAssertEqual(covered, .covered(role: "dialog", label: "Over"))
     }
 
+    /// #2962. The page zoom, a page from right to left, a frame that is scaled, and a label below the view.
+    func testThePlaceOfAnUploadFieldIsItsLabel() async throws {
+        let site = WebTestSite(), none = "display:none", at = "style='position:absolute;left:50px;top:40px;width:100px;height:30px'"
+        func field(_ style: String, _ inside: String = "Upload") -> String { "<label \(at)>\(inside)<input type=file onclick='return false' style='\(style)'></label>" }
+        site.page("/inner", Self.html(field(none)))
+        let p = try await page("<div id=root></div>", site: site), whole = CGRect(x: 50, y: 40, width: 100, height: 30)
+        func place(_ body: String, waits: Bool = false, line: UInt = #line) async throws -> (rect: CGRect, point: CGPoint, kind: WebElementKind) {
+            await run(p, "root.innerHTML=`\(body)`")
+            if waits {
+                let loaded = await until { await self.js(p.view, "!!root.querySelector('iframe').contentDocument.querySelector('label')") == "true" }
+                XCTAssertTrue(loaded, line: line)
+            }
+            let s = try await taken(p), files = s.nodes.filter { $0.role == "file" }
+            XCTAssertEqual(files.count, 1, "\(body) \(s)", line: line)
+            let place = try found(await p.reader.locate(XCTUnwrap(files.first?.ref)), line: line)
+            XCTAssertEqual(place.kind, .file, body, line: line)
+            XCTAssertTrue(place.rect.contains(place.point), "\(body) \(place)", line: line)
+            return place
+        }
+        let part = "<span role=button tabindex=0 style='display:block;width:100px;height:30px'>Upload</span>"
+        for body in [field(none), field("visibility:hidden"), field("position:absolute;left:-9999px"), field(none, part),
+                     "<input type=file id=z style='\(none)'><label for=z style='\(none)'>Old</label><label for=z \(at)>One</label><label for=z>Two</label>"] {
+            let there = try await place(body)
+            XCTAssertEqual(there.rect, whole, body)
+        }
+        // The number on a picture of the page is there too.
+        let s = try await taken(p), number = try XCTUnwrap(s.nodes.firstIndex { $0.role == "file" }) + 1
+        guard case .success(let places) = await p.reader.places(marks: p.reader.newest) else { return XCTFail("no places") }
+        XCTAssertEqual(places.marks.filter { $0.number == number }.map(\.rect), [whole])
+
+        await run(p, "document.documentElement.dir='rtl'")
+        var there = try await place(field("position:absolute;right:-9999px"))
+        XCTAssertEqual(there.rect, whole)
+        await run(p, "document.documentElement.dir='ltr'")
+        there = try await place("<iframe src=/inner style='position:absolute;left:10px;top:20px;width:300px;height:200px;border:0;transform-origin:0 0;transform:scale(.5)'></iframe>", waits: true)
+        XCTAssertEqual(there.rect, CGRect(x: 35, y: 40, width: 50, height: 15))
+        there = try await place("<div style='height:3000px'></div><label style='display:block;width:100px;height:30px'>Upload<input type=file style='\(none)'></label>")
+        XCTAssertEqual(there.rect.size, whole.size)
+        await run(p, "scrollTo(0,0);root.innerHTML=''")
+        p.view.pageZoom = 2
+        let zoomed = await until { await self.js(p.view, "innerWidth") == "400" }
+        XCTAssertTrue(zoomed)
+        there = try await place(field(none))
+        XCTAssertEqual(there.rect, CGRect(x: 100, y: 80, width: 200, height: 60))
+
+        let last = try await taken(p), file = try XCTUnwrap(last.nodes.first { $0.role == "file" }?.ref)
+        await run(p, "document.body.append(Object.assign(document.createElement('div'),{role:'dialog',ariaLabel:'Over',style:'position:fixed;inset:0;background:#fff'}))")
+        let covered = await p.reader.locate(file)
+        XCTAssertEqual(covered, .covered(role: "dialog", label: "Over"))
+    }
+
     func testTheRectOfADrawnBoxIsItsLabelsBox() async throws {
         let site = WebTestSite()
         site.page("/inner", Self.html("<input type=checkbox id=i style='display:none'><label for=i style='position:absolute;left:50px;top:40px;width:100px;height:30px'>Wifi</label>"))

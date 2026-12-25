@@ -1,0 +1,30 @@
+{
+  "entry": 2962,
+  "filter": "WebReaderSnapshotTests/testAnUploadFieldThatOnlyItsLabelShows",
+  "mutants": [
+    {"name": "m1_a_click_on_the_label_reaches_the_page", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (['select', 'picker', 'file'].includes(k) &&", "new": "if (['select', 'picker'].includes(k) &&",
+     "expect": "killed", "filter": "WebChoosingTests/testNoClickOnTheLabelOfAnUploadFieldAsksForAFile", "note": "a part of the label would open the file question; the row answers it with no file"},
+    {"name": "m2_a_hidden_label_counts_as_shown", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "            : shownLabels(el).filter(l => (", "new": "            : [...labels.input(el)].filter(l => (",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAnUploadFieldThatOnlyItsLabelShows", "note": "the place would be the label nobody sees"},
+    {"name": "m3_the_words_are_listed_twice", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "if (upload) token.calm = token.quiet = words.whole &&", "new": "if (upload) token.calm = token.quiet = false &&",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAnUploadFieldThatOnlyItsLabelShows", "note": "a text beside the field"},
+    {"name": "m4_one_moved_away_counts_as_seen", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "out = seen && isOut(el);", "new": "out = false;",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAnUploadFieldThatOnlyItsLabelShows", "note": "left: -9999px"},
+    {"name": "m5_a_label_with_nothing_in_it_will_do", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "(isDrawing(l) || drawnIn(l).length > 0) && ", "new": "",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testWhatIsNoUploadFieldBehindALabel", "note": "a place with nothing to press"},
+    {"name": "m6_words_that_the_name_lacks_are_lost", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "(isPlace || named(upload, 'file', '').includes(words.text))", "new": "true",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAnUploadFieldThatOnlyItsLabelShows", "note": "the second label of a field with aria-label"},
+    {"name": "m7_a_button_in_the_label_hides_the_place", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "            if (asked !== el && isUpload(asked)) { second ??= [x, y]; continue; }\n", "new": "",
+     "expect": "killed", "filter": "WebReaderPlaceTests/testThePlaceOfAnUploadFieldIsItsLabel", "note": "web.point would say covered"},
+    {"name": "m8_the_number_on_a_picture_is_missing", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "shownLabels(el) : uploadBy(el);", "new": "shownLabels(el) : [];",
+     "expect": "killed", "filter": "WebReaderPlaceTests/testThePlaceOfAnUploadFieldIsItsLabel", "note": "web.screenshot"}
+  ]
+}

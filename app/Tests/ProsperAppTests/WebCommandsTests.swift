@@ -1165,6 +1165,16 @@ private extension ControlReply {
         }
     }
 
+    /// #2962: the name of the file beside the button is the only news.
+    func testAFileNameBesideAnUploadLabelIsNews() async throws {
+        let (r, _, seen) = try await opened(Self.live("fn.textContent='a.txt'", "<label>Upload<input type=file onclick='return false' style='display:none'></label><span id=fn></span>"))
+        XCTAssertFalse(try seen.ref("Upload").isEmpty)
+        let done = try await r.send("web.click", ["ref": seen.ref("Go")])
+        assertDone(done)
+        XCTAssertEqual(done.told("added").map { $0["text"] }, [.string("a.txt")], "\(done)")
+        XCTAssertEqual([done.told("changed").count, done.gone.count], [0, 0], "\(done)")
+    }
+
     // MARK: a page whose snapshot was cut (#2953)
 
     func testChangesOnAPageWhoseSnapshotWasCut() async throws {

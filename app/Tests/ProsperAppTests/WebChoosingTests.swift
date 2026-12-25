@@ -70,6 +70,16 @@ private extension ControlReply {
     var stop: [String: ControlJSON] { if case .object(let o)? = self["stopped"] { o } else { [:] } }
 }
 
+/// Answers WebKit's question for a file as WebBlock does, with none, and counts it. No panel is made.
+@MainActor private final class FileQuestions: NSObject, WKUIDelegate {
+    private(set) var asked = 0
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        asked += 1
+        completionHandler(nil)
+    }
+}
+
 /// #2955: web.choose. No row clicks a list, a date or a colour, and nothing here is on a screen.
 @MainActor final class WebChoosingTests: WebBlockTestCase {
     /// Hears every event of the page that a choice could cause, with its element and "!" when it is not a trusted one.
@@ -180,6 +190,56 @@ private extension ControlReply {
         await has(view, "picked(s)+LOG.filter(l=>/click|down/.test(l)).length", "S0")
         assertDone(try await r.send("web.choose", ["ref": seen.ref("Size"), "options": ["M"]]))
         await has(view, "picked(s)", "M")
+    }
+
+    /// #2962: no click of the agent gets to an upload field over its label, whether the field can be seen or not. The field itself
+    /// refuses nothing here, so WebKit would ask; `FileQuestions` counts that and answers with no file.
+    func testNoClickOnTheLabelOfAnUploadFieldAsksForAFile() async throws {
+        let none = "style='display:none'", icon = "<svg width=24 height=24><path d='M3 3h18v18H3z'/></svg>"
+        let (r, view, seen) = try await opened("""
+        <!doctype html><meta charset=utf-8><title>files</title><style>label,p{display:block;margin:4px 0;width:300px;height:26px}</style>
+        <label id=l1>Plain<input type=file id=f1 \(none)></label>
+        <label id=l2>Visible <input type=file id=f2></label>
+        <label id=l3 role=button tabindex=0 aria-label=Pressed>Pressed<input type=file id=f3 aria-label=Third></label>
+        <label id=l4><span id=s4 role=button tabindex=0>Inner</span><input type=file id=f4 aria-label=Fourth \(none)></label>
+        <label id=l5><span id=s5 role=button tabindex=0 aria-label=Icon>\(icon)</span><input type=file id=f5 aria-label=Fifth \(none)></label>
+        <input type=file id=f6 aria-label=Sixth \(none)><label id=l6 for=f6>One</label><label id=l7 for=f6>Two</label>
+        <label id=l8>Off<input type=file id=f8 disabled \(none)></label>
+        <label id=l9 for=f9><button id=real>Real</button><input type=file id=f9 aria-label=Ninth \(none)></label>
+        \(Self.hears)
+        """)
+        let questions = FileQuestions()
+        view.uiDelegate = questions
+        func text(_ words: String) throws -> String {
+            guard case .string(let ref)? = seen.objects("nodes").first(where: { $0["role"] == .string("text") && $0["text"] == .string(words) })?["ref"] else {
+                XCTFail("no text \(words) in \(seen)")
+                return "none"
+            }
+            return ref
+        }
+        let refs = try ["Plain", "Visible", "Pressed", "Third", "Inner", "Fourth", "Icon", "Fifth", "Sixth", "Off", "Ninth"].map { ($0, seen.ref($0)) } + ["Visible", "Two"].map { ($0, try text($0)) }
+        for (name, ref) in refs {
+            let one = try await r.send("web.click", ["ref": ref])
+            assertRefused(one, "invalid", "ask the person to choose")
+            let several = try await r.send("web.steps", ["steps": [["click": ref]]])
+            XCTAssertTrue(several.code == "invalid" || several.stop["code"] == .string("invalid"), "\(name) \(several)")
+            assertRefused(try await r.send("web.choose", ["ref": ref, "value": "x"]), "invalid")
+        }
+        let heard = "LOG.filter(l=>/click|down|up/.test(l)).join()"
+        await has(view, heard, "")
+        // To show the person where to press works, and the page hears nothing of it.
+        assertDone(try await r.send("web.point", ["ref": seen.ref("Plain"), "note": "Press this"]))
+        let place = await r.commands.pointingPlace(of: r.id), label = await js(view, "(b=>[b.left,b.top,b.width,b.height].join())(l1.getBoundingClientRect())")
+        XCTAssertEqual(place.map { [$0.minX, $0.minY, $0.width, $0.height].map { String(Int($0)) }.joined(separator: ",") }, label)
+        await has(view, heard, "")
+        // WebKit passes no click on from a real button in the label, so that one is a button like any other.
+        assertDone(try await r.send("web.click", ["ref": seen.ref("Real")]))
+        await has(view, "LOG.filter(l=>/click/.test(l)).join()", "click@real")
+        XCTAssertEqual(questions.asked, 0)
+        // The count counts.
+        _ = await js(view, "f1.click()")
+        let asked = await until { questions.asked == 1 }
+        XCTAssertTrue(asked)
     }
 
     func testWhatAListRefusesChangesNothing() async throws {

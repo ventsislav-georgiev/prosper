@@ -40,6 +40,8 @@ tag from the now-released section and put it on the new top draft.
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
 - Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and
   a page that is the answer to a form is not sent twice. (#2958)
+- Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
+  press. It still never opens the file question itself. (#2962)
 - New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
   Agent Sessions sidebar. When you press Look, it lists the work copies and build folders that agent sessions left behind on
   this Mac, how big they are, and why each looks unused or is still needed. It only reads and removes nothing. It needs Agent
