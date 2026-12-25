@@ -6,17 +6,18 @@
 # releases do not wait ~35 min for the slow rows, and the repo is public so the
 # runner minutes are free.
 #
-# Shards (#2283): a matrix of 2 jobs, planned as test.yml plans its 5 (see its header:
+# Shards (#2283, #2979): a matrix of 3 jobs, planned as test.yml plans its own (see its header:
 # scripts/ci/test_shards.py, `plan --check`, the -XCTest selectors), but from the heavy
 # suite's own timings, scripts/ci/heavy-timings.json and heavy-method-timings.json: the
 # fast files weigh the heavy-only rows at 0 (AgentSwitchDiagTests 330 s, AgentPanePerfTests
 # 318 s), and a plan from them gave run 46774105993's tests 1121 s + 1747 s. The serial
-# Test step took 57m37s of its 60 (run 46774105993: build 560 s, tests 2871 s); the heavy
-# plan predicts 1434 s per shard. Each shard pays its own build (the tree restored here
-# compiles in full, ~9.5 min); 2 shards keep 3 of the account's 5 concurrent macOS jobs
-# free for test.yml at the 01:30 UTC cron, where 3 shards would save ~8 min of a night run.
+# Test step took 57m37s of its 60 (run 46774105993: build 560 s, tests 2871 s). Two shards
+# ran into their 45 minutes when the suite had grown to 5488 s (run 51750319085, #2979); the
+# plan for three predicts 1830 s per shard. Each shard pays its own build (the tree restored
+# here compiles in full, ~9.5 min); 3 shards leave 2 of the account's 5 concurrent macOS jobs
+# free for test.yml at the 01:30 UTC cron.
 # Regenerate both timing files after a big test-time shift, from a green heavy run's job
-# log (both shards' logs concatenated):
+# log (all shards' logs concatenated):
 #   python3 -I -B scripts/ci/test_shards.py timings job.log \
 #     --out scripts/ci/heavy-timings.json --tests-out scripts/ci/heavy-method-timings.json
 #
@@ -70,15 +71,15 @@ jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
     # Above the step limits' sum, so a run at every step limit still reaches Summary and the save:
-    # Build 25 + Plan 5 + Test 45 + setup and cache restore ~2 + shard 1's bun (5) and cache save
-    # (~3) = ~85 (QA v1071 INFO 1). Expected: build ~9.5 min (560 s in run 46774105993), tests
-    # ~24 min per shard (1434 s planned).
-    timeout-minutes: 90
+    # Build 25 + Plan 5 + Test 60 + setup and cache restore ~2 + shard 1's bun (5) and cache save
+    # (~3) = ~100 (QA v1071 INFO 1). Expected: build ~9.5 min (560 s in run 46774105993), tests
+    # ~31 min per shard (1830 s planned).
+    timeout-minutes: 105
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
       matrix:
-        shard: [1, 2] # strategy.job-total is the shard count; add a number to add a shard
+        shard: [1, 2, 3] # strategy.job-total is the shard count; add a number to add a shard
     name: test (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     steps:
       - name: Checkout
@@ -174,8 +175,8 @@ jobs:
         working-directory: app
         # Shorter than the job so a hung suite still reaches Summary with the log
         # (run 3 sat 52 min in one test and the job limit left nothing behind).
-        # Tests only (the build is its own step): ~24 min planned per shard.
-        timeout-minutes: 45
+        # Tests only (the build is its own step): ~31 min planned per shard.
+        timeout-minutes: 60
         env:
           # Line-buffered xctest output through the tee pipe, so the last test
           # that started is in the log when the step is killed.
@@ -228,8 +229,8 @@ jobs:
       - name: Save debug build tree
         # Red runs save (the tree is complete), cancelled ones never do: a cancel
         # mid-build would freeze a partial tree under the real key, and every
-        # later run is then an exact hit that skips its own save. Shard 1 only: both
-        # trees are the same build, and two saves would race for one key.
+        # later run is then an exact hit that skips its own save. Shard 1 only: all
+        # trees are the same build, and their saves would race for one key.
         # Only when nothing at all was restored (#2841): test.yml keeps just two of these trees, and one more
         # from every night would push the release tree out of the repo's 10 GB again.
         if: ${{ !cancelled() && matrix.shard == 1 && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-matched-key == '' && steps.build.outcome != 'skipped' }}
