@@ -118,7 +118,7 @@ enum CleanupWords {
         case .ownRefs(let n): "Git keeps names that only this work copy has: \(names(n))."
         case .answersFor(let other): "Its git settings point to another folder: \(path(other))."
         case .holdsRepository(let inside): "Another repository or work copy is inside it: \(path(inside))."
-        case .holdsItem(let inside): "A build folder is still inside it: \(path(inside))."
+        case .holdsItem(let inside): "A build folder is still inside it: \(path(inside)). When that goes, this folder counts as changed and has to be quiet for another \(quietDays) days."
         case .submodules(let n): "Other repositories are part of it: \(names(n))."
         case .changed(let n): "It has changes that are not committed: \(names(n))."
         case .untracked(let n): "It has files that were never added to git: \(names(n))."
