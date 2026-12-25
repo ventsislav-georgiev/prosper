@@ -18,7 +18,7 @@
      "old": "        map?.setShown(v)", "new": "        map?.setShown(true)",
      "expect": "killed", "filter": "AgentMapOpenTests/testHiddenItStopsAndSeenAgainItReads", "note": "a hidden map would go on reading"},
     {"name": "m6_a_held_return_reaches_the_terminal", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-     "old": "            if m.map == nil, [36, 76, 53].contains(event.keyCode) { heldConfirmKey = event.keyCode }", "new": "",
+     "old": "        defer { if !m.covered { heldConfirmKey = event.keyCode } }\n", "new": "",
      "expect": "killed", "filter": "AgentMapOpenTests/testArrowsReturnAndEscapeThroughTheWindow", "note": "the key that closed the map would be typed"},
     {"name": "m7_the_landing_time_holds_the_drops", "file": "app/Sources/ProsperApp/AgentWindow/AgentMapModel.swift",
      "old": "drops.take(useByKey, now: asked ?? now())", "new": "drops.take(useByKey, now: now())",

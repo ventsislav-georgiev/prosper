@@ -752,6 +752,82 @@ final class AgentStatsTests: XCTestCase {
                          characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
     }
 
+    static func again(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], _ type: NSEvent.EventType = .keyDown) -> NSEvent {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: chars, charactersIgnoringModifiers: chars, isARepeat: type == .keyDown, keyCode: code)!
+    }
+
+    /// #2969: Command-[ closes what `open` opened; held on, it moves no pane focus and types nothing, by either way a key comes,
+    /// also when Command is let go first. No keyUp comes for it, so a new press works at once, and so do its repeats.
+    static func checkHeldCommandBracket(_ win: AgentsNSWindow, _ m: AgentWindowModel, _ owner: KeysRecorder, _ open: () -> Void,
+                                        line: UInt = #line) {
+        let a = Pane(id: UUID(), target: nil), b = Pane(id: UUID(), target: nil)
+        m.adopt(PaneLayout(id: UUID(), name: nil, tree: .split(.columns, ratio: 0.5, .leaf(a), .leaf(b)), focused: b.id, zoomed: nil))
+        m.keyFocus = .pane
+        func close() {
+            XCTAssertTrue(win.makeFirstResponder(owner), line: line)
+            open()
+            XCTAssertTrue(m.covered, "open", line: line)
+            XCTAssertTrue(win.performKeyEquivalent(with: key(33, "[", .command)), line: line)
+            XCTAssertFalse(m.covered, "Command-[ closes", line: line)
+            XCTAssertTrue(win.firstResponder === owner, "the keys are back", line: line)
+        }
+        close()
+        for _ in 0..<3 { XCTAssertTrue(win.performKeyEquivalent(with: again(33, "[", .command)), "a repeat is taken", line: line) }
+        win.sendEvent(again(33, "[", .command))
+        XCTAssertTrue(win.lastPerformed == nil, "the repeats run no pane key", line: line)
+        XCTAssertEqual(m.layout.focused, b.id, "the pane focus stays", line: line)
+        win.sendEvent(again(33, "["))
+        XCTAssertEqual(owner.keys, [], "Command let go first: the rest of the hold types nothing", line: line)
+        XCTAssertTrue(win.performKeyEquivalent(with: key(33, "[", .command)), line: line)
+        XCTAssertEqual(m.layout.focused, a.id, "pressed anew, with no keyUp before: the previous pane", line: line)
+        XCTAssertTrue(win.performKeyEquivalent(with: again(33, "[", .command)), line: line)
+        XCTAssertEqual(m.layout.focused, b.id, "and its repeats go on, as before", line: line)
+        close()
+        win.sendEvent(key(33, "["))
+        win.sendEvent(again(33, "["))
+        XCTAssertEqual(owner.keys, [33, 33], "a plain [ pressed and held next is typed", line: line)
+        close()
+        win.sendEvent(again(33, "[", [], .keyUp))
+        XCTAssertTrue(win.heldConfirmKey == nil, "Command let go first: a keyUp comes, and ends the hold", line: line)
+    }
+
+    /// #2969: Escape and Command-[ held on after they closed Stats do nothing more; Escape held from a group's level stops there too.
+    func testAKeyHeldOnAfterItClosedStatsDoesNothingMore() {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([w.session("api", .idle)]))
+        m.setVisible(true)
+        defer { m.close() }
+        m.statsBins = { [] }
+        m.statsAXPost = { _, _ in }
+        let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+                                 backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil; win.close() }
+        win.model = m
+        let content = NSView(), owner = KeysRecorder(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        content.addSubview(owner)
+        win.contentView = content
+        m.statsKeysWindow = { [weak win] in win }
+        XCTAssertTrue(win.makeFirstResponder(owner))
+        m.openStats(.group(.named("Alpha")))
+        win.sendEvent(Self.key(53, "\u{1b}"))
+        XCTAssertEqual(m.stats?.level, .overview, "one level back")
+        XCTAssertTrue(win.heldConfirmKey == nil, "still open: nothing is held")
+        win.sendEvent(Self.again(53, "\u{1b}"))
+        XCTAssertTrue(m.stats == nil, "held on: closed")
+        XCTAssertTrue(win.firstResponder === owner)
+        win.sendEvent(Self.again(53, "\u{1b}"))
+        XCTAssertTrue(win.performKeyEquivalent(with: Self.again(53, "\u{1b}")))
+        XCTAssertEqual(owner.keys, [], "Escape held on does not reach who has the keys now")
+        win.sendEvent(Self.again(53, "\u{1b}", [], .keyUp))
+        win.sendEvent(Self.key(53, "\u{1b}"))
+        XCTAssertEqual(owner.keys, [53], "let go and pressed again it does")
+        owner.keys = []
+        Self.checkHeldCommandBracket(win, m, owner) { m.openStats() }
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
     /// #2326 (QA v1099 INFO-1): under Stats, Tab and Shift-Tab move the key view among its controls and Space reaches the
     /// focused one (sendEvent, called directly, never shown); any other plain key is dropped, a hidden terminal (or a view
     /// inside one) gets no key at all, and a Tab that would land in it leaves the keys with nobody.

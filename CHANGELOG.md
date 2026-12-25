@@ -56,6 +56,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
 - Extensions: a program an extension starts is no longer ended early when it closes its output before it is done. It gets the
   rest of its time. (#2964)
+- Agent Sessions: holding Command-[ to close Stats, the agents map or "Unused folders" no longer goes on to move the focus
+  between the panes behind it, and an Escape held after it closed Stats no longer reaches the terminal. (#2969)
 
 ## v2.211.0
 

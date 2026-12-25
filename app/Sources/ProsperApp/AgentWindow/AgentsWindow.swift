@@ -404,6 +404,8 @@ final class AgentsNSWindow: NSWindow {
     /// (they would go into the terminal and submit its prompt) until its keyUp, a resign key, or the end of the window.
     /// #2264 n1: also the Backspace (51), Forward Delete (117), Return or keypad Enter that ran a History card key (`.card`),
     /// so a held key removes or resumes once and its repeats reach nothing (not the next card, not the terminal).
+    /// #2969: also the key that closed Stats, the agents map or the cleanup page. macOS sends no keyUp for a key let go under Command,
+    /// so a new press of the held key ends the hold too.
     var heldConfirmKey: UInt16?
     /// #1925: the window's minimum content size, AgentsWindow's alone. On its update pass the hosting controller writes
     /// contentMinSize (SwiftUI's own minimum by default, zero with no sizing options; probed offscreen), so any other
@@ -763,22 +765,20 @@ final class AgentsNSWindow: NSWindow {
     /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
     /// #2905: the agents map's keys (AgentMapKey) while that is open.
     @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
+        // The key closed Stats, the map or the page: its repeats, while still held, are not for what has the keys now. #2969: Command-[ too.
+        defer { if !m.covered { heldConfirmKey = event.keyCode } }
         if m.cleanup != nil {   // #2965: only what closes it; the rest is for the page's own controls
             guard event.type == .keyDown,
                   AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) == .back
             else { return false }
             m.closeCleanup()
-            if event.keyCode == 53 { heldConfirmKey = event.keyCode }   // as for the map, below
             return true
         }
         if m.map != nil {
             guard event.type == .keyDown,
                   let k = AgentMapKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
             else { return false }
-            let done = m.mapKey(k)
-            // Return or Escape closed it: the key's repeats, while still held, are not for the terminal that has the keys now.
-            if m.map == nil, [36, 76, 53].contains(event.keyCode) { heldConfirmKey = event.keyCode }
-            return done
+            return m.mapKey(k)
         }
         guard event.type == .keyDown,
               let k = AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
@@ -1351,6 +1351,7 @@ final class AgentsNSWindow: NSWindow {
     @MainActor func takesConfirmKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
         if event.type == .keyUp { if event.keyCode == heldConfirmKey { heldConfirmKey = nil }; return false }
         if event.type == .keyDown, event.isARepeat, event.keyCode == heldConfirmKey { return true }
+        if event.type == .keyDown, event.keyCode == heldConfirmKey { heldConfirmKey = nil }   // #2969: pressed anew
         guard Self.confirmKey(event, m, responder: firstResponder) else { return false }
         heldConfirmKey = event.keyCode   // confirmKey answers only 36, 76 and 53
         return true

@@ -1,0 +1,18 @@
+{
+  "entry": 2969,
+  "filter": "AgentStatsTests/testAKeyHeldOnAfterItClosedStatsDoesNothingMore|AgentMapOpenTests/testCommandBracketHeldOnAfterItClosedTheMapDoesNothingMore|AgentCleanupOpenTests/testCommandBracketHeldOnAfterItClosedThePageDoesNothingMore",
+  "mutants": [
+    {"name": "h1_the_closing_key_is_not_held", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "        defer { if !m.covered { heldConfirmKey = event.keyCode } }\n", "new": "",
+     "expect": "killed", "note": "a held Command-[ would move the pane focus"},
+    {"name": "h2_command_is_not_held", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "defer { if !m.covered { heldConfirmKey = event.keyCode } }", "new": "defer { if !m.covered, !event.modifierFlags.contains(.command) { heldConfirmKey = event.keyCode } }",
+     "expect": "killed", "note": "the fault as it was"},
+    {"name": "h3_held_while_still_open", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "defer { if !m.covered { heldConfirmKey = event.keyCode } }", "new": "defer { heldConfirmKey = event.keyCode }",
+     "expect": "killed", "filter": "AgentStatsTests/testAKeyHeldOnAfterItClosedStatsDoesNothingMore", "note": "a held arrow would move once in Stats and stop"},
+    {"name": "h4_a_new_press_does_not_end_the_hold", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "        if event.type == .keyDown, event.keyCode == heldConfirmKey { heldConfirmKey = nil }   // #2969: pressed anew\n", "new": "",
+     "expect": "killed", "note": "no keyUp comes under Command: the next held press would do its first step only"}
+  ]
+}

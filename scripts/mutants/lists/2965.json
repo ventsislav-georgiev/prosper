@@ -18,7 +18,7 @@
      "old": "let c = cleanup { cleanup = nil; c.stop() }", "new": "cleanup != nil { cleanup = nil }",
      "expect": "killed", "filter": "AgentCleanupOpenTests/testEachWayOfClosingEndsALook", "note": "the kept model would go on looking behind the panes"},
     {"name": "c6_a_held_escape_goes_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-     "old": "            if event.keyCode == 53 { heldConfirmKey = event.keyCode }   // as for the map, below\n", "new": "",
+     "old": "        defer { if !m.covered { heldConfirmKey = event.keyCode } }\n", "new": "",
      "expect": "killed", "filter": "AgentCleanupOpenTests/testEscapeAndCommandBracketCloseAndAHeldEscapeStopsThere", "note": "the key that closed the page would interrupt the agent under it"},
     {"name": "c7_a_double_click_stops_its_look", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
      "old": "if state == .notLooked || !Self.isSecondClick(Self.event()) { ask.action() }", "new": "ask.action()",
