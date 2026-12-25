@@ -247,7 +247,8 @@ private extension ControlReply {
             ("pw.focus();pw.select()", "a password"), ("pw.setSelectionRange(1,1)", "not even that nothing of it is selected"),
             ("card.focus();card.select()", "a card"),
             ("shown.focus();shown.select()", "a password in plain text"),
-            ("mark(dots)", "drawn as dots"), ("mark(document.getElementById('in'))", "a code in an editor"),
+            // The field before would keep the focus here, and be the secret itself.
+            ("document.activeElement?.blur();mark(dots)", "drawn as dots"), ("document.activeElement?.blur();mark(document.getElementById('in'))", "a code in an editor"),
             ("const n=R.getElementById('pw');n.focus();n.select()", "in a closed root"),
         ] {
             try await run(r, id, script)
@@ -515,7 +516,8 @@ private extension ControlReply {
         try await run(r, id, "mark(p)")
         let kept = try await pick(r, id), unsent = try await pick(r, id)
         r.commands.offer(kept)
-        for _ in 0..<10 { _ = try await pick(r, id) }
+        var last = unsent
+        for _ in 0..<10 { last = try await pick(r, id) }
         let old = try await r.send("web.click", ["block": id, "ref": greet])
         XCTAssertEqual(old["done"], .bool(true), "\(old)")
         let ref = try XCTUnwrap(kept.ref), hidden = try XCTUnwrap(unsent.ref)
@@ -525,6 +527,8 @@ private extension ControlReply {
         XCTAssertTrue(clicked)
         let not = try await r.send("web.click", ["block": id, "ref": hidden])
         XCTAssertEqual(not.code, "conflict", "one the agent was not given")
+        let held = try await r.send("web.click", ["block": id, "ref": XCTUnwrap(last.ref)])
+        XCTAssertEqual(held.code, "conflict", "nor one that is still held for the person")
 
         let went = await r.commands.go(id, to: r.server.url("/two"))
         XCTAssertEqual(went, .loaded(id))
