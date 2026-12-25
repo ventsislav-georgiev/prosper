@@ -474,7 +474,8 @@ extension WebInputTestCase {
         XCTAssertEqual(opened, .loaded)
         _ = await js(r.view, "(location.reload(),1)")
         let two = await titled(r.blocks, "a", "two")
-        XCTAssertTrue(two)
+        // #2980: red once in CI, and nothing said whether the page was late or never came.
+        XCTAssertTrue(two, "state \(String(describing: r.blocks.state(of: "a"))), loading \(r.view?.isLoading == true), asked for /two \(r.server.saw("/two")) times")
         XCTAssertEqual(Array(spy.answers.dropFirst(count)),
                        ["reload page.example.test/flip allow", "reload other.example.test/two cancel", "load other.example.test/two allow"])
     }
