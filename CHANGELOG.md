@@ -18,54 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.212.0 *(unreleased)*
-
-- Agent Sessions, preview of a browser pane: when you click or type in a page Claude uses, the page is yours until you press
-  Give Back to Claude. Until then Claude stops and cannot read it. The line over the page and a raised hand in its tab say
-  so. Sending a question about the page gives it back too. A page you change without a key is yours as well: with dictation,
-  the emoji panel, a spelling correction, the Edit menu or the answer of a Service. (#2950, #2952, #2975, #2983)
-- Agent Sessions, preview of a browser pane: after Claude clicks or types on a page, it is told right away what changed there,
-  so it need not read the whole page again. A click now also waits until the page has had it, so Claude no longer sees the
-  page from before its own click. (#2839)
-- Agent Sessions, preview of a browser pane: Claude can now fill in a form in one go. One command carries up to 20 clicks and
-  texts, stops at the first surprise (another page, a replaced button, you taking the page) and says how far it got. On long
-  pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
-- Agent Sessions, preview of a browser pane: Claude can now show you where to press. It puts a ring around the button or field
-  on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
-- Agent Sessions, preview of a browser pane: Claude can now take a picture of a page, with small numbers on the buttons and
-  fields it can use, so it also understands charts, maps and drawings. Filled passwords, codes and card fields, and frames
-  of other sites, are covered in grey. (#2957)
-- Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
-  itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
-- Agent Sessions, preview of a browser pane: Claude can now wait for something on a page in one step, such as a text that appears,
-  the next page, or you giving the page back, instead of reading the page again and again. (#2795)
-- Agent Sessions, preview of a browser pane: Claude can now read what a page writes to its console, and the errors nobody
-  caught, so it can find out why a page it builds does not work. It never gets what the page wrote while you had it. (#2968)
-- Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
-  a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
-- Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and
-  a page that is the answer to a form is not sent twice. (#2958)
-- Browser pane: a window that a page opens after your click, by a script or a form, now loads in the same pane, and Back
-  returns. Before, nothing happened. A sign-in window that talks back to its page still cannot work. (#2966)
-- Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
-  press. It still never opens the file question itself. (#2962)
-- Agent Sessions, preview of a browser pane: when you left a page with a click in the first seconds after Claude used it, that
-  click could get lost. It no longer does. (#2981)
-- Agent Sessions, preview of a browser pane: a page that Claude opened is unloaded to save memory when its session has ended
-  and nobody has looked at it for 30 minutes. Its tab stays, and Open Again loads the page anew. A page you opened, clicked
-  or typed in is never unloaded. (#2796)
-- New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
-  Agent Sessions sidebar. When you press Look, it lists the work copies and build folders that agent sessions left behind on
-  this Mac, how big they are, and why each looks unused or is still needed. A folder that an earlier Claude or Codex
-  conversation needs to go on counts as needed, also one started without dch. It only reads and removes nothing. It needs
-  Agent Island. (#2901, #2965, #2971)
-- Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
-- Extensions: a program an extension starts is no longer ended early when it closes its output before it is done. It gets the
-  rest of its time. (#2964)
-- Agent Sessions: holding Command-[ to close Stats, the agents map or "Unused folders" no longer goes on to move the focus
-  between the panes behind it, and an Escape held after it closed Stats no longer reaches the terminal. (#2969)
-
-## v2.211.0
+## v2.211.0 *(unreleased)*
 
 - New: the Agents map shows all your agent sessions on one screen: what each is doing, how much of today's use it took, and
   how much of the week is left for Claude and Codex. It is off at first: turn on "Agents map" in Settings > Extensions,
@@ -110,6 +63,50 @@ tag from the now-released section and put it on the new top draft.
   beside a field that lies across two screens is on the one with most of the field, and agent notices that do not fit above
   the bottom of the screen wait under "+N more" and come back when there is room. (#2902)
 - The autocomplete button no longer covers the text cursor at the left edge of the screen: it goes to its right. (#2911)
+- Agent Sessions, preview of a browser pane: when you click or type in a page Claude uses, the page is yours until you press
+  Give Back to Claude. Until then Claude stops and cannot read it. The line over the page and a raised hand in its tab say
+  so. Sending a question about the page gives it back too. A page you change without a key is yours as well: with dictation,
+  the emoji panel, a spelling correction, the Edit menu or the answer of a Service. (#2950, #2952, #2975, #2983)
+- Agent Sessions, preview of a browser pane: after Claude clicks or types on a page, it is told right away what changed there,
+  so it need not read the whole page again. A click now also waits until the page has had it, so Claude no longer sees the
+  page from before its own click. (#2839)
+- Agent Sessions, preview of a browser pane: Claude can now fill in a form in one go. One command carries up to 20 clicks and
+  texts, stops at the first surprise (another page, a replaced button, you taking the page) and says how far it got. On long
+  pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
+- Agent Sessions, preview of a browser pane: Claude can now show you where to press. It puts a ring around the button or field
+  on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
+- Agent Sessions, preview of a browser pane: Claude can now take a picture of a page, with small numbers on the buttons and
+  fields it can use, so it also understands charts, maps and drawings. Filled passwords, codes and card fields, and frames
+  of other sites, are covered in grey. (#2957)
+- Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
+  itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
+- Agent Sessions, preview of a browser pane: Claude can now wait for something on a page in one step, such as a text that appears,
+  the next page, or you giving the page back, instead of reading the page again and again. (#2795)
+- Agent Sessions, preview of a browser pane: Claude can now read what a page writes to its console, and the errors nobody
+  caught, so it can find out why a page it builds does not work. It never gets what the page wrote while you had it. (#2968)
+- Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
+  a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
+- Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and
+  a page that is the answer to a form is not sent twice. (#2958)
+- Browser pane: a window that a page opens after your click, by a script or a form, now loads in the same pane, and Back
+  returns. Before, nothing happened. A sign-in window that talks back to its page still cannot work. (#2966)
+- Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
+  press. It still never opens the file question itself. (#2962)
+- Agent Sessions, preview of a browser pane: when you left a page with a click in the first seconds after Claude used it, that
+  click could get lost. It no longer does. (#2981)
+- Agent Sessions, preview of a browser pane: a page that Claude opened is unloaded to save memory when its session has ended
+  and nobody has looked at it for 30 minutes. Its tab stays, and Open Again loads the page anew. A page you opened, clicked
+  or typed in is never unloaded. (#2796)
+- New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
+  Agent Sessions sidebar. When you press Look, it lists the work copies and build folders that agent sessions left behind on
+  this Mac, how big they are, and why each looks unused or is still needed. A folder that an earlier Claude or Codex
+  conversation needs to go on counts as needed, also one started without dch. It only reads and removes nothing. It needs
+  Agent Island. (#2901, #2965, #2971)
+- Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
+- Extensions: a program an extension starts is no longer ended early when it closes its output before it is done. It gets the
+  rest of its time. (#2964)
+- Agent Sessions: holding Command-[ to close Stats, the agents map or "Unused folders" no longer goes on to move the focus
+  between the panes behind it, and an Escape held after it closed Stats no longer reaches the terminal. (#2969)
 
 ## v2.210.0
 
