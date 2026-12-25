@@ -27,7 +27,8 @@ Non-goals:
   behaves exactly as today. That includes `host.dch.sessions()`, which keeps returning `{name, alias, active}` with
   no grant (PA:Extensions/LiveExtensionHostServices.swift:979-987, PA:Extensions/ExtensionHostAPI.swift:1709-1719).
 - No in-process native plugins (dylibs or bundles loaded into Prosper).
-- No webviews.
+- No webviews for third-party extensions: they get no web view inside Prosper. Prosper's own browser pane is not an
+  extension's.
 - No host-side copy of a third party's layout engine or look. Atrium keeps its own SwiftUI.
 - Native extensions never get the Lua system tier (`host.shell.run`, `host.process.run`,
   P:extensions.md:419). They get the grants below and nothing more. The one route to system-tier power is the

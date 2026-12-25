@@ -61,6 +61,12 @@ browser unless the host passes its own `linkOpener`. It trusts nothing and runs 
 host trusts it (`trust(id:)`, after the host's own review) and is enabled, and a command runs through
 `invokeAsync(commandID:query:)`; the sample does neither. One registry per process (`start()` refuses a second).
 
+Only with `--web <address>` (#2974) it also opens that page in one web block: `WebBlocks(host:)` over the sample's own
+`EngineHost`, `open`, the block's view in a window it never shows, one `page<TAB>state<TAB>address<TAB>title` line, then
+`closeAll()`. The page is signed out and its requests go through the block's own proxy (WebRTC can go around it; an open
+with `strict: true`, which the sample does not use, takes WebRTC away). A page whose view is in no window is throttled,
+so a host keeps the view in a window. A host that does this adds the `ProsperWebBlock` product.
+
 Only with `--terminal <session name>` (#2705) it also opens that session's terminal: a `TerminalView` (ProsperTerminal,
 reached through the umbrella's dependency) runs `engine.sessionActions?.attach(session:)` in a window it never shows,
 prints the screen after 3 s and detaches. That attach is a dch client of the session, so it is off by default.

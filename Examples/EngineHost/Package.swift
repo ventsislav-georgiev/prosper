@@ -25,6 +25,8 @@ let package = Package(
                 // #2761: the extension host (ExtensionRegistry) and its Mac services, to list an extensions folder.
                 .product(name: "ProsperExtensions", package: "ProsperEngine"),
                 .product(name: "ProsperExtensionsMac", package: "ProsperEngine"),
+                // #2974: the web block (WebBlocks), to open one page.
+                .product(name: "ProsperWebBlock", package: "ProsperEngine"),
             ],
             path: "Sources/engine-host"
         ),

@@ -16,7 +16,10 @@
 // with MacExtensionHostServices over the engine), starts it, prints one "extension<TAB>id<TAB>title<TAB>enabled|disabled"
 // line per extension and stops it. It trusts nothing and runs nothing: an untrusted extension never loads.
 //
-// Usage: engine-host [path to dch] [--terminal <session name>] [--ctl <socket path>] [--extensions <folder>]
+// With `--web <address>` (and only then) it opens that page in one web block (WebBlocks over this host), its view in a
+// window it never shows, prints "page<TAB>state<TAB>address<TAB>title" and closes the block.
+//
+// Usage: engine-host [path to dch] [--terminal <session name>] [--ctl <socket path>] [--extensions <folder>] [--web <address>]
 //        (default dch: /usr/local/bin/dch)
 
 import AppKit
@@ -30,6 +33,7 @@ import ProsperEngineKernel
 import ProsperExtensions
 import ProsperExtensionsMac
 import ProsperTerminal
+import ProsperWebBlock
 
 /// The host's own log subsystem (EngineLog: the engine names a category, the host picks the subsystem).
 struct HostLog: EngineLog {
@@ -56,6 +60,22 @@ struct HostLog: EngineLog {
     window.contentView = nil
 }
 
+/// One page in one web block, its view in a window that is never shown. A refused address has no block, so its line
+/// ends in two empty fields.
+@MainActor func openPage(_ address: String, host: EngineHost) async {
+    _ = NSApplication.shared
+    let blocks = WebBlocks(host: host)
+    let answer = await blocks.open("sample", address)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 480), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = blocks.view(for: "sample")
+    let state = blocks.state(of: "sample")
+    print(["page", "\(answer)", state?.address ?? "", state?.title ?? ""].joined(separator: "\t"))
+    window.contentView = nil
+    blocks.closeAll()
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
 var terminalSession: String?
 if let i = args.firstIndex(of: "--terminal"), i + 1 < args.count {
@@ -70,6 +90,11 @@ if let i = args.firstIndex(of: "--ctl"), i + 1 < args.count {
 var extensionsFolder: URL?
 if let i = args.firstIndex(of: "--extensions"), i + 1 < args.count {
     extensionsFolder = URL(fileURLWithPath: args[i + 1], isDirectory: true)
+    args.removeSubrange(i...(i + 1))
+}
+var webAddress: String?
+if let i = args.firstIndex(of: "--web"), i + 1 < args.count {
+    webAddress = args[i + 1]
     args.removeSubrange(i...(i + 1))
 }
 let dch = args.first.map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: "/usr/local/bin/dch")
@@ -176,6 +201,10 @@ if let folder = extensionsFolder {
     } catch {
         FileHandle.standardError.write(Data("engine-host: extensions: \(error)\n".utf8))
     }
+}
+// Only with --web <address>: one page with ProsperWebBlock.
+if let address = webAddress {
+    await openPage(address, host: host)
 }
 // #2740: only with --ctl <socket path>: serve the registry there for 60 s (one JSON line per request, for example
 // `echo '{"cmd":"describe"}' | nc -U <socket path>`), then stop the server before the engine.
