@@ -32,8 +32,8 @@
   {
    "name": "r4_no_look_right_before_the_act",
    "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
-   "old": "if let why = Self.moved(v.item) {",
-   "new": "if let why = Self.moved(v.item), why.isEmpty {",
+   "old": "if let why = Self.moved(v.item, around) {",
+   "new": "if let why = Self.moved(v.item, around), why.isEmpty {",
    "expect": "killed",
    "filter": "CleanupRemoverTests/testTheLastLookRightBeforeTheAct",
    "note": "the act there is a counter"

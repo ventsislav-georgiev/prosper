@@ -15,7 +15,7 @@
      "old": "guard d.isEmpty || d.last == 0 else { return nil }\n        let folders", "new": "let folders",
      "expect": "killed", "filter": "CleanupFinderTests/testWhichFolderAnAnswerIsAbout", "note": "the last name may be a part of one"},
     {"name": "g5_a_folder_takes_the_files_of_a_longer_name", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
-     "old": "asked.map { Array($0.path.utf8) + [47] }", "new": "asked.map { Array($0.path.utf8) }",
+     "old": "asked.map { folded($0.path) + [47] }", "new": "asked.map { folded($0.path) }",
      "expect": "killed", "filter": "CleanupFinderTests/testWhichFolderAnAnswerIsAbout", "note": "x/.build and x/.build2"},
     {"name": "g6_a_quote_sign_is_plain", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
      "old": "\" ._-/+\".utf8", "new": "\" ._-/+\\\"\".utf8",

@@ -146,9 +146,14 @@ final class ProcessFoldersTests: XCTestCase {
     }
 
     func testPathsAreComparedAsTheFinderDoes() {
-        for (c, p) in [("/a/b", "/a/b"), ("/a/b/c", "/a/b"), ("/a/bc", "/a/b"), ("/a", "/a/b"), ("/A/B/c", "/a/b"),
-                       ("/a/e\u{301}/x", "/a/\u{e9}"), ("/a", "/")] {
-            XCTAssertEqual(F.isIn(F.folded(c), F.folded(p)), CleanupFinder.isIn(c, p), "\(c) in \(p)")
+        let data = "/System/Volumes/Data"
+        for (c, p, yes) in [("/a/b", "/a/b", true), ("/a/b/c", "/a/b", true), ("/a/bc", "/a/b", false), ("/a", "/a/b", false),
+                            ("/A/B/c", "/a/b", true), ("/a/e\u{301}/x", "/a/\u{e9}", true), ("/a", "/", true),
+                            (data + "/a/b/c", "/a/b", true), ("/a/b/c", data + "/a/b", true), (data + "/a/b", data + "/a/b", true),
+                            ("/system/volumes/DATA/a/b", "/a/b", true), (data + "/a/bc", "/a/b", false), ("/a/b", data, true),
+                            (data + "/a", data, true), (data, "/a", false), (data + "base/a", "/base", false), ("/a", data + "base", false)] {
+            XCTAssertEqual(F.isIn(F.folded(c), F.folded(p)), yes, "\(c) in \(p)")
+            XCTAssertEqual(CleanupFinder.isIn(c, p), yes, "\(c) in \(p), as the finder asks")
         }
         XCTAssertEqual(F.folded("/System/Volumes/Data/Users/example"), F.folded("/Users/example"))
         XCTAssertEqual(F.folded("/System/Volumes/Database"), Array("/system/volumes/database".utf8))

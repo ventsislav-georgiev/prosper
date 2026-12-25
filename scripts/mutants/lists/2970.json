@@ -1,0 +1,30 @@
+{
+  "entry": 2970,
+  "filter": "CleanupRemoverTests|CleanupFinderTests|CleanupUseTests|ProcessFoldersTests",
+  "mutants": [
+    {"name": "k1_git_is_asked_by_letter", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "\":(literal,icase)\" + $0.path", "new": "\":(literal)\" + $0.path",
+     "expect": "killed", "filter": "CleanupFinderTests/testFilesInGitUnderAnotherLetterCaseKeepABuildFolder", "note": "Target/x in git would go unsaid"},
+    {"name": "k2_the_answer_is_read_by_letter", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupGit.swift",
+     "old": "b.map { (65...90).contains($0) ? $0 + 32 : $0 }", "new": "b.map { $0 }",
+     "expect": "killed", "filter": "CleanupFinderTests/testFilesInGitUnderAnotherLetterCaseKeepABuildFolder", "note": "one such file would make the whole answer unreadable"},
+    {"name": "k3_the_data_volume_is_another_place", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "guard isOnDataPlace(b) else { return b }", "new": "guard isOnDataPlace(b), b.isEmpty else { return b }",
+     "expect": "killed", "filter": "ProcessFoldersTests/testPathsAreComparedAsTheFinderDoes", "note": "a program or a start folder named the long way would not count"},
+    {"name": "k4_dch_is_asked_about_the_long_name", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "else if ProcessFolders.isOnDataPlace(f) {", "new": "else if f.isEmpty {",
+     "expect": "killed", "filter": "CleanupUseTests/testAFolderBelowTheDataVolumeIsNotAskedAboutAndNotOffered", "note": "dch knows the sessions there by the short name"},
+    {"name": "k5_the_place_of_the_packages_is_a_package", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "folder.hasPrefix(path + $0 + \"/\")", "new": "(folder + \"/\").hasPrefix(path + $0 + \"/\")",
+     "expect": "killed", "filter": "CleanupFinderTests/testMeasureNamesARepositoryInside", "note": "checkouts/.git would go unsaid"},
+    {"name": "k6_the_second_look_at_the_programs_does_not_count", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "return open == .free ? .go(v, act)", "new": "return open == open ? .go(v, act)",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAProgramThatComesDuringTheWalkKeepsIt", "note": "the act there is a counter"},
+    {"name": "k7_no_answer_the_second_time_reads_free", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": ".answers[v.item.path] ?? .cannotTell(\"no answer about open files\")", "new": ".answers[v.item.path] ?? .free",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAProgramThatComesDuringTheWalkKeepsIt", "note": "the act there is a counter"},
+    {"name": "k8_not_there_is_gone", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard let around, Around(v.item) == around else {", "new": "guard around != nil else {",
+     "expect": "killed", "filter": "CleanupRemoverTests/testWhenTheFolderAroundItWentTooItIsNotCalledRemoved", "note": "the act there moves inside the row's own folder"}
+  ]
+}

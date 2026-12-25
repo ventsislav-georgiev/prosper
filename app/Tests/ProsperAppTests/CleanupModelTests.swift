@@ -357,7 +357,7 @@ final class CleanupModelTests: XCTestCase {
             .holdsRepository(x), .holdsItem(x), .submodules(n), .changed(n), .untracked(n), .ignored(n), .hidden(n), .marksMissing([x]),
             .notIgnored, .trackedInside, .insideBuildFolder, .tooManyManifests(300)] + (CleanupFinder.halfDone + [x]).map(CleanupKept.halfDone)
         let unclear: [CleanupUse.Unclear] = [.needsDch("1.301.0"), .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice,
-                                             .incomplete, .future, .contradiction, .word(x), .nameForm]
+                                             .incomplete, .future, .contradiction, .word(x), .nameForm, .dataPlace]
         let hows: [CleanupUse.How] = [.cwd, .shell, .process, .named, .listed]
         var findings: [CleanupUse.Finding] = []
         for how in hows { for live in [true, false] { for folder in ["/item", "/around"] { for agent in [nil, x] {
@@ -376,7 +376,7 @@ final class CleanupModelTests: XCTestCase {
 
     func testEveryReasonHasItsOwnWords() throws {
         let all = try reasons("api").map { CleanupWords.reason($0, item: "/item", now: now) }
-        XCTAssertEqual(all.count, 47 + 13 + 40 + 5 + 4 + 2)
+        XCTAssertEqual(all.count, 47 + 14 + 40 + 5 + 4 + 2)
         for (text, n) in Dictionary(all.map { ($0, 1) }, uniquingKeysWith: +) where n > 1 { XCTFail("\(n) reasons read: \(text)") }
         let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.301.0")]
         for text in words {

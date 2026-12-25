@@ -120,12 +120,10 @@ struct CleanupFinder: Sendable {
 
     // MARK: Paths
 
-    /// `child` is `parent` or inside it. Case and accents are folded: on a disk that keeps them apart this can only
-    /// leave out too much.
+    /// `child` is `parent` or inside it. Case, accents and the data volume's own place are folded: on a disk that keeps
+    /// them apart this can only leave out too much.
     static func isIn(_ child: String, _ parent: String) -> Bool {
-        func bytes(_ s: String) -> [UInt8] { Array(s.precomposedStringWithCanonicalMapping.lowercased().utf8) }
-        let c = bytes(child), p = bytes(parent)
-        return c == p || c.starts(with: p.last == 47 ? p : p + [47])
+        ProcessFolders.isIn(ProcessFolders.folded(child), ProcessFolders.folded(parent))
     }
 
     static func realPath(_ path: String) -> String? {
@@ -567,7 +565,8 @@ struct CleanupFinder: Sendable {
         }
     }
 
-    /// Where SwiftPM keeps the packages it fetched, below its build folder; the second is the one of its index build.
+    /// Where SwiftPM keeps the packages it fetched, below its build folder, one folder for each; the second is the one of
+    /// its index build. A repository that is such a place itself is none of its packages.
     private static let packages = ["/checkouts", "/index-build/checkouts"]
 
     /// The walk itself; `stopped` is asked before each file.
@@ -596,10 +595,10 @@ struct CleanupFinder: Sendable {
             }
             // git takes .GIT for one too, and says nothing of it.
             if e.pointee.fts_level > ownLevel, m.repository == nil, e.pointee.fts_namelen == 4 {
-                let p = String(cString: e.pointee.fts_path)
+                let p = String(cString: e.pointee.fts_path), folder = String(p.dropLast(5))
                 if p.lowercased().hasSuffix("/.git"),
-                   !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) || !packages.contains(where: { isIn(p, path + $0) }) {
-                    m.repository = String(p.dropLast(5))
+                   !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) || !packages.contains(where: { folder.hasPrefix(path + $0 + "/") }) {
+                    m.repository = folder
                 }
             }
             newest = max(newest, st.st_mtimespec.tv_sec)

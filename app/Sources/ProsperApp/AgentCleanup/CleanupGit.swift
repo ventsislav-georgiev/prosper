@@ -26,7 +26,9 @@ enum CleanupRead: Hashable, Sendable {
         case .manifests: ["ls-files", "-z", "--"] + CleanupBuild.allCases.map { ":(glob)**/" + $0.manifest }
         // The refs git keeps for one work copy alone; they go with it.
         case .ownRefs: ["for-each-ref", "--format=%(refname)", "refs/worktree", "refs/bisect", "refs/rewritten"]
-        case .tracked(let ps): ["--literal-pathspecs", "ls-files", "-z", "--"] + ps.map(\.path)
+        // git may have Target/x where the disk says target/. "literal" lets *, ?, [ and a ":" in a name mean themselves
+        // (measured, git 2.54.0); --literal-pathspecs would take the whole word in front for a part of the name.
+        case .tracked(let ps): ["ls-files", "-z", "--"] + ps.map { ":(literal,icase)" + $0.path }
         // check-ignore ends with 128 when told --literal-pathspecs. It matches no pattern in a path, and after "./" no
         // sign at the start of a name has a meaning. About one folder the exit says it all (-q takes no second one);
         // about several it prints those that are ignored, so they must be plain names (`CleanupInside.isPlain`).
@@ -354,19 +356,23 @@ struct CleanupInside: Hashable, Sendable {
     }
 
     /// The answer to `.tracked`: the folders that hold a file it names, or are one. nil: as above. Bytes are compared: in
-    /// text an accent at the start of a file's name joins the "/" before it.
+    /// text an accent at the start of a file's name joins the "/" before it. A to Z are folded, as git folds them when it
+    /// is asked; on a disk that tells the cases apart one file can so keep two folders.
     static func tracked(_ d: Data, of asked: [CleanupInside]) -> Set<CleanupInside>? {
         guard d.isEmpty || d.last == 0 else { return nil }
-        let folders = asked.map { Array($0.path.utf8) + [47] }
-        var all: Set<CleanupInside> = [], last: Int?
-        for file in d.split(separator: 0) {
-            if let last, file.starts(with: folders[last]) { continue }   // the files of one folder come together
-            last = folders.firstIndex { file.starts(with: $0) || file.elementsEqual($0.dropLast()) }
-            guard let last else { return nil }
-            all.insert(asked[last])
+        let folders = asked.map { folded($0.path) + [47] }
+        var all: Set<CleanupInside> = []
+        for name in d.split(separator: 0) {
+            let file = folded(name)
+            let its = folders.indices.filter { file.starts(with: folders[$0]) || file.elementsEqual(folders[$0].dropLast()) }
+            guard !its.isEmpty else { return nil }
+            all.formUnion(its.map { asked[$0] })
         }
         return all
     }
+
+    private static func folded(_ s: String) -> [UInt8] { folded(Data(s.utf8)) }
+    private static func folded(_ b: Data) -> [UInt8] { b.map { (65...90).contains($0) ? $0 + 32 : $0 } }
 }
 
 /// A place where a build folder may be: beside a manifest git tracks, or at the top.

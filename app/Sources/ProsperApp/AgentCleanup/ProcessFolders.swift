@@ -138,12 +138,21 @@ enum ProcessFolders {
 
     // MARK: Paths
 
-    /// A path folded as `CleanupFinder.isIn` folds it, once instead of for every pair. The data volume's own place is
-    /// taken off: the kernel tells some files by that name.
+    /// The one way to fold a path (`CleanupFinder.isIn` uses it too); here once instead of for every pair. The data
+    /// volume's own place is taken off: the kernel tells some files by that name.
     static func folded(_ path: String) -> [UInt8] {
-        let b = Array(path.precomposedStringWithCanonicalMapping.lowercased().utf8)
-        let data = Array("/system/volumes/data/".utf8)
-        return b.starts(with: data) ? Array(b.dropFirst(data.count - 1)) : b
+        let b = plain(path)
+        guard isOnDataPlace(b) else { return b }
+        return b.count < dataPlace.count ? [47] : Array(b.dropFirst(dataPlace.count - 1))
+    }
+
+    /// The path goes through /System/Volumes/Data, so the same folder has a shorter name too.
+    static func isOnDataPlace(_ path: String) -> Bool { isOnDataPlace(plain(path)) }
+
+    private static let dataPlace = Array("/system/volumes/data/".utf8)
+    private static func plain(_ path: String) -> [UInt8] { Array(path.precomposedStringWithCanonicalMapping.lowercased().utf8) }
+    private static func isOnDataPlace(_ b: [UInt8]) -> Bool {
+        b.starts(with: dataPlace) || b.count == dataPlace.count - 1 && dataPlace.starts(with: b)
     }
 
     static func isIn(_ child: [UInt8], _ parent: [UInt8]) -> Bool {

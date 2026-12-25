@@ -167,7 +167,8 @@ enum CleanupWords {
     static func unclear(_ u: CleanupUse.Unclear) -> String {
         switch u {
         case .needsDch: "The sessions could not be asked: dch is missing or too old."
-        case .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice, .incomplete, .future, .contradiction, .word, .nameForm:
+        case .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice, .incomplete, .future, .contradiction, .word, .nameForm,
+             .dataPlace:
             "Whether a session uses it is not known: \(u.words)."
         }
     }

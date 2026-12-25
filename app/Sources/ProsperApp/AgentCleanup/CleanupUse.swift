@@ -51,6 +51,9 @@ enum CleanupUse {
         case word(String)
         /// Process hands on a name that is not ASCII in decomposed form, and dch does not match the other form.
         case nameForm
+        /// Below /System/Volumes/Data every folder has a second, shorter name. dch compares the text of a path, and which
+        /// name a session used is not known.
+        case dataPlace
 
         var words: String {
             switch self {
@@ -67,6 +70,7 @@ enum CleanupUse {
             case .contradiction: "dch's answer does not fit together"
             case .word(let w): "dch said something this version does not know: \(OutsideText.shown(w, max: 40))"
             case .nameForm: "dch may know this folder by another form of its name"
+            case .dataPlace: "dch may know this folder without /System/Volumes/Data in front"
             }
         }
     }
@@ -172,6 +176,7 @@ struct CleanupDch: Sendable {
         var all: [String: CleanupUse.Answer] = [:], asked: [String] = [], seen: Set<String> = []
         for f in folders where seen.insert(f).inserted {
             if !f.utf8.allSatisfy({ $0 < 0x80 }) { all[f] = .no(.nameForm) }
+            else if ProcessFolders.isOnDataPlace(f) { all[f] = .no(.dataPlace) }
             else if !f.hasPrefix("/") || f == "/" { all[f] = .no(.notAsked) }   // one of these and dch refuses the whole call
             else { asked.append(f) }
         }

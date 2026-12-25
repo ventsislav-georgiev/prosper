@@ -212,6 +212,28 @@ final class CleanupFinderTests: XCTestCase {
         XCTAssertNil(found.item(s.path("repo/.build")))
     }
 
+    /// git has Target/x, the disk says target/: git asked by letter names nothing, and calls target/ ignored.
+    func testFilesInGitUnderAnotherLetterCaseKeepABuildFolder() async throws {
+        let s = try Scratch(tempDir())
+        try s.repository()
+        let folders = ["a*b", "aXb", "p[q]", "pq", "h?i", "hzi", ":(top)c", "c"]
+        for f in folders { for m in ["Package.swift", "Cargo.toml"] { try s.put("repo/\(f)/\(m)") } }
+        try s.git(["add", "."], in: "repo")
+        let blob = try s.git(["rev-parse", ":file"], in: "repo")
+        let held = ["Target", ".Build", "a*b/TARGET", "p[q]/.BUILD", "p[q]/Target", "h?i/tArget", ":(top)c/.builD"]
+        for h in held { try s.git(["update-index", "--add", "--cacheinfo", "100644,\(blob),\(h)/x"], in: "repo") }
+        for f in [""] + folders.map({ $0 + "/" }) {
+            try s.swiftBuild("repo/" + f)
+            for m in ["CACHEDIR.TAG", ".rustc_info.json"] { try s.put("repo/\(f)target/\(m)") }
+        }
+        XCTAssertEqual(try s.git(["ls-files", "--", "target", ".build"], in: "repo"), "", "asked by letter")
+        let found = await s.finder().find([s.path("repo")]), builds = found.items.filter { $0.kind != .workCopy }
+        XCTAssertEqual(builds.count, 18)
+        let small = Set(held.map { s.path("repo/" + $0).lowercased() })
+        for b in builds { XCTAssertEqual(b.keptSoFar, small.contains(b.path.lowercased()) ? [.trackedInside] : [], b.path) }
+        XCTAssertEqual(builds.filter { !$0.keptSoFar.isEmpty }.count, held.count)
+    }
+
     func testTheMainCopysBuildFolderIsFound() async throws {
         let s = try Scratch(tempDir())
         try s.repository()
@@ -296,6 +318,17 @@ final class CleanupFinderTests: XCTestCase {
         XCTAssertEqual(away.kept(s.path("mount")), [.networkDisk])
     }
 
+    /// The same folder has a longer name below /System/Volumes/Data. git answers with the short one.
+    func testAStartFolderNamedThroughTheDataVolumeKeepsItsCopy() async throws {
+        let s = try Scratch(tempDir())
+        let long = "/System/Volumes/Data" + s.path("one")
+        try s.repository()
+        try s.copy("one")
+        guard CleanupFinder.realPath(long) == long else { throw XCTSkip("no second name here") }
+        let found = await s.finder().find([s.path("repo"), long])
+        XCTAssertEqual(found.kept(s.path("one")), [.startFolder])
+    }
+
     func testPlacesThatAreNeverSearched() async throws {
         let s = try Scratch(tempDir())
         let asked = Asked()
@@ -371,14 +404,14 @@ final class CleanupFinderTests: XCTestCase {
         try s.repository()
         try s.copy("one")
         try s.swiftBuild("one")
-        let rows: [(String, [CleanupKept])] = [("status", []), ("ls-files", []), ("--literal-pathspecs", [.cannotTell("git ended with 3")]),
-                                               ("check-ignore", [.cannotTell("git ended with 3")])]
+        let rows: [(String, [CleanupKept])] = [("status*", []), ("*glob*|*-s", []), ("*icase*", [.cannotTell("git ended with 3")]),
+                                               ("check-ignore*", [.cannotTell("git ended with 3")])]
         for (word, build) in rows {
-            let tool = try s.program("[ \"$1\" = \(word) ] && exit 3\nexec \"$REAL\" \"$@\"")
+            let tool = try s.program("case \"$*\" in \(word)) exit 3;; esac\nexec \"$REAL\" \"$@\"")
             let found = await s.finder(tool: tool).find([s.path("repo")])
             XCTAssertEqual(found.kept(s.path("one/.build")), build, word)
             XCTAssertFalse(found.kept(s.path("one"))?.isEmpty ?? true, word)
-            if word == "status" { XCTAssertEqual(found.kept(s.path("one")), [.cannotTell("git's status could not be read")]) }
+            if word == "status*" { XCTAssertEqual(found.kept(s.path("one")), [.cannotTell("git's status could not be read")]) }
         }
     }
 
@@ -479,6 +512,13 @@ final class CleanupFinderTests: XCTestCase {
             XCTAssertEqual(CleanupFinder.add(s.path("copy/.build")) { false }.repository, s.path("copy/.build/\(beside)"))
             try FileManager.default.removeItem(atPath: s.path("copy/.build/\(beside)"))
         }
+        // One folder for each package: a repository that is the place itself is none of them.
+        for place in ["checkouts", "index-build/checkouts"] {
+            try s.put("copy/.build/\(place)/.git/HEAD")
+            XCTAssertEqual(CleanupFinder.add(s.path("copy/.build")) { false }.repository, s.path("copy/.build/\(place)"))
+            try FileManager.default.removeItem(atPath: s.path("copy/.build/\(place)/.git"))
+        }
+        XCTAssertNil(CleanupFinder.add(s.path("copy/.build")) { false }.repository, "the packages are still there")
         try s.put("target/index-build/checkouts/lib/.git/HEAD")
         XCTAssertEqual(CleanupFinder.add(s.path("target")) { false }.repository, s.path("target/index-build/checkouts/lib"))
     }
@@ -620,8 +660,8 @@ final class CleanupGitTests: XCTestCase {
             .files: "ls-files -z -v -s",
             .manifests: "ls-files -z -- :(glob)**/Package.swift :(glob)**/Cargo.toml",
             .ownRefs: "for-each-ref --format=%(refname) refs/worktree refs/bisect refs/rewritten",
-            .tracked([odd]): "--literal-pathspecs ls-files -z -- :(top)*/.build",
-            .tracked([odd, plain]): "--literal-pathspecs ls-files -z -- :(top)*/.build a/target",
+            .tracked([odd]): "ls-files -z -- :(literal,icase):(top)*/.build",
+            .tracked([odd, plain]): "ls-files -z -- :(literal,icase):(top)*/.build :(literal,icase)a/target",
             .ignored([odd]): "check-ignore -q -- ./:(top)*/.build",
             .ignored([plain, plain]): "check-ignore -- ./a/target ./a/target",
             .unheld([commit], held: [commit]): "rev-list --count --ignore-missing \(commit.hex) --not --branches --tags \(commit.hex)",
@@ -878,7 +918,7 @@ extension CleanupFinderTests {
         XCTAssertEqual(got, want)
         let asked = try String(contentsOfFile: s.path("asked"), encoding: .utf8)
         XCTAssertTrue(asked.contains("ls-files"))
-        for word in ["check-ignore", "--literal-pathspecs"] { XCTAssertFalse(asked.contains(word), word) }
+        for word in ["check-ignore", "icase"] { XCTAssertFalse(asked.contains(word), word) }
     }
 
     /// The accent is in the folder git runs in, which is no argument: every answer is there.
@@ -1137,7 +1177,7 @@ extension CleanupFinderTests {
         let asked = try String(contentsOfFile: s.path("asked"), encoding: .utf8).split(separator: "\n")
         XCTAssertLessThanOrEqual(asked.count, 12, "\(asked)")
         XCTAssertEqual(asked.filter { $0 == "check-ignore" }.count, 3, "two for 199 plain names, one for the quote sign")
-        XCTAssertEqual(asked.filter { $0 == "--literal-pathspecs" }.count, 3)
+        XCTAssertEqual(asked.filter { $0 == "ls-files" }.count, 4, "three about files in them, one for the list of packages")
     }
 
     /// No part of an answer that is not whole is used, for any of the folders it is about.
@@ -1161,9 +1201,9 @@ extension CleanupFinderTests {
             ("\"$REAL\" \"$@\"; kill -9 $$", .cannotTell("git was ended")),
             ("exec yes", .cannotTell("git said too much")),
         ]
-        for word in ["check-ignore", "--literal-pathspecs"] {
+        for word in ["check-ignore*", "*icase*"] {
             for (text, why) in rows {
-                var f = s.finder(tool: try s.program("[ \"$1\" = \(word) ] || exec \"$REAL\" \"$@\"\n\(text)"))
+                var f = s.finder(tool: try s.program("case \"$*\" in \(word)) ;; *) exec \"$REAL\" \"$@\";; esac\n\(text)"))
                 f.git?.cap = 100_000
                 let found = await f.find([s.path("repo")])
                 for b in ["a", "b"] { XCTAssertEqual(found.kept(s.path("repo/\(b)/.build")), [why], "\(word) \(text)") }
@@ -1189,6 +1229,10 @@ extension CleanupFinderTests {
         XCTAssertEqual(tracked("a b/.build/f\0a b/.build/g\0x/.build/f\0"), [spaced, one])
         XCTAssertEqual(tracked("x/.build\0"), [one], "a file or a submodule in its place")
         XCTAssertEqual(tracked("x/.build/\u{301}f\0"), [one], "an accent right after the slash")
+        XCTAssertEqual(tracked("X/.Build/f\0A B/.BUILD\0"), [one, spaced], "as git was asked")
+        let upper = try inside("P/target"), lower = try inside("p/target"), accent = try inside("\u{e4}/target")
+        XCTAssertEqual(CleanupInside.tracked(Data("P/target/f\0".utf8), of: [lower, upper]), [lower, upper], "either may be the one")
+        XCTAssertTrue(CleanupInside.tracked(Data("\u{c4}/target/f\0".utf8), of: [accent]) == nil, "git folds A to Z only, so no answer")
         for bad in ["x/.build3/f\0", "x\0", "x/.build/f", "x/.build/f\0b\0", "/x/.build/f\0"] { XCTAssertTrue(tracked(bad) == nil, bad) }
         XCTAssertEqual(ignored("./x/.build2\n./a b/.build\n"), [two, spaced])
         for bad in ["", "\n", "./x/.build", "x/.build\n", "./x/.build/\n", "./x/.build3\n", "\"./x/.build\"\n", "./a\n\n"] {

@@ -248,6 +248,28 @@ final class CleanupUseTests: XCTestCase {
         XCTAssertEqual(fake.asked.map { Array($0.args.dropFirst(4)) }, [["/ok"]])
     }
 
+    /// Not asked under the shorter name either: which one a session used is not known.
+    func testAFolderBelowTheDataVolumeIsNotAskedAboutAndNotOffered() async throws {
+        let fake = Fake(), now = self.now, data = "/System/Volumes/Data"
+        let a = await fake.dch().ask([data + "/Users/example/w", "/system/volumes/data/w", data, data + "base/w"]) { now }
+        for f in [data + "/Users/example/w", "/system/volumes/data/w", data] { XCTAssertEqual(a[f], .no(.dataPlace), f) }
+        XCTAssertEqual(a[data + "base/w"]?.blocks, false)
+        XCTAssertEqual(fake.asked.map { Array($0.args.dropFirst(4)) }, [[data + "base/w"]])
+
+        // git itself answers with the short name; here one that does not.
+        let s = try Repo(tempDir()), long = data + s.path("repo")
+        try s.put("repo/.build/workspace-state.json", "{}")
+        guard CleanupFinder.realPath(long) == long else { throw XCTSkip("no second name here") }
+        let tool = try s.script("case \"$*\" in *--show-toplevel) printf \(data); esac; exec \(s.tool) \"$@\""), silent = Fake()
+        var proof = s.proof(silent.dch())
+        proof.finder.git = CleanupGit(tool: tool, extra: Repo.quiet)
+        let all = await proof.look([s.path("repo")]).verdicts
+        let v = try XCTUnwrap(all.first { $0.item.path == long + "/.build" })
+        XCTAssertEqual(v.why, [.sessions(.dataPlace)])
+        XCTAssertFalse(v.offered)
+        XCTAssertEqual(silent.asked.count, 0)
+    }
+
     func testAFailureIsForItsOwnFoldersAndALateDchIsNotAskedAgain() async {
         let now = self.now, all = (0..<130).map { "/f/\($0)" }
         let failing = Fake()

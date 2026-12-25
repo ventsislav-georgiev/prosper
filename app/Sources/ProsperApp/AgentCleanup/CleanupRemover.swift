@@ -123,7 +123,10 @@ struct CleanupRemover: Sendable {
             }
             act = .git(write, git)
         }
-        return Task.isCancelled ? .no(.refused(.stopped)) : .go(v, act)
+        // `again` read the programs before its walk, and a walk can take long. This is the last question.
+        let open = await proof.open.look(for: [v.item.path]).answers[v.item.path] ?? .cannotTell("no answer about open files")
+        if Task.isCancelled { return .no(.refused(.stopped)) }
+        return open == .free ? .go(v, act) : .no(.kept([.open(open)]))
     }
 
     private func act(_ v: CleanupVerdict, _ act: Act) async -> CleanupOutcome {
@@ -136,17 +139,17 @@ struct CleanupRemover: Sendable {
             _ = record.add(end(.left("the log could not be written")))   // the first line may be there all the same
             return .refused(.noLog(why))
         }
-        let ended: CleanupEnd
-        if let why = Self.moved(v.item) {
+        let ended: CleanupEnd, around = Around(v.item)   // noted before the look at the item itself
+        if let why = Self.moved(v.item, around) {
             ended = .left(why)
         } else {
             switch act {
             case .trash:
                 do {
                     let at = try trash(URL(fileURLWithPath: v.item.path, isDirectory: true))
-                    ended = await after(v, at: at?.path, nil)
-                } catch { ended = await after(v, at: nil, error.localizedDescription) }
-            case .git(let write, let git): ended = await after(v, at: nil, gitRemove(write, git))
+                    ended = await after(v, around, at: at?.path, nil)
+                } catch { ended = await after(v, around, at: nil, error.localizedDescription) }
+            case .git(let write, let git): ended = await after(v, around, at: nil, gitRemove(write, git))
             }
         }
         return .ended(ended, noEnd: record.add(end(ended)))
@@ -185,27 +188,47 @@ struct CleanupRemover: Sendable {
         return .same
     }
 
+    /// The folder an item is in. Neither act takes that one away (`git worktree remove`: measured, git 2.54.0), so when
+    /// it is another one afterwards, somebody moved it or its disk is gone, and the item may be there with it.
+    private struct Around: Equatable {
+        let disk: dev_t, file: ino_t
+
+        /// nil: there is none, or it cannot be read.
+        init?(_ item: CleanupItem) {
+            var st = stat()
+            let found = URL(fileURLWithPath: item.path, isDirectory: true).deletingLastPathComponent()
+                .withUnsafeFileSystemRepresentation { p in p.map { lstat($0, &st) } ?? -1 }
+            guard found == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
+            disk = st.st_dev
+            file = st.st_ino
+        }
+    }
+
     /// The last look before the act. nil: it is still the folder that was asked about.
-    private static func moved(_ item: CleanupItem) -> String? {
+    private static func moved(_ item: CleanupItem, _ around: Around?) -> String? {
         switch place(item) {
         case .gone: return "it is no longer there"
         case .other(let why): return why
         case .same:
             let real = CleanupFinder.realPath(item.path)
-            return real.map { $0.utf8.elementsEqual(item.path.utf8) } == true ? nil : "a link leads to it"
+            guard real.map({ $0.utf8.elementsEqual(item.path.utf8) }) == true else { return "a link leads to it" }
+            return around == nil ? "the folder around it could not be read" : nil
         }
     }
 
     /// What happened. `problem`: what the act said; nil when it said it was done.
-    private func after(_ v: CleanupVerdict, at: String?, _ problem: String?) async -> CleanupEnd {
+    private func after(_ v: CleanupVerdict, _ around: Around?, at: String?, _ problem: String?) async -> CleanupEnd {
         let copy = v.item.kind == .workCopy
         switch Self.place(v.item) {
         case .other(let why): return .cannotTell(problem.map { why + "; " + $0 } ?? why, at: at)
         case .gone:
-            if copy { return .removed(note: problem) }
             var st = stat()
-            if let at, lstat(at, &st) == 0, st.st_dev == v.item.seen?.disk, st.st_ino == v.item.seen?.file { return .trashed(at: at) }
-            return .cannotTell(problem ?? "it is not where the Trash said it put it", at: at)
+            if !copy, let at, lstat(at, &st) == 0, st.st_dev == v.item.seen?.disk, st.st_ino == v.item.seen?.file { return .trashed(at: at) }
+            guard let around, Around(v.item) == around else {
+                let why = "the folder around it is gone or another one, so it may still exist somewhere else"
+                return .cannotTell(problem.map { why + "; " + $0 } ?? why, at: at)
+            }
+            return copy ? .removed(note: problem) : .cannotTell(problem ?? "it is not where the Trash said it put it", at: at)
         case .same:
             let why = problem ?? (copy ? "git said it was done, but the folder is still there"
                                        : "the Trash said it was done, but the folder is still there")

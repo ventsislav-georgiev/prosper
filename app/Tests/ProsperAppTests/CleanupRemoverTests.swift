@@ -123,6 +123,17 @@ private struct Opened: CleanupOpenFolders {
     }
 }
 
+/// Another answer at each look; nil: none. `looked`: how often it was asked.
+private struct Turns: CleanupOpenFolders {
+    let looked = Acts()
+    let says: @Sendable (Int) async -> CleanupOpen?
+    func look(for folders: [String]) async -> CleanupOpened {
+        looked.add()
+        guard let answer = await says(looked.count) else { return CleanupOpened() }
+        return CleanupOpened(answers: Dictionary(uniqueKeysWithValues: Set(folders).map { ($0, answer) }))
+    }
+}
+
 /// What the fake dch answers: a live session for the folders named, none for the rest.
 private final class Sessions: Sendable {
     private let live = OSAllocatedUnfairLock(initialState: Set<String>())
@@ -283,6 +294,33 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual(acts.count, 0)
     }
 
+    /// The look at the programs comes before the walk; one that opens the folder during the walk is seen by the second look.
+    func testAProgramThatComesDuringTheWalkKeepsIt() async throws {
+        let s = try Scene(tempDir()), acts = Acts(), starts = [s.path("repo")]
+        try s.copy("one")
+        try s.build("p1")
+        let used = CleanupOpen.used([.init(pid: 1, program: "cat", how: "has a file open")], count: 1)
+        for p in ["one", "repo/p1/.build"] {
+            let v = try await shown(s, p)
+            for second in [used, .cannotTell("too slow"), nil] {
+                let turns = Turns { $0 == 1 ? .free : second }
+                var proof = s.proof()
+                proof.open = turns
+                let outcome = await s.remover(proof, acts).remove(shown: v, starts: starts)
+                XCTAssertEqual(outcome, .kept([.open(second ?? .cannotTell("no answer about open files"))]), p)
+                XCTAssertEqual(turns.looked.count, 2, p)
+            }
+        }
+        XCTAssertEqual(acts.count, 0)
+        XCTAssertFalse(s.has("log"))
+        let turns = Turns { _ in .free }
+        var proof = s.proof()
+        proof.open = turns
+        let free = await s.remover(proof, acts, said: "no").remove(shown: try await shown(s, "one"), starts: starts)
+        XCTAssertEqual(free, .ended(.left("no"), noEnd: nil))
+        XCTAssertEqual([turns.looked.count, acts.count], [2, 1])
+    }
+
     // MARK: One at a time, cancelled, let go
 
     func testASecondOneIsRefusedWhileTheFirstRuns() async throws {
@@ -322,7 +360,7 @@ final class CleanupRemoverTests: XCTestCase {
         let stopped = await asking.value
         XCTAssertEqual(stopped, .kept([.stopped]))
 
-        // The second question about filters is the one after the look: the last thing before the log.
+        // The second question about filters is the one after the look.
         let tool = try s.script("""
         case "$*" in *get-regexp*) echo x >> "$ROOT/filters"
           if [ $(wc -l < "$ROOT/filters") -gt 1 ]; then exec sleep 60; fi;; esac
@@ -335,6 +373,22 @@ final class CleanupRemoverTests: XCTestCase {
         last.cancel()
         let end = await last.value
         XCTAssertEqual(end, .refused(.stopped))
+
+        // The second look at the programs: the last thing before the log.
+        let turns = Turns { n in
+            guard n > 1 else { return .free }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            return .free
+        }
+        var proof = s.proof()
+        proof.open = turns
+        let looking = s.remover(proof, acts)
+        let look = CleanupLook { await looking.remove(shown: v, starts: starts) }
+        let second = await until { turns.looked.count == 2 }
+        XCTAssertTrue(second)
+        look.cancel()
+        let left = await look.value
+        XCTAssertEqual(left, .refused(.stopped))
         XCTAssertEqual(acts.count, 0)
         XCTAssertFalse(s.has("log"))
     }
@@ -550,6 +604,42 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual(part, .ended(.half("git ended with 255"), noEnd: nil))
         let forgot = try await remove("forgot") { (try? s.move("repo/.git/worktrees/forgot", "a4")) == nil ? "the row failed" : "git ended with 255" }
         XCTAssertEqual(forgot, .ended(.half("git ended with 255"), noEnd: nil), "every file is there, but git knows it no more")
+    }
+
+    /// "Not there" is "gone" only while the folder around it is the one it was in.
+    func testWhenTheFolderAroundItWentTooItIsNotCalledRemoved() async throws {
+        let s = try Scene(tempDir()), starts = [s.path("repo")]
+        let why = "the folder around it is gone or another one, so it may still exist somewhere else"
+        try FileManager.default.createDirectory(atPath: s.path("bin"), withIntermediateDirectories: true)
+        for n in ["moved", "replaced", "only"] { try s.copy(n + "/copy", branch: n) }
+        for p in ["p1", "p2"] { try s.build(p) }
+        func remove(_ p: String, _ act: @escaping @Sendable () throws -> (at: String?, said: String?)) async throws -> CleanupOutcome {
+            let v = try await shown(s, p)
+            XCTAssertTrue(v.offered, p)
+            return await CleanupRemover(proof: s.proof(), record: s.log, trash: { _ in try act().at.map { URL(fileURLWithPath: $0) } },
+                                        gitRemove: { _, _ in (try? act()).map { $0.said } ?? "the row failed" }).remove(shown: v, starts: starts)
+        }
+        let moved = try await remove("moved/copy") { try s.move("moved", "a1"); return (nil, nil) }
+        XCTAssertEqual(moved, .ended(.cannotTell(why, at: nil), noEnd: nil))
+        XCTAssertTrue(s.has("a1/copy/file"), "it still exists")
+        XCTAssertEqual(s.log.read().entries.first?.end?.result, "cannotTell")
+        let replaced = try await remove("replaced/copy") {
+            try s.move("replaced", "a2")
+            try s.put("replaced/other")
+            return (nil, "git ended with 255")
+        }
+        XCTAssertEqual(replaced, .ended(.cannotTell(why + "; git ended with 255", at: nil), noEnd: nil))
+        let only = try await remove("only/copy") { try s.move("only/copy", "a3"); return (nil, nil) }
+        XCTAssertEqual(only, .ended(.removed(note: nil), noEnd: nil), "the folder around it stayed")
+
+        let built = try await remove("repo/p1/.build") { try s.move("repo/p1", "a4"); return (nil, nil) }
+        XCTAssertEqual(built, .ended(.cannotTell(why, at: nil), noEnd: nil))
+        let trashed = try await remove("repo/p2/.build") {
+            try s.move("repo/p2/.build", "bin/p2")
+            try s.move("repo/p2", "a5")
+            return (s.path("bin/p2"), nil)
+        }
+        XCTAssertEqual(trashed, .ended(.trashed(at: s.path("bin/p2")), noEnd: nil), "it was found where the Trash said")
     }
 
     /// No limit, no signal and no place among the groups Prosper ends when it quits.
