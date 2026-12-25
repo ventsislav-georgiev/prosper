@@ -750,7 +750,7 @@ private struct Dots {
     func testASecondCommandAtOnceIsBusy() async throws {
         let r = try await opened("<p>x</p>")
         var second: ControlReply?
-        r.during = { _ in second = try? await r.send("web.screenshot") }
+        r.during = { n in if n == 1 { second = try? await r.send("web.screenshot") } }
         let reply = try await r.send("web.screenshot")
         XCTAssertTrue(reply.ok, "\(reply)")
         XCTAssertEqual(second?.code, "busy")

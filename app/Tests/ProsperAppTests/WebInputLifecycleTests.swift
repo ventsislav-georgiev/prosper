@@ -92,8 +92,12 @@ import XCTest
     func testASecondActionIsBusyWhileOneRuns() async throws {
         let r = try await rig()
         await focus(r, "ta")
-        var second: WebInputResult?
-        r.during = { if second == nil { second = await r.input.insert("two") } }
+        var asked = false, second: WebInputResult?
+        r.during = {
+            if asked { return }   // else a second one that goes ahead asks for a third, without end
+            asked = true
+            second = await r.input.insert("two")
+        }
         assertDone(await r.input.insert("one"))
         XCTAssertEqual(second, .busy)
         await has(r, "ta.value", "one")
@@ -322,7 +326,7 @@ import XCTest
 @MainActor final class LinkSpy: NSObject, WKNavigationDelegate {
     let real: WebBlockGuard
     private(set) var answers: [String] = []
-    var answered: ((WKWebView, String) -> Void)?
+    var answered: ((WKWebView, String) -> Void)?, asked: ((WKNavigationAction) -> Void)?
     init(_ real: WebBlockGuard) { self.real = real }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
@@ -333,6 +337,7 @@ import XCTest
         case .reload: "reload"
         default: "form"
         }
+        asked?(action)
         let n = answers.count
         answers.append("")
         real.webView(webView, decidePolicyFor: action) { policy in
@@ -463,21 +468,44 @@ extension WebInputTestCase {
         XCTAssertEqual(r.view?.backForwardList.backList.count, 1)
     }
 
-    /// A reload repeats the app's own request, with the app's mark; its redirect is still the page's.
+    /// The pane's reload repeats the app's own request, with the app's mark, a page's reload does not (macOS 27.2.1). The
+    /// redirect of either is the page's.
     func testAPagesReloadThatIsSentToAnotherHost() async throws {
+        for who in ["page", "pane"] {
+            let turn = Turn()
+            let (r, spy) = try await linkRig("x") { q in
+                guard q.path == "/flip" else { return nil }
+                return turn.next() == 1 ? .init(type: "text/html", body: "<title>flip</title>") : .init(status: "302 Found", headers: ["Location: \(Self.other)/two"])
+            }
+            let opened = await r.blocks.open("a", Self.internet + "/flip"), count = spy.answers.count
+            XCTAssertEqual(opened, .loaded)
+            if who == "page" { _ = await js(r.view, "(location.reload(),1)") } else { _ = await r.view?.guardian.block?.reload() }
+            let two = await titled(r.blocks, "a", "two")
+            // #2980: red once in CI, and nothing said whether the page was late or never came.
+            XCTAssertTrue(two, "\(who): state \(String(describing: r.blocks.state(of: "a"))), loading \(r.view?.isLoading == true), asked for /two \(r.server.saw("/two")) times")
+            XCTAssertEqual(Array(spy.answers.dropFirst(count)),
+                           ["reload page.example.test/flip allow", "reload other.example.test/two cancel", "load other.example.test/two allow"], who)
+        }
+    }
+
+    /// A step is allowed wherever it leads: loaded anew by the app it would take the pages ahead away. The pages in between push
+    /// the first one out of WebKit's cache, else nobody asks the server again.
+    func testAStepBackThatIsSentToAnotherHost() async throws {
         let turn = Turn()
         let (r, spy) = try await linkRig("x") { q in
             guard q.path == "/flip" else { return nil }
-            return turn.next() == 1 ? .init(type: "text/html", body: "<title>flip</title>") : .init(status: "302 Found", headers: ["Location: \(Self.other)/two"])
+            return turn.next() == 1 ? .init(type: "text/html", body: "<title>flip</title>") : .init(status: "302 Found", headers: ["Location: http://third.example.test/two"])
         }
-        let opened = await r.blocks.open("a", Self.internet + "/flip"), count = spy.answers.count
-        XCTAssertEqual(opened, .loaded)
-        _ = await js(r.view, "(location.reload(),1)")
-        let two = await titled(r.blocks, "a", "two")
-        // #2980: red once in CI, and nothing said whether the page was late or never came.
-        XCTAssertTrue(two, "state \(String(describing: r.blocks.state(of: "a"))), loading \(r.view?.isLoading == true), asked for /two \(r.server.saw("/two")) times")
-        XCTAssertEqual(Array(spy.answers.dropFirst(count)),
-                       ["reload page.example.test/flip allow", "reload other.example.test/two cancel", "load other.example.test/two allow"])
+        for url in [Self.internet + "/flip"] + (1...5).map({ "\(Self.other)/two?\($0)" }) {
+            let opened = await r.blocks.open("a", url)
+            XCTAssertEqual(opened, .loaded, url)
+        }
+        let view = try XCTUnwrap(r.view), count = spy.answers.count
+        view.go(to: try XCTUnwrap(view.backForwardList.backList.first { $0.url.path() == "/flip" }))
+        let there = await until { r.blocks.state(of: "a")?.address == "http://third.example.test" }
+        XCTAssertTrue(there, "\(spy.answers.dropFirst(count)), /flip \(r.server.saw("/flip")) times")
+        XCTAssertEqual(Array(spy.answers.dropFirst(count)), ["back page.example.test/flip allow", "back third.example.test/two allow"])
+        XCTAssertEqual(view.backForwardList.forwardList.count, 5)
     }
     private final class Turn: @unchecked Sendable {
         private let lock = NSLock()
@@ -610,6 +638,38 @@ extension WebInputTestCase {
                 XCTAssertTrue(own, "\(name) \(wait) \(seen)")
                 XCTAssertFalse(seen.contains(Self.other), "\(name) \(wait) \(seen)")
             }
+        }
+    }
+
+    /// The page loads itself anew after the app's load was asked for and before it starts: nobody waits for the app's load
+    /// any more, at once. What starts next ends the wait too (#2854), so no page can show this. The page's move is one WebKit
+    /// told of before, a real reload and a real form, handed to the guard again in that moment.
+    func testAPageThatLoadsItselfAnewEndsTheWaitForTheAppsLoadAtOnce() async throws {
+        for (name, script) in [("no fragment", nil), ("reload #a", "location.reload()"), ("post to #a", "f.submit()")] as [(String, String?)] {
+            let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/never'>go</a><form id=f method=post action='/page#a'></form>", at: "/page#a")
+            let block = try XCTUnwrap(r.view?.guardian.block), page = try XCTUnwrap(URL(string: Self.internet + "/page"))
+            var own: WKNavigationAction?
+            if let script {
+                spy.asked = { own = $0 }
+                _ = await js(r.view, "(\(script),1)")
+                let again = await until { r.server.saw("/page") == 2 && r.view?.isLoading == false }
+                XCTAssertTrue(again, name)
+                spy.asked = nil
+                XCTAssertEqual(own?.request.url?.fragment, "a", name)
+                XCTAssertEqual(own?.navigationType == .reload, name == "reload #a", name)
+                XCTAssertEqual(own?.request.httpMethod, name == "reload #a" ? "GET" : "POST", name)
+            }
+            var asks: [Bool] = []
+            spy.answered = { view, answer in
+                guard answer.hasPrefix("link") else { return }
+                asks.append(block.isAsking)
+                if let own { r.view?.guardian.webView(view, decidePolicyFor: own) { _ in } } else { block.pageMoves(to: page) }
+                asks.append(block.isAsking)
+            }
+            assertDone(await r.input.click(at: await center(r, "l")), name)
+            let clicked = await until { asks.count == 2 }
+            XCTAssertTrue(clicked, name)
+            XCTAssertEqual(asks, [true, false], name)
         }
     }
 

@@ -772,8 +772,9 @@ import WebKit
 
     /// The timeout of the app's own loads, and their mark: WebKit keeps it on the request through every redirect, and a
     /// page cannot set one. Remembering that a load of the app runs would not do: a page that is still there can move to
-    /// another host in that time, and that looks like a redirect of the load. A page's reload repeats the app's request
-    /// with the mark, so the mark counts only for a plain load. Not 60, which every other request has.
+    /// another host in that time, and that looks like a redirect of the load. The pane's reload repeats the app's request
+    /// with the mark, also in its redirect, so the mark counts only for a plain load. A page's own moves and its own reload
+    /// have 0 (macOS 27.2.1). Not 60, the default of a URLRequest.
     static let appsTimeout: TimeInterval = 60.25
 
     private func isAppsLoad(_ action: WKNavigationAction) -> Bool {
