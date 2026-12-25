@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 @testable import ProsperApp
@@ -9,7 +10,7 @@ import XCTest
 /// in the row's folder. A verdict is made by `CleanupProof` alone, so the first row that needs one lets the real git make a
 /// small repository in its folder, with none of the person's settings; the verdicts are values and serve every row after it.
 /// The rows of "failed rollback" and "foreign signer" do not exist: a removal has no way back and this piece loads no code.
-private struct Made: Sendable {
+struct CleanupMade: Sendable {
     /// Twenty days on: what was just made has been quiet for long enough.
     let now: Date
     /// A work copy on the branch fix-login.
@@ -22,11 +23,11 @@ private struct Made: Sendable {
     /// Something speaks against it.
     let used: CleanupVerdict
 
-    @MainActor private static var held: Made?
+    @MainActor private static var held: CleanupMade?
 
-    @MainActor static func get(_ dir: @autoclosure () -> URL) async throws -> Made {
+    @MainActor static func get(_ dir: @autoclosure () -> URL) async throws -> CleanupMade {
         if let held { return held }
-        let made = try await Made(dir())
+        let made = try await CleanupMade(dir())
         held = made
         return made
     }
@@ -112,8 +113,13 @@ private struct Nothing: CleanupOpenFolders {
     }
 }
 
+/// #2972: the buttons under `v` that can hold the keyboard, as they stand in the tree.
+@MainActor func cleanupKeyViews(_ v: NSView) -> [CleanupKeyView] {
+    ((v as? CleanupKeyView).map { [$0] } ?? []) + v.subviews.flatMap(cleanupKeyViews)
+}
+
 /// The remover of a row: it notes what it was handed and gives the next outcome.
-private final class Hands: @unchecked Sendable {
+final class CleanupHands: @unchecked Sendable {
     private let lock = NSLock()
     private var got: [(shown: CleanupVerdict, starts: [String])] = [], next: [CleanupOutcome], closed = false, cancels = 0
     /// As the engine before its first line: a cancel is obeyed.
@@ -158,7 +164,7 @@ private final class Box<T>: @unchecked Sendable {
 
 @MainActor
 final class CleanupRemovingTests: XCTestCase {
-    private func made() async throws -> Made { try await Made.get(self.tempDir("CleanupRemovingTests")) }
+    private func made() async throws -> CleanupMade { try await CleanupMade.get(self.tempDir("CleanupRemovingTests")) }
 
     private func wait(_ what: String, line: UInt = #line, _ done: () -> Bool) async {
         for _ in 0..<3000 {
@@ -180,7 +186,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     /// A model that has looked and found `verdicts`.
-    private func looked(_ verdicts: [CleanupVerdict], _ hands: Hands, now: Date,
+    private func looked(_ verdicts: [CleanupVerdict], _ hands: CleanupHands, now: Date,
                         record: @escaping @Sendable () -> CleanupRecord.Read = { .init() }) async -> CleanupModel {
         let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _ in CleanupLooked(verdicts: verdicts, skipped: [:], stopped: false) },
                              now: { now }, remove: { await hands.remove($0, $1) }, record: record)
@@ -224,7 +230,7 @@ final class CleanupRemovingTests: XCTestCase {
             (.ended(.left("x"), noEnd: "disk full"), .unused, false, ["is there as before", "(disk full)", "not finished"]),
             (.ended(.half("x"), noEnd: "disk full"), .unused, false, ["may be damaged", "(disk full)", "not finished"])]
         for (outcome, group, again, words) in table {
-            let m = await looked([copy], Hands([outcome]), now: now)
+            let m = await looked([copy], CleanupHands([outcome]), now: now)
             await removeFirst(m)
             let row = try XCTUnwrap(rows(m).first, "\(outcome)")
             let said = m.said[row.id]
@@ -237,7 +243,7 @@ final class CleanupRemovingTests: XCTestCase {
             m.ask(row.id)
             XCTAssertEqual(question(m) != nil, again, "\(outcome)")
         }
-        let m = await looked([copy], Hands([.kept([.quiet(.changed(old))])]), now: now)
+        let m = await looked([copy], CleanupHands([.kept([.quiet(.changed(old))])]), now: now)
         await removeFirst(m)
         XCTAssertEqual(rows(m).first?.facts, ["Something in it changed 1 day ago. It has to be quiet for more than 14 days."])
         XCTAssertTrue(rows(m).first?.lost == nil)
@@ -249,7 +255,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     func testWhatWentLeavesTheListAndIsSaidAbove() async throws {
         let made = try await made()
-        let hands = Hands([.ended(.trashed(at: "/Users/example/.Trash/.build"), noEnd: nil), .ended(.removed(note: "a warning"), noEnd: "disk full")])
+        let hands = CleanupHands([.ended(.trashed(at: "/Users/example/.Trash/.build"), noEnd: nil), .ended(.removed(note: "a warning"), noEnd: "disk full")])
         let m = await looked([made.copy, made.build], hands, now: made.now)
         let build = try XCTUnwrap(rows(m).first { $0.id.hasPrefix("build:") }), copy = try XCTUnwrap(rows(m).first { $0.id.hasPrefix("copy:") })
         for row in [build, copy] {
@@ -273,7 +279,7 @@ final class CleanupRemovingTests: XCTestCase {
     // MARK: The yes
 
     func testOnlyTheQuestionOnScreenCounts() async throws {
-        let made = try await made(), hands = Hands()
+        let made = try await made(), hands = CleanupHands()
         let m = await looked([made.copy, made.build, made.used], hands, now: made.now)
         let ids = rows(m).filter { $0.group == .unused }.map(\.id)
         let a = try XCTUnwrap(ids.first), b = try XCTUnwrap(ids.last), used = try XCTUnwrap(rows(m).last)
@@ -322,7 +328,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testChangedAsksAnewAndHandsOverWhatWasShown() async throws {
-        let made = try await made(), hands = Hands([.changed([.commit, .size, .lost], made.later), .refused(.busy)])
+        let made = try await made(), hands = CleanupHands([.changed([.commit, .size, .lost], made.later), .refused(.busy)])
         let m = await looked([made.copy], hands, now: made.now)
         let before = try XCTUnwrap(rows(m).first)
         m.ask(before.id)
@@ -349,7 +355,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testTheStartsAreThoseOfTheMomentOfTheYes() async throws {
-        let made = try await made(), hands = Hands([.refused(.busy)]), cwd = Box("/early"), old = Box("/old"), main = Box([Bool]())
+        let made = try await made(), hands = CleanupHands([.refused(.busy)]), cwd = Box("/early"), old = Box("/old"), main = Box([Bool]())
         let copy = made.copy, now = made.now, start = session("")
         let m = CleanupModel(sessions: { var s = start; s.cwd = cwd.value; return [s] }, history: {
             main.value += [Thread.isMainThread]
@@ -369,7 +375,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testAHistoryThatCannotBeReadRemovesNothing() async throws {
-        let made = try await made(), hands = Hands(), copy = made.copy, now = made.now
+        let made = try await made(), hands = CleanupHands(), copy = made.copy, now = made.now
         let m = CleanupModel(sessions: { [] }, history: { nil }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) },
                              now: { now }, remove: { await hands.remove($0, $1) }, record: { .init() })
         m.look()
@@ -384,7 +390,7 @@ final class CleanupRemovingTests: XCTestCase {
     // MARK: Beside a look, a page that closes, and a model that goes
 
     func testALookDuringARemovalDoesNothing() async throws {
-        let made = try await made(), hands = Hands([.refused(.busy)], held: true)
+        let made = try await made(), hands = CleanupHands([.refused(.busy)], held: true)
         let m = await looked([made.copy, made.build], hands, now: made.now)
         let ids = rows(m).map(\.id), state = m.state
         m.ask(try XCTUnwrap(ids.first))
@@ -403,7 +409,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testStopDuringAQuestionAndBeforeTheLogsFirstLine() async throws {
-        let made = try await made(), hands = Hands(held: true)
+        let made = try await made(), hands = CleanupHands(held: true)
         let m = await looked([made.copy], hands, now: made.now)
         let row = try XCTUnwrap(rows(m).first), state = m.state
         m.ask(row.id)
@@ -426,7 +432,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     /// Stopped while History is read: the engine is never asked.
     func testStopWhileHistoryIsRead() async throws {
-        let made = try await made(), hands = Hands(), copy = made.copy, now = made.now, reads = Box(0), gate = DispatchSemaphore(value: 0)
+        let made = try await made(), hands = CleanupHands(), copy = made.copy, now = made.now, reads = Box(0), gate = DispatchSemaphore(value: 0)
         let m = CleanupModel(sessions: { [] }, history: {
             reads.value += 1
             if reads.value == 2 { _ = gate.wait(timeout: .now() + 30) }
@@ -447,7 +453,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     func testStopAfterTheLogsFirstLineStillSaysWhatHappened() async throws {
         let made = try await made()
-        let gone = Hands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false)
+        let gone = CleanupHands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false)
         let m = await looked([made.copy, made.used], gone, now: made.now)
         m.ask(try XCTUnwrap(rows(m).first).id)
         m.yes(try XCTUnwrap(question(m)))
@@ -460,7 +466,7 @@ final class CleanupRemovingTests: XCTestCase {
         XCTAssertEqual(rows(m).map(\.group), [.kept])
         XCTAssertEqual(notes(m).count, 1)
 
-        let changed = Hands([.changed([.commit], made.later)], held: true, obeys: false)
+        let changed = CleanupHands([.changed([.commit], made.later)], held: true, obeys: false)
         let n = await looked([made.copy], changed, now: made.now)
         n.ask(try XCTUnwrap(rows(n).first).id)
         n.yes(try XCTUnwrap(question(n)))
@@ -474,7 +480,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     /// The page closed, opened again and looked anew: the old answer changes nothing.
     func testAnAnswerOfAnOlderTurn() async throws {
-        let made = try await made(), hands = Hands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false), read = Box(0)
+        let made = try await made(), hands = CleanupHands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false), read = Box(0)
         let m = await looked([made.copy], hands, now: made.now, record: { read.value += 1; return .init() })
         m.ask(try XCTUnwrap(rows(m).first).id)
         m.yes(try XCTUnwrap(question(m)))
@@ -496,7 +502,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testTheModelLetGoWhileItRuns() async throws {
-        let made = try await made(), hands = Hands(held: true)
+        let made = try await made(), hands = CleanupHands(held: true)
         var m: CleanupModel? = await looked([made.copy], hands, now: made.now)
         weak let held = m
         if let m {
@@ -510,7 +516,7 @@ final class CleanupRemovingTests: XCTestCase {
     }
 
     func testTwoRowsWithOnePathKeepTheirOwnVerdict() async throws {
-        let made = try await made(), hands = Hands([.ended(.removed(note: nil), noEnd: nil), .refused(.busy)])
+        let made = try await made(), hands = CleanupHands([.ended(.removed(note: nil), noEnd: nil), .refused(.busy)])
         XCTAssertEqual(made.copy.item.path, made.later.item.path)
         // The larger one is drawn first, so the order of the look is not the order of the rows.
         let m = await looked([made.copy, made.later], hands, now: made.now)
@@ -572,7 +578,7 @@ final class CleanupRemovingTests: XCTestCase {
         XCTAssertTrue(crowded.contains("And 6 more."))
         for l in CleanupRemoveWords.lines(copy, now: now) + CleanupRemoveWords.lines(build, now: now) { XCTAssertFalse(l.contains("worktree"), l) }
 
-        let m = await looked([copy], Hands(), now: now)
+        let m = await looked([copy], CleanupHands(), now: now)
         m.ask(try XCTUnwrap(rows(m).first).id)
         let q = try XCTUnwrap(question(m))
         XCTAssertEqual(q.path, copy.item.path)
@@ -694,7 +700,7 @@ final class CleanupRemovingTests: XCTestCase {
     func testTheListIsReadOffMainWhenAskedForAndAfterEachRemoval() async throws {
         let made = try await made(), reads = Box([Bool]()), gate = DispatchSemaphore(value: 0)
         let t = Date(timeIntervalSince1970: 1_800_000_000)
-        let m = await looked([made.copy], Hands([.refused(.busy)]), now: made.now, record: {
+        let m = await looked([made.copy], CleanupHands([.refused(.busy)]), now: made.now, record: {
             reads.value += [Thread.isMainThread]
             let n = reads.value.count
             if n == 2 { _ = gate.wait(timeout: .now() + 30) }

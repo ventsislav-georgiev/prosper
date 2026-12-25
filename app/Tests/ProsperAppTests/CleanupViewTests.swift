@@ -6,6 +6,11 @@ import XCTest
 
 @MainActor private final class Tally { var n = 0 }
 
+/// #2972: what the page asked for.
+@MainActor private final class Presses {
+    var asked: [String] = [], yes: [CleanupQuestion] = [], no = 0, read = 0, revealed: [String] = [], copied: [String] = [], told: [String] = []
+}
+
 /// #2961. Every window here is AXTreeSupport's, which is never shown. The answers are made up: no row reads a session, History,
 /// git, dch or the list of programs.
 @MainActor
@@ -47,8 +52,8 @@ final class CleanupViewTests: XCTestCase {
     }
 
     private func page(_ state: CleanupModel.State, look: @escaping () -> Void = {}, stop: @escaping () -> Void = {},
-                      close: @escaping () -> Void = {}, still: Bool = true) -> some View {
-        CleanupPage(state: state, look: look, stop: stop, close: close).environment(\._accessibilityReduceMotion, still)
+                      close: @escaping () -> Void = {}, still: Bool = true, removing: CleanupRemoving = CleanupRemoving()) -> some View {
+        CleanupPage(state: state, look: look, stop: stop, close: close, removing: removing).environment(\._accessibilityReduceMotion, still)
     }
 
     // MARK: Reading and pressing
@@ -111,7 +116,7 @@ final class CleanupViewTests: XCTestCase {
                 await on(page(state, still: still), small) { host, win in
                     let t = AXTreeSupport.poll(host) { t in words.allSatisfy { self.has(t, $0) } }
                     for w in words + ["Unused folders"] { XCTAssertTrue(self.has(t, w), "\(button): \(w)") }
-                    XCTAssertEqual(self.buttons(t), ["Back", button])
+                    XCTAssertEqual(self.buttons(t), ["Back", button] + (state == .looked(at: self.at, list) ? [CleanupPageWords.past] : []))
                     XCTAssertEqual(host.frame.size, self.small, "\(button): the page asks for no more room than it gets")
                     for w in words + ["Unused folders"] {
                         XCTAssertTrue(t.first { $0.reads(w) }.map { win.frame.insetBy(dx: -1, dy: -1).contains($0.frame) } ?? false, "in the window: \(w)")
@@ -182,7 +187,7 @@ final class CleanupViewTests: XCTestCase {
         func lines(_ n: Int) -> [String] { CleanupWords.capped((0..<n).map { "Reason number \($0)." }) }
         for (n, name) in [(2, "1 more reason"), (20, "19 more reasons"), (21, "20 or more other reasons"), (90, "20 or more other reasons")] {
             await on(page(.looked(at: at, CleanupList(rows: [row("a", facts: lines(n))])))) { host, _ in
-                XCTAssertEqual(self.buttons(AXTreeSupport.poll(host) { self.has($0, name) }), ["Back", "Look again", name], "\(n) reasons")
+                XCTAssertEqual(self.buttons(AXTreeSupport.poll(host) { self.has($0, name) }), ["Back", "Look again", name, CleanupPageWords.past], "\(n) reasons")
             }
         }
     }
@@ -249,7 +254,7 @@ final class CleanupViewTests: XCTestCase {
             for h in ["Unused folders", "Looks unused (2)", "Kept (2)"] {
                 XCTAssertEqual(t.first { $0.reads(h) }?.role, "AXHeading", h)
             }
-            XCTAssertEqual(self.buttons(t), ["Back", "Look again", "2 more reasons"], "one row has more to say")
+            XCTAssertEqual(self.buttons(t), ["Back", "Look again", "2 more reasons", CleanupPageWords.past], "one row has more to say")
         }
     }
 
@@ -363,11 +368,230 @@ final class CleanupViewTests: XCTestCase {
 
     /// What was found is outside text: nothing on the page is read as markdown or as a key of a translation.
     func testEveryTextIsDrawnAsItIs() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp/AgentCleanup/CleanupView.swift")
-        let parts = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "Text(").dropFirst()
-        XCTAssertGreaterThan(parts.count, 5)
-        for p in parts { XCTAssertTrue(p.hasPrefix("verbatim: "), "Text(\(p.prefix(40))") }
+        for name in ["CleanupView.swift", "CleanupRemoveView.swift"] {
+            let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Sources/ProsperApp/AgentCleanup/" + name)
+            let parts = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "Text(").dropFirst()
+            XCTAssertGreaterThan(parts.count, 4, name)
+            for p in parts { XCTAssertTrue(p.hasPrefix("verbatim: "), "Text(\(p.prefix(40))") }
+        }
+    }
+
+    // MARK: A removal (#2972). Every value here is made up and every press is noted: no row has a model or a remover.
+
+    private func question(_ id: Int, _ row: String, lines: [String]? = nil) -> CleanupQuestion {
+        let path = "/Users/example/projects/\(row)"
+        return CleanupQuestion(id: id, row: row, path: path,
+                               lines: lines ?? [path, "Work copy, about 1.2 GB.", "Git removes this folder for good. It does NOT go to the Trash.",
+                                                "Its branch and commits stay in the repository.", "Nothing is lost that is not in git."], yes: "Remove")
+    }
+
+    private func removing(_ log: Presses, _ removal: CleanupRemoval = .nothing, said: [String: CleanupSaid] = [:], past: CleanupPast? = nil,
+                          offers: Set<String> = ["a", "b"]) -> CleanupRemoving {
+        CleanupRemoving(removal: removal, said: said, past: past, offers: { offers.contains($0) }, ask: { log.asked.append($0) },
+                        no: { log.no += 1 }, yes: { log.yes.append($0) }, readPast: { log.read += 1 },
+                        outside: CleanupOutside(reveal: { log.revealed.append($0) }, copy: { log.copied.append($0) }))
+    }
+
+    private var three: CleanupModel.State {
+        .looked(at: at, CleanupList(rows: [row("a", .unused, bytes: 2), row("b", .unused, bytes: 1), row("c", facts: ["Only one of c."])]))
+    }
+
+    private func keyViews(_ host: NSView) -> [String] { cleanupKeyViews(host).map { $0.spoken + ($0.isOn ? "" : " (off)") } }
+
+    private func click(_ n: Int, _ type: NSEvent.EventType, _ v: NSView, ago: TimeInterval = 0) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil), modifierFlags: [],
+                                         timestamp: ProcessInfo.processInfo.systemUptime - ago, windowNumber: 0, context: nil,
+                                         eventNumber: 0, clickCount: n, pressure: 0))
+    }
+
+    func testWhichRowsHaveAButtonInEachState() async {
+        let a = "/Users/example/projects/a", b = "/Users/example/projects/b", log = Presses()
+        let again = CleanupSaid(text: "It passes.", again: true), done = CleanupSaid(text: "It is there as before.", again: false)
+        let cases: [(String, CleanupRemoving, [String])] = [
+            ("nothing", removing(log), ["Remove… " + a, "Remove… " + b]),
+            ("asked about a", removing(log, .asking(question(1, "a"))), ["Cancel. Do not remove " + a, "Remove: " + a, "Remove… " + b]),
+            ("a runs", removing(log, .running(row: "a", since: at)), ["Remove… \(b) (off)"]),
+            ("a can be tried again", removing(log, said: ["a": again]), ["Try again… " + a, "Remove… " + b]),
+            ("a is not offered any more", removing(log, said: ["a": done], offers: ["b"]), ["Remove… " + b]),
+            ("none is offered", removing(log, offers: []), [])]
+        for still in [true, false] {
+            for (name, removing, want) in cases {
+                await on(page(three, still: still, removing: removing)) { host, _ in
+                    let t = AXTreeSupport.poll(host) { self.has($0, "Kept (1)") }
+                    XCTAssertEqual(self.keyViews(host), want, name)
+                    let spoken = self.buttons(t).filter { $0.contains("/Users/") }
+                    XCTAssertEqual(spoken, want.map { $0.replacingOccurrences(of: " (off)", with: "") }, "\(name): each is a button for VoiceOver")
+                    for v in cleanupKeyViews(host) { XCTAssertEqual(v.isAccessibilityEnabled(), v.isOn, name) }
+                }
+            }
+        }
+        await on(page(three, removing: removing(log))) { host, _ in
+            self.press(host, "Remove… " + b)
+            XCTAssertEqual(log.asked, ["b"])
+        }
+        await on(page(three, removing: removing(log, .running(row: "a", since: at)))) { host, _ in
+            self.press(host, "Remove… " + b)
+            XCTAssertEqual(log.asked, ["b"], "off while one runs")
+        }
+    }
+
+    func testTheQuestionIsDrawnWholeUnderItsRow() async throws {
+        let log = Presses(), q = question(7, "a"), told = CleanupPage.announce, window = small
+        defer { CleanupPage.announce = told }
+        CleanupPage.announce = { log.told.append($0) }
+        for still in [true, false] {
+            var before = CGRect.zero
+            log.yes = []; log.no = 0; log.told = []
+            try await on(page(three, still: still, removing: removing(log)), window) { host, win in
+                _ = AXTreeSupport.poll(host) { _ in !cleanupKeyViews(host).isEmpty }
+                before = try XCTUnwrap(cleanupKeyViews(host).first.map { $0.convert($0.bounds, to: nil) })
+                XCTAssertEqual(log.told, [])
+                host.rootView = self.page(self.three, still: still, removing: self.removing(log, .asking(q)))
+                let t = AXTreeSupport.poll(host) { t in q.lines.allSatisfy { self.has(t, $0) } }
+                let drawn = t.filter { !$0.ignored }.compactMap { n in q.lines.first { n.reads($0) } }
+                XCTAssertEqual(drawn, q.lines, "each once and in order")
+                let heights = q.lines.compactMap { l in t.first { $0.reads(l) }?.frame.height }
+                XCTAssertEqual(heights.count, q.lines.count)
+                XCTAssertGreaterThan(heights.prefix(2).min() ?? 0, heights.dropFirst(2).max() ?? 0, "the first two are the largest: \(heights)")
+                XCTAssertEqual(log.told, [q.lines.joined(separator: " ")], "VoiceOver is told once")
+                let views = cleanupKeyViews(host)
+                let no = try XCTUnwrap(views.first { $0.spoken.hasPrefix("Cancel") }), yes = try XCTUnwrap(views.first { $0.spoken.hasPrefix("Remove: ") })
+                let place = yes.convert(yes.bounds, to: nil)
+                XCTAssertLessThan(place.maxX, before.minX, "the yes is not over or under the place of Remove…, however the list scrolled")
+                XCTAssertLessThan(no.convert(no.bounds, to: nil).maxX, place.minX)
+                XCTAssertGreaterThanOrEqual(place.minX, 0)
+                for _ in 0..<200 where win.firstResponder !== no {
+                    self.settle(host, 1)
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                XCTAssertTrue(win.firstResponder === no, "the keyboard is on Cancel: \(String(describing: win.firstResponder))")
+                XCTAssertEqual(log.no + log.yes.count, 0, "drawing answers nothing")
+                self.press(host, "Remove: " + q.path)
+                XCTAssertEqual(log.yes, [q])
+                self.press(host, "Cancel. Do not remove " + q.path)
+                XCTAssertEqual(log.no, 1)
+            }
+        }
+    }
+
+    func testASecondClickSaysNoYes() async throws {
+        let log = Presses(), prior = CleanupPage.event, q = question(1, "a")
+        defer { CleanupPage.event = prior }
+        try await on(page(three, removing: removing(log, .asking(q)))) { host, _ in
+            _ = AXTreeSupport.poll(host) { _ in cleanupKeyViews(host).count == 3 }
+            let yes = try XCTUnwrap(cleanupKeyViews(host).first { $0.spoken.hasPrefix("Remove: ") })
+            for ago in [0, 5] as [TimeInterval] {   // one that waited while the page was busy too
+                yes.mouseDown(with: try self.click(2, .leftMouseDown, yes, ago: ago))
+                yes.mouseUp(with: try self.click(2, .leftMouseUp, yes, ago: ago))
+            }
+            let second = try self.click(2, .leftMouseUp, yes)
+            CleanupPage.event = { second }
+            _ = yes.accessibilityPerformPress()
+            XCTAssertEqual(log.yes, [], "a second click")
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes))
+            XCTAssertEqual(log.yes, [], "a click that began somewhere else")
+            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes))
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, host))
+            XCTAssertEqual(log.yes, [], "one that ended somewhere else")
+            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes))
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes))
+            XCTAssertEqual(log.yes, [q], "a click of its own")
+        }
+    }
+
+    func testARowSaysHowItStands() async {
+        let log = Presses(), since = "Removing it since " + at.formatted(date: .omitted, time: .shortened) + "."
+        let start = "/Users/example/projects/a, Work copy, about 1.2 GB, last change 20 days ago. Fact one of a. Fact two of a. Would be lost: Only built files. The next build takes longer."
+        let again = CleanupSaid(text: CleanupRemoveWords.keptStarting, again: true), left = CleanupSaid(text: "It is there as before.", again: false)
+        let cases: [(CleanupRemoving, String)] = [
+            (removing(log), start), (removing(log, .running(row: "a", since: at)), start + " " + since),
+            (removing(log, said: ["a": again]), start + " " + CleanupRemoveWords.keptStarting),
+            (removing(log, said: ["a": left], offers: ["b"]), start + " It is there as before."),
+            // A new try is under way: what the last one said is over.
+            (removing(log, .running(row: "a", since: at), said: ["a": again]), start + " " + since)]
+        for still in [true, false] {
+            for (removing, want) in cases {
+                await on(page(three, still: still, removing: removing)) { host, _ in
+                    let t = AXTreeSupport.poll(host) { self.has($0, want) }
+                    XCTAssertTrue(self.has(t, want), want)
+                    XCTAssertFalse(self.buttons(t).contains("Stop"), "nobody can say whether a Stop would still be obeyed")
+                }
+            }
+        }
+        await on(page(three, removing: removing(log, said: ["a": again]))) { host, _ in
+            self.press(host, "Try again… /Users/example/projects/a")
+            XCTAssertEqual(log.asked, ["a"], "the question anew, and no look")
+        }
+        let kept = "Only one of c."
+        await on(page(three, removing: removing(log, said: ["c": CleanupSaid(text: kept, again: false)]))) { host, _ in
+            let t = AXTreeSupport.poll(host) { self.count($0, containing: kept) > 0 }
+            XCTAssertTrue(self.has(t, "/Users/example/projects/c, Work copy, about 1.2 GB, last change 20 days ago. Only one of c."), "not said twice")
+        }
+    }
+
+    func testRemovedBefore() async throws {
+        let log = Presses(), t0 = Date(timeIntervalSince1970: 1_800_000_000), there = tempDir().appendingPathComponent("Trash \u{202E}one")
+        try FileManager.default.createDirectory(at: there, withIntermediateDirectories: true)
+        let command = "git -C '/Users/example/repo' worktree add -- '/Users/example/a\u{00A0}copy' 'fix-login'"
+        func entry(_ id: String, _ kind: String, _ result: String, trash: String? = nil, back: String? = nil) -> CleanupRecord.Entry {
+            CleanupRecord.Entry(start: .init(step: .start, id: id, time: t0, path: "/Users/example/" + id, kind: kind, bytes: 2_000_000, back: back),
+                                end: .init(step: .end, id: id, time: t0, result: result, trash: trash))
+        }
+        let read = CleanupRecord.Read(entries: [entry("one", "work copy", "removed", back: command), entry("two", ".build", "trashed", trash: there.path)]
+            + (0..<51).map { entry("more-\($0)", "target", "trashed") }, passedOver: 2)
+        let past = CleanupPast(read), when = CleanupRemoveWords.when(t0), first = try XCTUnwrap(past.rows.first), back = try XCTUnwrap(first.back)
+        XCTAssertNotEqual(back.exact, back.shown)
+        let name = CleanupPageWords.past, tall = CGSize(width: 1400, height: 1000)
+        for still in [true, false] {
+            log.read = 0; log.copied = []; log.revealed = []
+            try await on(page(three, still: still, removing: removing(log)), tall) { host, _ in
+                var t = AXTreeSupport.poll(host) { self.has($0, name) }
+                XCTAssertEqual(t.first { $0.reads(name) }?.value, "closed")
+                XCTAssertEqual(log.read, 0, "nothing is read before it is opened")
+                self.press(host, name)
+                XCTAssertEqual(log.read, 1)
+                t = AXTreeSupport.poll(host) { self.has($0, CleanupPageWords.reading) }
+                XCTAssertTrue(self.has(t, CleanupPageWords.reading))
+                host.rootView = self.page(self.three, still: still, removing: self.removing(log, past: past))
+                let want = ["2 lines of the log could not be read and are not shown here.", "And 3 more.", back.shown,
+                            "Work copy: /Users/example/one, about 2 MB. \(when). Removed by git.",
+                            "Build folder (Swift): /Users/example/two, about 2 MB. \(when). Moved to the Trash. No command brings a build folder back; the next build makes a new one."]
+                t = AXTreeSupport.poll(host) { t in want.allSatisfy { self.has(t, $0) } }
+                for w in want { XCTAssertTrue(self.has(t, w), w) }
+                XCTAssertEqual(self.count(t, containing: "\u{00A0}copy"), 0, "the sign that is not seen is not drawn")
+                let shown = there.path.replacingOccurrences(of: "\u{202E}", with: "")
+                XCTAssertEqual(self.buttons(t).filter { $0.hasPrefix("Show in Finder") || $0.hasPrefix("Copy") },
+                               ["Copy: " + first.what, "Show in Finder: " + shown], "each only where there is something")
+                self.press(host, "Copy: " + first.what)
+                XCTAssertEqual(log.copied, [command], "the command as it is, not as it is drawn")
+                XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, "Copied: " + first.what) }, "Copied: " + first.what))
+                self.press(host, "Show in Finder: " + shown)
+                XCTAssertEqual(log.revealed, [there.path])
+                // What a removal adds is drawn at once.
+                let later = CleanupPast(.init(entries: [entry("newest", "target", "trashed")]))
+                host.rootView = self.page(self.three, still: still, removing: self.removing(log, past: later))
+                t = AXTreeSupport.poll(host) { self.count($0, containing: "/Users/example/newest") == 1 }
+                XCTAssertEqual(self.count(t, containing: "/Users/example/newest"), 1)
+                XCTAssertEqual(self.count(t, containing: "/Users/example/one"), 0)
+                self.press(host, name)
+                t = AXTreeSupport.poll(host) { self.count($0, containing: "/Users/example/newest") == 0 }
+                XCTAssertEqual(self.count(t, containing: "/Users/example/newest"), 0, "shut")
+                XCTAssertEqual(log.read, 1)
+            }
+        }
+        await on(page(.looked(at: at, CleanupList(rows: [])), removing: removing(log, past: CleanupPast(.init())))) { host, _ in
+            self.press(host, name)
+            XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, CleanupPageWords.nothingRemoved) }, CleanupPageWords.nothingRemoved))
+        }
+    }
+
+    func testThePageAndTheExtensionSayThatThePersonRemoves() throws {
+        XCTAssertEqual(CleanupPageWords.onlyReads, "It removes nothing by itself, only what you remove here, one by one.")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("Sources/ProsperApp/Resources/extensions/agentscleanup/extension.toml"), encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "removes nothing by itself").count, 4)
+        XCTAssertFalse(text.contains("removes nothing.") || text.contains("reads only") || text.contains("removes nothing;"))
     }
 
     // MARK: Pictures
@@ -384,14 +608,18 @@ final class CleanupViewTests: XCTestCase {
         let states: [(String, CleanupModel.State)] = [
             ("not-looked", .notLooked), ("looking", .looking(since: at)), ("stopped", .stopped), ("looked", .looked(at: at, sample)),
             ("nothing-found", .looked(at: at, CleanupList(rows: []))),
-            ("nothing-unused", .looked(at: at, CleanupList(rows: sample.rows.filter { $0.group == .kept })))]
+            ("nothing-unused", .looked(at: at, CleanupList(rows: sample.rows.filter { $0.group == .kept }))),
+            ("asked", three), ("running", three), ("said", three)]
+        let presses = Presses(), again = CleanupSaid(text: CleanupRemoveWords.keptStarting, again: true)   // #2972
+        let removals = ["asked": removing(presses, .asking(question(1, "a"))), "running": removing(presses, .running(row: "a", since: at)),
+                        "said": removing(presses, said: ["a": again])]
         for (name, state) in states {
             for size in name == "looked" ? [wide, small] : [small] {
                 var pictures = Set<Data>()
                 for (look, palette, appearance, contrast) in looks {
                     ThemeRuntime.palette = palette
                     ThemeRuntime.increaseContrast = contrast
-                    let (win, host) = AXTreeSupport.hosted(page(state), size)
+                    let (win, host) = AXTreeSupport.hosted(page(state, removing: removals[name] ?? CleanupRemoving()), size)
                     defer { win.contentView = nil; win.close() }
                     win.appearance = NSAppearance(named: appearance)
                     settle(host)

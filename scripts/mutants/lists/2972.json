@@ -1,0 +1,30 @@
+{
+  "entry": 2972,
+  "filter": "CleanupViewTests|AgentCleanupOpenTests",
+  "mutants": [
+    {"name": "r1_return_confirms", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "                page.no()\n", "new": "                if event.keyCode == 36, case .asking(let q) = page.removal { page.yes(q) } else { page.no() }\n",
+     "expect": "killed", "filter": "AgentCleanupOpenTests/testReturnAndEscapeAreCancelAndOnlyTheNextEscapeClosesThePage", "note": "the remover there is a function of the row"},
+    {"name": "r2_the_second_click_confirms", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "guard isOn, takesSecondClick || !CleanupPage.isSecondClick(event, now: now) else { return }", "new": "guard isOn else { return }",
+     "expect": "killed", "filter": "CleanupViewTests/testASecondClickSaysNoYes", "note": "the page there has no model"},
+    {"name": "r3_the_shown_command_is_copied", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "removing.outside.copy(back.exact)", "new": "removing.outside.copy(back.shown)",
+     "expect": "killed", "filter": "CleanupViewTests/testRemovedBefore", "note": "the copy there is a function of the row"},
+    {"name": "r4_a_button_on_a_kept_row", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "guard offers(row), question(for: row) == nil else { return nil }", "new": "guard question(for: row) == nil else { return nil }",
+     "expect": "killed", "filter": "CleanupViewTests/testWhichRowsHaveAButtonInEachState", "note": "the page there has no model"},
+    {"name": "r5_escape_closes_the_page_with_the_question", "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+     "old": "if case .asking = page.removal, back || event.keyCode == 36", "new": "if case .asking = page.removal, event.keyCode == 36",
+     "expect": "killed", "filter": "AgentCleanupOpenTests/testReturnAndEscapeAreCancelAndOnlyTheNextEscapeClosesThePage", "note": "the remover there is a function of the row"},
+    {"name": "r6_cancel_does_not_take_the_keys", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "keys: .take, pair: pair", "new": "keys: .leave, pair: pair",
+     "expect": "killed", "filter": "CleanupViewTests/testTheQuestionIsDrawnWholeUnderItsRow", "note": "the page there has no model"},
+    {"name": "r7_the_keys_stay_with_the_closed_page", "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+     "old": " || now is CleanupKeyView", "new": "",
+     "expect": "killed", "filter": "AgentCleanupOpenTests/testThePageClosedWithAQuestionAndDuringARemoval", "note": "the terminal would stay without the keyboard"},
+    {"name": "r8_a_space_held_on_is_a_yes", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "if !event.isARepeat { press(event, now: event.timestamp) }", "new": "press(event, now: event.timestamp)",
+     "expect": "killed", "filter": "AgentCleanupOpenTests/testWithTheKeyboardAloneTheYesTakesATabAndASpace", "note": "the remover there is a function of the row"}
+  ]
+}

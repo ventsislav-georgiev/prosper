@@ -1,18 +1,32 @@
 import SwiftUI
 
-// #2961 (#2901, piece C3): the drawing of the cleanup window over CleanupModel. IT ONLY SHOWS. The words about what was found
+// #2961 (#2901, piece C3): the drawing of the cleanup window over CleanupModel. IT ONLY SHOWS; a removal is drawn in
+// CleanupRemoveView. The words about what was found
 // are CleanupWords' and come ready to draw with the list; the words of the page itself are here.
 
 enum CleanupPageWords {
     static let title = "Unused folders"
     static let whatItDoes = "A look goes through the folders of this Mac's sessions and lists the work copies and build folders there, and whether anything still seems to use them."
-    static let onlyReads = "It only reads, and removes nothing."
+    static let onlyReads = "It removes nothing by itself, only what you remove here, one by one."
     static let stopped = "The look was stopped before it had an answer."
     static let nothingFound = "No work copies or build folders were found."
     static let nothingUnused = "Nothing looks unused."
     static let fewer = "Fewer reasons"
     static let needsIsland = "This needs Agent Island, which is off: it opens in Agent Sessions and looks where those sessions worked."
 
+    static let remove = "Remove…"
+    static let tryAgain = "Try again…"
+    static let cancel = "Cancel"
+    static let past = "Removed before"
+    static let reading = "Reading the list…"
+    static let nothingRemoved = "Nothing was removed here yet."
+    static let showInFinder = "Show in Finder"
+    static let wayBack = "This command in a terminal brings it back:"
+    static let copy = "Copy"
+    static let copied = "Copied"
+
+    static func cancelSpoken(_ path: String) -> String { "Cancel. Do not remove " + path }
+    static func running(_ since: Date) -> String { "Removing it since " + since.formatted(date: .omitted, time: .shortened) + "." }
     static func since(_ date: Date) -> String { "Looking since " + date.formatted(date: .omitted, time: .shortened) }
     static func looked(_ date: Date) -> String { "Looked: " + date.formatted(date: .abbreviated, time: .shortened) }
     static func group(_ g: CleanupRow.Group, _ n: Int) -> String { (g == .unused ? "Looks unused" : "Kept") + " (\(n))" }
@@ -25,8 +39,8 @@ enum CleanupPageWords {
     static func lost(_ text: String) -> String { "Would be lost: " + text }
 
     /// A row as one sentence, in the order it is drawn.
-    static func spoken(_ row: CleanupRow, facts: [String]) -> String {
-        ([[row.path, row.kind, row.size, row.lastChange].joined(separator: ", ") + "."] + facts + [row.lost.map(lost)].compactMap { $0 })
+    static func spoken(_ row: CleanupRow, facts: [String], state: String? = nil) -> String {
+        ([[row.path, row.kind, row.size, row.lastChange].joined(separator: ", ") + "."] + facts + [row.lost.map(lost), state].compactMap { $0 })
             .joined(separator: " ")
     }
 }
@@ -35,9 +49,13 @@ enum CleanupPageWords {
 struct CleanupView: View {
     @ObservedObject var model: CleanupModel
     let close: () -> Void
+    var outside = CleanupOutside.standard
 
     var body: some View {
-        CleanupPage(state: model.state, look: { model.look() }, stop: { model.stop() }, close: close)
+        CleanupPage(state: model.state, look: { model.look() }, stop: { model.stop() }, close: close,
+                    removing: CleanupRemoving(removal: model.removal, said: model.said, past: model.past, offers: { model.offers($0) },
+                                              ask: { model.ask($0) }, no: { model.no() }, yes: { model.yes($0) },
+                                              readPast: { model.readPast() }, outside: outside))
     }
 }
 
@@ -48,9 +66,12 @@ struct CleanupPage: View {
     let look: () -> Void
     let stop: () -> Void
     let close: () -> Void
+    var removing = CleanupRemoving()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Tests: the event a press comes from.
     static var event: () -> NSEvent? = { NSApp?.currentEvent }
+    /// Tests: what VoiceOver is told when a question opens.
+    static var announce: (String) -> Void = { RecorderView.announce($0) }
 
     /// #2965: the second click of a double click. VoiceOver presses without an event, and then the last one is an old one.
     static func isSecondClick(_ e: NSEvent?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
@@ -119,7 +140,7 @@ struct CleanupPage: View {
             words([CleanupPageWords.stopped])
         case .looked(let at, let list):
             // A new answer is a new view: what was open falls shut and the list starts at its top.
-            CleanupAnswer(at: at, list: list).id(at)
+            CleanupAnswer(at: at, list: list, removing: removing).id(at)
         }
     }
 
@@ -139,30 +160,45 @@ struct CleanupAnswer: View {
     @ObservedObject var liveTheme = ThemeStore.shared
     let at: Date
     let list: CleanupList
+    let removing: CleanupRemoving
     @State private var opened: Set<String> = []
     @State private var skippedIsOpen = false
+    /// The row whose question has just gone: its button gets the keyboard back.
+    @State private var keysTo: String?
+    @State private var pastIsOpen = false
+    /// The entry of the past whose command was copied last.
+    @State private var copied: String?
 
     var body: some View {
         let unused = list.rows.filter { $0.group == .unused }, kept = list.rows.filter { $0.group == .kept }
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: sz(8)) {
-                line(CleanupPageWords.looked(at), Neon.textSecondary)
-                ForEach(list.notes, id: \.self) { line($0) }
-                if list.rows.isEmpty {
-                    line(CleanupPageWords.nothingFound)
-                } else {
-                    heading(.unused, unused.count)
-                    if unused.isEmpty { line(CleanupPageWords.nothingUnused) }
-                    rows(unused)
-                    if !kept.isEmpty { heading(.kept, kept.count) }
-                    rows(kept)
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: sz(8)) {
+                    line(CleanupPageWords.looked(at), Neon.textSecondary)
+                    ForEach(list.notes, id: \.self) { line($0) }
+                    if list.rows.isEmpty {
+                        line(CleanupPageWords.nothingFound)
+                    } else {
+                        heading(.unused, unused.count)
+                        if unused.isEmpty { line(CleanupPageWords.nothingUnused) }
+                        rows(unused)
+                        if !kept.isEmpty { heading(.kept, kept.count) }
+                        rows(kept)
+                    }
+                    if list.skippedCount > 0 { skipped }
+                    line(CleanupWords.unseen, Neon.textSecondary).padding(.top, sz(8))
+                    CleanupPastView(removing: removing, isOpen: $pastIsOpen, copied: $copied).padding(.top, sz(8))
                 }
-                if list.skippedCount > 0 { skipped }
-                line(CleanupWords.unseen, Neon.textSecondary).padding(.top, sz(8))
+                .padding(sz(20))
+                .frame(maxWidth: sz(AgentStatsView.contentMaxWidth))
+                .frame(maxWidth: .infinity)
             }
-            .padding(sz(20))
-            .frame(maxWidth: sz(AgentStatsView.contentMaxWidth))
-            .frame(maxWidth: .infinity)
+            .onChange(of: removing.question, initial: true) { old, new in
+                keysTo = new == nil ? old?.row : nil
+                guard let new else { return }
+                CleanupPage.announce(new.lines.joined(separator: " "))
+                DispatchQueue.main.async { scroll.scrollTo(new.row) }   // once its row has grown
+            }
         }
     }
 
@@ -178,7 +214,8 @@ struct CleanupAnswer: View {
 
     private func rows(_ rows: [CleanupRow]) -> some View {
         ForEach(rows) { row in
-            CleanupRowView(row: row, isOpen: opened.contains(row.id)) {
+            CleanupRowView(row: row, isOpen: opened.contains(row.id), removing: removing, keysHere: keysTo == row.id,
+                           settled: { keysTo = nil }) {
                 if opened.remove(row.id) == nil { opened.insert(row.id) }
             }
         }
@@ -199,6 +236,9 @@ struct CleanupRowView: View {
     @ObservedObject var liveTheme = ThemeStore.shared
     let row: CleanupRow
     let isOpen: Bool
+    let removing: CleanupRemoving
+    let keysHere: Bool
+    let settled: () -> Void
     let toggle: () -> Void
     /// Tests: the id of each row whose body runs (nil in the product).
     static var bodyProbe: ((String) -> Void)?
@@ -208,21 +248,32 @@ struct CleanupRowView: View {
         // Everything that speaks for "unused" is seen at once; of the reasons to keep something the first is enough.
         let behind = row.group == .kept ? max(0, row.facts.count - 1) : 0
         let facts = isOpen || behind == 0 ? row.facts : Array(row.facts.prefix(1))
+        let state = removing.state(of: row)
         VStack(alignment: .leading, spacing: sz(6)) {
-            VStack(alignment: .leading, spacing: sz(3)) {
-                Text(verbatim: row.path).font(Neon.font(12.5, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    .help(Text(verbatim: row.path))
-                Text(verbatim: [row.kind, row.size, row.lastChange].joined(separator: "  ·  "))
-                    .font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
-                ForEach(Array(facts.enumerated()), id: \.offset) { text($0.element) }
-                if let lost = row.lost { text(CleanupPageWords.lost(lost), weight: .semibold) }
+            HStack(alignment: .top, spacing: sz(10)) {
+                VStack(alignment: .leading, spacing: sz(3)) {
+                    Text(verbatim: row.path).font(Neon.font(12.5, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        .help(Text(verbatim: row.path))
+                    Text(verbatim: [row.kind, row.size, row.lastChange].joined(separator: "  ·  "))
+                        .font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                    ForEach(Array(facts.enumerated()), id: \.offset) { text($0.element) }
+                    if let lost = row.lost { text(CleanupPageWords.lost(lost), weight: .semibold) }
+                    if let state { text(state, weight: .semibold) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: CleanupPageWords.spoken(row, facts: facts, state: state)))
+                if let name = removing.button(for: row.id) {
+                    CleanupKeyButton(name: name, spoken: name + " " + row.path, isOn: !removing.isRunning,
+                                     keys: keysHere ? .takeIfFree : .leave, settled: settled) { removing.ask(row.id) }
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: CleanupPageWords.spoken(row, facts: facts)))
             if behind > 0 {
                 CleanupMoreButton(name: isOpen ? CleanupPageWords.fewer : CleanupPageWords.more(behind), isOpen: isOpen, action: toggle)
+            }
+            if let question = removing.question(for: row.id) {
+                CleanupQuestionView(question: question, no: removing.no, yes: removing.yes).id(question.id)
             }
         }
         .padding(sz(12))

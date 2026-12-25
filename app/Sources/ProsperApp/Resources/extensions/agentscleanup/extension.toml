@@ -1,13 +1,13 @@
 # Cleanup after agents: the work copies and build folders that agent sessions left
 # behind on this Mac and that look unused, listed over the Agent Sessions window. It
-# reads only; nothing is removed, moved or changed.
-# Implemented natively (AgentCleanup/CleanupModel.swift, CleanupView.swift); this
+# removes nothing by itself: the person removes one folder at a time, after a question.
+# Implemented natively (AgentCleanup/CleanupModel.swift, CleanupView.swift, CleanupRemoveView.swift); this
 # extension is the enable/disable gate and the declarative Settings header.
 [extension]
 id          = "com.prosper.agentscleanup"
 name        = "agentscleanup"
 title       = "Cleanup after agents"
-description = "Lists the work copies and build folders that agent sessions left behind and that look unused. It removes nothing."
+description = "Lists the work copies and build folders that agent sessions left behind and that look unused. It removes nothing by itself, only what you remove there, one by one."
 version     = "1.0.0"
 author      = "Prosper"
 license     = "MIT"
@@ -30,4 +30,4 @@ id        = "agentscleanup"
 title     = "Cleanup after agents"
 icon      = "folder.badge.questionmark"
 accent    = "agents"
-subtitle  = "folders sessions left behind that look unused; it removes nothing; open it from the ⋯ menu in Agent Sessions"
+subtitle  = "folders sessions left behind that look unused; it removes nothing by itself, only what you remove there; open it from the ⋯ menu in Agent Sessions"

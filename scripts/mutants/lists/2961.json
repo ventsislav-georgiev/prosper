@@ -3,7 +3,7 @@
   "filter": "CleanupViewTests",
   "mutants": [
     {"name": "v1_opened_rows_outlive_the_answer", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
-     "old": "CleanupAnswer(at: at, list: list).id(at)", "new": "CleanupAnswer(at: at, list: list)",
+     "old": "CleanupAnswer(at: at, list: list, removing: removing).id(at)", "new": "CleanupAnswer(at: at, list: list, removing: removing)",
      "expect": "killed", "filter": "CleanupViewTests/testANewAnswerShutsWhatWasOpen", "note": "a row open from the old answer would stand open in the new one"},
     {"name": "v2_every_row_is_built", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
      "old": "LazyVStack(alignment: .leading, spacing: sz(8))", "new": "VStack(alignment: .leading, spacing: sz(8))",

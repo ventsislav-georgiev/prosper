@@ -1424,13 +1424,13 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #2303: the keys go back only if they are still stranded (nobody, the window, its content view): a click
-    /// elsewhere since keeps its place.
+    /// elsewhere since keeps its place. #2972: a button of the cleanup page goes away with the page.
     private func giveStatsKeysBack() {
         let back = statsKeys
         statsKeys = nil
         guard let v = back as? NSView, let w = AgentWebKeys.window(of: v) else { return }
         let now = w.firstResponder
-        if now == nil || now === w || now === w.contentView { AgentWebKeys.back(to: v) }
+        if now == nil || now === w || now === w.contentView || now is CleanupKeyView { AgentWebKeys.back(to: v) }
     }
 
     /// #2303: a row's Stats item: that session's level, under the group the sidebar shows it in (else Ungrouped). Not a
@@ -1506,6 +1506,8 @@ final class AgentWindowModel: ObservableObject {
     @Published private(set) var cleanupOn = false
     /// Tests give their own: the real one walks folders.
     var cleanupFind: @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) }
+    /// #2972: the same for the one that takes a folder away.
+    var cleanupRemove: @Sendable (CleanupVerdict, [String]) async -> CleanupOutcome = CleanupModel.engine
 
     func setCleanupOn(_ on: Bool) {
         guard on != cleanupOn else { return }
@@ -1516,7 +1518,8 @@ final class AgentWindowModel: ObservableObject {
     func openCleanup() {
         guard cleanupOn, !closed, store != nil, cleanup == nil else { return }
         let c = keptCleanup ?? CleanupModel(sessions: { [weak self] in self?.built?.sessions ?? self?.store?.sessions ?? [] },
-                                            reader: { [weak self] in self?.island().historyReader() ?? { nil } }, find: cleanupFind)
+                                            reader: { [weak self] in self?.island().historyReader() ?? { nil } }, find: cleanupFind,
+                                            remove: cleanupRemove)
         keptCleanup = c
         if !covered { takeStatsKeys() }
         cleanup = c

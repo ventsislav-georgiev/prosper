@@ -18,7 +18,14 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.211.0 *(unreleased)*
+## v2.212.0 *(unreleased)*
+
+- Cleanup after agents: a folder that looks unused has its own "Remove…" button. It first asks on the page itself: which
+  folder, how big, what would be lost, and whether it goes to the Trash (build folders) or for good (work copies, which git
+  removes). Return and Escape mean Cancel. "Removed before", under the list, shows what went, opens it in the Trash and gives
+  the command that brings a work copy back. There is no "Remove all", and nothing is removed by itself. (#2901, #2972)
+
+## v2.211.0
 
 - New: the Agents map shows all your agent sessions on one screen: what each is doing, how much of today's use it took, and
   how much of the week is left for Claude and Codex. It is off at first: turn on "Agents map" in Settings > Extensions,

@@ -770,10 +770,17 @@ final class AgentsNSWindow: NSWindow {
     @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
         // The key closed Stats, the map or the page: its repeats, while still held, are not for what has the keys now. #2969: Command-[ too.
         defer { if !m.covered { heldConfirmKey = event.keyCode } }
-        if m.cleanup != nil {   // #2965: only what closes it; the rest is for the page's own controls
-            guard event.type == .keyDown,
-                  AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) == .back
-            else { return false }
+        if let page = m.cleanup {   // #2965: only what closes it; the rest is for the page's own controls
+            guard event.type == .keyDown else { return false }
+            let back = AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers) == .back
+            // #2972: an open question goes first, and Return (keypad Enter too) says no to it as well, whatever has the keys. Held
+            // on, the key does nothing more: the page stays.
+            if case .asking = page.removal, back || event.keyCode == 36 || event.keyCode == 76 {
+                page.no()
+                heldConfirmKey = event.keyCode
+                return true
+            }
+            guard back else { return false }
             m.closeCleanup()
             return true
         }
