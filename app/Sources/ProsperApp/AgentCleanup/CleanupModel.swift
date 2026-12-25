@@ -306,7 +306,7 @@ final class CleanupModel: ObservableObject {
         removing?.cancel()
     }
 
-    /// The engine is about to write its first line. It can come after the end of that removal, or during a newer one.
+    /// The engine is about to begin its log. It can come after the end of that removal, or during a newer one.
     private func begun(_ number: Int) {
         guard number == removals, case .running(let row, let since, _) = removal else { return }
         removal = .running(row: row, since: since, canStop: false)
