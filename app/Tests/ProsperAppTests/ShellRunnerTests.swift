@@ -157,6 +157,38 @@ final class ShellRunnerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file), "the command ran despite the cancel")
     }
 
+    // MARK: a command that closed its output (#2964): waited for without an end, until it ends or is cancelled
+
+    func testCommandThatClosedItsOutputIsWaitedFor() async {
+        let r = await ShellRunner.run("echo x; exec >&- 2>&-; /bin/sleep 0.5; exit 3", cap: ShellRunner.hostOutputCap)
+        XCTAssertEqual(r.text, "x")
+        XCTAssertTrue(r.exit == .exit(3), "\(String(describing: r.exit))")
+        let killed = await ShellRunner.run("exec >&- 2>&-; /bin/sleep 0.3; kill -KILL $$", cap: ShellRunner.hostOutputCap)
+        XCTAssertTrue(killed.exit == .signal(SIGKILL), "\(String(describing: killed.exit))")
+    }
+
+    /// The second command ignores SIGTERM, so only the group's SIGKILL ends it.
+    func testCancelAfterTheOutputClosedEndsTheCommand() throws {
+        for (first, signal) in [("", SIGTERM), ("trap '' TERM; ", SIGKILL)] {
+            let file = tempDir().appendingPathComponent("pid").path
+            let task = Task { await ShellRunner.run("\(first)exec >&- 2>&-; echo $$ > '\(file)'; exec /bin/sleep 20",
+                                                    cap: ShellRunner.hostOutputCap) }
+            var pid: pid_t?
+            defer { if let pid { _ = killIfReal(pid, group: false) } }   // our own recorded pid
+            let deadline = Date().addingTimeInterval(10)
+            while pid == nil, Date() < deadline {
+                pid = parsePid(try? String(contentsOfFile: file, encoding: .utf8))
+                if pid == nil { usleep(10_000) }
+            }
+            usleep(400_000)   // the reader is past its loop (its poll is 200 ms at most)
+            task.cancel()
+            guard let recorded = pid else { return XCTFail("the pid was not recorded") }
+            let r = ExtensionHost.awaitSync(timeout: 15) { await task.value }
+            XCTAssertTrue(r?.exit == .signal(signal), "\(String(describing: r))")
+            XCTAssertTrue(waitGone(recorded, timeout: 2), "the command outlived the cancel")
+        }
+    }
+
     /// A double resume traps the test process; a leaked continuation shows as a nil here.
     func testCancelRacingExitResumesExactlyOnce() {
         for i in 0..<60 {

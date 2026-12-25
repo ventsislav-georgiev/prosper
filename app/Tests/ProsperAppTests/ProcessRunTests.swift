@@ -214,6 +214,159 @@ final class ProcessRunTests: XCTestCase {
         XCTAssertEqual(after.stdout, "x\n", "a slot was not given back")
     }
 
+    // MARK: a program that closed its output (#2964)
+
+    private static let closesItsOutput = "exec >&- 2>&-; "
+
+    private func pid(in r: ProcessRun.Result) throws -> pid_t {
+        try XCTUnwrap(parsePid(r.stdout.split(separator: "\n").first.map(String.init)), "no pid: \(r)")
+    }
+
+    private func unregistered(_ pgid: pid_t) async -> Bool {
+        for _ in 0..<150 {
+            if ProcessGroups.livePGIDs.withLock({ $0[pgid] == nil }) { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return false
+    }
+
+    /// It has the rest of its time and its own status. Before #2964 it was ended at once: status 143.
+    func testProgramThatOnlyClosedItsOutputKeepsItsTime() async {
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "echo x; " + Self.closesItsOutput + "/bin/sleep 0.5; exit 3"],
+                                     cwd: tempDir(), timeout: 10)
+        XCTAssertEqual(r, ProcessRun.Result(status: 3, stdout: "x\n"))
+    }
+
+    func testProgramThatClosedItsOutputAndRunsOverItsTimeIsKilled() async throws {
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "echo $$; " + Self.closesItsOutput + "exec /bin/sleep 20"],
+                                     cwd: tempDir(), timeout: 1)
+        let pgid = try pid(in: r)
+        defer { _ = killIfReal(pgid) }   // our own child's group
+        XCTAssertTrue(r.timedOut)
+        XCTAssertEqual(r.status, 128 + SIGTERM)
+        let gone = await groupGone(pgid, within: 2), cleared = await unregistered(pgid)
+        XCTAssertTrue(gone, "the group outlived its time")
+        XCTAssertTrue(cleared, "the killed group is still registered")
+    }
+
+    func testProgramThatClosedItsOutputAndIgnoresTermIsKilled() async throws {
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "trap '' TERM; echo $$; " + Self.closesItsOutput
+                                            + "exec /bin/sleep 20"], cwd: tempDir(), timeout: 1)
+        let pgid = try pid(in: r)
+        defer { _ = killIfReal(pgid) }
+        XCTAssertTrue(r.timedOut)
+        XCTAssertEqual(r.status, 128 + SIGKILL)
+        let gone = await groupGone(pgid, within: 2)
+        XCTAssertTrue(gone, "the group outlived SIGKILL")
+    }
+
+    func testRequestDroppedAfterTheOutputClosedKillsTheGroup() async throws {
+        let dir = tempDir(), closed = dir.appendingPathComponent("closed").path
+        let task = Task { await ProcessRun.run(argv: ["/bin/sh", "-c", "echo $$; " + Self.closesItsOutput
+                                                      + ": > closed; exec /bin/sleep 20"], cwd: dir, timeout: 10) }
+        let limit = Date().addingTimeInterval(8)
+        while !FileManager.default.fileExists(atPath: closed), Date() < limit { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)   // the reader is past its loop
+        let start = Date()
+        task.cancel()
+        let r = await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(start), 15)
+        let pgid = try pid(in: r)
+        defer { _ = killIfReal(pgid) }
+        XCTAssertFalse(r.timedOut)
+        XCTAssertEqual(r.status, 128 + SIGTERM)
+        let gone = await groupGone(pgid, within: 2)
+        XCTAssertTrue(gone, "the group outlived the dropped request")
+    }
+
+    func testSignalThatEndsAProgramAfterItsOutputClosedIsInTheStatus() async {
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", Self.closesItsOutput + "/bin/sleep 0.3; kill -KILL $$"],
+                                     cwd: tempDir(), timeout: 10)
+        XCTAssertEqual(r, ProcessRun.Result(status: 128 + SIGKILL))
+    }
+
+    /// The program ends by itself; what it left in its group goes, its own status stays.
+    func testChildLeftInTheGroupGoesAfterTheProgramEnded() async throws {
+        let dir = tempDir()
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "echo $$; " + Self.closesItsOutput
+                                            + "/bin/sleep 20 & /bin/sleep 0.3; exit 4"], cwd: dir, timeout: 10)
+        let pgid = try pid(in: r)
+        defer { _ = killIfReal(pgid) }
+        XCTAssertEqual(r.status, 4)
+        XCTAssertFalse(r.timedOut)
+        let gone = await groupGone(pgid, within: 3), cleared = await unregistered(pgid)
+        XCTAssertTrue(gone, "the child outlived the program")
+        XCTAssertTrue(cleared)
+    }
+
+    /// A child with a group of its own (`set -m`) holds the pipe: the answer does not wait for it.
+    func testChildThatLeftTheGroupDoesNotHoldTheAnswer() async throws {
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "set -m; /bin/sleep 20 & echo $!; exit 5"], cwd: tempDir(),
+                                     timeout: 10)
+        let child = try pid(in: r)
+        defer { _ = killIfReal(child, group: false) }   // our own recorded pid
+        XCTAssertEqual(kill(child, 0), 0, "precondition: the child still holds the pipe")
+        XCTAssertEqual(r.status, 5)
+        XCTAssertFalse(r.timedOut)
+    }
+
+    func testRequestDroppedBeforeTheStartRunsNothing() async {
+        let dir = tempDir(), ran = dir.appendingPathComponent("ran").path
+        let task = Task { () -> ProcessRun.Result in
+            withUnsafeCurrentTask { $0?.cancel() }   // already cancelled: onCancel runs before execute
+            return await ProcessRun.run(argv: ["/usr/bin/touch", ran], cwd: dir)
+        }
+        let r = await task.value
+        XCTAssertTrue(r.error?.contains("dropped") == true, r.error ?? "it ran")
+        XCTAssertTrue(r.status == nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran))
+    }
+
+    /// Dropped at 0 to 11 ms, across the start and the end: each answers, and none leaves its group registered.
+    func testRequestDroppedAroundTheStartAnswers() async {
+        let dir = tempDir(), before = Set(ProcessGroups.livePGIDs.withLock { Array($0.keys) })
+        for i in 0..<36 {
+            let task = Task { await ProcessRun.run(argv: ["/bin/echo", "x"], cwd: dir) }
+            try? await Task.sleep(nanoseconds: UInt64(i % 12) * 1_000_000)
+            task.cancel()
+            let r = await task.value
+            XCTAssertFalse(r.timedOut, "run \(i)")
+            XCTAssertTrue(r.error?.contains("dropped") == true || r.status == 0 || r.status == 128 + SIGTERM, "run \(i): \(r)")
+        }
+        for pgid in ProcessGroups.livePGIDs.withLock({ Array($0.keys) }) where !before.contains(pgid) {
+            let cleared = await unregistered(pgid)
+            XCTAssertTrue(cleared, "group \(pgid) is still registered")
+        }
+    }
+
+    /// The kill does not end it (the seam holds back every signal to it): timed out, no status, and the group stays
+    /// registered for the quit. Asking such a program how it ended would raise.
+    func testProgramThatOutlivesTheKillAnswersAsTimedOut() async throws {
+        let real = ProcessGroups.sendSignal, earlier = Set(ProcessGroups.livePGIDs.withLock { Array($0.keys) })
+        ProcessGroups.sendSignal = { earlier.contains(-$0) ? kill($0, $1) : 0 }
+        defer { ProcessGroups.sendSignal = real }
+        let r = await ProcessRun.run(argv: ["/bin/sh", "-c", "echo $$; exec /bin/sleep 20"], cwd: tempDir(), timeout: 0.5)
+        let pgid = try pid(in: r)
+        defer {
+            _ = killIfReal(pgid)
+            ProcessGroups.livePGIDs.withLock { _ = $0.removeValue(forKey: pgid) }
+        }
+        XCTAssertTrue(r.timedOut)
+        XCTAssertTrue(r.status == nil, "a status of a program that still runs: \(r)")
+        XCTAssertEqual(kill(pgid, 0), 0, "precondition: it still runs")
+        XCTAssertTrue(ProcessGroups.livePGIDs.withLock { $0[pgid] != nil }, "the quit would not find the group")
+    }
+
+    /// waitUntilExit after isRunning was seen false took about 70 ms, and it has no end.
+    func testTheRunnerNeverWaitsThroughFoundation() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperEngineKernel/ProcessRun.swift")
+        let code = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        XCTAssertTrue(code.contains { $0.contains("process.isRunning") }, "the row reads the runner")
+        XCTAssertEqual(code.filter { $0.contains("waitUntilExit") }, [])
+    }
+
     private func groupGone(_ pgid: pid_t, within limit: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(limit)
         while Date() < deadline {

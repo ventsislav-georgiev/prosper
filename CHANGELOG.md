@@ -39,6 +39,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
 - Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
+- Extensions: a program an extension starts is no longer ended early when it closes its output before it is done. It gets the
+  rest of its time. (#2964)
 
 ## v2.211.0
 

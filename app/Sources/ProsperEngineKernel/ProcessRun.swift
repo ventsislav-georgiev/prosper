@@ -164,8 +164,17 @@ package enum ProcessRun {
             }
             try? out.fileHandleForReading.close()   // a writer still there gets SIGPIPE instead of a full pipe
             try? err.fileHandleForReading.close()
-            if process.isRunning { kill() }   // left the reader early: the group goes before the wait
-            process.waitUntilExit()
+            // An early end of the output is not the end of the program: it has the rest of its time (#2964). Only isRunning
+            // is asked: once it was seen false, waitUntilExit still took about 70 ms. The first steps are short, for most
+            // programs end right after their output; with 5 ms from the start each call took about 8 ms longer.
+            var step: UInt32 = 250
+            while process.isRunning, !timedOut, !open.contains(where: { $0 >= 0 }) {
+                if Date() >= deadline { timedOut = true; kill() } else { usleep(step); step = min(step * 2, 5_000) }
+            }
+            if process.isRunning { kill() }   // over its time, or a poll error: the group goes before the last wait
+            let last = Date().addingTimeInterval(ProcessRun.killSlack)
+            while process.isRunning, Date() < last { usleep(5_000) }
+            let ended = !process.isRunning   // asked once: how it ended may be read only of a program that did
             let pgid = process.processIdentifier
             let killed = lock.withLock { () -> Bool in
                 defer { pid = 0; stopped = true }   // reaped: a late cancel must not signal a recycled pid
@@ -177,10 +186,12 @@ package enum ProcessRun {
                 if ProcessGroups.sendSignal(-pgid, 0) == 0 { ProcessGroups.killGroup(pgid, grace: 1) }
                 else { ProcessGroups.livePGIDs.withLock { _ = $0.removeValue(forKey: pgid) } }
             }
-            result.timedOut = timedOut
-            // A signal death reads as the shell's 128 + signal, so status is always a number once it ran.
-            let s = process.terminationStatus
-            result.status = process.terminationReason == .uncaughtSignal ? 128 + s : s
+            result.timedOut = timedOut || !ended   // not even the kill ended it: escalate leaves the group registered
+            // A signal death reads as the shell's 128 + signal, so status is a number once it ended.
+            if ended {
+                let s = process.terminationStatus
+                result.status = process.terminationReason == .uncaughtSignal ? 128 + s : s
+            }
             result.stdout = String(decoding: bufs[0], as: UTF8.self)
             result.stderr = String(decoding: bufs[1], as: UTF8.self)
             return result

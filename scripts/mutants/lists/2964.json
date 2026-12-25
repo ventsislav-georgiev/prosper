@@ -1,0 +1,55 @@
+{
+ "entry": 2964,
+ "filter": "ProcessRunTests/testProgramThatOnlyClosedItsOutputKeepsItsTime|ProcessRunTests/testProgramThatClosedItsOutputAndRunsOverItsTimeIsKilled|ProcessRunTests/testProgramThatClosedItsOutputAndIgnoresTermIsKilled|ProcessRunTests/testSignalThatEndsAProgramAfterItsOutputClosedIsInTheStatus|ProcessRunTests/testRequestDroppedBeforeTheStartRunsNothing|ProcessRunTests/testProgramThatOutlivesTheKillAnswersAsTimedOut|ProcessRunTests/testTheRunnerNeverWaitsThroughFoundation",
+ "mutants": [
+  {
+   "name": "killed-at-the-end-of-its-output",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "while process.isRunning, !timedOut, !open.contains(where: { $0 >= 0 }) {",
+   "new": "while process.isRunning, !timedOut, open.contains(where: { $0 >= 0 }) {",
+   "expect": "killed"
+  },
+  {
+   "name": "late-is-not-said",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "if Date() >= deadline { timedOut = true; kill() } else {",
+   "new": "if Date() >= deadline { kill() } else {",
+   "expect": "killed"
+  },
+  {
+   "name": "no-wait-after-the-kill",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "while process.isRunning, Date() < last { usleep(5_000) }",
+   "new": "while process.isRunning, Date() > last { usleep(5_000) }",
+   "expect": "killed"
+  },
+  {
+   "name": "last-wait-without-an-end",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "while process.isRunning, Date() < last { usleep(5_000) }",
+   "new": "while process.isRunning, last < .distantFuture { usleep(5_000) }",
+   "expect": "killed"
+  },
+  {
+   "name": "signal-as-plain-status",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "result.status = process.terminationReason == .uncaughtSignal ? 128 + s : s",
+   "new": "result.status = s",
+   "expect": "killed"
+  },
+  {
+   "name": "starts-after-the-drop",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "guard !stopped else { lock.unlock(); return ProcessRun.refused(\"the request was dropped\") }",
+   "new": "guard true else { lock.unlock(); return ProcessRun.refused(\"the request was dropped\") }",
+   "expect": "killed"
+  },
+  {
+   "name": "foundations-wait-is-back",
+   "file": "app/Sources/ProsperEngineKernel/ProcessRun.swift",
+   "old": "                let s = process.terminationStatus\n",
+   "new": "                process.waitUntilExit()\n                let s = process.terminationStatus\n",
+   "expect": "killed"
+  }
+ ]
+}
