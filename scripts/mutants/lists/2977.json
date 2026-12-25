@@ -1,0 +1,30 @@
+{
+  "entry": 2977,
+  "filter": "CleanupRemoverTests/(testTheLogHasTheDatesOfTheFolderAroundABuildFolder|testAnyDoubtLeavesTheDatesOut|testOnlyABuildFolderInTheTrashHasTheDates)",
+  "mutants": [
+    {"name": "d1_the_names_are_not_compared", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard names.symmetricDifference(left) == [name] else { return nil }", "new": "_ = left",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAnyDoubtLeavesTheDatesOut", "note": "a change by somebody else during our move would be taken for ours; the Trash there is the row's own folder"},
+    {"name": "d2_any_disk_will_do", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard diskType(path) == \"apfs\", let names", "new": "guard let names",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAnyDoubtLeavesTheDatesOut", "note": "coarse dates; the Trash there is the row's own folder"},
+    {"name": "d3_another_folder_in_its_place", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard old.st_dev == new.st_dev, old.st_ino == new.st_ino else { return nil }", "new": "",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAnyDoubtLeavesTheDatesOut", "note": "the Trash there is the row's own folder"},
+    {"name": "d4_a_change_of_the_folder_itself", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard after == Self.time(new.st_ctimespec) else { return nil }", "new": "",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAnyDoubtLeavesTheDatesOut", "note": "the Trash there is the row's own folder"},
+    {"name": "d5_the_new_date_may_be_the_older_one", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard before.lexicographicallyPrecedes(after) else { return nil }", "new": "",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAnyDoubtLeavesTheDatesOut", "note": "the Trash there is the row's own folder"},
+    {"name": "d6_dates_of_a_removal_that_is_not_trashed", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "if case .trashed = ended { dates = holder?.dates(old, new, names) }", "new": "dates = holder?.dates(old, new, names)",
+     "expect": "killed", "filter": "CleanupRemoverTests/testOnlyABuildFolderInTheTrashHasTheDates", "note": "gone, and nobody knows where; the Trash there is the row's own folder"},
+    {"name": "d7_whole_seconds", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "[t.tv_sec, t.tv_nsec]", "new": "[t.tv_sec, 0]",
+     "expect": "killed", "filter": "CleanupRemoverTests/testTheLogHasTheDatesOfTheFolderAroundABuildFolder", "note": "the Trash there is the row's own folder"},
+    {"name": "d8_a_work_copy_is_read_too", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "v.item.kind == .workCopy ? nil : Holder(v.item, diskType)", "new": "Holder(v.item, diskType)",
+     "expect": "killed", "filter": "CleanupRemoverTests/testOnlyABuildFolderInTheTrashHasTheDates", "note": "git's part there is a move inside the row's own folder"}
+  ]
+}

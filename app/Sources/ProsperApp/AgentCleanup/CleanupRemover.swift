@@ -61,6 +61,8 @@ struct CleanupRemover: Sendable {
     var trash: @Sendable (URL) throws -> URL? = Self.toTheTrash
     /// nil: git said it was done. Else what it said.
     var gitRemove: @Sendable (CleanupWrite, CleanupGit) async -> String? = Self.byGit
+    /// The name of the file system a folder is on. nil: no answer.
+    var diskType: @Sendable (String) -> String? = Self.typeOfDisk
 
     private struct NotInATest: LocalizedError { var errorDescription: String? { "a test process has no Trash" } }
 
@@ -74,6 +76,12 @@ struct CleanupRemover: Sendable {
     static let byGit: @Sendable (CleanupWrite, CleanupGit) async -> String? = { write, git in
         guard NSClassFromString("XCTestCase") == nil else { return "a test process has no git that removes" }
         return await write.run(git)
+    }
+
+    static let typeOfDisk: @Sendable (String) -> String? = { path in
+        var fs = statfs()
+        guard statfs(path, &fs) == 0 else { return nil }
+        return withUnsafeBytes(of: fs.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     /// One removal at a time in the whole program.
@@ -139,9 +147,11 @@ struct CleanupRemover: Sendable {
 
     private func act(_ v: CleanupVerdict, _ act: Act, _ begins: @Sendable () -> Void) async -> CleanupOutcome {
         let start = Self.start(v, proof.now())
+        var dates: CleanupRecord.Dates?
         func end(_ e: CleanupEnd) -> CleanupRecord.Line {
             let w = e.written
-            return CleanupRecord.Line(step: .end, id: start.id, time: proof.now(), result: w.result, note: w.note, trash: w.trash)
+            return CleanupRecord.Line(step: .end, id: start.id, time: proof.now(), result: w.result, note: w.note, trash: w.trash,
+                                      around: dates)
         }
         begins()
         if let why = record.add(start) {
@@ -149,14 +159,24 @@ struct CleanupRemover: Sendable {
             return .refused(.noLog(why))
         }
         let ended: CleanupEnd, around = Around(v.item)   // noted before the look at the item itself
+        // Its names can be many, so they are read before that look too: nothing long stands between it and the act.
+        let holder = v.item.kind == .workCopy ? nil : Holder(v.item, diskType)
         if let why = Self.moved(v.item, around) {
             ended = .left(why)
         } else {
             switch act {
             case .trash:
+                let url = URL(fileURLWithPath: v.item.path, isDirectory: true)
                 do {
-                    let at = try trash(URL(fileURLWithPath: v.item.path, isDirectory: true))
+                    // #2977, for the log alone: the names (above), the date, OUR MOVE, the date, the names; nothing else
+                    // between the two dates. What stays unseen: a name that came AND went between them (5 to 62 ms with
+                    // the real Trash), and a file replaced in that moment by one of the same name with an old date.
+                    let old = holder?.date()
+                    let at = try trash(url)
+                    let new = holder?.date()
+                    let names = holder.flatMap { Holder.names($0.path) }
                     ended = await after(v, around, at: at?.path, nil)
+                    if case .trashed = ended { dates = holder?.dates(old, new, names) }
                 } catch { ended = await after(v, around, at: nil, error.localizedDescription) }
             case .git(let write, let git): ended = await after(v, around, at: nil, gitRemove(write, git), git)
             }
@@ -211,6 +231,55 @@ struct CleanupRemover: Sendable {
             disk = st.st_dev
             file = st.st_ino
         }
+    }
+
+    /// #2977: the folder a build folder is in, read for the log and for nothing else: whatever fails here only leaves the
+    /// two dates out of the line. On APFS alone: a disk with coarser dates could give a file made right after our move
+    /// the very date of that move.
+    private struct Holder {
+        let path: String
+        /// The item's own name. All names are bytes.
+        let name: [UInt8]
+        let names: Set<[UInt8]>
+
+        init?(_ item: CleanupItem, _ diskType: (String) -> String?) {
+            guard let slash = item.path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return nil }
+            path = String(item.path[..<slash])
+            name = Array(item.path.utf8[slash...].dropFirst())
+            guard diskType(path) == "apfs", let names = Self.names(path) else { return nil }
+            self.names = names
+        }
+
+        /// Not what is in the folders there. nil: not all of them could be read.
+        static func names(_ path: String) -> Set<[UInt8]>? {
+            guard let start = MemoryLayout<dirent>.offset(of: \.d_name), let folder = opendir(path) else { return nil }
+            defer { closedir(folder) }
+            var all: Set<[UInt8]> = []
+            while true {
+                errno = 0
+                guard let e = readdir(folder) else { return errno == 0 ? all : nil }
+                all.insert(Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(e) + start, count: Int(e.pointee.d_namlen))))
+            }
+        }
+
+        func date() -> stat? {
+            var st = stat()
+            return lstat(path, &st) == 0 ? st : nil
+        }
+
+        /// nil: some doubt whether our move alone made the new date.
+        func dates(_ old: stat?, _ new: stat?, _ left: Set<[UInt8]>?) -> CleanupRecord.Dates? {
+            guard let old, let new, let left else { return nil }
+            guard old.st_dev == new.st_dev, old.st_ino == new.st_ino else { return nil }
+            guard names.symmetricDifference(left) == [name] else { return nil }
+            let before = Self.time(old.st_mtimespec), after = Self.time(new.st_mtimespec)
+            // Apart: the date was set by hand, or something else of the folder itself was changed.
+            guard after == Self.time(new.st_ctimespec) else { return nil }
+            guard before.lexicographicallyPrecedes(after) else { return nil }
+            return .init(file: new.st_ino, before: before, after: after)
+        }
+
+        private static func time(_ t: timespec) -> [Int] { [t.tv_sec, t.tv_nsec] }
     }
 
     /// The last look before the act. nil: it is still the folder that was asked about.

@@ -42,6 +42,15 @@ struct CleanupRecord: Sendable {
         var note: String?
         /// Where it is in the Trash.
         var trash: String?
+        /// Of a build folder that went to the Trash (#2977). nil: there was some doubt, or an older Prosper wrote the line.
+        var around: Dates?
+    }
+
+    /// The date of the folder that held the item, right before and right after our own move: [seconds, nanoseconds].
+    struct Dates: Codable, Equatable, Sendable {
+        /// That folder's inode.
+        let file: UInt64
+        let before: [Int], after: [Int]
     }
 
     /// One removal as it is read back.

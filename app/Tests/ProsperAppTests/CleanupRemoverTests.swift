@@ -711,6 +711,175 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual(replaced, .ended(.cannotTell("another folder is in its place", at: s.path("bin/p7")), noEnd: nil))
     }
 
+    // MARK: The two dates in the log (#2977)
+
+    /// The build folder goes, and the last line of the log comes back. `then` runs inside the act, after the move.
+    private func trashed(_ s: Scene, _ p: String, disk: (@Sendable (String) -> String?)? = nil, log: CleanupRecord? = nil,
+                         then: @escaping @Sendable () throws -> Void = {}) async throws -> CleanupRecord.Line {
+        let v = try await shown(s, p)
+        XCTAssertTrue(v.offered, p)
+        var remover = CleanupRemover(proof: s.proof(), record: log ?? s.log, trash: { url in
+            let to = "bin/" + UUID().uuidString
+            guard url.path == s.path(p) else { throw CocoaError(.fileNoSuchFile) }
+            try s.put("bin/there")
+            try s.move(p, to)
+            try then()
+            return URL(fileURLWithPath: s.path(to))
+        }, gitRemove: { _, _ in "not for this" })
+        if let disk { remover.diskType = disk }
+        _ = await remover.remove(shown: v, starts: [s.path("repo")])
+        let end = try XCTUnwrap(s.log.read().entries.first?.end, p)
+        XCTAssertEqual(end.result, "trashed", "the removal itself goes on: \(end.note ?? "")")
+        return end
+    }
+
+    /// As lstat says: the inode, the date, and the date of the last change of any kind.
+    private func date(_ s: Scene, _ p: String) throws -> (file: UInt64, m: [Int], c: [Int]) {
+        var st = stat()
+        XCTAssertEqual(lstat(s.path(p), &st), 0, p)
+        return (st.st_ino, [st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec], [st.st_ctimespec.tv_sec, st.st_ctimespec.tv_nsec])
+    }
+
+    func testTheLogHasTheDatesOfTheFolderAroundABuildFolder() async throws {
+        let s = try Scene(tempDir())
+        try s.put("repo/.gitignore", ".build/\ntarget/\n")
+        try s.put("repo/p1/Cargo.toml")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "two"], in: "repo")
+        try s.build("p1")
+        for m in ["CACHEDIR.TAG", ".rustc_info.json"] { try s.put("repo/p1/target/\(m)") }
+
+        let one = try date(s, "repo/p1")
+        let first = try await trashed(s, "repo/p1/.build")
+        let two = try date(s, "repo/p1")
+        XCTAssertEqual(first.around, .init(file: one.file, before: one.m, after: two.m))
+        XCTAssertEqual(two.m, two.c)
+        // The second one goes on from there.
+        let second = try await trashed(s, "repo/p1/target")
+        let three = try date(s, "repo/p1")
+        XCTAssertEqual(second.around, .init(file: one.file, before: two.m, after: three.m))
+        XCTAssertEqual(second.around?.before, first.around?.after)
+        XCTAssertNotEqual(second.around?.before, second.around?.after)
+    }
+
+    /// Each of these leaves another date or another name than our move alone would.
+    func testAnyDoubtLeavesTheDatesOut() async throws {
+        let s = try Scene(tempDir()), p = "repo/p1", item = "repo/p1/.build"
+        func none(_ what: String, disk: (@Sendable (String) -> String?)? = nil, log: CleanupRecord? = nil,
+                  then: @escaping @Sendable () throws -> Void = {}) async throws {
+            if !s.has(p + "/Package.swift") { try s.put(p + "/Package.swift") }
+            try s.build("p1")
+            let end = try await trashed(s, item, disk: disk, log: log, then: then)
+            XCTAssertNil(end.around, what)
+        }
+        try await none("a new name stays", then: { try s.put(p + "/new") })
+        try FileManager.default.createDirectory(atPath: s.path("old"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: s.path("old"))
+        try await none("an old empty folder comes in", then: { try s.move("old", p + "/old") })
+        try await none("a file is deleted", then: { try FileManager.default.removeItem(atPath: s.path(p + "/new")) })
+        try await none("another folder with the same names", then: {
+            try s.move(p, "away")
+            try FileManager.default.createDirectory(atPath: s.path(p), withIntermediateDirectories: true)
+            for n in try FileManager.default.contentsOfDirectory(atPath: s.path("away")) { try s.move("away/" + n, p + "/" + n) }
+        })
+        try await none("a change of the folder itself", then: {
+            guard chmod(s.path(p), 0o700) == 0, chmod(s.path(p), 0o755) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        })
+        try await none("another disk type", disk: { _ in "hfs" })
+        try await none("no answer about the disk", disk: { _ in nil })
+        XCTAssertFalse(s.text("log/cleanup.jsonl").contains("\"around\""), "no key at all")
+
+        // The names cannot be read before; the dates can.
+        let lines = Acts()
+        var log = s.log
+        log.sync = { _ in
+            lines.add()
+            return lines.count > 1 || chmod(s.path(p), 0o300) == 0
+        }
+        try await none("names that cannot be read", log: log)
+        XCTAssertEqual(chmod(s.path(p), 0o755), 0)
+
+        // A date ahead of the clock, set before: the new one is the older one.
+        try s.build("p1")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(86_400)], ofItemAtPath: s.path(p))
+        let ahead = try await trashed(s, item)
+        XCTAssertNil(ahead.around)
+
+        // The same folder without any of it has them.
+        try s.build("p1")
+        let end = try await trashed(s, item)
+        XCTAssertNotNil(end.around)
+    }
+
+    func testOnlyABuildFolderInTheTrashHasTheDates() async throws {
+        let s = try Scene(tempDir()), starts = [s.path("repo")], asked = Acts()
+        for p in ["p1", "p2", "p3"] { try s.build(p) }
+        try s.copy("one")
+        try s.put("bin/there")
+        func end(_ p: String, _ trash: @escaping @Sendable () throws -> Void) async throws -> CleanupRecord.Line? {
+            let v = try await shown(s, p)
+            XCTAssertTrue(v.offered, p)
+            let remover = CleanupRemover(proof: s.proof(), record: s.log, trash: { _ in try trash(); return nil },
+                                         gitRemove: { _, _ in (try? trash()) == nil ? "the row failed" : nil },
+                                         diskType: { asked.add(); return CleanupRemover.typeOfDisk($0) })
+            _ = await remover.remove(shown: v, starts: starts)
+            return s.log.read().entries.first?.end
+        }
+        let failed = try await end("repo/p1/.build") { throw CocoaError(.fileWriteNoPermission) }
+        XCTAssertEqual(failed?.result, "left")
+        XCTAssertNil(failed?.around)
+        let half = try await end("repo/p2/.build") {
+            try s.move("repo/p2/.build/workspace-state.json", "bin/part")
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        XCTAssertEqual(half?.result, "half")
+        XCTAssertNil(half?.around)
+        let nowhere = try await end("repo/p3/.build") { try s.move("repo/p3/.build", "bin/p3") }
+        XCTAssertEqual(nowhere?.result, "cannotTell")
+        XCTAssertNil(nowhere?.around)
+        XCTAssertEqual(asked.count, 3)
+        let copy = try await end("one") { try s.move("one", "bin/one") }
+        XCTAssertEqual(copy?.result, "removed")
+        XCTAssertNil(copy?.around)
+        XCTAssertEqual(asked.count, 3, "nothing is read for a work copy")
+    }
+
+    /// An older Prosper reads the new line, and this one reads the old line.
+    func testLinesWithAndWithoutTheDates() throws {
+        /// A line as it was before it had the dates.
+        struct Before: Decodable {
+            let step: CleanupRecord.Step, id: String, time: Date
+            var path, kind, repository: String?, bytes: Int64?, branch, commit: String?, reasons: [String]?
+            var back, noBack, result, note, trash: String?
+        }
+        let log = CleanupRecord(file: tempDir().appendingPathComponent("cleanup.jsonl")), file = try XCTUnwrap(log.file)
+        let old = """
+            {"id":"a","kind":".build","path":"/Users/example/repo/.build","step":"start","time":"2027-01-15T08:00:00Z"}
+            {"id":"a","result":"trashed","step":"end","time":"2027-01-15T08:00:01Z","trash":"/Users/example/.Trash/.build"}
+
+            """
+        try Data(old.utf8).write(to: file)
+        var read = log.read()
+        XCTAssertEqual([read.entries.count, read.passedOver], [1, 0])
+        XCTAssertEqual(read.entries.last?.end?.trash, "/Users/example/.Trash/.build")
+        XCTAssertNil(read.entries.last?.end?.around)
+
+        let dates = CleanupRecord.Dates(file: .max, before: [1_800_000_000, 1], after: [1_800_000_000, 999_999_999])
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertNil(log.add(.init(step: .start, id: "b", time: time, path: "/Users/example/repo/target")))
+        XCTAssertNil(log.add(.init(step: .end, id: "b", time: time, result: "trashed", trash: "/Users/example/.Trash/target", around: dates)))
+        read = log.read()
+        XCTAssertEqual([read.entries.count, read.passedOver], [2, 0])
+        XCTAssertEqual(read.entries.first?.end?.around, dates)
+        let raw = try XCTUnwrap(try Data(contentsOf: file).split(separator: 10).last)
+        XCTAssertTrue(String(decoding: raw, as: UTF8.self)
+            .contains("\"around\":{\"after\":[1800000000,999999999],\"before\":[1800000000,1],\"file\":18446744073709551615}"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let before = try decoder.decode(Before.self, from: raw)
+        XCTAssertEqual([before.id, before.result, before.trash], ["b", "trashed", "/Users/example/.Trash/target"])
+    }
+
     // MARK: git's word and the disk
 
     func testWhatGitSaysIsNotBelieved() async throws {
