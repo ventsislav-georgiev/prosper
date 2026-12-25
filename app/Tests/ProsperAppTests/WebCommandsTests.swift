@@ -1152,6 +1152,19 @@ private extension ControlReply {
         }
     }
 
+    /// #2956.
+    func testAClickTellsTheNewStateOfADrawnBox() async throws {
+        let html = Self.live("", "<style>.r input{width:100%;height:100%;margin:0}</style><div class=r><table><tr><td>\(Drawn.mui("aria-label=Row"))</td></tr></table>\(Drawn.muiSwitch("role=switch aria-label=Wifi").replacingOccurrences(of: "width:300%", with: "width:300%!important"))</div>")
+        let (r, _, seen) = try await opened(html)
+        for (name, role) in [("Row", "checkbox"), ("Wifi", "switch")] {
+            let done = try await r.send("web.click", ["ref": seen.ref(name)])
+            assertDone(done, name)
+            let changed = done.told("changed").filter { $0["label"] == .string(name) }
+            XCTAssertEqual(changed.map { $0["role"] }, [.string(role)], "\(done)")
+            XCTAssertEqual(changed.map { $0["checked"] }, [.bool(true)], "\(done)")
+        }
+    }
+
     // MARK: a page whose snapshot was cut (#2953)
 
     func testChangesOnAPageWhoseSnapshotWasCut() async throws {

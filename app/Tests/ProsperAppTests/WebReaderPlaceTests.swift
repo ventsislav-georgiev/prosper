@@ -327,6 +327,45 @@ import XCTest
         }
     }
 
+    /// #2956: with no label, or one without a box of its own.
+    func testAClickAtThePointSwitchesABoxOverItsDrawing() async throws {
+        let on = "onchange=\"did('box')\" aria-label=X", gone = "<input type=checkbox \(on) style='display:none'>"
+        let track = "<span role=switch aria-checked=false style='display:inline-block;width:40px;height:20px;background:#0a0'></span>"
+        let rows: [(String, String)] = [
+            (Drawn.mui(on), "found: box"), (Drawn.ant(on), "found: box"), (Drawn.muiSwitch(on), "found: box"),
+            ("<div dir=rtl>\(Drawn.muiSwitch(on))</div>", "found: box"),
+            ("<div style='zoom:1.5'>\(Drawn.ant(on))</div>", "found: box"),
+            ("<div style='transform:scale(.6)'>\(Drawn.mui(on))</div>", "found: box"),
+            ("<label style='display:contents'>\(gone)<b>Wifi</b></label>", "found: box"),
+            ("<label style='display:contents'>\(gone)Wifi</label>", "found: box"),
+            ("<label>\(gone)<span style='position:absolute;left:50px;width:40px;height:20px;background:#0a0'></span></label>", "found: box"),
+            ("<div style='width:60px'><label>\(gone)Keep me signed in</label></div>", "found: box"),
+            ("<label role=switch aria-checked=false>\(gone)Wifi</label>", "found: box"),
+            ("<label>\(gone)\(track)</label>", "found: box"),
+        ]
+        try await clicks(rows) { node, name in node.role == "checkbox" && node.label == name }
+    }
+
+    /// Never clicked: the kind says what they are, and the point is on the button that shows them.
+    func testAFieldOverItsDrawingIsFoundAsWhatItIs() async throws {
+        let p = try await page("<div style='height:2000px'></div>" + Drawn.upload("aria-label=A id=a") + Drawn.field("type=date aria-label=B id=b") + Drawn.field("type=color aria-label=C id=c")
+            + "<span style='position:relative;display:inline-block'><span>Medium</span><select id=d aria-label=D style='\(Drawn.over)'><option>M</select></span>"
+            + Drawn.muiSwitch("checked aria-label=E id=e").replacingOccurrences(of: "absolute;left:0;top:0;z-index", with: "absolute;left:20px;top:0;z-index"))
+        let s = try await taken(p)
+        for (name, kind) in [("A", WebElementKind.file), ("B", .picker), ("C", .picker), ("D", .select), ("E", .toggle)] {
+            let place = try found(await p.reader.locate(ref(s, name)))
+            XCTAssertEqual(place.kind, kind, name)
+            XCTAssertTrue(place.rect.contains(place.point) && place.rect.width < 200, "\(name) \(place)")
+            let there = await js(p.view, "document.elementFromPoint(\(place.point.x),\(place.point.y)).id")
+            XCTAssertEqual(there, name.lowercased())
+        }
+        let moved = await js(p.view, "[...document.querySelectorAll('span')].filter(e=>e.scrollLeft||e.scrollTop).length")
+        XCTAssertEqual(moved, "0", "no drawing was scrolled out of its own frame")
+        await run(p, "document.body.append(Object.assign(document.createElement('div'),{role:'dialog',ariaLabel:'Over',style:'position:fixed;inset:0;background:#fff'}))")
+        let covered = await p.reader.locate(try ref(s, "A"))
+        XCTAssertEqual(covered, .covered(role: "dialog", label: "Over"))
+    }
+
     func testTheRectOfADrawnBoxIsItsLabelsBox() async throws {
         let site = WebTestSite()
         site.page("/inner", Self.html("<input type=checkbox id=i style='display:none'><label for=i style='position:absolute;left:50px;top:40px;width:100px;height:30px'>Wifi</label>"))

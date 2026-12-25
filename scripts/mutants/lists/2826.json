@@ -4,7 +4,7 @@
  "mutants": [
   {"name": "boxes_in_a_hidden_part_not_looked_for", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!seen) { on.unseen?.(node); return; }", "new": "if (!seen) return;", "expect": "killed"},
   {"name": "boxes_in_a_part_without_height_not_looked_for", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!seen.open) on.unseen?.(node);", "new": "", "expect": "killed"},
-  {"name": "box_without_a_shown_label_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "|| !shownLabels(el, part).length) continue;", "new": ") continue;", "expect": "killed"},
+  {"name": "box_without_a_shown_label_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "if (!(isBox(el) && shownLabels(el, part).length) && !(el === lone && drawingOf(el))) continue;", "new": "", "expect": "killed"},
   {"name": "label_in_a_closed_part_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "&& !seen.tiny && !seen.away() && isReached(el);", "new": "&& !seen.tiny && !seen.away();", "expect": "killed"},
   {"name": "label_for_screen_readers_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "&& !seen.tiny && !seen.away() && isReached(el);", "new": "&& isReached(el);", "expect": "killed"},
   {"name": "clickable_in_the_label_is_good_enough", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift", "old": "(asked === el ? null : between.find(stops))", "new": "null", "expect": "killed"},

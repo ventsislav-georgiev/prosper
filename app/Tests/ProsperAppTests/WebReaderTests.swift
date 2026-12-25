@@ -51,6 +51,33 @@ import XCTest
     func run(_ p: Page, _ script: String) async { _ = await js(p.view, "(()=>{\(script);return 'ran'})()") }
 }
 
+/// #2956: small copies of how usual component libraries build controls that only a drawing shows.
+enum Drawn {
+    static let full = "position:absolute;box-sizing:border-box;margin:0;left:0;top:0;width:100%;height:100%;", over = full + "opacity:0;"
+
+    /// A box with room around it, over a picture beside it.
+    static func mui(_ more: String) -> String {
+        "<span style='position:relative;display:inline-flex;padding:9px;border-radius:50%'><input type=checkbox style='\(over)z-index:1' \(more)><svg width=24 height=24 viewBox='0 0 24 24'><path d='M3 3h18v18H3z'/></svg></span>"
+    }
+    /// A box over an empty part with a border. `more` can give another type.
+    static func ant(_ more: String) -> String {
+        "<span style='position:relative;display:inline-block;width:16px;height:16px'><input \(more.contains("type=") ? "" : "type=checkbox") style='\(over)z-index:1' \(more)><span style='display:block;box-sizing:border-box;width:16px;height:16px;border:1px solid #999'></span></span>"
+    }
+    /// The box is three times as wide as its thumb and cut off by the part around both.
+    static func muiSwitch(_ more: String) -> String {
+        "<span style='position:relative;display:inline-flex;box-sizing:border-box;width:58px;height:38px;padding:12px;overflow:hidden'><span style='position:absolute;left:0;top:0;z-index:1;padding:9px'>"
+            + "<input type=checkbox style='\(over)left:-100%;width:300%' \(more)><span style='display:block;width:20px;height:20px;border-radius:50%;background:#fff'></span></span>"
+            + "<span style='width:100%;height:100%;border-radius:7px;background:#000;opacity:.4'></span></span>"
+    }
+    /// The field is far larger than the button and cut off by the part around both.
+    static func upload(_ more: String) -> String {
+        "<span style='position:relative;display:inline-block;overflow:hidden'><button>Upload</button><input type=file onclick='return false' style='position:absolute;right:0;top:0;margin:0;font-size:100px;opacity:0' \(more)></span>"
+    }
+    static func field(_ more: String) -> String {
+        "<span style='position:relative;display:inline-block'><button style='width:90px;height:30px'>Set</button><input onclick='return false' style='\(over)' \(more)></span>"
+    }
+}
+
 @MainActor final class WebReaderSnapshotTests: WebReaderTestCase {
     /// Loads all rows as one page, each after a marker, and compares row by row.
     private func check(_ rows: [(String, [String])], secret: String? = nil, line: UInt = #line) async throws {
@@ -159,6 +186,164 @@ import XCTest
             ("<label><input style='opacity:0'>Name</label>", ["text text=Name"]),
             ("<label><select style='opacity:0'><option>1</select>Size</label>", ["text text=Size"]),
         ])
+    }
+
+    // MARK: controls that only a drawing shows (#2956)
+
+    /// Every row alone at the top of the page, in view, so the page is asked who gets the click.
+    private func alone(_ rows: [(String, [String])], line: UInt = #line) async throws {
+        let p = try await page("<div id=root></div>")
+        for (body, wanted) in rows {
+            await run(p, "root.innerHTML=`\(body)`")
+            let s = try await taken(p, max: 2000)
+            XCTAssertEqual(s.nodes.map(Self.line), wanted, body, line: line)
+            XCTAssertFalse(s.truncated, body, line: line)
+        }
+    }
+
+    func testAControlThatOnlyItsDrawingShows() async throws {
+        let mui = Drawn.mui, ant = Drawn.ant
+        try await alone([
+            ("<table><tr><td>\(mui("checked aria-label='Row 1'"))</td><td>Ann</td></tr></table>", ["checkbox 'Row 1' checked", "text text=Ann"]),
+            ("<table><tr><td>\(ant("aria-label='Row 1'"))</td><td>Ann</td></tr></table>", ["checkbox 'Row 1' not-checked", "text text=Ann"]),
+            (ant("checked"), ["checkbox checked"]),
+            (ant("title=Pick disabled"), ["checkbox 'Pick' not-checked disabled"]),
+            ("<b id=n1>Ann</b>" + ant("aria-labelledby=n1"), ["text text=Ann", "checkbox 'Ann' not-checked"]),
+            (ant("type=radio aria-label=One checked"), ["radio 'One' checked"]),
+            (Drawn.muiSwitch("checked aria-label=Wifi"), ["checkbox 'Wifi' checked"]),
+            // Opacity on what is around the box alone; drawn by a pseudo-element; by the element around it; with no clicks on the drawing.
+            ("<div style='position:relative;width:40px;height:40px'><div style='opacity:0'><input type=checkbox aria-label=In style='width:40px;height:40px;margin:0'></div><div style='\(Drawn.full)background:#0a0;pointer-events:none'></div></div>",
+             ["checkbox 'In' not-checked"]),
+            ("<style>.k::before{content:'';display:block;width:16px;height:16px;border:1px solid}</style><span style='position:relative;display:inline-block'><input type=checkbox aria-label=Dot style='\(Drawn.over)'><i class=k style='display:block'></i></span>",
+             ["checkbox 'Dot' not-checked"]),
+            ("<div style='position:relative;width:20px;height:20px;background:#eee'><input type=checkbox aria-label=Bare style='\(Drawn.over)'></div>", ["checkbox 'Bare' not-checked"]),
+            // The other controls over a button or a text.
+            (Drawn.upload(""), ["button 'Upload'", "file value="]),
+            (Drawn.upload("aria-label=Photo"), ["button 'Upload'", "file 'Photo' value="]),
+            ("<span style='position:relative;display:inline-block'><span>Medium</span><select aria-label=Size style='\(Drawn.over)'><option>S<option selected>M</select></span>",
+             ["text text=Medium", "combobox 'Size' value=M"]),
+            (Drawn.field("type=date value=2026-01-02 aria-label=Day"), ["button 'Set'", "date 'Day' value=2026-01-02"]),
+            (Drawn.field("type=time value=10:30 aria-label=At"), ["button 'Set'", "date 'At' value=10:30"]),
+            (Drawn.field("type=color value='#00aa00' aria-label=Ink"), ["button 'Set'", "color 'Ink' value=#00aa00"]),
+            (Drawn.field("type=date value=2026-01-02 autocomplete=cc-exp aria-label=Ends"), ["button 'Set'", "date 'Ends' filled"]),
+            // One label holds two boxes: it is the first one's. Two labels name one box.
+            ("<label>\(ant(""))\(ant("checked"))Both</label>", ["checkbox 'Both' not-checked", "checkbox checked", "text text=Both"]),
+            ("<input type=checkbox id=z style='display:none'><label for=z>One</label> <label for=z>Two</label>", ["checkbox 'One Two' not-checked", "text text=One Two"]),
+            ("<div dir=rtl>\(mui("aria-label=Right"))</div><div style='zoom:1.5'>\(ant("aria-label=Big"))</div><div style='transform:scale(.6)'>\(ant("aria-label=Small"))</div>",
+             ["checkbox 'Right' not-checked", "checkbox 'Big' not-checked", "checkbox 'Small' not-checked"]),
+        ])
+    }
+
+    func testWhatHasNoDrawingOrNoClickStaysOut() async throws {
+        let ant = Drawn.ant, over = Drawn.over, under = "<div style='width:40px;height:40px;background:#0a0'></div>"
+        func on(_ inside: String) -> String { "<div style='position:relative;width:40px;height:40px'>\(under)\(inside)</div>" }
+        let trap = "position:absolute;left:0;top:0;width:16px;height:16px;margin:0;opacity:0"
+        try await alone([
+            (on("<input type=checkbox aria-label=A style='\(over)'>"), ["checkbox 'A' not-checked"]),   // the pattern of the rows below
+            ("<div style='position:relative'><p>A line of words that is much longer than the box</p><input type=checkbox aria-label=A style='\(trap)'></div>", ["text text=A line of words that is much longer than the box"]),
+            ("<div style='position:relative;width:300px;height:90px;background:#eee'><input type=checkbox aria-label=A style='\(trap)'></div>", []),
+            ("<input type=checkbox aria-label=A style='opacity:0'><input type=file aria-label=A style='opacity:0'><select aria-label=A style='opacity:0'><option>1</select>", []),
+            (on("<input aria-label=A value=trap style='\(over)'>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)pointer-events:none'>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)visibility:hidden'>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)display:none'>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)clip-path:inset(50%)'>"), []),
+            (on("<input type=checkbox aria-label=A aria-hidden=true style='\(over)'>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)width:0;height:0'>"), []),
+            // Under what takes the click.
+            (on("<input type=checkbox aria-label=A style='\(over)'><div style='\(Drawn.full)'></div>"), []),
+            (on("<input type=checkbox aria-label=A style='\(over)'>") + "<div role=dialog style='position:fixed;inset:0;background:#fff'>Cookies</div>", ["text text=Cookies"]),
+            // Faded away as a whole.
+            (on("<div style='\(over)'><input type=checkbox aria-label=A><input type=checkbox aria-label=B></div>"), []),
+            (on("<div style='\(over)'><input type=checkbox aria-label=A style='width:30px;height:30px'>Pin</div>"), []),
+            ("<div style='opacity:0'>\(ant("aria-label=A"))</div>", []),
+            (on("<a href='#main' style='\(over)'>Skip</a>"), []),
+        ])
+        // Out of what a box that scrolls shows, and below the view: a shown control is listed there too.
+        try await alone([
+            ("<div style='height:50px;overflow:auto'><div style='height:200px'></div>\(ant("aria-label=Row"))</div><div style='height:300px;background:#eee'></div>", ["checkbox 'Row' not-checked"]),
+            ("<div style='height:3000px'></div>\(ant("aria-label=Far"))\(on("<input type=checkbox aria-label=A style='\(over)pointer-events:none'>"))", ["checkbox 'Far' not-checked"]),
+        ])
+    }
+
+    func testALabelWithNoBoxOfItsOwn() async throws {
+        let box = "<input type=checkbox style='display:none'>", block = "<span style='position:absolute;width:40px;height:20px;background:#0a0'></span>"
+        try await alone([
+            ("<label style='display:contents'>\(box)<b>Wifi</b></label>", ["checkbox 'Wifi' not-checked", "text text=Wifi"]),
+            ("<label style='display:contents'>\(box)Wifi</label>", ["checkbox 'Wifi' not-checked", "text text=Wifi"]),
+            ("<div style='position:relative;height:30px'><label aria-label=Wifi>\(box)\(block)</label></div>", ["checkbox 'Wifi' not-checked"]),
+            ("<label>\(box)<div>Wifi</div></label>", ["checkbox 'Wifi' not-checked", "text text=Wifi"]),
+            ("<div style='width:60px'><label>\(box)Keep me signed in</label></div>", ["checkbox 'Keep me signed in' not-checked", "text text=Keep me signed in"]),
+            // Nothing of it is drawn.
+            ("<label aria-label=Wifi style='display:contents'>\(box)</label>", []),
+            ("<label aria-label=Wifi style='display:contents'>\(box)<b style='opacity:0'>Wifi</b></label>", []),
+            ("<div style='opacity:0'><label style='display:contents'>\(box)Wifi</label></div>", []),
+        ])
+    }
+
+    func testAPartThatStandsForARealBoxIsNotListedBesideIt() async throws {
+        let box = "<input type=checkbox checked style='display:none'>", off = "role=switch aria-checked=false"
+        let track = "<span \(off) style='display:inline-block;width:40px;height:20px;background:#0a0'></span>"
+        try await alone([
+            ("<label \(off)>\(box)Wifi</label>", ["checkbox 'Wifi' checked", "text text=Wifi"]),
+            ("<label>\(box)\(track)Wifi</label>", ["checkbox 'Wifi' checked", "text text=Wifi"]),
+            ("<label>\(track)Wifi<input type=checkbox checked></label>", ["text text=Wifi", "checkbox 'Wifi' checked"]),
+            ("<label>\(box)\(track.replacingOccurrences(of: "<span", with: "<span title=Wifi"))</label>", ["checkbox 'Wifi' checked"]),
+            ("<div \(off) aria-label=Wifi style='position:relative;width:40px;height:20px;background:#0a0'><input type=checkbox checked style='\(Drawn.over)'></div>", ["checkbox 'Wifi' checked"]),
+            // No real box, or one that is not listed.
+            ("<label role=switch aria-checked=true>Wifi</label>", ["switch 'Wifi' checked"]),
+            ("<label role=switch aria-checked=true><input type=checkbox aria-hidden=true style='display:none'>Wifi</label>", ["switch 'Wifi' checked"]),
+            // Controls of their own.
+            ("<input type=checkbox id=k style='display:none'><label for=k>A <button role=switch aria-checked=true>B</button></label>", ["checkbox 'A B' not-checked", "text text=A", "switch 'B' checked"]),
+            ("<label>\(box)A <b \(off)>B</b> <b role=switch aria-checked=true>C</b></label>", ["checkbox 'A B C' checked", "text text=A", "switch 'B' not-checked", "switch 'C' checked"]),
+            ("<div role=radio aria-checked=true>Plan <input type=checkbox aria-label=More></div>", ["radio 'Plan More' checked", "checkbox 'More' not-checked"]),
+        ])
+    }
+
+    func testADrawnControlInAFrameAndInAShadowRoot() async throws {
+        let site = WebTestSite()
+        site.page("/inner", Self.html("<div style='height:40px'></div>" + Drawn.ant("checked aria-label=Framed")))
+        let p = try await page("<iframe src=/inner style='position:absolute;left:100px;top:50px;width:300px;height:100px;border:0'></iframe><div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML=`\(Drawn.mui("aria-label=Shadow"))`</script>", site: site)
+        let s = try await taken(p)
+        XCTAssertEqual(s.nodes.map(Self.line).sorted(), ["checkbox 'Framed' checked", "checkbox 'Shadow' not-checked"])
+        for n in s.nodes {
+            guard case .found(let rect, let point, .toggle) = await p.reader.locate(n.ref) else { XCTFail("\(n)"); continue }
+            XCTAssertTrue(rect.contains(point), "\(n) \(rect) \(point)")
+            XCTAssertEqual(rect.minX > 90, n.label == "Framed", "\(rect)")
+        }
+    }
+
+    /// The numbers go to the log; a limit on them would only measure the machine.
+    func testManyDrawnBoxesInATable() async throws {
+        let p = try await page("<table id=t></table>")
+        await run(p, "t.innerHTML=Array.from({length:500},(_,i)=>`<tr><td>\(Drawn.mui("aria-label='Row ${i}'"))</td><td>Name ${i}</td></tr>`).join('')")
+        for _ in 0..<5 {
+            let start = ContinuousClock.now, s = try await taken(p, max: 2000)
+            print("#2956 cost: 500 drawn boxes \(ContinuousClock.now - start)")
+            XCTAssertEqual(s.nodes.count, 1000)
+            XCTAssertEqual(s.nodes.filter { $0.role == "checkbox" }.last?.label, "Row 499")
+            XCTAssertFalse(s.truncated)
+        }
+        // Boxes over nothing cost the longest search.
+        await run(p, "t.querySelectorAll('svg').forEach(e=>e.remove())")
+        for _ in 0..<3 {
+            let start = ContinuousClock.now, s = try await taken(p, max: 2000)
+            print("#2956 cost: 500 boxes over nothing \(ContinuousClock.now - start)")
+            XCTAssertEqual(s.nodes.count, 500)
+            XCTAssertFalse(s.truncated)
+        }
+    }
+
+    /// Holds with the script before #2956 too.
+    func testALargePageOfOtherThingsReadsAsBefore() async throws {
+        let part = "<h3>Part</h3><p>One <a href='/k'>two</a></p><label><input type=checkbox checked>Wifi</label><label><input type=radio style='display:none'>Pin</label>"
+            + "<div style='opacity:0'>gone<button>b</button></div><select aria-label=Size><option>S</select><input type=file aria-label=Up><div role=switch aria-checked=true>On</div><button>Go</button>"
+        let lines = ["heading 'Part'", "text text=One", "link 'two' link=SITE/k", "checkbox 'Wifi' checked", "text text=Wifi", "radio 'Pin' not-checked", "text text=Pin",
+                     "combobox 'Size' value=S", "file 'Up' value=", "switch 'On' checked", "button 'Go'"]
+        let p = try await page(String(repeating: "<div>\(part)</div>", count: 150)), s = try await taken(p, max: 2000)
+        let got = s.nodes.map { Self.line($0).replacingOccurrences(of: p.server.url(""), with: "SITE") }
+        XCTAssertTrue(got == Array(repeating: lines, count: 150).flatMap { $0 }, "\(got.prefix(24))")
+        XCTAssertFalse(s.truncated)
     }
 
     /// Hidden boxes cost next to nothing, and do not use up the bound on the work.

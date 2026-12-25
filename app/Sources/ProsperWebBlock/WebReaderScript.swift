@@ -15,8 +15,14 @@
 /// a password field when a call met it. A limit: one the page switched to text before the first call that met it reads as text.
 ///
 /// #2826: a checkbox or radio that is not shown itself is listed when one of its labels is: that is how most drawn
-/// switches are made, and a click on the label switches it, also when it is display:none. A known gap: a file, date,
-/// colour or text field or a list that is invisible under a drawn button stays out, label or not.
+/// switches are made, and a click on the label switches it, also when it is display:none.
+///
+/// #2956: with no label, a checkbox, a radio, a file, date or colour field or a list with opacity 0 is listed when it lies
+/// over a drawing of its own (drawingOf): something close to it in the page is visible, at least half of that is under the
+/// control, and the page gives a click there to the control. Where the view does not show it the page cannot be asked, so
+/// there the drawing alone decides. Not found: a drawing further away in the page than that, a text field (many of those are
+/// traps for robots), and what only something outside its frame covers. A drawn part with role=switch that stands for a real
+/// box is not listed beside it (realBox).
 ///
 /// Closed shadow roots are read like open ones from macOS 27 on. A limit on macOS 15 to 26: a closed root cannot be seen, so
 /// a list in it is not either, and the element around it is found as any other.
@@ -99,8 +105,10 @@ package enum WebReaderScript {
 
       // The work of one call is bounded in elements and in time; what is over it is left out and reported as truncated.
       let left = 50000, stopped = false;
-      const spend = () => {
-        if (--left < 0 || (left % 64 === 0 && performance.now() - START > 400)) stopped = true;
+      const spend = (n = 1) => {
+        const old = left;
+        left -= n;
+        if (left < 0 || (Math.floor(old / 64) !== Math.floor(left / 64) && performance.now() - START > 400)) stopped = true;
         return !stopped;
       };
 
@@ -150,12 +158,12 @@ package enum WebReaderScript {
         return (['absolute', 'fixed'].includes(s.position) && (r <= l || b <= t)) || c + e >= 100 || d + f >= 100;
       };
 
-      // null: neither it nor anything inside it is visible.
-      const look = el => {
+      // null: neither it nor anything inside it is visible. isDrawn: something else shows it, so opacity 0 does not count.
+      const look = (el, isDrawn = false) => {
         const name = tag(el);
         if (['script', 'style', 'noscript', 'template'].includes(name) || attr(el, 'aria-hidden') === 'true') return null;
         const s = getComputedStyle(el);
-        if (s.display === 'none' || parseFloat(s.opacity) === 0) return null;
+        if (s.display === 'none' || (parseFloat(s.opacity) === 0 && !isDrawn)) return null;
         const r = rect(el), empty = !(r.width > 0 && r.height > 0);
         const clips = s.display !== 'contents' && s.overflow !== 'visible' && name !== 'html' && name !== 'body';
         return {
@@ -198,7 +206,139 @@ package enum WebReaderScript {
             if (c) known.has(c) ? known.get(c).push(label) : known.set(c, [label]);
           }
         }
-        return (known.get(el) ?? []).slice(0, 10).filter(l => !(hidden && contains(hidden, l)) && isSeen(l));
+        return (known.get(el) ?? []).slice(0, 10).filter(l => !(hidden && contains(hidden, l)) && (isSeen(l) || piecesOf(l).length > 0));
+      };
+
+      // MARK: what is drawn where a control is (#2956)
+
+      const isClear = c => /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/.test(c);
+      const paints = s => !isClear(s.backgroundColor) || s.backgroundImage !== 'none' || s.boxShadow !== 'none'
+        || ['Top', 'Right', 'Bottom', 'Left'].some(k => parseFloat(s[`border${k}Width`]) > 0 && !isClear(s[`border${k}Color`]));
+      // Whether an element puts anything on the page itself, besides its text.
+      const isDrawing = e => isPicture(e) || tag(e) in values || tag(e) === 'button' || paints(getComputedStyle(e))
+        || ['::before', '::after'].some(k => {
+          const s = getComputedStyle(e, k);
+          return !['none', 'normal'].includes(s.content) && (s.content !== '""' || paints(s));
+        });
+      const textRect = node => { fn(Range, 'selectNodeContents')(range, node); return fn(Range, 'getBoundingClientRect')(range); };
+      // Some places of what is drawn in a label that has no box of its own: display: contents, or an inline one around blocks.
+      const piecesOf = label => {
+        const seen = look(label), out = [];
+        if (!seen?.inline || seen.away() || !isReached(label)) return out;
+        walk(label, {
+          done: () => out.length >= 6,
+          text: (piece, frame, node) => { if (node) out.push(textRect(node)); },
+          enter: (e, seen) => {
+            if (e === label) return null;
+            if (tag(e) in values) return false;
+            if (!seen.shown || seen.tiny || seen.away() || !isDrawing(e)) return null;
+            out.push(rect(e));
+            return false;
+          },
+          leave: () => {},
+        });
+        return out;
+      };
+      const shared = (a, b) => {
+        const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+        return {x, y, width: Math.min(a.x + a.width, b.x + b.width) - x, height: Math.min(a.y + a.height, b.y + b.height) - y};
+      };
+      const isField = el => tag(el) === 'select' || (tag(el) === 'input' && (inputType(el) === 'file' || PICKERS.includes(inputType(el))));
+      const isFaint = e => { const s = getComputedStyle(e); return parseFloat(s.opacity) === 0 && s.display !== 'none'; };
+      // The box or field that is all there is in this part. A menu or dialog that faded away has more in it.
+      const loneIn = part => {
+        for (let e = part, n = 0; n < 5 && !(tag(e) in documents); n++) {
+          if (tag(e) in values) return isBox(e) || isField(e) ? e : null;
+          const [node, list] = children(e);
+          let only = null;
+          for (let c = list ? list[0] : node, i = 0; c; c = list ? list[++i] : next(c)) {
+            if (!spend()) return null;
+            if (type(c) !== 1 && !(type(c) === 3 && data(c).trim())) continue;
+            if (only || type(c) === 3) return null;
+            only = c;
+          }
+          if (!only) return null;
+          e = only;
+        }
+        return null;
+      };
+      // Whether something around an element that scrolls or clips has moved this place out of what it shows.
+      const isScrolledOut = (el, x, y) => {
+        for (let e = up(el); e && !['html', 'body'].includes(tag(e)) && !(tag(e) in documents); e = up(e)) {
+          if (getComputedStyle(e).overflow === 'visible') continue;
+          const r = rect(e);
+          if (x < r.x || y < r.y || x > r.x + r.width || y > r.y + r.height) return true;
+        }
+        return false;
+      };
+      // Where a control with opacity 0 lies over its drawing, or null. isAsked: also ask the page who gets a click there.
+      const drawingOf = (el, isAsked = true) => {
+        if (!isBox(el) && !isField(el)) return null;
+        const unseen = [];
+        let part = null;
+        for (let e = el, n = 0; e && n < 5 && loneIn(e) === el; e = up(e), n++) { unseen.push(e); if (isFaint(e)) part = e; }
+        if (!part || !isReached(part) || getComputedStyle(el).pointerEvents === 'none') return null;
+        unseen.length = unseen.indexOf(part) + 1;
+        const isThere = unseen.every((e, i) => { const s = look(e, true); return s?.open && !s.away() && (i > 0 || (s.shown && !s.tiny)); });
+        if (!isThere) return null;
+        let box = rect(el), found = null, few = 40, holder = null;
+        const take = r => {
+          const both = shared(r, box);
+          if (both.width > 3 && both.height > 3 && 2 * both.width * both.height >= r.width * r.height) found ??= both;
+        };
+        const search = {
+          done: () => !!found || few < 0,
+          text: (piece, frame, node) => { if (node) take(textRect(node)); },
+          enter: (e, seen) => {
+            few--;
+            const r = rect(e), both = shared(r, box);
+            if (seen.shown && !(both.width > 0 && both.height > 0)) return false;
+            if (seen.shown && !seen.away() && isDrawing(e)) take(r);
+            return found ? false : null;
+          },
+          leave: () => {},
+        };
+        for (let inner = part, p = up(part), n = 0; p && n < 3 && !found && !(tag(p) in documents); inner = p, p = up(p), n++) {
+          const seen = look(p);
+          if (/hidden|clip/.test(getComputedStyle(p).overflow) && !['html', 'body'].includes(tag(p))) box = shared(rect(p), box);
+          for (const side of [next, previous]) {
+            for (let c = side(inner), i = 0; c && i < 8 && !search.done(); c = side(c), i++) {
+              if (type(c) !== 3) walk(c, search);
+              else if (seen.visible && !seen.masked && data(c).trim() && drawn(c)) take(textRect(c));
+            }
+          }
+          if (!found && seen.shown && isDrawing(p)) take(rect(p));
+          holder = p;
+        }
+        if (!found) return null;
+        if (isAsked) {
+          if (!spend(8)) return null;
+          const x = found.x + found.width / 2, y = found.y + found.height / 2, there = hit(x, y, owner(el));
+          const first = there && chain(there).find(e => e === el || isControl(e));
+          if (there && first !== el && !(first && labelled(first) === el) && !isScrolledOut(el, x, y)) return null;
+        }
+        // What to scroll to. Not the control: it can be larger than what cuts it off, and that would scroll the drawing away.
+        for (let p = up(holder), n = 0; p && n < 3 && !['html', 'body'].includes(tag(p)) && !(tag(p) in documents); p = up(p), n++) {
+          const r = rect(p);
+          if (/hidden|clip/.test(getComputedStyle(p).overflow) && r.width <= 4 * box.width && r.height <= 4 * box.height) holder = p;
+        }
+        return {box, parts: [found], unseen: new Set(unseen), holder};
+      };
+      // The real box that a part with role=checkbox, radio or switch stands for: the one of the label it is or is in, else the
+      // hidden one inside it. Not a button or link: a click on those does not go on to the label.
+      const isTwin = e => !['input', 'button', 'a', 'summary'].includes(tag(e)) && ['checkbox', 'radio', 'switch'].includes(role(e));
+      const realBox = e => {
+        if (!isTwin(e)) return null;
+        const label = nearest(e, 'label'), control = label && tag(label) === 'label' ? controlOf(label) : null;
+        if (control) return isBox(control) && (label === e || [...queryAll(label, '[role]')].filter(isTwin).length === 1) ? control : null;
+        const inside = [...queryAll(e, 'input')].filter(isBox);
+        return inside.length === 1 && !isSeen(inside[0]) ? inside[0] : null;
+      };
+      const isListed = box => !nearest(box, '[aria-hidden=true]') && (isSeen(box) || shownLabels(box).length > 0 || !!drawingOf(box));
+      // What the page calls the part that stands for a box without a name.
+      const twinName = box => {
+        const near = [...shownLabels(box).flatMap(l => [l, ...queryAll(l, '[role]')]), ...chain(box).slice(1, 4)].find(e => realBox(e) === box);
+        return near ? named(near, role(near), '') : '';
       };
 
       const range = new Range();
@@ -333,7 +473,7 @@ package enum WebReaderScript {
         const inside = BY_CONTENT.has(r) && !(name in values) && !editor ? content(el) : null;
         // A container that only reacts to clicks says what is in it by its own nodes.
         const big = r === 'clickable' && (!inside.whole || inside.text.length > 100);
-        const label = named(el, r, big ? '' : inside?.text ?? '');
+        const label = named(el, r, big ? '' : inside?.text ?? '') || (isBox(el) ? twinName(el) : '');
         const o = {role: r, label: label || undefined};
         if (inside && !big && inside.text !== label) o.text = inside.text || undefined;
         if (r === 'frame') o.text = 'frame not read';
@@ -381,11 +521,14 @@ package enum WebReaderScript {
         };
         const blocks = [];   // the nearest element around that is not inline: a text's ref is that one
         walk(top(document), {
-          // The boxes in a hidden part whose label is outside it. No style or layout is asked for the rest of that part.
+          // The boxes in a hidden part whose label is outside it, and the one control over a drawing. No style or layout is
+          // asked for the rest of that part.
           unseen: part => {
-            for (const el of isBox(part) ? [part] : queryAll(part, 'input[type=checkbox],input[type=radio]')) {
+            const lone = isFaint(part) ? loneIn(part) : null;
+            for (const el of lone ? [lone] : isBox(part) ? [part] : queryAll(part, 'input[type=checkbox],input[type=radio]')) {
               if (!spend()) break;
-              if (!isBox(el) || nearest(el, '[aria-hidden=true]') || !shownLabels(el, part).length) continue;
+              if (!(isBox(el) || el === lone) || nearest(el, '[aria-hidden=true]')) continue;
+              if (!(isBox(el) && shownLabels(el, part).length) && !(el === lone && drawingOf(el))) continue;
               flush();
               const {quiet: _, ...node} = describe(el, role(el), focused);
               if (stopped && nodes.length < max) truncated = true;
@@ -399,7 +542,7 @@ package enum WebReaderScript {
           },
           enter: (el, seen) => {
             const name = tag(el), shown = isBox(el) && !isSeen(el, seen) ? shownLabels(el).length > 0 : seen.shown;
-            const own = shown ? role(el) : '', r = quiet && own === 'image' ? '' : own;
+            const real = shown ? realBox(el) : null, own = shown && !(real && isListed(real)) ? role(el) : '', r = quiet && own === 'image' ? '' : own;
             if (!seen.inline || r) flush();
             if (name === 'br' && run) run.text += ' ';
             const token = {block: !seen.inline, listed: false, quiet: false};
@@ -530,8 +673,8 @@ package enum WebReaderScript {
         }
         return box;
       };
-      const hit = (x, y) => {
-        let el = at(document, x, y);
+      const hit = (x, y, from = document) => {
+        let el = at(from, x, y);
         for (;;) {
           const root = el && shadow(el), frame = el && frameDocument(el);
           let inner = null;
@@ -584,18 +727,22 @@ package enum WebReaderScript {
 
       // asked: the box that was asked for, when el is its label. Then only a click that switches it and does nothing else will do.
       const probe = (el, around, asked = el) => {
+        const pieces = tag(el) === 'label' && !look(el)?.shown ? piecesOf(el) : [];
+        const x1 = Math.min(...pieces.map(r => r.x)), y1 = Math.min(...pieces.map(r => r.y));
+        const area = pieces.length ? {parts: pieces, box: {x: x1, y: y1, width: Math.max(...pieces.map(r => r.x + r.width)) - x1,
+          height: Math.max(...pieces.map(r => r.y + r.height)) - y1}} : drawingOf(el, false);
         const visible = around.every((e, i) => {
-          const seen = look(e), inner = around[i - 1];
-          return seen && (i === 0 ? seen.shown : seen.open && !(closed(e) && summaryOf(e) !== inner));
+          const seen = look(e, area?.unseen?.has(e)), inner = around[i - 1];
+          return seen && (i === 0 ? seen.shown || !!area : seen.open && !(closed(e) && summaryOf(e) !== inner));
         });
         if (!visible) return {state: 'hidden'};
-        const box = toTop(el, rect(el)), parts = [...rects(el)].slice(0, 4).map(r => toTop(el, r));
+        const box = toTop(el, area?.box ?? rect(el)), parts = (area?.parts ?? [...rects(el)].slice(0, 4)).map(r => toTop(el, r));
         const clip = r => {
           const x = Math.max(r.x, 0), y = Math.max(r.y, 0);
           return {x, y, width: Math.min(r.x + r.width, innerWidth) - x, height: Math.min(r.y + r.height, innerHeight) - y};
         };
         const spots = [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75], [.1, .1], [.9, .1], [.1, .9], [.9, .9]];
-        const inBox = clip(box), middles = [box, ...parts].map(r => [clip(r), .5, .5]), text = words(el).map(r => [clip(toTop(el, r)), .5, .5]);
+        const inBox = clip(box), middles = (area ? [...parts, box] : [box, ...parts]).map(r => [clip(r), .5, .5]), text = words(el).map(r => [clip(toTop(el, r)), .5, .5]);
         // What is not a control is there for its text, and its block may be much wider.
         const points = [...(role(el) ? [...middles, ...text] : [...text, ...middles]), ...spots.map(s => [inBox, ...s])];
         const found = (x, y) => {
@@ -611,7 +758,7 @@ package enum WebReaderScript {
           const x = r.x + r.width * fx, y = r.y + r.height * fy, there = hit(x, y);
           if (there && chain(there).includes(el)) {
             const way = chain(there), between = way.slice(0, way.indexOf(el));
-            const inner = between.find(e => isControl(e) && !same(e)) ?? (asked === el ? null : between.find(stops)), clickable = between.find(isClickable);
+            const inner = between.find(e => isControl(e) && !same(e) && !(asked !== el && realBox(e) === asked)) ?? (asked === el ? null : between.find(stops)), clickable = between.find(isClickable);
             if (!inner && !clickable) return found(x, y);
             // A click on something clickable inside a link or button still does what the link or button does, and wrappers
             // like that are common. A mere clickable has no action of its own to count on: the inner one may be another.
@@ -1145,7 +1292,9 @@ package enum WebReaderScript {
         let place = best(list);
         for (const e of scroll ? list : []) {
           if (place.state === 'found') break;
-          scrollTo(e, {block: 'center', inline: 'center', behavior: 'instant'});
+          // display: contents has nothing to scroll to, so what is around it.
+          const placed = chain(drawingOf(e, false)?.holder ?? e).find(o => getComputedStyle(o).display !== 'contents') ?? e;
+          scrollTo(placed, {block: 'center', inline: 'center', behavior: 'instant'});
           place = best(list);
         }
         return place;

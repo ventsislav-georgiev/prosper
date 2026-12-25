@@ -170,6 +170,18 @@ private extension ControlReply {
         await has(view, "LOG.length", "2", "the same again")
     }
 
+    /// #2956: a list and a file field with opacity 0 over a drawing. No click reaches either.
+    func testAListAndAFileFieldUnderADrawnButton() async throws {
+        let (r, view, seen) = try await opened("<!doctype html><meta charset=utf-8><title>drawn</title><p>" + Drawn.upload("id=u aria-label=Photo")
+            + "<p><span style='position:relative;display:inline-block'><span>Medium</span><select id=s aria-label=Size onmousedown='return false' style='\(Drawn.over)'><option>S<option>M</select></span>\(Self.hears)")
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Photo")]), "invalid", "ask the person")
+        assertRefused(try await r.send("web.choose", ["ref": seen.ref("Photo"), "value": "x"]), "invalid", "ask them")
+        assertRefused(try await r.send("web.click", ["ref": seen.ref("Size")]), "invalid", "web.choose")
+        await has(view, "picked(s)+LOG.filter(l=>/click|down/.test(l)).length", "S0")
+        assertDone(try await r.send("web.choose", ["ref": seen.ref("Size"), "options": ["M"]]))
+        await has(view, "picked(s)", "M")
+    }
+
     func testWhatAListRefusesChangesNothing() async throws {
         let (r, view, seen) = try await opened(Self.lists)
         let rows: [(String, [String: Any], String, String)] = [

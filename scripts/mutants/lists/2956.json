@@ -1,0 +1,30 @@
+{
+  "entry": 2956,
+  "filter": "WebReaderSnapshotTests",
+  "mutants": [
+    {"name": "m1_the_page_is_not_asked_who_gets_the_click", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (there && first !== el && !(first && labelled(first) === el) && !isScrolledOut(el, x, y)) return null;\n", "new": "",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testWhatHasNoDrawingOrNoClickStaysOut", "note": "a covered box would be listed"},
+    {"name": "m2_any_touch_of_something_drawn_is_its_drawing", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": " && 2 * both.width * both.height >= r.width * r.height) found", "new": ") found",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testWhatHasNoDrawingOrNoClickStaysOut", "note": "a trap for robots on a card would be listed"},
+    {"name": "m3_no_clicks_on_the_box_is_not_looked_at", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": " || getComputedStyle(el).pointerEvents === 'none') return null;", "new": ") return null;",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testWhatHasNoDrawingOrNoClickStaysOut", "note": "below the view the page cannot be asked"},
+    {"name": "m4_a_part_with_more_in_it_counts", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "            if (only || type(c) === 3) return null;\n", "new": "            if (type(c) === 3) continue;\n",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testWhatHasNoDrawingOrNoClickStaysOut", "note": "a menu that faded away would be listed"},
+    {"name": "m5_a_label_needs_a_box_of_its_own", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "(isSeen(l) || piecesOf(l).length > 0)", "new": "isSeen(l)",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testALabelWithNoBoxOfItsOwn", "note": "display: contents"},
+    {"name": "m6_the_part_is_listed_beside_its_box", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "own = shown && !(real && isListed(real)) ? role(el) : ''", "new": "own = shown ? role(el) : ''",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAPartThatStandsForARealBoxIsNotListedBesideIt", "note": "one switch twice, with two states"},
+    {"name": "m7_the_part_goes_when_its_box_is_not_listed", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "own = shown && !(real && isListed(real)) ? role(el) : ''", "new": "own = shown && !real ? role(el) : ''",
+     "expect": "killed", "filter": "WebReaderSnapshotTests/testAPartThatStandsForARealBoxIsNotListedBesideIt", "note": "the switch would not be listed at all"},
+    {"name": "m8_the_part_keeps_the_click_from_its_box", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": " && !(asked !== el && realBox(e) === asked)", "new": "",
+     "expect": "killed", "filter": "WebReaderPlaceTests/testAClickAtThePointSwitchesABoxOverItsDrawing", "note": "the listed box could not be clicked"}
+  ]
+}
