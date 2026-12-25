@@ -264,7 +264,7 @@ import WebKit
     private var asksPart: Substring?, partMayStart = false
     /// #2856: the load is stopped as soon as it starts.
     private(set) var isStopping = false
-    /// #2858: the person's reload, until it starts or is refused, also after a stop. `reloadAnswer` waits for the same.
+    /// #2858: the person's reload or an agent's (#2958), until it starts or is refused, also after a stop. `reloadAnswer`, the person's, waits for the same.
     private var reloading: WKNavigation?
     private var reloadAnswer: CheckedContinuation<WebOpenState?, Never>?
     /// #2858: the person's step back or forward, from the call until any start of the main frame. A step within the page has no
@@ -315,7 +315,19 @@ import WebKit
     /// Loads `url` and answers after that load, or after `limit`.
     package func load(_ url: URL, within limit: Duration) async -> WebOpenState {
         let before = url.fragment == nil ? nil : shown.map(Self.page)
-        return await withCheckedContinuation { answer in
+        return await ends(within: limit) {
+            isAsking = true
+            (asksPart, partMayStart) = (nil, false)
+            asked = view.load(URLRequest(url: url))
+            // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
+            asksPart = view.url.map(Self.page) == before ? before : nil
+            if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
+        }
+    }
+
+    /// Begins a load of the app and answers after its end, or after `limit`.
+    private func ends(within limit: Duration, _ begin: () -> Void) async -> WebOpenState {
+        await withCheckedContinuation { answer in
             pending = { answer.resume(returning: $0) }
             timeout = Task { [weak self] in
                 try? await Task.sleep(for: limit)
@@ -323,12 +335,8 @@ import WebKit
             }
             (newest, blockedHost) = (nil, nil)
             (step, isStepping, stepWouldResend) = (nil, false, false)
-            (isAsking, isStopping, awaitsCommit) = (true, false, true)
-            (asksPart, partMayStart) = (nil, false)
-            asked = view.load(URLRequest(url: url))
-            // WebKit's spelling of the address, not the caller's: a slash after the host, small letters, no port 80.
-            asksPart = view.url.map(Self.page) == before ? before : nil
-            if asked == nil { isAsking = false; settle(.failed("the page could not be loaded")) }
+            (isStopping, awaitsCommit) = (false, true)
+            begin()
         }
     }
 
@@ -377,6 +385,14 @@ import WebKit
         }
     }
 
+    /// #2958: the same for an agent, which waits as for `load`. `refused` when it would send a form again.
+    func reload(within limit: Duration) async -> WebOpenState {
+        await ends(within: limit) {
+            reloading = view.reload()
+            if reloading == nil { settle(.failed("the page could not be loaded")) }
+        }
+    }
+
     /// #2858: the person steps back or forward.
     func takes(step navigation: WKNavigation?) { step = navigation }
 
@@ -389,6 +405,7 @@ import WebKit
         let isReload = reloading != nil
         (isStopping, step, isStepping, stepWouldResend) = (false, nil, false, !isReload)
         reloadEnds(.refused(Self.resends))
+        if isReload { settle(.refused(Self.resends)) }   // #2958
     }
 
     /// The wait for the start is over.

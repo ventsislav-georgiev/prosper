@@ -1,0 +1,30 @@
+{
+  "entry": 2958,
+  "filter": "WebReloadTests",
+  "mutants": [
+    {"name": "m1_the_answer_comes_at_the_start", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "if reloads, limit == nil {", "new": "if reloads {",
+     "expect": "killed", "filter": "WebReloadTests/testTheTimeLimitIsTheCallers", "note": "loaded is said of a page the server has not sent"},
+    {"name": "m2_nobody_hears_of_the_form", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "        if isReload { settle(.refused(Self.resends)) }", "new": "        if isReload, false { settle(.refused(Self.resends)) }",
+     "expect": "killed", "filter": "WebReloadTests/testTheAnswerToAFormIsNotSentAgain", "note": "the caller waits 20 s and the page is closed"},
+    {"name": "m3_a_refused_reload_closes_the_page", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
+     "old": "if case .refused = state { return state }", "new": "if case .refused = state, false { return state }",
+     "expect": "killed", "filter": "WebReloadTests/testTheAnswerToAFormIsNotSentAgain", "note": "the answer to the form is lost"},
+    {"name": "m4_a_taken_page_is_only_busy", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "id = owner.id\n        if owner.taking.isOn { throw Self.personHas }\n", "new": "id = owner.id\n",
+     "expect": "killed", "filter": "WebReloadTests/testItIsRefusedAsAClickIs", "note": "the words say to try again soon, which does not help"},
+    {"name": "m5_the_persons_load_is_taken_away", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        if owner.moving != nil { throw Self.personOpens }\n        if let run", "new": "        if let run",
+     "expect": "killed", "filter": "WebReloadTests/testItWaitsForNoOtherCommandAndNoneForIt", "note": "the address they typed never opens"},
+    {"name": "m6_a_running_open_is_taken_away", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "if let run = owner.running, !run.isReload {", "new": "if let run = owner.running, !run.isReload, false {",
+     "expect": "killed", "filter": "WebReloadTests/testItWaitsForNoOtherCommandAndNoneForIt", "note": "the address another worker asked for never opens"},
+    {"name": "m7_the_old_undo_closes_the_new_page", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "(owner.life, owner.isUnrecorded) = (owner.life + 1, false)", "new": "(owner.life, owner.isUnrecorded) = (owner.life, false)",
+     "expect": "killed", "filter": "WebReloadTests/testAPageThatDidNotLoadIsOpenedAgainAsStrictAsItWas", "note": "a late Undo of the first open"},
+    {"name": "m8_the_person_is_not_asked", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "if blocks.input(for: id)?.isBusy == true {", "new": "if blocks.input(for: id)?.isBusy == true, false {",
+     "expect": "killed", "filter": "WebReloadTests/testItIsRefusedAsAClickIs", "note": "the page goes away under the person's hand"}
+  ]
+}

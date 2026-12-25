@@ -12,7 +12,7 @@
      "old": "        if isAsking || own != nil || isStepping, !followed {\n", "new": "        if isAsking || own != nil, !followed {\n",
      "expect": "killed", "filter": "WebPersonTests/testAStopRightAfterABackEndsIt", "note": "the same after a back"},
     {"name": "m4_a_page_that_hangs_is_only_reloaded", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "if again, takesLoads, opening[id] == mine", "new": "if again, opening[id] == mine",
+     "old": "reloads = again && takesLoads && opening[id] == mine", "new": "reloads = again && opening[id] == mine",
      "expect": "killed", "filter": "WebPersonTests/testAReloadOfAPageThatHangsOpensItAgain", "note": "the reload waits for a page that never answers"},
     {"name": "m5_a_reload_keeps_the_old_strict", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": " || shown.crashed || shown.isStrict != strict {", "new": " || shown.crashed {",

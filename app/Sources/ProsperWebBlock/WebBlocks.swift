@@ -150,7 +150,9 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2858: `again` is the person's reload of the page on screen, whose address `url` is; nothing else may be opening. A page
     /// that answers is reloaded: nil once that has started, `refused` when it would send a form again. For one that hangs this is
     /// an open like any other.
-    func open(_ id: String, _ url: String, strict: Bool, again: Bool) async -> WebOpenState? {
+    /// #2958: with `limit`, an agent's, the reload is answered as an open is: at its end, or after that time. A load that is no
+    /// reload has that time too; nil: `loadLimit`.
+    func open(_ id: String, _ url: String, strict: Bool, again: Bool, within limit: Duration? = nil) async -> WebOpenState? {
         let target = URL(string: url), address = WebAddress(target)
         guard let target, let kind = address.kind else {
             if case .refused(let reason) = address { return .refused(reason) }
@@ -164,16 +166,18 @@ public struct WebBlockState: Equatable, Sendable {
         opening[id] = mine
         defer { if opening[id] == mine { opening[id] = nil } }
 
+        var reloads = false
         if let shown = blocks[id] {
             var takesLoads = await shown.answers(within: answerLimit)
-            if again, takesLoads, opening[id] == mine, shown.hasPage { return await shown.reload() }
+            reloads = again && takesLoads && opening[id] == mine && shown.hasPage
+            if reloads, limit == nil { return await shown.reload() }
             if !takesLoads, opening[id] == mine { takesLoads = await shown.renews() }
             if opening[id] != mine {
                 guard blocks[id] === shown else { return .failed("the block was closed, or opened again") }
                 return shown.crashed ? shown.whyOver : WebBlock.stopped
             }
             // The strict can differ only for a reload: it waited for an open, and this is one.
-            if !takesLoads || shown.crashed || shown.isStrict != strict { blocks.removeValue(forKey: id)?.close() }
+            if !reloads, !takesLoads || shown.crashed || shown.isStrict != strict { blocks.removeValue(forKey: id)?.close() }
         }
         let block: WebBlock
         if let shown = blocks[id] {
@@ -207,7 +211,8 @@ public struct WebBlockState: Equatable, Sendable {
             block.taking = { [weak self] in self?.taking(id) }
             blocks[id] = block
         }
-        let state = await block.load(target, within: loadLimit)
+        let state = reloads ? await block.reload(within: limit ?? loadLimit) : await block.load(target, within: limit ?? loadLimit)
+        if case .refused = state { return state }   // only a reload; the page stays
         // #2836: stopped by the person, with a page to stay on or something newer in its view.
         let stays = state == WebBlock.stopped && (block.hasPage || opening[id] != mine)
         if !stays { if state != .loaded, blocks[id] === block { end(id) } }

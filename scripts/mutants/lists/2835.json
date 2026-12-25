@@ -18,7 +18,7 @@
      "old": "if on { strictSessions.insert(owner.session) }", "new": "if on { _ = owner.session }",
      "expect": "killed", "filter": "WebCommandsTests/testThePersonsStrictHoldsForTheNewBlocksOfTheSession", "note": "the person's strict is the session's too"},
     {"name": "m6_claudes_strict_spreads", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "        (owner.strict, owner.address) = (strict, WebAddress.origin(url))\n", "new": "        (owner.strict, owner.address) = (strict, WebAddress.origin(url))\n        if strict { strictSessions.insert(session) }\n",
+     "old": "        let end = try await loads(text, in: owner, strict: strict)\n", "new": "        if strict { strictSessions.insert(session) }\n        let end = try await loads(text, in: owner, strict: strict)\n",
      "expect": "killed", "filter": "WebCommandsTests/testOnlyThePersonTurnsStrictOff", "note": "what Claude asked for holds for its block only"},
     {"name": "m7_a_pane_the_person_closed_stays_listed", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "blocks.onClose = { [weak self] in self?.forget($0) }", "new": "blocks.onClose = { [weak self] _ in _ = self }",

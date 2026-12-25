@@ -289,12 +289,17 @@ extension WebBlockCommands {
     /// Without a page, after a crash or a failed load, or when it hangs, it opens the address again and answers as `go`.
     public func reload(_ id: String) async -> WebPersonAnswer {
         guard let owner = owners[id] else { return .refused("the page is closed") }
-        let block = blocks.blocks[id]
-        guard let block, !block.crashed, let url = block.shown else {
-            return await open(block?.last?.absoluteString ?? owner.asked, in: owner)
-        }
+        let (url, isShown) = reloads(owner)
+        guard isShown else { return await open(url, in: owner) }
         takeOver(owner)
-        return await load(url.absoluteString, in: owner, strict: owner.strict, again: true)
+        return await load(url, in: owner, strict: owner.strict, again: true)
+    }
+
+    /// The whole address a reload loads. `isShown`: it is that of the page on screen; else there is none, and it is opened again.
+    func reloads(_ owner: WebOwner) -> (url: String, isShown: Bool) {
+        let block = blocks.blocks[owner.id]
+        if let block, !block.crashed, let url = block.shown { return (url.absoluteString, true) }
+        return (block?.last?.absoluteString ?? owner.asked, false)
     }
 
     /// Ends the load that runs. A page that was there stays; without one the block has none, as after a failed load.
