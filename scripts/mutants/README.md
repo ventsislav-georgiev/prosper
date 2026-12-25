@@ -38,7 +38,8 @@ One file per ledger entry, `lists/<entry>.json`:
 }
 ```
 
-- `filter`: the `swift test --filter` regex for every mutant of the list.
+- `filter`: the `swift test --filter` regex for every mutant of the list. A mutant may name its own `filter`: what the
+  list's does not select is added to it for the whole list (`whole_filter`).
 - `file`: repo-relative. `old` must occur exactly once in it; `new` replaces it.
 - `expect`: `killed` (a test must fail) or `survives` (a known survivor, kept on
   record; it does not fail the run). An optional `note` says why (the reason a survivor is accepted).

@@ -10,7 +10,7 @@
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentWithinThePageAnswersAtOnce", "note": "the open waits for its limit"},
     {"name": "m3_loading_is_not_asked", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "guard isAsking, let asksPart, !view.isLoading, ", "new": "guard isAsking, let asksPart, ",
-     "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "view.url is the asked address at once"},
+     "expect": "survives", "filter": "WebFragmentTests/testAFragmentOfAnInternetPageAnswersAfterItsLoad", "note": "guards a load that starts over a second after its move: the look a second later is a second guard, and no row can hold up that start (measured 2026-12-25: a page busy in hashchange, popstate or beforeunload does not)"},
     {"name": "m4_the_limit_closes_a_page_that_loads_on", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
      "old": "if isAsking, asksPart != nil, partMayStart { return stayed() }", "new": "if isAsking, asksPart == nil, partMayStart { return stayed() }",
      "expect": "killed", "filter": "WebFragmentTests/testAFragmentOfAPageThatLoadsOnKeepsThePage", "note": "the page moved and would be closed"},

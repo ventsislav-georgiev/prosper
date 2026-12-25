@@ -572,6 +572,7 @@ final class CleanupGitTests: XCTestCase {
     func testTextThatIsNotWholeIsRefused() {
         XCTAssertNil(CleanupCopy.parse(Data()))
         XCTAssertNil(CleanupCopy.parse(Data("worktree /a\0HEAD 00\0".utf8)))
+        XCTAssertNil(CleanupCopy.parse(Data("worktree /a\0HEAD 00\0d".utf8)), "cut after one letter of the next field")
         XCTAssertNil(CleanupCopy.parse(Data("HEAD 00\0\0".utf8)))
         XCTAssertEqual(CleanupCopy.parse(Data("worktree /a\0bare\0\0".utf8)), [CleanupCopy(path: "/a", shown: "/a", bare: true)])
         XCTAssertNil(CleanupStatus.parse(Data("?? a".utf8)))

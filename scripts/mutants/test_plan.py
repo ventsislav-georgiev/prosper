@@ -273,5 +273,15 @@ class Budget(unittest.TestCase):
         self.assertEqual(out.count("warning"), 40)
 
 
+class WholeFilter(unittest.TestCase):
+    def test_a_rows_own_test_runs(self):
+        def whole(flt, *rows):
+            return run.whole_filter({"filter": flt, "mutants": [{"filter": r} if r else {} for r in rows]})
+        self.assertEqual(whole("ATests|BTests/testX", None, "ATests/testY", "BTests/testX", "ATests"), "ATests|BTests/testX")
+        self.assertEqual(whole("ATests", "CTests/testZ|ATests/testY", "CTests/testZ"), "ATests|CTests/testZ")
+        self.assertEqual(whole("ATests/testX", "ATests/testY", "DTests"), "ATests/testX|ATests/testY|DTests")
+        self.assertEqual(whole("ATests", "CTests/(testA|testB)"), "ATests|CTests/(testA|testB)")
+
+
 if __name__ == "__main__":
     unittest.main()

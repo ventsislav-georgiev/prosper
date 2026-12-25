@@ -62,7 +62,7 @@
      "expect": "killed", "filter": "WebBlockProtectionTests/testCertificatesGetTheSystemsCheckAndEveryOtherChallengeIsRejected",
      "note": "ruling 7: the row calls the delegate only, so no Keychain question can appear"},
     {"name": "m17_an_older_open_goes_on", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
-     "old": "guard opening[id] == mine else {", "new": "guard opening[id] == mine || openCount > 0 else {",
+     "old": "            guard opening[id] == mine else { return .failed(\"the block was closed, or opened again\") }\n            guard let list else {\n                tell(\"web block: the rule list did not compile, nothing opened\")\n                return .unavailable\n            }\n            let port = await given == nil ? newPort() : nil\n            if opening[id] != mine {\n                port?.close()", "new": "            guard opening[id] == mine || openCount > 0 else { return .failed(\"the block was closed, or opened again\") }\n            guard let list else {\n                tell(\"web block: the rule list did not compile, nothing opened\")\n                return .unavailable\n            }\n            let port = await given == nil ? newPort() : nil\n            if opening[id] != mine, openCount == 0 {\n                port?.close()",
      "expect": "killed", "filter": "WebBlocksTests/testCloseDuringTheCompileOpensNothing", "note": "ruling 8: a block closed during the compile opens anyway"},
     {"name": "m18_a_failed_open_keeps_its_view", "file": "app/Sources/ProsperWebBlock/WebBlocks.swift",
      "old": "if state != .loaded, blocks[id] === block { end(id) }", "new": "if state == .unavailable, blocks[id] === block { end(id) }",

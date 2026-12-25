@@ -175,6 +175,17 @@ def test_files(root):
     return _TEST_FILES[root]
 
 
+def whole_filter(lst):
+    """The list's filter plus every row's own `filter` it does not select, so that each row's test runs. 2026-12-25: 32 rows of
+    16 lists named a test outside their list's filter and could only read as survived."""
+    out = [str(lst.get("filter", ""))]
+    for m in lst.get("mutants", []):
+        for alt in re.split(r"\|(?![^()]*\))", str(m.get("filter") or "") if isinstance(m, dict) else ""):
+            if alt and not any(re.search(f, alt if "/" in alt else alt + "/test") for f in out):
+                out.append(alt)
+    return "|".join(out)
+
+
 def filter_problems(flt, root):
     """--dry-run: every plain Class or Class/test in the filter must select a test in app/Tests.
     A Class must be declared as a class (an extension adds rows, its file name is not a class);
@@ -220,13 +231,13 @@ def run_list(path, root, logs, timeout, dry, stop_at):
         return [(name, "-", "-", "BROKEN", "; ".join(errs))]
     app = os.path.join(root, "app")
     stem = os.path.join(logs, os.path.splitext(name)[0])
-    test = ["test", "--skip-build"] + FLAGS + ["--filter", lst["filter"]]
+    test = ["test", "--skip-build"] + FLAGS + ["--filter", whole_filter(lst)]
     if time.time() > stop_at:
         # #1884: no baseline either once the budget is spent; 35+ late baselines (~65 s each) ran shards into the step limit.
         return [(name, m["name"], m["expect"], "NOT RUN", "--budget spent; move lists to another shard") for m in lst["mutants"]]
     base = None
     if dry:
-        base = "; ".join(filter_problems(lst["filter"], root)) or None
+        base = "; ".join(filter_problems(whole_filter(lst), root)) or None
     else:
         log = stem + ".baseline.log"
         rc, out = swift(["build", "--build-tests"] + FLAGS, app, log, timeout)
@@ -340,7 +351,7 @@ def changed_lists(files, root, since):
             lists[f] = json.load(fh)
     named = {}
     for lst in lists.values():
-        for c in filter_classes(str(lst.get("filter", ""))):
+        for c in filter_classes(whole_filter(lst)):
             named[c] = named.get(c, 0) + 1
     hunks, newest = {}, {}
 
@@ -368,7 +379,7 @@ def changed_lists(files, root, since):
                 why.add(src)
         if f in keep:
             continue
-        own = [c for c in filter_classes(str(lst.get("filter", ""))) if named[c] <= COMMON]
+        own = [c for c in filter_classes(whole_filter(lst)) if named[c] <= COMMON]
         # shortcut: a class is matched by `class|extension|struct Name` prefix anywhere in a test file, like the filter.
         for c in own:
             rx = re.compile(r"\b(class|extension|struct)\s+" + c)
