@@ -595,6 +595,7 @@ final class CleanupGitTests: XCTestCase {
             XCTAssertTrue(one.contains("IT ONLY\n/// READS") || one.contains("IT ONLY READS"), name)
             text += one
         }
+        for name in ["ProcessFolders.swift", "CleanupModel.swift"] { text += try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
         for word in ["remove", "trash", "move", "write", "prune", "unlink", "rmdir", "rename(", "renamex", "createfile", "createdirectory",
                      "copyitem", "replaceitem", "setattributes", "--force", "/bin/sh", "system(", "posix_spawn", "truncate", "fopen"] {
             XCTAssertFalse(text.lowercased().contains(word), word)

@@ -4,8 +4,8 @@ import ProsperEngineKernel
 /// #2909: what the cleanup window says. Every text from outside goes through OutsideText. No switch over reasons has a
 /// default, so a new reason does not compile without words. "Looks unused" is never called more than that.
 enum CleanupWords {
-    /// What the look can never see, always shown.
-    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, or sessions on other Macs."
+    /// What the look can never see, always shown. dch keeps records of the sessions it started, no others.
+    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, sessions on other Macs, or ended sessions that dch did not start: one of those may still need its folder to come back."
     static let noHistory = "History could not be read, so folders of ended sessions may be missing here."
     static func needsDch(_ version: String) -> String {
         "dch \(shown(version, 20)) or newer is needed to tell what is unused. Until then everything found is kept."
@@ -205,7 +205,7 @@ enum CleanupWords {
             : "Git is told to ignore it, and no file in it is in git."
         var programs = open(v.open)
         if v.passedOver > 0 { programs += " " + count(v.passedOver, "open file") + " of Apple's own programs could not be seen." }
-        return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended one needs it to come back."]
+        return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended session that dch knows needs it to come back."]
             + capped(v.use.findings.map { finding($0, item: v.item.path, now: now) }) + [programs, quiet(v.quiet, now), git]
     }
 

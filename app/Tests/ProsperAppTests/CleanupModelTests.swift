@@ -286,7 +286,7 @@ final class CleanupModelTests: XCTestCase {
         XCTAssertEqual(rows.first?.lastChange, "last change 20 days ago")
         XCTAssertEqual(rows.first?.facts.contains("The ended session “api” needs the folder around it to come back, but not what was built in it."), true)
         XCTAssertEqual(rows.dropFirst().first?.facts, [
-            "No running session was seen at work in it, or naming it in the last 14 days. No ended one needs it to come back.",
+            "No running session was seen at work in it, or naming it in the last 14 days. No ended session that dch knows needs it to come back.",
             "The session “api” only listed it, 3 days ago.",
             "No running program was seen with something open in it. 2 open files of Apple's own programs could not be seen.",
             "The last change in it was 20 days ago.",

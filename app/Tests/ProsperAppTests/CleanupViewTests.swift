@@ -28,7 +28,7 @@ final class CleanupViewTests: XCTestCase {
     private var sample: CleanupList {
         let long = "/Users/example/projects/" + (0..<12).map { "a-rather-long-folder-name-\($0)" }.joined(separator: "/")
         let git = "Git has everything in it, and nothing it began there is left half done."
-        let usual: [String] = ["No running session was seen at work in it, or naming it in the last 14 days. No ended one needs it to come back.",
+        let usual: [String] = ["No running session was seen at work in it, or naming it in the last 14 days. No ended session that dch knows needs it to come back.",
                                "No running program was seen with something open in it. 2 open files of Apple's own programs could not be seen.",
                                "The last change in it was 20 days ago.", git]
         let twenty: [String] = (0..<20).map { (n: Int) -> String in "The ended session “api-\(n)” only listed it, \(n + 3) days ago." }
