@@ -35,6 +35,7 @@ tag from the now-released section and put it on the new top draft.
   itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
 - Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
+- Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
 
 ## v2.211.0
 
