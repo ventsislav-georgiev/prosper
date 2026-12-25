@@ -588,7 +588,7 @@ final class CleanupGitTests: XCTestCase {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/AgentCleanup")
         var text = ""
-        for name in ["CleanupGit.swift", "CleanupFinder.swift", "CleanupUse.swift"] {
+        for name in ["CleanupGit.swift", "CleanupFinder.swift", "CleanupUse.swift", "CleanupPrograms.swift"] {
             let one = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
             XCTAssertTrue(one.contains("IT ONLY\n/// READS") || one.contains("IT ONLY READS"), name)
             text += one

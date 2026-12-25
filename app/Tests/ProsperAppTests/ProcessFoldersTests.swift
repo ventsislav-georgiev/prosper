@@ -4,6 +4,44 @@ import os
 @testable import ProsperApp
 import XCTest
 
+/// /bin/sleep in a folder. Not Foundation's `Process`: ended from another thread as these rows do it, about 1 of 20 ends did
+/// not wake its `waitUntilExit`, though the program was gone and `isRunning` false (#2960); this way 0 of 600.
+final class Sleeper: Sendable {
+    let processIdentifier: pid_t
+    private let ended = OSAllocatedUnfairLock(initialState: false)
+
+    /// `reads`: a file it has open as its input; `input`: a descriptor for that, which stays the caller's.
+    init(in folder: String, reads file: String? = nil, input: Int32? = nil) throws {
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawn_file_actions_addchdir_np(&actions, folder)
+        if let input { posix_spawn_file_actions_adddup2(&actions, input, 0) } else {
+            posix_spawn_file_actions_addopen(&actions, 0, file ?? "/dev/null", O_RDONLY, 0)
+        }
+        for fd in [Int32(1), 2] { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_WRONLY, 0) }
+        var args: [UnsafeMutablePointer<CChar>?] = [strdup("/bin/sleep"), strdup("300"), nil]
+        defer { args.forEach { free($0) } }
+        var pid: pid_t = 0
+        let failed = posix_spawn(&pid, "/bin/sleep", &actions, &attributes, &args, nil)
+        guard failed == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failed) ?? .EIO) }
+        processIdentifier = pid
+    }
+
+    /// Ended and waited for, once: after that its number can be another program's.
+    func end() {
+        ended.withLock {
+            guard !$0 else { return }
+            $0 = true
+            kill(processIdentifier, SIGKILL)
+            while waitpid(processIdentifier, nil, 0) < 0, errno == EINTR {}
+        }
+    }
+}
+
 /// #2959: the programs here are /bin/sleep, started by the row and ended by their recorded number, in the row's own
 /// folder. All but the last row list only these programs: on a real Mac some process is always unreadable.
 final class ProcessFoldersTests: XCTestCase {
@@ -18,23 +56,10 @@ final class ProcessFoldersTests: XCTestCase {
         return (top, top + "/here", top + "/here2", top + "/here/in")
     }
 
-    private func sleeper(in folder: String, reads file: String? = nil) throws -> Process {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        p.arguments = ["300"]
-        p.currentDirectoryURL = URL(fileURLWithPath: folder)
-        p.standardInput = try file.map { try FileHandle(forReadingFrom: URL(fileURLWithPath: $0)) } ?? FileHandle.nullDevice
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        try p.run()
-        addTeardownBlock { Self.end(p) }
+    private func sleeper(in folder: String, reads file: String? = nil, input: Int32? = nil) throws -> Sleeper {
+        let p = try Sleeper(in: folder, reads: file, input: input)
+        addTeardownBlock { p.end() }
         return p
-    }
-
-    private static func end(_ p: Process) {
-        guard p.isRunning else { return }
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
     }
 
     private func put(_ path: String) throws -> String {
@@ -146,7 +171,89 @@ final class ProcessFoldersTests: XCTestCase {
         XCTAssertFalse(F.Calls.live.isApple(-1))
     }
 
-    /// One refused file, and one the kernel names without a path.
+    /// #2960: the standard input of the program is a terminal of the row's own, which is then taken away (revoke).
+    func testADeadOpenFileIsClosed() async throws {
+        let at = try places()
+        let master = posix_openpt(O_RDWR | O_NOCTTY)
+        XCTAssertGreaterThanOrEqual(master, 0)
+        defer { close(master) }
+        XCTAssertEqual(grantpt(master), 0)
+        XCTAssertEqual(unlockpt(master), 0)
+        let name = String(cString: try XCTUnwrap(ptsname(master)))
+        let slave = open(name, O_RDWR | O_NOCTTY)
+        XCTAssertGreaterThanOrEqual(slave, 0)
+        let pid = try sleeper(in: "/", input: slave).processIdentifier
+        close(slave)
+        func asked() -> F.Calls.Got {
+            let b = UnsafeMutableRawBufferPointer.allocate(byteCount: MemoryLayout<vnode_fdinfowithpath>.size, alignment: 16)
+            defer { b.deallocate() }
+            return F.Calls.live.fileInfo(pid, 0, b)
+        }
+        XCTAssertGreaterThan(asked().count, 0, "a living terminal is told")
+        XCTAssertEqual(revoke(name), 0)
+        let dead = asked()
+        XCTAssertLessThanOrEqual(dead.count, 0)
+        XCTAssertEqual(dead.code, ENOENT)
+        var calls = only { [pid] }
+        calls.isApple = { _ in false }
+        let a = await F.look(for: [at.here], calls: calls)
+        XCTAssertEqual(a[at.here], .free)
+        XCTAssertEqual(a.passedOver, 0)
+    }
+
+    /// The same answer about the current folder or the list of files is no closed file.
+    func testNoSuchFileForAnythingButOneFileIsNotPassedOver() async throws {
+        let at = try places()
+        let pid = try sleeper(in: "/").processIdentifier
+        for (flavor, part) in [(PROC_PIDVNODEPATHINFO, F.Unread.Part.folder), (PROC_PIDLISTFDS, .files), (PROC_PIDREGIONPATHINFO, .mapped)] {
+            let a = await F.look(for: [at.here], calls: refusing([pid], flavor, ENOENT))
+            XCTAssertEqual(unread(a[at.here]), [F.Unread(pid: pid, program: "sleep", isApple: true, part: part, code: ENOENT)])
+        }
+    }
+
+    /// The live calls, but one kind of question is refused.
+    private func refusing(_ pids: [pid_t], _ refused: Int32, _ code: Int32) -> F.Calls {
+        var calls = only { pids }
+        let live = calls.info
+        calls.info = { pid, flavor, arg, b in flavor == refused ? (0, code) : live(pid, flavor, arg, b) }
+        return calls
+    }
+
+    /// #2960: macOS shows some files to nobody but its own programs.
+    func testAFileOnlyApplesProgramsMaySeeIsPassedOverAndCounted() async throws {
+        let at = try places()
+        let one = try sleeper(in: "/").processIdentifier, two = try sleeper(in: at.inside).processIdentifier
+        func look(_ codes: [Int32: Int32], apple: Bool = true) async -> F.Looked {
+            var calls = only { [one, two] }
+            let live = calls.fileInfo
+            calls.fileInfo = { pid, fd, b in
+                if let code = codes[fd] { return (0, code) }
+                return live(pid, fd, b)
+            }
+            if !apple { calls.isApple = { _ in false } }
+            return await F.look(for: [at.here, at.beside], calls: calls)
+        }
+        let over = await look([0: EPERM, 1: EPERM])
+        XCTAssertEqual(over[at.beside], .free)
+        XCTAssertEqual(over.passedOver, 4)
+        XCTAssertEqual(uses(over[at.here]).map(\.pid), [two], "a use is told all the same")
+        let clean = await look([:])
+        XCTAssertEqual(clean.passedOver, 0)
+
+        let other = await look([0: EPERM], apple: false)
+        XCTAssertEqual(unread(other[at.beside]).map(\.program), ["sleep", "sleep"])
+        XCTAssertEqual(unread(other[at.beside]).map(\.isApple), [false, false])
+        XCTAssertEqual(other.passedOver, 0)
+        let more = await look([0: EPERM, 1: EIO])
+        XCTAssertEqual(unread(more[at.beside]).map(\.code), [EIO, EIO], "another file was not read, for another reason")
+        for (flavor, part) in [(PROC_PIDVNODEPATHINFO, F.Unread.Part.folder), (PROC_PIDLISTFDS, .files), (PROC_PIDREGIONPATHINFO, .mapped)] {
+            let a = await F.look(for: [at.beside], calls: refusing([one], flavor, EPERM))
+            XCTAssertEqual(unread(a[at.beside]), [F.Unread(pid: one, program: "sleep", isApple: true, part: part, code: EPERM)])
+            XCTAssertEqual(a.passedOver, 0)
+        }
+    }
+
+    /// One refused file of a program that is not Apple's, and one the kernel names without a path.
     func testAFileThatIsRefusedOrHasNoPathIsNotPassedOver() async throws {
         let at = try places()
         let file = try put(at.here + "/a.txt")
@@ -154,6 +261,7 @@ final class ProcessFoldersTests: XCTestCase {
         for (code, part) in [(EPERM, F.Unread.Part.file), (0, .file)] {
             var calls = only { [pid] }
             let live = calls.fileInfo
+            if code == EPERM { calls.isApple = { _ in false } }
             calls.fileInfo = { p, fd, b in
                 guard fd == 0 else { return live(p, fd, b) }
                 if code != 0 { return (0, code) }
@@ -196,12 +304,11 @@ final class ProcessFoldersTests: XCTestCase {
             let p = try sleeper(in: at.here)
             let pid = p.processIdentifier
             let gone = OSAllocatedUnfairLock(initialState: false)
-            nonisolated(unsafe) let ends = p
             var calls = only { listedStill || !gone.withLock { $0 } ? [stays, pid] : [stays] }
             let live = calls.info
             calls.info = { q, flavor, arg, b in
                 if q == pid, flavor == PROC_PIDLISTFDS {
-                    Self.end(ends)
+                    p.end()
                     gone.withLock { $0 = true }
                 }
                 return live(q, flavor, arg, b)
@@ -273,15 +380,59 @@ final class ProcessFoldersTests: XCTestCase {
         let at = try places()
         let pid = try sleeper(in: at.here).processIdentifier
         let start = ContinuousClock.now
-        let a = await F.look(for: [at.here, at.beside], limit: 60)
+        let a = await F.look(for: [at.here, at.beside, at.inside], limit: 60)
         let took = ContinuousClock.now - start
         XCTAssertEqual(uses(a[at.here]), [F.Use(pid: pid, program: "sleep", how: .folder)])
         XCTAssertEqual(uses(a[at.beside]), [])
-        if case .cannotTell(.unread(let t))? = a[at.beside] {
-            print("ProcessFolders real list: \(took), not read in full \(t.count), of Apple \(t.first.filter(\.isApple).count), "
-                  + "codes \(Set(t.first.map(\.code)).sorted())")
-        } else {
-            print("ProcessFolders real list: \(took), \(String(describing: a[at.beside]))")
+        XCTAssertEqual(uses(a[at.inside]), [])
+        print("ProcessFolders real list: \(took), free \(a.answers.values.filter { $0 == .free }.count) of 2 unused folders, "
+              + "files passed over \(a.passedOver), \(a[at.beside].map(CleanupPrograms.open).map { "\($0)" } ?? "no answer")")
+    }
+
+    // MARK: The adapter (#2960)
+
+    func testTheAdapterSaysTheSameInWords() async throws {
+        let open = CleanupPrograms.open
+        XCTAssertEqual(open(.free), .free)
+        let uses = [F.How.folder, .file, .mapped].enumerated().map { F.Use(pid: pid_t($0 + 1), program: "sleep", how: $1) }
+        XCTAssertEqual(open(.used(by: F.Told(uses))), .used([.init(pid: 1, program: "sleep", how: "runs in it"),
+                                                            .init(pid: 2, program: "sleep", how: "has a file open"),
+                                                            .init(pid: 3, program: "sleep", how: "has a file loaded")], count: 3))
+        let many = F.Told((1...30).map { F.Use(pid: $0, program: "sleep", how: .file) })
+        guard case .used(let first, let count) = open(.used(by: many)) else { return XCTFail("used stays used") }
+        XCTAssertEqual(first.count, 20)
+        XCTAssertEqual(count, 30)
+
+        func unread(_ names: [String], _ part: F.Unread.Part = .file, _ code: Int32 = EPERM) -> CleanupOpen {
+            open(.cannotTell(.unread(F.Told(names.enumerated().map {
+                F.Unread(pid: pid_t($0 + 1), program: $1, isApple: false, part: part, code: code)
+            }))))
         }
+        XCTAssertEqual(unread(["a", "a", "b\u{202E}\n"]),
+                       .cannotTell("could not see all that is open in a (an open file: not allowed), b (an open file: not allowed)"))
+        XCTAssertEqual(unread(["", "b", "c", "d"], .folder, EIO),
+                       .cannotTell("could not see all that is open in program 1 (its folder: error 5), b (its folder: error 5), c (its folder: error 5) and others"))
+        for why in [F.Why.folder, .processList(0), .keepsStarting(1), .tooSlow, .cancelled] {
+            guard case .cannotTell(let words) = open(.cannotTell(why)) else { return XCTFail("\(why) is no answer") }
+            XCTAssertFalse(words.isEmpty)
+        }
+    }
+
+    func testTheAdapterAsksNothingInATestByItselfAndEndsWithItsTask() async throws {
+        let at = try places()
+        let none = await CleanupPrograms().look(for: [at.here])
+        XCTAssertEqual(none, CleanupOpened(), "no answer, so in use; the real list is not asked for")
+
+        let entered = expectation(description: "entered")
+        let hold = DispatchSemaphore(value: 0)
+        defer { hold.signal() }
+        var calls = F.Calls.live
+        calls.pids = { _ in entered.fulfill(); hold.wait(); return (0, EPERM) }
+        let hangs = CleanupPrograms(calls: calls, limit: 60)
+        let t = Task { await hangs.look(for: [at.here]) }
+        await fulfillment(of: [entered], timeout: 20)
+        t.cancel()
+        let stopped = await t.value
+        XCTAssertEqual(stopped, CleanupOpened(answers: [at.here: .cannotTell("stopped before the answer")]))
     }
 }

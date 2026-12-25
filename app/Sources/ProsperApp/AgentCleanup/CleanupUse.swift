@@ -33,9 +33,16 @@ enum CleanupUse {
         /// false: ended, and it can be started again.
         let live: Bool
         let how: How
-        let last: Date?
+        var last: Date?
         /// Counts as in use. The rest is told, with its date, and speaks against nothing by itself.
-        let blocks: Bool
+        var blocks: Bool
+
+        /// The same fact, to compare: a list a tool printed again has only another date (#2960).
+        var fact: Finding {
+            var f = self
+            if how == .listed { f.last = nil }
+            return f
+        }
     }
 
     /// Why there is no answer. Each one counts as in use.
@@ -73,6 +80,19 @@ enum CleanupUse {
         func and(_ other: Answer) -> Answer {
             Answer(findings: findings + other.findings, unclear: unclear + other.unclear.filter { !unclear.contains($0) })
         }
+
+        /// For the repository around a build folder (#2960): an ended session needs its own folder to come back, not what
+        /// was built beside it, so it is told only. One whose folder is the build folder is in that folder's own answer.
+        var aroundABuildFolder: Answer {
+            Answer(findings: findings.map { f in
+                var f = f
+                if f.how == .cwd, !f.live { f.blocks = false }
+                return f
+            }, unclear: unclear)
+        }
+
+        /// The findings to compare, each with how often it is there.
+        var facts: [Finding: Int] { Dictionary(findings.map { ($0.fact, 1) }, uniquingKeysWith: +) }
     }
 
     private struct Row: Decodable { let path: String, use: String, by: [By], complete: Bool }
@@ -229,12 +249,13 @@ struct CleanupDch: Sendable {
 
 // MARK: The other sources
 
-/// What running programs have open: #2959 answers it.
+/// What running programs have open: #2959 answers it, through `CleanupPrograms`.
 enum CleanupOpen: Equatable, Sendable {
     struct User: Hashable, Sendable {
         let pid: Int32
+        /// From outside, "" when it cannot be told: show it through OutsideText.
         let program: String
-        /// folder, file or mapped.
+        /// In words: "runs in it".
         let how: String
     }
     case free
@@ -243,9 +264,17 @@ enum CleanupOpen: Equatable, Sendable {
     case cannotTell(String)
 }
 
+/// One pass over the programs.
+struct CleanupOpened: Equatable, Sendable {
+    /// A folder missing here counts as in use.
+    var answers: [String: CleanupOpen] = [:]
+    /// Open files of Apple's programs that this user may not see (see `ProcessFolders.Looked`).
+    var passedOver = 0
+}
+
 protocol CleanupOpenFolders: Sendable {
-    /// All folders in one pass. A folder missing from the answer counts as in use.
-    func look(for folders: [String]) async -> [String: CleanupOpen]
+    /// All folders in one pass.
+    func look(for folders: [String]) async -> CleanupOpened
 }
 
 enum CleanupQuiet: Equatable, Sendable {
@@ -278,6 +307,9 @@ struct CleanupVerdict: Equatable, Sendable {
     let open: CleanupOpen
     let quiet: CleanupQuiet
     let lost: CleanupLost
+    /// How many open files the look at the programs passed over, to be told beside `open`. It is about this Mac, not about
+    /// the item, and another number is no change.
+    let passedOver: Int
 
     var item: CleanupItem { judged.item }
     var offered: Bool { judged.offered && !use.blocks && open == .free && quiet.isQuiet }
@@ -306,12 +338,14 @@ struct CleanupVerdict: Equatable, Sendable {
         if judged.measure?.bytes != old.judged.measure?.bytes { all.append(.size) }
         if quiet != old.quiet { all.append(.lastChange) }
         if lost != old.lost { all.append(.lost) }
-        if Set(use.findings) != Set(old.use.findings) { all.append(.sessions) }
+        if use.facts != old.use.facts { all.append(.sessions) }
         if offered != old.offered { all.append(.answer) }
         return all
     }
 
-    fileprivate init(_ judged: CleanupJudged, _ use: CleanupUse.Answer, _ open: CleanupOpen, _ quiet: CleanupQuiet, _ lost: CleanupLost) {
+    fileprivate init(_ judged: CleanupJudged, _ use: CleanupUse.Answer, _ open: CleanupOpen, _ quiet: CleanupQuiet, _ lost: CleanupLost,
+                     passedOver: Int) {
+        self.passedOver = passedOver
         self.judged = judged
         self.use = use
         self.open = open
@@ -339,7 +373,7 @@ enum CleanupAgain: Equatable, Sendable {
 struct CleanupProof: Sendable {
     var finder: CleanupFinder
     var dch = CleanupDch()
-    var open: any CleanupOpenFolders
+    var open: any CleanupOpenFolders = CleanupPrograms()
     var now: @Sendable () -> Date = { Date() }
 
     /// Everything the start folders lead to, asked about once.
@@ -378,17 +412,18 @@ struct CleanupProof: Sendable {
 
     private func prove(_ items: [CleanupItem], _ used: [String: CleanupUse.Answer]) async -> [CleanupVerdict] {
         let clear = items.filter(\.keptSoFar.isEmpty).map(\.path)
-        let opened = clear.isEmpty || Task.isCancelled ? [:] : await open.look(for: clear)
+        let opened = clear.isEmpty || Task.isCancelled ? CleanupOpened() : await open.look(for: clear)
         var all: [CleanupVerdict] = []
         for item in items {
             let asked = item.keptSoFar.isEmpty ? Self.folders(of: item) ?? [] : []
             let answers = asked.map { used[$0] ?? .no(.notAsked) }
-            let use = answers.first.map { first in answers.dropFirst().reduce(first) { $0.and($1) } } ?? .no(.notAsked)
+            // The first is the item itself; only a build folder has a second, the repository around it.
+            let use = answers.first.map { first in answers.dropFirst().reduce(first) { $0.and($1.aroundABuildFolder) } } ?? .no(.notAsked)
             let lost = await self.lost(item)
             let judged = await CleanupFinder.judge(item)   // the walk, so the last change is the last thing read
             all.append(CleanupVerdict(judged, use,
-                                      opened[item.path] ?? .cannotTell("no answer about open files"),
-                                      CleanupQuiet.of(judged.measure, now: now()), lost))
+                                      opened.answers[item.path] ?? .cannotTell("no answer about open files"),
+                                      CleanupQuiet.of(judged.measure, now: now()), lost, passedOver: opened.passedOver))
         }
         return all
     }

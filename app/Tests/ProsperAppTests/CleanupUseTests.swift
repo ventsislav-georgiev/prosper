@@ -50,7 +50,7 @@ private struct Repo {
     func copy(_ name: String) throws { try git(["worktree", "add", "-q", "-b", name, path(name)], in: "repo") }
 
     /// Twenty days on: what the row just made has been quiet for long enough.
-    func proof(_ dch: CleanupDch, open: Opened = Opened(), days: Double = 20) -> CleanupProof {
+    func proof(_ dch: CleanupDch, open: any CleanupOpenFolders = Opened(), days: Double = 20) -> CleanupProof {
         let ahead = days * 86_400
         return CleanupProof(finder: CleanupFinder(git: CleanupGit(tool: tool, extra: Self.quiet), home: path("home"), own: [],
                                                   disk: CleanupDisk(place: { _ in nil }, mounts: { [] })),
@@ -73,8 +73,10 @@ private struct Repo {
 private struct Opened: CleanupOpenFolders {
     var answers: [String: CleanupOpen] = [:]
     var other: CleanupOpen? = .free
-    func look(for folders: [String]) async -> [String: CleanupOpen] {
-        Dictionary(uniqueKeysWithValues: Set(folders).compactMap { f in (answers[f] ?? other).map { (f, $0) } })
+    var passedOver = 0
+    func look(for folders: [String]) async -> CleanupOpened {
+        CleanupOpened(answers: Dictionary(uniqueKeysWithValues: Set(folders).compactMap { f in (answers[f] ?? other).map { (f, $0) } }),
+                      passedOver: passedOver)
     }
 }
 
@@ -380,6 +382,71 @@ final class CleanupUseTests: XCTestCase {
         XCTAssertEqual(used?.use.findings.map(\.folder), [s.path("repo")], "it says which folder")
     }
 
+    /// #2960: an ended session needs its folder to come back, not what was built there.
+    func testAnEndedSessionAroundABuildFolderIsToldAndDoesNotBlock() async throws {
+        let s = try Repo(tempDir())
+        try s.put("repo/.build/workspace-state.json", "{}")
+        try s.copy("one")
+        let repo = s.path("repo"), build = s.path("repo/.build"), copy = s.path("one")
+        func look(_ rows: [String: [[String: Any]]], _ item: String) async -> CleanupVerdict? {
+            let fake = Fake()
+            for (folder, by) in rows { fake.say(folder, by) }
+            let v = await verdict(s.proof(fake.dch()), s, item)
+            XCTAssertEqual(v?.offered, v?.why.isEmpty, "the two say the same")
+            return v
+        }
+        let ended = await look([repo: [row("revivable", "cwd")]], "repo/.build")
+        XCTAssertEqual(ended?.offered, true)
+        XCTAssertEqual(ended?.use.findings.map(\.folder), [repo], "told")
+        XCTAssertEqual(ended?.use.findings.map(\.live), [false])
+
+        // Its folder is the build folder: dch says so for both.
+        let inside = await look([repo: [row("revivable", "cwd")], build: [row("revivable", "cwd")]], "repo/.build")
+        XCTAssertEqual(inside?.offered, false)
+        XCTAssertEqual(inside?.why.count, 1)
+        for by in [[row("live", "cwd")], [row("revivable", "cwd"), row("live", "cwd")], [row("revivable", "shell")], [row("revivable", "process")],
+                   [row("revivable", "cwd", 4_000_000_000)], [row("revivable", "elsewhere")]] {
+            let blocked = await look([repo: by], "repo/.build")
+            XCTAssertEqual(blocked?.offered, false, "\(by)")
+        }
+        let workCopy = await look([copy: [row("revivable", "cwd")]], "one")
+        XCTAssertEqual(workCopy?.offered, false, "a work copy is the folder it needs")
+    }
+
+    /// The whole proof with the real look at programs, over a list of the row's own: /bin/sleep in the work copy.
+    func testAProgramInAWorkCopyKeepsItUntilItEnds() async throws {
+        let s = try Repo(tempDir())
+        try s.copy("one")
+        func sleeper(_ folder: String) throws -> Sleeper {
+            let p = try Sleeper(in: folder)
+            addTeardownBlock { p.end() }
+            return p
+        }
+        let there = try sleeper(s.path("one")), elsewhere = try sleeper("/").processIdentifier, pid = there.processIdentifier
+        func proof(_ pids: [pid_t]) -> CleanupProof {
+            var calls = ProcessFolders.Calls.live
+            calls.pids = { b in
+                guard b.baseAddress != nil else { return (Int32(4 * pids.count), 0) }
+                let n = min(pids.count, b.count / 4)
+                for i in 0..<n { b.storeBytes(of: pids[i], toByteOffset: 4 * i, as: pid_t.self) }
+                return (Int32(4 * n), 0)
+            }
+            return s.proof(Fake().dch(), open: CleanupPrograms(calls: calls))
+        }
+        let kept = await verdict(proof([pid, elsewhere]), s, "one")
+        XCTAssertEqual(kept?.offered, false)
+        XCTAssertEqual(kept?.why, [.open(.used([.init(pid: pid, program: "sleep", how: "runs in it")], count: 1))])
+        there.end()
+        let looked = await verdict(proof([elsewhere]), s, "one")
+        let free = try XCTUnwrap(looked)
+        XCTAssertEqual(free.why, [])
+        XCTAssertTrue(free.offered)
+
+        let back = try sleeper(s.path("one")).processIdentifier
+        let again = await proof([back, elsewhere]).again(free, starts: [s.path("repo")])
+        XCTAssertEqual(again, .kept([.open(.used([.init(pid: back, program: "sleep", how: "runs in it")], count: 1))]))
+    }
+
     // MARK: Again
 
     func testAgainForOneItem() async throws {
@@ -438,6 +505,43 @@ final class CleanupUseTests: XCTestCase {
             return await proof.again(old, starts: starts)
         }.value
         XCTAssertEqual(stopped, .kept([.stopped]))
+    }
+
+    /// #2960: a tool that prints the same list again changes a date and nothing else.
+    func testAnotherDateOfAListedSessionIsNoChange() async throws {
+        let s = try Repo(tempDir())
+        try s.copy("one")
+        let fake = Fake(), path = s.path("one"), starts = [s.path("repo")]
+        func named(_ name: String, _ r: [String: Any]) -> [String: Any] { r.merging(["name": name]) { $1 } }
+        let shownRows = [row("live", "listed", 5), row("revivable", "named", 5)]
+        fake.say(path, shownRows)
+        let looked = await verdict(s.proof(fake.dch()), s, "one")
+        let shown = try XCTUnwrap(looked)
+        XCTAssertTrue(shown.offered)
+        func changes(_ rows: [[String: Any]]) async -> [CleanupVerdict.Change]? {
+            fake.say(path, rows)
+            switch await s.proof(fake.dch(), open: Opened(passedOver: 7)).again(shown, starts: starts) {
+            case .offered(let v):
+                XCTAssertEqual(v.passedOver, 7, "told, and no change")
+                return []
+            case .changed(let what, _): return what
+            case .kept: return nil
+            }
+        }
+        for date in [6, nil] {
+            let later = await changes([row("live", "listed", date), row("revivable", "named", 5)])
+            XCTAssertEqual(later, [])
+        }
+        for (rows, what) in [
+            (shownRows + [named("api-qa", row("live", "listed", 5))], "a second session"),
+            (shownRows + [row("live", "listed", 6)], "a second one that reads the same"),
+            ([row("revivable", "named", 5)], "one is missing"),
+            ([row("revivable", "listed", 5), row("revivable", "named", 5)], "it ended"),
+            ([row("live", "listed", 5), row("revivable", "named", 6)], "the date of another kind"),
+        ] as [([[String: Any]], String)] {
+            let other = await changes(rows)
+            XCTAssertEqual(other, [.sessions], what)
+        }
     }
 
     /// The caller goes away while dch is asked: dch is ended, and nothing waits for it.

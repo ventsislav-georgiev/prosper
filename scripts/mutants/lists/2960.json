@@ -1,0 +1,30 @@
+{
+  "entry": 2960,
+  "filter": "CleanupUseTests|ProcessFoldersTests",
+  "mutants": [
+    {"name": "j1_a_dead_file_is_a_failure", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "if got.count <= 0, got.code == ENOENT { continue }", "new": "",
+     "expect": "killed", "filter": "ProcessFoldersTests/testADeadOpenFileIsClosed", "note": "one revoked terminal would keep every folder for good"},
+    {"name": "j2_not_allowed_is_passed_over_for_any_program", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "!(apple && $0.part == .file && $0.code == EPERM)", "new": "!($0.part == .file && $0.code == EPERM)",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAFileOnlyApplesProgramsMaySeeIsPassedOverAndCounted", "note": "only a program of Apple's is excepted"},
+    {"name": "j3_not_allowed_is_passed_over_for_any_part", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "!(apple && $0.part == .file && $0.code == EPERM)", "new": "!(apple && $0.code == EPERM)",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAFileOnlyApplesProgramsMaySeeIsPassedOverAndCounted", "note": "a program whose list was refused would read free"},
+    {"name": "j4_any_reason_is_passed_over", "file": "app/Sources/ProsperApp/AgentCleanup/ProcessFolders.swift",
+     "old": "!(apple && $0.part == .file && $0.code == EPERM)", "new": "!(apple && $0.part == .file)",
+     "expect": "killed", "filter": "ProcessFoldersTests/testAFileOnlyApplesProgramsMaySeeIsPassedOverAndCounted", "note": "a read error is no refusal"},
+    {"name": "j5_the_real_list_in_a_test", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupPrograms.swift",
+     "old": "NSClassFromString(\"XCTestCase\") == nil ? .live : nil", "new": ".live",
+     "expect": "killed", "filter": "ProcessFoldersTests/testTheAdapterAsksNothingInATestByItselfAndEndsWithItsTask", "note": "reads only, but slow and different on each Mac"},
+    {"name": "j6_a_live_session_around_a_build_folder", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "if f.how == .cwd, !f.live { f.blocks = false }", "new": "if f.how == .cwd { f.blocks = false }",
+     "expect": "killed", "filter": "CleanupUseTests/testAnEndedSessionAroundABuildFolderIsToldAndDoesNotBlock", "note": "a session at work there may be building"},
+    {"name": "j7_an_ended_session_in_the_build_folder", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "answers.dropFirst().reduce(first) { $0.and($1.aroundABuildFolder) }", "new": "answers.dropFirst().reduce(first) { $0.and($1).aroundABuildFolder }",
+     "expect": "killed", "filter": "CleanupUseTests/testAnEndedSessionAroundABuildFolderIsToldAndDoesNotBlock", "note": "that one needs the folder to come back"},
+    {"name": "j8_a_second_listed_session_goes_unsaid", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "use.facts != old.use.facts", "new": "use.facts.filter { $0.key.how != .listed } != old.use.facts.filter { $0.key.how != .listed }",
+     "expect": "killed", "filter": "CleanupUseTests/testAnotherDateOfAListedSessionIsNoChange", "note": "only its date may differ"}
+  ]
+}

@@ -13,8 +13,9 @@ import Security
 /// thread with a current folder of its own, a socket file, and a file with several hard links that the kernel tells
 /// under a name outside of the folder. Prosper's own process is looked at like any other.
 ///
-/// "Free" needs every process of this user read in full. One that cannot be read is told by name and signing, never
-/// passed over (see `Unread`).
+/// "Free" needs every process of this user read in full. One that cannot be read is told by name and signing (see
+/// `Unread`). Two answers about a single open file are no failure (#2960): a file that is dead or closed, and one that
+/// macOS shows to nobody but its own programs, held by a program of Apple's (counted: `Looked.passedOver`).
 enum ProcessFolders {
     enum How: Int, Hashable, Sendable { case folder, file, mapped }
 
@@ -63,6 +64,16 @@ enum ProcessFolders {
         var notSeen: [NotSeen] { NotSeen.allCases }
     }
 
+    /// The answers of one look.
+    struct Looked: Hashable, Sendable {
+        let answers: [String: Answer]
+        /// Open files of Apple's programs that this user may not see, whatever the answers are. The kernel refuses them
+        /// for who asks and for the file, not for the program; the finder has read all of the item as the same user, so
+        /// none of them is in it.
+        let passedOver: Int
+        subscript(_ folder: String) -> Answer? { answers[folder] }
+    }
+
     /// The kernel's calls, each with what it returned and its error number.
     struct Calls: Sendable {
         typealias Got = (count: Int32, code: Int32)
@@ -109,7 +120,7 @@ enum ProcessFolders {
     /// One pass for all folders, off the main thread. After `limit` seconds, or when the task is cancelled, every
     /// folder reads "cannot tell"; that holds even when a call of the kernel hangs (a file on a dead network disk):
     /// its thread is left behind and ends with that call.
-    static func look(for folders: [String], calls: Calls = .live, limit: TimeInterval = 10) async -> [String: Answer] {
+    static func look(for folders: [String], calls: Calls = .live, limit: TimeInterval = 10) async -> Looked {
         let run = FolderLook(folders: folders, calls: calls)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
@@ -149,8 +160,10 @@ private struct NotTold: Error { let part: ProcessFolders.Unread.Part, code: Int3
 private final class FolderLook: Sendable {
     typealias F = ProcessFolders
 
-    private struct End { var answers: [String: F.Answer]?; var stopped: F.Why? }
+    private struct End { var answers: F.Looked?; var stopped: F.Why? }
     private struct Found {
+        /// By process, so one that is read again is not counted twice.
+        var passedOver: [pid_t: Int] = [:]
         var next = 0
         var read: [pid_t: UInt64] = [:]
         var uses: [Int: Set<F.Use>] = [:]
@@ -174,11 +187,13 @@ private final class FolderLook: Sendable {
         ended.signal()
     }
 
-    var answers: [String: F.Answer] {
+    var answers: F.Looked {
         end.withLock { e in e.answers ?? all(.cannotTell(e.stopped ?? .cancelled)) }
     }
 
-    private func all(_ a: F.Answer) -> [String: F.Answer] { Dictionary(uniqueKeysWithValues: folders.map { ($0, a) }) }
+    private func all(_ a: F.Answer) -> F.Looked {
+        F.Looked(answers: Dictionary(uniqueKeysWithValues: folders.map { ($0, a) }), passedOver: 0)
+    }
 
     private func check() throws { if end.withLock({ $0.stopped != nil }) { throw LookStopped() } }
 
@@ -188,7 +203,7 @@ private final class FolderLook: Sendable {
         ended.signal()
     }
 
-    private func look() throws -> [String: F.Answer] {
+    private func look() throws -> F.Looked {
         let real = folders.map { f in f.hasPrefix("/") ? CleanupFinder.realPath(f).map(F.folded) : nil }
         guard real.contains(where: { $0 != nil }) else { return all(.cannotTell(.folder)) }
         var late = 0
@@ -206,7 +221,7 @@ private final class FolderLook: Sendable {
         }
         let f = found.withLock { $0 }
         let unread = f.unread.sorted { ($0.isApple ? 1 : 0, $0.pid, $0.part.rawValue) < ($1.isApple ? 1 : 0, $1.pid, $1.part.rawValue) }
-        return Dictionary(uniqueKeysWithValues: folders.enumerated().map { i, folder -> (String, F.Answer) in
+        let answers = Dictionary(uniqueKeysWithValues: folders.enumerated().map { i, folder -> (String, F.Answer) in
             if real[i] == nil { return (folder, .cannotTell(.folder)) }
             if let u = f.uses[i] {
                 return (folder, .used(by: F.Told(u.sorted { ($0.pid, $0.how.rawValue) < ($1.pid, $1.how.rawValue) })))
@@ -214,6 +229,7 @@ private final class FolderLook: Sendable {
             if !unread.isEmpty { return (folder, .cannotTell(.unread(F.Told(unread)))) }
             return (folder, late > 0 ? .cannotTell(.keepsStarting(late)) : .free)
         })
+        return F.Looked(answers: answers, passedOver: f.passedOver.values.reduce(0, +))
     }
 
     // MARK: Processes
@@ -310,10 +326,14 @@ private final class FolderLook: Sendable {
     private func note(_ pid: pid_t, _ start: UInt64, _ hits: [Int: Set<F.How>], _ refused: [NotTold]) {
         let program = hits.isEmpty && refused.isEmpty ? "" : calls.program(pid)
         let apple = refused.isEmpty ? false : calls.isApple(pid)
+        // A single file only: whatever else of the process was refused keeps it unread.
+        let left = refused.filter { !(apple && $0.part == .file && $0.code == EPERM) }
+        let over = refused.count - left.count
         found.withLock { f in
             f.read[pid] = start
+            f.passedOver[pid] = over
             for (i, hows) in hits { f.uses[i, default: []].formUnion(hows.map { F.Use(pid: pid, program: program, how: $0) }) }
-            f.unread += Set(refused.map { F.Unread(pid: pid, program: program, isApple: apple, part: $0.part, code: $0.code) })
+            f.unread += Set(left.map { F.Unread(pid: pid, program: program, isApple: apple, part: $0.part, code: $0.code) })
         }
     }
 
@@ -339,6 +359,9 @@ private final class FolderLook: Sendable {
                 try check()
                 let got = calls.fileInfo(pid, fd.proc_fd, b)
                 if got.count <= 0, got.code == EBADF { continue }  // closed since the listing, or a socket now
+                // The file is dead: revoked, its disk was forced off, or it was closed just now (xnu: pid_vnodeinfopath,
+                // vnode_getiocount). A file that is merely deleted is told with its last path.
+                if got.count <= 0, got.code == ENOENT { continue }
                 if got.count <= 0, got.code == ESRCH { throw NotTold(part: .file, code: ESRCH) }
                 do {
                     guard Int(got.count) == b.count, let p = try path(b, MemoryLayout<proc_fileinfo>.size, .file) else {
