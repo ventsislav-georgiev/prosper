@@ -85,23 +85,28 @@ private final class Fake: @unchecked Sendable {
     typealias By = [String: Any]
     private let lock = NSLock()
     private var by: [String: [By]] = [:]
+    private var talks: [String: [By]] = [:], totals: [String: Int] = [:]
     private var calls: [(args: [String], dir: String)] = []
     private var running = 0, together = 0
 
     func say(_ folder: String, _ rows: [By]) { lock.withLock { by[folder] = rows } }
+    /// Conversations outside dch, newest first. `total`: when it is not their number.
+    func say(_ folder: String, talks rows: [By], total: Int? = nil) { lock.withLock { talks[folder] = rows; totals[folder] = total } }
     var asked: [(args: [String], dir: String)] { lock.withLock { calls } }
     var mostTogether: Int { lock.withLock { together } }
 
-    static func json(_ folders: [String], _ by: [String: [By]] = [:]) -> Data {
+    static func json(_ folders: [String], _ by: [String: [By]] = [:], talks: [String: [By]] = [:], totals: [String: Int] = [:]) -> Data {
         let rows: [By] = folders.map { f in
             let own = by[f] ?? [], users = own.filter { $0["how"] as? String != "listed" }
-            let use = users.contains { $0["session"] as? String == "live" } ? "live" : !users.isEmpty ? "revivable" : own.isEmpty ? "none_seen" : "listed"
-            return ["path": f, "use": use, "by": own, "complete": true]
+            let said = talks[f] ?? [], total = totals[f] ?? said.count
+            let use = users.contains { $0["session"] as? String == "live" } ? "live" : !users.isEmpty ? "revivable"
+                : total > 0 ? "resumable" : own.isEmpty ? "none_seen" : "listed"
+            return ["path": f, "use": use, "by": own, "conversations": said, "conversations_total": total, "complete": true]
         }
         return try! JSONSerialization.data(withJSONObject: rows)
     }
 
-    func dch(sockets: [String] = ["/sockets"], version: [Int] = [1, 301, 0],
+    func dch(sockets: [String] = ["/sockets"], version: [Int] = [1, 303, 0],
              _ instead: (@Sendable ([String]) async -> CleanupDch.Ran)? = nil) -> CleanupDch {
         CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: version) }, sockets: { sockets }, run: { _, args, env, _ in
             self.lock.withLock {
@@ -113,7 +118,7 @@ private final class Fake: @unchecked Sendable {
             let folders = Array(args.dropFirst(4))
             if let instead { return await instead(folders) }
             await Task.yield()
-            return .ended(0, Self.json(folders, self.lock.withLock { self.by }))
+            return .ended(0, self.lock.withLock { Self.json(folders, self.by, talks: self.talks, totals: self.totals) })
         })
     }
 }
@@ -122,6 +127,11 @@ private func row(_ session: String, _ how: String, _ last: Int? = nil) -> [Strin
     var r: [String: Any] = ["name": "api", "id": "id-1", "session": session, "how": how]
     if let last { r["last"] = last }
     return r
+}
+
+/// One conversation outside dch.
+private func talk(_ last: Int, _ agent: String = "claude", in folder: String = "/a") -> [String: Any] {
+    ["agent": agent, "id": "c-\(last)", "cwd": folder, "last": last]
 }
 
 private func gone(_ pids: [pid_t]) async -> Bool {
@@ -178,8 +188,9 @@ final class CleanupUseTests: XCTestCase {
 
     func testAnAnswerThatIsNotUnderstoodBlocks() {
         func why(_ text: String) -> [CleanupUse.Unclear]? { CleanupUse.read(Data(text.utf8), for: ["/a"], now: now)["/a"]?.unclear }
-        func one(_ use: String, _ by: String = "", complete: String = "true") -> String {
-            #"{"path":"/a","use":"\#(use)","by":[\#(by)],"complete":\#(complete)}"#
+        let none = #""conversations":[],"conversations_total":0"#
+        func one(_ use: String, _ by: String = "", complete: String = "true", talks: String? = nil) -> String {
+            #"{"path":"/a","use":"\#(use)","by":[\#(by)],\#(talks ?? none),"complete":\#(complete)}"#
         }
         func by(_ session: String, _ how: String, _ more: String = "") -> String { #"{"name":"api","session":"\#(session)","how":"\#(how)"\#(more)}"# }
         XCTAssertEqual(why("[\(one("none_seen"))]"), [])
@@ -199,9 +210,83 @@ final class CleanupUseTests: XCTestCase {
         XCTAssertEqual(why("[\(one("none_seen").replacingOccurrences(of: "/a", with: "/a/b"))]"), [.missing])
         XCTAssertEqual(why("[\(one("none_seen")),\(one("none_seen"))]"), [.twice])
         for bad in ["", "dch: usage", "{}", "[1]", "[\(one("none_seen"))", one("none_seen"), "[\(one("none_seen", complete: "1"))]",
-                    #"[{"path":"/a","use":"none_seen","complete":true}]"#, "[\(one("live", by("live", "named", ",\"last\":\"5\"")))]",
+                    #"[{"path":"/a","use":"none_seen",\#(none),"complete":true}]"#, "[\(one("live", by("live", "named", ",\"last\":\"5\"")))]",
                     "[\(one("live", by("live", "named", ",\"last\":1e40")))]"] {
             XCTAssertEqual(why(bad), [.unreadable], bad)
+        }
+
+        // #2971: the conversations outside dch.
+        func talks(_ total: Int, _ listed: [String]) -> String { #""conversations":[\#(listed.joined(separator: ","))],"conversations_total":\#(total)"# }
+        func talk(_ agent: String = "claude", _ last: Int = 5) -> String { #"{"agent":"\#(agent)","id":"c","cwd":"/a","last":\#(last)}"# }
+        XCTAssertEqual(why("[\(one("resumable", talks: talks(1, [talk()])))]"), [])
+        XCTAssertEqual(why("[\(one("resumable", by("live", "listed"), talks: talks(1, [talk()])))]"), [], "listed is no user")
+        XCTAssertEqual(why("[\(one("resumable", complete: "false", talks: talks(1, [talk()])))]"), [.incomplete])
+        for (use, rows, said) in [
+            ("resumable", by("live", "cwd"), talks(1, [talk()])), ("resumable", by("revivable", "named"), talks(1, [talk()])),
+            ("resumable", "", talks(0, [])), ("listed", by("live", "listed"), talks(1, [talk()])), ("none_seen", "", talks(1, [talk()])),
+            ("resumable", "", talks(1, [talk(), talk()])), ("live", by("live", "cwd"), talks(0, [talk()])),
+            ("resumable", "", talks(2, [])), ("live", by("live", "cwd"), talks(2, [])), ("none_seen", "", talks(-1, [])),
+        ] as [(String, String, String)] {
+            XCTAssertEqual(why("[\(one(use, rows, talks: said))]"), [.contradiction], use + rows + said)
+        }
+        XCTAssertEqual(why("[\(one("unknown", complete: "false", talks: talks(1, [talk()])))]"), [.incomplete, .contradiction])
+        XCTAssertEqual(why("[\(one("resumable", talks: talks(2, [talk("gemini"), talk()])))]"), [.word("gemini")])
+        XCTAssertEqual(why("[\(one("resumable", talks: talks(1, [talk("Claude")])))]"), [.word("Claude")])
+        XCTAssertEqual(why("[\(one("resumable", talks: talks(1, [talk("codex", 2_000_000_001)])))]"), [.future])
+        XCTAssertEqual(why("[\(one("resumable", talks: talks(1, [talk("codex", 2_000_000_000)])))]"), [])
+        for bad in [#""conversations":[]"#, #""conversations_total":0"#, #""conversations":null,"conversations_total":0"#,
+                    #""conversations":[],"conversations_total":1e40"#, #""conversations":[{"agent":"claude","id":"c","cwd":"/a"}],"conversations_total":1"#] {
+            XCTAssertEqual(why("[\(one("none_seen", talks: bad))]"), [.unreadable], bad)
+        }
+    }
+
+    // MARK: Conversations outside dch
+
+    func testAConversationOutsideDchCountsHoweverOld() throws {
+        func read(_ talks: [[String: Any]], by: [[String: Any]] = [], total: Int? = nil) throws -> CleanupUse.Answer {
+            let data = Fake.json(["/a"], ["/a": by], talks: ["/a": talks], totals: total.map { ["/a": $0] } ?? [:])
+            return try XCTUnwrap(CleanupUse.read(data, for: ["/a"], now: now)["/a"])
+        }
+        func told(_ count: Int, _ agent: CleanupUse.Outside.Agent, _ last: Int) -> [CleanupUse.Outside] {
+            [.init(folder: "/a", count: count, agent: agent, last: Date(timeIntervalSince1970: Double(last)))]
+        }
+        for last in [today, today - 400 * day] {
+            let one = try read([talk(last)])
+            XCTAssertEqual(one, CleanupUse.Answer(findings: [], unclear: [], outside: told(1, .claude, last)))
+            XCTAssertTrue(one.blocks)
+        }
+        let many = try read((0..<20).map { talk(today - $0 * day, $0 == 0 ? "codex" : "claude") }, total: 57)
+        XCTAssertEqual(many, CleanupUse.Answer(findings: [], unclear: [], outside: told(57, .codex, today)))
+        for session in ["live", "revivable"] {
+            let both = try read([talk(5)], by: [row(session, "cwd")])
+            XCTAssertEqual(both.unclear, [], session)
+            XCTAssertEqual(both.findings.count, 1, session)
+            XCTAssertEqual(both.outside, told(1, .claude, 5), session)
+        }
+        let named = try read([talk(5)], by: [row("revivable", "named", 5)])
+        XCTAssertTrue(named.blocks, "the session does not need it, the conversation does")
+        let none = try read([])
+        XCTAssertEqual(none, CleanupUse.Answer(findings: [], unclear: []))
+    }
+
+    /// A conversation belongs to no socket folder, so dch tells the same ones for each.
+    func testBothSocketFoldersTellTheSameConversations() async {
+        let now = self.now
+        func ask(_ first: [Int], _ second: [Int]) async -> CleanupUse.Answer? {
+            let fake = Fake()
+            return await fake.dch(sockets: ["/s1", "/s2"]) { folders in
+                let lasts = fake.asked.count == 1 ? first : second
+                return .ended(0, Fake.json(folders, talks: ["/a": lasts.map { talk($0, $0 > 100 ? "codex" : "claude") }]))
+            }.ask(["/a"]) { now }["/a"]
+        }
+        func told(_ count: Int, _ agent: CleanupUse.Outside.Agent, _ last: Double) -> CleanupUse.Answer {
+            CleanupUse.Answer(findings: [], unclear: [], outside: [.init(folder: "/a", count: count, agent: agent, last: Date(timeIntervalSince1970: last))])
+        }
+        for (first, second, want) in [([7, 6], [7, 6], told(2, .claude, 7)), ([7, 6], [7, 6, 5], told(3, .claude, 7)),
+                                      ([7, 6, 5], [200, 6], told(3, .codex, 200)), ([200, 6], [7, 6, 5], told(3, .codex, 200)),
+                                      ([], [7], told(1, .claude, 7)), ([7], [], told(1, .claude, 7))] as [([Int], [Int], CleanupUse.Answer)] {
+            let got = await ask(first, second)
+            XCTAssertEqual(got, want, "\(first) \(second)")
         }
     }
 
@@ -209,17 +294,17 @@ final class CleanupUseTests: XCTestCase {
 
     func testAnOldOrMissingDchCannotTell() async {
         let fake = Fake(), now = self.now
-        for version in [[1, 300, 9], [0, 999, 0]] {
+        for version in [[1, 302, 0], [0, 999, 0]] {
             let a = await fake.dch(version: version).ask(["/a", "/b"]) { now }
-            XCTAssertEqual(a["/a"], .no(.needsDch("1.301.0")))
+            XCTAssertEqual(a["/a"], .no(.needsDch("1.303.0")))
             XCTAssertEqual(a["/b"]?.blocks, true)
         }
         var none = fake.dch()
         none.binary = { nil }
         let a = await none.ask(["/a"]) { now }
-        XCTAssertEqual(a["/a"], .no(.needsDch("1.301.0")))
+        XCTAssertEqual(a["/a"], .no(.needsDch("1.303.0")))
         XCTAssertEqual(fake.asked.count, 0)
-        XCTAssertTrue(CleanupUse.Unclear.needsDch("1.301.0").words.contains("1.301.0"))
+        XCTAssertTrue(CleanupUse.Unclear.needsDch("1.303.0").words.contains("1.303.0"))
         XCTAssertNil(CleanupDch().binary(), "no test reaches the real one")
     }
 
@@ -435,6 +520,37 @@ final class CleanupUseTests: XCTestCase {
         XCTAssertEqual(workCopy?.offered, false, "a work copy is the folder it needs")
     }
 
+    /// #2971: it needs its folder to go on, not what was built beside it.
+    func testAConversationOutsideDchKeepsItsFolderAndNotABuildFolderInIt() async throws {
+        let s = try Repo(tempDir())
+        try s.put("repo/.build/workspace-state.json", "{}")
+        try s.copy("one")
+        let repo = s.path("repo"), build = s.path("repo/.build"), copy = s.path("one")
+        let old = Int(Date().timeIntervalSince1970) - 380 * 86_400   // 400 days before the look's clock
+        func look(_ folders: [String], _ item: String) async -> CleanupVerdict? {
+            let fake = Fake()
+            for f in folders { fake.say(f, talks: [talk(old, in: f)]) }
+            let v = await verdict(s.proof(fake.dch()), s, item)
+            XCTAssertEqual(v?.offered, v?.why.isEmpty, "the two say the same")
+            return v
+        }
+        func told(_ folder: String, blocks: Bool = true) -> CleanupUse.Outside {
+            .init(folder: folder, count: 1, agent: .claude, last: Date(timeIntervalSince1970: Double(old)), blocks: blocks)
+        }
+        let kept = await look([copy], "one")
+        XCTAssertEqual(kept?.offered, false)
+        XCTAssertEqual(kept?.why, [.outside(told(copy))])
+
+        let around = await look([repo], "repo/.build")
+        XCTAssertEqual(around?.offered, true)
+        XCTAssertEqual(around?.use.outside, [told(repo, blocks: false)], "told")
+
+        // Its folder is the build folder: dch says so for both.
+        let inside = await look([repo, build], "repo/.build")
+        XCTAssertEqual(inside?.offered, false)
+        XCTAssertEqual(inside?.why, [.outside(told(build))])
+    }
+
     /// The whole proof with the real look at programs, over a list of the row's own: /bin/sleep in the work copy.
     func testAProgramInAWorkCopyKeepsItUntilItEnds() async throws {
         let s = try Repo(tempDir())
@@ -566,12 +682,39 @@ final class CleanupUseTests: XCTestCase {
         }
     }
 
+    /// #2971: one more or one fewer is a new fact, one that goes on is not. Only around a build folder is such an item offered.
+    func testAnotherNumberOfConversationsIsAChangeAndAnotherDateIsNot() async throws {
+        let s = try Repo(tempDir())
+        try s.put("repo/.build/workspace-state.json", "{}")
+        let fake = Fake(), repo = s.path("repo"), proof = s.proof(fake.dch())
+        fake.say(repo, talks: [talk(7), talk(6)])
+        let looked = await verdict(proof, s, "repo/.build")
+        let shown = try XCTUnwrap(looked)
+        XCTAssertTrue(shown.offered)
+        func again(_ talks: [[String: Any]], total: Int? = nil) async -> CleanupAgain {
+            fake.say(repo, talks: talks, total: total)
+            return await proof.again(shown, starts: [repo])
+        }
+        for talks in [[talk(9), talk(6)], [talk(9, "codex"), talk(7)]] {
+            guard case .offered(let v) = await again(talks) else { XCTFail("only the date moved"); continue }
+            XCTAssertEqual(v.use.outside.first?.last, Date(timeIntervalSince1970: 9), "the new date is told")
+        }
+        for (talks, total) in [([talk(9), talk(7), talk(6)], nil), ([talk(7)], nil), ([], nil), ([talk(7), talk(6)], 3)] as [([[String: Any]], Int?)] {
+            guard case .changed(let what, _) = await again(talks, total: total) else { XCTFail("\(talks.count) \(total ?? -1)"); continue }
+            XCTAssertEqual(what, [.sessions])
+        }
+        fake.say(s.path("repo/.build"), talks: [talk(9)])
+        guard case .kept(let why) = await again([talk(9), talk(7), talk(6)]) else { return XCTFail("one works in the build folder now") }
+        guard case .outside(let o)? = why.first, why.count == 1 else { return XCTFail("\(why)") }
+        XCTAssertEqual(o.folder, s.path("repo/.build"))
+    }
+
     /// The caller goes away while dch is asked: dch is ended, and nothing waits for it.
     func testADroppedOwnerEndsTheQuestion() async throws {
         let s = try Repo(tempDir())
         try s.copy("one")
         let tool = try s.script("echo $$ >> \"$PIDS\"; exec sleep 60")
-        let dch = CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 301, 0]) }, sockets: { ["/nowhere"] })
+        let dch = CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 0]) }, sockets: { ["/nowhere"] })
         let proof = s.proof(dch), start = s.path("repo")
         var look: CleanupLook<CleanupLooked>? = CleanupLook { await proof.look([start]) }
         for _ in 0..<1000 where s.pids.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

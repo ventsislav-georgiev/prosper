@@ -63,7 +63,7 @@ private struct Repo {
         try put("bin/dch", "#!/bin/sh\necho $$ >> '\(path("pids"))'\nexec sleep 60\n")
         let tool = path("bin/dch")
         XCTAssertEqual(chmod(tool, 0o755), 0)
-        return CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 301, 0]) }, sockets: { ["/nowhere"] })
+        return CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 0]) }, sockets: { ["/nowhere"] })
     }
 
     var pids: [pid_t] {
@@ -82,16 +82,19 @@ private struct By: Sendable {
 }
 
 /// dch as a function: `by` says who is tied to a folder.
-private func fakeDch(_ by: [String: [By]] = [:], version: [Int]? = [1, 301, 0]) -> CleanupDch {
+/// `talks`: the times of the conversations of Claude outside dch.
+private func fakeDch(_ by: [String: [By]] = [:], talks: [String: [Int]] = [:], version: [Int]? = [1, 303, 0]) -> CleanupDch {
     CleanupDch(binary: { version.map { DchCommand.Binary(path: "/nowhere/dch", version: $0) } }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
         let rows: [[String: Any]] = args.dropFirst(4).map { f in
             let own = by[f] ?? [], users = own.filter { $0.how != "listed" }
-            let use = users.contains { $0.session == "live" } ? "live" : !users.isEmpty ? "revivable" : own.isEmpty ? "none_seen" : "listed"
+            let said = (talks[f] ?? []).map { ["agent": "claude", "id": "c-1", "cwd": f, "last": $0] as [String: Any] }
+            let use = users.contains { $0.session == "live" } ? "live" : !users.isEmpty ? "revivable"
+                : !said.isEmpty ? "resumable" : own.isEmpty ? "none_seen" : "listed"
             return ["path": f, "use": use, "complete": true, "by": own.map { b in
                 var r: [String: Any] = ["name": b.name, "id": "id-1", "session": b.session, "how": b.how]
                 if let last = b.last { r["last"] = last }
                 return r
-            }]
+            }, "conversations": said, "conversations_total": said.count]
         }
         return .ended(0, (try? JSONSerialization.data(withJSONObject: rows)) ?? Data())
     })
@@ -286,7 +289,7 @@ final class CleanupModelTests: XCTestCase {
         XCTAssertEqual(rows.first?.lastChange, "last change 20 days ago")
         XCTAssertEqual(rows.first?.facts.contains("The ended session “api” needs the folder around it to come back, but not what was built in it."), true)
         XCTAssertEqual(rows.dropFirst().first?.facts, [
-            "No running session was seen at work in it, or naming it in the last 14 days. No ended session that dch knows needs it to come back.",
+            "No running session was seen at work in it, or naming it in the last 14 days. No ended session that dch knows needs it to come back, and no conversation outside dch was seen that worked in it.",
             "The session “api” only listed it, 3 days ago.",
             "No running program was seen with something open in it. 2 open files of Apple's own programs could not be seen.",
             "The last change in it was 20 days ago.",
@@ -299,14 +302,32 @@ final class CleanupModelTests: XCTestCase {
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
     }
 
+    func testConversationsOutsideDchAreTold() async throws {
+        let s = try Repo(tempDir())
+        for n in ["one", "used"] { try s.copy(n) }
+        try s.put("repo/.build/workspace-state.json", "{}")
+        let last = Int(Date().timeIntervalSince1970) + 15 * 86_400 - 60   // five days before the look's clock
+        let l = await looked(s, fakeDch([s.path("used"): [By()]],
+                                        talks: [s.path("one"): [last, 6, 5], s.path("used"): [last], s.path("repo"): [last, 5]]))
+        let rows = try XCTUnwrap(l).rows
+        func row(_ p: String) -> CleanupRow? { rows.first { $0.path == s.path(p) } }
+        XCTAssertEqual(row("one")?.group, .kept)
+        XCTAssertEqual(row("one")?.facts, ["3 conversations outside dch worked in it, the last one 5 days ago (Claude). Without this folder they cannot go on."])
+        XCTAssertEqual(row("used")?.facts, ["The session “api” works in it.",
+                                            "1 conversation outside dch worked in it, 5 days ago (Claude). Without this folder it cannot go on."])
+        XCTAssertEqual(row("repo/.build")?.group, .unused)
+        XCTAssertEqual(row("repo/.build")?.facts.dropFirst().first,
+                       "2 conversations outside dch worked in the folder around it, the last one 5 days ago (Claude). They can go on without this build folder.")
+    }
+
     func testWithoutAGoodDchAllIsKeptAndItIsSaidOnce() async throws {
         let s = try Repo(tempDir())
         try s.copy("one")
         try s.copy("two")
-        for version in [nil, [1, 300, 9]] as [[Int]?] {
+        for version in [nil, [1, 302, 0]] as [[Int]?] {
             let l = await looked(s, fakeDch(version: version))
             XCTAssertEqual(l?.rows.map(\.group), [.kept, .kept, .kept])
-            XCTAssertEqual(l?.notes, ["dch 1.301.0 or newer is needed to tell what is unused. Until then everything found is kept."])
+            XCTAssertEqual(l?.notes, ["dch 1.303.0 or newer is needed to tell what is unused. Until then everything found is kept."])
             XCTAssertEqual(l?.rows.first?.facts, ["The sessions could not be asked: dch is missing or too old."])
         }
     }
@@ -356,19 +377,24 @@ final class CleanupModelTests: XCTestCase {
             .notMutual, .noCommit, .commitsOnNoBranch, .commitsInLogOnly(1), .commitsInLogOnly(2), .ownRefs(n), .answersFor(x),
             .holdsRepository(x), .holdsItem(x), .submodules(n), .changed(n), .untracked(n), .ignored(n), .hidden(n), .marksMissing([x]),
             .notIgnored, .trackedInside, .insideBuildFolder, .tooManyManifests(300)] + (CleanupFinder.halfDone + [x]).map(CleanupKept.halfDone)
-        let unclear: [CleanupUse.Unclear] = [.needsDch("1.301.0"), .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice,
+        let unclear: [CleanupUse.Unclear] = [.needsDch("1.303.0"), .notAsked, .stopped, .late, .failed, .unreadable, .missing, .twice,
                                              .incomplete, .future, .contradiction, .word(x), .nameForm, .dataPlace]
         let hows: [CleanupUse.How] = [.cwd, .shell, .process, .named, .listed]
         var findings: [CleanupUse.Finding] = []
         for how in hows { for live in [true, false] { for folder in ["/item", "/around"] { for agent in [nil, x] {
             findings.append(.init(folder: folder, name: x, id: "id-1", agent: agent, live: live, how: how, last: nil, blocks: true))
         } } } }
+        var outside: [CleanupUse.Outside] = []
+        for folder in ["/item", "/around"] { for n in [1, 2] { for agent in [CleanupUse.Outside.Agent.claude, .codex] {
+            outside.append(.init(folder: folder, count: n, agent: agent, last: now - 5 * day))
+        } } }
         let open: [CleanupOpen] = [.free, .used([], count: 1), .used([.init(pid: 7, program: x, how: "runs in it")], count: 1),
                                    .used([.init(pid: 7, program: "", how: "runs in it")], count: 5), .cannotTell(x)]
         let quiet: [CleanupQuiet] = [.since(now - 20 * day), .changed(now - 3 * day), .changed(now + 5), .cannotTell]
         var all = kept.map(CleanupVerdict.Reason.found)
         all += unclear.map(CleanupVerdict.Reason.sessions)
         all += findings.map(CleanupVerdict.Reason.session)
+        all += outside.map(CleanupVerdict.Reason.outside)
         all += open.map(CleanupVerdict.Reason.open)
         all += quiet.map(CleanupVerdict.Reason.quiet)
         return all + [.notFound, .stopped]
@@ -376,9 +402,9 @@ final class CleanupModelTests: XCTestCase {
 
     func testEveryReasonHasItsOwnWords() throws {
         let all = try reasons("api").map { CleanupWords.reason($0, item: "/item", now: now) }
-        XCTAssertEqual(all.count, 47 + 14 + 40 + 5 + 4 + 2)
+        XCTAssertEqual(all.count, 47 + 14 + 40 + 8 + 5 + 4 + 2)
         for (text, n) in Dictionary(all.map { ($0, 1) }, uniquingKeysWith: +) where n > 1 { XCTFail("\(n) reasons read: \(text)") }
-        let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.301.0")]
+        let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.303.0")]
         for text in words {
             XCTAssertTrue(text.hasSuffix("."), text)
             for no in ["safe", "worktree", "remove", "delete", "trash"] { XCTAssertFalse(text.lowercased().contains(no), text) }
@@ -408,6 +434,16 @@ final class CleanupModelTests: XCTestCase {
         let users = [("node", 1), ("node", 2), ("zsh", 3)].map { CleanupOpen.User(pid: $1, program: $0, how: "runs in it") }
         XCTAssertEqual(CleanupWords.open(.used(users, count: 5)), "A running program uses it: “node” runs in it, “zsh” runs in it and 2 more.")
         XCTAssertEqual(CleanupWords.open(.used(users, count: 3)), "A running program uses it: “node” runs in it, “zsh” runs in it.")
+    }
+
+    func testTheWordsForConversationsOutsideDch() {
+        func say(_ n: Int, _ agent: CleanupUse.Outside.Agent, _ days: Double, in folder: String = "/a") -> String {
+            CleanupWords.outside(.init(folder: folder, count: n, agent: agent, last: now - days * day), item: "/a", now: now)
+        }
+        XCTAssertEqual(say(1, .codex, 1), "1 conversation outside dch worked in it, 1 day ago (Codex). Without this folder it cannot go on.")
+        XCTAssertEqual(say(57, .claude, 400), "57 conversations outside dch worked in it, the last one 400 days ago (Claude). Without this folder they cannot go on.")
+        XCTAssertEqual(say(1, .claude, 0, in: "/"), "1 conversation outside dch worked in the folder around it, less than a day ago (Claude). It can go on without this build folder.")
+        XCTAssertEqual(say(2, .codex, 5, in: "/"), "2 conversations outside dch worked in the folder around it, the last one 5 days ago (Codex). They can go on without this build folder.")
     }
 
     func testWhatWouldBeLost() {

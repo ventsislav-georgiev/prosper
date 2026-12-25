@@ -11,8 +11,8 @@ import ProsperEngineKernel
 // MARK: What agent sessions still need
 
 enum CleanupUse {
-    /// `--path-use` with "named" and "listed" told apart.
-    static let needs = [1, 301, 0]
+    /// `--path-use` with the conversations that no session of dch holds.
+    static let needs = [1, 303, 0]
     static let quietFor: TimeInterval = 14 * 86_400
 
     /// Within the 14 days, the last second included. A date ahead of the clock is recent too.
@@ -42,6 +42,32 @@ enum CleanupUse {
             var f = self
             if how == .listed { f.last = nil }
             return f
+        }
+    }
+
+    /// The conversations that worked in one folder and that no session of dch holds (#2971), taken together. `claude` or
+    /// `codex` could go on with each, however old it is, and needs its folder for that.
+    struct Outside: Hashable, Sendable {
+        enum Agent: String, Sendable { case claude, codex }
+        /// The folder asked about, as in `Finding`.
+        let folder: String
+        /// All of them; dch lists the 20 newest only.
+        let count: Int
+        /// Of the newest one.
+        let agent: Agent
+        let last: Date
+        var blocks = true
+
+        /// One per folder. The answer for each socket folder holds the same conversations, but for the few that a session
+        /// of that socket holds: so the larger number and the newest date, never the sum.
+        static func joined(_ all: [Outside]) -> [Outside] {
+            all.reduce(into: []) { got, next in
+                guard let i = got.firstIndex(where: { $0.folder == next.folder }) else { return got.append(next) }
+                let old = got[i]
+                got[i] = Outside(folder: old.folder, count: max(old.count, next.count),
+                                 agent: next.last > old.last ? next.agent : old.agent, last: max(old.last, next.last),
+                                 blocks: old.blocks || next.blocks)
+            }
         }
     }
 
@@ -78,29 +104,43 @@ enum CleanupUse {
     struct Answer: Equatable, Sendable {
         let findings: [Finding]
         let unclear: [Unclear]
-        var blocks: Bool { !unclear.isEmpty || findings.contains(where: \.blocks) }
+        var outside: [Outside] = []
+        var blocks: Bool { !unclear.isEmpty || findings.contains(where: \.blocks) || outside.contains(where: \.blocks) }
 
         static func no(_ why: Unclear) -> Answer { Answer(findings: [], unclear: [why]) }
         func and(_ other: Answer) -> Answer {
-            Answer(findings: findings + other.findings, unclear: unclear + other.unclear.filter { !unclear.contains($0) })
+            Answer(findings: findings + other.findings, unclear: unclear + other.unclear.filter { !unclear.contains($0) },
+                   outside: Outside.joined(outside + other.outside))
         }
 
-        /// For the repository around a build folder (#2960): an ended session needs its own folder to come back, not what
-        /// was built beside it, so it is told only. One whose folder is the build folder is in that folder's own answer.
+        /// For the repository around a build folder (#2960): an ended session, and a conversation outside dch, needs its own
+        /// folder to come back, not what was built beside it, so it is told only. One whose folder is the build folder is in
+        /// that folder's own answer.
         var aroundABuildFolder: Answer {
             Answer(findings: findings.map { f in
                 var f = f
                 if f.how == .cwd, !f.live { f.blocks = false }
                 return f
-            }, unclear: unclear)
+            }, unclear: unclear, outside: outside.map { o in
+                var o = o
+                o.blocks = false
+                return o
+            })
         }
 
         /// The findings to compare, each with how often it is there.
         var facts: [Finding: Int] { Dictionary(findings.map { ($0.fact, 1) }, uniquingKeysWith: +) }
+        /// How many conversations each folder has, to compare. One that goes on has only another date.
+        var counts: [String: Int] { Dictionary(outside.map { ($0.folder, $0.count) }, uniquingKeysWith: max) }
     }
 
-    private struct Row: Decodable { let path: String, use: String, by: [By], complete: Bool }
+    /// A key that is missing makes the answer unreadable; no conversations is said with an empty list and 0.
+    private struct Row: Decodable {
+        let path: String, use: String, by: [By], complete: Bool
+        let conversations: [Conversation], conversations_total: Int
+    }
     private struct By: Decodable { let name: String, id: String?, session: String, how: String, agent: String?, last: Int64? }
+    private struct Conversation: Decodable { let agent: String, last: Int64 }
 
     /// Reads one answer of dch for the folders of that call.
     static func read(_ data: Data, for asked: [String], now: Date) -> [String: Answer] {
@@ -134,17 +174,32 @@ enum CleanupUse {
             findings.append(Finding(folder: folder, name: b.name, id: b.id, agent: b.agent, live: live, how: how, last: last, blocks: blocks))
         }
         if !row.complete { no(.incomplete) }
+        var newest: (agent: Outside.Agent, last: Date)?
+        for c in row.conversations {
+            let last = Date(timeIntervalSince1970: TimeInterval(c.last))
+            if last > now { no(.future) }
+            guard let agent = Outside.Agent(rawValue: c.agent) else { no(.word(c.agent)); continue }
+            if newest.map({ last > $0.last }) ?? true { newest = (agent, last) }
+        }
+        let total = row.conversations_total
+        if total < row.conversations.count || (total > 0 && row.conversations.isEmpty) { no(.contradiction) }
         // The word for the whole folder follows from the rows (dch's pu_print); where it does not, one of them is wrong.
         let users = row.by.filter { $0.how != "listed" }
         switch row.use {
+        // These two come first in dch, so they say nothing about the conversations.
         case "live": if !users.contains(where: { $0.session == "live" }) { no(.contradiction) }
         case "revivable": if users.isEmpty || users.contains(where: { $0.session == "live" }) { no(.contradiction) }
-        case "listed": if row.by.isEmpty || !users.isEmpty { no(.contradiction) }
-        case "none_seen": if !row.by.isEmpty { no(.contradiction) }
-        case "unknown": no(.incomplete)
+        case "resumable": if !users.isEmpty || total < 1 { no(.contradiction) }
+        case "listed": if row.by.isEmpty || !users.isEmpty || total > 0 { no(.contradiction) }
+        case "none_seen": if !row.by.isEmpty || total > 0 { no(.contradiction) }
+        case "unknown":
+            no(.incomplete)
+            if total > 0 { no(.contradiction) }
         default: no(.word(row.use))
         }
-        return Answer(findings: findings, unclear: unclear)
+        // With a number that cannot be, the contradiction alone is told.
+        let outside = total < 1 ? nil : newest.map { Outside(folder: folder, count: total, agent: $0.agent, last: $0.last) }
+        return Answer(findings: findings, unclear: unclear, outside: outside.map { [$0] } ?? [])
     }
 }
 
@@ -320,7 +375,8 @@ struct CleanupVerdict: Equatable, Sendable {
     var offered: Bool { judged.offered && !use.blocks && open == .free && quiet.isQuiet }
 
     enum Reason: Equatable, Sendable {
-        case found(CleanupKept), session(CleanupUse.Finding), sessions(CleanupUse.Unclear), open(CleanupOpen), quiet(CleanupQuiet)
+        case found(CleanupKept), session(CleanupUse.Finding), sessions(CleanupUse.Unclear), outside(CleanupUse.Outside)
+        case open(CleanupOpen), quiet(CleanupQuiet)
         /// Only from `again`: the look no longer finds it, or it was stopped.
         case notFound, stopped
     }
@@ -329,6 +385,7 @@ struct CleanupVerdict: Equatable, Sendable {
     var why: [Reason] {
         guard item.keptSoFar.isEmpty else { return judged.kept.map(Reason.found) }
         return judged.kept.map(Reason.found) + use.unclear.map(Reason.sessions) + use.findings.filter(\.blocks).map(Reason.session)
+            + use.outside.filter(\.blocks).map(Reason.outside)
             + (open == .free ? [] : [.open(open)]) + (quiet.isQuiet ? [] : [.quiet(quiet)])
     }
 
@@ -343,7 +400,7 @@ struct CleanupVerdict: Equatable, Sendable {
         if judged.measure?.bytes != old.judged.measure?.bytes { all.append(.size) }
         if quiet != old.quiet { all.append(.lastChange) }
         if lost != old.lost { all.append(.lost) }
-        if use.facts != old.use.facts { all.append(.sessions) }
+        if use.facts != old.use.facts || use.counts != old.use.counts { all.append(.sessions) }
         if offered != old.offered { all.append(.answer) }
         return all
     }

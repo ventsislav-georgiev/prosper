@@ -1,0 +1,31 @@
+{
+  "entry": 2971,
+  "filter": "CleanupUseTests|CleanupModelTests|CleanupRemoverTests",
+  "mutants": [
+    {"name": "o1_a_conversation_does_not_block", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "|| outside.contains(where: \\.blocks)", "new": "",
+     "expect": "killed", "filter": "CleanupUseTests/testAConversationOutsideDchKeepsItsFolderAndNotABuildFolderInIt", "note": "its folder would be offered, and it could not go on"},
+    {"name": "o2_it_blocks_around_a_build_folder", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "o.blocks = false", "new": "o.blocks = true",
+     "expect": "killed", "filter": "CleanupUseTests/testAConversationOutsideDchKeepsItsFolderAndNotABuildFolderInIt", "note": "no build folder of a used repository would ever be offered"},
+    {"name": "o3_both_socket_folders_add_up", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "count: max(old.count, next.count)", "new": "count: old.count + next.count",
+     "expect": "killed", "filter": "CleanupUseTests/testBothSocketFoldersTellTheSameConversations", "note": "dch tells the same ones for each"},
+    {"name": "o4_the_total_is_not_compared", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "if total < row.conversations.count || (total > 0 && row.conversations.isEmpty) {", "new": "if total > 0 && row.conversations.isEmpty {",
+     "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "a total of 0 beside a listed one would read as none"},
+    {"name": "o5_a_missing_key_reads_as_none", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "let conversations: [Conversation], conversations_total: Int",
+     "new": "let given: [Conversation]?, total: Int?\n        var conversations: [Conversation] { given ?? [] }\n        var conversations_total: Int { total ?? 0 }\n        enum CodingKeys: String, CodingKey { case path, use, by, complete, given = \"conversations\", total = \"conversations_total\" }",
+     "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "a dch that does not look for them would read as having found none"},
+    {"name": "o6_another_number_is_no_change", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": " || use.counts != old.use.counts", "new": "",
+     "expect": "killed", "filter": "CleanupUseTests/testAnotherNumberOfConversationsIsAChangeAndAnotherDateIsNot", "note": "the yes was given for another number"},
+    {"name": "o7_resumable_beside_a_session_passes", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "if !users.isEmpty || total < 1 {", "new": "if total < 1 {",
+     "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "dch says live or revivable then, so something in it is wrong"},
+    {"name": "o8_the_dch_before_is_enough", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "static let needs = [1, 303, 0]", "new": "static let needs = [1, 301, 0]",
+     "expect": "killed", "filter": "CleanupUseTests/testAnOldOrMissingDchCannotTell", "note": "that one knows no conversation outside itself"}
+  ]
+}

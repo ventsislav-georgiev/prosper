@@ -134,26 +134,30 @@ private struct Turns: CleanupOpenFolders {
     }
 }
 
-/// What the fake dch answers: a live session for the folders named, none for the rest.
+/// What the fake dch answers: a live session or a conversation outside dch for the folders named, none for the rest.
 private final class Sessions: Sendable {
     private let live = OSAllocatedUnfairLock(initialState: Set<String>())
+    private let talks = OSAllocatedUnfairLock(initialState: Set<String>())
     private let hangs = OSAllocatedUnfairLock(initialState: false)
     let asked = Acts()
 
     func work(in folder: String) { live.withLock { _ = $0.insert(folder) } }
+    func talk(in folder: String) { talks.withLock { _ = $0.insert(folder) } }
     func hang(_ on: Bool) { hangs.withLock { $0 = on } }
 
     var dch: CleanupDch {
-        CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 301, 0]) }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
+        CleanupDch(binary: { DchCommand.Binary(path: "/nowhere/dch", version: [1, 303, 0]) }, sockets: { ["/sockets"] }, run: { _, args, _, _ in
             self.asked.add()
             if self.hangs.withLock({ $0 }) {
                 while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
                 return .stopped
             }
-            let live = self.live.withLock { $0 }
+            let live = self.live.withLock { $0 }, talks = self.talks.withLock { $0 }
             let rows: [[String: Any]] = args.dropFirst(4).map { f in
                 let by: [[String: Any]] = live.contains(f) ? [["name": "api", "id": "id-1", "session": "live", "how": "cwd"]] : []
-                return ["path": f, "use": by.isEmpty ? "none_seen" : "live", "by": by, "complete": true]
+                let said: [[String: Any]] = talks.contains(f) ? [["agent": "codex", "id": "c-1", "cwd": f, "last": 5]] : []
+                return ["path": f, "use": !by.isEmpty ? "live" : said.isEmpty ? "none_seen" : "resumable", "by": by,
+                        "conversations": said, "conversations_total": said.count, "complete": true]
             }
             return .ended(0, try! JSONSerialization.data(withJSONObject: rows))
         })
@@ -460,6 +464,25 @@ final class CleanupRemoverTests: XCTestCase {
         let read = s.log.read()
         XCTAssertEqual(read.entries.count, 1)
         XCTAssertEqual(read.entries.first?.finished, false)
+    }
+
+    /// #2971: one that worked in it since the yes keeps it; one around a build folder is written down with what was shown.
+    func testConversationsOutsideDch() async throws {
+        let s = try Scene(tempDir()), sessions = Sessions(), acts = Acts(), proof = s.proof(sessions), starts = [s.path("repo")]
+        try s.copy("one")
+        try s.build("p1")
+        sessions.talk(in: s.path("repo"))
+        let one = try await shown(s, "one", proof), built = try await shown(s, "repo/p1/.build", proof)
+        XCTAssertTrue(one.offered && built.offered)
+        sessions.talk(in: s.path("one"))
+        guard case .kept(let why) = await s.remover(proof, acts).remove(shown: one, starts: starts) else { return XCTFail("a conversation needs it") }
+        XCTAssertEqual(why, [.outside(.init(folder: s.path("one"), count: 1, agent: .codex, last: Date(timeIntervalSince1970: 5)))])
+        XCTAssertEqual(acts.count, 0)
+
+        _ = await s.remover(proof, acts).remove(shown: built, starts: starts)
+        XCTAssertEqual(acts.count, 1)
+        let reasons = s.log.read().entries.last?.start.reasons ?? []
+        XCTAssertEqual(reasons.filter { $0.contains("1 conversation outside dch worked in the folder around it") }.count, 1, "\(reasons)")
     }
 
     func testWhatIsWrittenAndReadBack() async throws {

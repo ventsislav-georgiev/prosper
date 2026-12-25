@@ -4,8 +4,9 @@ import ProsperEngineKernel
 /// #2909: what the cleanup window says. Every text from outside goes through OutsideText. No switch over reasons has a
 /// default, so a new reason does not compile without words. "Looks unused" is never called more than that.
 enum CleanupWords {
-    /// What the look can never see, always shown. dch keeps records of the sessions it started, no others.
-    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, sessions on other Macs, or sessions that dch did not start: one of those may still need its folder, also an ended one to come back."
+    /// What the look can never see, always shown. Of conversations outside dch, dch knows those of Claude and Codex, and of
+    /// them only where they worked.
+    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, sessions on other Macs, conversations outside dch with other agents than Claude and Codex, or one that only named or used a folder while it worked somewhere else: each of those may still need a folder, also an ended one to come back."
     static let noHistory = "History could not be read, so folders of ended sessions may be missing here."
     static func needsDch(_ version: String) -> String {
         "dch \(shown(version, 20)) or newer is needed to tell what is unused. Until then everything found is kept."
@@ -76,6 +77,7 @@ enum CleanupWords {
         case .found(let kept): self.kept(kept)
         case .session(let f): finding(f, item: item, now: now)
         case .sessions(let why): unclear(why)
+        case .outside(let o): outside(o, item: item, now: now)
         case .open(let o): open(o)
         case .quiet(let q): quiet(q, now)
         case .notFound: "It is no longer found."
@@ -164,6 +166,19 @@ enum CleanupWords {
         }
     }
 
+    /// `item` as in `finding`. Around a build folder none of them needs it, only told.
+    static func outside(_ o: CleanupUse.Outside, item: String, now: Date) -> String {
+        let one = o.count == 1, around = o.folder != item
+        let agent = switch o.agent {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        }
+        return count(o.count, "conversation") + " outside dch worked in " + (around ? "the folder around it" : "it")
+            + (one ? ", " : ", the last one ") + ago(o.last, now) + " (\(agent)). "
+            + (around ? "\(one ? "It" : "They") can go on without this build folder."
+                : "Without this folder \(one ? "it" : "they") cannot go on.")
+    }
+
     static func unclear(_ u: CleanupUse.Unclear) -> String {
         switch u {
         case .needsDch: "The sessions could not be asked: dch is missing or too old."
@@ -206,8 +221,9 @@ enum CleanupWords {
             : "Git is told to ignore it, and no file in it is in git."
         var programs = open(v.open)
         if v.passedOver > 0 { programs += " " + count(v.passedOver, "open file") + " of Apple's own programs could not be seen." }
-        return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended session that dch knows needs it to come back."]
-            + capped(v.use.findings.map { finding($0, item: v.item.path, now: now) }) + [programs, quiet(v.quiet, now), git]
+        return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended session that dch knows needs it to come back, and no conversation outside dch was seen that worked in it."]
+            + capped(v.use.findings.map { finding($0, item: v.item.path, now: now) })
+            + v.use.outside.map { outside($0, item: v.item.path, now: now) } + [programs, quiet(v.quiet, now), git]
     }
 
     static func lost(_ l: CleanupLost) -> String {
