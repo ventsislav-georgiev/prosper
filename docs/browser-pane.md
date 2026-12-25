@@ -195,4 +195,5 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 - `web.open` and `web.reload` wait at most 20 seconds for a page to load. On a page that hangs they first wait up to 5 seconds for a sign of life, and at most 5 more until macOS has ended that page.
 - A page that hangs at the moment you leave it can keep one processor core busy for about 10 more seconds, until macOS ends it. Closing the pane ends it at once.
 - On an `http` site that is not on this Mac, a link to a part of the same page (`#…`) loads the page again: what you did in it is lost, and Back leads to the same page. Every plain macOS web view does this; `https` sites and pages of this Mac stay as they are.
+- Text that Writing Tools, the suggestions bar or a Service puts in a page may not make the page yours. A click or a key of yours in the page does.
 - An address is at most 2 KB, a text at most 16 KB, or 4 KB when it is typed key by key.
