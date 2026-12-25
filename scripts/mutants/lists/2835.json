@@ -27,7 +27,7 @@
      "old": "given.insert(id).inserted", "new": "!given.contains(id)",
      "expect": "killed", "filter": "WebCommandsTests/testAnIdIsNeverGivenTwice", "note": "a worker with an old id would act on another's page"},
     {"name": "m9_one_command_in_the_whole_app", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "        if owner.running != nil { throw Self.busy(\"another command runs on this block\") }\n        guard let state", "new": "        if owners.values.contains(where: { $0.running != nil }) { throw Self.busy(\"another command runs on this block\") }\n        guard let state",
+     "old": "        if owner.running != nil { throw Self.busy(\"another command runs on this block\") }\n        let view = try pageView", "new": "        if owners.values.contains(where: { $0.running != nil }) { throw Self.busy(\"another command runs on this block\") }\n        let view = try pageView",
      "expect": "killed", "filter": "WebCommandsTests/testOnlyTheSameBlockIsBusyAndOnlyItsOwnOpenEndsACommand", "note": "blocks work at the same time"},
     {"name": "m10_a_block_nobody_sees_gets_an_id", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "if known != nil { reply[\"block\"]", "new": "if !owner.id.isEmpty { reply[\"block\"]",

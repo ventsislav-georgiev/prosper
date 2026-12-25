@@ -1,0 +1,30 @@
+{
+  "entry": 2968,
+  "filter": "WebConsoleTests",
+  "mutants": [
+    {"name": "m1_lines_of_the_persons_time_are_told", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "parts.count == 3, parts[0] as? Int == turn,", "new": "parts.count == 3, parts[0] as? Int != nil,",
+     "expect": "killed", "filter": "WebConsoleTests/testWhatIsWrittenWhileThePersonHasThePageIsNeverTold", "note": "a bundle that was on its way when they gave the page back"},
+    {"name": "m2_a_page_that_began_in_their_time_keeps_its_first_lines", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "turns(keeps: vouched == turn)", "new": "turns(keeps: true)",
+     "expect": "killed", "filter": "WebConsoleTests/testAPageThatBeganInTheirTime", "note": "what it wrote before they gave it back would be told"},
+    {"name": "m3_lines_from_before_sharing", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "!$0.isHidden && !$0.taking.isOn } ?? false", "new": "!$0.taking.isOn } ?? false",
+     "expect": "killed", "filter": "WebConsoleTests/testAPageOfThePerson", "note": "the person's own page would be heard before they share it"},
+    {"name": "m4_a_frame_of_another_site", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "guard isOurs, !isBetween", "new": "guard !isBetween",
+     "expect": "killed", "filter": "WebConsoleTests/testOnlyFramesOfThePagesOwnSite", "note": "the page's script alone would decide it"},
+    {"name": "m5_the_pages_own_function_does_not_run", "file": "app/Sources/ProsperWebBlock/WebConsoleScript.swift",
+     "old": "          return call(f, self, args);\n", "new": "",
+     "expect": "killed", "filter": "WebConsoleTests/testThePagesOwnFunctionAlwaysRuns", "note": "the page would lose its console"},
+    {"name": "m6_no_limit_of_500", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "        if lines.count > Self.most { lines.removeFirst(lines.count - Self.most) }\n", "new": "",
+     "expect": "killed", "filter": "WebConsoleTests/testRepeatsAreOneEntryAndTheNewestLinesStay", "note": "a page could fill Prosper's memory"},
+    {"name": "m7_since_tells_a_line_twice", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "lines.filter { $0.n >= from", "new": "lines.filter { $0.n >= from - 1",
+     "expect": "killed", "filter": "WebConsoleTests/testSinceTellsNothingTwice", "note": "the last line comes again with every call"},
+    {"name": "m8_a_line_that_was_told_gets_a_new_count", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "last.n >= untold, ", "new": "",
+     "expect": "killed", "filter": "WebConsoleTests/testSinceTellsNothingTwice", "note": "the same line written again is never told"}
+  ]
+}

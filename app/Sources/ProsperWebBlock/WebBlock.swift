@@ -20,7 +20,9 @@ import WebKit
         let news = WebPageNews()
         news.view = self
         configuration.userContentController.addUserScript(WebPageNews.script)
+        for script in WebConsoleScript.scripts { configuration.userContentController.addUserScript(script) }   // #2968
         configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "news")
+        configuration.userContentController.add(news, contentWorld: WebPageNews.world, name: "console")
         configuration.userContentController.add(news, contentWorld: WebReader.world.world, name: "choice")   // #2955
     }
 
@@ -281,6 +283,8 @@ import WebKit
     private var isUnnamed = false
     /// #2950: whether the person took the page over; nil: no agent may use the block. From WebBlocks.
     var taking: @MainActor () -> WebTaking? = { nil }
+    /// #2968: where the lines of its page go. From WebBlocks.
+    var console: @MainActor () -> WebConsole? = { nil }
     /// Nothing of the load `load` asked for is on screen yet.
     private var awaitsCommit = false
     /// #2950: an open runs that will take the page on screen away.
@@ -539,6 +543,7 @@ import WebKit
     /// another program soon.
     private func end(_ state: WebOpenState) {
         view.guardian.block = nil
+        console()?.ended()
         view.input.dropNet()
         (step, isStepping) = (nil, false)
         last = shown ?? last
@@ -573,6 +578,7 @@ import WebKit
     }
 
     func didCommit() {
+        console()?.committed()
         committed = isAsking ? nil : view.url
         isUnnamed = isAsking
         if !isAsking { awaitsCommit = false }
@@ -623,6 +629,7 @@ import WebKit
     /// The end `renews` asked for is no crash.
     func processEnded() {
         last = shown ?? last
+        console()?.ended()
         (step, isStepping) = (nil, false)
         if renewal != nil {
             (committed, isUnnamed) = (nil, false)
@@ -755,7 +762,9 @@ import WebKit
         }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         let attached = disposition.lowercased().hasPrefix("attachment")
-        decisionHandler(response.canShowMIMEType && !attached ? .allow : .cancel)
+        let isAllowed = response.canShowMIMEType && !attached
+        if isAllowed, response.isForMainFrame { block?.console()?.replyComes() }
+        decisionHandler(isAllowed ? .allow : .cancel)
     }
 
     package func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { block?.started(navigation) }

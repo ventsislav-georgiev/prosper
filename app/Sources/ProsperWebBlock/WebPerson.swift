@@ -172,6 +172,7 @@ extension WebBlockCommands {
             pictures.drop(id)
         }
         owner.isShared = on
+        owner.console.sharingChanged(to: on)
         if !on, run?.isOpen == true { blocks.stop(id) }
     }
 
@@ -423,22 +424,30 @@ extension WebBlockCommands {
     private(set) var given = 0
     /// The page was free and is taken now.
     var began: @MainActor () -> Void = {}
+    /// #2968: `isOn` is another now, whatever the reason.
+    var changed: @MainActor () -> Void = {}
 
     /// True: it was free.
     func take() -> Bool {
         count += 1
         if isOn { return false }
         isOn = true
+        changed()
         began()
         return true
     }
 
     /// The press was a selection, or no agent may use the block any more.
-    func letGo() { isOn = false }
+    func letGo() {
+        guard isOn else { return }
+        isOn = false
+        changed()
+    }
 
     func giveBack(as number: Int?) -> Bool {
         guard isOn, number == nil || number == count else { return false }
         (isOn, given) = (false, given + 1)
+        changed()
         return true
     }
 }

@@ -94,6 +94,8 @@ public struct WebBlockState: Equatable, Sendable {
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
     /// #2950: from the one WebBlockCommands: whether the person took the page of a block over; nil: no agent may use it.
     var taking: @MainActor (String) -> WebTaking? = { _ in nil }
+    /// #2968: from the same: where the lines of the block's page go; nil: nowhere, and the page is not listened to.
+    var console: @MainActor (String) -> WebConsole? = { _ in nil }
     /// A test's own proxy in the place of ours.
     private let given: WebBlockProxy?
     private let parts: WebProxyParts
@@ -209,6 +211,9 @@ public struct WebBlockState: Equatable, Sendable {
             }
             block = WebBlock(kind: kind, rules: list, proxy: proxy, port: port, strict: strict)
             block.taking = { [weak self] in self?.taking(id) }
+            block.console = { [weak self] in self?.console(id) }
+            // A page of the person that is not shared does not even hold a line.
+            if console(id) != nil, !isHidden(id) { block.view.configuration.userContentController.addUserScript(WebConsoleScript.starts(true)) }
             blocks[id] = block
         }
         let state = reloads ? await block.reload(within: limit ?? loadLimit) : await block.load(target, within: limit ?? loadLimit)

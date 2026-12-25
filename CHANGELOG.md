@@ -38,6 +38,8 @@ tag from the now-released section and put it on the new top draft.
   itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
 - Agent Sessions, preview of a browser pane: Claude can now wait for something on a page in one step, such as a text that appears,
   the next page, or you giving the page back, instead of reading the page again and again. (#2795)
+- Agent Sessions, preview of a browser pane: Claude can now read what a page writes to its console, and the errors nobody
+  caught, so it can find out why a page it builds does not work. It never gets what the page wrote while you had it. (#2968)
 - Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
 - Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and
@@ -48,8 +50,9 @@ tag from the now-released section and put it on the new top draft.
   press. It still never opens the file question itself. (#2962)
 - New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
   Agent Sessions sidebar. When you press Look, it lists the work copies and build folders that agent sessions left behind on
-  this Mac, how big they are, and why each looks unused or is still needed. It only reads and removes nothing. It needs Agent
-  Island. (#2901, #2965)
+  this Mac, how big they are, and why each looks unused or is still needed. A folder that an earlier Claude or Codex
+  conversation needs to go on counts as needed, also one started without dch. It only reads and removes nothing. It needs
+  Agent Island. (#2901, #2965, #2971)
 - Agent Sessions, X-ray: opening a very long conversation for the first time is faster (dch 1.302.0, dch #942).
 - Extensions: a program an extension starts is no longer ended early when it closes its output before it is done. It gets the
   rest of its time. (#2964)

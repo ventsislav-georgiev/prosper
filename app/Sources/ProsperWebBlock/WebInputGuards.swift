@@ -178,9 +178,13 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let input = view?.input else { return }
+        let console = view?.guardian.block?.console()
+        if message.name == "console" { console?.takes(message.body, from: message.frameInfo); return }
         if message.name == "choice" { return input.changeBegan(message.body as? Int) }   // from the reader's world
         switch message.body as? String {
-        case "document": input.documentChanged()
+        case "document":
+            input.documentChanged()
+            console?.began(message.frameInfo.securityOrigin)
         case "composing": input.composition(true)
         case "used":
             input.personDid()
