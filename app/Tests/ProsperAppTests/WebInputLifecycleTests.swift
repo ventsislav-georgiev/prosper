@@ -318,62 +318,64 @@ import XCTest
     func resetSpringLoading() {}
 }
 
-/// #2820: what a click may lead to. Two made-up hosts, both answered by the test proxy; no real link is ever tried.
-@MainActor final class WebInputPageTests: WebInputTestCase {
-    /// Passes everything to the guard and writes down what it answered.
-    private final class Spy: NSObject, WKNavigationDelegate {
-        let real: WebBlockGuard
-        private(set) var answers: [String] = []
-        var answered: ((WKWebView, String) -> Void)?
-        init(_ real: WebBlockGuard) { self.real = real }
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            let kind = switch action.navigationType {
-            case .linkActivated: "link"
-            case .other: "load"
-            case .backForward: "back"
-            case .reload: "reload"
-            default: "form"
-            }
-            let n = answers.count
-            answers.append("")
-            real.webView(webView, decidePolicyFor: action) { policy in
-                self.answers[n] = "\(kind) \(action.request.url?.host() ?? "")\(action.request.url?.path() ?? "") \(policy == .allow ? "allow" : "cancel")"
-                decisionHandler(policy)
-            }
-            answered?(webView, answers[n])
+/// Passes everything to the guard and writes down what it answered.
+@MainActor final class LinkSpy: NSObject, WKNavigationDelegate {
+    let real: WebBlockGuard
+    private(set) var answers: [String] = []
+    var answered: ((WKWebView, String) -> Void)?
+    init(_ real: WebBlockGuard) { self.real = real }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let kind = switch action.navigationType {
+        case .linkActivated: "link"
+        case .other: "load"
+        case .backForward: "back"
+        case .reload: "reload"
+        default: "form"
         }
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { real.webView(webView, didStartProvisionalNavigation: navigation) }
-        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { real.webView(webView, didCommit: navigation) }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { real.webView(webView, didFinish: navigation) }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { real.webView(webView, didFail: navigation, withError: error) }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-            real.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+        let n = answers.count
+        answers.append("")
+        real.webView(webView, decidePolicyFor: action) { policy in
+            self.answers[n] = "\(kind) \(action.request.url?.host() ?? "")\(action.request.url?.path() ?? "") \(policy == .allow ? "allow" : "cancel")"
+            decisionHandler(policy)
         }
-        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
-                     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-            real.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler)
-        }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { real.webViewWebContentProcessDidTerminate(webView) }
+        answered?(webView, answers[n])
     }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { real.webView(webView, didStartProvisionalNavigation: navigation) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { real.webView(webView, didCommit: navigation) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { real.webView(webView, didFinish: navigation) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { real.webView(webView, didFail: navigation, withError: error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        real.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        real.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { real.webViewWebContentProcessDidTerminate(webView) }
+}
 
-    private nonisolated static let other = "http://other.example.test"
-
+extension WebInputTestCase {
     /// The mouse events the window sees, with their target and time.
-    private static let log = "var LOG=[];for(const t of ['mousedown','mouseup','click'])addEventListener(t,e=>LOG.push(t+'@'+(e.target.id||e.target.nodeName)+' '+Math.round(performance.now())),true)"
+    static let linkLog = "var LOG=[];for(const t of ['mousedown','mouseup','click'])addEventListener(t,e=>LOG.push(t+'@'+(e.target.id||e.target.nodeName)+' '+Math.round(performance.now())),true)"
 
     /// `extra` answers first; nil leaves the request to the site.
-    private func linkRig(_ body: String, at path: String = "/page", extra: @escaping @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { _ in nil }) async throws -> (InputRig, Spy) {
+    func linkRig(_ body: String, at path: String = "/page", extra: @escaping @Sendable (WebTestServer.Request) -> WebTestServer.Reply? = { _ in nil }) async throws -> (InputRig, LinkSpy) {
         let site = WebTestSite(), proxy = try server { q, done in if let own = extra(q) { done(own) } else { site.answer(q, done) } }, b = blocks(proxy.proxy)
-        site.page("/page", "<!doctype html><title>links</title><style>a,button{display:block;width:300px;height:40px}</style><body>\(body)<script>\(Self.log)</script>")
+        site.page("/page", "<!doctype html><title>links</title><style>a,button{display:block;width:300px;height:40px}</style><body>\(body)<script>\(Self.linkLog)</script>")
         site.page("/two", "<title>two</title>")
         let opened = await b.open("a", Self.internet + path)
         XCTAssertEqual(opened, .loaded)
-        let rig = try InputRig(blocks: b, site: site, server: proxy), view = try XCTUnwrap(rig.view), spy = Spy(view.guardian)
+        let rig = try InputRig(blocks: b, site: site, server: proxy), view = try XCTUnwrap(rig.view), spy = LinkSpy(view.guardian)
         view.navigationDelegate = spy
         addTeardownBlock { @MainActor in b.closeAll(); _ = spy }
         return (rig, spy)
     }
+}
+
+/// #2820: what a click may lead to. Two made-up hosts, both answered by the test proxy; no real link is ever tried.
+@MainActor final class WebInputPageTests: WebInputTestCase {
+    private nonisolated static let other = "http://other.example.test"
 
     /// WebKit asks macOS for an app when a link to another host is allowed, and never for a load the app starts.
     func testAClickedLinkToAnotherHostIsLoadedByTheApp() async throws {
@@ -410,18 +412,14 @@ import XCTest
         }
     }
 
+    /// The windows that open are in WebWindowTests.
     func testEveryOtherNewWindowIsRefusedBeforeMacOSIsAsked() async throws {
-        for (name, body, kind) in [("script", "<button id=l onclick=\"window.open('\(Self.other)/two')\">go</button>", ""),
-                                   ("form", "<form target=_blank action='\(Self.other)/two'><button id=l>go</button></form>", "form"),
-                                   ("post", "<form target=_blank method=post action='\(Self.other)/two'><button id=l>go</button></form>", "form")] {
-            let (r, spy) = try await linkRig(body)
-            assertDone(await r.input.click(at: await center(r, "l")), name)
-            await settle()
-            // WebKit asks createWebViewWith for a window.open, not the policy, and macOS never (WebPageProxy::createNewPage).
-            XCTAssertEqual(spy.answers, kind.isEmpty ? [] : ["\(kind) other.example.test/two cancel"], name)
-            XCTAssertEqual(r.server.saw("/two"), 0, name)
-            XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet, name)
-        }
+        let (r, spy) = try await linkRig("<form target=_blank method=post action='\(Self.other)/two'><button id=l>go</button></form>")
+        assertDone(await r.input.click(at: await center(r, "l")))
+        await settle()
+        XCTAssertEqual(spy.answers, ["form other.example.test/two cancel"])
+        XCTAssertEqual(r.server.saw("/two"), 0)
+        XCTAssertEqual(r.blocks.state(of: "a")?.address, Self.internet)
     }
 
     /// Every GET of the page to another host is loaded by the app; the body of a POST is not handed to us, so that one goes.
@@ -534,7 +532,7 @@ import XCTest
 
     /// What happened to the click, the page's move and the app's load, for a move that did not come. A second load of the
     /// page starts its log again: read it with the number of /page requests.
-    private func whatHappened(_ r: InputRig, _ spy: Spy) async -> String {
+    private func whatHappened(_ r: InputRig, _ spy: LinkSpy) async -> String {
         let page = await js(r.view, "[LOG.join(),location.href,'scrollY '+scrollY,JSON.stringify(l.getBoundingClientRect()),'now '+Math.round(performance.now())].join(' | ')")
         return "page: \(page); state: \(String(describing: r.blocks.state(of: "a"))); url: \(r.view?.url?.absoluteString ?? "none"); asked: \(r.server.requests.map(\.path)); loading: \(r.view?.isLoading == true); guard: \(spy.answers)"
     }

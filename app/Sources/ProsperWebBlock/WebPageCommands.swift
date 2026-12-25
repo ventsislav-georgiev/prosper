@@ -185,6 +185,7 @@ extension WebBlockCommands {
             return .object(out)
         }
         try check(page)
+        if let why = page.view.guardian.block?.refusedWindow { out["window"] = .string(why) }
         switch news {
         case .untold: break
         case .newPage:

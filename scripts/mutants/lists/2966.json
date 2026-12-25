@@ -1,0 +1,70 @@
+{
+  "entry": 2966,
+  "filter": "WebWindowTests",
+  "mutants": [
+    {
+      "name": "a-window-without-a-press-loads",
+      "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+      "old": "guard isLink || press == .persons || press == .agents && block.taking()?.isOn != true else { return }",
+      "new": "guard isLink || press != .agents || block.taking()?.isOn != true else { return }",
+      "expect": "killed",
+      "filter": "WebWindowTests/testAWindowWithoutAPressIsNotOpened"
+    },
+    {
+      "name": "a-window-of-the-other-kind-loads",
+      "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+      "old": "guard kind == WebAddress(url).kind else {\n            block.blocked(url)\n            return refuses(",
+      "new": "guard nil != WebAddress(url).kind else {\n            block.blocked(url)\n            return refuses(",
+      "expect": "killed",
+      "filter": "WebWindowTests/testAWindowOfTheOtherKindIsBlocked"
+    },
+    {
+      "name": "one-press-opens-every-window",
+      "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+      "old": "        defer { unusedPress = nil }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebWindowTests/testOnePressOpensOneWindow"
+    },
+    {
+      "name": "a-post-is-loaded-as-a-get",
+      "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+      "old": "guard (action.request.httpMethod ?? \"GET\") == \"GET\" else {",
+      "new": "guard action.request.httpMethod != nil else {",
+      "expect": "killed",
+      "filter": "WebInputPageTests/testEveryOtherNewWindowIsRefusedBeforeMacOSIsAsked"
+    },
+    {
+      "name": "a-window-for-the-agent-on-a-taken-page",
+      "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+      "old": "press == .agents && block.taking()?.isOn != true",
+      "new": "press == .agents",
+      "expect": "killed",
+      "filter": "WebWindowTests/testAPageThatThePersonTookOpensNothingForTheAgent"
+    },
+    {
+      "name": "a-window-beats-the-load-of-an-agent",
+      "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+      "old": "        if !isLink, block.isMoving { return }\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebWindowTests/testALoadOfAnAgentOrThePersonWins"
+    },
+    {
+      "name": "a-held-key-is-many-presses",
+      "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+      "old": "if !event.isARepeat { unusedPress = .persons }",
+      "new": "unusedPress = .persons",
+      "expect": "killed",
+      "filter": "WebWindowTests/testAKeyThatIsHeldDownIsOnePress"
+    },
+    {
+      "name": "an-old-refusal-is-told-again",
+      "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+      "old": "        view.guardian.block?.refusedWindow = nil\n",
+      "new": "",
+      "expect": "killed",
+      "filter": "WebCommandsTests/testAClickSaysWhatCameOfANewWindow"
+    }
+  ]
+}

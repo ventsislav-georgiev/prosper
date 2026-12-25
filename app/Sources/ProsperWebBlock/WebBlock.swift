@@ -246,6 +246,8 @@ import WebKit
     private var refusedBefore = 0
     var isIncomplete: Bool { (port?.refused ?? 0) > refusedBefore }
     package private(set) var blockedHost: String?
+    /// #2966: why the newest window the page wanted was not opened, for the answer of the agent's click; every command empties it.
+    var refusedWindow: String?
     /// The page on screen, as of its commit. view.url will not do: during a load it is the address being asked for, and a
     /// server that never answers leaves the old page up under it.
     private var committed: URL?
@@ -283,6 +285,8 @@ import WebKit
     private var awaitsCommit = false
     /// #2950: an open runs that will take the page on screen away.
     var isLeaving: Bool { hasPage && (question != nil || pending != nil && awaitsCommit) }
+    /// #2966: a load, reload or step of the person or of an agent is on its way: no window of the page takes its place.
+    var isMoving: Bool { isLeaving || isStopping || reloading != nil || isStepping }
 
     package init(kind: WebBlockKind, rules: WKContentRuleList, proxy: WebBlockProxy, port: WebProxyPort? = nil, strict: Bool = false) {
         (self.kind, self.port, isStrict) = (kind, port, strict)
@@ -658,7 +662,7 @@ import WebKit
     /// (WebKit's NavigationState.mm tryInterceptNavigation; the public policies have no "but not in an app"). It asks when
     /// the page moves to another host or wants a new window, never for a load the app starts nor for back and forward.
     /// So every GET of the page to another host (link, script, form, a redirect of these) is cancelled and the same request
-    /// loaded by the app, and so is a link that wants a new window; every other new window is refused. A location.replace
+    /// loaded by the app, and so is a link or a form that wants a new window (`opensHere`). A location.replace
     /// to another host thus leaves one more back entry. Known limit: a POST to another host is allowed and may reach an
     /// installed app. WebKit does not hand us its body, and refusing it would break sign-in and payment forms.
     package func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -683,7 +687,12 @@ import WebKit
             block?.blocked(url)
             decisionHandler(.cancel)
             if isAppsLoad(action) { block?.neverStarts() }
+            if action.targetFrame == nil { opensHere(action, in: webView) }
             return
+        }
+        if action.targetFrame == nil {
+            decisionHandler(.cancel)
+            return opensHere(action, in: webView)
         }
         guard action.request.httpMethod == "GET", isPagesOwnMove(action, in: webView) else {
             if let url, action.targetFrame?.isMainFrame == true, !isAppsLoad(action) {
@@ -692,11 +701,34 @@ import WebKit
             } else if isAppsLoad(action) {
                 block?.takesPart()
             }
-            return decisionHandler(action.targetFrame == nil ? .cancel : .allow)
+            return decisionHandler(.allow)
         }
         decisionHandler(.cancel)
         let load = webView.load(action.request)
         block?.replaced(by: load)
+    }
+
+    /// #2966: a window the page wants, by a link, a form or window.open: its page is loaded in this view, by the app. There is
+    /// never a second view, so window.open gives the page null.
+    ///
+    /// A form and a script need a press, and the first of them uses it up: ten windows of one press are one load. That there
+    /// was a press at all, and not too long ago, is WebKit's check (`javaScriptCanOpenWindowsAutomatically`), which counts a
+    /// script the app runs in the page as one too. A link uses a press up and needs none: VoiceOver's is no event.
+    private func opensHere(_ action: WKNavigationAction, in webView: WKWebView) {
+        guard let block, let view = webView as? WebBlockView else { return }
+        let press = view.input.usesPress(), isLink = action.navigationType == .linkActivated
+        guard isLink || press == .persons || press == .agents && block.taking()?.isOn != true else { return }
+        func refuses(_ why: String) { block.refusedWindow = "the page wanted a new window, and nothing was opened: \(why)" }
+        guard let url = action.request.url, !url.absoluteString.isEmpty, !WebAddress.isPageMade(url), url.scheme?.lowercased() != "javascript" else {
+            return refuses("it has no address of its own")
+        }
+        guard kind == WebAddress(url).kind else {
+            block.blocked(url)
+            return refuses("blocked \(block.blockedHost ?? "")")
+        }
+        guard (action.request.httpMethod ?? "GET") == "GET" else { return refuses("it would send a form (POST)") }
+        if !isLink, block.isMoving { return }
+        block.replaced(by: webView.load(action.request))
     }
 
     /// The timeout of the app's own loads, and their mark: WebKit keeps it on the request through every redirect, and a
@@ -709,9 +741,9 @@ import WebKit
         action.navigationType == .other && action.request.timeoutInterval == Self.appsTimeout
     }
 
-    /// The page moves to another host, or a link of it wants a new window.
+    /// The page moves to another host.
     private func isPagesOwnMove(_ action: WKNavigationAction, in webView: WKWebView) -> Bool {
-        guard let target = action.targetFrame else { return action.navigationType == .linkActivated }
+        guard let target = action.targetFrame else { return false }
         if !target.isMainFrame || action.navigationType == .backForward || isAppsLoad(action) { return false }
         return action.request.url.flatMap(WebAddress.host(of:)) != webView.backForwardList.currentItem.flatMap { WebAddress.host(of: $0.url) }
     }
@@ -750,7 +782,10 @@ import WebKit
     // MARK: windows, questions, files, devices
 
     package func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
-                         windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+                         windowFeatures: WKWindowFeatures) -> WKWebView? {
+        opensHere(action, in: webView)
+        return nil
+    }
 
     package func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                          completionHandler: @escaping @MainActor () -> Void) { completionHandler() }

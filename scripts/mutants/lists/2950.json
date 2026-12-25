@@ -9,7 +9,7 @@
      "old": "            try self.checkTaken(page)   // #2950: what the person types is theirs\n", "new": "",
      "expect": "killed", "filter": "WebTakingTests/testTakenWhileACommandBegins", "note": "the snapshot would hold what the person typed"},
     {"name": "m3_an_unused_command_key_takes_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
-     "old": "case .keyDown: if !event.modifierFlags.contains(.command) { takesOver() }", "new": "case .keyDown: takesOver()",
+     "old": "if !event.modifierFlags.contains(.command) { takesOver() }", "new": "takesOver()",
      "expect": "killed", "filter": "WebTakingTests/testACommandKeyThePageDoesNotUseTakesNothing", "note": "zoom, find and copy would stop the agent"},
     {"name": "m4_a_selection_keeps_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
      "old": "guard pressTakes, seenPresses == presses else { return }", "new": "guard pressTakes, seenPresses > presses else { return }",

@@ -99,6 +99,9 @@ enum WebStroke {
     private var presses = 0, seenPresses = 0
     /// The newest press is the person's, and only it took the page over: given up again when it ends as a selection.
     private var pressTakes = false
+    /// #2966: the newest press of a mouse button or a key, until a window of the page used it.
+    enum Press { case persons, agents }
+    private var unusedPress: Press?
 
     init(_ view: WebBlockView) { self.view = view }
 
@@ -311,7 +314,7 @@ enum WebStroke {
         else { return }
         raiseNet(until: type == .leftMouseUp ? "mouseup" : nil)
         guards.arm(view)
-        if type == .leftMouseDown { presses += 1 }
+        if type == .leftMouseDown { (presses, unusedPress) = (presses + 1, .agents) }
         guards.sending = e
         switch type {
         case .leftMouseDown: view.mouseDown(with: e)
@@ -340,6 +343,7 @@ enum WebStroke {
             guard let down = event(.keyDown), let up = event(.keyUp) else { return }
             raiseNet(until: "keyup")
             guards.sent.append(.init(down: down, up: up))
+            unusedPress = .agents
             view.keyDown(with: down)
             view.keyUp(with: up)
         }
@@ -433,14 +437,23 @@ enum WebStroke {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             held.insert(max(0, min(event.buttonNumber, 31)))
+            unusedPress = .persons
             let isFirst = takesOver()
             if event.type == .leftMouseDown { (presses, pressTakes) = (presses + 1, isFirst) }
-        case .keyDown: if !event.modifierFlags.contains(.command) { takesOver() }
+        case .keyDown:
+            if !event.isARepeat { unusedPress = .persons }
+            if !event.modifierFlags.contains(.command) { takesOver() }
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: held.remove(max(0, min(event.buttonNumber, 31)))
         default: break
         }
         release()   // first, or it would end the person's own press
         if !scrolls { dropNet() }   // the release put it up again
+    }
+
+    /// #2966: one press, one window.
+    func usesPress() -> Press? {
+        defer { unusedPress = nil }
+        return unusedPress
     }
 
     func composition(_ on: Bool) {

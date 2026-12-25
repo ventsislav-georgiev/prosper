@@ -75,6 +75,8 @@ Claude can point at a part of a page, for example the button you should press. Y
 - **It opens only `http` and `https` addresses**: `localhost`, `127.0.0.1` and `::1`, or a host name with a dot. Other IP addresses, names ending in `.local` and addresses with a user name or password are refused.
 - **It cannot reach your private network.** A public page goes through a proxy inside Prosper, which refuses names that lead to this Mac or to a private network.
 - **A public page is blocked from this Mac**, but the block is not complete: now and then a request to this Mac may get through. The page does not see the reply. Do not rely on the pane to protect a local server that changes something on a plain request.
+- **A new window opens in the same page.** When a click or a key makes the page open a window, by a link, a form or a script, its page is loaded in place of the one you see, and Back returns. One click opens one window. A window that the page opens by itself, that sends a form (POST), that has no address or that leads from a public page to this Mac or the other way is not opened.
+- **A sign-in window that talks back to the page it came from does not work.** Many "Sign in with …" buttons open such a window. Here the page gets no window it could talk to, and is gone once the sign-in page is loaded.
 - **No downloads, no camera, no microphone.** File choosers do not open, and the page's messages and questions are answered with "no" without being shown.
 - **A site that asks for a password in a system dialog** (HTTP sign-in) or for a client certificate gets neither.
 
@@ -121,6 +123,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
   - `"settled": false`: the page still changed after 1 second. `"truncated": true`: not all is listed (60 entries and 16 KB at most, or the page has more than 2,000 nodes or 256 KB), so take a snapshot. A snapshot that was cut at `max` is no reason: what it left out is not listed when it changes, and only what is new on the page is.
   - `{"newPage": true}`: another page came or is loading. Take a snapshot.
   - `null`, with a `reason`: the page could not be read after the click. The click or text was sent, so do not send it again; take a snapshot.
+  - `window`: the page wanted a new window and it was not opened; the text says why, such as `blocked` and the host. A window that was opened is `{"newPage": true}`, as a link is. Nothing is said when a script of a public page wants a window of this Mac.
   - No `changes`: you have taken no snapshot of this page yet. `"taken": true` instead: the person took the page after the click.
   - What a snapshot leaves out is left out here too: a password, a code or a card field only says whether it is `filled`.
 - `web.choose` picks from a list, or sets a date, a time, a colour or a slider. No menu or panel opens on the person's screen. It answers as `web.click` does.

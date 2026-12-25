@@ -1069,6 +1069,27 @@ private extension ControlReply {
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
     }
 
+    /// #2966. The next command tells nothing of an older window.
+    func testAClickSaysWhatCameOfANewWindow() async throws {
+        let blank = "<form id=f target=_blank action=/two></form>", post = "<form id=f target=_blank method=post action=/two></form>"
+        for (go, more, why) in [("window.open('/two')", "", nil), ("f.requestSubmit()", blank, nil), ("f.requestSubmit()", post, "it would send a form (POST)"),
+                                ("window.open('about:blank')", "", "it has no address of its own"), ("window.open('http://other.example.test/two')", "", "blocked other.example.test")] {
+            let (r, _, seen) = try await opened(Self.live(go, more)), reply = try await r.send("web.click", ["ref": seen.ref("Go")])
+            assertDone(reply, go)
+            guard let why else {
+                XCTAssertEqual(reply["changes"], .object(["newPage": .bool(true)]), "\(go) \(reply)")
+                XCTAssertTrue(reply["window"] == nil, "\(go) \(reply)")
+                continue
+            }
+            XCTAssertEqual(reply["window"], .string("the page wanted a new window, and nothing was opened: \(why)"), "\(go) \(reply)")
+            XCTAssertTrue(reply.news != nil, "the page is still there: \(reply)")
+            XCTAssertEqual(r.server.saw("/two"), 0, go)
+            let next = try await r.send("web.click", ["ref": seen.ref("Idle")])
+            assertDone(next, go)
+            XCTAssertTrue(next["window"] == nil, "\(go) \(next)")
+        }
+    }
+
     func testAnotherPageHasNoList() async throws {
         for path in ["/two", "/never"] {
             let (r, _, seen) = try await opened(Self.live("", "<a id=a href=\(path)>Away</a>"))

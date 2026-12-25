@@ -40,6 +40,8 @@ tag from the now-released section and put it on the new top draft.
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
 - Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and
   a page that is the answer to a form is not sent twice. (#2958)
+- Browser pane: a window that a page opens after your click, by a script or a form, now loads in the same pane, and Back
+  returns. Before, nothing happened. A sign-in window that talks back to its page still cannot work. (#2966)
 - Browser pane: Claude now sees an upload button that is made of a label over a hidden file field, and can show you where to
   press. It still never opens the file question itself. (#2962)
 - New, off until you turn it on: Cleanup after agents (Settings › Extensions). It adds "Unused folders" to the "⋯" menu of the
