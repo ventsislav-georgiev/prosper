@@ -1,0 +1,30 @@
+{
+  "entry": 2908,
+  "filter": "CleanupUseTests",
+  "mutants": [
+    {"name": "u1_the_fourteenth_day_is_out", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "now.timeIntervalSince(date) <= quietFor", "new": "now.timeIntervalSince(date) < quietFor",
+     "expect": "killed", "filter": "CleanupUseTests/testFourteenDaysToTheSecond", "note": "the last second counts as recent"},
+    {"name": "u2_named_without_a_time_is_free", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "last.map { isRecent($0, now) } ?? true", "new": "last.map { isRecent($0, now) } ?? false",
+     "expect": "killed", "filter": "CleanupUseTests/testWhatCountsAsInUse", "note": "no time is no proof of age"},
+    {"name": "u3_an_answer_that_is_not_whole_is_taken", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "if !row.complete { no(.incomplete) }", "new": "",
+     "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "dch could not read everything"},
+    {"name": "u4_two_answers_for_one_folder", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "own.count > 1 ? .no(.twice) : answer(row, folder, now)", "new": "answer(row, folder, now)",
+     "expect": "killed", "filter": "CleanupUseTests/testAnAnswerThatIsNotUnderstoodBlocks", "note": "the first of two would count"},
+    {"name": "u5_open_folders_do_not_count", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "!use.blocks && open == .free && quiet.isQuiet", "new": "!use.blocks && quiet.isQuiet",
+     "expect": "killed", "filter": "CleanupUseTests/testEachSourceAloneBlocks", "note": "a program sits in it"},
+    {"name": "u6_the_repository_around_is_not_asked", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": ".map { [item.path, $0] }", "new": ".map { _ in [item.path] }",
+     "expect": "killed", "filter": "CleanupUseTests/testABuildFolderIsAskedAboutWithItsRepository", "note": "a session at work around a build folder"},
+    {"name": "u7_what_changed_is_not_said", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "return changes.isEmpty ? .offered(verdict) : .changed(changes, verdict)", "new": "return .offered(verdict)",
+     "expect": "killed", "filter": "CleanupUseTests/testAgainForOneItem", "note": "another folder of the same name would pass"},
+    {"name": "u8_the_second_set_of_packages", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "[\"/checkouts\", \"/index-build/checkouts\"]", "new": "[\"/checkouts\", \"/index-build\"]",
+     "expect": "killed", "filter": "CleanupFinderTests/testMeasureNamesARepositoryInside", "note": "a repository beside the packages would go unsaid"}
+  ]
+}

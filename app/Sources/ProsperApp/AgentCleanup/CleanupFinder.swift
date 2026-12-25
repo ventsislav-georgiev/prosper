@@ -153,7 +153,7 @@ struct CleanupFinder: Sendable {
     }
 
     /// The nearest folder at or above `path` that has a `.git`. Looks at names only, so no git runs outside a repository.
-    private static func holder(_ path: String) -> String? {
+    static func holder(_ path: String) -> String? {
         var p = path
         while true {
             if info((p == "/" ? "" : p) + "/.git") != nil { return p }
@@ -172,7 +172,8 @@ struct CleanupFinder: Sendable {
         var tops: [String]
     }
 
-    func find(_ starts: [String]) async -> CleanupFound {
+    /// `only`: look at this one path alone. Every start is still read, so what the others say about it is known.
+    func find(_ starts: [String], only: String? = nil) async -> CleanupFound {
         var found = CleanupFound()
         guard let git else {
             for s in starts { found.skipped[s] = .gitMissing }
@@ -203,6 +204,7 @@ struct CleanupFinder: Sendable {
             var clear: [String: [String]] = [:]   // top folder: its build folders with nothing against them so far
             var notes: [String: CleanupKept] = [:]   // top folder: why not every package in it was looked at
             for top in r.tops where looked.insert(top).inserted {
+                if let only, !Self.isIn(only, top) { continue }
                 guard Self.realPath(top).map({ Self.same($0, top) }) == true, never(top) == nil,
                       top == r.tops.first || entry(of: top, r) != nil || Self.isMain(top, r) else { continue }
                 let (places, note) = await self.places(in: top, r)
@@ -216,6 +218,7 @@ struct CleanupFinder: Sendable {
                 }
             }
             for (i, c) in r.copies.enumerated() {
+                if let only, c.path.map({ !Self.same($0, only) }) ?? true { continue }
                 var item = await look(c, main: i == 0, r, reals, known, clear: c.path.flatMap { clear[$0] } ?? [])
                 if let note = c.path.flatMap({ notes[$0] }), !item.keptSoFar.contains(note) { item.keptSoFar.append(note) }
                 if Task.isCancelled { found.stopped = true; return found }
@@ -532,6 +535,9 @@ struct CleanupFinder: Sendable {
         }
     }
 
+    /// Where SwiftPM keeps the packages it fetched, below its build folder; the second is the one of its index build.
+    private static let packages = ["/checkouts", "/index-build/checkouts"]
+
     /// The walk itself; `stopped` is asked before each file.
     static func add(_ path: String, stopped: () -> Bool) -> Measure {
         var m = Measure()
@@ -559,7 +565,8 @@ struct CleanupFinder: Sendable {
             // git takes .GIT for one too, and says nothing of it.
             if e.pointee.fts_level > ownLevel, m.repository == nil, e.pointee.fts_namelen == 4 {
                 let p = String(cString: e.pointee.fts_path)
-                if p.lowercased().hasSuffix("/.git"), !isIn(p, path + "/checkouts") || !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) {
+                if p.lowercased().hasSuffix("/.git"),
+                   !path.hasSuffix("/" + CleanupBuild.swiftPM.rawValue) || !packages.contains(where: { isIn(p, path + $0) }) {
                     m.repository = String(p.dropLast(5))
                 }
             }

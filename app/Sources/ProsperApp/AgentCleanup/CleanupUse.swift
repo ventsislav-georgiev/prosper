@@ -1,0 +1,405 @@
+import Darwin
+import Foundation
+import os
+import ProsperDCH
+import ProsperEngineKernel
+
+/// #2908 (#2901, piece C2): the proof that something found by `CleanupFinder` is unused. IT ONLY READS, and it asks only
+/// when the caller does: never on a timer, never by itself (dch holds the machine-wide questions lock while it reads).
+/// A source that fails, is late or says a word not known here counts as in use. Names and paths are never logged.
+
+// MARK: What agent sessions still need
+
+enum CleanupUse {
+    /// `--path-use` with "named" and "listed" told apart.
+    static let needs = [1, 301, 0]
+    static let quietFor: TimeInterval = 14 * 86_400
+
+    /// Within the 14 days, the last second included. A date ahead of the clock is recent too.
+    static func isRecent(_ date: Date, _ now: Date) -> Bool { now.timeIntervalSince(date) <= quietFor }
+
+    /// dch's words: `cwd` a current folder, `shell` a background shell, `process` a program below the session, `named` in
+    /// what somebody did or said, `listed` only in what a tool printed.
+    enum How: String, Sendable { case cwd, shell, process, named, listed }
+
+    /// One session and one way it is tied to a folder. The texts are from outside: show them through OutsideText.
+    struct Finding: Hashable, Sendable {
+        /// The folder asked about: the item, or the repository around a build folder.
+        let folder: String
+        let name: String
+        let id: String?
+        /// The subagent, when it is one's.
+        let agent: String?
+        /// false: ended, and it can be started again.
+        let live: Bool
+        let how: How
+        let last: Date?
+        /// Counts as in use. The rest is told, with its date, and speaks against nothing by itself.
+        let blocks: Bool
+    }
+
+    /// Why there is no answer. Each one counts as in use.
+    enum Unclear: Hashable, Sendable {
+        case needsDch(String), notAsked, stopped, late, failed, unreadable, missing, twice, incomplete, future, contradiction
+        case word(String)
+        /// Process hands on a name that is not ASCII in decomposed form, and dch does not match the other form.
+        case nameForm
+
+        var words: String {
+            switch self {
+            case .needsDch(let v): "needs dch \(v) or newer"
+            case .notAsked: "the sessions were not asked"
+            case .stopped: "stopped before the answer"
+            case .late: "dch was too slow"
+            case .failed: "dch failed"
+            case .unreadable: "dch's answer could not be read"
+            case .missing: "dch gave no answer for this folder"
+            case .twice: "dch answered twice for this folder"
+            case .incomplete: "dch could not read everything"
+            case .future: "a date lies in the future"
+            case .contradiction: "dch's answer does not fit together"
+            case .word(let w): "dch said something this version does not know: \(OutsideText.shown(w, max: 40))"
+            case .nameForm: "dch may know this folder by another form of its name"
+            }
+        }
+    }
+
+    struct Answer: Equatable, Sendable {
+        let findings: [Finding]
+        let unclear: [Unclear]
+        var blocks: Bool { !unclear.isEmpty || findings.contains(where: \.blocks) }
+
+        static func no(_ why: Unclear) -> Answer { Answer(findings: [], unclear: [why]) }
+        func and(_ other: Answer) -> Answer {
+            Answer(findings: findings + other.findings, unclear: unclear + other.unclear.filter { !unclear.contains($0) })
+        }
+    }
+
+    private struct Row: Decodable { let path: String, use: String, by: [By], complete: Bool }
+    private struct By: Decodable { let name: String, id: String?, session: String, how: String, agent: String?, last: Int64? }
+
+    /// Reads one answer of dch for the folders of that call.
+    static func read(_ data: Data, for asked: [String], now: Date) -> [String: Answer] {
+        guard let rows = try? JSONDecoder().decode([Row].self, from: data) else { return all(asked, .unreadable) }
+        return Dictionary(asked.map { folder -> (String, Answer) in
+            let own = rows.filter { $0.path.utf8.elementsEqual(folder.utf8) }
+            guard let row = own.first else { return (folder, .no(.missing)) }
+            return (folder, own.count > 1 ? .no(.twice) : answer(row, folder, now))
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
+    static func all(_ folders: [String], _ why: Unclear) -> [String: Answer] {
+        Dictionary(folders.map { ($0, .no(why)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private static func answer(_ row: Row, _ folder: String, _ now: Date) -> Answer {
+        var findings: [Finding] = [], unclear: [Unclear] = []
+        func no(_ why: Unclear) { if !unclear.contains(why) { unclear.append(why) } }
+        for b in row.by {
+            let last = b.last.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            if let last, last > now { no(.future) }
+            guard let how = How(rawValue: b.how) else { no(.word(b.how)); continue }
+            guard b.session == "live" || b.session == "revivable" else { no(.word(b.session)); continue }
+            let live = b.session == "live"
+            let blocks = switch how {
+            case .cwd: true   // an ended session needs its folder to come back
+            case .shell, .process: true
+            case .named: live && (last.map { isRecent($0, now) } ?? true)
+            case .listed: false
+            }
+            findings.append(Finding(folder: folder, name: b.name, id: b.id, agent: b.agent, live: live, how: how, last: last, blocks: blocks))
+        }
+        if !row.complete { no(.incomplete) }
+        // The word for the whole folder follows from the rows (dch's pu_print); where it does not, one of them is wrong.
+        let users = row.by.filter { $0.how != "listed" }
+        switch row.use {
+        case "live": if !users.contains(where: { $0.session == "live" }) { no(.contradiction) }
+        case "revivable": if users.isEmpty || users.contains(where: { $0.session == "live" }) { no(.contradiction) }
+        case "listed": if row.by.isEmpty || !users.isEmpty { no(.contradiction) }
+        case "none_seen": if !row.by.isEmpty { no(.contradiction) }
+        case "unknown": no(.incomplete)
+        default: no(.word(row.use))
+        }
+        return Answer(findings: findings, unclear: unclear)
+    }
+}
+
+/// The question to dch: `dch --path-use --json --timeout <ms> <folder>...`.
+struct CleanupDch: Sendable {
+    enum Ran: Equatable, Sendable { case ended(Int32, Data), late, stopped }
+
+    var binary: @Sendable () -> DchCommand.Binary? = { NSClassFromString("XCTestCase") == nil ? DchCommand.controlDch() : nil }
+    /// The socket folders: dch answers for the sessions of one. Both of Prosper's count, whatever the list shows.
+    var sockets: @Sendable () -> [String] = Self.ownSockets
+    var milliseconds = 60_000
+    /// Seconds of our own on top of dch's limit.
+    var grace: TimeInterval = 10
+    var run: @Sendable (_ path: String, _ args: [String], _ env: [String: String], _ limit: TimeInterval) async -> Ran = Self.start
+
+    /// dch refuses more in one call.
+    static let most = 64
+
+    static let ownSockets: @Sendable () -> [String] = {
+        let isolated = DchCommand.isolatedSocketDir, first = DchCommand.defaultSocketDir
+        var st = stat()
+        // dch would make the folder; where there is none, no session was ever in it.
+        let none = lstat(isolated, &st) != 0 && errno == ENOENT
+        return none || isolated == first ? [first] : [first, isolated]
+    }
+
+    /// One answer per folder, always. Off main; cancelling the task ends dch. One call after the other.
+    func ask(_ folders: [String], now: @Sendable () -> Date) async -> [String: CleanupUse.Answer] {
+        var all: [String: CleanupUse.Answer] = [:], asked: [String] = [], seen: Set<String> = []
+        for f in folders where seen.insert(f).inserted {
+            if !f.utf8.allSatisfy({ $0 < 0x80 }) { all[f] = .no(.nameForm) }
+            else if !f.hasPrefix("/") || f == "/" { all[f] = .no(.notAsked) }   // one of these and dch refuses the whole call
+            else { asked.append(f) }
+        }
+        guard !asked.isEmpty else { return all }
+        let (binary, sockets) = (self.binary, self.sockets)
+        let (dch, dirs) = await withCheckedContinuation { (c: CheckedContinuation<(DchCommand.Binary?, [String]), Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                let b = binary()   // may run `dch --version`
+                c.resume(returning: (b, b == nil ? [] : sockets()))
+            }
+        }
+        guard let dch, DchCommand.isAtLeast(dch.version, CleanupUse.needs) else {
+            let why = CleanupUse.Unclear.needsDch(DchCommand.versionString(CleanupUse.needs))
+            return all.merging(CleanupUse.all(asked, why)) { a, _ in a }
+        }
+        var over: CleanupUse.Unclear?   // late or stopped once: the rest is not asked
+        for dir in dirs {
+            for i in stride(from: 0, to: asked.count, by: Self.most) {
+                let part = Array(asked[i..<min(i + Self.most, asked.count)])
+                if over == nil, Task.isCancelled { over = .stopped }
+                let got: [String: CleanupUse.Answer]
+                if let over { got = CleanupUse.all(part, over) } else {
+                    let ran = await run(dch.path, ["--path-use", "--json", "--timeout", String(milliseconds)] + part,
+                                        DchCommand.listEnv(dir: dir), TimeInterval(milliseconds) / 1000 + grace)
+                    switch ran {
+                    case _ where Task.isCancelled: over = .stopped
+                    case .stopped: over = .stopped
+                    case .late: over = .late
+                    case .ended: break
+                    }
+                    if let over { got = CleanupUse.all(part, over) }
+                    // The clock is read after the answer: what was said meanwhile is not in the future.
+                    else if case .ended(0, let data) = ran { got = CleanupUse.read(data, for: part, now: now()) }
+                    else { got = CleanupUse.all(part, .failed) }
+                }
+                all.merge(got) { $0.and($1) }
+            }
+        }
+        for f in asked where all[f] == nil { all[f] = .no(.notAsked) }
+        return all
+    }
+
+    /// The child of one call. It is ended by its own pid; dch starts no program of its own here.
+    private final class Child: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pid: pid_t?, exited = false, stopped = false
+
+        func stop() { lock.withLock { stopped = true; end() } }
+        func started(_ p: pid_t) { lock.withLock { pid = p; if stopped { end() } } }
+        func ended() { lock.withLock { exited = true } }
+        var isStopped: Bool { lock.withLock { stopped } }
+        private func end() { if let pid, !exited { DchCommand.sigkill(pid) } }
+    }
+
+    static let start: @Sendable (String, [String], [String: String], TimeInterval) async -> Ran = { path, args, env, limit in
+        let child = Child()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                DispatchQueue.global(qos: .utility).async {
+                    let got = DchCommand.bounded(limit) { onPid, onExit -> (Int32, Data) in
+                        if child.isStopped { return (-1, Data()) }
+                        let r = DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: { onPid($0); child.started($0) },
+                                                            onExit: { child.ended(); onExit() },
+                                                            outputLimit: (16 << 20, DchCommand.sigkill))
+                        return (r.status, r.out)
+                    }
+                    c.resume(returning: child.isStopped ? .stopped : got.map { Ran.ended($0.0, $0.1) } ?? .late)
+                }
+            }
+        } onCancel: {
+            child.stop()
+        }
+    }
+}
+
+// MARK: The other sources
+
+/// What running programs have open: #2959 answers it.
+enum CleanupOpen: Equatable, Sendable {
+    struct User: Hashable, Sendable {
+        let pid: Int32
+        let program: String
+        /// folder, file or mapped.
+        let how: String
+    }
+    case free
+    /// The first few, and how many there are.
+    case used([User], count: Int)
+    case cannotTell(String)
+}
+
+protocol CleanupOpenFolders: Sendable {
+    /// All folders in one pass. A folder missing from the answer counts as in use.
+    func look(for folders: [String]) async -> [String: CleanupOpen]
+}
+
+enum CleanupQuiet: Equatable, Sendable {
+    case since(Date)
+    case changed(Date)
+    case cannotTell
+
+    static func of(_ m: CleanupFinder.Measure?, now: Date) -> CleanupQuiet {
+        guard let m, !m.atLeast, let last = m.lastChange else { return .cannotTell }
+        return CleanupUse.isRecent(last, now) ? .changed(last) : .since(last)
+    }
+    var isQuiet: Bool { if case .since = self { true } else { false } }
+}
+
+/// What goes with the item (plan C4).
+enum CleanupLost: Equatable, Sendable {
+    /// Built files only; the next build takes longer.
+    case built(CleanupBuild)
+    /// Nothing that is not in git. The branch stays. `unsent`: its commits no server has, as far as this Mac knows; nil:
+    /// git did not say.
+    case workCopy(branch: String?, commit: String?, unsent: Int?)
+}
+
+// MARK: The verdict
+
+/// All sources together, each with its answer. Made by `CleanupProof` alone, so nothing is offered that was not asked about.
+struct CleanupVerdict: Equatable, Sendable {
+    let judged: CleanupJudged
+    let use: CleanupUse.Answer
+    let open: CleanupOpen
+    let quiet: CleanupQuiet
+    let lost: CleanupLost
+
+    var item: CleanupItem { judged.item }
+    var offered: Bool { judged.offered && !use.blocks && open == .free && quiet.isQuiet }
+
+    enum Reason: Equatable, Sendable {
+        case found(CleanupKept), session(CleanupUse.Finding), sessions(CleanupUse.Unclear), open(CleanupOpen), quiet(CleanupQuiet)
+        /// Only from `again`: the look no longer finds it, or it was stopped.
+        case notFound, stopped
+    }
+
+    /// Why it is kept; empty when offered. What was kept by the finder was not asked about further.
+    var why: [Reason] {
+        guard item.keptSoFar.isEmpty else { return judged.kept.map(Reason.found) }
+        return judged.kept.map(Reason.found) + use.unclear.map(Reason.sessions) + use.findings.filter(\.blocks).map(Reason.session)
+            + (open == .free ? [] : [.open(open)]) + (quiet.isQuiet ? [] : [.quiet(quiet)])
+    }
+
+    enum Change: Hashable, Sendable { case folder, branch, commit, size, lastChange, lost, sessions, answer }
+
+    /// The shown facts that are different now.
+    func changes(since old: CleanupVerdict) -> [Change] {
+        var all: [Change] = []
+        if item.seen == nil || item.seen != old.item.seen || item.kind != old.item.kind || item.repository != old.item.repository { all.append(.folder) }
+        if item.branch != old.item.branch { all.append(.branch) }
+        if item.commit != old.item.commit { all.append(.commit) }
+        if judged.measure?.bytes != old.judged.measure?.bytes { all.append(.size) }
+        if quiet != old.quiet { all.append(.lastChange) }
+        if lost != old.lost { all.append(.lost) }
+        if Set(use.findings) != Set(old.use.findings) { all.append(.sessions) }
+        if offered != old.offered { all.append(.answer) }
+        return all
+    }
+
+    fileprivate init(_ judged: CleanupJudged, _ use: CleanupUse.Answer, _ open: CleanupOpen, _ quiet: CleanupQuiet, _ lost: CleanupLost) {
+        self.judged = judged
+        self.use = use
+        self.open = open
+        self.quiet = quiet
+        self.lost = lost
+    }
+}
+
+struct CleanupLooked: Equatable, Sendable {
+    let verdicts: [CleanupVerdict]
+    let skipped: [String: CleanupKept]
+    /// Ended early: not every item is here, or not every one was asked about.
+    let stopped: Bool
+}
+
+/// The answer right before somebody acts.
+enum CleanupAgain: Equatable, Sendable {
+    case offered(CleanupVerdict)
+    /// Still nothing against it, but not what was shown: it needs a new yes.
+    case changed([CleanupVerdict.Change], CleanupVerdict)
+    case kept([CleanupVerdict.Reason])
+}
+
+/// Acts on nothing. Own it through `CleanupLook`: letting go ends the question and the git it is running.
+struct CleanupProof: Sendable {
+    var finder: CleanupFinder
+    var dch = CleanupDch()
+    var open: any CleanupOpenFolders
+    var now: @Sendable () -> Date = { Date() }
+
+    /// Everything the start folders lead to, asked about once.
+    func look(_ starts: [String]) async -> CleanupLooked {
+        let found = await finder.find(starts)
+        let used = await sessions(found.items)
+        let verdicts = await prove(found.items, used)
+        return CleanupLooked(verdicts: verdicts, skipped: found.skipped, stopped: found.stopped || Task.isCancelled)
+    }
+
+    /// One item, anew. `starts`: the folders of the sessions as they are now, those that led to the item among them. The
+    /// slow question comes first, so the answers of git, of the programs and of the files are the fresh ones (plan C6).
+    func again(_ shown: CleanupVerdict, starts: [String]) async -> CleanupAgain {
+        let path = shown.item.path
+        let used = await sessions([shown.item])
+        let found = await finder.find(starts, only: path)
+        guard !found.stopped, !Task.isCancelled else { return .kept([.stopped]) }
+        guard let item = found.items.first(where: { $0.path.utf8.elementsEqual(path.utf8) }) else { return .kept([.notFound]) }
+        let verdict = await prove([item], used).first
+        guard let verdict, !Task.isCancelled else { return .kept([.stopped]) }
+        guard verdict.offered else { return .kept(verdict.why) }
+        let changes = verdict.changes(since: shown)
+        return changes.isEmpty ? .offered(verdict) : .changed(changes, verdict)
+    }
+
+    /// dch counts what is in a folder, not what is around it. A build folder belongs to the repository around it, so that
+    /// one is asked about too. nil: no repository is there any more.
+    static func folders(of item: CleanupItem) -> [String]? {
+        guard case .build = item.kind else { return [item.path] }
+        return CleanupFinder.holder((item.path as NSString).deletingLastPathComponent).map { [item.path, $0] }
+    }
+
+    private func sessions(_ items: [CleanupItem]) async -> [String: CleanupUse.Answer] {
+        await dch.ask(items.filter(\.keptSoFar.isEmpty).flatMap { Self.folders(of: $0) ?? [] }, now: now)
+    }
+
+    private func prove(_ items: [CleanupItem], _ used: [String: CleanupUse.Answer]) async -> [CleanupVerdict] {
+        let clear = items.filter(\.keptSoFar.isEmpty).map(\.path)
+        let opened = clear.isEmpty || Task.isCancelled ? [:] : await open.look(for: clear)
+        var all: [CleanupVerdict] = []
+        for item in items {
+            let asked = item.keptSoFar.isEmpty ? Self.folders(of: item) ?? [] : []
+            let answers = asked.map { used[$0] ?? .no(.notAsked) }
+            let use = answers.first.map { first in answers.dropFirst().reduce(first) { $0.and($1) } } ?? .no(.notAsked)
+            let lost = await self.lost(item)
+            let judged = await CleanupFinder.judge(item)   // the walk, so the last change is the last thing read
+            all.append(CleanupVerdict(judged, use,
+                                      opened[item.path] ?? .cannotTell("no answer about open files"),
+                                      CleanupQuiet.of(judged.measure, now: now()), lost))
+        }
+        return all
+    }
+
+    private func lost(_ item: CleanupItem) async -> CleanupLost {
+        if case .build(let b) = item.kind { return .built(b) }
+        var unsent: Int?
+        if item.keptSoFar.isEmpty, let git = finder.git, let commit = item.commit.flatMap(CleanupCommit.init),
+           case .ok(let d) = await git.ask(.unsent(commit), in: item.path) {
+            unsent = Int(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .newlines))
+        }
+        return .workCopy(branch: item.branch, commit: item.commit, unsent: unsent)
+    }
+}

@@ -471,8 +471,15 @@ final class CleanupFinderTests: XCTestCase {
         try s.put("copy/.build/checkouts/lib/.git/HEAD")
         XCTAssertNil(CleanupFinder.add(s.path("copy/.build")) { false }.repository)
         XCTAssertEqual(CleanupFinder.add(s.path("copy")) { false }.repository, s.path("copy/.build/checkouts/lib"))
-        try s.put("copy/.build/mine/.git/HEAD")
-        XCTAssertEqual(CleanupFinder.add(s.path("copy/.build")) { false }.repository, s.path("copy/.build/mine"))
+        try s.put("copy/.build/index-build/checkouts/lib/.git/HEAD")
+        XCTAssertNil(CleanupFinder.add(s.path("copy/.build")) { false }.repository, "SwiftPM keeps both sets")
+        for beside in ["mine", "index-build/mine", "index-build/checkouts-2/a", "x/index-build/checkouts/a"] {
+            try s.put("copy/.build/\(beside)/.git/HEAD")
+            XCTAssertEqual(CleanupFinder.add(s.path("copy/.build")) { false }.repository, s.path("copy/.build/\(beside)"))
+            try FileManager.default.removeItem(atPath: s.path("copy/.build/\(beside)"))
+        }
+        try s.put("target/index-build/checkouts/lib/.git/HEAD")
+        XCTAssertEqual(CleanupFinder.add(s.path("target")) { false }.repository, s.path("target/index-build/checkouts/lib"))
     }
 
     private final class Asked: @unchecked Sendable {
@@ -581,7 +588,7 @@ final class CleanupGitTests: XCTestCase {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/AgentCleanup")
         var text = ""
-        for name in ["CleanupGit.swift", "CleanupFinder.swift"] {
+        for name in ["CleanupGit.swift", "CleanupFinder.swift", "CleanupUse.swift"] {
             let one = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
             XCTAssertTrue(one.contains("IT ONLY\n/// READS") || one.contains("IT ONLY READS"), name)
             text += one
@@ -612,6 +619,7 @@ final class CleanupGitTests: XCTestCase {
             .tracked(odd): "--literal-pathspecs ls-files -z -- :(top)*/.build",
             .ignored(odd): "check-ignore -q -- ./:(top)*/.build",
             .unheld([commit], held: [commit]): "rev-list --count --ignore-missing \(commit.hex) --not --branches --tags \(commit.hex)",
+            .unsent(commit): "rev-list --count \(commit.hex) --not --remotes",
             .holding(commit): "for-each-ref --count=1 --format=%(refname) --contains \(commit.hex) refs/heads refs/tags",
         ]
         for (read, words) in allowed { XCTAssertEqual(read.arguments.joined(separator: " "), words) }
@@ -620,7 +628,8 @@ final class CleanupGitTests: XCTestCase {
         XCTAssertEqual(text[list.upperBound..<end.lowerBound].components(separatedBy: "\n").filter { $0.contains(" case ") }.map {
             $0.trimmingCharacters(in: .whitespaces) }, ["case topFolder, commonFolder, workCopies, filters, status, files, manifests, ownRefs",
                                                         "case tracked(CleanupInside), ignored(CleanupInside)", "case holding(CleanupCommit)",
-                                                        "case unheld([CleanupCommit], held: [CleanupCommit])"],
+                                                        "case unheld([CleanupCommit], held: [CleanupCommit])",
+                                                        "case unsent(CleanupCommit)"],
                        "a new read needs a line in the table above")
     }
 }

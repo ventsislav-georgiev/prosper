@@ -11,6 +11,7 @@ enum CleanupRead: Hashable, Sendable {
     case tracked(CleanupInside), ignored(CleanupInside)
     case holding(CleanupCommit)
     case unheld([CleanupCommit], held: [CleanupCommit])
+    case unsent(CleanupCommit)
 
     var arguments: [String] {
         switch self {
@@ -34,6 +35,8 @@ enum CleanupRead: Hashable, Sendable {
         // How many commits only `ids` lead to. An id git no longer has is passed over.
         case .unheld(let ids, let held): ["rev-list", "--count", "--ignore-missing"] + ids.map(\.hex)
             + ["--not", "--branches", "--tags"] + held.map(\.hex)
+        // How many commits up to here no server had, as far as the last fetch or push tells.
+        case .unsent(let c): ["rev-list", "--count", c.hex, "--not", "--remotes"]
         }
     }
 
