@@ -213,6 +213,8 @@ final class WebTestSite: @unchecked Sendable {
         case "/r": done(Reply(status: "302 Found", headers: ["Location: \(u)"]))
         case "/w.js": done(Reply(type: "text/javascript", body: "fetch('\(u)',{mode:'no-cors'}).catch(()=>{})"))
         case "/login": done(Reply(status: "401 Unauthorized", type: "text/html", body: "<title>sign in</title>", headers: ["WWW-Authenticate: Basic realm=\"test\""]))
+        // As a code host sends a raw file: no script runs.
+        case "/raw": done(Reply(type: "text/html", body: "<title>raw</title><p>let x = 1", headers: ["Content-Security-Policy: default-src 'none'; sandbox"]))
         case "/file": done(Reply(type: "application/octet-stream"))
         case "/attached": done(Reply(type: "text/html", body: "<title>x</title>", headers: ["Content-Disposition: attachment; filename=x.html"]))
         case "/never": break

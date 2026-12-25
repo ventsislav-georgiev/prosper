@@ -155,9 +155,10 @@ struct WebConsoleLine: Equatable {
     var commandWait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
 
     /// WebKit is about to get such a key. One that the page did not use comes through the app again, with the time it had, and in
-    /// the same call AppKit can try another in its place (Command-"+" for "="): the page gets neither.
+    /// the same call AppKit can try another in its place (Command-"+" for "="): the page gets neither. A document of which our
+    /// script never told runs no scripts (raw files of a code host come so), so no script can have used the key.
     func commandSent(at time: TimeInterval) {
-        if isBack { return }
+        if isBack || isBetween { return }
         guard time > newestKey else {
             isBack = true
             Task { isBack = false }

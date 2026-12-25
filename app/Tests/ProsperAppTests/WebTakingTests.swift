@@ -627,6 +627,22 @@ private extension ControlReply {
         }
     }
 
+    /// Ours hears of no key there either, and WebKit gives up on a question with a timer after some 5.5 s.
+    func testACommandKeyOnAPageWithoutScriptsTakesNothing() async throws {
+        withoutMenu()
+        let r = try await opened()
+        _ = await r.commands.go(r.id, to: r.server.url("/raw"))
+        let isThere = await until { (try? r.view())?.title == "raw" && (try? r.view())?.isLoading == false }
+        XCTAssertTrue(isThere)
+        let view = try r.view(), console = try XCTUnwrap(r.commands.owners[r.id]).console
+        console.commandWait = { try? await Task.sleep(for: .milliseconds(100)) }
+        view.keyDown(with: try r.key("c", 8, .command))
+        try await Task.sleep(for: .seconds(8))
+        XCTAssertEqual(r.taking?.count, 0)
+        view.keyDown(with: try r.key("x", 7))
+        XCTAssertTrue(r.number != nil, "their other keys take it as everywhere")
+    }
+
     /// Two keys at once: WebKit gives the page the second one only after its answer to the first.
     func testACommandKeyOnAPageThatIsBusyTakesNothing() async throws {
         withoutMenu()
