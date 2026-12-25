@@ -62,7 +62,7 @@
    "old": "        view.moved = { [weak pages] in pages?.looksSoon() }\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentWebUnloadTests/testTheUnloadedTab",
+   "filter": "AgentWebUnloadTests/testAPageInACoveredWindow",
    "note": "the front page's time never begins"
   },
   {

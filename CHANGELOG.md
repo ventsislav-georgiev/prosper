@@ -77,7 +77,8 @@ tag from the now-released section and put it on the new top draft.
   on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
 - Agent Sessions, preview of a browser pane: Claude can now take a picture of a page, with small numbers on the buttons and
   fields it can use, so it also understands charts, maps and drawings. Filled passwords, codes and card fields, and frames
-  of other sites, are covered in grey. (#2957)
+  of other sites, are covered in grey. On our test machine, a virtual Mac with macOS 27.0.1, what a page draws in a canvas
+  was missing from the picture, in a plain web view too; on a Mac with macOS 27.2.1 it is there. (#2957)
 - Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
   itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
 - Agent Sessions, preview of a browser pane: Claude can now wait for something on a page in one step, such as a text that appears,

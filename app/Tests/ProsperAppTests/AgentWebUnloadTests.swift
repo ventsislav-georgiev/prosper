@@ -583,4 +583,29 @@ import XCTest
         XCTAssertTrue(gone, "its pane left the window")
         XCTAssertEqual(engine.closed.count, before + 1)
     }
+
+    /// Only the view tells of a window that is covered; a pane that goes is seen in other ways too.
+    func testAPageInACoveredWindow() async throws {
+        var covered = false
+        AgentWebPageView.onScreen = { _ in !covered }
+        let m = window(), a = try await open(), engine = try XCTUnwrap(stub)
+        let pane = try XCTUnwrap(m.layout.pane(showing: .web(dir: "/tmp/dch-test", name: "api")))
+        let (win, host) = AXTreeSupport.hosted(
+            AgentWebPane(pages: pages, model: m, pane: pane, session: key, title: "api", ended: true, focused: false, compact: true)
+                .environment(\.agentPaneID, pane), CGSize(width: 560, height: 300))
+        defer { win.contentView = nil }
+        let there = await until { host.layoutSubtreeIfNeeded(); return AgentWebPageView.isSeen(engine.view(for: a)) }
+        XCTAssertTrue(there)
+        await runs("db")
+        await after(30)
+        XCTAssertEqual(tab(a)?.phase, .page, "on screen")
+        covered = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: win)
+        await turns()
+        await after(29)
+        XCTAssertEqual(tab(a)?.phase, .page, "29 minutes")
+        await after(1)
+        let gone = await until { self.tab(a)?.phase == .unloaded }
+        XCTAssertTrue(gone, "30 minutes")
+    }
 }
