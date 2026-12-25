@@ -1,0 +1,30 @@
+{
+  "entry": 2795,
+  "filter": "WebWaitTests",
+  "mutants": [
+    {"name": "m1_a_masked_value_is_matched", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "          if (isSecret(el, t)) o.filled = values[name](el) !== '';\n", "new": "          if (isSecret(el, t)) { o.filled = values[name](el) !== ''; if (op === 'shows') o.value = values[name](el); }\n",
+     "expect": "killed", "filter": "WebWaitTests/testATextThatNoSnapshotTellsIsNeverMet", "note": "a wait would tell a password letter by letter"},
+    {"name": "m2_the_wait_goes_on_after_the_caller", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "onCancel: { work.cancel() }", "new": "onCancel: {}",
+     "expect": "killed", "filter": "WebWaitTests/testWhatEndsAWait", "note": "looks go on and the block stays busy"},
+    {"name": "m3_given_reads_the_page", "file": "app/Sources/ProsperWebBlock/WebWaiting.swift",
+     "old": "                try self.checkRun(run, of: owner)\n", "new": "                try self.checkRun(run, of: owner)\n                if let view = self.blocks.view(for: owner.id) as? WebBlockView { _ = await owner.reader(of: view).shows(\"x\", until: .now + .seconds(1)) }\n",
+     "expect": "killed", "filter": "WebWaitTests/testThePersonGivesThePageBack", "note": "what they do on their page is theirs"},
+    {"name": "m4_the_time_over_is_an_error", "file": "app/Sources/ProsperWebBlock/WebWaiting.swift",
+     "old": "                    var out = try await self.told(page)\n", "new": "                    if !isMet { throw Self.failed(.unresponsive) }\n                    var out = try await self.told(page)\n",
+     "expect": "killed", "filter": "WebWaitTests/testTheTimeOverIsNoErrorAndTellsTheChanges", "note": "the agent would learn nothing of the page"},
+    {"name": "m5_the_persons_taking_does_not_end_it", "file": "app/Sources/ProsperWebBlock/WebWaiting.swift",
+     "old": "                    try self.check(page)\n                    if self.isTaken(page) { return Self.waitTaken(self.clock() - start) }\n", "new": "                    try self.check(page)\n",
+     "expect": "killed", "filter": "WebWaitTests/testThePersonTakesThePage", "note": "the end comes only at the next look"},
+    {"name": "m6_what_they_typed_is_answered", "file": "app/Sources/ProsperWebBlock/WebWaiting.swift",
+     "old": "                if self.isTaken(page) { return Self.waitTaken(self.clock() - start) }   // before the answer is used: it can be of what they typed\n", "new": "",
+     "expect": "killed", "filter": "WebWaitTests/testTakenDuringALook", "note": "met would tell what is on the page of the person"},
+    {"name": "m7_another_page_does_not_end_gone", "file": "app/Sources/ProsperWebBlock/WebWaiting.swift",
+     "old": "                if page.input.documents != document { return true }\n", "new": "",
+     "expect": "killed", "filter": "WebWaitTests/testAnElementIsGone", "note": "the wait would run to its end"},
+    {"name": "m8_a_wait_holds_the_block", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "        run.isWait = isWait\n", "new": "",
+     "expect": "killed", "filter": "WebWaitTests/testWhatEndsAWait", "note": "web.reload and web.close would be busy for a minute"}
+  ]
+}

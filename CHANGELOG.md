@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
   of other sites, are covered in grey. (#2957)
 - Agent Sessions, preview of a browser pane: Claude now picks from dropdown lists and sets dates, times, colours and sliders by
   itself. No menu opens on your screen, and it no longer has to ask you for that. (#2955)
+- Agent Sessions, preview of a browser pane: Claude can now wait for something on a page in one step, such as a text that appears,
+  the next page, or you giving the page back, instead of reading the page again and again. (#2795)
 - Agent Sessions, preview of a browser pane: Claude now sees more of the checkboxes, switches, lists, dates and upload fields that
   a page draws itself, for example in the rows of a table, and no longer sees a drawn switch twice. (#2956)
 - Agent Sessions, preview of a browser pane: Claude can now load a page again. The way back and your sign-ins on it stay, and

@@ -18,7 +18,7 @@
      "old": "        if owner.moving != nil { throw Self.personOpens }\n        if let run", "new": "        if let run",
      "expect": "killed", "filter": "WebReloadTests/testItWaitsForNoOtherCommandAndNoneForIt", "note": "the address they typed never opens"},
     {"name": "m6_a_running_open_is_taken_away", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
-     "old": "if let run = owner.running, !run.isReload {", "new": "if let run = owner.running, !run.isReload, false {",
+     "old": "if let run = owner.running, !run.isReload, !run.isWait {", "new": "if let run = owner.running, !run.isReload, !run.isWait, false {",
      "expect": "killed", "filter": "WebReloadTests/testItWaitsForNoOtherCommandAndNoneForIt", "note": "the address another worker asked for never opens"},
     {"name": "m7_the_old_undo_closes_the_new_page", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "(owner.life, owner.isUnrecorded) = (owner.life + 1, false)", "new": "(owner.life, owner.isUnrecorded) = (owner.life, false)",

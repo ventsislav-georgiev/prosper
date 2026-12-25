@@ -114,6 +114,10 @@ package struct WebTaken: Equatable, Sendable {
     private var recent: [Int] = [], later: [Int] = []
     /// What the agent was told last of this page. `count`: how many nodes of it; nil: all.
     private var last: (number: Int, count: Int?)?
+    /// #2795: the last of `last` whose page is the one the agent was told of; it stays when only the coming of another was told.
+    private var toldPage: Int?
+    /// How often the script was run: rows count the looks at a page.
+    private(set) var calls = 0
     /// Goes up when the person took the page: a read from before is not told any more.
     private var life = 0
     /// #2878: the elements of picks: those the agent has refs of, and the last selections, of which one may still be offered.
@@ -135,7 +139,7 @@ package struct WebTaken: Equatable, Sendable {
         guard life == self.life else { return .success(shown) }
         recent = Array((recent + [number]).sorted().suffix(2))
         later.removeAll { $0 < recent[0] }
-        if number > last?.number ?? 0 { last = (number, shown.nodes.count) }
+        if number > last?.number ?? 0 { (last, toldPage) = ((number, shown.nodes.count), number) }
         return .success(shown)
     }
 
@@ -151,12 +155,34 @@ package struct WebTaken: Equatable, Sendable {
     /// The agent gets these: their refs are good, and the next changes are compared with them. The oldest go after 20.
     func tells(_ changes: WebChanges) {
         guard let number = changes.snapshot else { return }
-        last = (number, nil)
+        (last, toldPage) = ((number, nil), number)
         if changes.added?.isEmpty == false || changes.changed?.isEmpty == false { later = (later + [number]).suffix(20) }
     }
 
     /// The agent was told that another page came: there is nothing to compare with before its next snapshot.
     func tellsNew() { last = nil }
+
+    /// #2795: a node that a snapshot would tell shows `text` now: in its label, text or value, in any case and with any spaces.
+    func shows(_ text: String, until end: ContinuousClock.Instant) async -> Result<Bool, WebReadFailure> {
+        await asks(["op": "shows", "wanted": text], until: end)
+    }
+
+    /// Whether a snapshot would tell of the element, whatever it says now. `stale`: the ref is not good, or its document is gone.
+    func isListed(_ ref: String, until end: ContinuousClock.Instant) async -> Result<Bool, WebReadFailure> {
+        guard let target = target(ref) else { return .failure(.stale) }
+        return await asks(target.merging(["op": "listed"]) { $1 }, until: end)
+    }
+
+    /// The document is the one the agent was told of last. False when it was told of none.
+    func isOnToldPage(until end: ContinuousClock.Instant) async -> Result<Bool, WebReadFailure> {
+        guard let toldPage else { return .success(false) }
+        return await asks(["op": "known", "since": toldPage], until: end)
+    }
+
+    private func asks(_ question: [String: Any], until end: ContinuousClock.Instant) async -> Result<Bool, WebReadFailure> {
+        let answer: Result<Found, WebReadFailure> = await run(["snapshot": 0].merging(question) { $1 }, until: end)
+        return answer.map { $0.state == "yes" }
+    }
 
     /// What the script has to know of the state here.
     private func known(_ arguments: [String: Any]) -> [String: Any] {
@@ -339,7 +365,7 @@ package struct WebTaken: Equatable, Sendable {
 
     /// #2950: the refs of the snapshots and changes so far are over, as when another page came; those of `offered` stay.
     func forget() {
-        (recent, later, last) = ([], [], nil)
+        (recent, later, last, toldPage) = ([], [], nil, nil)
         life += 1
     }
 
@@ -414,6 +440,7 @@ package struct WebTaken: Equatable, Sendable {
                     try? await Task.sleep(until: min(end, .now + .milliseconds(100)))
                 }
             }
+            calls += 1
             view.callAsyncJavaScript(WebReaderScript.source, arguments: arguments, in: nil, in: world.world) { result in
                 clock.cancel()
                 // The script catches its own errors, so one from WebKit means the page or its process went away.

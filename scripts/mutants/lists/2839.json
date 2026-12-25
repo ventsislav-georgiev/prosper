@@ -18,7 +18,7 @@
      "old": "if now.isSame == true { return", "new": "if true { return",
      "expect": "killed", "filter": "WebCommandsTests/testAPageThatNeverSettlesStillAnswers", "note": "a page in motion would be said to be quiet"},
     {"name": "m6_changes_of_a_page_the_person_took", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
-     "old": "        if isTaken(page) {\n            out[\"taken\"] = .bool(true)\n            return .object(out)\n        }\n", "new": "",
+     "old": "        if isTaken(page) {\n            out[\"taken\"] = .bool(true)\n            return out\n        }\n", "new": "",
      "expect": "killed", "filter": "WebTakingTests/testTakenWhileTheChangesAreRead", "note": "the answer would not say that the person has the page"},
     {"name": "m7_a_crash_after_the_click_is_an_error", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
      "old": "        if state.isCrashed {\n            none(", "new": "        if false {\n            none(",

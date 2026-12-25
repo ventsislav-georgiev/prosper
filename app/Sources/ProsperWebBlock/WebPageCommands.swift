@@ -176,19 +176,24 @@ extension WebBlockCommands {
 
     /// #2839: what was asked for was sent. So no trouble of the page after that is an error: an agent that gets one sends it again.
     func done(_ page: WebPage) async throws -> ControlJSON {
+        .object(try await told(page).merging(["done": .bool(true)]) { $1 })
+    }
+
+    /// Where the page is and what is other on it than the agent was told last, which this tells: after what was sent and after a wait (#2795).
+    func told(_ page: WebPage) async throws -> [String: ControlJSON] {
         let news = await settled(page)
         // Nothing waits from here on, so what is looked at now holds for the whole answer.
         try checkRun(page)
         guard let state = blocks.state(of: page.owner.id) else { throw Self.gone("the block was closed") }
-        var out: [String: ControlJSON] = ["done": .bool(true), "address": .string(state.address), "loading": .bool(state.isLoading)]
+        var out: [String: ControlJSON] = ["address": .string(state.address), "loading": .bool(state.isLoading)]
         func none(_ why: String) { (out["changes"], out["reason"]) = (.null, .string(why)) }
         if isTaken(page) {
             out["taken"] = .bool(true)
-            return .object(out)
+            return out
         }
         if state.isCrashed {
             none("the page crashed: use web.open with this block")
-            return .object(out)
+            return out
         }
         try check(page)
         if let why = page.view.guardian.block?.refusedWindow { out["window"] = .string(why) }
@@ -203,7 +208,7 @@ extension WebBlockCommands {
             out["changes"] = json
         case .failed(let failure): none(failure == .unresponsive ? "the page did not answer in time" : "the page could not be read")
         }
-        return .object(out)
+        return out
     }
 
     enum News {

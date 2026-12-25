@@ -1,6 +1,6 @@
-/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused, choices, choose, places), `snapshot`,
+/// #2823: the script of WebReader. Its arguments are `op` (snapshot, changes, selection, point, pick, step, pick present, locate, focused, choices, choose, places, shows, listed, known), `snapshot`,
 /// `max`, `element`, `scroll`, `keep`, `seesClosedRoots`, `x`, `y`, `hasPlace`, `to` (next, previous, out), `by`, `refs`, `since`,
-/// `sinceCount`, `before`, `hold` (0: none), `choice` ({options: [{label, nth}]} or {value}), `mark` and `most`; it answers JSON, or "stale" / "failed".
+/// `sinceCount`, `before`, `hold` (0: none), `choice` ({options: [{label, nth}]} or {value}), `mark`, `most` and `wanted`; it answers JSON, or "stale" / "failed".
 ///
 /// The page shares only the DOM with this world, but there an element's name can stand in for a property: a form's
 /// `<input name=firstChild>` replaces form.firstChild, `<img name=body>` replaces document.body. So every property and
@@ -1428,8 +1428,19 @@ package enum WebReaderScript {
       if (op === 'changes') return JSON.stringify(takeChanges());
       if (op === 'selection') return JSON.stringify(takeSelection());
       if (op === 'point' || op === 'pick') return JSON.stringify(lookAt(op === 'pick'));
+      // #2795: questions of web.wait, about what a snapshot would tell now. Only yes or no goes out.
+      const say = yes => JSON.stringify({state: yes ? 'yes' : 'no'});
+      if (op === 'known') return say(states.has(since));
+      if (op === 'shows') {
+        const plain = s => clean(s).normalize('NFC').toLowerCase().trim(), text = plain(wanted);
+        return say(text && readPage(2000).nodes.some(n => [n.label, n.text, n.value].some(s => s && plain(s).includes(text))));
+      }
       const el = (store.get(snapshot) ?? picks.get(snapshot))?.[element - 1];
       if (!el) return 'stale';
+      if (op === 'listed') {
+        const now = readPage(2000);   // one that was cut did not come to all that is there
+        return say(now.els.includes(el) || (now.truncated && chain(el).at(-1) === top(document)));
+      }
       const around = chain(el);
       if (around.at(-1) !== top(document)) return JSON.stringify({state: 'replaced'});
       if (op === 'focused') { const a = active(); return JSON.stringify({state: a && chain(a).includes(el) ? 'focused' : 'not focused'}); }
