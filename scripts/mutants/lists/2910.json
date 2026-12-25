@@ -1,0 +1,78 @@
+{
+ "entry": 2910,
+ "filter": "CleanupRemoverTests/(testASecondOneIsRefusedWhileTheFirstRuns|testTheLastLookRightBeforeTheAct|testWhatGitSaysIsNotBelieved|testWhatIsNotTheShownOneAnyMoreStays|testWithoutALogNothingIsTaken)",
+ "mutants": [
+  {
+   "name": "r1_the_second_look_is_skipped",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "switch await proof.again(shown, starts: starts) {",
+   "new": "switch CleanupAgain.offered(shown) {",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWhatIsNotTheShownOneAnyMoreStays",
+   "note": "the act there is a counter"
+  },
+  {
+   "name": "r2_changed_goes_on_as_offered",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "case .changed(let what, let new): return .no(.changed(what, new))",
+   "new": "case .changed(_, let new): v = new",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWhatIsNotTheShownOneAnyMoreStays",
+   "note": "the act there is a counter"
+  },
+  {
+   "name": "r3_the_act_without_the_first_line",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "if let why = record.add(start) {",
+   "new": "if let why = record.add(start), why.isEmpty {",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWithoutALogNothingIsTaken",
+   "note": "the act there is a counter"
+  },
+  {
+   "name": "r4_no_look_right_before_the_act",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "if let why = Self.moved(v.item) {",
+   "new": "if let why = Self.moved(v.item), why.isEmpty {",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testTheLastLookRightBeforeTheAct",
+   "note": "the act there is a counter"
+  },
+  {
+   "name": "r5_a_second_one_runs_beside_the_first",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "            if busy { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testASecondOneIsRefusedWhileTheFirstRuns",
+   "note": "the act there is a counter"
+  },
+  {
+   "name": "r6_an_exit_of_0_is_believed",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+   "old": "        switch Self.place(v.item) {\n        case .other(let why): return .cannotTell",
+   "new": "        if copy, problem == nil { return .removed(note: nil) }\n        switch Self.place(v.item) {\n        case .other(let why): return .cannotTell",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWhatGitSaysIsNotBelieved",
+   "note": "the act there is a closure that at most moves something inside the folder of the row"
+  },
+  {
+   "name": "r7_the_log_follows_a_link",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRecord.swift",
+   "old": "O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW",
+   "new": "O_RDWR | O_APPEND | O_CREAT",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWithoutALogNothingIsTaken",
+   "note": "the link leads to a file of the row; the act there is a counter"
+  },
+  {
+   "name": "r8_a_line_that_did_not_reach_the_disk",
+   "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRecord.swift",
+   "old": "return sync(fd) ? nil : \"the log could not be put on the disk\"",
+   "new": "return sync(fd) ? nil : nil",
+   "expect": "killed",
+   "filter": "CleanupRemoverTests/testWithoutALogNothingIsTaken",
+   "note": "the act there is a counter"
+  }
+ ]
+}
