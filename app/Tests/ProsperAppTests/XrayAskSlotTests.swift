@@ -178,7 +178,10 @@ final class XrayAskSlotTests: XCTestCase {
         var tasks: [Int?] = []
         let sink = f.$state.dropFirst().sink { tasks.append($0?.tasks?.tasks.count) }
         defer { sink.cancel() }
-        func blocks(_ ids: [String]) -> [Data] { XrayFollowTasksTests.blocks(tasks: ids, memories: ["m1"]).map { Data($0.utf8) } }
+        // Tasks alone: a memory in the same take is a first answer too and would hide a missing look at the tasks.
+        func blocks(_ ids: [String]) -> [Data] {
+            ([XrayFollowTasksTests.tasksHeader] + ids.map { XrayFollowTasksTests.task($0) } + [XrayFollowTasksTests.done]).map { Data($0.utf8) }
+        }
         f.take([Data(XrayFollowTests.snapshot().utf8)])
         f.take(blocks(["1"]))
         f.take(blocks(["1", "2"]))

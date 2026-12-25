@@ -216,13 +216,6 @@ private final class FragmentGate: @unchecked Sendable {
 
     // MARK: #2854, second round: a stop, a page that leaves, a page that hangs, another spelling
 
-    /// Until the app's load is asked for. With an end: a block that was closed never asks.
-    private func asks(_ block: WebBlock, line: UInt = #line) async {
-        let end = ContinuousClock.now + .seconds(5)
-        while !block.isAsking, ContinuousClock.now < end { await Task.yield() }
-        XCTAssertTrue(block.isAsking, "nothing was asked for", line: line)
-    }
-
     /// The page still loads, an image that never comes, and the app opens a fragment of it: no start comes. One stop ends the load.
     func testAStopOfAFragmentEndsThePagesOwnLoad() async throws {
         for made in [true, false] {
@@ -420,8 +413,7 @@ private final class FragmentGate: @unchecked Sendable {
         for stops in [false, true] { for round in 0..<8 {
             let r = try rig(), id = try await r.opens(Self.internet + "/one", "person"), block = try XCTUnwrap(r.block(id)), what = "\(stops) \(round)"
             let never = try XCTUnwrap(URL(string: "http://other.example.test/never"))
-            let going = Task { await block.load(never, within: .seconds(15)) }
-            while !block.isAsking { await Task.yield() }
+            let going = await loading(block, never)
             block.view.evaluateJavaScript("location.hash='x';1") { _, _ in }
             if stops { block.stop() }
             let came = await until(.seconds(stops ? 1 : 3)) { r.far.saw("/one") > 1 && !block.view.isLoading || r.far.saw("/never") > 0 }

@@ -624,8 +624,7 @@ private extension ControlReply {
         let r = try rig(), id = await r.opens(Self.one), block = try XCTUnwrap(r.view(id)?.guardian.block)
         let bad = try XCTUnwrap(URL(string: r.server.url("/two")))   // of the other kind
         let two = try XCTUnwrap(URL(string: Self.two)), never = try XCTUnwrap(URL(string: Self.internet + "/never"))
-        let refused = Task { await block.load(bad, within: .seconds(15)) }
-        while !block.isAsking { await Task.yield() }
+        let refused = await loading(block, bad)
         block.stop()
         XCTAssertTrue(block.isStopping)
         let answer = await refused.value
@@ -636,8 +635,7 @@ private extension ControlReply {
         XCTAssertEqual(r.commands.fullAddress(of: id), Self.one)
         let good = await block.load(two, within: .seconds(15))
         XCTAssertEqual(good, .loaded)
-        let last = Task { await block.load(never, within: .seconds(15)) }
-        while !block.isAsking { await Task.yield() }
+        let last = await loading(block, never)
         block.stop()
         let stopped = await last.value, ended = await until { !block.view.isLoading }
         XCTAssertEqual(stopped, WebBlock.stopped)
@@ -684,8 +682,7 @@ private extension ControlReply {
             let never = try XCTUnwrap(URL(string: page.replacingOccurrences(of: "/one", with: "/never")))
             block.view.evaluateJavaScript("setTimeout(()=>{const e=Date.now()+2500;while(Date.now()<e);},0);1") { _, _ in }
             try await Task.sleep(for: .milliseconds(300))
-            let load = Task { await block.load(never, within: .seconds(20)) }
-            while !block.isAsking { await Task.yield() }
+            let load = await loading(block, never, within: .seconds(20))
             try await Task.sleep(for: .milliseconds(5))
             let began = ContinuousClock.now
             block.stop()
@@ -963,8 +960,8 @@ private extension ControlReply {
             switch act {
             case "load":
                 let one = try XCTUnwrap(URL(string: base + "/one"))
-                running = Task { _ = await block.load(one, within: .seconds(15)) }
-                while !block.isAsking { await Task.yield() }
+                let load = await loading(block, one)
+                running = Task { _ = await load.value }
             case "reload":
                 running = Task { _ = await block.reload() }
                 let end = ContinuousClock.now + .seconds(15)
@@ -1017,8 +1014,7 @@ private extension ControlReply {
             let there = await block.load(try XCTUnwrap(URL(string: r.server.url(path))), within: .seconds(15))
             XCTAssertEqual(there, .loaded)
         }
-        let bad = try XCTUnwrap(URL(string: r.server.url("/blocked"))), load = Task { await block.load(bad, within: .seconds(15)) }
-        while !block.isAsking { await Task.yield() }
+        let bad = try XCTUnwrap(URL(string: r.server.url("/blocked"))), load = await loading(block, bad)
         block.stop()
         let answer = await load.value
         XCTAssertEqual(answer, WebBlock.stopped)

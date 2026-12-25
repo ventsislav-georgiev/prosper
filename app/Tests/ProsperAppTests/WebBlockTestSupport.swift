@@ -264,6 +264,23 @@ final class WebTestSite: @unchecked Sendable {
 @MainActor class WebBlockTestCase: XCTestCase {
     static let internet = "http://page.example.test"
 
+    /// Until the app's load is asked for. With an end: a block that was closed never asks, and a short load can be over.
+    func asks(_ block: WebBlock, file: StaticString = #filePath, line: UInt = #line) async {
+        let end = ContinuousClock.now + .seconds(5)
+        while !block.isAsking, ContinuousClock.now < end { await Task.yield() }
+        XCTAssertTrue(block.isAsking, "nothing was asked for: stopping \(block.isStopping), loading \(block.view.isLoading)", file: file, line: line)
+    }
+
+    /// A load of the app that is asked for and not further. It begins in this call where macOS can: with a turn of the
+    /// main queue in between, WebKit can be done asking before the row looks.
+    func loading(_ block: WebBlock, _ url: URL, within limit: Duration = .seconds(15), file: StaticString = #filePath,
+                 line: UInt = #line) async -> Task<WebOpenState, Never> {
+        let load: Task<WebOpenState, Never>
+        if #available(macOS 26, *) { load = Task.immediate { await block.load(url, within: limit) } } else { load = Task { await block.load(url, within: limit) } }
+        await asks(block, file: file, line: line)
+        return load
+    }
+
     /// Polls `met`; false after `limit`. Every wait of these rows is one of these, but for `settle`.
     func until(_ limit: Duration = .seconds(15), _ met: @MainActor () async -> Bool) async -> Bool {
         let end = ContinuousClock.now + limit
