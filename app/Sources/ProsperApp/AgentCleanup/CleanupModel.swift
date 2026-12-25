@@ -281,7 +281,7 @@ final class CleanupModel: ObservableObject {
         asked = nil
         letGo = false
         removals += 1
-        removal = .running(row: open.row, since: now(), canStop: true)
+        removal = .running(row: open.row, since: now(), stop: .can)
         let number = removals, row = open.row, sessions = sessions(), history = reader(), remove = remove
         removing = CleanupLook { [weak self] in
             let records = await Self.offMain(history)
@@ -300,16 +300,19 @@ final class CleanupModel: ObservableObject {
     }
 
     /// #2978: for the Stop button of the row that is being removed. The page stays open, so nothing else ends, and what the
-    /// engine answers is taken as always. Too late it changes nothing: the engine then runs to its end.
+    /// engine answers is taken as always. It is asked for once; when it is known to be too late, or asked already, nothing
+    /// happens.
     func stopRemoval(of row: String) {
-        guard case .running(row, _, _) = removal else { return }
+        guard case .running(row, let since, .can) = removal else { return }
+        removal = .running(row: row, since: since, stop: .asked)
         removing?.cancel()
     }
 
-    /// The engine is about to begin its log. It can come after the end of that removal, or during a newer one.
+    /// The engine is about to begin its log: from here no stop is obeyed, not even one that was asked for.
+    /// It can come after the end of that removal, or during a newer one.
     private func begun(_ number: Int) {
         guard number == removals, case .running(let row, let since, _) = removal else { return }
-        removal = .running(row: row, since: since, canStop: false)
+        removal = .running(row: row, since: since, stop: .tooLate)
     }
 
     private func endRemoval() {

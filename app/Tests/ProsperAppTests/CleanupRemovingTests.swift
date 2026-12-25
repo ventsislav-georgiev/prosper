@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import Foundation
 @testable import ProsperApp
@@ -334,7 +335,7 @@ final class CleanupRemovingTests: XCTestCase {
         m.ask(a)
         let last = try XCTUnwrap(question(m))
         m.yes(last)
-        XCTAssertEqual(m.removal, .running(row: a, since: made.now, canStop: true))
+        XCTAssertEqual(m.removal, .running(row: a, since: made.now, stop: .can))
         m.yes(last)
         await wait("the end") { m.removal == .nothing }
         m.yes(last)
@@ -518,7 +519,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     // MARK: The Stop of a row (#2978)
 
-    private func canStop(_ m: CleanupModel) -> Bool? { if case .running(_, _, let can) = m.removal { can } else { nil } }
+    private func stop(_ m: CleanupModel) -> CleanupRemoval.Stop? { if case .running(_, _, let stop) = m.removal { stop } else { nil } }
 
     /// Says yes to the first row and waits until the remover of the row has it. The id of the row.
     private func begin(_ m: CleanupModel, _ hands: CleanupHands, _ n: Int = 1) async throws -> String {
@@ -534,11 +535,13 @@ final class CleanupRemovingTests: XCTestCase {
         let m = await looked([made.copy], hands, now: made.now), before = rows(m), state = m.state
         for n in 1...2 {   // tried again, and stopped again
             let row = try await begin(m, hands, n)
-            XCTAssertEqual(canStop(m), true)
+            XCTAssertEqual(stop(m), .can)
             m.stopRemoval(of: "copy:/nowhere")
             try? await Task.sleep(for: .milliseconds(100))
             XCTAssertEqual(hands.cancelled, n - 1, "the Stop of another row")
+            XCTAssertEqual(stop(m), .can, "nor does it say so")
             m.stopRemoval(of: row)
+            XCTAssertEqual(m.removal, .running(row: row, since: made.now, stop: .asked), "at once")
             await wait("the end") { m.removal == .nothing }
             XCTAssertEqual(hands.cancelled, n)
             XCTAssertEqual(rows(m), before)
@@ -563,16 +566,41 @@ final class CleanupRemovingTests: XCTestCase {
         XCTAssertEqual(question(m)?.row, row)
     }
 
+    func testAStopIsAskedForOnce() async throws {
+        let made = try await made(), hands = CleanupHands([.refused(.stopped)], held: true, obeys: false)
+        let m = await looked([made.copy], hands, now: made.now)
+        let row = try await begin(m, hands)
+        var told: [CleanupRemoval] = []
+        let sink = m.$removal.dropFirst().sink { told.append($0) }
+        defer { sink.cancel() }
+        let asked = CleanupRemoval.running(row: row, since: made.now, stop: .asked)
+        for _ in 0..<3 { m.stopRemoval(of: row) }
+        XCTAssertEqual(told, [asked], "said at once, and more presses do nothing")
+        await wait("the cancel") { hands.cancelled == 1 }
+        m.stopRemoval(of: row)
+        XCTAssertEqual(told, [asked])
+        XCTAssertFalse(m.canLook)
+        hands.open()
+        await wait("the end") { m.removal == .nothing }
+        XCTAssertEqual(told, [asked, .nothing])
+        XCTAssertEqual(hands.cancelled, 1)
+        XCTAssertEqual(m.said[row], CleanupSaid(text: CleanupRemoveWords.refused(.stopped), again: true))
+    }
+
     func testAStopThatIsTooLateTellsTheTrueEnd() async throws {
         let made = try await made(), hands = CleanupHands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false)
         let m = await looked([made.copy], hands, now: made.now)
         let row = try await begin(m, hands)
-        hands.begin()
-        await wait("the signal") { self.canStop(m) == false }
-        XCTAssertEqual(m.removal, .running(row: row, since: made.now, canStop: false))
-        XCTAssertFalse(m.canLook)
         m.stopRemoval(of: row)
         await wait("the cancel") { hands.cancelled == 1 }
+        XCTAssertEqual(stop(m), .asked)
+        hands.begin()
+        await wait("the signal") { self.stop(m) != .asked }
+        let late = CleanupRemoval.running(row: row, since: made.now, stop: .tooLate)
+        XCTAssertEqual(m.removal, late)
+        XCTAssertFalse(m.canLook)
+        m.stopRemoval(of: row)
+        XCTAssertEqual(m.removal, late, "it can no longer be stopped, so nothing says that it is being stopped")
         XCTAssertTrue(isRunning(m))
         hands.open()
         await wait("the end") { m.removal == .nothing }
@@ -597,9 +625,9 @@ final class CleanupRemovingTests: XCTestCase {
         _ = try await begin(m, hands, 2)
         hands.begin(0)
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(canStop(m), true, "it was the older one")
+        XCTAssertEqual(stop(m), .can, "it was the older one")
         hands.begin(1)
-        await wait("its own signal") { self.canStop(m) == false }
+        await wait("its own signal") { self.stop(m) == .tooLate }
         hands.open()
         await wait("the end") { m.removal == .nothing }
     }
@@ -617,7 +645,7 @@ final class CleanupRemovingTests: XCTestCase {
             for late in [false, true] {
                 if late {
                     hands.begin()
-                    await wait("the signal") { self.canStop(m) == false }
+                    await wait("the signal") { self.stop(m) == .tooLate }
                 }
                 XCTAssertFalse(m.canLook, name)
                 m.look()

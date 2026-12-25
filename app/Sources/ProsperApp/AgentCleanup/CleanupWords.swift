@@ -118,7 +118,7 @@ enum CleanupWords {
         case .ownRefs(let n): "Git keeps names that only this work copy has: \(names(n))."
         case .answersFor(let other): "Its git settings point to another folder: \(path(other))."
         case .holdsRepository(let inside): "Another repository or work copy is inside it: \(path(inside))."
-        case .holdsItem(let inside): "A build folder is still inside it: \(path(inside)). When that goes, this folder counts as changed and has to be quiet for another \(quietDays) days."
+        case .holdsItem(let inside): "A build folder is still inside it: \(path(inside)). When Prosper has moved that to the Trash, look again: as a rule that move does not count as a change."
         case .submodules(let n): "Other repositories are part of it: \(names(n))."
         case .changed(let n): "It has changes that are not committed: \(names(n))."
         case .untracked(let n): "It has files that were never added to git: \(names(n))."
@@ -222,8 +222,12 @@ enum CleanupWords {
             : "Git is told to ignore it, and no file in it is in git."
         return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended session that dch knows needs it to come back, and no conversation outside dch was seen that worked in it."]
             + capped(v.use.findings.map { finding($0, item: v.item.path, now: now) })
-            + v.use.outside.map { outside($0, item: v.item.path, now: now) } + [programs(v), quiet(v.quiet, now), git]
+            + v.use.outside.map { outside($0, item: v.item.path, now: now) } + [programs(v), quiet(v.quiet, now)]
+            + (v.judged.measure?.passedOurs == true ? [passedOurs] : []) + [git]
     }
+
+    /// Behind the last change, and only when that date is another one because of it.
+    static let passedOurs = "Prosper moving a build folder out of it is not counted."
 
     /// The running programs, and how much of them could not be looked at.
     static func programs(_ v: CleanupVerdict) -> String {

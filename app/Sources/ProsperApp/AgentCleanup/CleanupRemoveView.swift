@@ -42,13 +42,13 @@ import SwiftUI
 
     /// How the last try on this row stands, in words.
     func state(of row: CleanupRow) -> String? {
-        if case .running(row.id, let since, let canStop) = removal { return CleanupPageWords.running(since, canStop: canStop) }
+        if case .running(row.id, let since, let stop) = removal { return CleanupPageWords.running(since, stop) }
         guard let text = said[row.id]?.text, !row.facts.contains(text) else { return nil }   // one that is kept can say it already
         return text
     }
 
-    /// This row is being removed, and a Stop may still be obeyed.
-    func canStop(_ row: String) -> Bool { if case .running(row, _, true) = removal { true } else { false } }
+    /// This row is being removed, a Stop may still be obeyed, and nobody asked for one yet.
+    func canStop(_ row: String) -> Bool { if case .running(row, _, .can) = removal { true } else { false } }
 
     /// The button that opens the question; nil: this row has none.
     func button(for row: String) -> String? {

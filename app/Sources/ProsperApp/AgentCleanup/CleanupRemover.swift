@@ -139,7 +139,7 @@ struct CleanupRemover: Sendable {
         guard open == .free else { return .no(.kept([.open(open)])) }
         // That look takes seconds, and git says nothing of an ignored file written meanwhile. So the walk is the last
         // question, and it is a short one.
-        let last = await CleanupFinder.measure(v.item.path), quiet = CleanupQuiet.of(last, now: proof.now())
+        let last = await CleanupFinder.measure(v.item.path, ours: v.judged.ours), quiet = CleanupQuiet.of(last, now: proof.now())
         if Task.isCancelled { return .no(.refused(.stopped)) }
         guard last == v.judged.measure else { return .no(.kept([.quiet(quiet.isQuiet ? .cannotTell : quiet)])) }
         return .go(v, act)
@@ -314,7 +314,7 @@ struct CleanupRemover: Sendable {
             // Taking out a file changes the date of the folder around it. When git cannot take out a file it may still
             // forget the copy (measured, git 2.54.0), and then no answer comes from there, or one about a repository
             // around it.
-            let same = await CleanupFinder.measure(v.item.path) == v.judged.measure
+            let same = await CleanupFinder.measure(v.item.path, ours: v.judged.ours) == v.judged.measure
             guard let git else { return same ? .left(why) : .half(why) }
             guard case .ok(let top) = await git.ask(.topFolder, in: v.item.path), top == Data((v.item.path + "\n").utf8) else { return .half(why) }
             if same { return .left(why) }

@@ -28,8 +28,14 @@ enum CleanupPageWords {
 
     static func cancelSpoken(_ path: String) -> String { "Cancel. Do not remove " + path }
     static func stopSpoken(_ path: String) -> String { "Stop removing " + path }
-    static func running(_ since: Date, canStop: Bool) -> String {
-        "Removing it since " + since.formatted(date: .omitted, time: .shortened) + "." + (canStop ? "" : " It can no longer be stopped.")
+    static let stopping = "Stopping…"
+    static func running(_ since: Date, _ stop: CleanupRemoval.Stop) -> String {
+        let text = "Removing it since " + since.formatted(date: .omitted, time: .shortened) + "."
+        return switch stop {
+        case .can: text
+        case .asked: stopping
+        case .tooLate: text + " It can no longer be stopped."
+        }
     }
     static func since(_ date: Date) -> String { "Looking since " + date.formatted(date: .omitted, time: .shortened) }
     static func looked(_ date: Date) -> String { "Looked: " + date.formatted(date: .abbreviated, time: .shortened) }

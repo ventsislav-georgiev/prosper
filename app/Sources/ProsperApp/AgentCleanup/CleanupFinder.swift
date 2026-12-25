@@ -67,9 +67,12 @@ struct CleanupJudged: Equatable, Sendable {
     /// nil: it was kept before, so it was not walked.
     let measure: CleanupFinder.Measure?
     let kept: [CleanupKept]
+    /// What the measure was made with; a later one is only the same with these.
+    let ours: CleanupOurs
     var offered: Bool { kept.isEmpty }
 
-    fileprivate init(_ item: CleanupItem, _ measure: CleanupFinder.Measure?, _ kept: [CleanupKept]) {
+    fileprivate init(_ item: CleanupItem, _ measure: CleanupFinder.Measure?, _ kept: [CleanupKept], _ ours: CleanupOurs) {
+        self.ours = ours
         self.item = item
         self.measure = measure
         self.kept = kept
@@ -526,15 +529,15 @@ struct CleanupFinder: Sendable {
     // MARK: The answer
 
     /// The one place that can say "offered". It walks the item itself, so no other folder's measure can stand in for it.
-    /// Cancelled: kept. It takes as long as the walk.
-    static func judge(_ item: CleanupItem) async -> CleanupJudged {
-        guard item.keptSoFar.isEmpty else { return CleanupJudged(item, nil, item.keptSoFar) }
-        let m = await measure(item.path)
+    /// Cancelled: kept. It takes as long as the walk. `ours` reaches the measure and nothing else here.
+    static func judge(_ item: CleanupItem, ours: CleanupOurs = CleanupOurs()) async -> CleanupJudged {
+        guard item.keptSoFar.isEmpty else { return CleanupJudged(item, nil, item.keptSoFar, ours) }
+        let m = await measure(item.path, ours: ours)
         var kept = settled(item).keptSoFar
         if let r = m.repository { kept.append(.holdsRepository(r)) }
         if let d = m.disk { kept.append(.diskInside(d)) }
         if m.atLeast { kept.append(.cannotTell("not every file could be looked at")) }
-        return CleanupJudged(item, m, kept)
+        return CleanupJudged(item, m, kept, ours)
     }
 
     // MARK: Size and last change
@@ -548,16 +551,19 @@ struct CleanupFinder: Sendable {
         var repository: String?
         /// Another disk inside. It is not entered.
         var disk: String?
+        /// `lastChange` is older than the newest date in there, because that one is of our own change (#2977).
+        var passedOurs = false
     }
 
     /// Adds up the space on disk under `path`. Follows no link, enters no other disk, counts a file with several names
-    /// once. Off main; cancelling the task ends it at the next file with what it has.
-    static func measure(_ path: String) async -> Measure {
+    /// once. Off main; cancelling the task ends it at the next file with what it has. `ours`: folders that count with
+    /// their date before our own change.
+    static func measure(_ path: String, ours: CleanupOurs = CleanupOurs()) async -> Measure {
         let stop = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 DispatchQueue.global(qos: .utility).async {
-                    c.resume(returning: add(path) { stop.withLock { $0 } })
+                    c.resume(returning: add(path, ours: ours) { stop.withLock { $0 } })
                 }
             }
         } onCancel: {
@@ -570,7 +576,7 @@ struct CleanupFinder: Sendable {
     private static let packages = ["/checkouts", "/index-build/checkouts"]
 
     /// The walk itself; `stopped` is asked before each file.
-    static func add(_ path: String, stopped: () -> Bool) -> Measure {
+    static func add(_ path: String, ours: CleanupOurs = CleanupOurs(), stopped: () -> Bool) -> Measure {
         var m = Measure()
         guard let first = strdup(path) else { m.atLeast = true; return m }
         defer { free(first) }
@@ -579,7 +585,7 @@ struct CleanupFinder: Sendable {
         defer { fts_close(walk) }
         // A work copy has a `.git` of its own at its top; a build folder has none.
         let ownLevel: Int16 = CleanupBuild.allCases.contains { path.hasSuffix("/" + $0.rawValue) } ? 0 : 1
-        var twice: Set<UInt64> = [], disk: dev_t?, newest = 0
+        var twice: Set<UInt64> = [], disk: dev_t?, newest = 0, newestSeen = 0
         while true {
             if stopped() { m.atLeast = true; break }
             errno = 0
@@ -601,13 +607,15 @@ struct CleanupFinder: Sendable {
                     m.repository = folder
                 }
             }
-            newest = max(newest, st.st_mtimespec.tv_sec)
+            newest = max(newest, kind == FTS_D ? ours.date(e.pointee.fts_path, st) : st.st_mtimespec.tv_sec)
+            newestSeen = max(newestSeen, st.st_mtimespec.tv_sec)
             if kind != FTS_D, st.st_nlink > 1, !twice.insert(st.st_ino).inserted { continue }
             let (part, tooBig) = Int64(st.st_blocks).multipliedReportingOverflow(by: 512)
             let (sum, over) = m.bytes.addingReportingOverflow(part)
             if tooBig || over { m.atLeast = true } else { m.bytes = sum }
         }
         if newest > 0 { m.lastChange = Date(timeIntervalSince1970: TimeInterval(newest)) }
+        m.passedOurs = newest < newestSeen
         return m
     }
 }

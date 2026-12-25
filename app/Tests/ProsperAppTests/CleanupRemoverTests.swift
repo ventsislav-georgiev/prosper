@@ -92,6 +92,35 @@ private struct Scene {
                             dch: sessions.dch, open: Opened(answer: open), now: { Date().addingTimeInterval(ahead) })
     }
 
+    /// As the app has it: the clock of this Mac, and this row's log. `read`: how often the log was asked for.
+    func today(_ sessions: Sessions = Sessions(), open: CleanupOpen = .free, read: Acts? = nil) -> CleanupProof {
+        var p = proof(sessions, open: open, days: 0)
+        let log = log
+        p.ours = { read?.add(); return log.read().ours(now: $0) }
+        return p
+    }
+
+    /// Gives `p` itself that date.
+    func set(_ p: String, _ date: [Int]) throws {
+        let (s, ns) = (try XCTUnwrap(date.first), try XCTUnwrap(date.last))
+        XCTAssertEqual(utimensat(AT_FDCWD, path(p), [timespec(tv_sec: s, tv_nsec: ns), timespec(tv_sec: s, tv_nsec: ns)], AT_SYMLINK_NOFOLLOW), 0, p)
+    }
+
+    static func ago(_ days: Int) -> [Int] { [Int(Date().timeIntervalSince1970) - days * 86_400, 7] }
+
+    /// `p` and everything in it is twenty days old.
+    func age(_ p: String) throws {
+        for one in try FileManager.default.subpathsOfDirectory(atPath: path(p)) { try set(p + "/" + one, Self.ago(20)) }
+        try set(p, Self.ago(20))
+    }
+
+    /// A name that comes and goes: only the date of the folder tells.
+    func comeAndGo(_ folder: String) throws {
+        try put(folder + "/passing")
+        try put("bin/there")
+        try move(folder + "/passing", "bin/" + UUID().uuidString)
+    }
+
     /// A script under /bin/sh that stands in for git. `$REAL` is the real one, `$ROOT` the row's folder.
     func script(_ text: String) throws -> String {
         let name = "bin/git-\(UUID().uuidString.prefix(8))"
@@ -178,6 +207,9 @@ private func until(_ done: () -> Bool) async -> Bool {
     }
     return done()
 }
+
+/// Of the rows about the rules for the dates: the start of a removal, and a date long before it.
+private let began = 1_800_000_000, longAgo = 1_798_000_000
 
 final class CleanupRemoverTests: XCTestCase {
     private func shown(_ s: Scene, _ p: String, _ proof: CleanupProof? = nil, starts: [String] = ["repo"]) async throws -> CleanupVerdict {
@@ -715,10 +747,10 @@ final class CleanupRemoverTests: XCTestCase {
 
     /// The build folder goes, and the last line of the log comes back. `then` runs inside the act, after the move.
     private func trashed(_ s: Scene, _ p: String, disk: (@Sendable (String) -> String?)? = nil, log: CleanupRecord? = nil,
-                         then: @escaping @Sendable () throws -> Void = {}) async throws -> CleanupRecord.Line {
-        let v = try await shown(s, p)
+                         proof: CleanupProof? = nil, then: @escaping @Sendable () throws -> Void = {}) async throws -> CleanupRecord.Line {
+        let v = try await shown(s, p, proof)
         XCTAssertTrue(v.offered, p)
-        var remover = CleanupRemover(proof: s.proof(), record: log ?? s.log, trash: { url in
+        var remover = CleanupRemover(proof: proof ?? s.proof(), record: log ?? s.log, trash: { url in
             let to = "bin/" + UUID().uuidString
             guard url.path == s.path(p) else { throw CocoaError(.fileNoSuchFile) }
             try s.put("bin/there")
@@ -878,6 +910,262 @@ final class CleanupRemoverTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let before = try decoder.decode(Before.self, from: raw)
         XCTAssertEqual([before.id, before.result, before.trash], ["b", "trashed", "/Users/example/.Trash/target"])
+    }
+
+    // MARK: A look with the dates of the log (#2985)
+
+    private static let bothKinds = [".build/workspace-state.json", "target/CACHEDIR.TAG", "target/.rustc_info.json"]
+
+    /// A work copy with build folders in p1, all of it twenty days old.
+    private func old(_ s: Scene, _ name: String, _ files: [String] = [".build/workspace-state.json"]) throws {
+        try s.copy(name)
+        for f in files { try s.put("\(name)/p1/\(f)") }
+        try s.age(name)
+    }
+
+    /// When it changed, if that alone keeps it.
+    private func changed(_ v: CleanupVerdict) -> Date? {
+        guard v.why.count == 1, case .quiet(.changed(let date))? = v.why.first else { return nil }
+        return date
+    }
+
+    func testOurOwnMoveDoesNotStartTheDaysAnew() async throws {
+        let s = try Scene(tempDir()), read = Acts(), again = Acts(), fact = "Prosper moving a build folder out of it is not counted."
+        try old(s, "one")
+        let first = try await shown(s, "one", s.today())
+        XCTAssertEqual(first.why, [.found(.holdsItem(s.path("one/p1/.build")))])
+        let end = try await trashed(s, "one/p1/.build", proof: s.today())
+        XCTAssertNotNil(end.around)
+
+        let without = try await shown(s, "one", s.proof(days: 0))
+        XCTAssertNotNil(changed(without), "as before #2985: \(without.why)")
+        XCTAssertEqual(without.judged.measure?.passedOurs, false)
+        XCTAssertFalse(CleanupWords.facts(without, now: Date()).contains(fact))
+
+        XCTAssertEqual(chmod(s.path("log/cleanup.jsonl"), 0), 0)
+        XCTAssertNotNil(s.log.read().failed)
+        let unread = try await shown(s, "one", s.today())
+        XCTAssertNotNil(changed(unread), "a log that cannot be read: \(unread.why)")
+        XCTAssertEqual(chmod(s.path("log/cleanup.jsonl"), 0o600), 0)
+
+        let v = try await shown(s, "one", s.today(read: read))
+        XCTAssertTrue(v.offered, "\(v.why)")
+        XCTAssertEqual(read.count, 1, "once for a look")
+        XCTAssertEqual(v.judged.measure?.passedOurs, true)
+        let facts = CleanupWords.facts(v, now: Date())
+        XCTAssertEqual(facts.filter { $0 == fact }.count, 1)
+        XCTAssertTrue(facts.contains("The last change in it was 20 days ago."), "\(facts)")
+
+        let outcome = await CleanupRemover(proof: s.today(read: again), record: s.log, trash: { _ in nil }, gitRemove: s.realGit)
+            .remove(shown: v, starts: [s.path("repo")])
+        XCTAssertEqual(outcome, .ended(.removed(note: nil), noEnd: nil))
+        XCTAssertEqual(again.count, 1, "once more before the act")
+        XCTAssertFalse(s.has("one"))
+    }
+
+    /// Whatever else happened to the folder counts as before.
+    func testAChangeBySomebodyElseStillCounts() async throws {
+        let s = try Scene(tempDir()), three = Scene.ago(3)
+        for n in ["passing", "earlier", "copied", "back"] { try old(s, n) }
+        try s.set("earlier/p1", three)
+        var ends: [String: CleanupRecord.Line] = [:]
+        for n in ["passing", "earlier", "copied", "back"] { ends[n] = try await trashed(s, n + "/p1/.build", proof: s.today()) }
+
+        try s.comeAndGo("passing/p1")
+        try s.move("copied/p1", "bin/p1")
+        try s.run("/bin/cp", ["-Rp", s.path("bin/p1"), s.path("copied/p1")], in: "repo")
+        try s.set("copied", Scene.ago(20))
+        XCTAssertEqual(try date(s, "copied/p1").m, ends["copied"]?.around?.after, "the same date, another folder")
+        try s.comeAndGo("back/p1")
+        try s.set("back/p1", try XCTUnwrap(ends["back"]?.around?.after))
+        XCTAssertEqual(try date(s, "back/p1").file, ends["back"]?.around?.file, "the same folder with the same date, put back by hand")
+
+        let all = await s.today().look([s.path("repo")]).verdicts
+        for n in ["passing", "earlier", "copied", "back"] {
+            let v = try XCTUnwrap(all.first { $0.item.path == s.path(n) }, n)
+            XCTAssertNotNil(changed(v), "\(n): \(v.why)")
+            XCTAssertEqual(v.judged.measure?.passedOurs, n == "earlier", n)
+            if n == "earlier" { XCTAssertEqual(changed(v).map { Int($0.timeIntervalSince1970) }, three.first, "the date before our move") }
+        }
+    }
+
+    func testTwoBuildFoldersAreFollowedBack() async throws {
+        let s = try Scene(tempDir())
+        try s.put("repo/.gitignore", ".build/\ntarget/\n")
+        try s.put("repo/p1/Cargo.toml")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "two"], in: "repo")
+        for n in ["both", "between"] {
+            try old(s, n, Self.bothKinds)
+            _ = try await trashed(s, n + "/p1/.build", proof: s.today())
+            if n == "between" { try s.comeAndGo(n + "/p1") }
+            _ = try await trashed(s, n + "/p1/target", proof: s.today())
+        }
+        let both = try await shown(s, "both", s.today()), between = try await shown(s, "between", s.today())
+        XCTAssertTrue(both.offered, "\(both.why)")
+        XCTAssertEqual(both.judged.measure?.lastChange.map { CleanupWords.ago($0, Date()) }, "20 days ago")
+        XCTAssertNotNil(changed(between), "somebody was there between the two: \(between.why)")
+    }
+
+    /// The dates reach the last change and nothing else.
+    func testEachOtherSourceKeepsItAsBefore() async throws {
+        let s = try Scene(tempDir()), sessions = Sessions()
+        try old(s, "one")
+        _ = try await trashed(s, "one/p1/.build", proof: s.today())
+        let free = try await shown(s, "one", s.today(sessions))
+        XCTAssertTrue(free.offered, "\(free.why)")
+
+        let program = CleanupOpen.used([.init(pid: 1, program: "cat", how: "file")], count: 1)
+        let open = try await shown(s, "one", s.today(sessions, open: program))
+        XCTAssertEqual(open.why, [.open(program)])
+        XCTAssertEqual(open.judged.measure?.passedOurs, true)
+
+        try s.put("one/new")
+        for p in ["one/new", "one"] { try s.set(p, Scene.ago(20)) }
+        let new = try await shown(s, "one", s.today(sessions))
+        XCTAssertEqual(new.why, [.found(.untracked(try XCTUnwrap(CleanupNames(["new"]))))])
+        try s.move("one/new", "bin/new")
+        try s.set("one", Scene.ago(20))
+
+        try s.set("one/file", Scene.ago(0))
+        let file = try await shown(s, "one", s.today(sessions))
+        XCTAssertNotNil(changed(file), "a newer file elsewhere: \(file.why)")
+        XCTAssertEqual(file.judged.measure?.passedOurs, false, "the date is not older because of ours")
+        try s.set("one/file", Scene.ago(20))
+
+        sessions.work(in: s.path("one"))
+        let session = try await shown(s, "one", s.today(sessions))
+        guard session.why.count == 1, case .session? = session.why.first else { return XCTFail("\(session.why)") }
+        XCTAssertEqual(session.judged.measure?.passedOurs, true)
+    }
+
+    func testARefusalOfGitWithTheDatesInUse() async throws {
+        let s = try Scene(tempDir())
+        try old(s, "one")
+        _ = try await trashed(s, "one/p1/.build", proof: s.today())
+        for (takes, want) in [(false, CleanupEnd.left("git ended with 128")), (true, .half("git ended with 128"))] {
+            let v = try await shown(s, "one", s.today())
+            XCTAssertTrue(v.offered, "\(v.why)")
+            let outcome = await CleanupRemover(proof: s.today(), record: s.log, trash: { _ in nil }, gitRemove: { _, _ in
+                if takes, (try? s.move("one/p1/Package.swift", "bin/taken")) == nil { return "the row failed" }
+                return "git ended with 128"
+            }).remove(shown: v, starts: [s.path("repo")])
+            XCTAssertEqual(outcome, .ended(want, noEnd: nil), "a file was taken: \(takes)")
+        }
+    }
+
+    // The rules, without a disk: a build folder went out of /Users/example/repo/p1, inode 7, one second after the start.
+    private func entry(_ around: CleanupRecord.Dates? = .init(file: 7, before: [longAgo, 5], after: [began + 1, 500]),
+                       path: String? = "/Users/example/repo/p1/.build", kind: String? = ".build", result: String? = "trashed") -> CleanupRecord.Entry {
+        let start = Date(timeIntervalSince1970: Double(began))
+        return .init(start: .init(step: .start, id: "a", time: start, path: path, kind: kind),
+                     end: .init(step: .end, id: "a", time: start.addingTimeInterval(2), result: result, around: around))
+    }
+
+    /// The seconds that folder counts with when lstat says `m` and `c`.
+    private func counted(_ all: [CleanupRecord.Entry], _ m: [Int] = [began + 1, 500], c: [Int]? = nil, file: UInt64 = 7,
+                         path: String = "/Users/example/repo/p1", now: Int = began + 100) -> Int {
+        var st = stat()
+        let c = c ?? m
+        guard m.count == 2, c.count == 2 else { XCTFail("no date"); return 0 }
+        st.st_ino = file
+        st.st_mtimespec = timespec(tv_sec: m[0], tv_nsec: m[1])
+        st.st_ctimespec = timespec(tv_sec: c[0], tv_nsec: c[1])
+        return CleanupRecord.Read(entries: all).ours(now: Date(timeIntervalSince1970: Double(now))).date(path, st)
+    }
+
+    func testOnlyAFolderThatFitsExactlyCountsWithTheOlderDate() {
+        let t = began, long = longAgo, e = [entry()]
+        XCTAssertEqual(counted(e), long)
+        XCTAssertEqual(counted([]), t + 1)
+        XCTAssertEqual(counted(e, [t + 1, 501]), t + 1, "somebody else, in the same second")
+        XCTAssertEqual(counted(e, c: [t + 1, 501]), t + 1, "the date was put back, in the same second")
+        XCTAssertEqual(counted(e, c: [t + 9, 500]), t + 1)
+        XCTAssertEqual(counted(e, file: 8), t + 1, "another folder")
+        XCTAssertEqual(counted(e, path: "/Users/example/repo/p2"), t + 1)
+        XCTAssertEqual(counted(e, path: "/Users/example/repo"), t + 1)
+        XCTAssertEqual(counted(e, path: "/Users/example/repo/p1/.build"), t + 1)
+        let one = "/Users/example/caf\u{E9}", two = "/Users/example/cafe\u{301}"
+        XCTAssertTrue(one == two, "the same text for String")
+        XCTAssertEqual(counted([entry(path: one + "/.build")], path: one), long)
+        XCTAssertEqual(counted([entry(path: one + "/.build")], path: two), t + 1, "other bytes")
+
+        let next = entry(.init(file: 7, before: [t + 1, 500], after: [t + 2, 0]))
+        for all in [[next] + e, e + [next]] { XCTAssertEqual(counted(all, [t + 2, 0]), long, "both are followed") }
+        let apart = entry(.init(file: 7, before: [t + 1, 501], after: [t + 2, 0]))
+        XCTAssertEqual(counted([apart] + e, [t + 2, 0]), t + 1, "somebody between the two")
+        let newer = entry(.init(file: 7, before: [long + 50, 0], after: [t + 1, 500]))
+        for all in [[newer] + e, e + [newer]] { XCTAssertEqual(counted(all), long + 50, "of two that say the same, the newer date") }
+    }
+
+    func testALineThatBreaksOneRuleChangesNothing() throws {
+        let t = began, long = longAgo, build = "/Users/example/repo/p1/.build"
+        var noEnd = entry()
+        noEnd.end = nil
+        for (what, e) in [("no end", noEnd), ("left", entry(result: "left")), ("no result", entry(result: nil)), ("no dates", entry(nil)),
+                          ("a work copy", entry(kind: "work copy")), ("no kind", entry(kind: nil)), ("no path", entry(path: nil)),
+                          ("no whole path", entry(path: String(build.dropFirst())))] {
+            XCTAssertEqual(counted([e]), t + 1, what)
+        }
+        func dates(_ before: [Int], _ after: [Int], _ m: [Int]? = nil, now: Int = t + 100) -> Int {
+            counted([entry(.init(file: 7, before: before, after: after))], m ?? after, now: now)
+        }
+        for bad in [[], [long], [long, 5, 5], [long, -1], [long, 1_000_000_000], [long, .max], [long, .min]] {
+            XCTAssertEqual(dates(bad, [t + 1, 500]), t + 1, "before \(bad)")
+        }
+        for bad in [[], [t + 1], [t + 1, 500, 500], [t + 1, -1], [t + 1, 1_000_000_000]] {
+            XCTAssertEqual(dates([long, 5], bad, bad.count == 2 ? bad : [t + 1, 500]), t + 1, "after \(bad)")
+        }
+        XCTAssertEqual(dates([t + 1, 500], [t + 1, 500]), t + 1, "not older")
+        XCTAssertEqual(dates([t + 2, 0], [t + 1, 500]), t + 1, "newer")
+        XCTAssertEqual(dates([long, 5], [.max, 0], now: .max), .max)
+        XCTAssertEqual(dates([.min, 0], [.min, 1]), .min)
+        // Within the start and the end, with a second to spare: the log has whole seconds.
+        XCTAssertEqual([dates([long, 5], [t - 1, 0]), dates([long, 5], [t + 3, 0])], [long, long])
+        XCTAssertEqual(dates([long, 5], [t - 2, 999_000_000]), t - 2, "before the start")
+        XCTAssertEqual(dates([long, 5], [t + 3, 1_000_000]), t + 3, "after the end")
+        XCTAssertEqual(dates([long, 5], [t + 1, 500], now: t + 1), t + 1, "ahead of the clock")
+
+        // As it stands in the file: numbers of any size, a second end, a line that was cut.
+        func line(_ id: String, _ around: String) -> String {
+            "{\"id\":\"\(id)\",\"kind\":\".build\",\"path\":\"\(build)\",\"step\":\"start\",\"time\":\"2027-01-15T08:00:00Z\"}\n"
+                + "{\"around\":\(around),\"id\":\"\(id)\",\"result\":\"trashed\",\"step\":\"end\",\"time\":\"2027-01-15T08:00:02Z\"}\n"
+        }
+        let good = "{\"after\":[\(t + 1),500],\"before\":[\(long),5],\"file\":7}"
+        XCTAssertEqual(counted(CleanupRecord.parse(Data(line("a", good).utf8)).entries), long)
+        let doubled = line("a", good) + (line("a", good.replacingOccurrences(of: "\(long)", with: "\(long + 9)")).split(separator: "\n").last ?? "")
+        XCTAssertEqual(counted(CleanupRecord.parse(Data(doubled.utf8)).entries), long, "the first end counts")
+        XCTAssertEqual(counted(CleanupRecord.parse(Data(line("a", good).dropLast(20).utf8)).entries), t + 1, "cut")
+        for odd in ["9223372036854775807", "-9223372036854775808", "99999999999999999999", "1e400", "0.5", "null", "\"7\"", "[]"] {
+            for whole in ["{\"after\":[\(odd),500],\"before\":[\(long),5],\"file\":7}", "{\"after\":[\(t + 1),\(odd)],\"before\":[\(long),5],\"file\":7}",
+                          "{\"after\":[\(t + 1),500],\"before\":[\(long),\(odd)],\"file\":7}", "{\"after\":[\(t + 1),500],\"before\":[\(long),5],\"file\":\(odd)}", odd] {
+                XCTAssertEqual(counted(CleanupRecord.parse(Data(line("a", whole).utf8)).entries), t + 1, whole)
+            }
+        }
+    }
+
+    func testOnlyFoldersCountWithTheOlderDate() async throws {
+        let s = try Scene(tempDir()), long = Scene.ago(20)
+        try s.put("m/file")
+        try s.put("m/sub/plain")
+        for p in ["m/file", "m/sub/plain", "m"] { try s.set(p, long) }
+        func measured(_ p: String) async throws -> CleanupFinder.Measure {
+            let d = try date(s, p), now = Date()
+            XCTAssertEqual(d.m, d.c, "nothing but the making of it")
+            let e = CleanupRecord.Entry(start: .init(step: .start, id: "a", time: now.addingTimeInterval(-60), path: s.path(p + "/.build"), kind: ".build"),
+                                        end: .init(step: .end, id: "a", time: now, result: "trashed", around: .init(file: d.file, before: long, after: d.m)))
+            return await CleanupFinder.measure(s.path("m"), ours: CleanupRecord.Read(entries: [e]).ours(now: now))
+        }
+        let folder = try await measured("m/sub")
+        XCTAssertEqual(folder.lastChange, long.first.map { Date(timeIntervalSince1970: Double($0)) })
+        XCTAssertTrue(folder.passedOurs)
+        // The other way about: the folder is old and the file is the newest.
+        try s.set("m/sub", long)
+        try s.put("m/new")
+        try s.set("m", long)
+        let new = try await measured("m/new"), own = try date(s, "m/new").m
+        XCTAssertEqual(new.lastChange, own.first.map { Date(timeIntervalSince1970: Double($0)) }, "a file has the date it has")
+        XCTAssertFalse(new.passedOurs)
     }
 
     // MARK: git's word and the disk

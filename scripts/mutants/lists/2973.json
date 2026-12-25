@@ -3,7 +3,7 @@
   "filter": "CleanupRemoverTests/(testAFileWrittenDuringTheSecondLookKeepsIt|testANewFileAloneIsNotHalf)",
   "mutants": [
     {"name": "w1_no_second_walk", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
-     "old": "let last = await CleanupFinder.measure(v.item.path), quiet =", "new": "let last = v.judged.measure, quiet =",
+     "old": "let last = await CleanupFinder.measure(v.item.path, ours: v.judged.ours), quiet =", "new": "let last = v.judged.measure, quiet =",
      "expect": "killed", "filter": "CleanupRemoverTests/testAFileWrittenDuringTheSecondLookKeepsIt", "note": "an ignored file written during the look at the programs would go; the act there is a counter"},
     {"name": "w2_the_second_walk_does_not_count", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
      "old": "guard last == v.judged.measure else {", "new": "guard last == last else {",

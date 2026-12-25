@@ -439,6 +439,8 @@ struct CleanupProof: Sendable {
     var dch = CleanupDch()
     var open: any CleanupOpenFolders = CleanupPrograms()
     var now: @Sendable () -> Date = { Date() }
+    /// #2977: the dates of our own changes, out of the log. A log that cannot be read has none, nor has a test process.
+    var ours: @Sendable (_ now: Date) -> CleanupOurs = { CleanupRecord.standard.read().ours(now: $0) }
 
     /// Everything the start folders lead to, asked about once.
     func look(_ starts: [String]) async -> CleanupLooked {
@@ -477,6 +479,7 @@ struct CleanupProof: Sendable {
     private func prove(_ items: [CleanupItem], _ used: [String: CleanupUse.Answer]) async -> [CleanupVerdict] {
         let clear = items.filter(\.keptSoFar.isEmpty).map(\.path)
         let opened = clear.isEmpty || Task.isCancelled ? CleanupOpened() : await open.look(for: clear)
+        let ours = clear.isEmpty ? CleanupOurs() : self.ours(now())   // read once for all of them
         var all: [CleanupVerdict] = []
         for item in items {
             let asked = item.keptSoFar.isEmpty ? Self.folders(of: item) ?? [] : []
@@ -484,7 +487,7 @@ struct CleanupProof: Sendable {
             // The first is the item itself; only a build folder has a second, the repository around it.
             let use = answers.first.map { first in answers.dropFirst().reduce(first) { $0.and($1.aroundABuildFolder) } } ?? .no(.notAsked)
             let lost = await self.lost(item)
-            let judged = await CleanupFinder.judge(item)   // the walk, so the last change is the last thing read
+            let judged = await CleanupFinder.judge(item, ours: ours)   // the walk, so the last change is the last thing read
             all.append(CleanupVerdict(judged, use,
                                       opened.answers[item.path] ?? .cannotTell("no answer about open files"),
                                       CleanupQuiet.of(judged.measure, now: now()), lost, passedOver: opened.passedOver))

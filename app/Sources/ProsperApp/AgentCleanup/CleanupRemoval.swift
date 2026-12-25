@@ -20,8 +20,16 @@ struct CleanupQuestion: Equatable, Identifiable, Sendable {
 
 enum CleanupRemoval: Equatable, Sendable {
     case nothing, asking(CleanupQuestion)
-    /// `canStop`: the engine has not said yet that it begins to write. One that ends then can still be too late.
-    case running(row: String, since: Date, canStop: Bool)
+    case running(row: String, since: Date, stop: Stop)
+
+    enum Stop: Equatable, Sendable {
+        /// The engine has not said yet that it begins to write. A stop can still be too late.
+        case can
+        /// The person asked for it, and the engine has not answered.
+        case asked
+        /// The engine writes and runs to its end.
+        case tooLate
+    }
 
     /// The row it is about.
     var row: String? {

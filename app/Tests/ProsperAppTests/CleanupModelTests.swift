@@ -407,8 +407,10 @@ final class CleanupModelTests: XCTestCase {
         let words = all + [CleanupWords.unseen, CleanupWords.noHistory, CleanupWords.needsDch("1.303.1")]
         for text in words {
             XCTAssertTrue(text.hasSuffix("."), text)
-            for no in ["safe", "worktree", "remove", "delete", "trash"] { XCTAssertFalse(text.lowercased().contains(no), text) }
+            let way = text == CleanupWords.kept(.holdsItem("api"))   // #2985: this one says what to do, and names the place
+            for no in ["safe", "worktree", "remove", "delete"] + (way ? [] : ["trash"]) { XCTAssertFalse(text.lowercased().contains(no), text) }
         }
+        XCTAssertEqual(CleanupWords.kept(.holdsItem("/a/.build")), "A build folder is still inside it: /a/.build. When Prosper has moved that to the Trash, look again: as a rule that move does not count as a change.")
     }
 
     func testNoTextHoldsAnUnseenCharacter() throws {

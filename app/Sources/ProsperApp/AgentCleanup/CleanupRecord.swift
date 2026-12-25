@@ -159,3 +159,61 @@ struct CleanupRecord: Sendable {
         return "'" + name.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }
+
+/// #2977: the folders that a build folder of ours went out of, with their dates before and after. `CleanupRecord.Read.ours`
+/// makes it. Whatever does not fit exactly means only that the folder counts with the date it has.
+struct CleanupOurs: Equatable, Sendable {
+    struct Time: Comparable, Sendable {
+        let s: Int, ns: Int
+
+        init(_ t: timespec) { s = t.tv_sec; ns = t.tv_nsec }
+        /// nil: that is no date. The numbers come from a file.
+        init?(_ t: [Int]) {
+            guard t.count == 2, let s = t.first, let ns = t.last, (0..<1_000_000_000).contains(ns) else { return nil }
+            self.s = s
+            self.ns = ns
+        }
+        static func < (a: Time, b: Time) -> Bool { (a.s, a.ns) < (b.s, b.ns) }
+        /// Not exact, for the comparison with a clock.
+        var date: Date { Date(timeIntervalSince1970: Double(s) + Double(ns) / 1e9) }
+    }
+
+    struct Pair: Equatable, Sendable {
+        let path: [UInt8]
+        /// Always the older one, so whoever goes from pair to pair comes to an end.
+        let before: Time, after: Time
+    }
+
+    /// By the inode of the folder.
+    fileprivate(set) var pairs: [UInt64: [Pair]] = [:]
+
+    /// The seconds of the date a folder counts with. `st`: as lstat has it. It is the one before our own move only while
+    /// nothing at all happened to the folder since: a date that was put back leaves another ctime.
+    func date(_ path: UnsafePointer<CChar>, _ st: stat) -> Int {
+        var t = Time(st.st_mtimespec)
+        guard let all = pairs[st.st_ino], t == Time(st.st_ctimespec) else { return t.s }
+        let bytes = UnsafeRawBufferPointer(start: path, count: strlen(path))
+        let here = all.filter { $0.path.elementsEqual(bytes) }
+        // A second build folder went after the first: its "before" is the "after" of the first.
+        while let older = here.filter({ $0.after == t }).map(\.before).max() { t = older }
+        return t.s
+    }
+}
+
+extension CleanupRecord.Read {
+    /// The pairs of dates that can be believed. `now`: a date ahead of it is none of ours.
+    func ours(now: Date) -> CleanupOurs {
+        var ours = CleanupOurs()
+        for e in entries {
+            guard let end = e.end, end.result == "trashed", let around = end.around,
+                  CleanupBuild(rawValue: e.start.kind ?? "") != nil,
+                  let path = e.start.path, path.hasPrefix("/"), let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")),
+                  let before = CleanupOurs.Time(around.before), let after = CleanupOurs.Time(around.after), before < after,
+                  after.date <= now else { continue }
+            // The log has whole seconds.
+            guard after.date >= e.start.time.addingTimeInterval(-1), after.date <= end.time.addingTimeInterval(1) else { continue }
+            ours.pairs[around.file, default: []].append(.init(path: Array(path.utf8[..<slash]), before: before, after: after))
+        }
+        return ours
+    }
+}
