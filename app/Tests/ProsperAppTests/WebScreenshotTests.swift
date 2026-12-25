@@ -221,7 +221,11 @@ private struct Dots {
         let image = try await plain.takeSnapshot(configuration: nil)
         let d = try Dots(XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
         XCTAssertGreaterThan(d.count(.cyan), 0, "the picture has the page")
-        return d.count(.green) > 0
+        if d.count(.green) > 0 { return true }
+        // Missing in WebKit's picture, or never drawn on this machine?
+        let own = try await plain.evaluateJavaScript("[...c.getContext('2d').getImageData(10,10,1,1).data].join()")
+        print("web.screenshot a dot of the canvas itself: \(own ?? "nothing")")
+        return false
     }
 
     // MARK: the picture
