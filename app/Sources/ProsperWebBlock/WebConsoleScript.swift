@@ -42,7 +42,7 @@ enum WebConsoleScript {
       const type = get(Node, 'nodeType'), nodeName = get(Node, 'nodeName'), base = get(Node, 'baseURI'), local = get(Element, 'localName'), attribute = Element.prototype.getAttribute;
       const origin = get(U, 'origin'), path = get(U, 'pathname'), target = get(E, 'target');
       const thrown = get(ErrorEvent, 'error'), message = get(ErrorEvent, 'message'), file = get(ErrorEvent, 'filename'), line = get(ErrorEvent, 'lineno'), column = get(ErrorEvent, 'colno');
-      const reason = get(PromiseRejectionEvent, 'reason');
+      const reason = get(PromiseRejectionEvent, 'reason'), domName = get(DOMException, 'name'), domMessage = get(DOMException, 'message');
       const plainProto = O.prototype, errorProto = Error.prototype;
       const MOST = 500, LONG = 2049, MEMBERS = 20, FAILED = '[could not be read]';
 
@@ -50,9 +50,17 @@ enum WebConsoleScript {
       const cut = (s, to = LONG) => s.length > to ? call(slice, s, [0, to]) : s;
       const nameOf = v => { const d = own(v, 'name'); return d && call(has, d, ['value']) && typeof d.value === 'string' ? cut(d.value, 100) : ''; };
       const isError = v => { if (call(isUp, errorProto, [v])) return true; const d = own(v, 'stack'); return !!d && call(has, d, ['value']) && typeof d.value === 'string'; };
-      const word = (v, name) => { const s = v[name]; return typeof s === 'string' ? cut(s) : ''; };
+      // What the page's own error class computes is left out. The browser's own DOMException has getters too, but those are not the page's code.
+      const word = (v, name) => {
+        for (let o = v, i = 0; o !== null && i < 10; i++, o = up(o)) {
+          const d = own(o, name);
+          if (d) return call(has, d, ['value']) && typeof d.value === 'string' ? cut(d.value) : '';
+        }
+        return '';
+      };
+      const native = (v, f) => { try { return cut(call(f, v, [])); } catch { return ''; } };
       const error = (v, isInner) => {
-        const name = word(v, 'name') || 'Error', text = word(v, 'message'), stack = isInner ? '' : word(v, 'stack');
+        const name = native(v, domName) || word(v, 'name') || 'Error', text = native(v, domMessage) || word(v, 'message'), stack = isInner ? '' : word(v, 'stack');
         return name + (text && ': ') + text + (stack && '\n') + stack;
       };
       const node = v => {

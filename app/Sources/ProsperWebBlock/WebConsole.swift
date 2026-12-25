@@ -3,7 +3,7 @@ import ProsperControl
 import ProsperEngineKernel
 import WebKit
 
-/// #2968: one line of a page's console, or the same line several times right after itself.
+/// #2968: one line of a page's console, or the same line several times right after itself. `text` is as the page sent it.
 struct WebConsoleLine: Equatable {
     enum Level: String { case error, warn, info, log, debug, uncaught }
     let n: Int, level: Level, text: String
@@ -22,8 +22,16 @@ struct WebConsoleLine: Equatable {
 ///
 /// A new document holds its first lines until it has a number. They count only when nothing of the above happened
 /// since the app let the document's reply in (`replyComes`), which is before any of its code ran.
+///
+/// A Command key can be the app's, so it takes the page only once the page used it, and the page can write a line before our
+/// side hears of that. So from the word that such a key came (before any handler of the page) to the word whether the
+/// page used it, what comes is put aside: it goes in after the last of these keys, unless the page was taken by then. An answer
+/// meanwhile is as if it had not come. A word that never comes, because the frame removed itself, counts after a second as a
+/// change of the turn.
 @MainActor final class WebConsole {
     nonisolated static let most = 500, textMost = 2 * 1024, answerMost = 64 * 1024
+    /// What one answer cleans at most, in UTF-16.
+    nonisolated static let cleanMost = 64 * 1024
     /// A bundle, in UTF-16: `most` lines, each with its text and its numbers.
     nonisolated static let bundleMost = most * (textMost + 100)
 
@@ -42,12 +50,15 @@ struct WebConsoleLine: Equatable {
     var view: @MainActor () -> WebBlockView? = { nil }
     /// Bundles that came, kept or not; for the tests.
     private(set) var came = 0
+    /// Lines cleaned for an answer; for the tests.
+    private(set) var cleaned = 0
 
     // MARK: whose lines
 
     /// The page is somebody else's from now on.
     func turns(keeps: Bool = false) {
         turn += 1
+        aside = []
         view()?.evaluateJavaScript("globalThis.consoleLines?.set(\(isFree() ? turn : 0), \(keeps))", in: nil, in: WebPageNews.world) { _ in }
     }
 
@@ -63,12 +74,14 @@ struct WebConsoleLine: Equatable {
 
     func committed() {
         clear()
+        commandsEnd()   // the keys were the older document's
         isBetween = true
     }
 
     /// The main frame's document started, or came back from the history.
     func began(_ origin: WKSecurityOrigin) {
         clear()
+        commandsEnd()
         (site, isBetween) = (Self.site(origin), false)
         turns(keeps: vouched == turn)
     }
@@ -77,7 +90,7 @@ struct WebConsoleLine: Equatable {
     func ended() { committed() }
 
     private func clear() {
-        lines = []
+        (lines, aside) = ([], [])
         first = next
     }
 
@@ -94,12 +107,29 @@ struct WebConsoleLine: Equatable {
         came += 1
         guard isOurs, !isBetween, isFree(), let parts = body as? [Any], parts.count == 3, parts[0] as? Int == turn,
               let after = parts[1] as? Double, after.isFinite, let text = parts[2] as? String, let bundle = Self.parsed(text) else { return }
-        next += bundle.dropped
-        for (i, new) in bundle.lines.enumerated() {
-            if i > 0 || bundle.dropped == 0, let last = lines.last, last.n >= untold, last.level == new.level, last.text == new.text {
+        let all = bundle.lines.enumerated().map { i, new in
+            Came(lost: i == 0 ? bundle.dropped : 0, level: new.level, text: new.text, at: max(0, new.at + after / 1000), count: new.count)
+        }
+        if commands == 0 { return goIn(all) }
+        aside += all
+        let over = aside.count - Self.most
+        guard over > 0 else { return }
+        let lost = aside[..<over].reduce(0) { $0 + $1.lost + 1 }
+        aside.removeFirst(over)
+        aside[0].lost += lost
+    }
+
+    /// A line without its number. `lost`: how many before it no longer fit.
+    private struct Came { var lost: Int; let level: WebConsoleLine.Level, text: String, at: Double, count: Int }
+
+    private func goIn(_ all: [Came]) {
+        for new in all {
+            next += new.lost
+            // As NSString: letter for letter, at the cost of a comparison of memory.
+            if new.lost == 0, let last = lines.last, last.n >= untold, last.level == new.level, (last.text as NSString).isEqual(to: new.text) {
                 lines[lines.count - 1].count = min(last.count + new.count, Self.countMost)
             } else {
-                lines.append(WebConsoleLine(n: next, level: new.level, text: new.text, at: max(0, new.at + after / 1000), count: new.count))
+                lines.append(WebConsoleLine(n: next, level: new.level, text: new.text, at: new.at, count: new.count))
                 next += 1
             }
         }
@@ -107,6 +137,53 @@ struct WebConsoleLine: Equatable {
     }
 
     nonisolated static let countMost = 1_000_000_000
+
+    // MARK: a Command key of which nobody knows yet whether the page uses it
+
+    private var aside: [Came] = []
+    /// Keys whose second word has not come.
+    private var commands = 0
+    /// One for each start of the second and for its end: what an earlier one asked the page counts no more.
+    private var commandRound = 0
+    private var commandClock: Task<Void, Never>?
+    /// The second; the tests hold or end it here.
+    var commandWait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
+
+    /// The page gets such a key now, in whatever frame.
+    func commandCame() {
+        commands += 1
+        commandRound += 1
+        commandClock?.cancel()
+        let wait = commandWait, round = commandRound
+        commandClock = Task { [weak self] in
+            await wait()
+            if !Task.isCancelled { self?.commandIsLost(round) }
+        }
+    }
+
+    /// The page used the key or did not; when it did, the page was taken just before and nothing is aside any more.
+    func commandEnded() {
+        if commands == 1 { commandsEnd() }
+        commands = max(0, commands - 1)
+    }
+
+    private func commandsEnd() {
+        (commands, commandRound) = (0, commandRound + 1)
+        commandClock?.cancel()
+        let all = aside
+        aside = []
+        goIn(all)
+    }
+
+    /// The frame is gone, or the page hangs in its handler. In doubt left out. What comes from now on stays aside until the page
+    /// answers: a page that hung says its word before that, since its timer is the older one.
+    private func commandIsLost(_ round: Int) {
+        turns()
+        guard let view = view() else { return commandsEnd() }
+        view.callAsyncJavaScript("await new Promise(done => setTimeout(done))", arguments: [:], in: nil, in: WebPageNews.world) { [weak self] _ in
+            if let self, commandRound == round { commandsEnd() }
+        }
+    }
 
     /// `dropped:` and then for each line `level count at length:text`, the length in UTF-16. nil: anything else, and nothing of it is kept.
     nonisolated static func parsed(_ body: String) -> (dropped: Int, lines: [(level: WebConsoleLine.Level, count: Int, at: Double, text: String)])? {
@@ -126,14 +203,17 @@ struct WebConsoleLine: Equatable {
                   let level = WebConsoleLine.Level(rawValue: String(parts[0])), let count = Int(parts[1]), count > 0,
                   let at = Double(parts[2]), (0...1e9).contains(at),
                   let length = Int(parts[3]), (0...textMost + 1).contains(length), length <= all.length - place else { return nil }
-            lines.append((level, min(count, countMost), at, shown(all.substring(with: NSRange(location: place, length: length)))))
+            lines.append((level, min(count, countMost), at, all.substring(with: NSRange(location: place, length: length))))
             place += length
         }
         return (dropped, lines)
     }
 
     /// Without what cannot be seen, as in a snapshot, but with its line breaks; at most 2 KB, and "…" at the end when it was cut.
-    private nonisolated static func shown(_ text: String) -> String {
+    /// Slow with letters outside ASCII (500 long lines: 0.3 s), so only for what an answer tells.
+    private func shown(_ text: String) -> String {
+        cleaned += 1
+        let textMost = Self.textMost
         var work = OutsideText.Work()
         let clean = OutsideText.clean(text.replacing("\t", with: " "), newlines: true, work: &work)
         guard text.utf16.count > textMost || clean.utf8.count > textMost else { return clean }
@@ -174,12 +254,16 @@ struct WebConsoleLine: Equatable {
     func answer(since: Int?, errors: Bool) -> [String: ControlJSON] {
         let from = max(since ?? first, first)
         let asked = lines.filter { $0.n >= from && (!errors || $0.level == .error || $0.level == .uncaught) }
-        var size = 0, told: [ControlJSON] = []
+        var size = 0, read = 0, told: [ControlJSON] = []
         for line in asked.reversed() {
+            // Also when nothing is left of the lines: cleaning is the cost.
+            read += line.text.utf16.count
+            if read > Self.cleanMost { break }
+            let text = shown(line.text)
             // As JSON: some signs take two, and about 80 for the names and numbers.
-            size += line.text.utf8.reduce(80) { $0 + ([0x0A, 0x22, 0x2F, 0x5C].contains($1) ? 2 : 1) }
+            size += text.utf8.reduce(80) { $0 + ([0x0A, 0x22, 0x2F, 0x5C].contains($1) ? 2 : 1) }
             if size > Self.answerMost - 512 { break }
-            told.append(.object(["n": .number(Double(line.n)), "level": .string(line.level.rawValue), "text": .string(line.text),
+            told.append(.object(["n": .number(Double(line.n)), "level": .string(line.level.rawValue), "text": .string(text),
                                  "at": .number((line.at * 1000).rounded() / 1000), "count": .number(Double(line.count))]))
         }
         untold = next

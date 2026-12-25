@@ -139,13 +139,15 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         window.addEventListener('compositionstart', e => { if (e.isTrusted) tell('composing'); }, true);
         window.addEventListener('compositionend', e => { if (e.isTrusted) tell('composed'); }, true);
         window.addEventListener('keyup', e => { if (e.isTrusted) tell('keyup'); }, true);
-        for (const name of ['paste', 'drop', 'cut']) window.addEventListener(name, e => { if (e.isTrusted) tell('used'); }, true);
+        for (const name of ['paste', 'drop', 'cut']) window.addEventListener(name, e => { if (e.isTrusted) tell('edited'); }, true);
         let command = false;   // during a Command key, such as Command-Delete, whose edit comes in the same turn
-        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType))) tell('used'); }, true);
+        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType))) tell('edited'); }, true);
         window.addEventListener('keydown', e => {
           if (!e.isTrusted) return;
           command = e.metaKey;
-          if (command) setTimeout(() => { command = false; if (e.defaultPrevented) tell('used'); });
+          if (!command) return;
+          tell('command');   // before any handler of the page; always one more word follows
+          setTimeout(() => { command = false; tell(e.defaultPrevented ? 'used' : 'unused'); });
         }, true);
         const chosen = () => {
           const page = getSelection();
@@ -186,9 +188,12 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
             input.documentChanged()
             console?.began(message.frameInfo.securityOrigin)
         case "composing": input.composition(true)
-        case "used":
+        case "command": console?.commandCame()
+        case "unused": console?.commandEnded()
+        case let name? where name == "used" || name == "edited":
             input.personDid()
             input.takesOver()
+            if name == "used" { console?.commandEnded() }   // after the page was taken
         case "pressed": input.pressSeen()
         case "selected":
             input.answered("mouseup")

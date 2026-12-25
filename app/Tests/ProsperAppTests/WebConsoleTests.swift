@@ -17,6 +17,12 @@ import XCTest
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) { origin = message.frameInfo.securityOrigin }
 }
 
+/// The second after a Command key, until the row ends it.
+@MainActor private final class Gate {
+    var isOpen = false
+    func opens() async { while !isOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) } }
+}
+
 private struct Entry: Equatable {
     var n = 0, level = "", text = "", at = -1.0, count = 0
 }
@@ -56,6 +62,12 @@ private struct Entry: Equatable {
         input.guards.remove = { _ in }
         input.buttons = { 0 }
         input.now = { ContinuousClock.now + .seconds(60) }
+    }
+
+    /// A Command key, straight to the view.
+    func key(_ text: String, _ code: UInt16, _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
     }
 
     /// A button of the person that the page itself never gets.
@@ -400,6 +412,303 @@ private extension ControlReply {
         XCTAssertEqual(again, [])
     }
 
+    // MARK: a Command key of the person, which takes the page only after the page used it
+
+    /// Zoom, find and copy go back to the app when the page did not use them; here to no menu.
+    private func withoutMenu() {
+        let app = NSApplication.shared, menu = app.mainMenu
+        app.mainMenu = nil
+        addTeardownBlock { @MainActor in app.mainMenu = menu }
+    }
+
+    private func isTaken(_ r: ConsoleRig) -> Bool { r.commands.owners[r.id]?.taking.isOn == true }
+
+    /// The first line is told, and the next one goes out at once.
+    private func ready(_ r: ConsoleRig, line: UInt = #line) async throws {
+        let texts = try await r.texts()
+        XCTAssertEqual(texts, ["before"], line: line)
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    private func assertOnlyBefore(_ r: ConsoleRig, _ note: String, line: UInt = #line) async throws {
+        let reply = try await r.send("web.console")
+        XCTAssertEqual(reply.entries(line: line).map(\.text), ["before"], note, line: line)
+        XCTAssertEqual(reply.number("next"), 2, note, line: line)
+        XCTAssertEqual(reply.number("dropped"), 0, note, line: line)
+        XCTAssertEqual(reply["truncated"], .bool(false), note, line: line)
+    }
+
+    func testWhatThePageWritesInTheHandlerOfTheirCommandKeyIsNeverTold() async throws {
+        let r = try await rig("""
+        console.log('before');
+        addEventListener('keydown', e => {
+          if (!e.metaKey || e.key !== 'k') return;
+          e.preventDefault();
+          console.log('at once'); f.contentWindow.say('in the frame'); Promise.resolve().then(() => console.log('a moment later'));
+          const end = Date.now() + 1500; while (Date.now() < end);
+        });
+        """, "<iframe id=f src=/inner></iframe>")
+        r.site.page("/inner", Self.page("window.say = text => console.log(text)"))
+        _ = try await r.send("web.reload")
+        let view = try r.view(), console = try r.console()
+        console.commandWait = { try? await Task.sleep(for: .seconds(30)) }
+        let isThere = await until { await self.js(view, "typeof f.contentWindow.say") == "function" }
+        XCTAssertTrue(isThere)
+        let first = try await r.send("web.console"), next = first.number("next"), dropped = first.number("dropped")
+        XCTAssertEqual(first.entries().map(\.text), ["before"])
+        try await Task.sleep(for: .milliseconds(150))
+        let came = console.came
+        view.keyDown(with: try r.key("k", 40))
+        let isAside = await until { console.came >= came + 2 }
+        XCTAssertTrue(isAside)
+        let meanwhile = try await r.send("web.console")
+        XCTAssertFalse(isTaken(r), "the page is still in its handler")
+        XCTAssertEqual(meanwhile.entries().map(\.text), ["before"])
+        XCTAssertEqual(meanwhile.number("next"), next, "an answer shows nothing of what is aside")
+        XCTAssertEqual(meanwhile.number("dropped"), dropped)
+        let taken = await until { self.isTaken(r) }
+        XCTAssertTrue(taken)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        let back = try await r.send("web.console")
+        XCTAssertEqual(back.entries().map(\.text), ["before"])
+        XCTAssertEqual(back.number("next"), next)
+        XCTAssertEqual(back.number("dropped"), dropped)
+        _ = await js(view, "console.log('after')")
+        await settle()
+        let after = try await r.entries()
+        XCTAssertEqual(after.map(\.text), ["before", "after"])
+        XCTAssertEqual(after.last?.n, next)
+    }
+
+    /// The person's, then one of the agent: both leave the page free.
+    func testTheLinesOfACommandKeyThatThePageDoesNotUseAreTold() async throws {
+        withoutMenu()
+        let r = try await rig("""
+        console.log('before');
+        addEventListener('keydown', e => {
+          if (!e.metaKey) return;
+          console.log(e.key + ' one'); console.warn(e.key + ' two'); Promise.resolve().then(() => console.log(e.key + ' three'));
+        });
+        """), view = try r.view()
+        try await ready(r)
+        view.keyDown(with: try r.key("j", 38))
+        var all: [String] = []
+        let persons = await until { all = (try? await r.texts()) ?? []; return all.count >= 4 }
+        XCTAssertTrue(persons)
+        XCTAssertEqual(all, ["before", "j one", "j two", "j three"])
+        XCTAssertFalse(isTaken(r))
+
+        let down = try r.key("u", 32), up = try r.key("u", 32, .keyUp), guards = view.input.guards
+        guards.arm(view)
+        guards.sent.append(.init(down: down, up: up))
+        view.keyDown(with: down)
+        view.keyUp(with: up)
+        let agents = await until { all = (try? await r.texts()) ?? []; return all.count >= 7 }
+        XCTAssertTrue(agents)
+        XCTAssertEqual(all.dropFirst(4), ["u one", "u two", "u three"])
+        XCTAssertFalse(isTaken(r))
+    }
+
+    func testNothingGoesInBeforeTheLastOfTheirKeysIsKnown() async throws {
+        withoutMenu()
+        let r = try await rig("""
+        console.log('before');
+        addEventListener('keydown', e => { if (e.key === 'k') e.preventDefault(); if (e.metaKey) console.log('key ' + e.key); });
+        """), view = try r.view(), console = try r.console()
+        try await ready(r)
+        console.commandWait = { try? await Task.sleep(for: .seconds(30)) }
+        console.commandCame()
+        console.takes(bundle(console.turn, 0.0, "0:log 1 1 5:first"), isOurs: true)
+        console.commandCame()
+        console.commandEnded()   // the first was not used
+        console.takes(bundle(console.turn, 0.0, "0:log 1 1 6:second"), isOurs: true)
+        try await assertOnlyBefore(r, "one key is still out")
+        try r.takes()
+        console.commandEnded()
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        try await assertOnlyBefore(r, "the second was used")
+        console.commandEnded()   // a word too many
+        console.commandCame()
+        console.takes(bundle(console.turn, 0.0, "0:log 1 1 5:third"), isOurs: true)
+        try await assertOnlyBefore(r, "a word too many lets nothing in")
+        console.commandEnded()
+        let third = try await r.texts()
+        XCTAssertEqual(third, ["before", "third"])
+
+        view.keyDown(with: try r.key("j", 38))
+        view.keyDown(with: try r.key("k", 40))
+        let taken = await until { self.isTaken(r) }
+        XCTAssertTrue(taken)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        await settle()
+        let texts = try await r.texts()
+        XCTAssertFalse(texts.contains("key k"), "\(texts)")
+    }
+
+    func testAFrameThatRemovesItselfInItsHandler() async throws {
+        withoutMenu()
+        let r = try await rig("console.log('before'); window.say = text => console.log(text)", "<iframe id=f src=/inner></iframe>")
+        r.site.page("/inner", Self.page("addEventListener('keydown', e => { e.preventDefault(); parent.say('gone'); parent.f.remove(); })", "<input id=i>"))
+        _ = try await r.send("web.reload")
+        let view = try r.view(), console = try r.console()
+        let gate = Gate()
+        console.commandWait = { await gate.opens() }
+        let isThere = await until { await self.js(view, "f.contentDocument.getElementById('i') ? (f.contentWindow.focus(), f.contentDocument.getElementById('i').focus(), document.activeElement === f) : false") == "true" }
+        XCTAssertTrue(isThere)
+        let next = try await r.send("web.console").number("next")
+        try await Task.sleep(for: .milliseconds(150))
+        let came = console.came, turn = console.turn
+        view.keyDown(with: try r.key("k", 40))
+        let isAside = await until { console.came > came }
+        XCTAssertTrue(isAside)
+        await settle()
+        let meanwhile = try await r.send("web.console")
+        XCTAssertEqual(meanwhile.entries().map(\.text), ["before"], "no word came")
+        XCTAssertEqual(meanwhile.number("next"), next)
+        XCTAssertEqual(console.turn, turn)
+        gate.isOpen = true
+        let isNew = await until { console.turn > turn }
+        XCTAssertTrue(isNew)
+        XCTAssertFalse(isTaken(r))
+        _ = await js(view, "console.log('after')")
+        let isAfter = await until { ((try? await r.texts()) ?? []).count > 1 }
+        XCTAssertTrue(isAfter)
+        let all = try await r.entries()
+        XCTAssertEqual(all.map(\.text), ["before", "after"])
+        XCTAssertEqual(all.last?.n, next)
+    }
+
+    /// Its word comes after the limit, and after a line that already has the new number.
+    func testAPageThatHangsInItsHandlerForLonger() async throws {
+        let r = try await rig("""
+        console.log('before');
+        const pipe = new MessageChannel(); pipe.port1.onmessage = () => { console.log('late'); };
+        addEventListener('keydown', e => {
+          e.preventDefault(); console.log('at once'); pipe.port2.postMessage(0);
+          const end = Date.now() + 1500; while (Date.now() < end);
+          console.log('at the end');
+        });
+        """), view = try r.view(), console = try r.console()
+        try await ready(r)
+        let gate = Gate()
+        console.commandWait = { await gate.opens() }
+        let came = console.came, turn = console.turn
+        view.keyDown(with: try r.key("k", 40))
+        let isAside = await until { console.came > came }
+        XCTAssertTrue(isAside)
+        gate.isOpen = true
+        let isNew = await until { console.turn > turn }
+        XCTAssertTrue(isNew)
+        XCTAssertFalse(isTaken(r), "still in the handler")
+        let taken = await until { self.isTaken(r) }
+        XCTAssertTrue(taken)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        await settle()
+        try await assertOnlyBefore(r, "none of the three")
+    }
+
+    func testAnotherDocumentAndTheEndOfSharingDropWhatIsAside() async throws {
+        let r = try await rig("console.log('own')", opens: false)
+        let answer = await r.commands.openForPerson(beside: "api", address: r.server.url("/one"))
+        r.id = r.host.placed.last ?? "w-none"
+        XCTAssertEqual(answer, .loaded(r.id))
+        r.commands.setShared(true, for: r.id)
+        let console = try r.console()
+        console.commandWait = { try? await Task.sleep(for: .seconds(30)) }
+        func putsAside() { console.takes(bundle(console.turn, 0.0, "0:log 1 1 5:aside"), isOurs: true) }
+        console.commandCame()
+        putsAside()
+        r.commands.setShared(false, for: r.id)
+        r.commands.setShared(true, for: r.id)
+        console.commandEnded()
+        let shared = try await r.texts()
+        XCTAssertEqual(shared, [])
+
+        console.commandCame()
+        putsAside()
+        let open = try await r.send("web.open", ["url": r.server.url("/two")])
+        XCTAssertEqual(open["state"], .string("loaded"))
+        let two = try await r.texts()
+        XCTAssertEqual(two, ["two"], "the key was the older page's, so nothing waits for it")
+        console.commandEnded()
+        let late = try await r.texts()
+        XCTAssertEqual(late, ["two"])
+
+        console.commandCame()
+        putsAside()
+        r.blocks.close(r.id)
+        console.commandEnded()
+        XCTAssertEqual(console.lines, [])
+    }
+
+    func testNoMoreThan500LinesAreAside() async throws {
+        let r = try await rig("console.log('before')"), console = try r.console()
+        try await ready(r)
+        console.commandWait = { try? await Task.sleep(for: .seconds(30)) }
+        console.commandCame()
+        for name in ["a", "b"] {
+            console.takes(bundle(console.turn, 0.0, "0:" + (0..<400).map { "log 1 1 4:\(name)\($0 + 100)" }.joined()), isOurs: true)
+        }
+        try await assertOnlyBefore(r, "aside")
+        console.commandEnded()
+        let reply = try await r.send("web.console", ["since": 1]), texts = reply.entries().map(\.text)
+        XCTAssertEqual(texts, (300..<400).map { "a\($0 + 100)" } + (0..<400).map { "b\($0 + 100)" })
+        XCTAssertEqual(reply.number("next"), 802)
+        XCTAssertEqual(reply.number("dropped"), 301)
+    }
+
+    // MARK: what a line costs
+
+    func testOnlyWhatAnAnswerTellsIsCleanedAndOnlySoMuch() async throws {
+        let r = try await rig(), console = try r.console()
+        // Nothing is left of them, and no two are the same.
+        let unseen = "0:" + (0..<500).map { "log 1 1 \(1500 + $0):" + String(repeating: "\u{200B}", count: 1500 + $0) }.joined()
+        for _ in 0..<3 { console.takes(bundle(console.turn, 0.0, unseen), isOurs: true) }
+        XCTAssertEqual(console.lines.count, 500)
+        XCTAssertEqual(console.lines.last?.text.utf16.count, 1999, "kept as it came")
+        XCTAssertEqual(console.cleaned, 0)
+        let reply = try await r.send("web.console"), all = reply.entries()
+        XCTAssertEqual(console.cleaned, 33, "1999 + 1998 + ... up to 64 K")
+        XCTAssertEqual(all.map(\.text), Array(repeating: "", count: 33))
+        XCTAssertEqual(all.last?.n, 1500)
+        XCTAssertEqual(reply["truncated"], .bool(true))
+        XCTAssertEqual(reply.number("next"), 1501)
+        console.takes(bundle(console.turn, 0.0, "0:log 1 1 1:\u{E9}log 1 1 2:e\u{301}log 1 1 2:e\u{301}"), isOurs: true)
+        XCTAssertEqual(console.cleaned, 33)
+        let more = try await r.entries(["since": 1501])
+        XCTAssertEqual(more.map(\.count), [1, 2], "the same line is the one with the same letters as they came")
+    }
+
+    /// The script a second time, around a console that does nothing: WebKit's own console.log makes a text of an error too, and runs these
+    /// getters for that, with our script or without it.
+    func testNoGetterOfAnErrorRuns() async throws {
+        let getters = "get name() { RAN++; return 'x' } get message() { RAN++; return 'y' } get stack() { RAN++; return 'z' }"
+        let rows = [
+            ("(() => { const e = new (class extends Error { \(getters) }); delete e.stack; return e })()", "Error"),
+            ("'b', (() => { class E { \(getters) }; Object.setPrototypeOf(E.prototype, Error.prototype); return new E })()", "b Error"),
+            ("{e: (() => { class E { \(getters) }; Object.setPrototypeOf(E.prototype, Error.prototype); return new E })()}", "{e: Error}"),
+            ("(() => { const e = new TypeError('kind'); e.stack = ''; return e })()", "TypeError: kind"),
+            ("(() => { class Mine extends Error {}; Mine.prototype.name = 'Mine'; const e = new Mine('own'); e.stack = ''; return e })()", "Mine: own"),
+            ("{e: new DOMException('stopped', 'AbortError')}", "{e: AbortError: stopped}"),
+            ("new RangeError('real')", "RangeError: real\n"),   // and its stack
+        ]
+        let r = try await rig("""
+        var RAN = 0;
+        const real = console;
+        window.console = {log() {}};
+        let hand; addEventListener('consolehand', e => { hand = e.relatedTarget; }, true);
+        \(WebConsoleScript.page)
+        hand.dispatchEvent(new Event('on'));
+        \(rows.map { "console.log(\($0.0));" }.joined(separator: "\n"))
+        hand.dispatchEvent(new Event('give'));
+        window.OUT = hand.data.replace(/log 1 [0-9.]+ [0-9]+:/g, '|');
+        window.console = real;
+        """)
+        let out = await js(try r.view(), "OUT"), ran = await js(try r.view(), "RAN")
+        XCTAssertTrue(out.hasPrefix("0:" + rows.map { "|" + $0.1 }.joined()), out)
+        XCTAssertEqual(ran, "0")
+    }
+
     // MARK: beside other commands, and a page that hangs
 
     func testItRunsBesideAWaitAndAnyOtherCommand() async throws {
@@ -446,7 +755,8 @@ private extension ControlReply {
             XCTAssertEqual(console.next, next, "\("\(body)".prefix(80))")
         }
         console.takes([turn, 0.0, "0:log 1 1 4:a:b\u{202E}log 2 1.5 1:x"] as [Any], isOurs: true)
-        XCTAssertEqual(console.lines.dropFirst(before.count).map(\.text), ["a:b", "x"], "the same call takes a right one, without what cannot be seen")
+        let texts = try await r.texts()
+        XCTAssertEqual(texts.dropFirst(before.count), ["a:b", "x"],"the same call takes a right one, without what cannot be seen")
     }
 
     func testClosedWhileItLoadsAndWithABundleOnItsWay() async throws {

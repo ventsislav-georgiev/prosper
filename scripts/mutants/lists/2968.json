@@ -25,6 +25,21 @@
      "expect": "killed", "filter": "WebConsoleTests/testSinceTellsNothingTwice", "note": "the last line comes again with every call"},
     {"name": "m8_a_line_that_was_told_gets_a_new_count", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
      "old": "last.n >= untold, ", "new": "",
-     "expect": "killed", "filter": "WebConsoleTests/testSinceTellsNothingTwice", "note": "the same line written again is never told"}
+     "expect": "killed", "filter": "WebConsoleTests/testSinceTellsNothingTwice", "note": "the same line written again is never told"},
+    {"name": "m9_a_line_of_a_command_key_goes_in_at_once", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "if commands == 0 { return goIn(all) }", "new": "if commands >= 0 { return goIn(all) }",
+     "expect": "killed", "filter": "WebConsoleTests/testWhatThePageWritesInTheHandlerOfTheirCommandKeyIsNeverTold", "note": "what the page made of the person's Command key would be told after Give Back"},
+    {"name": "m10_a_word_that_never_comes_lets_it_in", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "        turns()\n        guard let view = view() else { return commandsEnd() }", "new": "        guard let view = view() else { return commandsEnd() }",
+     "expect": "killed", "filter": "WebConsoleTests/testAFrameThatRemovesItselfInItsHandler", "note": "a frame could remove itself to have its line told"},
+    {"name": "m11_the_second_key_is_not_waited_for", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "if commands == 1 { commandsEnd() }", "new": "commandsEnd()",
+     "expect": "killed", "filter": "WebConsoleTests/testNothingGoesInBeforeTheLastOfTheirKeysIsKnown", "note": "a held key repeats"},
+    {"name": "m12_a_bundle_is_cleaned_when_it_comes", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "text: new.text, at: max(", "new": "text: shown(new.text), at: max(",
+     "expect": "killed", "filter": "WebConsoleTests/testOnlyWhatAnAnswerTellsIsCleanedAndOnlySoMuch", "note": "a page could hang Prosper"},
+    {"name": "m13_an_answer_cleans_everything", "file": "app/Sources/ProsperWebBlock/WebConsole.swift",
+     "old": "            if read > Self.cleanMost { break }\n", "new": "",
+     "expect": "killed", "filter": "WebConsoleTests/testOnlyWhatAnAnswerTellsIsCleanedAndOnlySoMuch", "note": "500 lines of which nothing is left would all be cleaned"}
   ]
 }
