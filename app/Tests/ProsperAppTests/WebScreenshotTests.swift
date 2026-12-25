@@ -210,10 +210,26 @@ private struct Dots {
         try Dots(await WebRawPicture.taken(of: try r.view(), until: .now + .seconds(5)).get().image)
     }
 
+    /// Whether WebKit itself puts a canvas into its picture here. Where it does not, ours cannot have one either.
+    private func plainPictureHasCanvas(_ body: String) async throws -> Bool {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let plain = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+        plain.loadHTMLString(Self.html(body), baseURL: nil)
+        let isThere = await until { plain.title == "page" && !plain.isLoading }
+        XCTAssertTrue(isThere)
+        let image = try await plain.takeSnapshot(configuration: nil)
+        let d = try Dots(XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        XCTAssertGreaterThan(d.count(.cyan), 0, "the picture has the page")
+        return d.count(.green) > 0
+    }
+
     // MARK: the picture
 
     func testAPictureOfABlockNobodySeesAndOfOneOnScreenWithACanvasInIt() async throws {
-        let body = "<canvas id=c width=200 height=100></canvas><script>{const x=c.getContext('2d');x.fillStyle='#0f0';x.fillRect(0,0,200,100)}</script>"
+        let body = "<div style='width:200px;height:100px;background:#0ff'></div><canvas id=c width=200 height=100></canvas><script>{const x=c.getContext('2d');x.fillStyle='#0f0';x.fillRect(0,0,200,100)}</script>"
+        let hasCanvas = try await plainPictureHasCanvas(body)
+        print("web.screenshot canvas in the picture of a plain web view: \(hasCanvas)")
         for (name, inWindow, seen) in [("in no window", false, false), ("in a window nobody sees", true, false), ("on screen", true, true)] {
             let r = try await opened(body, inWindow: inWindow)
             r.window.seen = seen
@@ -224,7 +240,8 @@ private struct Dots {
             XCTAssertEqual(reply.number("height"), Double(d.height), name)
             XCTAssertEqual(Double(d.width) / Double(size.width), scale, accuracy: 0.01, name)
             XCTAssertLessThanOrEqual(max(d.width, d.height), 1568, name)
-            XCTAssertEqual(Double(d.count(.green)), 200 * 100 * scale * scale, accuracy: 700 * scale * scale, name)
+            XCTAssertEqual(Double(d.count(.cyan)), 200 * 100 * scale * scale, accuracy: 700 * scale * scale, name)
+            if hasCanvas { XCTAssertEqual(Double(d.count(.green)), 200 * 100 * scale * scale, accuracy: 700 * scale * scale, name) }
             XCTAssertEqual(reply["covered"], .number(0), name)
             XCTAssertEqual(reply["address"], .string(r.server.url("/page")), "\(name): no query and no fragment")
         }

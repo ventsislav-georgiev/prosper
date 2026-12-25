@@ -306,12 +306,10 @@ import XCTest
     /// Another size of the pane asks at once, and the card is inside of it before the answer.
     func testAnotherSizeAsksAtOnce() async throws {
         let r = try await rig(), engine = try XCTUnwrap(stub), v = try await pointed(r)
-        engine.holds = true
-        let free = await until { v.question != nil && engine.held.count == 1 }
-        XCTAssertTrue(free)
-        engine.held.removeFirst().resume(returning: spot)
+        // The size comes in the same turn as this look, so the timer has no part in the question.
         let idle = await until { v.question == nil }
         XCTAssertTrue(idle)
+        engine.holds = true
         v.setFrameSize(NSSize(width: 210, height: 200))
         XCTAssertTrue(v.question != nil, "not only with the timer")
         XCTAssertTrue(v.bounds.contains(v.card.frame), "\(v.card.frame)")
