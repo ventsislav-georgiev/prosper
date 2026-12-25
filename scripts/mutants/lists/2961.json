@@ -1,0 +1,30 @@
+{
+  "entry": 2961,
+  "filter": "CleanupViewTests",
+  "mutants": [
+    {"name": "v1_opened_rows_outlive_the_answer", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "CleanupAnswer(at: at, list: list).id(at)", "new": "CleanupAnswer(at: at, list: list)",
+     "expect": "killed", "filter": "CleanupViewTests/testANewAnswerShutsWhatWasOpen", "note": "a row open from the old answer would stand open in the new one"},
+    {"name": "v2_every_row_is_built", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "LazyVStack(alignment: .leading, spacing: sz(8))", "new": "VStack(alignment: .leading, spacing: sz(8))",
+     "expect": "killed", "filter": "CleanupViewTests/testOfManyRowsOnlyAPartIsBuiltAndWhatIsOpenStaysOpen", "note": "200 rows at once"},
+    {"name": "v3_turns_under_reduce_motion", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "if !reduceMotion { ProgressView().controlSize(.small).accessibilityHidden(true) }", "new": "ProgressView().controlSize(.small).accessibilityHidden(true)",
+     "expect": "killed", "filter": "CleanupViewTests/testNothingTurnsUnderReduceMotion"},
+    {"name": "v4_stop_looks", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "case .looking: (\"Stop\", stop)", "new": "case .looking: (\"Stop\", look)",
+     "expect": "killed", "filter": "CleanupViewTests/testEachButtonAsksOnce|CleanupViewTests/testTheViewFollowsItsModel"},
+    {"name": "v5_reasons_are_cut_without_a_button", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "if behind > 0 {", "new": "if behind > 5 {",
+     "expect": "killed", "filter": "CleanupViewTests/testMoreReasonsAndTheSkippedFoldersOpenAndShut|CleanupViewTests/testTheGroupsAndTheirRows"},
+    {"name": "v6_the_rest_of_the_skipped_is_not_told", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "if list.skippedCount > list.skipped.count {", "new": "if list.skippedCount < list.skipped.count {",
+     "expect": "killed", "filter": "CleanupViewTests/testMoreReasonsAndTheSkippedFoldersOpenAndShut"},
+    {"name": "v7_the_words_push_the_window_open", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "content.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)", "new": "content.frame(maxWidth: .infinity, maxHeight: .infinity)",
+     "expect": "killed", "filter": "CleanupViewTests/testEachStateHasItsWordsAndItsButton", "note": "seen in the first pictures: the head line lay above the window"},
+    {"name": "v8_a_path_is_read_as_markdown", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "Text(verbatim: row.path).font(", "new": "Text(LocalizedStringKey(row.path)).font(",
+     "expect": "killed", "filter": "CleanupViewTests/testEveryTextIsDrawnAsItIs", "note": "a folder name with ** or [ ] would lose letters or become a link"}
+  ]
+}
