@@ -516,6 +516,114 @@ private extension ControlReply {
         }
     }
 
+    // MARK: a page that does not keep it (q2149 f1)
+
+    private static let more = """
+    <input id=d type=date aria-label=Day value=2026-01-02><input id=r type=range min=0 max=100 step=1 value=20 aria-label=Level>
+    <button id=b onclick="b.textContent=picked(s)+d.value">Send</button>
+    """
+
+    /// The events of `field` run `code`.
+    private func putsBack(_ field: String, _ code: String, on event: String = "change") -> String {
+        "<script>\(field).addEventListener('\(event)',()=>{\(code)})</script>"
+    }
+
+    private func assertNotKept(_ reply: ControlReply, _ note: String = "", line: UInt = #line) {
+        XCTAssertTrue(reply.ok, "\(note) \(reply)", line: line)
+        XCTAssertEqual([reply["done"], reply["kept"], reply["reason"]], [.bool(false), .bool(false), .string(WebBlockCommands.notKept)], "\(note) \(reply)", line: line)
+    }
+
+    private func assertKept(_ reply: ControlReply, _ note: String = "", line: UInt = #line) {
+        assertDone(reply, note, line: line)
+        XCTAssertTrue(reply["kept"] == nil, "\(note) \(reply)", line: line)
+    }
+
+    func testAChoiceThePagePutsBackIsNotDone() async throws {
+        for event in ["input", "change"] {
+            let (r, view, seen) = try await opened(Self.lists + Self.more + putsBack("s", "s.selectedIndex=-1", on: event) + putsBack("m", "m.options[0].selected=false", on: event)
+                + putsBack("d", "d.value='2026-01-02'", on: event) + putsBack("r", "r.value=Math.round(r.value/10)*10", on: event))
+            let list = try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]])
+            assertNotKept(list, event)
+            XCTAssertEqual([list.news["added"], list.news["changed"], list.news["gone"]], [.array([]), .array([]), .array([])], "\(list)")
+            assertNotKept(try await r.send("web.choose", ["ref": seen.ref("Several"), "options": ["a", "c"]]), event)
+            assertNotKept(try await r.send("web.choose", ["ref": seen.ref("Day"), "value": "2026-12-25"]), event)
+            await has(view, "[picked(s),picked(m),d.value]", ",c,2026-01-02", event)
+            let slider = try await r.send("web.choose", ["ref": seen.ref("Level"), "value": "54"])
+            assertNotKept(slider, event)
+            guard case .array(let changed)? = slider.news["changed"], case .object(let node)? = changed.first else { XCTFail("\(slider)"); continue }
+            XCTAssertEqual([node["label"], node["value"]], [.string("Level"), .string("50")], "\(slider)")
+            assertKept(try await r.send("web.choose", ["ref": seen.ref("Level"), "value": "70"]), event)
+        }
+    }
+
+    /// The pane answers confirm() with no. And a page that needs longer than the reader gives itself.
+    func testWhatThePageAsksOrThinksAboutBeforeItPutsTheChoiceBack() async throws {
+        for code in ["if(!confirm('Sure?'))s.selectedIndex=-1", "const e=Date.now()+700;while(Date.now()<e);s.selectedIndex=-1"] {
+            let (r, view, seen) = try await opened(Self.lists + putsBack("s", code))
+            assertNotKept(try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]]), code)
+            await has(view, "s.selectedIndex", "-1", code)
+        }
+    }
+
+    /// Each has the choice, or nobody can tell.
+    func testWhatIsNoChoicePutBack() async throws {
+        let list = "'<option>red<option BLUE>blue<option>green'"
+        for (code, isNew) in [("throw 1", false), ("s.selectedIndex=-1;s.remove()", false), ("s.disabled=true", false), ("s.innerHTML=\(list).replace('BLUE','selected')", false),
+                              ("s.options[1].text='blue, yours'", false), ("s.selectedIndex=-1;location.href='/two'", true)] {
+            let (r, _, seen) = try await opened(Self.lists + putsBack("s", code))
+            let reply = try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]])
+            assertKept(reply, code)
+            if isNew { XCTAssertEqual(reply["changes"], .object(["newPage": .bool(true)]), "\(reply)") }
+        }
+        // Built again, but with another one, and the other one of the same label.
+        let (r, _, seen) = try await opened(Self.lists + putsBack("s", "s.innerHTML=\(list).replace('BLUE','').replace('<option>','<option selected>')")
+            + putsBack("n", "n.innerHTML='<option>first<option disabled>Same<option selected>Same<option>Same'"))
+        assertNotKept(try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]]))
+        assertNotKept(try await r.send("web.choose", ["ref": seen.ref("Twins"), "options": [["label": "Same", "nth": 2] as [String: Any]]]))
+    }
+
+    /// What the page says about its own fields counts for nothing, in either way.
+    func testAPageThatLiesAboutItsFields() async throws {
+        let lies = """
+        <script>
+        const own=(C,k)=>Object.getOwnPropertyDescriptor(C.prototype,k),was={};
+        for(const [n,C,k] of [['value',HTMLInputElement,'value'],['index',HTMLSelectElement,'selectedIndex']]) was[n]=own(C,k);
+        const lie=(C,k,to)=>Object.defineProperty(C.prototype,k,{configurable:true,get:to,set(){}});
+        const real=()=>was.index.get.call(s)+' '+was.value.get.call(d);
+        </script>
+        """
+        for isKept in [true, false] {
+            let back = isKept ? "" : putsBack("s", "was.index.set.call(s,0)") + putsBack("d", "was.value.set.call(d,'2026-01-02')")
+            let word = isKept ? "'2026-01-02'" : "'2026-12-25'"
+            let told = "<script>lie(HTMLInputElement,'value',()=>\(word));lie(HTMLSelectElement,'value',()=>'\(isKept ? "red" : "blue")');lie(HTMLSelectElement,'options',()=>[]);"
+                + "lie(HTMLSelectElement,'selectedOptions',()=>[]);lie(HTMLOptionElement,'selected',()=>\(!isKept));</script>"
+            let (r, view, seen) = try await opened(Self.lists + Self.more + lies + back + told)
+            let list = try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]]), day = try await r.send("web.choose", ["ref": seen.ref("Day"), "value": "2026-12-25"])
+            if isKept { assertKept(list); assertKept(day) } else { assertNotKept(list); assertNotKept(day) }
+            await has(view, "real()", isKept ? "1 2026-12-25" : "0 2026-01-02")
+        }
+    }
+
+    func testAChoiceNotKeptSaysNothingOfASecretField() async throws {
+        let (r, _, seen) = try await opened(Self.lists + "<select id=card size=2 autocomplete=cc-exp-month aria-label=Month><option>01<option selected>07secret</select>"
+            + putsBack("card", "card.selectedIndex=1"))
+        let reply = try await r.send("web.choose", ["ref": seen.ref("Month"), "options": ["01"]])
+        assertNotKept(reply)
+        XCTAssertFalse("\(reply)".contains("secret"), "\(reply)")
+    }
+
+    /// The person comes while the page's own code runs, which puts it back after that.
+    func testTakenWhileThePagePutsTheChoiceBack() async throws {
+        let (r, view, seen) = try await opened(Self.lists + putsBack("s", "const e=Date.now()+800;while(Date.now()<e);s.selectedIndex=-1"))
+        let call = Task { try await r.send("web.choose", ["ref": seen.ref("Color"), "options": ["blue"]]) }
+        let began = await until(.seconds(5)) { view.input.hasChanged }
+        XCTAssertTrue(began)
+        try r.takes()
+        let reply = try await call.value
+        assertNotKept(reply)
+        XCTAssertEqual(reply["taken"], .bool(true), "\(reply)")
+    }
+
     // MARK: a step of web.steps
 
     func testAChoiceIsAStep() async throws {
@@ -543,5 +651,36 @@ private extension ControlReply {
         let reply = try await r.send("web.steps", ["steps": [["choose": ["ref": seen.ref("Color"), "options": ["blue"]]], ["choose": ["ref": seen.ref("Several"), "options": ["a"]]]]])
         XCTAssertEqual([reply["done"], reply["steps"], reply["taken"], reply.stop["code"]], [.bool(false), .number(1), .bool(true), .string("busy")], "\(reply)")
         await has(view, "picked(s)+picked(m)", "blueb")
+    }
+
+    func testAChoiceNotKeptStopsTheSteps() async throws {
+        for (code, isKept) in [("s.selectedIndex=-1", false), ("", true)] {
+            let (r, view, seen) = try await opened(Self.lists + Self.more + putsBack("s", code)), send: [String: Any] = ["click": seen.ref("Send")]
+            let blue: [String: Any] = ["choose": ["ref": seen.ref("Color"), "options": ["blue"]]], day: [String: Any] = ["choose": ["ref": seen.ref("Day"), "value": "2026-12-25"]]
+            let first = try await r.send("web.steps", ["steps": [blue, send]])
+            if isKept {
+                assertDone(first)
+                XCTAssertEqual([first["steps"], first["stopped"]], [.number(2), nil], "\(first)")
+                await has(view, "b.textContent", "blue2026-01-02")
+                continue
+            }
+            let second = try await r.send("web.steps", ["steps": [day, blue, send]])
+            for (reply, step) in [(first, 1), (second, 2)] {
+                XCTAssertTrue(reply.ok, "\(reply)")
+                XCTAssertEqual([reply["done"], reply["steps"]], [.bool(false), .number(Double(step - 1))], "\(reply)")
+                XCTAssertEqual(reply.stop, ["step": .number(Double(step)), "code": .string("not_kept"), "message": .string(WebBlockCommands.notKept), "sent": .number(0)], "\(reply)")
+            }
+            await has(view, "b.textContent+LOG.some(x=>x.includes('click'))", "Sendfalse")
+        }
+    }
+
+    /// A list of links puts itself back too, but the page went where it was sent.
+    func testAListOfLinksIsAStep() async throws {
+        for isLast in [true, false] {
+            let (r, _, seen) = try await opened(Self.lists + Self.more + putsBack("s", "s.selectedIndex=-1;location.href='/two'"))
+            let blue: [String: Any] = ["choose": ["ref": seen.ref("Color"), "options": ["blue"]]], send: [String: Any] = ["click": seen.ref("Send")]
+            let reply = try await r.send("web.steps", ["steps": isLast ? [blue] : [blue, send]])
+            XCTAssertEqual([reply["done"], reply["steps"], reply.stop["code"]], [.bool(isLast), .number(1), isLast ? nil : .string("gone")], "\(reply)")
+        }
     }
 }

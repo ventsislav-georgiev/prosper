@@ -5,7 +5,7 @@ import ProsperEngineKernel
 /// default, so a new reason does not compile without words. "Looks unused" is never called more than that.
 enum CleanupWords {
     /// What the look can never see, always shown. dch keeps records of the sessions it started, no others.
-    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, sessions on other Macs, or ended sessions that dch did not start: one of those may still need its folder to come back."
+    static let unseen = "This look cannot see the programs of other users or of the system (root), what runs inside containers, sessions on other Macs, or sessions that dch did not start: one of those may still need its folder, also an ended one to come back."
     static let noHistory = "History could not be read, so folders of ended sessions may be missing here."
     static func needsDch(_ version: String) -> String {
         "dch \(shown(version, 20)) or newer is needed to tell what is unused. Until then everything found is kept."

@@ -13,6 +13,14 @@ enum WebAction: Sendable {
     }
 }
 
+/// Why an action that is no error is not done.
+enum WebStop: Sendable {
+    /// The person came in between; the answer that says so.
+    case person(ControlJSON)
+    /// All of it was sent, but the page put its field back or set it to something else.
+    case notKept
+}
+
 struct WebTyping: Sendable {
     var ref, text: String?
     var replace, asKeys: Bool
@@ -114,14 +122,16 @@ extension WebBlockCommands {
             }
         }
         defer { watch.cancel() }
-        let stop: ControlJSON?
+        let stop: WebStop?
         do {
             stop = try await withTaskCancellationHandler { try await step.value } onCancel: { step.cancel() }
         } catch let error as ControlError {
             throw page.run.isLate ? Self.late("this step was ended") : error
         }
-        if stop != nil {
-            throw ControlError(page.owner.taking.isOn ? Self.takenWords : "the person used the page meanwhile", code: "interrupted")
+        switch stop {
+        case nil: break
+        case .person: throw ControlError(page.owner.taking.isOn ? Self.takenWords : "the person used the page meanwhile", code: "interrupted")
+        case .notKept: throw ControlError(Self.notKept, code: "not_kept")
         }
     }
 

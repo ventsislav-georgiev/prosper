@@ -72,28 +72,47 @@ extension WebBlockCommands {
         }))
     }
 
-    /// nil: it is as asked for now. An error of the page or a refusal means that nothing was changed.
-    func choose(_ choice: WebChoice, _ page: WebPage) async throws -> ControlJSON? {
+    /// nil: it is as asked for now, or nobody can tell. An error of the page or a refusal means that nothing was changed.
+    func choose(_ choice: WebChoice, _ page: WebPage) async throws -> WebStop? {
         _ = try await locate(choice.ref, page)
         try checkTaken(page)
         var answer: Result<WebChoiceAnswer, WebReadFailure>?
-        let input = page.input, reader = page.reader
+        let input = page.input, reader = page.reader, document = input.documents, wasLoading = isLoading(page)
         let result = await input.change { answer = await reader.choose(choice, mark: $0) }
-        guard let answer else { return try stopped(result, page) }   // it did not begin
-        // Once the change began it is made, whatever became of the page in its own code for it: gone, crashed or hanging.
-        if input.hasChanged { page.run.sent = 0 }
+        guard let answer else { return try stopped(result, page).map(WebStop.person) }   // it did not begin
+        let state = (try? answer.get())?.state
+        // Once the change began it is made, whatever became of the page in its own code for it: gone, crashed or hanging. The script's
+        // own word for it counts too: a world can have no way to tell that it began.
+        let isMade = input.hasChanged || state == "done" || state == "not kept"
+        if isMade { page.run.sent = 0 }
         try checkRun(page)
-        if input.hasChanged { return nil }
+        if isMade {
+            guard state == "not kept" else { return nil }
+            return await leaves(page, since: document, wasLoading: wasLoading) ? nil : .notKept
+        }
         try check(page)
         switch answer {
         case .success(let answer):
-            // "done" without the page's word that it began: a world that has no way to send it.
-            if answer.state == "done" { page.run.sent = 0 }
-            if answer.state == "done" || answer.state == "same" { return nil }
+            if answer.state == "same" { return nil }
             throw Self.refusal(answer, choice)
         case .failure(let failure): throw Self.failed(failure, stale: Self.gone("another page came, so nothing was changed"))
         }
     }
+
+    /// A list of links puts itself back and opens the page: that is a choice which worked.
+    private func leaves(_ page: WebPage, since document: Int, wasLoading: Bool) async -> Bool {
+        if wasLoading || !page.reader.hasTold { await pause(.milliseconds(100)) }   // as in `look`: a page needs a moment to open
+        let news = await settled(page)
+        if page.input.documents != document { return true }
+        if wasLoading { return false }   // nothing tells the one load from the other
+        if case .newPage = news { return true }
+        return isLoading(page)
+    }
+
+    private func isLoading(_ page: WebPage) -> Bool { blocks.state(of: page.owner.id)?.isLoading == true }
+
+    /// Never tells what the field holds now: it can be a secret one.
+    static let notKept = "the page did not keep the choice: the field is not as you asked"
 
     private static var oldRef: ControlError {
         ControlError("this ref is not from one of the last two snapshots of this page; take a new snapshot", code: "conflict")

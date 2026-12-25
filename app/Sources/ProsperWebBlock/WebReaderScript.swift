@@ -1237,10 +1237,16 @@ package enum WebReaderScript {
       const isOff = e => matches(e, ':disabled');   // also by a fieldset or a group around it
       // The options a call told, so that the nth of those with one label is still the one the agent saw.
       const CHOICES = Symbol.for('choices'), choices = globalThis[CHOICES] ??= new WeakMap();
+      const labelOf = o => field(attr(o, 'label') || textOf(o));
       const optionsNow = el => [...optionsOf(el)].map(o => {
         if (!spend()) throw 0;
-        return {o, label: field(attr(o, 'label') || textOf(o)), off: isOff(o)};
+        return {o, label: labelOf(o), off: isOff(o)};
       });
+      // The chosen ones by label and place among those with that label: a page can build its list again on a choice.
+      const names = list => {
+        const met = new Map();
+        return list.map(([label, on]) => { met.set(label, (met.get(label) ?? 0) + 1); return on ? label + '\n' + met.get(label) : ''; }).filter(Boolean).sort().join('\n\n');
+      };
       const enabled = (list, label) => list.filter(x => x.label === label && !x.off).map(x => x.o);
 
       // Why an element is not for this, or null.
@@ -1270,19 +1276,21 @@ package enum WebReaderScript {
         return {options, truncated};
       };
 
-      // Looks and changes in one go, so nothing of the page comes in between. All that can refuse comes before `change`.
+      // Looks, changes and looks again in one go, so nothing of the page comes in between but its code for the two events. All that can
+      // refuse comes before `change`.
       const choose = el => {
         const name = tag(el), t = name === 'input' ? inputType(el) : '', isList = name === 'select';
         if (isList !== !!choice.options) return {state: isList ? 'list' : 'no list'};
         if (isOff(el)) return {state: 'disabled'};
         if (PICKERS.includes(t) && t !== 'color' && has(el, 'readonly')) return {state: 'read-only'};   // HTML knows none for the others
-        const change = make => {
+        const change = (make, isKept) => {
           if (Date.now() > by) return {state: 'late'};   // the agent was told that nothing was changed
           globalThis.webkit?.messageHandlers?.choice?.postMessage(mark);   // before the page's code, which may hang or go away
           make();
           send(el, new Event('input', {bubbles: true, composed: true}));
           send(el, new Event('change', {bubbles: true}));
-          return {state: 'done'};
+          slotsIn.clear();   // the page may have moved it
+          return {state: chain(el).at(-1) !== top(document) || isKept() ? 'done' : 'not kept'};   // of one that is gone nobody can tell
         };
         if (!isList) {
           // Tried on a field that is not on the page, so the real one is as before when it does not take the value.
@@ -1290,7 +1298,7 @@ package enum WebReaderScript {
           for (const k of ['type', 'min', 'max', 'step', 'value', 'alpha', 'colorspace']) if (has(el, k)) fn(Element, 'setAttribute')(trial, k, attribute(el, k));
           set(trial, choice.value);
           if (values.input(trial) !== choice.value) return {state: 'not taken'};
-          return values.input(el) === choice.value ? {state: 'same'} : change(() => set(el, choice.value));
+          return values.input(el) === choice.value ? {state: 'same'} : change(() => set(el, choice.value), () => values.input(el) === choice.value);
         }
         const several = has(el, 'multiple'), now = optionsNow(el), wanted = new Set();
         if (!several && choice.options.length !== 1) return {state: 'one'};
@@ -1306,7 +1314,12 @@ package enum WebReaderScript {
         const others = now.filter(x => isChosen(x.o) !== wanted.has(x.o));
         if (!others.length) return {state: 'same'};
         const select = setter(HTMLOptionElement, 'selected');
-        return change(() => { for (const {o} of several ? others : others.filter(x => wanted.has(x.o))) select(o, wanted.has(o)); });
+        const asked = names(now.map(x => [x.label, wanted.has(x.o)]));
+        return change(() => { for (const {o} of several ? others : others.filter(x => wanted.has(x.o))) select(o, wanted.has(o)); }, () => {
+          // Without `spend`: the page's own code may have used up the time of the call.
+          const list = [...optionsOf(el)], on = list.filter(isChosen);
+          return on.length === wanted.size && (on.every(o => wanted.has(o)) || names(list.map(o => [labelOf(o), isChosen(o)])) === asked);
+        });
       };
 
       // MARK: for a picture of the page (#2957)

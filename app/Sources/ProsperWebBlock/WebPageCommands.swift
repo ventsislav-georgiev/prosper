@@ -35,17 +35,23 @@ extension WebBlockCommands {
 
     func one(_ action: WebAction, _ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         try await onPage(registry, args) { page in
-            if let stop = try await self.act(action, page) { return stop }
-            return try await self.done(page)
+            let stop = try await self.act(action, page)
+            if case .person(let answer)? = stop { return answer }
+            guard case .object(var out) = try await self.done(page) else { throw Self.failed(.failed) }
+            if case .notKept? = stop {
+                (out["done"], out["kept"]) = (.bool(false), .bool(false))
+                out["reason"] = .string([Self.notKept, out.string("reason")].compactMap { $0 }.joined(separator: "; "))   // why there are no changes
+            }
+            return .object(out)
         }
     }
 
-    /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent; else the answer that the person came in between.
-    func act(_ action: WebAction, _ page: WebPage) async throws -> ControlJSON? {
+    /// What web.click, web.type, web.choose and each step of web.steps do (#2953). nil: all of it was sent.
+    func act(_ action: WebAction, _ page: WebPage) async throws -> WebStop? {
         try checkFree(page)
         switch action {
-        case .click(let ref): return try await click(ref, page)
-        case .type(let typing): return try await type(typing, page)
+        case .click(let ref): return try await click(ref, page).map(WebStop.person)
+        case .type(let typing): return try await type(typing, page).map(WebStop.person)
         case .choose(let choice): return try await choose(choice, page)
         }
     }

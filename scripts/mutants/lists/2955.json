@@ -25,6 +25,15 @@
      "expect": "killed", "filter": "WebChoosingTests/testReadingTellsWhatThereIsAndTouchesNothing", "note": "the month of a card"},
     {"name": "m8_the_same_again_sends_events", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
      "old": "        if (!others.length) return {state: 'same'};\n", "new": "",
-     "expect": "killed", "filter": "WebChoosingTests/testAListTakesAnOptionAndThePageHearsOnlyOfTheChoice", "note": "the page would act on a choice nobody made"}
+     "expect": "killed", "filter": "WebChoosingTests/testAListTakesAnOptionAndThePageHearsOnlyOfTheChoice", "note": "the page would act on a choice nobody made"},
+    {"name": "m9_the_field_is_not_read_again", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "|| isKept() ? 'done' : 'not kept'}", "new": "|| true ? 'done' : 'not kept'}",
+     "expect": "killed", "filter": "WebChoosingTests/testAChoiceThePagePutsBackIsNotDone", "note": "done for a choice that the page put back"},
+    {"name": "m10_a_field_that_is_gone_is_not_kept", "file": "app/Sources/ProsperWebBlock/WebReaderScript.swift",
+     "old": "chain(el).at(-1) !== top(document) || isKept()", "new": "isKept()",
+     "expect": "killed", "filter": "WebChoosingTests/testWhatIsNoChoicePutBack", "note": "nobody can tell what became of it"},
+    {"name": "m11_the_steps_go_on", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "        case .notKept: throw ControlError(Self.notKept, code: \"not_kept\")\n", "new": "        case .notKept: break\n",
+     "expect": "killed", "filter": "WebChoosingTests/testAChoiceNotKeptStopsTheSteps", "note": "the click on Send runs with the old value"}
   ]
 }
