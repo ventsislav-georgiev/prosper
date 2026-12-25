@@ -1,0 +1,21 @@
+{
+  "entry": 2975,
+  "filter": "WebTakingTests",
+  "mutants": [
+    {"name": "m1_an_edit_without_a_key_is_not_said", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        if knows || guards.keyIsOut { return }\n        personDid()\n        takesOver()\n", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testAnEditWithoutAKey", "note": "the agent would read what the person dictated"},
+    {"name": "m2_the_agents_own_text_takes_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "        knowingly { (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }", "new": "        (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))",
+     "expect": "killed", "filter": "WebTakingTests/testTheAgentsTextsAndChoicesTakeNothingWhileNobodyDoesAnything", "note": "web.type would stop itself"},
+    {"name": "m3_a_scripts_undo_takes_the_page", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": " && !new Error().stack.includes('\\\\n')", "new": "",
+     "expect": "killed", "filter": "WebTakingTests/testThePagesOwnEditsTakeNothing", "note": "a page could stop the agent at will"},
+    {"name": "m4_a_late_answer_to_the_agents_key_takes_the_page", "file": "app/Sources/ProsperWebBlock/WebInput.swift",
+     "old": "if knows || guards.keyIsOut { return }", "new": "if knows { return }",
+     "expect": "killed", "filter": "WebTakingTests/testATextWhileAKeyOfTheAgentIsOut", "note": "an input method answers a key later"},
+    {"name": "m5_a_key_counts_twice", "file": "app/Sources/ProsperWebBlock/WebBlock.swift",
+     "old": "input.knowingly { super.keyDown(with: event) }", "new": "super.keyDown(with: event)",
+     "expect": "killed", "filter": "WebTakingTests/testAKeyTakesThePageOnce", "note": "AppKit makes the text of a key through the same call"}
+  ]
+}

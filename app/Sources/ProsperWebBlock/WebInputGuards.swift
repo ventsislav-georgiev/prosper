@@ -127,6 +127,77 @@ final class WebStandInWindow: WebPickerNet {
     override var attachedSheet: NSWindow? { nil }
 }
 
+/// #2975: what the person puts in or edits without an event of the view: the emoji panel, dictation, an input method, a
+/// chosen correction, the Edit and Format menus. All of it reaches WebKit as one of these calls of AppKit to the view, and
+/// nothing the page does comes this way. So the page is taken before it gets the edit. WebKit has these methods, but its
+/// Swift interface does not show them all, so no `override` can name them: each is put on our class, over the one it inherits.
+/// Undo goes through the undo manager and past the view: WebPageNews tells of it.
+@MainActor enum WebEdits {
+    static let watch: Void = {
+        typealias Action = @convention(c) (WebBlockView, Selector, AnyObject?) -> Void
+        typealias Insert = @convention(c) (WebBlockView, Selector, AnyObject, NSRange) -> Void
+        typealias Mark = @convention(c) (WebBlockView, Selector, AnyObject, NSRange, NSRange) -> Void
+        for name in actions {
+            put(name) { old in
+                let old = unsafeBitCast(old, to: Action.self)
+                let new: @convention(block) (WebBlockView, AnyObject?) -> Void = { view, sender in
+                    view.input.edited()
+                    old(view, name, sender)
+                }
+                return imp_implementationWithBlock(new)
+            }
+        }
+        for name in inserts {
+            put(name) { old in
+                let old = unsafeBitCast(old, to: Insert.self)
+                let new: @convention(block) (WebBlockView, AnyObject, NSRange) -> Void = { view, text, range in
+                    view.input.edited()
+                    old(view, name, text, range)
+                }
+                return imp_implementationWithBlock(new)
+            }
+        }
+        let mark = #selector(NSTextInputClient.setMarkedText(_:selectedRange:replacementRange:))
+        put(mark) { old in
+            let old = unsafeBitCast(old, to: Mark.self)
+            let new: @convention(block) (WebBlockView, AnyObject, NSRange, NSRange) -> Void = { view, text, selected, range in
+                view.input.edited()
+                old(view, mark, text, selected, range)
+            }
+            return imp_implementationWithBlock(new)
+        }
+    }()
+
+    /// Nothing where this macOS lacks the method.
+    private static func put(_ name: Selector, _ make: (IMP) -> IMP) {
+        guard let method = class_getInstanceMethod(WKWebView.self, name) else { return }
+        class_addMethod(WebBlockView.self, name, make(method_getImplementation(method)), method_getTypeEncoding(method))
+    }
+
+    /// The second is a picture of the emoji panel.
+    private static let inserts = [#selector(NSTextInputClient.insertText(_:replacementRange:)), #selector(NSTextInputClient.insert(_:replacementRange:))]
+
+    /// Those of WebKit that change the page. Not cut and paste, which WebPageNews tells of, nor what only selects or moves.
+    private static let actions: [Selector] = [
+        #selector(NSText.delete(_:)), #selector(NSChangeSpelling.changeSpelling(_:)), #selector(NSResponder.insertText(_:)),
+        #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteBackwardByDecomposingPreviousCharacter(_:)),
+        #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordBackward(_:)), #selector(NSResponder.deleteWordForward(_:)),
+        #selector(NSResponder.deleteToBeginningOfLine(_:)), #selector(NSResponder.deleteToEndOfLine(_:)),
+        #selector(NSResponder.deleteToBeginningOfParagraph(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:)),
+        #selector(NSResponder.deleteToMark(_:)), #selector(NSResponder.swapWithMark(_:)), #selector(NSResponder.yank(_:)),
+        #selector(NSResponder.transpose(_:)), #selector(NSResponder.uppercaseWord(_:)), #selector(NSResponder.lowercaseWord(_:)),
+        #selector(NSResponder.capitalizeWord(_:)), #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)),
+        #selector(NSResponder.insertParagraphSeparator(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+        #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertTabIgnoringFieldEditor(_:)),
+        #selector(NSResponder.indent(_:)),   // `outdent:` is in no public header
+        #selector(NSText.alignLeft(_:)), #selector(NSText.alignCenter(_:)), #selector(NSText.alignRight(_:)), #selector(NSTextView.alignJustified(_:)),
+        #selector(NSText.underline(_:)), #selector(NSText.superscript(_:)), #selector(NSText.`subscript`(_:)), #selector(NSText.unscript(_:)),
+        #selector(NSText.changeFont(_:)), #selector(NSTextView.changeAttributes(_:)), #selector(NSColorChanging.changeColor(_:)),
+        #selector(NSResponder.makeTextWritingDirectionNatural(_:)), #selector(NSResponder.makeTextWritingDirectionLeftToRight(_:)),
+        #selector(NSResponder.makeTextWritingDirectionRightToLeft(_:)),
+    ]
+}
+
 /// What the view has no public call for: the person composes text (an input method, an accent), pastes or drops
 /// something, and another document is shown. #2950: also whether a press ended as a selection: the mouse moved and what is
 /// selected is another thing than at the press; and that a Command key or the Edit menu did something to the page. None of
@@ -141,7 +212,8 @@ final class WebPageNews: NSObject, WKScriptMessageHandler {
         window.addEventListener('keyup', e => { if (e.isTrusted) tell('keyup'); }, true);
         for (const name of ['paste', 'drop', 'cut']) window.addEventListener(name, e => { if (e.isTrusted) tell('edited'); }, true);
         let command = false;   // during a Command key, such as Command-Delete, whose edit comes in the same turn
-        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType))) tell('edited'); }, true);
+        // An edit that the page's own script makes (execCommand) has that call below this listener on the stack; the person's has nothing.
+        window.addEventListener('beforeinput', e => { if (e.isTrusted && (command || /^(history|format)/.test(e.inputType) && !new Error().stack.includes('\\n'))) tell('edited'); }, true);
         window.addEventListener('keydown', e => {
           if (!e.isTrusted) return;
           command = e.metaKey;

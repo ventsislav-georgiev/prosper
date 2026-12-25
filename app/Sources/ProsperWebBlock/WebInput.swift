@@ -99,6 +99,8 @@ enum WebStroke {
     private var presses = 0, seenPresses = 0
     /// The newest press is the person's, and only it took the page over: given up again when it ends as a selection.
     private var pressTakes = false
+    /// #2975: during `knowingly`.
+    private var knows = false
     /// #2966: the newest press of a mouse button or a key, until a window of the page used it.
     enum Press { case persons, agents }
     private var unusedPress: Press?
@@ -200,7 +202,7 @@ enum WebStroke {
     /// person comes in between.
     private func selectField(emptying: Bool) {
         view?.selectAll(nil)
-        if emptying { view?.deleteBackward(nil) }
+        if emptying { knowingly { view?.deleteBackward(nil) } }
     }
 
     private func send(_ strokes: [WebStroke], replacing: Bool = false, opensPanel: Question?) async -> WebInputResult {
@@ -352,7 +354,7 @@ enum WebStroke {
     private func insertNow(_ text: String) {
         guard let view else { return }
         guards.arm(view)
-        (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        knowingly { (view as? any NSTextInputClient)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
     }
 
     // MARK: no picker on the person's screen (#2844)
@@ -448,6 +450,22 @@ enum WebStroke {
         }
         release()   // first, or it would end the person's own press
         if !scrolls { dropNet() }   // the release put it up again
+    }
+
+    /// #2975: before WebKit gets a text or an edit that no event of the view brought (WebEdits). While a key of the agent is
+    /// out, an input method may still answer it, so nobody can tell whose a text is: it counts as the agent's.
+    func edited() {
+        if knows || guards.keyIsOut { return }
+        personDid()
+        takesOver()
+    }
+
+    /// The edits in `body` are the agent's, or those of a key that `noted` had before. WebKit makes these calls within `body`.
+    func knowingly<T>(_ body: () -> T) -> T {
+        let before = knows
+        knows = true
+        defer { knows = before }
+        return body()
     }
 
     /// #2966: one press, one window.

@@ -365,6 +365,163 @@ private extension ControlReply {
         XCTAssertTrue(again.ok, "\(again)")
     }
 
+    // MARK: an edit without a key (#2975)
+
+    /// The page writes down every edit it is about to get; `personAsks` only while the row gives the view the keyboard.
+    private func listens(_ r: TakingRig) async throws -> any NSTextInputClient {
+        let view = try r.view()
+        r.window.personAsks = true
+        XCTAssertTrue(r.window.makeFirstResponder(view))
+        r.window.personAsks = false
+        addTeardownBlock { @MainActor in
+            view.input.dropNet()   // while it is up WebKit takes it for the window that is losing its first responder, and AppKit raises
+            _ = r.window.makeFirstResponder(nil)
+        }
+        let listening = await js(view, "['beforeinput','compositionstart'].forEach(t=>window.addEventListener(t,e=>console.log('heard '+t),true))")
+        XCTAssertEqual(listening, "undefined")
+        return try XCTUnwrap(view as? any NSTextInputClient)
+    }
+
+    private let nowhere = NSRange(location: NSNotFound, length: 0)
+
+    /// The calls that the emoji panel, dictation, an input method, a correction and the Edit menu make.
+    func testAnEditWithoutAKeyTakesThePageBeforeThePageHasIt() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        let ways: [(String, String, String, @MainActor () -> Void)] = [
+            ("a text", "10,10", "some wrodshi", { client.insertText("hi", replacementRange: self.nowhere) }),
+            ("a composition", "10,10", "some wrodska", { client.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0), replacementRange: self.nowhere) }),
+            ("a text for a range", "10,10", "SOME wrods", { client.insertText("SOME", replacementRange: NSRange(location: 0, length: 4)) }),
+            ("a correction", "5,10", "some words", { _ = view.perform(#selector(NSChangeSpelling.changeSpelling(_:)), with: NSTextField(string: "words")) }),
+            ("Delete", "4,10", "some", { _ = view.perform(#selector(NSText.delete(_:)), with: nil) }),
+            ("delete back", "10,10", "some wrod", { view.deleteBackward(nil) }),
+            ("Make Upper Case", "7,7", "some WRODS", { view.uppercaseWord(nil) }),
+        ]
+        for (name, place, text, act) in ways {
+            _ = await js(view, "ta.value='some wrods',ta.focus(),ta.setSelectionRange(\(place)),LOG=[]")
+            XCTAssertTrue(r.number == nil, name)
+            let count = r.taking?.count ?? -1
+            act()
+            XCTAssertTrue(r.number != nil, "\(name): before the page can have it")
+            XCTAssertEqual(r.taking?.count, count + 1, "\(name): once")
+            assertBusy(try await r.send("web.snapshot"), name)
+            let came = await until(.seconds(5)) { await self.js(view, "ta.value") == text }
+            let now = await js(view, "ta.value")
+            XCTAssertTrue(came, "\(name): \(now)")
+            if name == "a composition" { client.unmarkText() }
+            try await arrived(r, "input")
+            XCTAssertTrue(r.commands.giveBack(r.id), name)
+            XCTAssertFalse(r.commands.giveBack(r.id), name)
+        }
+        let told = try await r.send("web.console")
+        XCTAssertTrue(told.ok && !"\(told)".contains("heard"), "\(told)")
+        // The page does tell of what is its own.
+        _ = await js(view, "ta.focus(),setTimeout(()=>document.execCommand('insertText',false,'own'),0)")
+        let own = await until(.seconds(5)) { ((try? await r.send("web.console")).map { "\($0)".contains("heard beforeinput") }) == true }
+        XCTAssertTrue(own)
+        XCTAssertTrue(r.number == nil)
+    }
+
+    func testAnEditWithoutAKeyInAFrame() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        r.site.page("/inner", "<!doctype html><textarea id=t></textarea>")
+        _ = await js(view, "(()=>{const f=document.createElement('iframe');f.id='f';f.src='/inner';document.body.prepend(f)})()")
+        let isThere = await until(.seconds(5)) { await self.js(view, "!!f.contentDocument?.getElementById('t')") == "true" }
+        XCTAssertTrue(isThere)
+        _ = await js(view, "f.contentWindow.focus(),f.contentDocument.getElementById('t').focus()")
+        client.insertText("hi", replacementRange: nowhere)
+        XCTAssertTrue(r.number != nil)
+        let came = await until(.seconds(5)) { await self.js(view, "f.contentDocument.getElementById('t').value") == "hi" }
+        XCTAssertTrue(came)
+    }
+
+    func testAnEditWithoutAKeyOnAPageNotSharedOrTakenBefore() async throws {
+        let r = try await opened(persons: true), view = try r.view(), client = try await listens(r)
+        _ = await js(view, "ta.focus()")
+        client.insertText("a", replacementRange: nowhere)
+        try await arrived(r, "input")
+        XCTAssertEqual(r.taking?.count, 0)
+        r.commands.setShared(true, for: r.id)
+        XCTAssertTrue(r.number == nil)
+        try r.takes()
+        let given = r.taking?.given
+        client.insertText("b", replacementRange: nowhere)
+        try await arrived(r, "input", 2)
+        XCTAssertTrue(r.number != nil)
+        XCTAssertEqual(r.taking?.given, given)
+        XCTAssertTrue(r.commands.giveBack(r.id))
+        XCTAssertFalse(r.commands.giveBack(r.id), "one turn")
+    }
+
+    /// AppKit makes the text of a key through the same call.
+    func testAKeyTakesThePageOnce() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        _ = client
+        _ = await js(view, "ta.focus()")
+        view.keyDown(with: try r.key("x", 7))
+        try await arrived(r, "input")
+        XCTAssertEqual(r.taking?.count, 1)
+        XCTAssertTrue(r.number != nil)
+    }
+
+    /// With the view as first responder, as when the person looks on: AppKit's calls go the same way as the person's.
+    func testTheAgentsTextsAndChoicesTakeNothingWhileNobodyDoesAnything() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        _ = client
+        _ = await js(view, "ta.insertAdjacentHTML('beforebegin','<select id=s aria-label=Size><option>Small<option>Large</select>')")
+        let seen = try await r.send("web.snapshot")
+        for more in [["text": "a b\nc"], ["text": "new", "replace": true], ["text": "k f", "keys": true], ["text": "", "replace": true], ["text": "é", "key": "backspace"]] as [[String: Any]] {
+            r.later += .seconds(60)
+            assertDone(try await r.send("web.type", more.merging(["ref": seen.ref("Notes")]) { a, _ in a }), "\(more)")
+            XCTAssertEqual(r.taking?.count, 0, "\(more)")
+        }
+        r.later += .seconds(60)
+        assertDone(try await r.send("web.choose", ["ref": seen.ref("Size"), "options": ["Large"]]))
+        let size = await js(view, "s.value")
+        XCTAssertEqual(size, "Large")
+        XCTAssertEqual(r.taking?.count, 0)
+        XCTAssertFalse(view.input.isBusy)
+    }
+
+    /// An input method answers a key later, so while a key of the agent is out a text can be the answer to it.
+    func testATextWhileAKeyOfTheAgentIsOut() async throws {
+        let r = try await opened(), view = try r.view(), client = try await listens(r)
+        _ = await js(view, "ta.focus()")
+        _ = await js(view, "setTimeout(()=>{const end=Date.now()+1000;while(Date.now()<end);},0)")
+        let key = Task { @MainActor in await view.input.press(.left) }
+        let isOut = await until(.seconds(5)) { view.input.guards.keyIsOut }
+        XCTAssertTrue(isOut)
+        client.insertText("x", replacementRange: nowhere)
+        XCTAssertEqual(r.taking?.count, 0)
+        _ = await key.value
+        let isIn = await until(.seconds(5)) { !view.input.guards.keyIsOut }
+        XCTAssertTrue(isIn)
+        client.insertText("y", replacementRange: nowhere)
+        XCTAssertEqual(r.taking?.count, 1)
+    }
+
+    /// Or a page could stop the agent at will. The person's Undo of the same edit does take it.
+    func testThePagesOwnEditsTakeNothing() async throws {
+        let r = try await opened(), view = try r.view()
+        _ = try await listens(r)
+        _ = await js(view, "document.body.insertAdjacentHTML('beforeend','<form id=fo><input id=fi value=old></form><div id=ce contenteditable>rich</div>')")
+        let edits = [("ta.value='set'", "ta.value", "set"), ("ta.focus(),ta.setSelectionRange(3,3),document.execCommand('insertText',false,'X')", "ta.value", "setX"),
+                     ("document.execCommand('undo')", "ta.value", "set"), ("ta.select(),document.execCommand('delete')", "ta.value", ""),
+                     ("ta.setRangeText('R')", "ta.value", "R"), ("fi.value='new',fo.reset()", "fi.value", "old"),
+                     ("ce.focus(),getSelection().selectAllChildren(ce),document.execCommand('underline')", "ce.innerHTML", "<u>rich</u>")]
+        for (script, place, text) in edits {
+            _ = await js(view, "setTimeout(()=>{\(script)},0)")
+            let came = await until(.seconds(5)) { await self.js(view, place) == text }
+            let now = await js(view, place)
+            XCTAssertTrue(came, "\(script): \(now)")
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(r.taking?.count, 0, script)
+        }
+        XCTAssertFalse(view.input.isBusy)
+        try XCTUnwrap(view.undoManager).undo()
+        let taken = await until(.seconds(5)) { r.number != nil }
+        XCTAssertTrue(taken)
+    }
+
     // MARK: while it is taken
 
     func testEveryCommandOnATakenPageIsBusyAndSendsNothing() async throws {

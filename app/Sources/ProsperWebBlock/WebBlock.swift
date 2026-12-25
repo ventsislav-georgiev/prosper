@@ -17,6 +17,7 @@ import WebKit
         uiDelegate = guardian
         allowsLinkPreview = false   // a preview loads the link in a view of its own
         isInspectable = false
+        _ = WebEdits.watch
         let news = WebPageNews()
         news.view = self
         configuration.userContentController.addUserScript(WebPageNews.script)
@@ -161,11 +162,11 @@ import WebKit
     package override func otherMouseDown(with event: NSEvent) { input.noted(event); super.otherMouseDown(with: event) }
     package override func otherMouseUp(with event: NSEvent) { input.noted(event); super.otherMouseUp(with: event) }
     package override func scrollWheel(with event: NSEvent) { input.noted(event); super.scrollWheel(with: event) }
-    package override func keyDown(with event: NSEvent) { input.noted(event); super.keyDown(with: event) }
+    package override func keyDown(with event: NSEvent) { input.noted(event); input.knowingly { super.keyDown(with: event) } }
     /// AppKit offers a Command key to every view of the window, so only the one with the keyboard counts it.
     package override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if hasKeyboard { input.noted(event) }
-        return super.performKeyEquivalent(with: event)
+        return input.knowingly { super.performKeyEquivalent(with: event) }
     }
 }
 
