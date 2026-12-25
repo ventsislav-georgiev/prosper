@@ -62,7 +62,7 @@ Claude can point at a part of a page, for example the button you should press. Y
 
 - Each session has one browser pane. Each page in it is a tab. A new page does not come to the front by itself unless it is the first one.
 - The line over the page shows its address without the path, a lock when the page on screen is strict, "Claude is using this page" while a command runs, and the last host the page was blocked from.
-- When you click or type on a page Claude can use, or paste or drop something into it, the page is yours. So is one you change without a key: with dictation, the emoji panel, a spelling correction or the Edit menu. Claude then stops, cannot read it, and does not go on by itself. A raised hand in its tab says so. **Give Back to Claude**, in the line over the page or in the menu of its tab, lets it go on. Scrolling, selecting text with the mouse, and the shortcuts for copy, find and zoom do not take the page.
+- When you click or type on a page Claude can use, or paste or drop something into it, the page is yours. So is one you change without a key: with dictation, the emoji panel, a spelling correction, the Edit menu or the answer of a Service. A Service that only reads your selection does not take it. Claude then stops, cannot read it, and does not go on by itself. A raised hand in its tab says so. **Give Back to Claude**, in the line over the page or in the menu of its tab, lets it go on. Scrolling, selecting text with the mouse, and the shortcuts for copy, find and zoom do not take the page.
 - The first click in a pane that is not in use only moves the keyboard to its page, as in a terminal pane. The next click is the page's.
 - A page never takes the keyboard by itself, and neither does Claude. While a page has it, the page gets every key except the window's own shortcuts.
 - When the page you type in crashes, or Claude closes it, your keys go nowhere until you click, use a shortcut, or come back from another app. So nothing you typed for the page ends up in a terminal.
@@ -195,5 +195,5 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
 - `web.open` and `web.reload` wait at most 20 seconds for a page to load. On a page that hangs they first wait up to 5 seconds for a sign of life, and at most 5 more until macOS has ended that page.
 - A page that hangs at the moment you leave it can keep one processor core busy for about 10 more seconds, until macOS ends it. Closing the pane ends it at once.
 - On an `http` site that is not on this Mac, a link to a part of the same page (`#…`) loads the page again: what you did in it is lost, and Back leads to the same page. Every plain macOS web view does this; `https` sites and pages of this Mac stay as they are.
-- Text that Writing Tools, the suggestions bar or a Service puts in a page may not make the page yours. A click or a key of yours in the page does.
+- Text that Writing Tools or the suggestions bar puts in a page may not make the page yours. A click or a key of yours in the page does.
 - An address is at most 2 KB, a text at most 16 KB, or 4 KB when it is typed key by key.

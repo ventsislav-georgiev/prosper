@@ -65,7 +65,7 @@ enum WebStroke {
 /// #2820: clicks, text and keys for one web view, which the person's keyboard never notices. The events go straight to
 /// the view, never through the window or the app, and WebInputGuards stops what WebKit sends back. One action at a time.
 ///
-/// Known limits: text a service or a menu puts into the page is not noted as the person's. Keys, not `insert`, go through
+/// Known limits: text from Writing Tools or the suggestions bar is not noted as the person's. Keys, not `insert`, go through
 /// the person's input method: with a Japanese one on they compose, and they may disturb a composition that is open in
 /// another view.
 @MainActor package final class WebInput {

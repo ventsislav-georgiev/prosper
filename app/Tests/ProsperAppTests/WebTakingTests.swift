@@ -499,6 +499,57 @@ private extension ControlReply {
         XCTAssertEqual(r.taking?.count, 1)
     }
 
+    /// As AppKit calls the view for the Services menu. WebKit has the methods; its Swift interface does not show them.
+    private func services(_ view: WebBlockView) -> any NSServicesMenuRequestor { unsafeBitCast(view as AnyObject, to: (any NSServicesMenuRequestor).self) }
+
+    /// #2983: nobody clicked or typed; the page chose the field itself.
+    func testAServicesTextTakesThePageAndAServiceThatOnlyReadsDoesNot() async throws {
+        let r = try await opened(), view = try r.view(), service = services(view)
+        _ = try await listens(r)
+        let board = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.webservice.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        _ = await js(view, "ta.value='some words',ta.focus(),ta.setSelectionRange(0,4),LOG=[]")
+        let text = NSPasteboard.PasteboardType("NSStringPboardType")   // the one name of a text WebKit knows here
+        // WebKit's app side learns of a selection a little after the page made it.
+        let isRead = await until(.seconds(5)) { service.writeSelection?(to: board, types: [text]) == true && board.string(forType: .string) == "some" }
+        XCTAssertTrue(isRead)
+        try? await Task.sleep(for: .milliseconds(150))   // what the script tells
+        _ = await js(view, "1")
+        XCTAssertEqual(r.taking?.count, 0)
+        XCTAssertFalse(view.input.isBusy)
+        let seen = try await r.send("web.snapshot")
+        XCTAssertTrue(seen.ok, "\(seen)")
+
+        board.clearContents()
+        board.setString("MANY", forType: .string)
+        XCTAssertTrue(service.readSelection?(from: board) == true)
+        XCTAssertTrue(r.number != nil, "before the page can have it")
+        assertBusy(try await r.send("web.snapshot"))
+        let came = await until(.seconds(5)) { await self.js(view, "ta.value") == "MANY words" }
+        let now = await js(view, "ta.value")
+        XCTAssertTrue(came, now)
+        try await arrived(r, "input")
+        XCTAssertEqual(r.taking?.count, 1)
+    }
+
+    /// Unlike a text of an input method it is no answer to that key.
+    func testAServicesTextWhileAKeyOfTheAgentIsOut() async throws {
+        let r = try await opened(), view = try r.view(), service = services(view)
+        _ = try await listens(r)
+        let board = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.webservice.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("MANY", forType: .string)
+        _ = await js(view, "ta.focus()")
+        _ = await js(view, "setTimeout(()=>{const end=Date.now()+1000;while(Date.now()<end);},0)")
+        let key = Task { @MainActor in await view.input.press(.left) }
+        let isOut = await until(.seconds(5)) { view.input.guards.keyIsOut }
+        XCTAssertTrue(isOut)
+        _ = service.readSelection?(from: board)
+        XCTAssertEqual(r.taking?.count, 1)
+        _ = await key.value
+    }
+
     /// Or a page could stop the agent at will. The person's Undo of the same edit does take it.
     func testThePagesOwnEditsTakeNothing() async throws {
         let r = try await opened(), view = try r.view()
@@ -553,6 +604,7 @@ private extension ControlReply {
         defer { board.releaseGlobally() }
         board.clearContents()
         board.setString("dropped", forType: .string)
+        let service = services(view)
         let edits: [Selector] = [#selector(NSText.paste(_:)), #selector(NSTextView.pasteAsPlainText(_:)), #selector(NSText.cut(_:))]
         for times in [1, 3] {
             try await rewrites(r, times: times)
@@ -573,16 +625,17 @@ private extension ControlReply {
                     XCTAssertTrue(view.prepareForDragOperation(drag) && view.performDragOperation(drag))
                 }),
             ]
+            ways.append(("a Service", true, { XCTAssertTrue(service.readSelection?(from: board) == true) }))
             for edit in edits { ways.append(("\(edit)", true, { _ = view.perform(edit, with: nil) })) }
             for (name, isAtOnce, act) in ways {
                 let note = "\(name), written \(times) times"
-                if name == "dictation" { _ = await js(view, "ta.value='',ta.focus()") }
+                if name == "dictation" || name == "a Service" { _ = await js(view, "ta.value='',ta.focus()") }
                 XCTAssertTrue(r.number == nil, note)
                 try await act()
                 if isAtOnce { XCTAssertTrue(r.number != nil, "\(note): before the page can have it") }
                 let taken = await until(.seconds(5)) { r.number != nil }
                 XCTAssertTrue(taken, note)
-                let text = name == "dictation" || name == "Redo" ? "hi" : name == "Undo" ? "" : nil
+                let text = name == "dictation" || name == "Redo" ? "hi" : name == "Undo" ? "" : name == "a Service" ? "dropped" : nil
                 if let text {
                     let isDone = await until(.seconds(5)) { await self.js(view, "ta.value") == text }
                     XCTAssertTrue(isDone, note)

@@ -132,6 +132,7 @@ final class WebStandInWindow: WebPickerNet {
 /// nothing the page does comes this way. So the page is taken before it gets the edit. WebKit has these methods, but its
 /// Swift interface does not show them all, so no `override` can name them: each is put on our class, over the one it inherits.
 /// #2976: also paste and cut, which no page can keep from us this way. Undo and Redo: WebBlockView.undo.
+/// #2983: also the text a Service answers with. What a Service only reads goes through writeSelection(to:types:).
 @MainActor enum WebEdits {
     static let watch: Void = {
         typealias Action = @convention(c) (WebBlockView, Selector, AnyObject?) -> Void
@@ -173,6 +174,16 @@ final class WebStandInWindow: WebPickerNet {
             let new: @convention(block) (WebBlockView, AnyObject, NSRange, NSRange) -> Void = { view, text, selected, range in
                 view.input.edited()
                 old(view, mark, text, selected, range)
+            }
+            return imp_implementationWithBlock(new)
+        }
+        typealias Answer = @convention(c) (WebBlockView, Selector, NSPasteboard) -> ObjCBool
+        let answer = #selector(NSServicesMenuRequestor.readSelection(from:))
+        put(answer) { old in
+            let old = unsafeBitCast(old, to: Answer.self)
+            let new: @convention(block) (WebBlockView, NSPasteboard) -> ObjCBool = { view, board in
+                view.input.surelyEdited()
+                return old(view, answer, board)
             }
             return imp_implementationWithBlock(new)
         }

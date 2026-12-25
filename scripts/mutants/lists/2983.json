@@ -1,0 +1,15 @@
+{
+  "entry": 2983,
+  "filter": "WebTakingTests",
+  "mutants": [
+    {"name": "m1_a_services_text_is_not_said", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "                view.input.surelyEdited()\n                return old(view, answer, board)\n", "new": "                return old(view, answer, board)\n",
+     "expect": "killed", "filter": "WebTakingTests/testAServicesTextTakesThePageAndAServiceThatOnlyReadsDoesNot", "note": "the agent would read what the Service answered; both rows use a pasteboard of their own"},
+    {"name": "m2_a_services_text_counts_as_an_answer_to_the_agents_key", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "                view.input.surelyEdited()\n                return old(view, answer, board)\n", "new": "                view.input.edited()\n                return old(view, answer, board)\n",
+     "expect": "killed", "filter": "WebTakingTests/testAServicesTextWhileAKeyOfTheAgentIsOut", "note": "a Service never answers a key"},
+    {"name": "m3_the_page_never_gets_the_text", "file": "app/Sources/ProsperWebBlock/WebInputGuards.swift",
+     "old": "                return old(view, answer, board)\n", "new": "                return ObjCBool(true)\n",
+     "expect": "killed", "filter": "WebTakingTests/testAServicesTextTakesThePageAndAServiceThatOnlyReadsDoesNot", "note": "the Service's text never reaches the page"}
+  ]
+}
