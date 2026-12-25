@@ -166,6 +166,7 @@ struct CleanupAnswer: View {
     /// The row whose question has just gone: its button gets the keyboard back.
     @State private var keysTo: String?
     @State private var pastIsOpen = false
+    @State private var drawn = CleanupDrawn()
     /// The entry of the past whose command was copied last.
     @State private var copied: String?
 
@@ -214,7 +215,7 @@ struct CleanupAnswer: View {
 
     private func rows(_ rows: [CleanupRow]) -> some View {
         ForEach(rows) { row in
-            CleanupRowView(row: row, isOpen: opened.contains(row.id), removing: removing, keysHere: keysTo == row.id,
+            CleanupRowView(row: row, isOpen: opened.contains(row.id), removing: removing, drawn: drawn, keysHere: keysTo == row.id,
                            settled: { keysTo = nil }) {
                 if opened.remove(row.id) == nil { opened.insert(row.id) }
             }
@@ -237,6 +238,7 @@ struct CleanupRowView: View {
     let row: CleanupRow
     let isOpen: Bool
     let removing: CleanupRemoving
+    let drawn: CleanupDrawn
     let keysHere: Bool
     let settled: () -> Void
     let toggle: () -> Void
@@ -273,7 +275,7 @@ struct CleanupRowView: View {
                 CleanupMoreButton(name: isOpen ? CleanupPageWords.fewer : CleanupPageWords.more(behind), isOpen: isOpen, action: toggle)
             }
             if let question = removing.question(for: row.id) {
-                CleanupQuestionView(question: question, no: removing.no, yes: removing.yes).id(question.id)
+                CleanupQuestionView(question: question, drawn: drawn, no: removing.no, yes: removing.yes).id(question.id)
             }
         }
         .padding(sz(12))

@@ -54,10 +54,25 @@ import SwiftUI
     }
 }
 
+/// #2982: when the question on the page was first drawn, in the time base of an event. Whoever draws the list holds it: a row
+/// that is drawn again, or built anew because it was scrolled away and back, does not start the time again.
+@MainActor final class CleanupDrawn {
+    private var question: CleanupQuestion?, at: TimeInterval = 0
+
+    func since(_ q: CleanupQuestion) -> TimeInterval {
+        if q != question {
+            question = q
+            at = ProcessInfo.processInfo.systemUptime
+        }
+        return at
+    }
+}
+
 /// The question, under the texts of its row. Its buttons stand at the left; "Remove…" stood at the right.
 struct CleanupQuestionView: View {
     @ObservedObject var liveTheme = ThemeStore.shared
     let question: CleanupQuestion
+    let drawn: CleanupDrawn
     let no: () -> Void
     let yes: (CleanupQuestion) -> Void
     @State private var pair = CleanupKeyPair()
@@ -72,8 +87,8 @@ struct CleanupQuestionView: View {
             HStack(spacing: sz(10)) {
                 CleanupKeyButton(name: CleanupPageWords.cancel, spoken: CleanupPageWords.cancelSpoken(question.path), keys: .take, pair: pair,
                                  place: .no, action: no)
-                CleanupKeyButton(name: question.yes, spoken: question.yes + ": " + question.path, takesSecondClick: false, pair: pair,
-                                 place: .yes) { yes(question) }
+                CleanupKeyButton(name: question.yes, spoken: question.yes + ": " + question.path, takesSecondClick: false,
+                                 drawnAt: drawn.since(question), pair: pair, place: .yes) { yes(question) }
             }
             .padding(.top, sz(4))
         }
@@ -188,6 +203,8 @@ struct CleanupKeyButton: View {
     var isOn = true
     /// False: the second click of a double click does nothing.
     var takesSecondClick = true
+    /// When what it answers was drawn: a click that began less than `CleanupKeyView.unread` after it does nothing. nil: any does.
+    var drawnAt: TimeInterval?
     var keys = CleanupKeyView.Keys.leave
     /// The keys came, or somebody else had them.
     var settled: () -> Void = {}
@@ -216,6 +233,7 @@ private struct CleanupKeySurface: NSViewRepresentable {
         v.spoken = button.spoken
         v.isOn = button.isOn
         v.takesSecondClick = button.takesSecondClick
+        v.drawnAt = button.drawnAt
         v.action = button.action
         v.settled = button.settled
         v.pair = button.pair
@@ -232,7 +250,10 @@ final class CleanupKeyView: NSView {
     /// `take`: the keyboard comes here as soon as this is in a window. `takeIfFree`: only when nobody has it.
     enum Keys { case leave, take, takeIfFree }
 
-    var spoken = "", takesSecondClick = true
+    /// So long after a question was drawn nobody has read it.
+    static let unread: TimeInterval = 0.5
+
+    var spoken = "", takesSecondClick = true, drawnAt: TimeInterval?
     var action: () -> Void = {}, settled: () -> Void = {}
     var pair: CleanupKeyPair?
     var isOn = true
@@ -291,7 +312,10 @@ final class CleanupKeyView: NSView {
         }
     }
 
-    override func mouseDown(with event: NSEvent) { isDown = true }
+    override func mouseDown(with event: NSEvent) {
+        // The event's own time, as below. The button does not look off meanwhile: it would flicker.
+        isDown = drawnAt.map { event.timestamp - $0 >= Self.unread } ?? true
+    }
 
     override func mouseUp(with event: NSEvent) {
         defer { isDown = false }

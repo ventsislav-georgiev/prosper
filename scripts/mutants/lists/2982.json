@@ -1,0 +1,24 @@
+{
+  "entry": 2982,
+  "filter": "CleanupViewTests|AgentCleanupOpenTests",
+  "mutants": [
+    {"name": "u1_the_yes_takes_any_click", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "isDown = drawnAt.map { event.timestamp - $0 >= Self.unread } ?? true", "new": "isDown = true",
+     "expect": "killed", "filter": "CleanupViewTests/testTheYesTakesNoClickInTheFirstMomentOfItsQuestion", "note": "the page there has no model"},
+    {"name": "u2_the_whole_way", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "isDown = drawnAt.map { event.timestamp - $0 >= Self.unread } ?? true", "new": "isDown = true",
+     "expect": "killed", "filter": "AgentCleanupOpenTests/testAnImpatientClickSaysNoYesToWhatChanged", "note": "the remover there is a function of the row"},
+    {"name": "u3_the_time_of_the_last_redraw", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "        if q != question {\n            question = q", "new": "        do {\n            question = q",
+     "expect": "killed", "filter": "CleanupViewTests/testOnlyANewQuestionStartsTheFirstMomentAgain", "note": "the page there has no model"},
+    {"name": "u4_the_time_of_the_first_question", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "if q != question {", "new": "if question == nil {",
+     "expect": "killed", "filter": "CleanupViewTests/testOnlyANewQuestionStartsTheFirstMomentAgain", "note": "a new question in the same list would take a click at once"},
+    {"name": "u5_no_half_second", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "static let unread: TimeInterval = 0.5", "new": "static let unread: TimeInterval = 0",
+     "expect": "killed", "filter": "CleanupViewTests/testTheYesTakesNoClickInTheFirstMomentOfItsQuestion", "note": "the page there has no model"},
+    {"name": "u6_a_time_on_cancel_too", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveView.swift",
+     "old": "keys: .take, pair: pair", "new": "drawnAt: drawn.since(question), keys: .take, pair: pair",
+     "expect": "killed", "filter": "CleanupViewTests/testTheYesTakesNoClickInTheFirstMomentOfItsQuestion", "note": "the page there has no model"}
+  ]
+}

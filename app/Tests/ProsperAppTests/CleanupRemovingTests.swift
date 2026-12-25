@@ -118,6 +118,11 @@ private struct Nothing: CleanupOpenFolders {
     ((v as? CleanupKeyView).map { [$0] } ?? []) + v.subviews.flatMap(cleanupKeyViews)
 }
 
+extension CleanupKeyView {
+    /// Hands a made-up press or release over, without a window or an event queue.
+    func mouseUpOrDown(_ e: NSEvent) { if e.type == .leftMouseDown { mouseDown(with: e) } else { mouseUp(with: e) } }
+}
+
 /// The remover of a row: it notes what it was handed and gives the next outcome.
 final class CleanupHands: @unchecked Sendable {
     private let lock = NSLock()

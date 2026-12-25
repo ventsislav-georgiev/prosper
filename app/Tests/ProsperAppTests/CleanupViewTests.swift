@@ -481,22 +481,105 @@ final class CleanupViewTests: XCTestCase {
         try await on(page(three, removing: removing(log, .asking(q)))) { host, _ in
             _ = AXTreeSupport.poll(host) { _ in cleanupKeyViews(host).count == 3 }
             let yes = try XCTUnwrap(cleanupKeyViews(host).first { $0.spoken.hasPrefix("Remove: ") })
-            for ago in [0, 5] as [TimeInterval] {   // one that waited while the page was busy too
+            for ago in [-6, -1] as [TimeInterval] {   // all of them later than #2982's half second
                 yes.mouseDown(with: try self.click(2, .leftMouseDown, yes, ago: ago))
                 yes.mouseUp(with: try self.click(2, .leftMouseUp, yes, ago: ago))
             }
+            XCTAssertEqual(log.yes, [], "a double click")
             let second = try self.click(2, .leftMouseUp, yes)
             CleanupPage.event = { second }
             _ = yes.accessibilityPerformPress()
             XCTAssertEqual(log.yes, [], "a second click")
-            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes))
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes, ago: -1))
             XCTAssertEqual(log.yes, [], "a click that began somewhere else")
-            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes))
-            yes.mouseUp(with: try self.click(1, .leftMouseUp, host))
+            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes, ago: -1))
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, host, ago: -1))
             XCTAssertEqual(log.yes, [], "one that ended somewhere else")
-            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes))
-            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes))
+            yes.mouseDown(with: try self.click(1, .leftMouseDown, yes, ago: -1))
+            yes.mouseUp(with: try self.click(1, .leftMouseUp, yes, ago: -1))
             XCTAssertEqual(log.yes, [q], "a click of its own")
+        }
+    }
+
+    // MARK: The first moment of a question (#2982). The events carry their own times and are handed over; none is posted.
+
+    /// A click that goes down and up so many seconds after `v`'s question was drawn.
+    private func click(_ v: CleanupKeyView, drawn: TimeInterval, _ down: TimeInterval, _ up: TimeInterval? = nil) throws {
+        for (type, after) in [(.leftMouseDown, down), (.leftMouseUp, up ?? down)] as [(NSEvent.EventType, TimeInterval)] {
+            v.mouseUpOrDown(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil), modifierFlags: [],
+                timestamp: drawn + after, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)))
+        }
+    }
+
+    private func answers(_ host: NSView) throws -> (no: CleanupKeyView, yes: CleanupKeyView) {
+        _ = AXTreeSupport.poll(host) { _ in cleanupKeyViews(host).contains { $0.spoken.hasPrefix("Remove: ") } }
+        let all = cleanupKeyViews(host)
+        return (try XCTUnwrap(all.first { $0.spoken.hasPrefix("Cancel") }), try XCTUnwrap(all.first { $0.spoken.hasPrefix("Remove: ") }))
+    }
+
+    func testTheYesTakesNoClickInTheFirstMomentOfItsQuestion() async throws {
+        for still in [true, false] {
+            let log = Presses(), q = question(1, "a"), before = ProcessInfo.processInfo.systemUptime
+            try await on(page(three, still: still, removing: removing(log, .asking(q)))) { host, _ in
+                let (no, yes) = try self.answers(host), drawn = try XCTUnwrap(yes.drawnAt)
+                XCTAssertGreaterThanOrEqual(drawn, before, "the time base of an event")
+                XCTAssertLessThanOrEqual(drawn, ProcessInfo.processInfo.systemUptime)
+                try self.click(yes, drawn: drawn, 0.3)
+                XCTAssertEqual(log.yes, [], "0.3 s after the question")
+                try self.click(yes, drawn: drawn, -0.2, 0.9)
+                XCTAssertEqual(log.yes, [], "a press that began before the question")
+                try self.click(yes, drawn: drawn, 0.3, 0.9)
+                XCTAssertEqual(log.yes, [], "one that began too early and was held")
+                XCTAssertTrue(yes.isOn && yes.isAccessibilityEnabled(), "it does not look switched off")
+                try self.click(no, drawn: drawn, 0)
+                XCTAssertEqual(log.no, 1, "Cancel acts at once")
+                XCTAssertEqual(log.yes, [])
+                try self.click(yes, drawn: drawn, 0.6)
+                XCTAssertEqual(log.yes, [q], "0.6 s after it, once")
+                XCTAssertEqual(log.no, 1)
+            }
+        }
+    }
+
+    func testOnlyANewQuestionStartsTheFirstMomentAgain() async throws {
+        let memo = CleanupDrawn(), one = memo.since(question(1, "a"))
+        try await Task.sleep(for: .milliseconds(2))
+        XCTAssertEqual(memo.since(question(1, "a")), one, "the same question")
+        XCTAssertGreaterThan(memo.since(question(2, "a")), one, "another one with the same words")
+        let log = Presses(), many = CleanupList(rows: (0..<200).map { row(String(format: "r%03d", $0), .unused, facts: ["Only one."], bytes: Int64(200 - $0)) })
+        func shown(_ q: CleanupQuestion) -> some View { page(.looked(at: at, many), removing: removing(log, .asking(q))) }
+        let first = question(1, "r000"), second = question(2, "r000")
+        try await on(shown(first)) { host, win in
+            let old = try self.answers(host).yes, drawn = try XCTUnwrap(old.drawnAt)
+            var bodies = 0
+            CleanupRowView.bodyProbe = { if $0 == "r000" { bodies += 1 } }
+            defer { CleanupRowView.bodyProbe = nil }
+            ThemeStore.shared.objectWillChange.send()   // what reaches every view on the page
+            for _ in 0..<50 where bodies == 0 { self.settle(host, 1) }
+            self.settle(host)
+            XCTAssertGreaterThan(bodies, 0, "drawn again")
+            XCTAssertEqual(try self.answers(host).yes.drawnAt, drawn, "drawn again")
+            win.setContentSize(self.small)
+            self.settle(host)
+            XCTAssertEqual(try self.answers(host).yes.drawnAt, drawn, "another size")
+            let scroll = try XCTUnwrap(self.scroller(host)), all = try XCTUnwrap(scroll.documentView)
+            for _ in 0..<4 {
+                all.scroll(NSPoint(x: 0, y: all.isFlipped ? all.bounds.height : 0))
+                self.settle(host)
+            }
+            bodies = 0
+            all.scroll(NSPoint(x: 0, y: all.isFlipped ? 0 : all.bounds.height))
+            self.settle(host)
+            XCTAssertEqual(try self.answers(host).yes.drawnAt, drawn, "scrolled away and back; bodies run: \(bodies)")
+            host.rootView = shown(second)
+            _ = AXTreeSupport.poll(host) { _ in cleanupKeyViews(host).contains { $0.drawnAt.map { $0 > drawn } ?? false } }
+            let yes = try self.answers(host).yes, anew = try XCTUnwrap(yes.drawnAt)
+            XCTAssertGreaterThan(anew, drawn, "the same row and the same words, asked anew")
+            try self.click(yes, drawn: anew, 0.3)
+            XCTAssertEqual(log.yes, [])
+            try self.click(yes, drawn: anew, 0.6)
+            XCTAssertEqual(log.yes, [second])
         }
     }
 
