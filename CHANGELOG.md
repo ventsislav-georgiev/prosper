@@ -29,6 +29,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions, preview of a browser pane: Claude can now fill in a form in one go. One command carries up to 20 clicks and
   texts, stops at the first surprise (another page, a replaced button, you taking the page) and says how far it got. On long
   pages, Claude is now told exactly what a click changed instead of having to read the page again. (#2953)
+- Agent Sessions, preview of a browser pane: Claude can now show you where to press. It puts a ring around the button or field
+  on the page, with a short note next to it. You can dismiss it. (#2840, #2954)
 
 ## v2.211.0
 

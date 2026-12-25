@@ -69,6 +69,10 @@ import ProsperWebBlock
 
     /// `body` delivers the person's event: the page under a left down may take the keyboard then, no other one.
     func clicking(_ event: NSEvent, _ body: () -> Void) {
+        if event.type == .scrollWheel {   // #2954: the page tells nobody that it scrolls
+            body()
+            return AgentWebPages.shared.scrolled(event, in: window)
+        }
         guard event.type == .leftMouseDown else { return body() }
         let top = window?.contentView?.superview ?? window?.contentView
         asking(Self.page(of: top?.hitTest(event.locationInWindow)), body)

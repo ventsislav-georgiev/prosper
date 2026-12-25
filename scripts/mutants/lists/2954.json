@@ -1,0 +1,30 @@
+{
+  "entry": 2954,
+  "filter": "AgentWebPointViewTests",
+  "mutants": [
+    {"name": "m1_the_overlay_takes_the_mouse", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "card.frame.contains(at) else { return nil }", "new": "card.frame.contains(at) else { return self }",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testTheRingTheCardAndDismiss", "note": "the person could not press the button Claude shows"},
+    {"name": "m2_asks_in_a_window_nobody_sees", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "guard let window, AgentWebPageView.onScreen(window) else { return stop() }", "new": "guard window != nil else { return stop() }",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testItAsksOnlyWhileItIsSeen", "note": "a timer and questions behind other windows"},
+    {"name": "m3_a_scroll_during_a_question_is_lost", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "if isNew { look() }", "new": "",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testOneQuestionAtATimeAndTheNewestWins", "note": "the ring would stay at an old place"},
+    {"name": "m4_an_old_answer_places_the_new_note", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "if !Task.isCancelled { self?.sees(place, asked) }", "new": "self?.sees(place, asked)",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testOneQuestionAtATimeAndTheNewestWins", "note": "the new words beside the wrong button"},
+    {"name": "m5_a_hung_page_is_asked_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "now() - asked >= .milliseconds(900)", "new": "now() - asked >= .seconds(900)",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testOneQuestionAtATimeAndTheNewestWins", "note": "WebKit keeps each question for it"},
+    {"name": "m6_the_ring_stays_while_the_person_picks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPane.swift",
+     "old": "view.point(kept || front == nil || picks != nil ? nil : points, of: pages)", "new": "view.point(kept || front == nil ? nil : points, of: pages)",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testItAsksOnlyWhileItIsSeen", "note": "two outlines at once"},
+    {"name": "m7_every_answer_speaks", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPages.swift",
+     "old": "change(id) { $0.saidPoint = told.number }", "new": "",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testItAsksOnlyWhileItIsSeen", "note": "VoiceOver would say it four times a second"},
+    {"name": "m8_the_wheel_waits_for_the_timer", "file": "app/Sources/ProsperApp/AgentWindow/AgentWebPointView.swift",
+     "old": "AgentWebPointView.over(page)?.moved()", "new": "_ = page",
+     "expect": "killed", "filter": "AgentWebPointViewTests/testOnARealPage", "note": "the ring would lag behind a scroll"}
+  ]
+}

@@ -31,6 +31,7 @@ struct AgentWebPane: View {
     static let unsharedText = "Claude cannot see this page"
     static let takenText = "You have this page", takenSymbol = "hand.raised.fill"
     static let takenSpoken = "You have this page. Claude waits until you give it back."
+    static let pointsText = "Claude points at something", pointsSymbol = "cursorarrow.rays"
     static let strictHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened and for new pages of this session, not for the page on screen."
     /// A page the person has not shared: the engine keeps its choice from the session, or an agent would learn of the page.
     static let strictHereHelp = "Strict turns on WebKit's lockdown (no WebRTC, slower, fewer features) the next time this page is opened, not for the page on screen. It counts for this page alone."
@@ -94,7 +95,8 @@ struct AgentWebPane: View {
             AgentWebAskStack {
                 ZStack {
                     AgentWebPageHost(pages: pages, tabs: mine.tabs, front: tab?.phase == .page ? tab?.id : nil, kept: kept,
-                                     picks: tab.flatMap { t in pages.asks[t.id]?.picks.map { (id: t.id, mode: $0) } })
+                                     picks: tab.flatMap { t in pages.asks[t.id]?.picks.map { (id: t.id, mode: $0) } },
+                                     points: tab.flatMap { t in t.pointing.map { (id: t.id, told: $0) } })
                     if let tab {
                         switch tab.phase {
                         case .page: EmptyView()
@@ -122,6 +124,9 @@ struct AgentWebPane: View {
                     if tab?.isTaken == true {   // #2952
                         Image(systemName: Self.takenSymbol).foregroundStyle(Neon.blue).help(Self.takenSpoken).modifier(AgentPaneProbe(kind: "webTakenMark"))
                     }
+                    if !front, tab?.pointing != nil {   // #2954: in front the ring says it
+                        Image(systemName: Self.pointsSymbol).foregroundStyle(Neon.blue).help(Self.pointsText).modifier(AgentPaneProbe(kind: "webPointMark"))
+                    }
                     if tab?.isStrict == true { Image(systemName: "lock.fill").help("Strict") }
                     if tab?.isUnshared == true { Image(systemName: AgentMenuSymbol.unshared).help(Self.unsharedText) }   // #2862
                     Text(verbatim: title).lineLimit(1).truncationMode(.tail).frame(maxWidth: sz(150), alignment: .leading)
@@ -130,7 +135,7 @@ struct AgentWebPane: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: Self.spoken(title, tab)))
+            .accessibilityLabel(Text(verbatim: Self.spoken(title, tab, front: front)))
             .accessibilityAddTraits(front ? .isSelected : [])
             iconButton("xmark", "Close page", help: "Close this page", close)
         }
@@ -154,8 +159,9 @@ struct AgentWebPane: View {
     static let tabMenuID = "webTab"
 
     /// The tab's name for VoiceOver.
-    static func spoken(_ title: String, _ tab: AgentWebPages.Tab?) -> String {
-        tab?.isTaken == true ? "\(title), \(takenText)" : tab?.isUnshared == true ? "\(title), \(unsharedText)" : title
+    static func spoken(_ title: String, _ tab: AgentWebPages.Tab?, front: Bool = true) -> String {
+        let name = tab?.isTaken == true ? "\(title), \(takenText)" : tab?.isUnshared == true ? "\(title), \(unsharedText)" : title
+        return !front && tab?.pointing != nil ? "\(name), \(pointsText)" : name
     }
 
     private func iconButton(_ icon: String, _ label: String, help: String? = nil, _ act: @escaping () -> Void) -> some View {
@@ -338,6 +344,8 @@ struct AgentWebPageHost: NSViewRepresentable {
     let kept: Bool
     /// #2880: the page the person takes a part of, and the mode.
     let picks: (id: String, mode: UUID)?
+    /// #2954: what an agent points at on the page in front.
+    let points: (id: String, told: WebPointing)?
 
     func makeNSView(context: Context) -> AgentWebPageView { AgentWebPageView() }
 
@@ -345,6 +353,7 @@ struct AgentWebPageHost: NSViewRepresentable {
         view.refresh = kept ? nil : { [weak pages] in pages?.refresh() }
         view.show(tabs.compactMap { tab in pages.engine?.view(for: tab.id).map { (tab.id, $0) } }, front: kept ? nil : front)
         view.pick(kept ? nil : picks, of: pages)
+        view.point(kept || front == nil || picks != nil ? nil : points, of: pages)
     }
 
     static func dismantleNSView(_ view: AgentWebPageView, coordinator: ()) { view.end() }
@@ -368,12 +377,12 @@ final class AgentWebPageView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func show(_ pages: [(id: String, view: NSView)], front: String?) {
-        for old in subviews where !(old is AgentWebPickView) && !pages.contains(where: { $0.view === old }) { old.removeFromSuperview() }
+        for old in subviews where !(old is AgentWebPickView || old is AgentWebPointView) && !pages.contains(where: { $0.view === old }) { old.removeFromSuperview() }
         for (id, view) in pages {
             if view.isHidden != (id != front) { view.isHidden = id != front }
             if view.superview === self { continue }
             if !bounds.isEmpty { view.frame = bounds }
-            if let over { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
+            if let over = over ?? pointer { addSubview(view, positioned: .below, relativeTo: over) } else { addSubview(view) }
         }
     }
 
@@ -392,6 +401,19 @@ final class AgentWebPageView: NSView {
         let new = AgentWebPickView(id: picks.id, mode: picks.mode, pages: pages)
         new.frame = bounds
         new.covers(page)
+        addSubview(new)
+    }
+
+    /// #2954: the ring and the card over the page in front.
+    private var pointer: AgentWebPointView? { subviews.lazy.compactMap { $0 as? AgentWebPointView }.first }
+
+    /// As `pick`.
+    func point(_ points: (id: String, told: WebPointing)?, of pages: AgentWebPages) {
+        if let pointer, pointer.id != points?.id { pointer.removeFromSuperview() }
+        guard let points else { return }
+        if let pointer { return pointer.tells(points.told) }
+        let new = AgentWebPointView(id: points.id, told: points.told, pages: pages)
+        new.frame = bounds
         addSubview(new)
     }
 
@@ -418,6 +440,7 @@ final class AgentWebPageView: NSView {
     }
 
     private func poll() {
+        pointer?.poll()
         guard refresh != nil, let window, Self.onScreen(window) else {
             timer?.invalidate()
             timer = nil

@@ -256,14 +256,18 @@ final class AgentWebPickView: NSView {
     override var isFlipped: Bool { true }   // as the page
 
     override func draw(_ dirty: NSRect) {
-        guard let outline else { return }
+        if let outline { Self.drawLines(outline) }
+    }
+
+    /// Two lines on the inside of `outline`; also what an agent points at has them (#2954).
+    static func drawLines(_ outline: CGRect, inner: NSColor = .white) {
         let line = NSBezierPath(rect: outline.insetBy(dx: min(1.5, outline.width / 2), dy: min(1.5, outline.height / 2)))
         line.lineWidth = 3
         NSColor(Neon.blue).setStroke()
         line.stroke()
         guard outline.width > 8, outline.height > 8 else { return }
         let light = NSBezierPath(rect: outline.insetBy(dx: 3.5, dy: 3.5))   // for a part that is blue itself
-        NSColor.white.setStroke()
+        inner.setStroke()
         light.stroke()
     }
 

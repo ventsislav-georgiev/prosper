@@ -37,6 +37,10 @@ import ProsperWebBlock
     // #2952: the person has the page (WebPerson.swift).
     func taking(of id: String) -> Int?
     @discardableResult func giveBack(_ id: String, as number: Int?) -> Bool
+    // #2954: what an agent points at (WebPointing.swift).
+    func pointing(of id: String) -> WebPointing?
+    func pointingPlace(of id: String) async -> CGRect?
+    func endPointing(_ id: String, _ number: Int?)
 }
 
 /// The engine itself.
@@ -79,6 +83,9 @@ import ProsperWebBlock
     func offer(_ pick: WebPick) -> Bool { commands.offer(pick) }
     func taking(of id: String) -> Int? { commands.taking(of: id) }
     func giveBack(_ id: String, as number: Int?) -> Bool { commands.giveBack(id, as: number) }
+    func pointing(of id: String) -> WebPointing? { commands.pointing(of: id) }
+    func pointingPlace(of id: String) async -> CGRect? { await commands.pointingPlace(of: id) }
+    func endPointing(_ id: String, _ number: Int?) { commands.endPointing(id, number) }
 }
 
 /// #2791: the pages of the sessions' browser panes: a pane per session, a tab per block. It outlives the window, so the
@@ -118,6 +125,9 @@ import ProsperWebBlock
         var sharing: WebSharing?
         /// #2952: the person has the page, and Claude waits until they give it back.
         var isTaken = false
+        /// #2954: what an agent points at on it, and the number of the last one VoiceOver said.
+        var pointing: WebPointing?
+        var saidPoint: Int?
         /// As Draft.asks.
         var asks = 0
 
@@ -630,6 +640,7 @@ import ProsperWebBlock
                 let theirs = has(id)
                 if theirs, now[key]?.tabs[i].isTaken == false { took = true }
                 now[key]?.tabs[i].isTaken = theirs
+                now[key]?.tabs[i].pointing = engine?.pointing(of: id)
                 now[key]?.tabs[i].view = engine?.view(for: id).map(ObjectIdentifier.init)
                 guard let was = now[key]?.tabs[i], was.field != nil else { continue }
                 let moves = engine?.moves(of: id), asked = WebAddress.origin(URL(string: engine?.fullAddress(of: id) ?? ""))
@@ -643,6 +654,13 @@ import ProsperWebBlock
         refreshAsks()
         if resent { RecorderView.announce(Self.resends) }
         if took { RecorderView.announce(AgentWebPane.takenSpoken) }
+    }
+
+    /// #2954: the ring around it is on screen: said once, also when the person comes back to its tab.
+    func saysPoint(_ told: WebPointing, on id: String) {
+        guard let key = key(of: id), pages[key]?.tabs.first(where: { $0.id == id })?.saidPoint != told.number else { return }
+        change(id) { $0.saidPoint = told.number }
+        RecorderView.announce("\(AgentWebPane.pointsText): \(told.note)")
     }
 
     func key(of id: String) -> AgentSessionKey? { pages.first { $0.value.tabs.contains { $0.id == id } }?.key }

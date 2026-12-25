@@ -9,7 +9,7 @@ import XCTest
 @testable import ProsperWebBlock
 
 /// Stands for ProsperWebBlock: it asks the host for a place and tells it of a close, as WebBlockCommands does.
-@MainActor private final class StubEngine: AgentWebEngine {
+@MainActor final class StubEngine: AgentWebEngine {
     weak var host: (any WebBlockHost)?
     var states: [String: WebBlockState] = [:], views: [String: NSView] = [:], closed: [String] = [], all = 0
     /// Runs in the middle of a command.
@@ -71,6 +71,19 @@ import XCTest
         taken[id] = nil
         afterBack?()
         return true
+    }
+    /// #2954 (AgentWebPointViewTests): what is pointed at and where it is, the questions for the place, which wait in `held` while
+    /// `holds`, and the numbers that were ended.
+    var points: [String: WebPointing] = [:], places: [String: CGRect] = [:], asked = 0, holds = false, ended: [Int?] = []
+    var held: [CheckedContinuation<CGRect?, Never>] = []
+    func pointing(of id: String) -> WebPointing? { states[id] == nil ? nil : points[id] }
+    func pointingPlace(of id: String) async -> CGRect? {
+        asked += 1
+        return holds ? await withCheckedContinuation { held.append($0) } : places[id]
+    }
+    func endPointing(_ id: String, _ number: Int?) {
+        ended.append(number)
+        if number == nil || points[id]?.number == number { points[id] = nil }
     }
 }
 
