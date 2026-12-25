@@ -18,7 +18,7 @@
      "old": "folder.hasPrefix(path + $0 + \"/\")", "new": "(folder + \"/\").hasPrefix(path + $0 + \"/\")",
      "expect": "killed", "filter": "CleanupFinderTests/testMeasureNamesARepositoryInside", "note": "checkouts/.git would go unsaid"},
     {"name": "k6_the_second_look_at_the_programs_does_not_count", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
-     "old": "return open == .free ? .go(v, act)", "new": "return open == open ? .go(v, act)",
+     "old": "guard open == .free else {", "new": "guard open == open else {",
      "expect": "killed", "filter": "CleanupRemoverTests/testAProgramThatComesDuringTheWalkKeepsIt", "note": "the act there is a counter"},
     {"name": "k7_no_answer_the_second_time_reads_free", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
      "old": ".answers[v.item.path] ?? .cannotTell(\"no answer about open files\")", "new": ".answers[v.item.path] ?? .free",

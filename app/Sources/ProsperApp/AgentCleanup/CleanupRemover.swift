@@ -123,10 +123,16 @@ struct CleanupRemover: Sendable {
             }
             act = .git(write, git)
         }
-        // `again` read the programs before its walk, and a walk can take long. This is the last question.
+        // `again` read the programs before its walk, and a walk can take long. So they are asked once more.
         let open = await proof.open.look(for: [v.item.path]).answers[v.item.path] ?? .cannotTell("no answer about open files")
         if Task.isCancelled { return .no(.refused(.stopped)) }
-        return open == .free ? .go(v, act) : .no(.kept([.open(open)]))
+        guard open == .free else { return .no(.kept([.open(open)])) }
+        // That look takes seconds, and git says nothing of an ignored file written meanwhile. So the walk is the last
+        // question, and it is a short one.
+        let last = await CleanupFinder.measure(v.item.path), quiet = CleanupQuiet.of(last, now: proof.now())
+        if Task.isCancelled { return .no(.refused(.stopped)) }
+        guard last == v.judged.measure else { return .no(.kept([.quiet(quiet.isQuiet ? .cannotTell : quiet)])) }
+        return .go(v, act)
     }
 
     private func act(_ v: CleanupVerdict, _ act: Act) async -> CleanupOutcome {
@@ -149,7 +155,7 @@ struct CleanupRemover: Sendable {
                     let at = try trash(URL(fileURLWithPath: v.item.path, isDirectory: true))
                     ended = await after(v, around, at: at?.path, nil)
                 } catch { ended = await after(v, around, at: nil, error.localizedDescription) }
-            case .git(let write, let git): ended = await after(v, around, at: nil, gitRemove(write, git))
+            case .git(let write, let git): ended = await after(v, around, at: nil, gitRemove(write, git), git)
             }
         }
         return .ended(ended, noEnd: record.add(end(ended)))
@@ -216,8 +222,9 @@ struct CleanupRemover: Sendable {
         }
     }
 
-    /// What happened. `problem`: what the act said; nil when it said it was done.
-    private func after(_ v: CleanupVerdict, _ around: Around?, at: String?, _ problem: String?) async -> CleanupEnd {
+    /// What happened. `problem`: what the act said; nil when it said it was done. `git`: for a work copy, the one that acted,
+    /// so its filters are blanked here too.
+    private func after(_ v: CleanupVerdict, _ around: Around?, at: String?, _ problem: String?, _ git: CleanupGit? = nil) async -> CleanupEnd {
         let copy = v.item.kind == .workCopy
         switch Self.place(v.item) {
         case .other(let why): return .cannotTell(problem.map { why + "; " + $0 } ?? why, at: at)
@@ -233,11 +240,16 @@ struct CleanupRemover: Sendable {
             let why = problem ?? (copy ? "git said it was done, but the folder is still there"
                                        : "the Trash said it was done, but the folder is still there")
             // Taking out a file changes the date of the folder around it. When git cannot take out a file it may still
-            // forget the copy (measured, git 2.54.0), and then no answer comes from there.
-            guard await CleanupFinder.measure(v.item.path) == v.judged.measure else { return .half(why) }
-            if copy, let git = proof.finder.git {
-                guard case .ok = await git.ask(.topFolder, in: v.item.path) else { return .half(why) }
-            }
+            // forget the copy (measured, git 2.54.0), and then no answer comes from there, or one about a repository
+            // around it.
+            let same = await CleanupFinder.measure(v.item.path) == v.judged.measure
+            guard let git else { return same ? .left(why) : .half(why) }
+            guard case .ok(let top) = await git.ask(.topFolder, in: v.item.path), top == Data((v.item.path + "\n").utf8) else { return .half(why) }
+            if same { return .left(why) }
+            // git refuses on a new file before it takes anything. It was offered with tracked files only, so when none
+            // of them is missing or changed, the new file alone makes the difference.
+            guard case .ok(let said) = await git.ask(.status, in: v.item.path), let status = CleanupStatus.parse(said),
+                  status.changed.isEmpty, !status.untracked.isEmpty else { return .half(why) }
             return .left(why)
         }
     }

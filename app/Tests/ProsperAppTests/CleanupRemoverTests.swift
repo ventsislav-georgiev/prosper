@@ -325,6 +325,52 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual([turns.looked.count, acts.count], [2, 1])
     }
 
+    /// The second look at the programs takes seconds. git says nothing of an ignored file written meanwhile, so only the
+    /// walk after that look sees it.
+    func testAFileWrittenDuringTheSecondLookKeepsIt() async throws {
+        let s = try Scene(tempDir()), acts = Acts(), starts = [s.path("repo")]
+        // The row's clock is twenty days ahead, and so is what is written "now".
+        let now = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 20 * 86_400).rounded(.down))
+        for n in ["one", "less"] { try s.copy(n) }
+        for p in ["p1", "p2"] { try s.build(p) }
+        func remove(_ p: String, _ meanwhile: @escaping @Sendable () throws -> Void) async throws -> CleanupOutcome {
+            let v = try await shown(s, p), failed = Acts()
+            XCTAssertTrue(v.offered, p)
+            let turns = Turns { n in
+                if n == 2 { do { try meanwhile() } catch { failed.add() } }
+                return .free
+            }
+            var proof = s.proof()
+            proof.open = turns
+            let outcome = await s.remover(proof, acts, said: "no").remove(shown: v, starts: starts)
+            XCTAssertEqual([turns.looked.count, failed.count], [2, 0], p)
+            return outcome
+        }
+        for (p, new) in [("one", "one/.build/new"), ("repo/p1/.build", "repo/p1/.build/new")] {
+            let outcome = try await remove(p) {
+                try s.put(new)
+                try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: s.path(new))
+            }
+            XCTAssertEqual(outcome, .kept([.quiet(.changed(now))]), p)
+            XCTAssertTrue(s.has(new))
+        }
+        // One taken out, and the date of the folder put back: the last change reads old, the size is another one.
+        for (p, file) in [("less", "file"), ("repo/p2/.build", "workspace-state.json")] {
+            let outcome = try await remove(p) {
+                let date = try FileManager.default.attributesOfItem(atPath: s.path(p))[.modificationDate] as? Date
+                try s.move(p + "/" + file, "taken-" + file)
+                try FileManager.default.setAttributes([.modificationDate: date ?? now], ofItemAtPath: s.path(p))
+            }
+            XCTAssertEqual(outcome, .kept([.quiet(.cannotTell)]), p)
+        }
+        XCTAssertEqual(acts.count, 0)
+        XCTAssertFalse(s.has("log"))
+        try s.copy("still")
+        let still = try await remove("still") {}
+        XCTAssertEqual(still, .ended(.left("no"), noEnd: nil))
+        XCTAssertEqual(acts.count, 1, "an untouched one goes on")
+    }
+
     // MARK: One at a time, cancelled, let go
 
     func testASecondOneIsRefusedWhileTheFirstRuns() async throws {
@@ -378,7 +424,7 @@ final class CleanupRemoverTests: XCTestCase {
         let end = await last.value
         XCTAssertEqual(end, .refused(.stopped))
 
-        // The second look at the programs: the last thing before the log.
+        // The second look at the programs.
         let turns = Turns { n in
             guard n > 1 else { return .free }
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
@@ -393,6 +439,18 @@ final class CleanupRemoverTests: XCTestCase {
         look.cancel()
         let left = await look.value
         XCTAssertEqual(left, .refused(.stopped))
+
+        // Right after the walk that follows it: the clock is read there, and the first reading after that look cancels.
+        let passed = Turns { _ in .free }
+        proof.open = passed
+        proof.now = {
+            if passed.looked.count == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            return Date().addingTimeInterval(20 * 86_400)
+        }
+        let walking = s.remover(proof, acts)
+        let walked = await CleanupLook { await walking.remove(shown: v, starts: starts) }.value
+        XCTAssertEqual(walked, .refused(.stopped))
+        XCTAssertEqual(passed.looked.count, 2)
         XCTAssertEqual(acts.count, 0)
         XCTAssertFalse(s.has("log"))
     }
@@ -609,7 +667,7 @@ final class CleanupRemoverTests: XCTestCase {
 
     func testWhatGitSaysIsNotBelieved() async throws {
         let s = try Scene(tempDir()), starts = [s.path("repo")]
-        for n in ["yes", "no", "went", "moan", "part", "forgot"] { try s.copy(n) }
+        for n in ["yes", "no", "went", "moan", "part", "forgot", "dated"] { try s.copy(n) }
         func remove(_ p: String, _ act: @escaping @Sendable () -> String?) async throws -> CleanupOutcome {
             let v = try await shown(s, p)
             XCTAssertTrue(v.offered, p)
@@ -627,6 +685,58 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual(part, .ended(.half("git ended with 255"), noEnd: nil))
         let forgot = try await remove("forgot") { (try? s.move("repo/.git/worktrees/forgot", "a4")) == nil ? "the row failed" : "git ended with 255" }
         XCTAssertEqual(forgot, .ended(.half("git ended with 255"), noEnd: nil), "every file is there, but git knows it no more")
+        let ahead = timeval(tv_sec: 2_000_000_000, tv_usec: 0)
+        let dated = try await remove("dated") { utimes(s.path("dated/file"), [ahead, ahead]) == 0 ? "git ended with 255" : "the row failed" }
+        XCTAssertEqual(dated, .ended(.half("git ended with 255"), noEnd: nil), "something was done, and git names no new file")
+    }
+
+    /// A new file makes git refuse before it takes anything, and makes the measure differ. "Left" only when git itself says
+    /// that no file is missing.
+    func testANewFileAloneIsNotHalf() async throws {
+        let s = try Scene(tempDir()), starts = [s.path("repo")]
+        for n in ["new", "less", "forgot", "mute", "repo/inside"] { try s.copy(n, branch: (n as NSString).lastPathComponent) }
+        let tool = try s.script("case \"$*\" in status*) [ -e \"$ROOT/quiet\" ] && exit 1;; esac\nexec \"$REAL\" \"$@\"")
+        func remove(_ p: String, tool: String? = nil, _ before: @escaping @Sendable () throws -> Void) async throws -> CleanupEnd {
+            let v = try await shown(s, p), failed = Acts()
+            XCTAssertTrue(v.offered, "\(p): \(v.why)")
+            let outcome = await CleanupRemover(proof: s.proof(tool: tool), record: s.log, trash: { _ in nil }, gitRemove: { write, git in
+                do { try before(); try s.put(p + "/plain") } catch { failed.add() }
+                return await s.realGit(write, git)
+            }).remove(shown: v, starts: starts)
+            XCTAssertEqual(failed.count, 0, p)
+            XCTAssertTrue(s.has(p + "/plain"), p)
+            guard case .ended(let end, noEnd: nil) = outcome else { XCTFail("\(p): \(outcome)"); return .cannotTell("", at: nil) }
+            return end
+        }
+        let new = try await remove("new") {}
+        guard case .left(let why) = new else { return XCTFail("\(new)") }
+        XCTAssertTrue(why.hasPrefix("git ended with 128: "), why)
+        for f in ["file", ".gitignore", ".git"] + Scene.packages.map({ $0 + "/Package.swift" }) { XCTAssertTrue(s.has("new/" + f), f) }
+
+        let less = try await remove("less") { try s.move("less/file", "a1") }
+        guard case .half = less else { return XCTFail("\(less)") }
+        let forgot = try await remove("forgot") { try s.move("repo/.git/worktrees/forgot", "a2") }
+        guard case .half = forgot else { return XCTFail("\(forgot)") }
+        let mute = try await remove("mute", tool: tool) { try s.put("quiet") }
+        guard case .half = mute else { return XCTFail("no answer: \(mute)") }
+        // Without its .git the repository around it answers, and there every file of the copy is only a new one.
+        let inside = try await remove("repo/inside") { try s.move("repo/inside/.git", "a3") }
+        guard case .half = inside else { return XCTFail("\(inside)") }
+    }
+
+    /// Status says nothing of a missing file git was told not to look at. Such a copy is never offered, so none of that
+    /// kind can read as "left".
+    func testACopyWithFilesGitDoesNotLookAtIsNoOffer() async throws {
+        let s = try Scene(tempDir())
+        for (n, mark) in [("assume", "--assume-unchanged"), ("skip", "--skip-worktree")] {
+            try s.copy(n)
+            try s.git(["update-index", mark, "file"], in: n)
+            let v = try await shown(s, n)
+            XCTAssertEqual(v.why, [.found(.hidden(try XCTUnwrap(CleanupNames(["file"]))))], n)
+            try s.move(n + "/file", "taken-" + n)
+            let said = await s.reader().ask(.status, in: s.path(n))
+            XCTAssertEqual(said, .ok(Data()), n)
+        }
     }
 
     /// "Not there" is "gone" only while the folder around it is the one it was in.

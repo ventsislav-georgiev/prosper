@@ -1,0 +1,21 @@
+{
+  "entry": 2973,
+  "filter": "CleanupRemoverTests/(testAFileWrittenDuringTheSecondLookKeepsIt|testANewFileAloneIsNotHalf)",
+  "mutants": [
+    {"name": "w1_no_second_walk", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "let last = await CleanupFinder.measure(v.item.path), quiet =", "new": "let last = v.judged.measure, quiet =",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAFileWrittenDuringTheSecondLookKeepsIt", "note": "an ignored file written during the look at the programs would go; the act there is a counter"},
+    {"name": "w2_the_second_walk_does_not_count", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard last == v.judged.measure else {", "new": "guard last == last else {",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAFileWrittenDuringTheSecondLookKeepsIt", "note": "the act there is a counter"},
+    {"name": "w3_a_quiet_answer_goes_on", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard last == v.judged.measure else {", "new": "guard last == v.judged.measure || quiet.isQuiet else {",
+     "expect": "killed", "filter": "CleanupRemoverTests/testAFileWrittenDuringTheSecondLookKeepsIt", "note": "other numbers with an old date; the act there is a counter"},
+    {"name": "w4_a_missing_file_reads_as_left", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "status.changed.isEmpty, !status.untracked.isEmpty else", "new": "!status.untracked.isEmpty else",
+     "expect": "killed", "filter": "CleanupRemoverTests/testANewFileAloneIsNotHalf", "note": "git refuses there because of a new file, in the row's own folder"},
+    {"name": "w5_no_answer_from_git_reads_as_left", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemover.swift",
+     "old": "guard case .ok(let said) = await git.ask(.status, in: v.item.path), let status", "new": "guard case .ok(let said) = await git.ask(.status, in: v.item.path) else { return .left(why) }\n            guard let status",
+     "expect": "killed", "filter": "CleanupRemoverTests/testANewFileAloneIsNotHalf", "note": "git refuses there because of a new file, in the row's own folder"}
+  ]
+}
