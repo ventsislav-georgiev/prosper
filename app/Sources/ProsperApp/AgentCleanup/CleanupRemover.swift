@@ -53,7 +53,7 @@ enum CleanupEnd: Equatable, Sendable {
 
 /// #2910 (#2901, piece C4): takes ONE approved item away and writes down what it did. A build folder goes to the Trash; a
 /// work copy is taken away by git, for good. There is no second way for either, and every doubt means it stays.
-/// Nobody calls this yet (#2967 does). The order of the steps is the safety of it: do not change it.
+/// CleanupModel alone calls it (#2967). The order of the steps is the safety of it: do not change it.
 struct CleanupRemover: Sendable {
     var proof = CleanupModel.proof()
     var record = CleanupRecord.standard

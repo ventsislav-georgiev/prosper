@@ -322,6 +322,8 @@ enum CleanupOpen: Equatable, Sendable {
     /// The first few, and how many there are.
     case used([User], count: Int)
     case cannotTell(String)
+    /// Not known either, but it passes: new programs kept starting during the look, so a new try can have an answer.
+    case keepsStarting
 }
 
 /// One pass over the programs.

@@ -417,7 +417,8 @@ final class ProcessFoldersTests: XCTestCase {
                        .cannotTell("could not see all that is open in a (an open file: not allowed), b (an open file: not allowed)"))
         XCTAssertEqual(unread(["", "b", "c", "d"], .folder, EIO),
                        .cannotTell("could not see all that is open in program 1 (its folder: error 5), b (its folder: error 5), c (its folder: error 5) and others"))
-        for why in [F.Why.folder, .processList(0), .keepsStarting(1), .tooSlow, .cancelled] {
+        XCTAssertEqual(open(.cannotTell(.keepsStarting(1))), .keepsStarting, "a case of its own: a new try can have an answer")
+        for why in [F.Why.folder, .processList(0), .tooSlow, .cancelled] {
             guard case .cannotTell(let words) = open(.cannotTell(why)) else { return XCTFail("\(why) is no answer") }
             XCTAssertFalse(words.isEmpty)
         }

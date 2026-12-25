@@ -16,7 +16,7 @@ enum CleanupWords {
 
     // MARK: Pieces
 
-    private static func shown(_ text: String, _ max: Int = 160) -> String {
+    static func shown(_ text: String, _ max: Int = 160) -> String {
         OutsideText.shown(text, max: max).trimmingCharacters(in: .whitespaces)
     }
     /// macOS takes no longer path.
@@ -24,7 +24,7 @@ enum CleanupWords {
 
     private static func quoted(_ text: String, _ max: Int = 80) -> String { "“\(shown(text, max))”" }
 
-    private static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? one : many ?? one + "s")" }
+    static func count(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? one : many ?? one + "s")" }
 
     private static func names(_ n: CleanupNames) -> String {
         let first = n.first.prefix(3)
@@ -192,6 +192,7 @@ enum CleanupWords {
         switch o {
         case .free: return "No running program was seen with something open in it."
         case .cannotTell(let why): return "Whether a program uses it is not known: \(shown(why, 300))."
+        case .keepsStarting: return "Whether a program uses it is not known: new programs kept starting during the look."
         case .used(let users, let count):
             let each = users.map { u in
                 let name = shown(u.program, 40)
@@ -219,11 +220,14 @@ enum CleanupWords {
     static func facts(_ v: CleanupVerdict, now: Date) -> [String] {
         let git = v.item.kind == .workCopy ? "Git has everything in it, and nothing it began there is left half done."
             : "Git is told to ignore it, and no file in it is in git."
-        var programs = open(v.open)
-        if v.passedOver > 0 { programs += " " + count(v.passedOver, "open file") + " of Apple's own programs could not be seen." }
         return ["No running session was seen at work in it, or naming it in the last \(quietDays) days. No ended session that dch knows needs it to come back, and no conversation outside dch was seen that worked in it."]
             + capped(v.use.findings.map { finding($0, item: v.item.path, now: now) })
-            + v.use.outside.map { outside($0, item: v.item.path, now: now) } + [programs, quiet(v.quiet, now), git]
+            + v.use.outside.map { outside($0, item: v.item.path, now: now) } + [programs(v), quiet(v.quiet, now), git]
+    }
+
+    /// The running programs, and how much of them could not be looked at.
+    static func programs(_ v: CleanupVerdict) -> String {
+        open(v.open) + (v.passedOver > 0 ? " " + count(v.passedOver, "open file") + " of Apple's own programs could not be seen." : "")
     }
 
     static func lost(_ l: CleanupLost) -> String {

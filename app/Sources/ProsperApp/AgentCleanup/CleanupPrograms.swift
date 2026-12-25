@@ -21,6 +21,7 @@ struct CleanupPrograms: CleanupOpenFolders {
         switch answer {
         case .free: .free
         case .used(let by): .used(by.first.map { .init(pid: $0.pid, program: $0.program, how: words($0.how)) }, count: by.count)
+        case .cannotTell(.keepsStarting): .keepsStarting
         case .cannotTell(let why): .cannotTell(words(why))
         }
     }

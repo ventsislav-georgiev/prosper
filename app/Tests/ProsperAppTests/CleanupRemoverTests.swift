@@ -932,8 +932,9 @@ final class CleanupRemoverTests: XCTestCase {
         }
         XCTAssertEqual(new.components(separatedBy: "Process()").count, 2)
         XCTAssertFalse(new.contains("waitUntilExit"), "it does not always come back; isRunning is asked instead")
-        for f in files where !["CleanupRemover.swift"].contains(f) {
-            XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent(f), encoding: .utf8).contains("CleanupRemover("), "nobody calls it yet: \(f)")
+        for f in files where f != "CleanupRemover.swift" {
+            let calls = try String(contentsOf: folder.appendingPathComponent(f), encoding: .utf8).components(separatedBy: "CleanupRemover(").count - 1
+            XCTAssertEqual(calls, f == "CleanupModel.swift" ? 1 : 0, "the model alone calls it, in one place: \(f)")
         }
     }
 }

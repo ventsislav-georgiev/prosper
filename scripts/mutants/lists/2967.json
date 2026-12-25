@@ -1,0 +1,31 @@
+{
+  "entry": 2967,
+  "filter": "CleanupRemovingTests",
+  "mutants": [
+    {"name": "p1_an_old_questions_yes_counts", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "removal, open == question, let", "new": "removal, let",
+     "expect": "killed", "filter": "CleanupRemovingTests/testOnlyTheQuestionOnScreenCounts", "note": "the remover there is a function of the row"},
+    {"name": "p2_a_changed_one_goes_on_without_a_new_yes", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "if !closed { ask(row, new, changed: what) }", "new": "ask(row, new, changed: what); if case .asking(let q) = removal { yes(q) }",
+     "expect": "killed", "filter": "CleanupRemovingTests/testChangedAsksAnewAndHandsOverWhatWasShown", "note": "the remover there is a function of the row"},
+    {"name": "p3_a_kept_one_stays_offered", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "say(CleanupRemoveWords.kept, again: false)\n            change { $0.kept(CleanupWords.capped(why.map { CleanupWords.reason($0, item: shown.item.path, now: time) })) }",
+     "new": "say(CleanupRemoveWords.kept + CleanupWords.ago(time, time), again: true)",
+     "expect": "killed", "filter": "CleanupRemovingTests/testEachOutcomeHasItsRowItsWordsAndItsTry", "note": "the remover there is a function of the row"},
+    {"name": "p4_the_verdict_of_another_row", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "Dictionary(rows.map { ($0.row.id, $0.with) }", "new": "Dictionary(rows.map { ($0.row.id, rows[0].with) }",
+     "expect": "killed", "filter": "CleanupRemovingTests/testTwoRowsWithOnePathKeepTheirOwnVerdict", "note": "the remover there is a function of the row"},
+    {"name": "p5_a_work_copy_is_said_to_go_to_the_trash", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveWords.swift",
+     "old": "Git removes this folder for good. It does NOT go to the Trash.", "new": "It goes to the Trash.",
+     "expect": "killed", "filter": "CleanupRemovingTests/testTheLinesBeforeTheYes", "note": "words only"},
+    {"name": "p6_history_unread_goes_on", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "let records = await Self.offMain(history)\n            let outcome", "new": "let records: [DchHistoryRecord]? = await Self.offMain(history) ?? []\n            let outcome",
+     "expect": "killed", "filter": "CleanupRemovingTests/testAHistoryThatCannotBeReadRemovesNothing", "note": "the remover there is a function of the row"},
+    {"name": "p7_an_unfinished_entry_reads_as_removed", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoveWords.swift",
+     "old": "guard let end = e.end else { return notFinished }", "new": "guard let end = e.end else { return \"Removed by git.\" }",
+     "expect": "killed", "filter": "CleanupRemovingTests/testTheListOfWhatWasRemoved", "note": "words only"},
+    {"name": "p8_the_command_as_it_is_drawn", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupRemoval.swift",
+     "old": "CleanupExact(exact: $0, shown: CleanupRemoveWords.command($0))", "new": "CleanupExact(exact: CleanupRemoveWords.command($0), shown: CleanupRemoveWords.command($0))",
+     "expect": "killed", "filter": "CleanupRemovingTests/testTheListOfWhatWasRemoved", "note": "the command would name another folder"}
+  ]
+}
