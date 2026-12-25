@@ -19,7 +19,18 @@ struct CleanupQuestion: Equatable, Identifiable, Sendable {
 }
 
 enum CleanupRemoval: Equatable, Sendable {
-    case nothing, asking(CleanupQuestion), running(row: String, since: Date)
+    case nothing, asking(CleanupQuestion)
+    /// `canStop`: the engine has not said yet that it begins to write. One that ends then can still be too late.
+    case running(row: String, since: Date, canStop: Bool)
+
+    /// The row it is about.
+    var row: String? {
+        switch self {
+        case .nothing: nil
+        case .asking(let q): q.row
+        case .running(let row, _, _): row
+        }
+    }
 }
 
 /// What became of the last try on a row that is still in the list.

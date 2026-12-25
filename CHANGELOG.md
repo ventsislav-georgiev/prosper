@@ -22,8 +22,9 @@ tag from the now-released section and put it on the new top draft.
 
 - Cleanup after agents: a folder that looks unused has its own "Remove…" button. It first asks on the page itself: which
   folder, how big, what would be lost, and whether it goes to the Trash (build folders) or for good (work copies, which git
-  removes). Return and Escape mean Cancel. "Removed before", under the list, shows what went, opens it in the Trash and gives
-  the command that brings a work copy back. There is no "Remove all", and nothing is removed by itself. (#2901, #2972)
+  removes). Return and Escape mean Cancel. While a folder is being removed, its row has a Stop button until the removal
+  itself begins. "Removed before", under the list, shows what went, opens it in the Trash and gives the command that brings a
+  work copy back. There is no "Remove all", and nothing is removed by itself. (#2901, #2972, #2978)
 
 ## v2.211.0
 

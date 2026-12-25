@@ -84,7 +84,9 @@ struct CleanupRemover: Sendable {
 
     /// `shown`: what the person said yes to. `starts`: the folders of the sessions as they are now. Cancelling the task is
     /// obeyed until the log's first line; from there it runs to its end, also when the caller has let go.
-    func remove(shown: CleanupVerdict, starts: [String]) async -> CleanupOutcome {
+    /// `begins` (#2978): called once, after the last look at a cancel and before that line, and never when nothing is taken
+    /// away because of a check. Nobody waits for it: time between the last check and the act would weaken the check.
+    func remove(shown: CleanupVerdict, starts: [String], begins: @escaping @Sendable () -> Void = {}) async -> CleanupOutcome {
         guard shown.offered else { return .refused(.notOffered) }
         guard Self.busy.withLock({ busy in
             if busy { return false }
@@ -98,7 +100,7 @@ struct CleanupRemover: Sendable {
         case .go(let verdict, let act):
             // Detached: a cancel of the caller does not reach it.
             return await Task.detached(priority: .userInitiated) {
-                let outcome = await self.act(verdict, act)
+                let outcome = await self.act(verdict, act, begins)
                 Self.busy.withLock { $0 = false }
                 return outcome
             }.value
@@ -135,12 +137,13 @@ struct CleanupRemover: Sendable {
         return .go(v, act)
     }
 
-    private func act(_ v: CleanupVerdict, _ act: Act) async -> CleanupOutcome {
+    private func act(_ v: CleanupVerdict, _ act: Act, _ begins: @Sendable () -> Void) async -> CleanupOutcome {
         let start = Self.start(v, proof.now())
         func end(_ e: CleanupEnd) -> CleanupRecord.Line {
             let w = e.written
             return CleanupRecord.Line(step: .end, id: start.id, time: proof.now(), result: w.result, note: w.note, trash: w.trash)
         }
+        begins()
         if let why = record.add(start) {
             _ = record.add(end(.left("the log could not be written")))   // the first line may be there all the same
             return .refused(.noLog(why))

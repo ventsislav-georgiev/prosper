@@ -116,6 +116,9 @@ final class CleanupModel: ObservableObject {
         case notLooked, looking(since: Date), looked(at: Date, CleanupList), stopped
     }
 
+    /// Takes one item away. It calls `begins` when a cancel is no longer obeyed; see CleanupRemover.
+    typealias Remove = @Sendable (_ shown: CleanupVerdict, _ starts: [String], _ begins: @escaping @Sendable () -> Void) async -> CleanupOutcome
+
     @Published private(set) var state = State.notLooked
     /// One at a time.
     @Published private(set) var removal = CleanupRemoval.nothing
@@ -128,7 +131,7 @@ final class CleanupModel: ObservableObject {
     private let reader: @MainActor () -> @Sendable () -> [DchHistoryRecord]?
     private let find: @Sendable ([String]) async -> CleanupLooked
     private let now: @Sendable () -> Date
-    private let remove: @Sendable (_ shown: CleanupVerdict, _ starts: [String]) async -> CleanupOutcome
+    private let remove: Remove
     private let record: @Sendable () -> CleanupRecord.Read
     /// Held here alone; what it runs holds the model weakly.
     private var running: CleanupLook<Void>?
@@ -146,8 +149,8 @@ final class CleanupModel: ObservableObject {
     /// Held here alone, as `running` is.
     private var removing: CleanupLook<Void>?
     private var removals = 0
-    /// The page closed while it ran.
-    private var letGo = false
+    /// The page closed while it ran. Published: `canLook` depends on it.
+    @Published private var letGo = false
     private var reading: CleanupLook<Void>?
     private var reads = 0
 
@@ -156,7 +159,7 @@ final class CleanupModel: ObservableObject {
     init(sessions: @escaping @MainActor () -> [AgentSession], reader: @escaping @MainActor () -> @Sendable () -> [DchHistoryRecord]?,
          find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
          now: @escaping @Sendable () -> Date = { Date() },
-         remove: @escaping @Sendable (CleanupVerdict, [String]) async -> CleanupOutcome = CleanupModel.engine,
+         remove: @escaping Remove = CleanupModel.engine,
          record: @escaping @Sendable () -> CleanupRecord.Read = { CleanupRecord.standard.read() }) {
         self.sessions = sessions
         self.reader = reader
@@ -170,7 +173,7 @@ final class CleanupModel: ObservableObject {
     convenience init(sessions: @escaping @MainActor () -> [AgentSession], history: @escaping @Sendable () -> [DchHistoryRecord]?,
                      find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
                      now: @escaping @Sendable () -> Date = { Date() },
-                     remove: @escaping @Sendable (CleanupVerdict, [String]) async -> CleanupOutcome = CleanupModel.engine,
+                     remove: @escaping Remove = CleanupModel.engine,
                      record: @escaping @Sendable () -> CleanupRecord.Read = { CleanupRecord.standard.read() }) {
         self.init(sessions: sessions, reader: { history }, find: find, now: now, remove: remove, record: record)
     }
@@ -182,8 +185,8 @@ final class CleanupModel: ObservableObject {
     }
 
     /// The one place that calls the engine; `yes` alone runs it.
-    nonisolated static let engine: @Sendable (CleanupVerdict, [String]) async -> CleanupOutcome = {
-        await CleanupRemover().remove(shown: $0, starts: $1)
+    nonisolated static let engine: Remove = {
+        await CleanupRemover().remove(shown: $0, starts: $1, begins: $2)
     }
 
     /// Blocking work on a thread of its own.
@@ -191,11 +194,17 @@ final class CleanupModel: ObservableObject {
         await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: work()) } }
     }
 
+    /// Whether `look()` would do anything: not beside a look, and not beside a removal of a page that is still open.
+    var canLook: Bool {
+        if case .looking = state { return false }
+        if case .running = removal { return letGo }
+        return true
+    }
+
     /// The person asked. Nothing happens while a look or a removal is under way. An open question goes. A removal that a
     /// closed page let go of does not hold up a new look; its end then changes nothing here.
     func look() {
-        if case .looking = state { return }
-        if case .running = removal, !letGo { return }
+        guard canLook else { return }
         endRemoval()
         removing = nil
         removals += 1
@@ -272,7 +281,7 @@ final class CleanupModel: ObservableObject {
         asked = nil
         letGo = false
         removals += 1
-        removal = .running(row: open.row, since: now())
+        removal = .running(row: open.row, since: now(), canStop: true)
         let number = removals, row = open.row, sessions = sessions(), history = reader(), remove = remove
         removing = CleanupLook { [weak self] in
             let records = await Self.offMain(history)
@@ -280,12 +289,27 @@ final class CleanupModel: ObservableObject {
             if Task.isCancelled {
                 outcome = .refused(.stopped)
             } else if let records {
-                outcome = await remove(shown, CleanupStarts.folders(sessions: sessions, history: records))
+                outcome = await remove(shown, CleanupStarts.folders(sessions: sessions, history: records)) { [weak self] in
+                    Task { @MainActor [weak self] in self?.begun(number) }
+                }
             } else {
                 outcome = .refused(.cannotTell(CleanupRemoveWords.historyUnread))
             }
             await self?.land(outcome, of: row, shown, number)
         }
+    }
+
+    /// #2978: for the Stop button of the row that is being removed. The page stays open, so nothing else ends, and what the
+    /// engine answers is taken as always. Too late it changes nothing: the engine then runs to its end.
+    func stopRemoval(of row: String) {
+        guard case .running(row, _, _) = removal else { return }
+        removing?.cancel()
+    }
+
+    /// The engine is about to write its first line. It can come after the end of that removal, or during a newer one.
+    private func begun(_ number: Int) {
+        guard number == removals, case .running(let row, let since, _) = removal else { return }
+        removal = .running(row: row, since: since, canStop: false)
     }
 
     private func endRemoval() {

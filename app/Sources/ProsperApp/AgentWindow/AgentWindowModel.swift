@@ -1507,7 +1507,7 @@ final class AgentWindowModel: ObservableObject {
     /// Tests give their own: the real one walks folders.
     var cleanupFind: @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) }
     /// #2972: the same for the one that takes a folder away.
-    var cleanupRemove: @Sendable (CleanupVerdict, [String]) async -> CleanupOutcome = CleanupModel.engine
+    var cleanupRemove: CleanupModel.Remove = CleanupModel.engine
 
     func setCleanupOn(_ on: Bool) {
         guard on != cleanupOn else { return }

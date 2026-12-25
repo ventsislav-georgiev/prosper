@@ -8,7 +8,8 @@ import XCTest
 
 /// #2972: what the page asked for.
 @MainActor private final class Presses {
-    var asked: [String] = [], yes: [CleanupQuestion] = [], no = 0, read = 0, revealed: [String] = [], copied: [String] = [], told: [String] = []
+    var asked: [String] = [], yes: [CleanupQuestion] = [], no = 0, read = 0, revealed: [String] = [], copied: [String] = [], told: [String] = [],
+        stopped: [String] = []
 }
 
 /// #2961. Every window here is AXTreeSupport's, which is never shown. The answers are made up: no row reads a session, History,
@@ -52,8 +53,9 @@ final class CleanupViewTests: XCTestCase {
     }
 
     private func page(_ state: CleanupModel.State, look: @escaping () -> Void = {}, stop: @escaping () -> Void = {},
-                      close: @escaping () -> Void = {}, still: Bool = true, removing: CleanupRemoving = CleanupRemoving()) -> some View {
-        CleanupPage(state: state, look: look, stop: stop, close: close, removing: removing).environment(\._accessibilityReduceMotion, still)
+                      close: @escaping () -> Void = {}, still: Bool = true, canLook: Bool = true,
+                      removing: CleanupRemoving = CleanupRemoving()) -> some View {
+        CleanupPage(state: state, look: look, stop: stop, close: close, canLook: canLook, removing: removing).environment(\._accessibilityReduceMotion, still)
     }
 
     // MARK: Reading and pressing
@@ -389,7 +391,7 @@ final class CleanupViewTests: XCTestCase {
     private func removing(_ log: Presses, _ removal: CleanupRemoval = .nothing, said: [String: CleanupSaid] = [:], past: CleanupPast? = nil,
                           offers: Set<String> = ["a", "b"]) -> CleanupRemoving {
         CleanupRemoving(removal: removal, said: said, past: past, offers: { offers.contains($0) }, ask: { log.asked.append($0) },
-                        no: { log.no += 1 }, yes: { log.yes.append($0) }, readPast: { log.read += 1 },
+                        no: { log.no += 1 }, yes: { log.yes.append($0) }, stop: { log.stopped.append($0) }, readPast: { log.read += 1 },
                         outside: CleanupOutside(reveal: { log.revealed.append($0) }, copy: { log.copied.append($0) }))
     }
 
@@ -411,7 +413,8 @@ final class CleanupViewTests: XCTestCase {
         let cases: [(String, CleanupRemoving, [String])] = [
             ("nothing", removing(log), ["Remove… " + a, "Remove… " + b]),
             ("asked about a", removing(log, .asking(question(1, "a"))), ["Cancel. Do not remove " + a, "Remove: " + a, "Remove… " + b]),
-            ("a runs", removing(log, .running(row: "a", since: at)), ["Remove… \(b) (off)"]),
+            ("a runs", removing(log, .running(row: "a", since: at, canStop: true)), ["Stop removing " + a, "Remove… \(b) (off)"]),
+            ("a runs and cannot be stopped", removing(log, .running(row: "a", since: at, canStop: false)), ["Remove… \(b) (off)"]),
             ("a can be tried again", removing(log, said: ["a": again]), ["Try again… " + a, "Remove… " + b]),
             ("a is not offered any more", removing(log, said: ["a": done], offers: ["b"]), ["Remove… " + b]),
             ("none is offered", removing(log, offers: []), [])]
@@ -430,9 +433,12 @@ final class CleanupViewTests: XCTestCase {
             self.press(host, "Remove… " + b)
             XCTAssertEqual(log.asked, ["b"])
         }
-        await on(page(three, removing: removing(log, .running(row: "a", since: at)))) { host, _ in
+        await on(page(three, removing: removing(log, .running(row: "a", since: at, canStop: true)))) { host, _ in
             self.press(host, "Remove… " + b)
             XCTAssertEqual(log.asked, ["b"], "off while one runs")
+            self.press(host, "Stop removing " + a)
+            XCTAssertEqual(log.stopped, ["a"])
+            XCTAssertEqual(log.asked, ["b"])
         }
     }
 
@@ -588,17 +594,17 @@ final class CleanupViewTests: XCTestCase {
         let start = "/Users/example/projects/a, Work copy, about 1.2 GB, last change 20 days ago. Fact one of a. Fact two of a. Would be lost: Only built files. The next build takes longer."
         let again = CleanupSaid(text: CleanupRemoveWords.keptStarting, again: true), left = CleanupSaid(text: "It is there as before.", again: false)
         let cases: [(CleanupRemoving, String)] = [
-            (removing(log), start), (removing(log, .running(row: "a", since: at)), start + " " + since),
+            (removing(log), start), (removing(log, .running(row: "a", since: at, canStop: true)), start + " " + since),
+            (removing(log, .running(row: "a", since: at, canStop: false)), start + " " + since + " It can no longer be stopped."),
             (removing(log, said: ["a": again]), start + " " + CleanupRemoveWords.keptStarting),
             (removing(log, said: ["a": left], offers: ["b"]), start + " It is there as before."),
             // A new try is under way: what the last one said is over.
-            (removing(log, .running(row: "a", since: at), said: ["a": again]), start + " " + since)]
+            (removing(log, .running(row: "a", since: at, canStop: true), said: ["a": again]), start + " " + since)]
         for still in [true, false] {
             for (removing, want) in cases {
                 await on(page(three, still: still, removing: removing)) { host, _ in
                     let t = AXTreeSupport.poll(host) { self.has($0, want) }
                     XCTAssertTrue(self.has(t, want), want)
-                    XCTAssertFalse(self.buttons(t).contains("Stop"), "nobody can say whether a Stop would still be obeyed")
                 }
             }
         }
@@ -610,6 +616,40 @@ final class CleanupViewTests: XCTestCase {
         await on(page(three, removing: removing(log, said: ["c": CleanupSaid(text: kept, again: false)]))) { host, _ in
             let t = AXTreeSupport.poll(host) { self.count($0, containing: kept) > 0 }
             XCTAssertTrue(self.has(t, "/Users/example/projects/c, Work copy, about 1.2 GB, last change 20 days ago. Only one of c."), "not said twice")
+        }
+    }
+
+    /// #2978: off only where it is a look that would do nothing; the Stop of a look and the first Look stay.
+    func testLookAgainIsOffWhileItWouldDoNothing() async {
+        let states: [(CleanupModel.State, String, Bool)] = [
+            (.notLooked, "Look", true), (.looking(since: at), "Stop", true), (.stopped, "Look again", false), (three, "Look again", false)]
+        for still in [true, false] {
+            for (state, name, stays) in states {
+                for can in [true, false] {
+                    var n = 0
+                    await on(page(state, look: { n += 1 }, stop: { n += 1 }, still: still, canLook: can)) { host, _ in
+                        let t = AXTreeSupport.poll(host) { self.buttons($0).contains(name) }
+                        let node = t.first { !$0.ignored && $0.role == NSAccessibility.Role.button.rawValue && $0.names.first == name }
+                        XCTAssertEqual(node?.enabled, can || stays, "\(name), \(can): \(node?.enabledFacts ?? "none")")
+                        self.press(host, name)
+                        XCTAssertEqual(n, can || stays ? 1 : 0, "\(name), \(can)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The button that opens the question can come where Stop was: the second click of a double click on Stop opens none.
+    func testTheSecondClickOnStopAsksNothing() async throws {
+        let log = Presses(), again = CleanupSaid(text: CleanupRemoveWords.refused(.stopped), again: true)
+        try await on(page(three, removing: removing(log, said: ["a": again]))) { host, _ in
+            _ = AXTreeSupport.poll(host) { _ in cleanupKeyViews(host).count == 2 }
+            let b = try XCTUnwrap(cleanupKeyViews(host).first { $0.spoken.hasPrefix("Try again… ") })
+            for (n, want) in [(2, [String]()), (1, ["a"])] {
+                b.mouseDown(with: try self.click(n, .leftMouseDown, b))
+                b.mouseUp(with: try self.click(n, .leftMouseUp, b))
+                XCTAssertEqual(log.asked, want, "click \(n)")
+            }
         }
     }
 
@@ -692,9 +732,10 @@ final class CleanupViewTests: XCTestCase {
             ("not-looked", .notLooked), ("looking", .looking(since: at)), ("stopped", .stopped), ("looked", .looked(at: at, sample)),
             ("nothing-found", .looked(at: at, CleanupList(rows: []))),
             ("nothing-unused", .looked(at: at, CleanupList(rows: sample.rows.filter { $0.group == .kept }))),
-            ("asked", three), ("running", three), ("said", three)]
+            ("asked", three), ("running", three), ("begun", three), ("said", three)]
         let presses = Presses(), again = CleanupSaid(text: CleanupRemoveWords.keptStarting, again: true)   // #2972
-        let removals = ["asked": removing(presses, .asking(question(1, "a"))), "running": removing(presses, .running(row: "a", since: at)),
+        let removals = ["asked": removing(presses, .asking(question(1, "a"))), "running": removing(presses, .running(row: "a", since: at, canStop: true)),
+                        "begun": removing(presses, .running(row: "a", since: at, canStop: false)),
                         "said": removing(presses, said: ["a": again])]
         for (name, state) in states {
             for size in name == "looked" ? [wide, small] : [small] {
@@ -702,7 +743,8 @@ final class CleanupViewTests: XCTestCase {
                 for (look, palette, appearance, contrast) in looks {
                     ThemeRuntime.palette = palette
                     ThemeRuntime.increaseContrast = contrast
-                    let (win, host) = AXTreeSupport.hosted(page(state, removing: removals[name] ?? CleanupRemoving()), size)
+                    let (win, host) = AXTreeSupport.hosted(page(state, canLook: !["running", "begun"].contains(name),
+                                                                     removing: removals[name] ?? CleanupRemoving()), size)
                     defer { win.contentView = nil; win.close() }
                     win.appearance = NSAppearance(named: appearance)
                     settle(host)

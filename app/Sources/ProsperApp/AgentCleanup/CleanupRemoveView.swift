@@ -31,6 +31,7 @@ import SwiftUI
     var ask: (_ row: String) -> Void = { _ in }
     var no: () -> Void = {}
     var yes: (CleanupQuestion) -> Void = { _ in }
+    var stop: (_ row: String) -> Void = { _ in }
     var readPast: () -> Void = {}
     var outside = CleanupOutside.standard
 
@@ -41,15 +42,18 @@ import SwiftUI
 
     /// How the last try on this row stands, in words.
     func state(of row: CleanupRow) -> String? {
-        if case .running(let id, let since) = removal, id == row.id { return CleanupPageWords.running(since) }
+        if case .running(row.id, let since, let canStop) = removal { return CleanupPageWords.running(since, canStop: canStop) }
         guard let text = said[row.id]?.text, !row.facts.contains(text) else { return nil }   // one that is kept can say it already
         return text
     }
 
+    /// This row is being removed, and a Stop may still be obeyed.
+    func canStop(_ row: String) -> Bool { if case .running(row, _, true) = removal { true } else { false } }
+
     /// The button that opens the question; nil: this row has none.
     func button(for row: String) -> String? {
         guard offers(row), question(for: row) == nil else { return nil }
-        if case .running(let id, _) = removal, id == row { return nil }
+        if case .running(row, _, _) = removal { return nil }
         return said[row]?.again == true ? CleanupPageWords.tryAgain : CleanupPageWords.remove
     }
 }

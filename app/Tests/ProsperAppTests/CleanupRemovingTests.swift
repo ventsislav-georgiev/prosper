@@ -127,6 +127,7 @@ extension CleanupKeyView {
 final class CleanupHands: @unchecked Sendable {
     private let lock = NSLock()
     private var got: [(shown: CleanupVerdict, starts: [String])] = [], next: [CleanupOutcome], closed = false, cancels = 0
+    private var begins: [@Sendable () -> Void] = []
     /// As the engine before its first line: a cancel is obeyed.
     let obeys: Bool
 
@@ -140,9 +141,18 @@ final class CleanupHands: @unchecked Sendable {
     var starts: [[String]] { lock.withLock { got.map { $0.starts } } }
     var cancelled: Int { lock.withLock { cancels } }
     func open() { lock.withLock { closed = false } }
+    /// Says for the removal of that number that it begins to write.
+    func begin(_ n: Int = 0) {
+        let all = lock.withLock { begins }
+        guard all.indices.contains(n) else { return XCTFail("no removal \(n)") }
+        all[n]()
+    }
 
-    func remove(_ shown: CleanupVerdict, _ starts: [String]) async -> CleanupOutcome {
-        lock.withLock { got.append((shown, starts)) }
+    func remove(_ shown: CleanupVerdict, _ starts: [String], _ begins: @escaping @Sendable () -> Void) async -> CleanupOutcome {
+        lock.withLock {
+            got.append((shown, starts))
+            self.begins.append(begins)
+        }
         var told = false
         for _ in 0..<6000 where lock.withLock({ closed }) {
             if Task.isCancelled, !told {
@@ -194,7 +204,7 @@ final class CleanupRemovingTests: XCTestCase {
     private func looked(_ verdicts: [CleanupVerdict], _ hands: CleanupHands, now: Date,
                         record: @escaping @Sendable () -> CleanupRecord.Read = { .init() }) async -> CleanupModel {
         let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _ in CleanupLooked(verdicts: verdicts, skipped: [:], stopped: false) },
-                             now: { now }, remove: { await hands.remove($0, $1) }, record: record)
+                             now: { now }, remove: { await hands.remove($0, $1, $2) }, record: record)
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
         return m
@@ -324,7 +334,7 @@ final class CleanupRemovingTests: XCTestCase {
         m.ask(a)
         let last = try XCTUnwrap(question(m))
         m.yes(last)
-        XCTAssertEqual(m.removal, .running(row: a, since: made.now))
+        XCTAssertEqual(m.removal, .running(row: a, since: made.now, canStop: true))
         m.yes(last)
         await wait("the end") { m.removal == .nothing }
         m.yes(last)
@@ -365,7 +375,7 @@ final class CleanupRemovingTests: XCTestCase {
         let m = CleanupModel(sessions: { var s = start; s.cwd = cwd.value; return [s] }, history: {
             main.value += [Thread.isMainThread]
             return [DchHistoryRecord(key: AgentSessionKey(dir: "/d", name: "api-qa"), cwd: old.value)]
-        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1) },
+        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
            record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -382,7 +392,7 @@ final class CleanupRemovingTests: XCTestCase {
     func testAHistoryThatCannotBeReadRemovesNothing() async throws {
         let made = try await made(), hands = CleanupHands(), copy = made.copy, now = made.now
         let m = CleanupModel(sessions: { [] }, history: { nil }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) },
-                             now: { now }, remove: { await hands.remove($0, $1) }, record: { .init() })
+                             now: { now }, remove: { await hands.remove($0, $1, $2) }, record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
         await removeFirst(m)
@@ -442,7 +452,7 @@ final class CleanupRemovingTests: XCTestCase {
             reads.value += 1
             if reads.value == 2 { _ = gate.wait(timeout: .now() + 30) }
             return []
-        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1) },
+        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
            record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -504,6 +514,123 @@ final class CleanupRemovingTests: XCTestCase {
         XCTAssertEqual(m.state, state)
         XCTAssertEqual(m.removal, open)
         XCTAssertEqual(m.said, [:])
+    }
+
+    // MARK: The Stop of a row (#2978)
+
+    private func canStop(_ m: CleanupModel) -> Bool? { if case .running(_, _, let can) = m.removal { can } else { nil } }
+
+    /// Says yes to the first row and waits until the remover of the row has it. The id of the row.
+    private func begin(_ m: CleanupModel, _ hands: CleanupHands, _ n: Int = 1) async throws -> String {
+        let row = try XCTUnwrap(rows(m).first).id
+        m.ask(row)
+        m.yes(try XCTUnwrap(question(m)))
+        await wait("the remover") { hands.shown.count == n }
+        return row
+    }
+
+    func testStopLeavesTheRowToBeTriedAgain() async throws {
+        let made = try await made(), hands = CleanupHands(held: true)
+        let m = await looked([made.copy], hands, now: made.now), before = rows(m), state = m.state
+        for n in 1...2 {   // tried again, and stopped again
+            let row = try await begin(m, hands, n)
+            XCTAssertEqual(canStop(m), true)
+            m.stopRemoval(of: "copy:/nowhere")
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(hands.cancelled, n - 1, "the Stop of another row")
+            m.stopRemoval(of: row)
+            await wait("the end") { m.removal == .nothing }
+            XCTAssertEqual(hands.cancelled, n)
+            XCTAssertEqual(rows(m), before)
+            XCTAssertEqual(m.state, state)
+            XCTAssertEqual(m.said[row], CleanupSaid(text: CleanupRemoveWords.refused(.stopped), again: true))
+            XCTAssertTrue(m.offers(row))
+        }
+        m.stopRemoval(of: try XCTUnwrap(before.first).id)
+        XCTAssertEqual(m.removal, .nothing, "a Stop when nothing runs")
+    }
+
+    /// The page is open: what changed is asked anew, though Stop was pressed.
+    func testStopIsNotTheWayOfAClosedPage() async throws {
+        let made = try await made(), hands = CleanupHands([.changed([.commit], made.later)], held: true, obeys: false)
+        let m = await looked([made.copy], hands, now: made.now)
+        let row = try await begin(m, hands)
+        m.stopRemoval(of: row)
+        XCTAssertFalse(m.canLook, "it still runs, and nobody let go of it")
+        await wait("the cancel") { hands.cancelled == 1 }
+        hands.open()
+        await wait("the end") { !self.isRunning(m) }
+        XCTAssertEqual(question(m)?.row, row)
+    }
+
+    func testAStopThatIsTooLateTellsTheTrueEnd() async throws {
+        let made = try await made(), hands = CleanupHands([.ended(.removed(note: nil), noEnd: nil)], held: true, obeys: false)
+        let m = await looked([made.copy], hands, now: made.now)
+        let row = try await begin(m, hands)
+        hands.begin()
+        await wait("the signal") { self.canStop(m) == false }
+        XCTAssertEqual(m.removal, .running(row: row, since: made.now, canStop: false))
+        XCTAssertFalse(m.canLook)
+        m.stopRemoval(of: row)
+        await wait("the cancel") { hands.cancelled == 1 }
+        XCTAssertTrue(isRunning(m))
+        hands.open()
+        await wait("the end") { m.removal == .nothing }
+        XCTAssertEqual(rows(m), [])
+        XCTAssertEqual(notes(m).first?.hasPrefix("Removed by git: "), true)
+        XCTAssertEqual(m.said, [:], "nobody says it was stopped")
+        hands.begin()   // once more, after the end
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(m.removal, .nothing)
+    }
+
+    /// The page closed, looked anew, and a second removal: the first one says only now that it begins.
+    func testTheSignalOfAnOlderRemovalLeavesTheStop() async throws {
+        let made = try await made(), hands = CleanupHands([.refused(.busy), .refused(.busy)], held: true, obeys: false)
+        let m = await looked([made.copy], hands, now: made.now)
+        _ = try await begin(m, hands)
+        m.stop()
+        XCTAssertTrue(m.canLook, "the page let go of it")
+        m.look()
+        XCTAssertFalse(m.canLook, "a look runs")
+        await wait("the look") { !self.rows(m).isEmpty }
+        _ = try await begin(m, hands, 2)
+        hands.begin(0)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(canStop(m), true, "it was the older one")
+        hands.begin(1)
+        await wait("its own signal") { self.canStop(m) == false }
+        hands.open()
+        await wait("the end") { m.removal == .nothing }
+    }
+
+    func testALookIsOfferedExactlyWhenItWouldLook() async throws {
+        let made = try await made()
+        let ends: [(String, CleanupOutcome)] = [
+            ("removed", .ended(.removed(note: nil), noEnd: nil)), ("stopped", .refused(.stopped)), ("changed", .changed([.commit], made.later)),
+            ("kept", .kept([.open(.cannotTell("x"))])), ("refused", .refused(.busy))]
+        for (name, end) in ends {
+            let hands = CleanupHands([end], held: true), m = await looked([made.copy], hands, now: made.now)
+            XCTAssertTrue(m.canLook, name)
+            _ = try await begin(m, hands)
+            let state = m.state
+            for late in [false, true] {
+                if late {
+                    hands.begin()
+                    await wait("the signal") { self.canStop(m) == false }
+                }
+                XCTAssertFalse(m.canLook, name)
+                m.look()
+                XCTAssertEqual(m.state, state, "\(name): and it does not look")
+                XCTAssertTrue(isRunning(m), name)
+            }
+            hands.open()
+            await wait("the end") { !self.isRunning(m) }
+            XCTAssertTrue(m.canLook, name)
+            m.look()
+            if case .looking = m.state {} else { XCTFail("\(name): and it looks") }
+            await wait("the look") { !self.rows(m).isEmpty }
+        }
     }
 
     func testTheModelLetGoWhileItRuns() async throws {

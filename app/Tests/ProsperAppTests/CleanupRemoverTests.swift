@@ -455,6 +455,54 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertFalse(s.has("log"))
     }
 
+    /// #2978: the signal that stopping is over, from the engine itself. The Trash is the row's own folder.
+    func testItSaysOnceThatItBeginsBeforeTheFirstLineAndNeverAfterANo() async throws {
+        let s = try Scene(tempDir()), acts = Acts(), starts = [s.path("repo")]
+        for p in ["p1", "p2", "p3", "p4", "p5"] { try s.build(p) }
+        func remove(_ p: String, _ proof: CleanupProof, _ begins: Acts) async throws -> CleanupOutcome {
+            let v = try await shown(s, "repo/\(p)/.build"), remover = s.remover(proof, acts)
+            if p == "p2" { try s.swap("repo/p2/.build") }
+            return await CleanupLook { await remover.remove(shown: v, starts: starts, begins: { begins.add() }) }.value
+        }
+        let none = Acts()
+        guard case .changed = try await remove("p2", s.proof(), none) else { return XCTFail("another folder") }
+        var busy = s.proof()
+        busy.open = Turns { n in n > 1 ? .keepsStarting : .free }
+        let kept = try await remove("p3", busy, none)
+        XCTAssertEqual(kept, .kept([.open(.keepsStarting)]))
+        let passed = Turns { _ in .free }
+        var last = s.proof()
+        last.open = passed
+        last.now = {   // a cancel at the very last question
+            if passed.looked.count == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            return Date().addingTimeInterval(20 * 86_400)
+        }
+        let stopped = try await remove("p4", last, none)
+        XCTAssertEqual(stopped, .refused(.stopped))
+        XCTAssertEqual(none.count, 0, "a check said no")
+        XCTAssertEqual(acts.count, 0)
+        XCTAssertFalse(s.has("log"))
+
+        let v = try await shown(s, "repo/p1/.build"), begins = Acts(), early = Acts(), root = s.root
+        var remover = s.remover(s.proof(), acts)
+        remover.trash = { url in
+            guard url.path.hasPrefix(root + "/") else { throw CocoaError(.fileNoSuchFile) }
+            if begins.count == 1 { acts.add() }
+            let to = URL(fileURLWithPath: root + "/taken")
+            try FileManager.default.moveItem(at: url, to: to)
+            return to
+        }
+        let end = await remover.remove(shown: v, starts: starts, begins: {
+            begins.add()
+            if !s.has("log") { early.add() }
+        })
+        XCTAssertEqual(end, .ended(.trashed(at: s.path("taken")), noEnd: nil))
+        XCTAssertEqual(begins.count, 1, "once")
+        XCTAssertEqual(early.count, 1, "before the first line")
+        XCTAssertEqual(acts.count, 1, "and before the act")
+        XCTAssertEqual(s.log.read().entries.first?.finished, true)
+    }
+
     /// The caller lets go during the act: it ends all the same, and the log has both lines.
     func testNothingStopsItOnceItHasBegun() async throws {
         let s = try Scene(tempDir()), acts = Acts(), go = Acts(), cancelled = Acts(), starts = [s.path("repo")]

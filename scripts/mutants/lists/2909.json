@@ -6,7 +6,7 @@
      "old": "history.filter { $0.key.remoteHost == nil }.flatMap", "new": "history.flatMap",
      "expect": "killed", "filter": "CleanupModelTests/testTheFoldersOfThisMacEachOnce", "note": "a path of another Mac may exist here too, as something else"},
     {"name": "c2_a_second_look_beside_the_first", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
-     "old": "if case .looking = state { return }", "new": "",
+     "old": "if case .looking = state { return false }", "new": "",
      "expect": "killed", "filter": "CleanupModelTests/testALookRunsOnlyWhenAskedAndOneAtATime", "note": "dch holds a lock for the whole Mac while it reads"},
     {"name": "c3_a_late_answer_lands", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
      "old": "guard turn == self.turn else { return }", "new": "",

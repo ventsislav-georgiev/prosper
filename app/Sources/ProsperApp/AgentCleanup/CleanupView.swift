@@ -17,6 +17,7 @@ enum CleanupPageWords {
     static let remove = "Remove…"
     static let tryAgain = "Try again…"
     static let cancel = "Cancel"
+    static let stop = "Stop"
     static let past = "Removed before"
     static let reading = "Reading the list…"
     static let nothingRemoved = "Nothing was removed here yet."
@@ -26,7 +27,10 @@ enum CleanupPageWords {
     static let copied = "Copied"
 
     static func cancelSpoken(_ path: String) -> String { "Cancel. Do not remove " + path }
-    static func running(_ since: Date) -> String { "Removing it since " + since.formatted(date: .omitted, time: .shortened) + "." }
+    static func stopSpoken(_ path: String) -> String { "Stop removing " + path }
+    static func running(_ since: Date, canStop: Bool) -> String {
+        "Removing it since " + since.formatted(date: .omitted, time: .shortened) + "." + (canStop ? "" : " It can no longer be stopped.")
+    }
     static func since(_ date: Date) -> String { "Looking since " + date.formatted(date: .omitted, time: .shortened) }
     static func looked(_ date: Date) -> String { "Looked: " + date.formatted(date: .abbreviated, time: .shortened) }
     static func group(_ g: CleanupRow.Group, _ n: Int) -> String { (g == .unused ? "Looks unused" : "Kept") + " (\(n))" }
@@ -52,10 +56,10 @@ struct CleanupView: View {
     var outside = CleanupOutside.standard
 
     var body: some View {
-        CleanupPage(state: model.state, look: { model.look() }, stop: { model.stop() }, close: close,
+        CleanupPage(state: model.state, look: { model.look() }, stop: { model.stop() }, close: close, canLook: model.canLook,
                     removing: CleanupRemoving(removal: model.removal, said: model.said, past: model.past, offers: { model.offers($0) },
                                               ask: { model.ask($0) }, no: { model.no() }, yes: { model.yes($0) },
-                                              readPast: { model.readPast() }, outside: outside))
+                                              stop: { model.stopRemoval(of: $0) }, readPast: { model.readPast() }, outside: outside))
     }
 }
 
@@ -66,6 +70,8 @@ struct CleanupPage: View {
     let look: () -> Void
     let stop: () -> Void
     let close: () -> Void
+    /// Whether `look` would do anything.
+    var canLook = true
     var removing = CleanupRemoving()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Tests: the event a press comes from.
@@ -103,13 +109,14 @@ struct CleanupPage: View {
             // One button whose name and work follow the state, so the keyboard and VoiceOver stay on it.
             // Its name changes under the pointer: a double click on Look must not stop that look, nor one on Stop begin another.
             Button { if state == .notLooked || !Self.isSecondClick(Self.event()) { ask.action() } } label: {
-                Text(verbatim: ask.name).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                Text(verbatim: ask.name).font(Neon.font(12, weight: .semibold)).foregroundStyle(askIsOn ? Neon.textPrimary : Neon.textSecondary)
                     .padding(.horizontal, sz(10)).padding(.vertical, sz(3))
                     .background(RoundedRectangle(cornerRadius: sz(6)).fill(Neon.card))
                     .overlay(RoundedRectangle(cornerRadius: sz(6)).strokeBorder(Neon.stroke, lineWidth: 1))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).fixedSize()
+            .disabled(!askIsOn)
             .accessibilityLabel(Text(verbatim: ask.name))
         }
         // the window's buttons sit at the top left: the bar starts past them
@@ -124,6 +131,14 @@ struct CleanupPage: View {
         case .notLooked: ("Look", look)
         case .looking: ("Stop", stop)
         case .looked, .stopped: ("Look again", look)
+        }
+    }
+
+    /// Only "Look again" is ever off.
+    private var askIsOn: Bool {
+        switch state {
+        case .notLooked, .looking: true
+        case .looked, .stopped: canLook
         }
     }
 
@@ -163,7 +178,7 @@ struct CleanupAnswer: View {
     let removing: CleanupRemoving
     @State private var opened: Set<String> = []
     @State private var skippedIsOpen = false
-    /// The row whose question has just gone: its button gets the keyboard back.
+    /// The row whose question, Stop or removal has just gone: its next button gets the keyboard back.
     @State private var keysTo: String?
     @State private var pastIsOpen = false
     @State private var drawn = CleanupDrawn()
@@ -194,8 +209,10 @@ struct CleanupAnswer: View {
                 .frame(maxWidth: sz(AgentStatsView.contentMaxWidth))
                 .frame(maxWidth: .infinity)
             }
-            .onChange(of: removing.question, initial: true) { old, new in
-                keysTo = new == nil ? old?.row : nil
+            .onChange(of: removing.removal) { old, new in
+                if case .asking = new { keysTo = nil } else { keysTo = old.row }
+            }
+            .onChange(of: removing.question, initial: true) { _, new in
                 guard let new else { return }
                 CleanupPage.announce(new.lines.joined(separator: " "))
                 DispatchQueue.main.async { scroll.scrollTo(new.row) }   // once its row has grown
@@ -266,8 +283,12 @@ struct CleanupRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: CleanupPageWords.spoken(row, facts: facts, state: state)))
-                if let name = removing.button(for: row.id) {
+                if removing.canStop(row.id) {
+                    CleanupKeyButton(name: CleanupPageWords.stop, spoken: CleanupPageWords.stopSpoken(row.path),
+                                     keys: keysHere ? .takeIfFree : .leave, settled: settled) { removing.stop(row.id) }
+                } else if let name = removing.button(for: row.id) {
                     CleanupKeyButton(name: name, spoken: name + " " + row.path, isOn: !removing.isRunning,
+                                     takesSecondClick: name != CleanupPageWords.tryAgain,   // it can come where Stop was
                                      keys: keysHere ? .takeIfFree : .leave, settled: settled) { removing.ask(row.id) }
                 }
             }
