@@ -394,12 +394,13 @@ def changed_lists(files, root, since):
 # all three shards overran 15000 s by 42-85 s and left 48 rows NOT RUN, the old 60 + 110 estimate was ~14% low) and on the
 # 2026-12-20 waves (runs 50641445037, 50648837799, 50657725647, 50661270023, 50663284390, 50680729443; 445 rows in all).
 # EST_MUTANT_OF: lists (by number) whose mean non-first row is over 10% above the default (>132 s, at least 2 such rows),
-# rounded up to 5 s; 1638, 1645, 1785, 1544, 896, 1570, 1997 and 1959 are from #1909 (2026-11-23), no new data.
+# rounded up to 5 s; 1638, 1645, 1785, 1544, 896, 1570, 1997 and 1959 are from #1909 (2026-11-23), no new data. 2793, 2795 and
+# 2796 (only 2 rows) are from the nightly of 2026-12-25 (run 51774057624, 47 rows NOT RUN); 2820 is a guess after them.
 EST_LIST, EST_MUTANT = 120, 120
 EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,
                  1026: 140, 1071: 135, 1242: 140, 1550: 140, 1563: 140, 1564: 145, 1566: 140, 1568: 150, 1623: 170,
                  1625: 145, 1630: 140, 1860: 200, 2755: 200, 2756: 180, 2759: 190, 2760: 190, 2761: 145, 2762: 200,
-                 2764: 200}
+                 2764: 200, 2793: 290, 2795: 230, 2796: 175, 2820: 230}
 
 
 def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
