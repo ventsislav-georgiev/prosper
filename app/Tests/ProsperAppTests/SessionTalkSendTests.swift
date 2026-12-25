@@ -817,8 +817,14 @@ final class SessionTalkSendTests: XCTestCase {
     }
 
     func testTheSameTextFromAnotherModeIsReadAgain() {
+        @MainActor final class Held { var go: CheckedContinuation<Void, Never>? }
         list(s("api"))
-        let l = launcher("")
+        let l = launcher(""), held = Held()
+        l.panel.panel.contentView = NSView()   // no field whose own change could ask a second time
+        l.model.answer = { text, mode in
+            if mode == .universal { await withCheckedContinuation { held.go = $0 } }
+            return await CommandRouter.run(text, mode: mode)
+        }
         l.model.exitMode()
         l.model.input = "s"
         l.model.rerun()   // the launcher's own, on its way
@@ -826,7 +832,10 @@ final class SessionTalkSendTests: XCTestCase {
         l.model.inputChanged()
         l.model.input = "s"
         l.model.inputChanged()
-        Thread.sleep(forTimeInterval: 0.4)   // the pause passes before that run can come back
+        settle { l.model.pendingText != nil }
+        XCTAssertEqual(l.model.pendingText, "s", "the pause has passed and the launcher's run is still on its way")
+        XCTAssertTrue(held.go != nil)
+        held.go?.resume()
         settle(3) { l.page != nil }
         XCTAssertEqual(l.page?.text, "s")
         XCTAssertFalse(l.model.isLoading)

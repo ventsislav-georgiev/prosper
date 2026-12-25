@@ -813,7 +813,9 @@ final class RunnerModel: ObservableObject {
     /// input only updates `pendingText`; the in-flight completion then runs the
     /// latest. Caps total work at 2 regardless of how much editing happened.
     private var isRunning = false
-    private var pendingText: String?
+    private(set) var pendingText: String?
+    /// Who answers a query. Tests hold a run here.
+    var answer: @MainActor (String, RunnerMode) async -> RunnerOutcome = { await CommandRouter.run($0, mode: $1) }
     /// Set for a progress-driven re-invoke (staged translate milestones): the
     /// prior partial result stays on screen instead of flashing back to the
     /// spinner while the handler re-reads the pipeline snapshot.
@@ -1045,8 +1047,8 @@ final class RunnerModel: ObservableObject {
         if case .ext = activeMode, !keepOutcomeOnce, !isChat, !activeMode.isSessions { outcome = nil }
         keepOutcomeOnce = false
 
-        Task { [weak self] in
-            let result = await CommandRouter.run(text, mode: activeMode)
+        Task { [weak self, answer] in
+            let result = await answer(text, activeMode)
             guard let self else { return }
             self.isRunning = false
             // Newer input arrived while running → run the latest now and drop this

@@ -274,6 +274,10 @@ private extension ControlReply {
             try await run(r, id, "const n=R.getElementById('\(field)');n.focus();n.select()")
             let answer = await r.commands.selection(of: id)
             XCTAssertEqual(answer, .secret, "not drawn as dots: \(field)")
+            // Not "nothing is selected", which starts a pick: the person is told that it is not sent, as for a field that is seen.
+            try await run(r, id, "R.getElementById('\(field)').setSelectionRange(1,1)")
+            let caret = await r.commands.selection(of: id)
+            XCTAssertEqual(caret, .secret, "only a caret in it: \(field)")
         }
         try await run(r, id, "R.activeElement?.blur();mark(R.getElementById('w'))")
         let words = try await pick(r, id)
@@ -322,13 +326,15 @@ private extension ControlReply {
         let r = try rig(), code = "<div id=code contenteditable autocomplete=one-time-code>123456</div>"
         let id = try await opened(r, """
         <div id=nest contenteditable autocomplete=one-time-code>12<div contenteditable=false><b id=own contenteditable>3456</b></div></div>
+        <div contenteditable autocomplete=one-time-code>12<div id=h contenteditable=false></div></div>
         <p id=before>before</p><div id=block><p id=in>words</p>\(code)<p id=after>after</p></div>
-        <div id=o></div><div id=plain contenteditable>a note</div><p id=last>last</p><script>o.attachShadow({mode:'open'}).innerHTML='<p id=op>in it</p>\(code)'</script>
+        <div id=o></div><div id=plain contenteditable>a note</div><p id=last>last</p><script>h.attachShadow({mode:'open'}).innerHTML='<b id=deep contenteditable>3456</b>';o.attachShadow({mode:'open'}).innerHTML='<p id=op>in it</p>\(code)'</script>
         """)
         let from = "const from=(a,i,b,j)=>getSelection().setBaseAndExtent(a,i,b,j),code=document.getElementById('code'),root=o.shadowRoot;"
         for (script, note) in [
             ("mark(block)", "a block around it"), ("mark(document.body)", "all of the page"), ("getSelection().selectAllChildren(document.documentElement)", "Select All"),
-            ("mark(own)", "a plain editor in the code editor"), ("from(after.firstChild,0,last.firstChild,2)", "one in a root on the way"),
+            ("mark(own)", "a plain editor in the code editor"), ("mark(h.shadowRoot.getElementById('deep'))", "the same in a root: only the way up tells"),
+            ("from(after.firstChild,0,last.firstChild,2)", "one in a root on the way"),
             ("from(root,0,root,2)", "both ends in the root"),
         ] {
             try await run(r, id, from + "getSelection().removeAllRanges();" + script)
