@@ -963,7 +963,6 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertFalse(s.has("one"))
     }
 
-    /// Whatever else happened to the folder counts as before.
     /// The usual place of a build folder: the date that our move changes is the one of the work copy's own folder.
     func testOurOwnMoveRightInTheTopFolderOfACopy() async throws {
         let s = try Scene(tempDir())
@@ -986,6 +985,7 @@ final class CleanupRemoverTests: XCTestCase {
         XCTAssertEqual(v.judged.measure?.passedOurs, true)
     }
 
+    /// Whatever else happened to the folder counts as before.
     func testAChangeBySomebodyElseStillCounts() async throws {
         let s = try Scene(tempDir()), three = Scene.ago(3)
         for n in ["passing", "earlier", "copied", "back"] { try old(s, n) }
