@@ -1,5 +1,7 @@
 """Self-check of run.py --plan --since over a scratch git repo: /usr/bin/python3 -I scripts/mutants/test_plan.py"""
+import contextlib
 import glob
+import io
 import json
 import os
 import subprocess
@@ -7,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run
@@ -89,20 +92,21 @@ class SincePlan(unittest.TestCase):
         self.commit("app/Tests/BarTests.swift", "class BarTests { }")
         self.assertEqual(self.kept(base), ["2.json"])  # its own class still keeps it
 
-    def test_slice_by_weekday_and_changed_first(self):
-        for n, size in ((8, 1), (15, 1), (22, 100)):  # 8 % 7 = 15 % 7 = 22 % 7 = 1
+    def test_slice_by_day_and_changed_first(self):
+        for n, size in ((8, 1), (43, 1), (85, 100), (127, 1)):  # 43, 85 and 127 % 42 = 1; 8 is not
             self.w(f"scripts/mutants/lists/{n}.json", json.dumps({"entry": n, "filter": "FooTests", "mutants": [
                 {"name": f"m{i}", "file": "app/Sources/C.swift", "old": "x", "new": "y", "expect": "killed"}
                 for i in range(size)]}))
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "slice")
         base = self.git("rev-parse", "HEAD").stdout.strip()
-        self.commit("app/Sources/A.swift", "a2")  # 1.json changed (240 s est); 1 % 7 = 1 too
+        self.commit("app/Sources/A.swift", "a2")  # 1.json changed (240 s est); 1 % 42 = 1 too
         names = lambda m: sorted(os.path.basename(p) for j in m["include"] for p in j["lists"].split())
-        self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 0)), ["1.json"])  # Monday: no list % 7 == 0
-        self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 1)), ["1.json", "15.json", "22.json", "8.json"])
-        # 2 jobs x 300 s: 1.json (changed, 240) first, 15.json (240) opens job 2, 22.json (12120) and 8.json are deferred.
-        self.assertEqual(names(run.plan("*.json", 2, self.r, base, 300, 1)), ["1.json", "15.json"])
+        self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 0)), ["1.json"])  # day 0: no list % 42 == 0
+        for day in (1, 43, 42 * 9 + 1):  # a day number counts on, the slices come round
+            self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, day)), ["1.json", "127.json", "43.json", "85.json"])
+        # 2 jobs x 300 s: 1.json (changed, 240) first, 127.json (240) opens job 2, 43.json and 85.json (12120) are deferred.
+        self.assertEqual(names(run.plan("*.json", 2, self.r, base, 300, 1)), ["1.json", "127.json"])
         self.assertEqual(names(run.plan("*.json", 1, self.r, base, 300, 1)), ["1.json"])  # changed first, slice deferred
 
 
@@ -137,7 +141,7 @@ class SincePlan(unittest.TestCase):
             self.w(f"app/Sources/{src}.swift", "a\nq\nb\n")
             self.add_list(n, f"app/Sources/{src}.swift", "q\n")
         self.add_list(51, "app/Sources/A.swift", "a")
-        self.add_list(57, "app/Sources/A.swift", "a")  # 57 % 7 = 1: Tuesday's slice
+        self.add_list(43, "app/Sources/A.swift", "a")  # 43 % 42 = 1: the slice of day 1
         self.commit_at("README.md", "x", 1700000000)
         base = self.git("rev-parse", "HEAD").stdout.strip()
         self.commit_at("app/Sources/R.swift", "a\nq\nb2\n", 1700000100)  # near the anchor, older
@@ -146,23 +150,40 @@ class SincePlan(unittest.TestCase):
         self.add_list(51, "app/Sources/A.swift", "a ")  # the list JSON changed
         self.commit_at("app/Sources/A.swift", "a", 1700000400)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
-        # #1886: broken anchor, changed JSON, Tuesday's slice in file order (1.json, 57.json), then hunks newest first
+        # #1886: broken anchor, changed JSON, the day's slice in file order (1.json, 43.json), then hunks newest first
         self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 6, 1)),
-                         ["50.json", "51.json", "1.json", "57.json", "53.json", "52.json"])
+                         ["50.json", "51.json", "1.json", "43.json", "53.json", "52.json"])
         self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["50.json", "51.json", "1.json"])
 
     def test_changed_lists_that_fill_capacity_leave_the_whole_slice_planned(self):
         for n, src in ((52, "R"), (53, "S"), (54, "T")):
             self.w(f"app/Sources/{src}.swift", "a\nq\nb\n")
             self.add_list(n, f"app/Sources/{src}.swift", "q\n")
-        self.add_list(57, "app/Sources/Z.swift", "z")  # 57 % 7 = 64 % 7 = 1 % 7 = 1: Tuesday's slice (with 1.json)
-        self.add_list(64, "app/Sources/Z.swift", "z")
+        self.add_list(43, "app/Sources/Z.swift", "z")  # 43 % 42 = 85 % 42 = 1: the slice of day 1 (with 1.json)
+        self.add_list(85, "app/Sources/Z.swift", "z")
         self.commit_at("README.md", "x", 1700000000)
         base = self.git("rev-parse", "HEAD").stdout.strip()
         for i, src in enumerate("RST"):  # three changed lists (rank 3), 240 s each, alone over the capacity
             self.commit_at(f"app/Sources/{src}.swift", "a\nq\nb2\n", 1700000100 + i)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
-        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["1.json", "57.json", "64.json"])  # all 3 changed lists deferred
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["1.json", "43.json", "85.json"])  # all 3 changed lists deferred
+
+
+class RealRotation(unittest.TestCase):
+    def test_every_real_list_gets_its_turn(self):
+        # #2987: with 3 x 15000 s (mutants.yml's nightly) every list of this checkout is planned on its own rotation day, even
+        # with nothing changed. Red: the lists have outgrown the rotation: raise run.ROTATION by 7 (a list over 15000 s: split it).
+        whole = {os.path.basename(f) for f in glob.glob(os.path.join(run.REPO, "scripts/mutants/lists/*.json"))}
+        self.assertGreater(len(whole), 800)
+        planned = []
+        with unittest.mock.patch.object(run, "changed_lists", lambda *_: {}), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for day in range(run.ROTATION):
+                planned += [os.path.basename(p) for j in run.plan("*.json", 3, run.REPO, "x", 15000, day)["include"]
+                            for p in j["lists"].split()]
+        self.assertEqual(sorted(whole - set(planned)), [])
+        self.assertEqual(len(planned), len(whole))  # once each
 
 
 class FilterRegex(unittest.TestCase):

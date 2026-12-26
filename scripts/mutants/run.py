@@ -3,10 +3,10 @@
 
   run.py [--dry-run] [--root DIR] [--logs DIR] [--timeout S] LIST.json...
   run.py --anchors [--root DIR] LIST.json...   (no swift: every row's old occurs exactly once in its file)
-  run.py --plan --shards N [--budget S] [--lists GLOB] [--since REV [--weekday D]] [--root DIR]   (prints a GitHub matrix)
+  run.py --plan --shards N [--budget S] [--lists GLOB] [--since REV [--day D]] [--root DIR]   (prints a GitHub matrix)
 
 --since REV keeps only the lists touched in REV..HEAD (see changed_lists; an unknown REV keeps all) plus the
-weekday's rotation slice (entry % 7 == D, 0 = Monday, default today UTC) as far as --shards x --budget allows.
+day's rotation slice (entry % ROTATION == D % ROTATION, default today's UTC day number) as far as --shards x --budget allows.
 
 Each list is {"entry", "filter", "mutants": [{"name", "file", "old", "new", "expect"}]}
 (see README.md). Per list the filter runs once unmutated (it must pass and run tests,
@@ -406,10 +406,16 @@ EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140
                  2839: 300, 2849: 230, 2850: 230, 2853: 230, 2854: 230, 2856: 230}
 
 
-def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
+# Days in which the nightly's rotation passes every list once (#2987). At 7 a day's slice had grown to over three times what
+# the night holds, and 506 of 842 lists never got a turn. By estimate 42 gives a mean of about 26000 s a day and leaves the
+# rest of 3 x 15000 s to changed lists. test_plan.py goes red when a day's slice no longer fits: then add 7.
+ROTATION = 42
+
+
+def plan(pattern, shards, root=REPO, since=None, budget=0, day=None):
     """Matrix of at most `shards` jobs. Without a `budget`: every list, greedy by estimated time. With one:
-    lists in priority order (with `since`: changed_lists' rank 0 and 1, then the rotation slice of `weekday` (rank 2), then its other changed lists; 0 =
-    Monday: entry number % 7 == weekday) each go to the least loaded job that stays within `budget`, else
+    lists in priority order (with `since`: changed_lists' rank 0 and 1, then the rotation slice of day number `day` (rank 2: entry
+    number % ROTATION == day % ROTATION), then its other changed lists) each go to the least loaded job that stays within `budget`, else
     to a new job, else they are deferred: never planned, printed to stderr and $GITHUB_STEP_SUMMARY."""
     files = sorted(glob.glob(os.path.join(root, "scripts", "mutants", "lists", pattern)))
     files = [f for f in files if f.endswith(".json")]
@@ -420,9 +426,9 @@ def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
             return EST_LIST + EST_MUTANT_OF.get(int(n) if n.isdigit() else 0, EST_MUTANT) * len(json.load(fh).get("mutants", []))
     if since:
         rank = changed_lists(files, root, since)
-        if weekday is not None:
+        if day is not None:
             for f in files:
-                if f not in rank and int(re.match(r"\d*", os.path.basename(f)).group() or 0) % 7 == weekday:  # 2223-seam.json: leading digits
+                if f not in rank and int(re.match(r"\d*", os.path.basename(f)).group() or 0) % ROTATION == day % ROTATION:  # 2223-seam.json: leading digits
                     rank[f] = (2, 0)  # ahead of changed lists: an overflowed changed list still leaves the slice day
         files = sorted(rank, key=lambda f: (rank[f], f))
     sizes = {f: cost(f) for f in files}
@@ -446,7 +452,7 @@ def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
             j[1].append(os.path.relpath(f, root))
     if deferred:
         text = (f"Deferred {len(deferred)} lists (~{sum(sizes[f] for f in deferred)} s est, over {shards} x {budget} s); "
-                "each runs again by its rotation day within a week:\n"
+                f"each runs again on its rotation day within {ROTATION} days:\n"
                 + "\n".join(f"- {os.path.basename(f)} ~{sizes[f]} s" for f in deferred) + "\n")
         print(text, file=sys.stderr)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -497,11 +503,11 @@ def main(argv):
     ap.add_argument("--lists", dest="pattern", default="*.json")
     ap.add_argument("--since", help="--plan: keep only lists whose files changed in REV..HEAD (unknown REV: all)"
                                      " plus today's rotation slice")
-    ap.add_argument("--weekday", type=int, help="--plan --since: rotation slice day, 0 = Monday (default: today, UTC)")
+    ap.add_argument("--day", type=int, help="--plan --since: day number of the rotation slice (default: today, UTC)")
     a = ap.parse_args(argv)
     if a.plan:
-        day = a.weekday if a.weekday is not None else datetime.datetime.now(datetime.timezone.utc).weekday()
-        print(json.dumps(plan(a.pattern, max(1, a.shards), os.path.abspath(a.root), a.since or None, a.budget, day % 7)))
+        day = a.day if a.day is not None else datetime.datetime.now(datetime.timezone.utc).toordinal()
+        print(json.dumps(plan(a.pattern, max(1, a.shards), os.path.abspath(a.root), a.since or None, a.budget, day)))
         return 0
     if not a.lists:
         ap.error("no list given")

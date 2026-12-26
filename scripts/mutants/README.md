@@ -7,16 +7,17 @@ changed in the last 25 h plus that day's rotation slice, in one wave of at most 
 shards (max 4 jobs) holds; the rest is deferred and listed. `--plan --budget S` makes only as many shards as the lists need at S
 seconds each, estimated from `EST_LIST` and `EST_MUTANT` in run.py (`EST_MUTANT_OF` holds the per-list times observed slower than that).
 
-Rotation slice: a list belongs to the UTC weekday `entry % 7` of its file name
-(`1788.json`: 1788 % 7 = 3), with 0 = Monday, 1 = Tuesday, 2 = Wednesday, 3 = Thursday,
-4 = Friday, 5 = Saturday, 6 = Sunday, so every list runs at least once a week. A broken
+Rotation slice: a list's turn is the UTC day whose number (Python's `date.toordinal()`)
+leaves the same rest by `ROTATION` (42, in run.py) as the entry number of its file name, so
+every list runs at least once in 42 days. `test_plan.py` (a step of test.yml) goes red when a
+day's slice no longer fits into the night: then raise `ROTATION` by 7. A broken
 anchor or a changed list JSON comes first. The plan never schedules more than shards x budget by estimate; in order
 of priority it takes lists with a broken anchor (an `old` no longer exactly once), then
 lists whose JSON changed, then the slice (so every slice fits on its own and its tail is never
 deferred by a busy night), then other changed lists by their newest commit.
 The overflow is deferred: never planned and never a NOT RUN row, listed with its estimate
 in the plan log and the plan job's step summary. A deferred list runs again on its own
-rotation day within a week (only a broken anchor or changed JSON can crowd it out). A red run is fixed later, by a test or by updating the list.
+rotation day within 42 days (only a broken anchor or changed JSON can crowd it out). A red run is fixed later, by a test or by updating the list.
 
 ## List format
 
@@ -72,7 +73,7 @@ python3 -I scripts/mutants/run.py scripts/mutants/lists/1572.json         # the 
 ## Changed lists only (`--plan --since`)
 
 ```sh
-python3 -I scripts/mutants/run.py --plan --shards 3 --budget 15000 --since <rev> [--weekday D] [--root DIR] [--lists GLOB]
+python3 -I scripts/mutants/run.py --plan --shards 3 --budget 15000 --since <rev> [--day D] [--root DIR] [--lists GLOB]
 ```
 
 Keeps a list when `<rev>..HEAD` changed its JSON, a file named in its mutants where a
@@ -81,7 +82,7 @@ occurs exactly once: a broken anchor, always kept), or a test
 file under `app/Tests` that declares a class (or extension or struct) named in its
 `filter` (regex-only filter parts are not matched). A class named by more than `COMMON`
 (10) lists, such as the whole-tree guard rows most filters carry, is common: a change to
-its test file keeps no list. With `--weekday D` (default today, UTC) the day's rotation
+its test file keeps no list. With `--day D` (a day number, default today, UTC) the day's rotation
 slice is added. An unknown `<rev>` (shallow clone,
 force-push, no commit that old) keeps every list; zero kept lists give an empty matrix,
 and the mutants job is skipped. Self-check: `python3 -I scripts/mutants/test_plan.py`.
