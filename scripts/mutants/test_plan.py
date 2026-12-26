@@ -15,6 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run
 
 
+def setUpModule():
+    os.environ.pop("GITHUB_STEP_SUMMARY", None)  # made-up plans do not belong in the CI job's summary
+
+
 class SincePlan(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("MUT_SCRATCH"))
@@ -92,7 +96,7 @@ class SincePlan(unittest.TestCase):
         self.commit("app/Tests/BarTests.swift", "class BarTests { }")
         self.assertEqual(self.kept(base), ["2.json"])  # its own class still keeps it
 
-    def test_slice_by_day_and_changed_first(self):
+    def test_slice_by_day(self):
         for n, size in ((8, 1), (43, 1), (85, 100), (127, 1)):  # 43, 85 and 127 % 42 = 1; 8 is not
             self.w(f"scripts/mutants/lists/{n}.json", json.dumps({"entry": n, "filter": "FooTests", "mutants": [
                 {"name": f"m{i}", "file": "app/Sources/C.swift", "old": "x", "new": "y", "expect": "killed"}
@@ -105,9 +109,9 @@ class SincePlan(unittest.TestCase):
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, 0)), ["1.json"])  # day 0: no list % 42 == 0
         for day in (1, 43, 42 * 9 + 1):  # a day number counts on, the slices come round
             self.assertEqual(names(run.plan("*.json", 2, self.r, base, 0, day)), ["1.json", "127.json", "43.json", "85.json"])
-        # 2 jobs x 300 s: 1.json (changed, 240) first, 127.json (240) opens job 2, 43.json and 85.json (12120) are deferred.
+        # 2 jobs x 300 s: 1.json (240) first, 127.json (240) opens job 2, 43.json and 85.json (12120) are deferred.
         self.assertEqual(names(run.plan("*.json", 2, self.r, base, 300, 1)), ["1.json", "127.json"])
-        self.assertEqual(names(run.plan("*.json", 1, self.r, base, 300, 1)), ["1.json"])  # changed first, slice deferred
+        self.assertEqual(names(run.plan("*.json", 1, self.r, base, 300, 1)), ["1.json"])  # one job: the rest of the slice deferred
 
 
     def commit_at(self, rel, body, when):
@@ -150,10 +154,10 @@ class SincePlan(unittest.TestCase):
         self.add_list(51, "app/Sources/A.swift", "a ")  # the list JSON changed
         self.commit_at("app/Sources/A.swift", "a", 1700000400)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
-        # #1886: broken anchor, changed JSON, the day's slice in file order (1.json, 43.json), then hunks newest first
+        # #1886, #2987: broken anchor, the day's slice in file order (1.json, 43.json), changed JSON, then hunks newest first
         self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 6, 1)),
-                         ["50.json", "51.json", "1.json", "43.json", "53.json", "52.json"])
-        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["50.json", "51.json", "1.json"])
+                         ["50.json", "1.json", "43.json", "51.json", "53.json", "52.json"])
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["50.json", "1.json", "43.json"])
 
     def test_changed_lists_that_fill_capacity_leave_the_whole_slice_planned(self):
         for n, src in ((52, "R"), (53, "S"), (54, "T")):
@@ -167,6 +171,13 @@ class SincePlan(unittest.TestCase):
             self.commit_at(f"app/Sources/{src}.swift", "a\nq\nb2\n", 1700000100 + i)
         order = lambda m: [os.path.basename(p) for j in m["include"] for p in j["lists"].split()]
         self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["1.json", "43.json", "85.json"])  # all 3 changed lists deferred
+        for n, src in ((52, "R"), (53, "S"), (54, "T"), (85, "Z")):  # #2987: nor does a changed list JSON push the slice out
+            self.add_list(n, f"app/Sources/{src}.swift", "q" if n < 85 else "zz")
+        self.commit_at("README.md", "y", 1700000200)
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 3, 1)), ["1.json", "43.json", "85.json"])
+        self.assertEqual(order(run.plan("*.json", 1, self.r, base, 255 * 4, 1)), ["1.json", "43.json", "85.json", "52.json"])
+        # An unknown rev keeps every list, the day's slice still first.
+        self.assertEqual(order(run.plan("*.json", 1, self.r, "none", 255 * 3, 1)), ["1.json", "43.json", "85.json"])
 
 
 class RealRotation(unittest.TestCase):
@@ -177,7 +188,6 @@ class RealRotation(unittest.TestCase):
         self.assertGreater(len(whole), 800)
         planned = []
         with unittest.mock.patch.object(run, "changed_lists", lambda *_: {}), \
-                unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), \
                 contextlib.redirect_stderr(io.StringIO()):
             for day in range(run.ROTATION):
                 planned += [os.path.basename(p) for j in run.plan("*.json", 3, run.REPO, "x", 15000, day)["include"]

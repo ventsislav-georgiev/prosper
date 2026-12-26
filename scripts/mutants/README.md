@@ -10,14 +10,13 @@ seconds each, estimated from `EST_LIST` and `EST_MUTANT` in run.py (`EST_MUTANT_
 Rotation slice: a list's turn is the UTC day whose number (Python's `date.toordinal()`)
 leaves the same rest by `ROTATION` (42, in run.py) as the entry number of its file name, so
 every list runs at least once in 42 days. `test_plan.py` (a step of test.yml) goes red when a
-day's slice no longer fits into the night: then raise `ROTATION` by 7. A broken
-anchor or a changed list JSON comes first. The plan never schedules more than shards x budget by estimate; in order
-of priority it takes lists with a broken anchor (an `old` no longer exactly once), then
-lists whose JSON changed, then the slice (so every slice fits on its own and its tail is never
-deferred by a busy night), then other changed lists by their newest commit.
+day's slice no longer fits into the night: then raise `ROTATION` by 7. The plan never
+schedules more than shards x budget by estimate; in order of priority it takes lists with a broken anchor (an `old` no longer exactly once), then
+the slice (so that a busy night never costs a list its turn), then lists whose JSON changed,
+then other changed lists by their newest commit.
 The overflow is deferred: never planned and never a NOT RUN row, listed with its estimate
 in the plan log and the plan job's step summary. A deferred list runs again on its own
-rotation day within 42 days (only a broken anchor or changed JSON can crowd it out). A red run is fixed later, by a test or by updating the list.
+rotation day within 42 days (only broken anchors can crowd it out). A red run is fixed later, by a test or by updating the list.
 
 ## List format
 

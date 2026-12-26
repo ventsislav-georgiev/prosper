@@ -328,7 +328,7 @@ def hunks_of(diff):
 
 def changed_lists(files, root, since):
     """Lists to run with their priority (lower first): {file: rank}. All (rank 3) when `since` is unknown to
-    git. Else: 0 a broken anchor in a changed mutated file; 1 the list JSON changed; (3, -newest commit time)
+    git. Else: 0 a broken anchor in a changed mutated file; 2 the list JSON changed (1 is the day's slice, see plan); (3, -newest commit time)
     a diff hunk within 3 lines of a mutant's `old`, or a changed test file of a list-specific (not COMMON)
     filter class."""
     def git(*a):
@@ -364,7 +364,7 @@ def changed_lists(files, root, since):
     keep = {}
     for f, lst in lists.items():
         if os.path.relpath(f, root) in changed:
-            keep[f] = (1, 0)
+            keep[f] = (2, 0)
             continue
         ms = [m for m in lst.get("mutants", []) if isinstance(m, dict) and m.get("file") in changed]
         why = set()
@@ -414,8 +414,8 @@ ROTATION = 42
 
 def plan(pattern, shards, root=REPO, since=None, budget=0, day=None):
     """Matrix of at most `shards` jobs. Without a `budget`: every list, greedy by estimated time. With one:
-    lists in priority order (with `since`: changed_lists' rank 0 and 1, then the rotation slice of day number `day` (rank 2: entry
-    number % ROTATION == day % ROTATION), then its other changed lists) each go to the least loaded job that stays within `budget`, else
+    lists in priority order (with `since`: broken anchors, then the rotation slice of day number `day` (rank 1: entry number
+    % ROTATION == day % ROTATION, changed or not), then changed_lists' others) each go to the least loaded job that stays within `budget`, else
     to a new job, else they are deferred: never planned, printed to stderr and $GITHUB_STEP_SUMMARY."""
     files = sorted(glob.glob(os.path.join(root, "scripts", "mutants", "lists", pattern)))
     files = [f for f in files if f.endswith(".json")]
@@ -428,8 +428,8 @@ def plan(pattern, shards, root=REPO, since=None, budget=0, day=None):
         rank = changed_lists(files, root, since)
         if day is not None:
             for f in files:
-                if f not in rank and int(re.match(r"\d*", os.path.basename(f)).group() or 0) % ROTATION == day % ROTATION:  # 2223-seam.json: leading digits
-                    rank[f] = (2, 0)  # ahead of changed lists: an overflowed changed list still leaves the slice day
+                if rank.get(f, (3, 0))[0] > 1 and int(re.match(r"\d*", os.path.basename(f)).group() or 0) % ROTATION == day % ROTATION:  # 2223-seam.json: leading digits
+                    rank[f] = (1, 0)  # ahead of changed lists: a slice that is pushed out waits ROTATION days for its next turn
         files = sorted(rank, key=lambda f: (rank[f], f))
     sizes = {f: cost(f) for f in files}
     jobs, deferred = [], []
