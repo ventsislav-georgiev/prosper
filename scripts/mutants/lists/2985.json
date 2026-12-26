@@ -31,6 +31,9 @@
      "expect": "killed", "filter": "CleanupRemovingTests/testAStopThatIsTooLateTellsTheTrueEnd", "note": "the remover there is a function of the row"},
     {"name": "o10_a_second_press_counts", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
      "old": "guard case .running(row, let since, .can) = removal else { return }", "new": "guard case .running(row, let since, _) = removal else { return }",
-     "expect": "killed", "filter": "CleanupRemovingTests/testAStopIsAskedForOnce", "note": "the remover there is a function of the row"}
+     "expect": "killed", "filter": "CleanupRemovingTests/testAStopIsAskedForOnce", "note": "the remover there is a function of the row"},
+    {"name": "o11_not_in_the_top_folder", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupFinder.swift",
+     "old": "kind == FTS_D ? ours.date(", "new": "kind == FTS_D && e.pointee.fts_level > 0 ? ours.date(",
+     "expect": "killed", "filter": "CleanupRemoverTests/testOurOwnMoveRightInTheTopFolderOfACopy", "note": "the usual place of a build folder (#2986)"}
   ]
 }

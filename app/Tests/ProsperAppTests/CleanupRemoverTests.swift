@@ -964,6 +964,28 @@ final class CleanupRemoverTests: XCTestCase {
     }
 
     /// Whatever else happened to the folder counts as before.
+    /// The usual place of a build folder: the date that our move changes is the one of the work copy's own folder.
+    func testOurOwnMoveRightInTheTopFolderOfACopy() async throws {
+        let s = try Scene(tempDir())
+        try s.put("repo/Package.swift")
+        try s.git(["add", "."], in: "repo")
+        try s.git(["commit", "-qm", "two"], in: "repo")
+        try s.copy("one")
+        try s.put("one/.build/workspace-state.json")
+        try s.age("one")
+        let first = try await shown(s, "one", s.today()), top = try date(s, "one")
+        XCTAssertEqual(first.why, [.found(.holdsItem(s.path("one/.build")))])
+        let end = try await trashed(s, "one/.build", proof: s.today())
+        XCTAssertEqual(end.around?.before, top.m)
+        XCTAssertEqual(end.around?.after, try date(s, "one").m)
+
+        let without = try await shown(s, "one", s.proof(days: 0))
+        XCTAssertNotNil(changed(without), "as before #2985: \(without.why)")
+        let v = try await shown(s, "one", s.today())
+        XCTAssertTrue(v.offered, "\(v.why)")
+        XCTAssertEqual(v.judged.measure?.passedOurs, true)
+    }
+
     func testAChangeBySomebodyElseStillCounts() async throws {
         let s = try Scene(tempDir()), three = Scene.ago(3)
         for n in ["passing", "earlier", "copied", "back"] { try old(s, n) }
