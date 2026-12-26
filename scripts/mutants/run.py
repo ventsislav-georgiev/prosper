@@ -398,14 +398,16 @@ def changed_lists(files, root, since):
 # are from the nightly of 2026-12-25 (run 51774057624, 47 rows NOT RUN); 2820 is a guess after them.
 # 2823, 2826, 2835 and 2839 are from its last shard, a bit above their mean row so that the whole list fits (their first
 # rows took 376 to 608 s); 2849, 2850, 2853, 2854 and 2856 are guesses after them.
-# 1720, 2796, 2825, 2909 and 2961 are from the nightly of 2026-12-26 (run 51934820154, shard 0).
+# 1720, 2796, 2825, 2909 and 2961 are from the nightly of 2026-12-26 (run 51934820154, shard 0), 2968 to
+# 2978 from its shard 1; 2982 and 2985 are guesses after 2972.
 EST_LIST, EST_MUTANT = 120, 120
 EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,
                  1026: 140, 1071: 135, 1242: 140, 1550: 140, 1563: 140, 1564: 145, 1566: 140, 1568: 150, 1623: 170,
                  1625: 145, 1630: 140, 1860: 200, 2755: 200, 2756: 180, 2759: 190, 2760: 190, 2761: 145, 2762: 200,
                  2764: 200, 2793: 290, 2795: 230, 2796: 240, 2820: 230, 2823: 170, 2825: 200, 2826: 215, 2835: 320,
                  2839: 300, 2849: 230, 2850: 230, 2853: 230, 2854: 230, 2856: 230,
-                 1720: 185, 2909: 180, 2961: 260}
+                 1720: 185, 2909: 180, 2961: 260, 2968: 170, 2971: 310, 2972: 240, 2973: 150, 2975: 255, 2976: 245,
+                 2978: 245, 2982: 240, 2985: 240}
 
 
 # Days in which the nightly's rotation passes every list once (#2987). At 7 a day's slice had grown to over three times what
