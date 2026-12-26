@@ -327,9 +327,28 @@ final class WebTestSite: @unchecked Sendable {
         return b
     }
 
-    /// Waits for the title: WebKit reports it apart from the end of the load, at times just after it.
+    /// What `titled` saw of a title that took over 5 s or never came.
+    private(set) var late = ""
+    private var missed = false
+
+    /// Waits for the title: WebKit reports it apart from the end of the load, at times just after it. In CI a page stood still
+    /// for over 5 s twice on one day (#2990): that is no red, but a LATE PAGE line in the log. At 5 s the page itself is asked,
+    /// once and not awaited: it may not answer, and the question may be what wakes it. After the first miss of a test 5 s.
     func titled(_ blocks: WebBlocks, _ id: String, _ title: String) async -> Bool {
-        await until(.seconds(5)) { blocks.state(of: id)?.title == title }
+        let start = ContinuousClock.now
+        func isThere() -> Bool { blocks.state(of: id)?.title == title }
+        func seconds() -> String { String(format: "%.2f s", (ContinuousClock.now - start) / .seconds(1)) }
+        if await until(.seconds(5), isThere) { return true }
+        var said = missed ? "not asked after an earlier miss" : "the page has not answered"
+        if !missed { (blocks.view(for: id) as? WKWebView)?.evaluateJavaScript("JSON.stringify([document.title, document.readyState])") { value, error in
+            said = "the page said \(value ?? error ?? "nothing") at \(seconds()), the title there before: \(isThere())"
+        } }
+        let came = missed ? false : await until(.seconds(10), isThere)
+        if !came { missed = true }
+        let state = blocks.state(of: id)
+        late = "\(came ? "LATE PAGE" : "NO PAGE") '\(title)' at \(seconds()): \(said); title '\(state?.title ?? "none")', loading \(state?.isLoading == true), address \(state?.address ?? "none")"
+        print("\(late) \(name)")
+        return came
     }
 
     /// A window that is never ordered in.

@@ -462,7 +462,7 @@ extension WebInputTestCase {
         // #2988: red once in CI, the page stood still for over 10 s after the step back, and nothing said why.
         func what(_ step: String) -> String {
             "\(step): state \(String(describing: r.blocks.state(of: "a"))), loading \(r.view?.isLoading == true), asked for /page \(r.server.saw("/page")) "
-                + "and /two \(r.server.saw("/two")) times, \(spy.events.joined(separator: "; "))"
+                + "and /two \(r.server.saw("/two")) times, \(late); \(spy.events.joined(separator: "; "))"
         }
         var there = await titled(r.blocks, "a", "two")
         XCTAssertTrue(there, what("link"))

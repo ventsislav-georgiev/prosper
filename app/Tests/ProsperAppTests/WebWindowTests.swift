@@ -35,7 +35,7 @@ import XCTest
                 let note = "\(what) \(host)", (r, spy) = try await linkRig(body)
                 await click(r, note)
                 let two = await titled(r.blocks, "a", "two")
-                XCTAssertTrue(two, note)
+                XCTAssertTrue(two, "\(note): \(late); \(spy.events.joined(separator: "; "))")
                 XCTAssertEqual(spy.answers, asked + ["load \(name)/two allow"], note)
                 XCTAssertEqual(r.server.saw("/two"), 1, note)
                 XCTAssertEqual(r.blocks.state(of: "a")?.address, host, note)
