@@ -326,8 +326,15 @@ import XCTest
 @MainActor final class LinkSpy: NSObject, WKNavigationDelegate {
     let real: WebBlockGuard
     private(set) var answers: [String] = []
+    /// What WebKit told the delegate and when, for the message of a red row (#2988).
+    private(set) var events: [String] = []
+    private let start = ContinuousClock.now
     var answered: ((WKWebView, String) -> Void)?, asked: ((WKNavigationAction) -> Void)?
     init(_ real: WebBlockGuard) { self.real = real }
+    private func note(_ what: String, _ view: WKWebView) {
+        let ms = (ContinuousClock.now - start) / .milliseconds(1)
+        events.append("\(Int(ms)) ms \(what) at \(view.url?.path() ?? "-")")
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let kind = switch action.navigationType {
@@ -342,22 +349,24 @@ import XCTest
         answers.append("")
         real.webView(webView, decidePolicyFor: action) { policy in
             self.answers[n] = "\(kind) \(action.request.url?.host() ?? "")\(action.request.url?.path() ?? "") \(policy == .allow ? "allow" : "cancel")"
+            self.note(self.answers[n], webView)
             decisionHandler(policy)
         }
         answered?(webView, answers[n])
     }
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { real.webView(webView, didStartProvisionalNavigation: navigation) }
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { real.webView(webView, didCommit: navigation) }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { real.webView(webView, didFinish: navigation) }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { real.webView(webView, didFail: navigation, withError: error) }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { note("start", webView); real.webView(webView, didStartProvisionalNavigation: navigation) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { note("commit", webView); real.webView(webView, didCommit: navigation) }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { note("finish", webView); real.webView(webView, didFinish: navigation) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { note("fail \((error as NSError).code)", webView); real.webView(webView, didFail: navigation, withError: error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        note("fail before commit \((error as NSError).code)", webView)
         real.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         real.webView(webView, decidePolicyFor: response, decisionHandler: decisionHandler)
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { real.webViewWebContentProcessDidTerminate(webView) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { note("process ended", webView); real.webViewWebContentProcessDidTerminate(webView) }
 }
 
 extension WebInputTestCase {
@@ -450,18 +459,23 @@ extension WebInputTestCase {
     func testBackForwardAndReloadAreLeftAlone() async throws {
         let (r, spy) = try await linkRig("<a id=l href='\(Self.other)/two'>two</a>")
         assertDone(await r.input.click(at: await center(r, "l")))
+        // #2988: red once in CI, the page stood still for over 10 s after the step back, and nothing said why.
+        func what(_ step: String) -> String {
+            "\(step): state \(String(describing: r.blocks.state(of: "a"))), loading \(r.view?.isLoading == true), asked for /page \(r.server.saw("/page")) "
+                + "and /two \(r.server.saw("/two")) times, \(spy.events.joined(separator: "; "))"
+        }
         var there = await titled(r.blocks, "a", "two")
-        XCTAssertTrue(there)
+        XCTAssertTrue(there, what("link"))
         let count = spy.answers.count
         r.view?.goBack()
         there = await titled(r.blocks, "a", "links")
-        XCTAssertTrue(there)
+        XCTAssertTrue(there, what("back"))
         r.view?.goForward()
         there = await titled(r.blocks, "a", "two")
-        XCTAssertTrue(there)
+        XCTAssertTrue(there, what("forward"))
         _ = await js(r.view, "(location.reload(),1)")
         let all = await until { spy.answers.count >= count + 3 }
-        XCTAssertTrue(all)
+        XCTAssertTrue(all, what("reload"))
         await settle()
         XCTAssertEqual(Array(spy.answers.dropFirst(count)),
                        ["back page.example.test/page allow", "back other.example.test/two allow", "reload other.example.test/two allow"])
