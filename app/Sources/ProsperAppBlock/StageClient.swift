@@ -92,6 +92,7 @@ package final class StageClient: @unchecked Sendable {
     private let now: @Sendable () -> Double
     private let onGone: @Sendable (String) -> Void
     private let onNews: @Sendable (StageNews) -> Void
+    private let onLate: @Sendable (String) -> Void
 
     private var phase = Phase.off
     /// The number of the helper; what an older one still says or a limit set for it counts no more.
@@ -107,6 +108,9 @@ package final class StageClient: @unchecked Sendable {
     private var stopping: [@Sendable () -> Void] = []
     private var requests: [UInt32: (request: StageRequest, reply: @Sendable (Reply) -> Void)] = [:]
     private var lastNumber: UInt32 = 0
+    /// #3112: apps this helper was asked to open and that may still open without it, by the number of the request: not
+    /// answered, or answered with "macOS did not start the app".
+    private var opens: [UInt32: (bundle: String, isAnswered: Bool)] = [:]
     private var isStuck = false
     /// A helper said so. It stays so while this Prosper runs.
     private var isOldMacOS = false
@@ -116,13 +120,18 @@ package final class StageClient: @unchecked Sendable {
 
     /// `onGone`: the display was there and went without a stop; the reason in words, on the client's queue. So is `onNews`:
     /// what the helper says about its programs unasked, also while it leaves.
+    ///
+    /// `onLate`, there too: the app at this path opened after all, or may still; it is on the main display and Prosper does
+    /// not hold it. Once for each open: when the helper saw it after its "macOS did not start the app", or at the end of a
+    /// helper that never answered.
     package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
                  team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
                  proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0) },
                  now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
-                 onNews: @escaping @Sendable (StageNews) -> Void = { _ in }, onGone: @escaping @Sendable (String) -> Void) {
+                 onNews: @escaping @Sendable (StageNews) -> Void = { _ in }, onLate: @escaping @Sendable (String) -> Void = { _ in },
+                 onGone: @escaping @Sendable (String) -> Void) {
         (self.serial, self.spawner, self.limits, self.team, self.proof, self.now) = (serial, spawner, limits, team, proof, now)
-        (self.onNews, self.onGone) = (onNews, onGone)
+        (self.onNews, self.onLate, self.onGone) = (onNews, onLate, onGone)
     }
 
     deinit { source?.cancel() }
@@ -190,6 +199,7 @@ package final class StageClient: @unchecked Sendable {
         lastNumber &+= 1
         let number = lastNumber
         requests[number] = (request, reply)
+        if case .open(let bundle, _) = request { opens[number] = (bundle, false) }
         _ = StagePipe.send(.request(number, request), to: pipe)   // a helper that is gone already shows as the pipe's end
         after(limits.answer) {
             guard $0.requests[number] != nil else { return }
@@ -199,13 +209,25 @@ package final class StageClient: @unchecked Sendable {
     }
 
     private func answered(_ number: UInt32, _ answer: StageAnswer) {
-        guard case .ready = phase else { return }   // a late one; its caller has heard of the end
+        guard case .ready = phase else {   // a late one; its caller has heard of the end
+            if case .opened = answer { return }   // so it does not know of this app, nor of one that may still open
+            if answer != .refused(.notStarted) { opens[number] = nil }
+            return
+        }
         guard let open = requests[number], open.request.accepts(answer) else {
             closePipe()   // not ended hard: it has programs, whose windows it brings home when the pipe ends
             return lost(Self.nonsense)
         }
         requests[number] = nil
+        if answer == .refused(.notStarted) { opens[number]?.isAnswered = true } else { opens[number] = nil }
         if case .refused(let why) = answer { open.reply(.failure(.refused(why))) } else { open.reply(.success(answer)) }
+    }
+
+    /// The helper says no more about them.
+    private func tellUnanswered() {
+        let late = opens.filter { !$0.value.isAnswered }.sorted { $0.key < $1.key }
+        late.forEach { opens[$0.key] = nil }
+        late.forEach { onLate($0.value.bundle) }
     }
 
     /// Every request that waits gets one answer.
@@ -249,6 +271,7 @@ package final class StageClient: @unchecked Sendable {
         waiting = [answer]
         decoder = StageDecoder()
         proven = nil
+        opens = [:]
         guard let ends = StagePipe.pair() else { phase = .off; return fail(.notStarted) }
         child = spawner(ends.helper) { [weak self] code in
             guard let self else { return }
@@ -352,7 +375,12 @@ package final class StageClient: @unchecked Sendable {
         case .failed(let reason): lost(reason, as: .failed(reason))
         case .stopped: break   // its end follows
         case .answer(let number, let answer): answered(number, answer)
-        case .news(let news): if phase == .starting { lost(Self.nonsense, hardAfter: 0) } else { onNews(news) }
+        case .news(let news):
+            if phase == .starting { return lost(Self.nonsense, hardAfter: 0) }
+            guard case .openedLate(let number) = news else { return onNews(news) }
+            guard let open = opens[number], open.isAnswered else { return }   // told already, or told at the end
+            opens[number] = nil
+            onLate(open.bundle)
         case .ask, .hello, .stop, .request: lost(Self.nonsense, hardAfter: 0)
         }
     }
@@ -419,6 +447,7 @@ package final class StageClient: @unchecked Sendable {
         guard phase == .leaving else { return }
         Self.log.error("the helper does not end")
         isStuck = true
+        tellUnanswered()
         let answers = afterLeaving.map(\.answer), stops = stopping
         afterLeaving = []
         stopping = []
@@ -440,6 +469,7 @@ package final class StageClient: @unchecked Sendable {
         phase = .off
         child = nil
         isStuck = false
+        tellUnanswered()
         let stops = stopping, starts = afterLeaving
         stopping = []
         afterLeaving = []

@@ -114,6 +114,7 @@ package enum StageTry {
         case .answer(_, let answer): "\(answer)"
         case .news(.windows(_, let count, let staying)): "news: \(count) windows, \(staying) staying"
         case .news(.ended): "news: the app has ended"
+        case .news(.openedLate): "news: the app opened after all"
         default: "\(message)"
         }
     }

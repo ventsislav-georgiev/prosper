@@ -16,7 +16,7 @@ final class StageWireTests: XCTestCase {
         .answer(4, .windows([StageWindow(id: 9, app: app, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!, isInside: false, stays: true),
                              StageWindow(id: 10, app: app, rect: StageRect(x: 1728, y: 0, width: 1, height: 0)!, isInside: true, stays: false)], foreign: 0, more: 3)),
         .answer(5, .home(left: 1)), .answer(6, .ended), .answer(7, .stillOpen(left: 0)),
-        .news(.windows(app, count: 2, staying: 1)), .news(.ended(app)), .news(.left(windows: 3)),
+        .news(.windows(app, count: 2, staying: 1)), .news(.ended(app)), .news(.left(windows: 3)), .news(.openedLate(.max)),
     ] + StageRefusal.allCases.map { .answer(8, .refused($0)) }
     private static let app = StageAppID(pid: 4321, started: 0x0006_1234_89AB_CDEF)
     private static let hand = StageHand(app: app, window: 9, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!)
@@ -49,12 +49,12 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 3, 3]), .version, "the one before clicks")
-        XCTAssertEqual(problem([0, 0, 0, 2, 4, 10]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 4, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 3, 4, 6, 0]), .payload, "ask with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 4, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 4, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 4, 3]), .version, "the one before late apps")
+        XCTAssertEqual(problem([0, 0, 0, 2, 5, 10]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 5, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 5, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 5, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 5, 5, 0xFF]), .payload, "not text")
     }
 
     private func framed(_ body: [UInt8]) -> [UInt8] { [0, 0, UInt8((body.count + 1) >> 8), UInt8((body.count + 1) & 0xFF), StageWire.version] + body }
@@ -77,7 +77,8 @@ final class StageWireTests: XCTestCase {
             ("65 windows", j([8], number, [3], zeros, [65], many(65))), ("fewer windows than said", j([8], number, [3], zeros, [2], window)),
             ("a mark too many", j([8], number, [3], zeros, [1], Array(window.dropLast()), [4])),
             ("a place without sense", j([8], number, [3], zeros, [1], number, app, [0x7F, 0, 0, 0], zeros, [0, 0, 0, 0, 0])),
-            ("no such reason", j([8], number, [7, 0])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", [9, 4]),
+            ("no such reason", j([8], number, [7, 0])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 5], number)),
+            ("half a number of a late app", [9, 4, 0, 0, 1]), ("something behind it", j([9, 4], number, [0])),
         ]
         for (what, body) in wrong { XCTAssertEqual(problem(framed(body)), .payload, what) }
     }

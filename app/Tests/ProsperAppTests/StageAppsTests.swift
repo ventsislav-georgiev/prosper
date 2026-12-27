@@ -170,6 +170,95 @@ final class StageAppsTests: XCTestCase {
         XCTAssertEqual(rig.hearWord(), .answer(2, .ended))
     }
 
+    // MARK: #3112: a window that would not go home is asked again
+
+    func testASecondBringHomeAsksAgainAndMovesNoneThatIsHome() throws {
+        let rig = try Rig(), app = rig.open()
+        rig.runner.change(tell: 100) { $0.windows.append(StageListed(id: 1001, pid: 100, layer: 0, rect: StageFakeRunner.first)) }
+        rig.until("both inside") { rig.rect(1001) == Rig.inside }
+        rig.runner.change { $0.fixed = [1000] }
+        XCTAssertEqual(rig.ask(2, .bringHome(app)), .home(left: 1))
+        XCTAssertEqual(rig.rect(1001), Rig.home)
+        let moves = rig.runner.asked("move 1001").count
+        rig.runner.change { $0.fixed = [] }
+        XCTAssertEqual(rig.ask(3, .bringHome(app)), .home(left: 0))
+        XCTAssertEqual(rig.rect(1000), Rig.home)
+        XCTAssertEqual(rig.runner.asked("move 1001").count, moves, "it was home")
+    }
+
+    func testAStopAfterAFailedWayHomeAsksAgain() throws {
+        let rig = try Rig { $0.leave = 20 }, app = rig.open()
+        rig.runner.change { $0.fixed = [1000] }
+        XCTAssertEqual(rig.ask(2, .bringHome(app)), .home(left: 1))
+        rig.runner.change { $0.fixed = [] }
+        rig.say(.stop)
+        XCTAssertEqual(rig.hearWord(), .stopped)
+        XCTAssertEqual(rig.rect(1000), Rig.home)
+        XCTAssertFalse(rig.news.contains { if case .left = $0 { true } else { false } })
+    }
+
+    // MARK: #3112: one app, two paths
+
+    func testAnAppAndALinkToItAreOneApp() throws {
+        let dir = tempDir(), real = dir.appendingPathComponent("Real/Example.app").path
+        try FileManager.default.createDirectory(atPath: real, withIntermediateDirectories: true)
+        func link(_ name: String, to path: String) throws -> String {
+            let link = dir.appendingPathComponent(name).path
+            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: path)
+            return link
+        }
+        let straight = try link("Link.app", to: real), folder = try link("Folder", to: dir.appendingPathComponent("Real").path) + "/Example.app"
+        let twice = try link("Twice.app", to: straight), one = StageBundle.resolved(real)
+        XCTAssertTrue(one.hasSuffix("/Real/Example.app"), one)
+        for path in [straight, folder, twice, real + "/"] { XCTAssertEqual(StageBundle.resolved(path), one, path) }
+
+        var state = StageFakeRunner.State()
+        state.answers = false   // the first is still starting
+        let rig = try Rig(state)
+        rig.say(.request(1, .open(bundle: straight, file: nil)))
+        for (n, path) in [real, straight, folder, twice, real + "/"].enumerated() {
+            XCTAssertEqual(rig.ask(UInt32(n) + 2, .open(bundle: path, file: nil)), .alreadyOpen, path)
+        }
+        XCTAssertEqual(rig.runner.log, ["start \(one)"])
+
+        state.running = [one]
+        let running = try Rig(state)
+        XCTAssertEqual(running.ask(1, .open(bundle: twice, file: nil)), .alreadyOpen, "the copy of the person")
+        XCTAssertEqual(running.runner.log, [])
+    }
+
+    func testALinkThatLeadsNowhereIsRefusedLikeAnAppThatIsNotThere() throws {
+        let dir = tempDir(), nowhere = dir.appendingPathComponent("Nowhere.app").path, circle = dir.appendingPathComponent("Circle.app").path
+        try FileManager.default.createSymbolicLink(atPath: nowhere, withDestinationPath: dir.appendingPathComponent("gone").path)
+        try FileManager.default.createSymbolicLink(atPath: circle, withDestinationPath: circle)
+        var state = StageFakeRunner.State()
+        state.next = nil   // what macOS says to a path without an app
+        let rig = try Rig(state)
+        for (n, path) in [nowhere, circle, dir.appendingPathComponent("Missing.app").path].enumerated() {
+            XCTAssertEqual(rig.ask(UInt32(n) + 1, .open(bundle: path, file: nil)), .refused(.notStarted), path)
+        }
+    }
+
+    // MARK: #3112: an app that opens late
+
+    func testAnAppThatOpensAfterItsStartWasGivenUpIsToldOnceAndLeftAlone() throws {
+        for (pid, isThere, isTold) in [(100, true, true), (nil, false, false), (100, false, false), (90, true, false)] as [(Int32?, Bool, Bool)] {
+            var state = StageFakeRunner.State()
+            state.answers = false
+            let rig = try Rig(state) { $0.apps.start = 0.1 }
+            XCTAssertEqual(rig.ask(7, .open(bundle: bundle, file: nil)), .refused(.notStarted))
+            if isThere, pid == 100 {
+                rig.runner.change { $0.processes[100] = 1000; $0.windows = [StageListed(id: 1000, pid: 100, layer: 0, rect: StageFakeRunner.first)] }
+            }
+            rig.runner.answerStart(pid)
+            if isTold { XCTAssertEqual(rig.hear(), .news(.openedLate(7))) }
+            XCTAssertNil(rig.hear(0.1), "nothing more; \(String(describing: pid)) there: \(isThere)")
+            rig.say(.stop)
+            XCTAssertEqual(rig.hear(), .stopped)
+            XCTAssertEqual(rig.runner.log, ["start \(bundle)"], "not moved, not asked to quit")
+        }
+    }
+
     // MARK: Stop, Prosper gone, display gone
 
     func testAStopBeforeMacOSHasStartedTheApp() throws {
@@ -179,7 +268,7 @@ final class StageAppsTests: XCTestCase {
         rig.say(.request(1, .open(bundle: bundle, file: nil)))
         rig.until("asked") { !rig.runner.log.isEmpty }
         rig.say(.stop)
-        XCTAssertEqual(rig.hearWord(), .stopped, "and no answer to the open")
+        XCTAssertEqual(rig.hear(), .stopped, "and no answer to the open; Prosper itself knows of it")
         XCTAssertEqual(rig.exits.wait(5), [.done])
         rig.runner.change { $0.processes[100] = 1000 }
         rig.runner.answerStart(100)

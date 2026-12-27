@@ -10,14 +10,15 @@ import ProsperAppStageCore
 /// Called on the main queue, whose run loop NSWorkspace and the observers need. A call into a program can take as long as
 /// that program hangs, so each has a queue of its own for them.
 final class StageRealRunner: StageRunning, @unchecked Sendable {
-    /// What belongs to one program. `observer` and `isOver` are touched on its queue only.
+    /// What belongs to one program. `observer` is touched on its queue only.
     private final class Reach: @unchecked Sendable {
-        let app: StageAppID, queue: DispatchQueue, element: AXUIElement
-        var observer: AXObserver?, isOver = false
+        let app: StageAppID, queue: DispatchQueue, element: AXUIElement, moves: StageMoves
+        var observer: AXObserver?
         let changed: @Sendable () -> Void
         init(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) {
             (self.app, self.changed) = (app, changed)
             queue = DispatchQueue(label: "eu.illegible.prosper.stage-app")
+            moves = StageMoves(on: queue)
             element = AXUIElementCreateApplication(app.pid)
             AXUIElementSetMessagingTimeout(element, 0.3)
         }
@@ -77,15 +78,16 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
     /// Only windows in the program's own list are moved; a sheet is not in it, for it belongs to its window.
     func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
         guard let reach = reaches[app] else { return }
-        reach.queue.async {
-            guard Self.startTime(app.pid) == app.started else { return }
+        reach.moves.add(window) {   // `isOver` anew before each call, for the one before it can take 0.3 s
+            guard !reach.moves.isOver, Self.startTime(app.pid) == app.started else { return }
             var list: CFTypeRef?
             guard AXUIElementCopyAttributeValue(reach.element, kAXWindowsAttribute as CFString, &list) == .success,
                   let element = (list as? [AXUIElement])?.first(where: { Self.number(of: $0) == window }) else { return }
             AXUIElementSetMessagingTimeout(element, 0.3)
             var place = CGPoint(x: rect.x, y: rect.y), size = CGSize(width: rect.width, height: rect.height)
+            guard !reach.moves.isOver else { return }
             if let value = AXValueCreate(.cgPoint, &place) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) }
-            if resized, let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
+            if resized, !reach.moves.isOver, let value = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) }
         }
     }
 
@@ -100,8 +102,8 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
 
     func unwatch(_ app: StageAppID) {
         guard let reach = reaches.removeValue(forKey: app) else { return }
+        reach.moves.end()   // at once: the queue can wait for a program that hangs
         reach.queue.async {
-            reach.isOver = true
             if let observer = reach.observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
             reach.observer = nil
         }
@@ -109,7 +111,7 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
 
     /// A program that has just started does not answer yet, so for 10 s it is asked again. Without notices the slow look is left.
     private static func observe(_ reach: Reach, tries: Int) {
-        guard !reach.isOver, reach.observer == nil else { return }
+        guard !reach.moves.isOver, reach.observer == nil else { return }
         var made: AXObserver?
         let me = Unmanaged.passUnretained(reach).toOpaque()   // `kept` holds it
         guard AXObserverCreate(reach.app.pid, { _, _, _, reach in

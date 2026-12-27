@@ -61,7 +61,7 @@ final class StageAppsClientTests: XCTestCase {
     }
 
     private let bundle = "/Applications/Example.app", app = StageAppID(pid: 100, started: 1000)
-    private let news = Kept<[StageNews]>([]), gone = Kept<[String]>([])
+    private let news = Kept<[StageNews]>([]), gone = Kept<[String]>([]), late = Kept<[String]>([])
     private static let noSignature: @Sendable (pid_t) -> StagePeer = {
         var peer = StagePeer.child($0)
         peer.skipsSignature = true
@@ -73,7 +73,8 @@ final class StageAppsClientTests: XCTestCase {
         (limits.leave, limits.hard) = (3, 1)
         change(&limits)
         return StageClient(serial: 9, spawner: spawner, limits: limits, team: { "TEAM123456" }, proof: Self.noSignature,
-                           onNews: { [news] n in news.change { $0.append(n) } }, onGone: { [gone] r in gone.change { $0.append(r) } })
+                           onNews: { [news] n in news.change { $0.append(n) } }, onLate: { [late] b in late.change { $0.append(b) } },
+                           onGone: { [gone] r in gone.change { $0.append(r) } })
     }
 
     private func until(_ what: String, line: UInt = #line, _ holds: () -> Bool) async {
@@ -244,6 +245,81 @@ final class StageAppsClientTests: XCTestCase {
         await c.stop()
         XCTAssertEqual(news.now.last, .left(windows: 1))
         XCTAssertEqual(gone.now, [], "a stop is no loss")
+    }
+
+    // MARK: #3112: an app that opens late
+
+    func testAnAppThatOpensAfterTheRefusalIsToldOnceByItsPath() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), open = Task { [bundle] in await c.open(bundle, by: .agent) }
+        await until("the request") { self.requests(helper).count == 1 }
+        let number = try XCTUnwrap(requests(helper).first).0
+        helper.say(.answer(number, .refused(.notStarted)))
+        let got = await open.value
+        XCTAssertEqual(got, .failure(.refused(.notStarted)))
+        helper.say(.news(.openedLate(number + 1)))   // no such open
+        for _ in 0..<2 { helper.say(.news(.openedLate(number))) }
+        helper.say(.news(.ended(app)))
+        await until("what was said last") { self.news.now == [.ended(self.app)] }
+        XCTAssertEqual(late.now, [bundle])
+        helper.exit()
+        await c.stop()
+        XCTAssertEqual(late.now, [bundle], "not again at the end")
+    }
+
+    /// What the helper still says after the stop, and whether the app counts as one that opened without it.
+    func testAStopWithAnOpenThatHasNoAnswerIsToldOnce() async throws {
+        for (word, isTold) in [(nil, true), (.opened(app, windows: 1), true), (.refused(.notStarted), true), (.alreadyOpen, false), (.refused(.tooMany), false)] as [(StageAnswer?, Bool)] {
+            late.change { $0 = [] }
+            news.change { $0 = [] }
+            let helper = Helper(serves: false), c = try await ready(helper), open = Task { [bundle] in await c.open(bundle, by: .agent) }
+            await until("the request") { self.requests(helper).count == 1 }
+            let number = try XCTUnwrap(requests(helper).first).0
+            async let stopped: Void = c.stop()
+            let got = await open.value
+            XCTAssertEqual(got, .failure(.stopped))
+            if let word { helper.say(.answer(number, word)) }
+            helper.say(.news(.openedLate(number)))
+            helper.say(.news(.ended(app)))
+            await until("all of it was read") { !self.news.now.isEmpty }   // of a helper that is gone only its last words count
+            helper.exit()
+            await stopped
+            XCTAssertEqual(late.now, isTold ? [bundle] : [], "\(String(describing: word))")
+        }
+    }
+
+    func testAnOpenThatWasAnsweredIsNotToldAtTheStop() async throws {
+        let helper = Helper(), c = client(helper.spawner)
+        _ = await c.open(bundle, by: .agent)
+        _ = await c.open(bundle, by: .agent)
+        await c.stop()
+        XCTAssertEqual(late.now, [])
+    }
+
+    func testAStopWhileMacOSStartsTheAppWithTheHelperItself() async throws {
+        var state = StageFakeRunner.State()
+        state.answers = false
+        let helper = Helper(state), c = client(helper.spawner), open = Task { [bundle] in await c.open(bundle, by: .agent) }
+        await until("asked") { !helper.runner.log.isEmpty }
+        await c.stop()
+        let got = await open.value
+        XCTAssertEqual(got, .failure(.stopped))
+        XCTAssertEqual(late.now, [bundle])
+        helper.runner.change { $0.processes[100] = 1000 }
+        helper.runner.answerStart(100)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(late.now, [bundle])
+        XCTAssertEqual(helper.runner.log, ["start \(bundle)"])
+    }
+
+    func testAHelperGoneWithAnOpenWithoutAnswer() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), open = Task { [bundle] in await c.open(bundle, by: .agent) }
+        await until("the request") { self.requests(helper).count == 1 }
+        helper.exit(137)
+        let got = await open.value
+        XCTAssertEqual(got, .failure(.failed("The helper for app blocks ended.")))
+        await c.stop()
+        await until("told") { !self.late.now.isEmpty }
+        XCTAssertEqual(late.now, [bundle])
     }
 
     func testNewsBeforeReadyIsNonsense() async throws {

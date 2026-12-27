@@ -21,7 +21,7 @@ package enum StageMessage: Equatable, Sendable {
     /// Still counts from a process that is gone. Anything else tells of something that went with it.
     var isLastWord: Bool {
         switch self {
-        case .failed, .stopped, .news(.left): true
+        case .failed, .stopped, .news(.left), .news(.openedLate): true
         case .ask, .hello, .ready, .stop, .request, .answer, .news: false
         }
     }
@@ -34,7 +34,8 @@ package struct StageReady: Equatable, Sendable {
 
 package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
-    package static let version: UInt8 = 4
+    /// 5: an app that opens late (#3112).
+    package static let version: UInt8 = 5
     /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
@@ -116,6 +117,7 @@ package enum StageWire {
         case .windows(let app, let count, let staying): [1] + bytes(app) + bytes(count) + bytes(staying)
         case .ended(let app): [2] + bytes(app)
         case .left(let windows): [3] + bytes(windows)
+        case .openedLate(let number): [4] + bytes(number)
         }
     }
 
@@ -262,14 +264,18 @@ package enum StagePipe {
     }
 
     /// What still lies in the pipe, read out of it, once the other end is closed. nil: it is not closed after that time, and
-    /// what was read is for nobody. The wait is the one of `isAtEnd`.
+    /// what was read is for nobody. The wait is the one of `isAtEnd`, once for all of it. nil also as soon as more has come
+    /// than the pipe can hold: a process that is gone left no more, so somebody else is writing.
     static func rest(_ fd: Int32, within milliseconds: Int32 = 200) -> [UInt8]? {
         let end = ContinuousClock.now + .milliseconds(milliseconds)
         var rest: [UInt8] = [], wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         repeat {
-            _ = poll(&wait, 1, milliseconds)
+            let left = ContinuousClock.now.duration(to: end) / .milliseconds(1)   // at most `milliseconds`
+            _ = poll(&wait, 1, Int32(max(0, left.rounded(.up))))
             switch receive(fd) {
-            case .bytes(let more): rest += more
+            case .bytes(let more):
+                rest += more
+                if rest.count > Int(StageWire.room) { return nil }
             case .nothing: break
             case .end: return rest
             }

@@ -80,6 +80,8 @@ final class StageApps: @unchecked Sendable {
         var calm: Double
         /// The last two programs in front, the newest last, and whether the front was given back.
         var fronts: [StageAppID] = [], gaveBack = false
+        /// #3112: its open was answered with "macOS did not start the app" because the time was over.
+        var isGivenUp = false
         /// #3107: the window that got the activation records last, and when.
         var active: (window: UInt32, at: Double)?
         /// What Prosper heard last.
@@ -130,7 +132,7 @@ final class StageApps: @unchecked Sendable {
     }
 
     private func open(_ number: UInt32, _ bundle: String, _ file: String?) {
-        let bundle = URL(fileURLWithPath: bundle).standardizedFileURL.path   // with a slash at its end it is the same program
+        let bundle = StageBundle.resolved(bundle)   // from here on, for a link can lead elsewhere a moment later
         func refuse(_ why: StageRefusal) { say(.answer(number, .refused(why))) }
         guard runner.mayMove() else { return refuse(.noRight) }
         guard !apps.contains(where: { $0.bundle == bundle }), !runner.isRunning(bundle: bundle) else { return say(.answer(number, .alreadyOpen)) }
@@ -145,9 +147,13 @@ final class StageApps: @unchecked Sendable {
         look()
     }
 
-    /// Late, after the start was given up or the display goes: the program is not ours and is left alone.
+    /// Late, after the start was given up or the display goes: the program is not ours and is left alone. Of the first
+    /// Prosper hears; of the second it tells itself (StageClient), for this helper may be gone by then.
     private func started(_ app: App, _ pid: Int32?, _ before: Set<Int32>) {
-        guard apps.contains(where: { $0 === app }) else { return }
+        guard apps.contains(where: { $0 === app }) else {
+            guard app.isGivenUp, let number = app.number, let pid, !before.contains(pid), runner.started(pid) != nil else { return }
+            return say(.news(.openedLate(number)))
+        }
         guard let pid, !before.contains(pid) else { return drop(app, .refused(.notStarted)) }   // a pid that was there is the person's
         guard let time = runner.started(pid) else { return drop(app, .refused(.endedEarly)) }
         let id = StageAppID(pid: pid, started: time)
@@ -265,7 +271,7 @@ final class StageApps: @unchecked Sendable {
     }
 
     private func sendHome(_ app: App) {
-        if case .stage = app.goal { app.windows = [:] }   // what was tried on the way here does not count for the way back
+        app.windows = [:]   // what was tried before, on the way here or home, does not count for this time
         app.goal = .home
     }
 
@@ -310,8 +316,9 @@ final class StageApps: @unchecked Sendable {
     private func step(_ app: App, _ all: [StageListed], _ places: Places, _ now: Double) {
         guard let id = app.id else {
             noteFront(app)
-            if now - app.since >= limits.start { drop(app, .refused(.notStarted)) }
-            return
+            guard now - app.since >= limits.start else { return }
+            app.isGivenUp = true
+            return drop(app, .refused(.notStarted))
         }
         guard runner.started(id.pid) == id.started else {   // gone, or its pid is another program's
             if case .opening = app.job { return drop(app, .refused(.endedEarly)) }

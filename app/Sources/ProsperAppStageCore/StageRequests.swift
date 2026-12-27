@@ -131,6 +131,20 @@ package enum StageNews: Equatable, Sendable {
     case ended(StageAppID)
     /// The display goes, and so many windows could not be brought home before.
     case left(windows: UInt32)
+    /// #3112: the request to open with this number was refused with `.notStarted`, and macOS started the app after all. It is
+    /// on the main display and not ours: never moved, never asked to quit.
+    case openedLate(UInt32)
+}
+
+/// #3112: one app has one path here, whatever links lead to it.
+package enum StageBundle {
+    /// All links followed, in the spelling of the disk. A path that leads nowhere stays, without a slash at its end: macOS
+    /// refuses to start it.
+    package static func resolved(_ path: String) -> String {
+        guard let real = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
+        defer { free(real) }
+        return String(cString: real)
+    }
 }
 
 /// The bytes of a request, an answer or a piece of news. Reads one part after the other and never past the end.
@@ -245,6 +259,7 @@ struct StageParts {
         case 1: return .windows(try app(), count: try number(), staying: try number())
         case 2: return .ended(try app())
         case 3: return .left(windows: try number())
+        case 4: return .openedLate(try number())
         default: throw .payload
         }
     }

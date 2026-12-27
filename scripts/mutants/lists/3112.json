@@ -1,0 +1,24 @@
+{
+  "entry": 3112,
+  "filter": "StageMovesTests|StageAppsTests|StageAppsClientTests|StagePeerTests",
+  "mutants": [
+    {"name": "m1_a_window_that_would_not_go_home_is_not_asked_again", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        app.windows = [:]   // what was tried before, on the way here or home, does not count for this time\n", "new": "        if case .stage = app.goal { app.windows = [:] }\n",
+     "expect": "killed", "filter": "StageAppsTests/testASecondBringHomeAsksAgainAndMovesNoneThatIsHome", "note": "made-up runner"},
+    {"name": "m2_a_program_let_go_of_is_moved_when_it_wakes", "file": "app/Sources/ProsperAppStageCore/StageMoves.swift",
+     "old": "    package func end() { lock.withLock { (over, waiting) = (true, [:]) } }\n", "new": "    package func end() { queue.async { self.lock.withLock { (self.over, self.waiting) = (true, [:]) } } }\n",
+     "expect": "killed", "filter": "StageMovesTests/testAfterTheEndNoneIsCarriedOutAndTheOneThatHangsGoesNoFurther", "note": "the end waits on the queue again; made-up slow program"},
+    {"name": "m3_the_oldest_move_wins", "file": "app/Sources/ProsperAppStageCore/StageMoves.swift",
+     "old": "            return waiting.updateValue(move, forKey: window) == nil\n", "new": "            guard waiting[window] == nil else { return false }\n            waiting[window] = move\n            return true\n",
+     "expect": "killed", "filter": "StageMovesTests/testOfTheMovesThatWaitTheNewestForEachWindowIsCarriedOut", "note": "made-up slow program"},
+    {"name": "m4_an_app_and_a_link_to_it_are_two", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        let bundle = StageBundle.resolved(bundle)   // from here on, for a link can lead elsewhere a moment later\n", "new": "        let bundle = URL(fileURLWithPath: bundle).standardizedFileURL.path\n",
+     "expect": "killed", "filter": "StageAppsTests/testAnAppAndALinkToItAreOneApp", "note": "links in a test folder; made-up runner"},
+    {"name": "m5_last_words_without_a_limit", "file": "app/Sources/ProsperAppStageCore/StageWire.swift",
+     "old": "                if rest.count > Int(StageWire.room) { return nil }\n", "new": "",
+     "expect": "killed", "filter": "StagePeerTests/testAFloodIsNoLastWord", "note": "the writer ends after 8 MB, so it keeps no more than that"},
+    {"name": "m6_an_open_without_answer_is_not_told", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "        late.forEach { onLate($0.value.bundle) }\n", "new": "",
+     "expect": "killed", "filter": "StageAppsClientTests/testAStopWithAnOpenThatHasNoAnswerIsToldOnce", "note": "a stand-in helper"}
+  ]
+}

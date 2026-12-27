@@ -25,8 +25,9 @@ package protocol StageRunning: AnyObject, Sendable {
     /// What is on the screen, of all programs, front to back.
     func windows() -> [StageListed]
     /// Asks the program to move the window; whether it did shows in the window list. `resized` only when it does not fit.
+    /// While the program hangs only the newest for each window waits, and none is carried out after `unwatch` (StageMoves).
     func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool)
-    /// `changed` after notices about the windows of `app`, on any thread, until `unwatch`.
+    /// `changed` after notices about the windows of `app`, on any thread, until `unwatch`. Moves only in between.
     func watch(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void)
     func unwatch(_ app: StageAppID)
     /// The normal request to quit. There is no other way to end a program here, and none may be added.
@@ -66,6 +67,8 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         /// A window that goes along when the first of the pair moves, as a sheet does.
         package var attached: [UInt32: UInt32] = [:]
         package var quits = true
+        /// #3112: moves wait as with the real runner, until this is false again. Set before the start of the program.
+        package var hangs = false
         // #3107
         package var isSecure = false
         package var missing: Set<StageInput.Need> = []
@@ -80,6 +83,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
+    private var slow: [Int32: StageMoves] = [:]
 
     package init(_ state: State = State()) { self.state = state }
 
@@ -118,8 +122,18 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     package func started(_ pid: Int32) -> UInt64? { lock.withLock { state.processes[pid] } }
     package func windows() -> [StageListed] { lock.withLock { state.windows } }
     package func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
-        lock.withLock {
+        let slow = lock.withLock { () -> StageMoves? in
             calls.append("move \(window)" + (resized ? " resized" : ""))
+            return self.slow[app.pid]
+        }
+        guard let slow else { return carry(window, of: app, to: rect) }
+        slow.add(window) {
+            while self.now.hangs { usleep(1000) }
+            if !slow.isOver { self.carry(window, of: app, to: rect) }
+        }
+    }
+    private func carry(_ window: UInt32, of app: StageAppID, to rect: StageRect) {
+        lock.withLock {
             guard !state.fixed.contains(window), let i = state.windows.firstIndex(where: { $0.id == window && $0.pid == app.pid }) else { return }
             let old = state.windows[i]
             state.windows[i] = StageListed(id: old.id, pid: old.pid, layer: old.layer, rect: rect)
@@ -129,8 +143,18 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
             state.windows[j] = StageListed(id: o.id, pid: o.pid, layer: o.layer, rect: r)
         }
     }
-    package func watch(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) { lock.withLock { watching[app.pid] = changed } }
-    package func unwatch(_ app: StageAppID) { lock.withLock { watching[app.pid] = nil } }
+    package func watch(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            if state.hangs { slow[app.pid] = StageMoves(on: DispatchQueue(label: "stage-fake-app")) }
+            watching[app.pid] = changed
+        }
+    }
+    package func unwatch(_ app: StageAppID) {
+        lock.withLock {
+            slow.removeValue(forKey: app.pid)?.end()
+            watching[app.pid] = nil
+        }
+    }
     package func quit(_ app: StageAppID) {
         lock.withLock {
             calls.append("quit \(app.pid)")

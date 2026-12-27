@@ -184,6 +184,54 @@ final class StagePeerTests: XCTestCase {
         }
     }
 
+    /// Somebody else holds the other end and writes without a pause.
+    func testAFloodIsNoLastWord() throws {
+        final class Count: @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            var now: Int { lock.withLock { n } }
+            func add(_ more: Int) { lock.withLock { n += more } }
+        }
+        let ends = try XCTUnwrap(StagePipe.pair()), room = Int(StageWire.room), written = Count(), ended = expectation(description: "the writer")
+        let chunk = [UInt8](repeating: 0, count: 16_384), helper = ends.helper
+        DispatchQueue.global().async {
+            while written.now < 128 * room {   // 8 MB, then it closes its end, which alone would make them last words
+                let n = Darwin.send(helper, chunk, chunk.count, 0)
+                guard n > 0 else { break }
+                written.add(n)
+            }
+            close(helper)
+            ended.fulfill()
+        }
+        let start = ContinuousClock.now
+        XCTAssertTrue(StagePipe.rest(ends.prosper, within: 5000) == nil)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+        XCTAssertLessThan(written.now, 8 * room, "what was kept and what lies in the pipe")
+        close(ends.prosper)   // the writer has an error now
+        wait(for: [ended], timeout: 10)
+    }
+
+    func testAsMuchAsThePipeHoldsIsNoFlood() throws {
+        let ends = try XCTUnwrap(StagePipe.pair())
+        defer { close(ends.prosper) }
+        let chunk = [UInt8](repeating: 0, count: StageWire.longest)
+        var sent = 0, n = 0
+        XCTAssertEqual(fcntl(ends.helper, F_SETFL, O_NONBLOCK), 0)   // macOS waits in a send with MSG_DONTWAIT when the pipe is full
+        repeat { n = Darwin.send(ends.helper, chunk, chunk.count, 0); sent += max(0, n) } while n > 0
+        close(ends.helper)
+        XCTAssertGreaterThan(sent, 8 * StageWire.longest)
+        XCTAssertEqual(StagePipe.rest(ends.prosper)?.count, sent)
+    }
+
+    func testAByteLateInTheWaitDoesNotMakeItLonger() throws {
+        let ends = try pair(), start = ContinuousClock.now
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.9) { [helper = ends.helper] in _ = StagePipe.send(.stopped, to: helper) }
+        XCTAssertTrue(StagePipe.rest(ends.prosper, within: 1000) == nil, "its other end is open")
+        let took = ContinuousClock.now - start
+        XCTAssertGreaterThan(took, .milliseconds(950))
+        XCTAssertLessThan(took, .milliseconds(1700), "a wait that begins anew takes 1.9 s")
+    }
+
     func testNothingOfAnotherProcessIsHandedOn() throws {
         let ends = try pair(), isLater = Flag()
         let proven = try XCTUnwrap(peer {
