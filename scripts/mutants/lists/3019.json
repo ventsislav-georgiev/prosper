@@ -1,0 +1,38 @@
+{
+ "entry": 3019,
+ "filter": "KillProcessSupportTests",
+ "mutants": [
+  {
+   "name": "S1 the start time is not checked",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        if let expectedStart, start(pid) != expectedStart { return \"it has ended\" }\n",
+   "new": "",
+   "filter": "KillProcessSupportTests/testAnotherStartTimeIsRefusedAndSendsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "S2 microseconds are ignored",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "if let expectedStart, start(pid) != expectedStart {",
+   "new": "if let expectedStart, start(pid).map({ $0 / 1_000_000 }) != expectedStart / 1_000_000 {",
+   "filter": "KillProcessSupportTests/testAnotherStartTimeIsRefusedAndSendsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "S3 the signal goes out before the check",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        if let expectedStart, start(pid) != expectedStart { return \"it has ended\" }\n        return send(pid, force ? SIGKILL : SIGTERM) == 0 ? nil : \"kill failed\"\n",
+   "new": "        let sent = send(pid, force ? SIGKILL : SIGTERM)\n        if let expectedStart, start(pid) != expectedStart { return \"it has ended\" }\n        return sent == 0 ? nil : \"kill failed\"\n",
+   "filter": "KillProcessSupportTests/testAStartTimeThatIsGoneIsRefusedAndSendsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "S4 an unreadable start time is let through",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "if let expectedStart, start(pid) != expectedStart {",
+   "new": "if let expectedStart, let now = start(pid), now != expectedStart {",
+   "filter": "KillProcessSupportTests/testAStartTimeThatIsGoneIsRefusedAndSendsNothing",
+   "expect": "killed"
+  }
+ ]
+}

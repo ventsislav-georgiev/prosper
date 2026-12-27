@@ -5,7 +5,8 @@
 //   * the stats popups' process lists, natively (StatsPopupView)
 //
 // Refusals: pid <= 1 (kernel_task / launchd), Prosper's own pid, a process that
-// no longer exists, a name blocklist, and a process of another user (#3011). The
+// no longer exists, a name blocklist, a process of another user (#3011), and, when the
+// caller says when the process it means started, any other one with its pid (#3019). The
 // name and the owner are resolved HERE from the pid via libproc — a caller never
 // gets to say what a pid is called or whose it is, so a caller can never talk its
 // way past the rules.
@@ -44,6 +45,10 @@ package enum KillProcessSupport {
 
     /// The user `pid` runs as (effective, as `proc_name` checks it), or nil when it cannot be read.
     package static func processOwner(_ pid: pid_t) -> uid_t? { shortRecord(pid)?.pbsi_uid }
+
+    /// #3019: when `pid` started, in microseconds, or nil when it cannot be read (gone, or another user's). macOS gives
+    /// the pid of an ended process to a new one; the pid and this together mean one process only.
+    package static func startTime(_ pid: pid_t) -> UInt64? { ProcessGroups.startTime(pid) }
 
     private static func directName(_ pid: pid_t) -> String? {
         var buf = [UInt8](repeating: 0, count: 256)
@@ -99,13 +104,17 @@ package enum KillProcessSupport {
     /// Signals `pid` (SIGTERM, or SIGKILL when `force`). Returns nil when the
     /// signal was sent, or the refusal reason when the guards said no — the
     /// guards run here, so no caller can skip them.
+    /// `expectedStart` (#3019): the `startTime` of the process the caller means. Another one, or none, is refused
+    /// directly before the signal; nil asks for no such check.
     @discardableResult
-    package static func kill(pid: pid_t, force: Bool,
+    package static func kill(pid: pid_t, force: Bool, expectedStart: UInt64? = nil,
                      name: (pid_t) -> String? = processName,
                      owner: (pid_t) -> uid_t? = processOwner,
                      own: pid_t = getpid(),
+                     start: (pid_t) -> UInt64? = startTime,
                      send: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> String? {
         if let why = refusal(pid: pid, name: name, owner: owner, own: own) { return why }
+        if let expectedStart, start(pid) != expectedStart { return "it has ended" }
         return send(pid, force ? SIGKILL : SIGTERM) == 0 ? nil : "kill failed"
     }
 }

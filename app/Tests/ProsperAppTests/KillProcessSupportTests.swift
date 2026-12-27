@@ -144,6 +144,92 @@ final class KillProcessSupportTests: XCTestCase {
         XCTAssertEqual(sent, [child.processIdentifier])
     }
 
+    // MARK: the process that was meant (#3019)
+
+    /// As `kill`, meaning the process that started at `expected`, while the one with this pid started at `now`.
+    private func kill(_ pid: pid_t, expected: UInt64?, now: UInt64?) -> (String?, [pid_t]) {
+        var sent: [pid_t] = []
+        let why = KillProcessSupport.kill(pid: pid, force: false, expectedStart: expected, name: { table[$0] }, owner: owner,
+                                          own: own, start: { $0 == pid ? now : nil },
+                                          send: { p, _ in sent.append(p); return 0 })
+        return (why, sent)
+    }
+
+    func testTheSameStartTimeIsSignalled() {
+        let (why, sent) = kill(501, expected: 1_700_000_000_000_001, now: 1_700_000_000_000_001)
+        XCTAssertEqual(why, nil)
+        XCTAssertEqual(sent, [501])
+    }
+
+    func testAnotherStartTimeIsRefusedAndSendsNothing() {
+        // Another second, then only another microsecond of the same second.
+        for now in [UInt64(1_700_000_009_000_001), 1_700_000_000_000_002] {
+            let (why, sent) = kill(501, expected: 1_700_000_000_000_001, now: now)
+            XCTAssertEqual(why, "it has ended", "\(now)")
+            XCTAssertEqual(sent, [], "\(now)")
+        }
+    }
+
+    func testAStartTimeThatIsGoneIsRefusedAndSendsNothing() {
+        let (why, sent) = kill(501, expected: 1_700_000_000_000_001, now: nil)
+        XCTAssertEqual(why, "it has ended")
+        XCTAssertEqual(sent, [])
+    }
+
+    func testNoExpectedStartTimeAsksForNoCheck() {
+        for now in [UInt64?.none, 7] {
+            let (why, sent) = kill(501, expected: nil, now: now)
+            XCTAssertEqual(why, nil)
+            XCTAssertEqual(sent, [501])
+        }
+    }
+
+    func testTheOlderRefusalsWinOverTheStartTime() {
+        let rows: [(pid_t, String)] = [(1, "system pid"), (own, "that's Prosper"), (777, "protected: WindowServer"),
+                                       (950, "belongs to root"), (951, "belongs to another user"), (9001, "no such process")]
+        for (pid, want) in rows {
+            let (why, sent) = kill(pid, expected: 1, now: 2)
+            XCTAssertEqual(why, want, "pid \(pid)")
+            XCTAssertEqual(sent, [], "pid \(pid)")
+        }
+    }
+
+    func testTheStartTimeOfThisProcessReadsTheSameTwice() throws {
+        let first = try XCTUnwrap(KillProcessSupport.startTime(getpid()))
+        XCTAssertEqual(KillProcessSupport.startTime(getpid()), first)
+        XCTAssertGreaterThan(first, 0)
+    }
+
+    /// The popup's row: read at the click, compared at the ✕. One it could not read is refused, with an older reason first.
+    func testThePopupsRowEndsOnlyTheProcessThatWasClicked() {
+        let rows: [(pid: pid_t, atClick: UInt64?, now: UInt64?, why: String?)] = [
+            (501, 5, 5, nil), (501, 5, 6, "it has ended"), (501, 5, nil, "it has ended"),
+            (501, nil, 6, "it has ended"), (501, nil, nil, "it has ended"), (950, nil, nil, "belongs to root"),
+        ]
+        for row in rows {
+            var sent: [pid_t] = []
+            let why = PickedProcess(pid: row.pid, name: "Example", startTime: { _ in row.atClick }).quit(kill: { pid, start in
+                let (why, signalled) = kill(pid, expected: start, now: row.now)
+                sent = signalled
+                return why
+            })
+            XCTAssertEqual(why, row.why, "\(row)")
+            XCTAssertEqual(sent, row.why == nil ? [row.pid] : [], "\(row)")
+        }
+    }
+
+    /// The production route of the ✕ passes the start time on: a child this row started, clicked with another one, lives.
+    func testThePopupsOwnRoutePassesTheStartTimeOn() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        defer { child.terminate(); child.waitUntilExit() }
+        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep", startTime: { _ in 1 }).quit(), "it has ended")
+        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep").start,
+                       KillProcessSupport.startTime(child.processIdentifier))
+    }
+
     // MARK: the kill call itself
 
     func testRefusedKillsNeverReachTheSyscall() {

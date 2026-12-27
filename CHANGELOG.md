@@ -25,6 +25,8 @@ tag from the now-released section and put it on the new top draft.
   cannot stop, instead of "no such process". (#3011)
 - System Stats no longer shows a huge CPU value for a moment when macOS gives a new program the process number of one that
   just ended. (#3015)
+- System Stats: ending a program from the "Top processes" list now only ends the program you clicked. If it has already
+  ended and macOS gave its process number to another program, Prosper says so and leaves the other one alone. (#3019)
 
 ## v2.212.0
 

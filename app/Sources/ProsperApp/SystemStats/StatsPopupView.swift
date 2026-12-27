@@ -24,6 +24,26 @@ private enum LoadColor {
     static let perf   = Color(red: 0.46, green: 0.42, blue: 0.95)   // purple — P-cluster
 }
 
+/// #3019: the process behind a selected row, as it was at the click. macOS can give its pid to another process while
+/// the row stays selected, so the ✕ ends this one or nothing.
+struct PickedProcess {
+    let pid: Int32
+    let name: String
+    /// 0 = it could not be read: no process started then, so `quit` refuses and never signals blindly.
+    let start: UInt64
+
+    init(pid: Int32, name: String, startTime: (pid_t) -> UInt64? = KillProcessSupport.startTime) {
+        self.pid = pid
+        self.name = name
+        start = startTime(pid) ?? 0
+    }
+
+    /// Asks it to quit; nil when asked, else why not.
+    func quit(kill: (pid_t, UInt64) -> String? = { KillProcessSupport.kill(pid: $0, force: false, expectedStart: $1) }) -> String? {
+        kill(pid, start)
+    }
+}
+
 struct StatsPopupView: View {
     let module: StatsModule
     @ObservedObject var store: StatsStore
@@ -80,8 +100,8 @@ struct StatsPopupView: View {
     // again (or the ✕ after a kill) unpins. The kill itself goes through
     // `KillProcessSupport`, the same guard seam the killproc extension calls.
 
-    /// pid of the selected row; nil = nothing selected and the table is live.
-    @State private var selectedPID: Int32?
+    /// The process of the selected row; nil = nothing selected and the table is live.
+    @State private var selected: PickedProcess?
     /// Row order frozen at selection time (pids, most-important first).
     @State private var pinnedPIDs: [Int32]?
     /// Result of the last kill attempt, shown under the table.
@@ -103,23 +123,23 @@ struct StatsPopupView: View {
         return out
     }
 
-    private func selectRow(_ pid: Int32, in rows: [Int32]) {
+    private func selectRow(_ pid: Int32, _ name: String, in rows: [Int32]) {
         killNote = nil
-        if selectedPID == pid { selectedPID = nil; pinnedPIDs = nil; return }
+        if selected?.pid == pid { selected = nil; pinnedPIDs = nil; return }
         if pinnedPIDs == nil { pinnedPIDs = rows }
-        selectedPID = pid
+        selected = PickedProcess(pid: pid, name: name)
     }
 
-    private func killSelected(_ pid: Int32, _ name: String) {
+    private func killSelected(_ picked: PickedProcess) {
         guard killEnabled else {
             killNote = "Kill Process must be enabled in Settings › Extensions."
             return
         }
-        if let why = KillProcessSupport.kill(pid: pid, force: false) {
-            killNote = "Can't quit \(name): \(why)."
+        if let why = picked.quit() {
+            killNote = "Can't quit \(picked.name): \(why)."
         } else {
-            killNote = "Asked \(name) to quit."
-            selectedPID = nil
+            killNote = "Asked \(picked.name) to quit."
+            selected = nil
             pinnedPIDs = nil
         }
     }
@@ -129,23 +149,23 @@ struct StatsPopupView: View {
                                       @ViewBuilder content: () -> V) -> some View {
         HStack(spacing: sz(6)) {
             content()
-            if selectedPID == pid {
-                Button { killSelected(pid, name) } label: {
+            if let picked = selected, picked.pid == pid {
+                Button { killSelected(picked) } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(Neon.font(12, weight: .semibold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(killEnabled ? Neon.magenta : Neon.textSecondary.opacity(0.5))
-                .help(killEnabled ? "Quit \(name) (pid \(pid))"
+                .help(killEnabled ? "Quit \(picked.name) (pid \(pid))"
                                   : "Kill Process must be enabled in Settings › Extensions")
             }
         }
         .padding(.horizontal, sz(4))
         .padding(.vertical, sz(1))
         .background(RoundedRectangle(cornerRadius: sz(4))
-            .fill(selectedPID == pid ? Neon.cardHi : .clear))
+            .fill(selected?.pid == pid ? Neon.cardHi : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { selectRow(pid, in: order) }
+        .onTapGesture { selectRow(pid, name, in: order) }
     }
 
     /// Sensor the user pinned as the headline (menu bar + big readout); nil = auto.
