@@ -130,6 +130,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             return true
         }
         table.onMenu = { [weak self] in self?.menu(at: $0) }
+        table.onOpen = { [weak model] in model.map { $0.actions.openProperties($0.actions.selected) } }     // #3122
+        table.target = self
+        table.doubleAction = #selector(openClicked)
         model.actions.giveKeys = { [weak self] in self?.takeKeys(pick: false) }
         model.actions.pick = { [weak self] in self?.pick($0) }
         model.focusTable = { [weak self] in self?.takeKeys(pick: $0) }
@@ -407,19 +410,39 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     func menu(at place: Int) -> NSMenu? {
         guard shown.indices.contains(place), !model.isAsking else { return nil }
         if !table.selectedRowIndexes.contains(place) { table.selectRowIndexes([place], byExtendingSelection: false) }
-        let ids = selectedIDs, refusal = model.actions.refusal(ids), menu = NSMenu()
+        return Self.rowMenu(selectedIDs, model.actions)
+    }
+
+    /// #3122: a double click on a row; `clickedRow` is -1 for the header and below the last row.
+    @objc private func openClicked() { open(at: table.clickedRow) }
+
+    func open(at place: Int) {
+        guard shown.indices.contains(place), !model.isAsking else { return }
+        model.actions.openProperties([shown[place].id])
+    }
+
+    /// #3122: the menu of the row, and of Options in the program's own window, where what is about the table is left out.
+    static func rowMenu(_ ids: [ProcessIdentity], _ actions: ProcessActions, inOwnWindow: Bool = false, isEnded: Bool = false) -> NSMenu {
+        let refusal = isEnded ? "it has ended" : actions.refusal(ids), menu = NSMenu()
         menu.autoenablesItems = false
+        if !inOwnWindow {
+            let item = ProcessMenuItem(title: "Properties\u{2026}") { [weak actions] in actions?.openProperties(ids) }
+            item.isEnabled = ids.count == 1
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
         for force in [false, true] {
             let title = force ? "Force End" : "End"
-            let item = ProcessMenuItem(title: refusal.map { "\(title) (\($0))" } ?? title + "\u{2026}") { [weak model] in
-                model?.actions.ask(force: force, ids)
+            let item = ProcessMenuItem(title: refusal.map { "\(title) (\($0))" } ?? title + "\u{2026}") { [weak actions] in
+                actions?.ask(force: force, ids)
             }
             item.isEnabled = refusal == nil
             menu.addItem(item)
         }
+        guard !inOwnWindow else { return menu }
         menu.addItem(.separator())
-        menu.addItem(ProcessMenuItem(title: model.actions.isCardOpen ? "Hide Details" : "Show Details") { [weak model] in
-            model?.actions.toggleCard()
+        menu.addItem(ProcessMenuItem(title: actions.isCardOpen ? "Hide Details" : "Show Details") { [weak actions] in
+            actions?.toggleCard()
         })
         return menu
     }
@@ -552,7 +575,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
     var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
-    var onEndKey: ((_ force: Bool) -> Bool)?
+    var onEndKey: ((_ force: Bool) -> Bool)?, onOpen: (() -> Void)?
     var onTab: ((_ back: Bool) -> Bool)?
     var onMenu: ((_ row: Int) -> NSMenu?)?
     /// #3090: a panel or a question is open: the table does nothing and Tab passes it by.
@@ -600,6 +623,10 @@ final class ProcessNSTableView: NSTableView {
         if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
            onBranchKey?(event.specialKey == .rightArrow) == true { return }
         if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
+        if held.isEmpty, event.keyCode == 36 || event.keyCode == 76, let onOpen {      // #3122: Return, once however long it is held
+            if !event.isARepeat { onOpen() }
+            return
+        }
         super.keyDown(with: event)
     }
 

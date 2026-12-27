@@ -240,6 +240,7 @@ enum Preferences {
         static let processInspectorInterval = "processInspectorInterval"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
+        static let processInspectorPage = "processInspectorPage"
         static let processInspectorToolbar = "processInspectorToolbar"
         static let processInspectorStatusBar = "processInspectorStatusBar"
         static let processInspectorOnTop = "processInspectorOnTop"
@@ -1924,6 +1925,12 @@ enum Preferences {
     static var processInspectorColumnSets: [ProcessColumnSet] {
         get { ProcessColumnSet.sets(stored: defaults.object(forKey: Keys.processInspectorColumnSets)) }
         set { defaults.set(newValue.map(\.kept), forKey: Keys.processInspectorColumnSets) }
+    }
+
+    /// #3122: the page shown last in the window of a single program. No Settings pane has it.
+    static var processInspectorPage: ProcessPage {
+        get { ProcessPage(stored: defaults.object(forKey: Keys.processInspectorPage)) }
+        set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorPage) }
     }
 
     /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.

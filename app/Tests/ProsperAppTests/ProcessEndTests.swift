@@ -367,9 +367,9 @@ final class ProcessEndTests: XCTestCase {
         s.select([13, 14])
         let both = try XCTUnwrap(s.controller?.menu(at: s.place(14)))
         XCTAssertEqual(s.selected, [13, 14], "a row of the selection keeps it")
-        XCTAssertEqual(both.items.map(\.title), ["End\u{2026}", "Force End\u{2026}", "", "Show Details"])
+        XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "", "End\u{2026}", "Force End\u{2026}", "", "Show Details"])
         XCTAssertFalse(both.autoenablesItems)
-        XCTAssertEqual(both.items.map(\.isEnabled).prefix(2), [true, true])
+        XCTAssertEqual(both.items.map(\.isEnabled).prefix(4).suffix(2), [true, true])
         let table = try XCTUnwrap(s.table)
         let at = table.convert(NSPoint(x: 40, y: table.rect(ofRow: s.place(15)).midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,
@@ -378,12 +378,12 @@ final class ProcessEndTests: XCTestCase {
         XCTAssertEqual(s.selected, [15], "another row is selected first")
         await s.next(rows.filter { $0.id.pid != 12 })           // the rows moved under the open menu
         s.select([13])
-        (other.items.dropFirst().first as? ProcessMenuItem)?.press()
+        (other.items.dropFirst(3).first as? ProcessMenuItem)?.press()
         XCTAssertEqual(s.actions.question?.title, "Force End other (15)?")
         s.actions.answer(false)
         let refused = try XCTUnwrap(s.controller?.menu(at: s.place(16)))
-        XCTAssertEqual(refused.items.map(\.title).prefix(2), ["End (belongs to root)", "Force End (belongs to root)"])
-        XCTAssertEqual(refused.items.map(\.isEnabled).prefix(2), [false, false])
+        XCTAssertEqual(refused.items.map(\.title).prefix(4).suffix(2), ["End (belongs to root)", "Force End (belongs to root)"])
+        XCTAssertEqual(refused.items.map(\.isEnabled).prefix(4).suffix(2), [false, false])
         XCTAssertTrue(s.controller?.menu(at: -1) == nil, "below the last row")
     }
 

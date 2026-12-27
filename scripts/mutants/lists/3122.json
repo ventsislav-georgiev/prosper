@@ -1,0 +1,70 @@
+{
+ "entry": 3122,
+ "filter": "ProcessDetailReaderTests|ProcessDetailWindowTests",
+ "mutants": [
+  {
+   "name": "an-empty-first-argument-is-skipped",
+   "file": "app/Sources/StatsCore/ProcessDetail.swift",
+   "old": "        var list: [String] = []\n        while list.count < count, at < bytes.count {",
+   "new": "        while at < bytes.count, bytes[at] == 0 { at += 1 }\n        var list: [String] = []\n        while list.count < count, at < bytes.count {",
+   "filter": "ProcessDetailReaderTests/testArgumentsFromBytes",
+   "expect": "killed"
+  },
+  {
+   "name": "another-start-is-the-same-program",
+   "file": "app/Sources/StatsCore/ProcessDetail.swift",
+   "old": "guard own.id == id, own.state != .zombie else { return .ended }",
+   "new": "guard own.state != .zombie else { return .ended }",
+   "filter": "ProcessDetailReaderTests/testOnlyTheSameStartIsTheSameProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "an-answer-of-another-program-counts",
+   "file": "app/Sources/StatsCore/ProcessDetail.swift",
+   "old": "guard let now = try? record(id.pid).get(), now.id == id, now.state != .zombie else",
+   "new": "guard let now = try? record(id.pid).get(), now.state != .zombie else",
+   "filter": "ProcessDetailReaderTests/testAnAnswerCountsOnlyWhileTheProgramIsTheSame",
+   "expect": "killed"
+  },
+  {
+   "name": "the-main-windows-reading-goes-by-the-pid",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "reading.first(where: { $0.id == id })",
+   "new": "reading.first(where: { $0.id.pid == id.pid })",
+   "filter": "ProcessDetailWindowTests/testAnotherProgramWithItsNumberInTheMainWindowsReading",
+   "expect": "killed"
+  },
+  {
+   "name": "late-arguments-stay-after-the-close",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "guard let self, !isStopped, program == self.program, arguments == .late else { return }",
+   "new": "guard let self else { return }",
+   "filter": "ProcessDetailWindowTests/testArgumentsAreReadOnlyWhenAskedForAndGoWithTheWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "a-covered-window-reads",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if isCovered { rest() } else { refreshNow() }",
+   "new": "if !isCovered { refreshNow() }",
+   "filter": "ProcessDetailWindowTests/testWhoReads",
+   "expect": "killed"
+  },
+  {
+   "name": "a-refresh-takes-the-selection",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGeneralPage.swift",
+   "old": "if isInUse { waiting = text } else { put(text) }",
+   "new": "put(text)",
+   "filter": "ProcessDetailWindowTests/testARefreshNeverTakesASelectionAway",
+   "expect": "killed"
+  },
+  {
+   "name": "off-leaves-the-single-windows-open",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "            details.extLive = extLive\n",
+   "new": "            if extLive { details.extLive = true }\n",
+   "filter": "ProcessDetailWindowTests/testTheExtensionGoesOffWithThreeOpen",
+   "expect": "killed"
+  }
+ ]
+}

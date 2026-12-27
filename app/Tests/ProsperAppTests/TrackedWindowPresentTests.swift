@@ -48,7 +48,7 @@ final class TrackedWindowPresentTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
         for f in ["Clipboard/ClipboardPanel.swift", "SettingsWindow.swift", "ChatWindow.swift", "MarketplaceWindow.swift",
                   "TextViewer/TextViewerWindow.swift", "Extensions/ExtensionViewRenderer.swift", "ModelSetup.swift",
-                  "ProcessWindow/ProcessInspectorWindow.swift"] {
+                  "ProcessWindow/ProcessInspectorWindow.swift", "ProcessWindow/ProcessDetailWindow.swift"] {
             let text = try String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)
             XCTAssertTrue(text.contains("DockPolicy.present("), "\(f) shows through DockPolicy.present")
             XCTAssertFalse(text.contains("DockPolicy.windowDidShow("), "\(f) registers only inside present")

@@ -124,6 +124,8 @@ final class ProcessActions: ObservableObject {
     @Published private(set) var card: ProcessCardContent?
     private(set) var selected: [ProcessIdentity] = []
 
+    /// #3122: opens a program's own window, given its row and the last reading, or says why not.
+    var properties: ((ProcessRow, [ProcessRow]) -> String?)?
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }
@@ -259,6 +261,22 @@ final class ProcessActions: ObservableObject {
     }
 
     func clearNotes() { notes = [] }
+
+    /// A line about one program that is not about ending it.
+    func tell(_ id: ProcessIdentity, _ text: String) { say([EndNote(id: id, text: text)]) }
+
+    // MARK: its own window (#3122)
+
+    /// One program at a time; with several selected nothing opens.
+    func openProperties(_ ids: [ProcessIdentity]) {
+        guard ids.count == 1, let id = ids.first, let row = reading.first(where: { $0.id == id }) else { return }
+        open(row)
+    }
+
+    func open(_ row: ProcessRow) {
+        guard !isStopped, let why = properties?(row, reading) else { return }
+        tell(row.id, why)
+    }
 
     // MARK: the card
 

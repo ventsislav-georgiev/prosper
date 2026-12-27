@@ -1,0 +1,566 @@
+import AppKit
+import ProsperEngineKernel
+import StatsCore
+import SwiftUI
+
+/// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
+/// `ProcessDetailPage`. The raw value is what is stored.
+enum ProcessPage: String, CaseIterable, Sendable {
+    case general
+
+    /// A name that is none of these, or no text at all, is the first page.
+    init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        }
+    }
+
+    /// The page `steps` further; it goes round.
+    func turned(_ steps: Int, in all: [ProcessPage] = allCases) -> ProcessPage {
+        guard let at = all.firstIndex(of: self) else { return self }
+        return all[((at + steps) % all.count + all.count) % all.count]
+    }
+}
+
+/// Where the calls for these windows run. A stuck disk keeps at most `mostFiles` threads, whatever is opened and closed.
+enum ProcessDetailWork {
+    static let mostFiles = 8
+    private static let kernelQueue = DispatchQueue(label: "eu.illegible.prosper.process-detail", qos: .userInitiated, attributes: .concurrent)
+    private static let fileQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = mostFiles
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    static func kernel<Value: Sendable>(_ call: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { waiting in kernelQueue.async { waiting.resume(returning: call()) } }
+    }
+    /// For what may wait for a disk.
+    static func files<Value: Sendable>(_ call: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { waiting in fileQueue.addOperation { waiting.resume(returning: call()) } }
+    }
+}
+
+/// What the arguments' place shows. Their texts live here, while the window is open, and nowhere else.
+enum ProcessArgumentsState: Equatable {
+    case hidden, late, shown([String], isCut: Bool), not(String)
+}
+
+/// #3122: one program in a window of its own. Its row comes from the main window's readings while those run; else it reads
+/// this one program. When the program ends, the last values stay. Covered or closed, it reads nothing.
+@MainActor
+final class ProcessDetailModel: ObservableObject {
+    let id: ProcessIdentity
+    let actions: ProcessActions
+    /// Published on a change of a text only, not at each reading.
+    @Published private(set) var general: ProcessGeneralContent
+    @Published private(set) var arguments = ProcessArgumentsState.hidden
+    @Published private(set) var icon: CGImage?
+    @Published private(set) var page: ProcessPage
+    /// When it was seen that the program is no longer there.
+    @Published private(set) var ended: Date?
+    var onTitle: ((String) -> Void)?
+
+    /// Nothing of the window can be seen. Seen again, it is read at once.
+    var isCovered = false {
+        didSet {
+            guard isCovered != oldValue else { return }
+            if isCovered { rest() } else { refreshNow() }
+        }
+    }
+
+    private(set) var state: ProcessDetailState
+    private let source: ProcessDetailSource, fetchIcon: ProcessIcons.Fetch
+    private let interval: () -> Duration, isFed: () -> Bool, now: () -> Date
+    private let keepPage: (ProcessPage) -> Void
+    private let pause: ProcessInspectorModel.Pause
+    private var task: Task<Void, Never>?
+    private var isStarted = false, isStopped = false, isAskingFolder = false
+    /// Goes up when the process runs another program (exec): an older answer is dropped.
+    private var program = 0
+
+    init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource,
+         icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(),
+         interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
+         page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in }, now: @escaping () -> Date = Date.init,
+         pause: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
+         ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
+        id = row.id
+        let first = ProcessDetailState(row: row, parent: ProcessDetailSource.parent(of: row, in: reading))
+        state = first
+        general = ProcessGeneralContent(first, now: now())
+        self.page = page
+        actions = ProcessActions(signals: signals, pause: ending)
+        (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
+        (self.keepPage, self.pause) = (keepPage, pause)
+        actions.onWaited = { [weak self] in self?.refreshNow() }
+        actions.announce = { text in
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.low.rawValue])
+        }
+        actions.take(reading.isEmpty ? [row] : reading, [])
+        actions.select([id])
+    }
+
+    deinit { task?.cancel() }
+
+    var title: String {
+        let name = "\(state.row.shownName) (\(id.pid))"
+        return ended.map { "\(name), Ended \($0.formatted(date: .omitted, time: .standard))" } ?? name
+    }
+
+    func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        askOnce()
+        run()
+    }
+
+    func stop() {
+        isStopped = true
+        rest()
+        arguments = .hidden
+        onTitle = nil
+        actions.stop()
+    }
+
+    // MARK: when it reads
+
+    private var isLive: Bool { isStarted && !isStopped && ended == nil }
+
+    private func rest() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// Reads this program now, also while the main window reads.
+    func refreshNow() { run(isAsked: true) }
+
+    private func run(isAsked: Bool = false) {
+        rest()
+        guard isLive, !isCovered else { return }
+        let id = id, look = source.look, pause = pause
+        task = Task { [weak self] in
+            var isAsked = isAsked
+            while let isFed = self?.isFed() {
+                if isAsked || !isFed {
+                    let found = await ProcessDetailWork.kernel { look(id) }
+                    if Task.isCancelled { return }          // closed or covered meanwhile: dropped
+                    self?.take(found)
+                }
+                isAsked = false
+                self?.refreshPage()
+                guard let time = self?.nextWait else { return }
+                do { try await pause(time) } catch { return }
+                if Task.isCancelled { return }
+            }
+        }
+    }
+
+    /// nil: it has ended.
+    private var nextWait: Duration? { isLive ? interval() : nil }
+
+    /// A reading of the main window: all processes.
+    func take(_ reading: [ProcessRow]) {
+        guard isLive, !isCovered else { return }
+        guard let row = reading.first(where: { $0.id == id }), row.state != .zombie else { return end() }
+        show(row, parent: ProcessDetailSource.parent(of: row, in: reading), reading)
+    }
+
+    private func take(_ found: ProcessLook) {
+        guard isLive else { return }
+        switch found {
+        case .there(let row, let parent): show(row, parent: parent, [row] + [parent].compactMap { $0 })
+        case .ended: end()
+        case .failed: break             // the next one may tell
+        }
+    }
+
+    private func show(_ row: ProcessRow, parent: ProcessRow?, _ reading: [ProcessRow]) {
+        let isOther = row.path != state.row.path || row.name != state.row.name
+        (state.row, state.parent, state.isParentKnown) = (row, parent, true)
+        actions.take(reading, [])
+        if isOther {
+            arguments = .hidden         // the ones shown were the other program's
+            askOnce()
+            onTitle?(title)
+        }
+        draw()
+    }
+
+    private func end() {
+        ended = now()
+        state.isEnded = true
+        rest()
+        actions.select([])
+        if arguments == .late { arguments = .not(ProcessGeneralContent.text(.ended)) }
+        draw()
+        onTitle?(title)
+        actions.announce("\(state.row.shownName) ended")
+    }
+
+    private func draw() {
+        let new = ProcessGeneralContent(state, now: now())
+        if new != general { general = new }
+    }
+
+    // MARK: the page on screen
+
+    func turn(to new: ProcessPage) {
+        guard new != page, !isStopped else { return }
+        page = new
+        keepPage(new)
+        refreshPage()
+    }
+
+    /// What only the page on screen needs.
+    private func refreshPage() {
+        guard isLive, !isCovered else { return }
+        switch page {
+        case .general:
+            draw()
+            askFolder()
+        }
+    }
+
+    /// One at a time: a folder on a stuck disk is not asked for again and again.
+    private func askFolder() {
+        guard !isAskingFolder else { return }
+        isAskingFolder = true
+        let id = id, folder = source.folder
+        Task { [weak self] in
+            let answer = await ProcessDetailWork.files { folder(id) }
+            guard let self else { return }
+            isAskingFolder = false
+            // The last one stays when the program ended meanwhile.
+            guard !isStopped, answer != .not(.ended) || state.folder == .late else { return }
+            state.folder = answer
+            draw()
+        }
+    }
+
+    /// What stays the same while the process runs one program.
+    private func askOnce() {
+        program += 1
+        let id = id, source = source, path = state.row.path
+        (state.facts, state.bundle, state.signature) = (.late, .late, .late)
+        icon = nil
+        fill({ .given(source.facts(id)) }, on: .kernel) { state, facts in state.facts = facts.value.flatMap { $0 }.map { .given($0) } ?? .not(.ended) }
+        guard let path else {
+            (state.bundle, state.signature) = (.not(.refused), .not(.refused))
+            return
+        }
+        fill({ .given(source.bundle(path)) }) { $0.bundle = $1 }
+        if ProcessBundle.isGuarded(path) {
+            state.signature = .given(.notRead("macOS guards this file's folder"))
+        } else {
+            fill({ .given(source.signature(path)) }) { $0.signature = $1 }
+        }
+        guard let app = ProcessBundle.app(around: path) else { return }
+        let fetch = fetchIcon, pixels = Int((sz(32) * 2).rounded(.up)), program = program
+        Task { [weak self] in
+            let picture = await ProcessDetailWork.files { fetch(app, pixels) }
+            guard let self, !isStopped, program == self.program else { return }
+            icon = picture
+        }
+    }
+
+    private enum Lane { case kernel, files }
+
+    private func fill<Value: Sendable & Equatable>(_ call: @escaping @Sendable () -> ProcessDetailAnswer<Value>, on lane: Lane = .files,
+                                                   _ put: @escaping (inout ProcessDetailState, ProcessDetailAnswer<Value>) -> Void) {
+        let program = program
+        Task { [weak self] in
+            let answer = await (lane == .kernel ? ProcessDetailWork.kernel(call) : ProcessDetailWork.files(call))
+            guard let self, !isStopped, program == self.program else { return }
+            put(&state, answer)
+            draw()
+        }
+    }
+
+    // MARK: the person's clicks
+
+    func showArguments() {
+        guard isLive, arguments != .late else { return }
+        arguments = .late
+        let id = id, read = source.arguments, program = program
+        Task { [weak self] in
+            let answer = await ProcessDetailWork.files { read(id) }
+            guard let self, !isStopped, program == self.program, arguments == .late else { return }
+            switch answer {
+            case .given(let found): arguments = .shown(found.list.map(ProcessGeneralContent.line), isCut: found.isCut)
+            case .not(let why): arguments = .not(ProcessGeneralContent.text(why))
+            case .late: arguments = .hidden
+            }
+        }
+    }
+
+    func hideArguments() { arguments = .hidden }
+
+    func showInFinder() {
+        guard isLive, let path = state.row.path else { return }
+        let target = EndTarget(id: id, name: state.row.shownName)
+        Task { [weak self] in
+            let isThere = await ProcessDetailWork.files { FileManager.default.fileExists(atPath: path) }
+            guard let self, !isStopped else { return }
+            if isThere { actions.reveal(URL(fileURLWithPath: path)) } else { actions.tell(id, "The file of \(target.label) is no longer there") }
+        }
+    }
+
+    func openParent() {
+        guard isLive, let parent = state.parent else { return }
+        actions.open(parent)
+    }
+
+    /// The row menu, without what is about the table.
+    func menu() -> NSMenu { ProcessTableController.rowMenu([id], actions, inOwnWindow: true, isEnded: ended != nil) }
+}
+
+// MARK: - The windows
+
+/// #3122: the open windows, one for each program. They exist only while the Process Inspector's extension is on.
+@MainActor
+final class ProcessDetailWindows {
+    static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processDetailWindow")
+    static let most = 20
+    static let full = "\(most) windows are open for single programs. Close one first."
+    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 420 * scale, height: 420 * scale) }
+
+    private struct Entry {
+        let window: ProcessDetailNSWindow, model: ProcessDetailModel
+        var observers: [NSObjectProtocol] = []
+    }
+
+    var extLive = false { didSet { if !extLive { closeAll() } } }
+    private var entries: [ProcessIdentity: Entry] = [:]
+    private weak var newest: NSWindow?
+
+    var count: Int { entries.count }
+    func window(_ id: ProcessIdentity) -> NSWindow? { entries[id]?.window }
+    func model(_ id: ProcessIdentity) -> ProcessDetailModel? { entries[id]?.model }
+
+    /// The main window reads all processes now.
+    var isFed: () -> Bool = { false }
+    // Seams: a row orders no window front, touches no saved frame and reads no real process.
+    lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
+        ProcessDetailModel(row: row, reading: reading,
+                           source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) },
+                           interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
+                           page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 })
+    }
+    var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
+    var present: (NSWindow) -> Void = { DockPolicy.present($0) }
+    /// The size and place of the one closed or changed last; beside another open one a little lower. No autosave name: only
+    /// one window at a time can have it.
+    var rememberFrame: (_ window: NSWindow, _ beside: NSWindow?) -> Void = { window, beside in
+        if !window.setFrameUsingName(ProcessDetailWindows.frameName) { window.centerOnScreen() }
+        guard let beside else { return }
+        window.cascadeTopLeft(from: window.cascadeTopLeft(from: NSPoint(x: beside.frame.minX, y: beside.frame.maxY)))
+    }
+    var keepFrame: (NSWindow) -> Void = { $0.saveFrame(usingName: ProcessDetailWindows.frameName) }
+    private static let frameName = "ProsperProcessDetailWindow"
+
+    /// Opens the window of this program or brings the open one to the front. The answer: why not, or nil.
+    @discardableResult
+    func open(_ row: ProcessRow, _ reading: [ProcessRow] = []) -> String? {
+        guard extLive else { return "The Process Inspector is off." }
+        if let entry = entries[row.id] {
+            present(entry.window)
+            return nil
+        }
+        guard entries.count < Self.most else { return Self.full }
+        let id = row.id, model = makeModel(row, reading), window = Self.build(model)
+        model.actions.properties = { [weak self] in self?.open($0, $1) }
+        model.onTitle = { [weak window] in window?.title = $0 }
+        rememberFrame(window, newest)
+        window.clampToContentMinSize()
+        newest = window
+        func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) -> NSObjectProtocol {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated { if let window { run(window) } }
+            }
+        }
+        entries[id] = Entry(window: window, model: model, observers: [
+            watch(NSWindow.didChangeOcclusionStateNotification) { [weak self] in self?.entries[id]?.model.isCovered = self?.isCovered($0) ?? true },
+            watch(NSWindow.didEndLiveResizeNotification) { [weak self] in self?.keepFrame($0) },
+            watch(NSWindow.willCloseNotification) { [weak self] in self?.closed(id, $0) },
+        ])
+        present(window)
+        model.start()
+        return nil
+    }
+
+    private func closed(_ id: ProcessIdentity, _ window: NSWindow) {
+        guard let entry = entries.removeValue(forKey: id) else { return }
+        for observer in entry.observers { NotificationCenter.default.removeObserver(observer) }
+        keepFrame(window)
+        entry.model.stop()
+        DockPolicy.windowDidHide(window)
+        DispatchQueue.main.async { window.contentViewController = nil }
+    }
+
+    private func closeAll() { for entry in Array(entries.values) { entry.window.close() } }
+
+    /// A reading of the main window.
+    func take(_ reading: [ProcessRow]) { for entry in entries.values { entry.model.take(reading) } }
+
+    private static func build(_ model: ProcessDetailModel) -> ProcessDetailNSWindow {
+        // keepsViews: a new theme or size leaves a selected text alone.
+        let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessDetailView(model: model) })
+        hosting.sizingOptions = []
+        let window = ProcessDetailNSWindow(contentViewController: hosting)
+        window.onTurn = { [weak model] in if let model, model.actions.question == nil { model.turn(to: model.page.turned($0)) } }
+        window.isAsking = { [weak model] in model?.actions.question != nil }
+        window.title = model.title
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titlebarAppearsTransparent = true
+        window.identifier = themedIdentifier
+        let s = ThemeRuntime.scale
+        window.setContentSize(NSSize(width: 480 * s, height: 560 * s))
+        window.contentMinSize = contentMinSize(scale: s)
+        SettingsWindow.applyWindowOpacity(window)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+}
+
+/// Command-W and Escape close it, also from a selected text; Control-Tab turns the page. A question takes Escape itself.
+final class ProcessDetailNSWindow: MinimumKeepingWindow {
+    var onTurn: ((_ steps: Int) -> Void)?
+    var isAsking: () -> Bool = { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, !event.isARepeat, !isAsking(),
+           event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) { return performClose(nil) }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if held == .command, event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {
+            performClose(nil)
+            return true
+        }
+        if event.keyCode == 48, held == .control || held == [.control, .shift], let onTurn {
+            onTurn(held.contains(.shift) ? -1 : 1)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+// MARK: - The view
+
+struct ProcessDetailView: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let model: ProcessDetailModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ProcessTabStrip(model: model)
+            ProcessEndedLine(model: model)
+            ProcessDetailPage(model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            ProcessEndResults(actions: model.actions)
+            ProcessDetailBar(model: model)
+        }
+        .overlay { ProcessQuestionLayer(actions: model.actions) }
+        .background(SettingsBackground())
+    }
+}
+
+/// Only the chosen page is built.
+struct ProcessDetailPage: View {
+    @ObservedObject var model: ProcessDetailModel
+
+    var body: some View {
+        switch model.page {
+        case .general: ProcessGeneralPage(model: model)
+        }
+    }
+}
+
+struct ProcessTabStrip: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var model: ProcessDetailModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(ProcessPage.allCases, id: \.self) { page in
+                let isOn = page == model.page
+                Button { model.turn(to: page) } label: {
+                    Text(page.title).font(Neon.font(12, weight: isOn ? .semibold : .regular))
+                        .foregroundStyle(isOn ? Neon.textPrimary : Neon.textSecondary)
+                        .padding(.horizontal, sz(12)).frame(height: sz(24))
+                        .background(isOn ? Neon.card : .clear)
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue).frame(height: isOn ? sz(2) : 0)
+                        }
+                        .overlay(alignment: .trailing) { Rectangle().fill(Neon.stroke).frame(width: 1) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(page.title) (next tab: \u{2303}\u{21E5})")
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pages")
+    }
+}
+
+struct ProcessEndedLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var model: ProcessDetailModel
+
+    var body: some View {
+        if let ended = model.ended {
+            Text("Ended, seen at \(ProcessGeneralContent.time(ended)). These are its last values.")
+                .font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                .padding(.horizontal, sz(10)).padding(.vertical, sz(5))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Neon.cardHi)
+                .overlay(alignment: .bottom) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+        }
+    }
+}
+
+/// Options at the left, Close at the right.
+struct ProcessDetailBar: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let model: ProcessDetailModel
+    /// Opens the menu over the button; a row looks at `model.menu()` instead.
+    private static func popUp(_ menu: NSMenu, _ view: NSView) {
+        menu.popUp(positioning: menu.items.last, at: NSPoint(x: 0, y: view.bounds.maxY), in: view)
+    }
+    @State private var place = ProcessMenuPlace()
+
+    var body: some View {
+        HStack(spacing: sz(8)) {
+            ProcessButton(title: "Options") { if let view = place.view { Self.popUp(model.menu(), view) } }
+                .background(ProcessMenuAnchor(place: place))
+                .help("What can be done with this program, as in the list's right-click menu")
+            Spacer(minLength: 0)
+            ProcessButton(title: "Close") { place.view?.window?.performClose(nil) }.help("Close this window (Escape)")
+        }
+        .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
+        .background(Neon.card)
+        .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+    }
+}
+
+final class ProcessMenuPlace { weak var view: NSView? }
+
+struct ProcessMenuAnchor: NSViewRepresentable {
+    let place: ProcessMenuPlace
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        place.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { place.view = view }
+}

@@ -29,8 +29,8 @@
   {
    "name": "off-leaves-the-window-open",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
-   "old": "var extLive = false { didSet { if !extLive { window?.close() } } }",
-   "new": "var extLive = false",
+   "old": "            if !extLive { window?.close() }",
+   "new": "",
    "filter": "ProcessInspectorWindowTests/testTurningTheExtensionOffClosesTheWindowAndLeavesNothing",
    "expect": "killed"
   },

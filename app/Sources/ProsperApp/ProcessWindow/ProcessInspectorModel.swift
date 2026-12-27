@@ -106,6 +106,8 @@ final class ProcessInspectorModel: ObservableObject {
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
+    /// #3122: all processes, after each reading; for the windows of single programs.
+    var onReading: (([ProcessRow]) -> Void)?
     /// #3088: the processes on screen; the table sets it.
     var onScreen: (() -> Set<ProcessIdentity>)?
     /// Give the keys to the search field, or to the table; the views set them. `pick`: with nothing selected, select a row.
@@ -202,6 +204,7 @@ final class ProcessInspectorModel: ObservableObject {
         (task, matching, saying) = (nil, nil, nil)
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
+        onReading = nil
         actions.stop()
         choice.stop()
         frame.stop()
@@ -292,6 +295,7 @@ final class ProcessInspectorModel: ObservableObject {
             if !isCovered { frame.numbers.take(totals) }
             frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
+            onReading?(last)
             if search != searched, search.isOn {
                 match()                                     // typed during the reading: these rows, the new text
             } else {

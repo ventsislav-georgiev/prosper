@@ -13,7 +13,18 @@ final class ProcessInspectorWindow {
     static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 560 * scale, height: 360 * scale) }
 
     /// com.prosper.processinspector is on and trusted; AppDelegate sets it at launch and at each change.
-    var extLive = false { didSet { if !extLive { window?.close() } } }
+    var extLive = false {
+        didSet {
+            details.extLive = extLive
+            if !extLive { window?.close() }
+        }
+    }
+    /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
+    let details = ProcessDetailWindows()
+
+    init() {
+        details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
+    }
 
     private(set) var window: NSWindow?
     /// The open window's reader; none while no window is open.
@@ -46,6 +57,8 @@ final class ProcessInspectorWindow {
             return true
         }
         let model = makeModel()
+        model.onReading = { [weak self] in self?.details.take($0) }
+        model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         let win = Self.build(model)
         rememberFrame(win)
         win.clampToContentMinSize()

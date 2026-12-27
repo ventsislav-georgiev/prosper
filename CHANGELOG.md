@@ -73,6 +73,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a new window layout with menus, a compact toolbar with the search at its right, tabs, denser rows and
   a status bar with CPU, memory and the number of processes. Toolbar and status bar can be hidden, and the window can be
   kept on top. (#3094)
+- Process Inspector: double click a program (or press Return) to open a window of its own: who signed the file, its version
+  and path, its arguments (hidden until you press Show), working folder, start time, parent, user and more. Every value
+  can be selected and copied, and the window keeps the last values when the program ends. (#3122)
 
 ## v2.212.0
 
