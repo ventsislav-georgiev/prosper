@@ -510,7 +510,7 @@ final class ProcessGroupColumnTests: XCTestCase {
             let reader = ProcessReader(source: { _ in [row] }, facts: OnlyIDs(), coalitions: fake)
             if isClosed { reader.close() }
             let read = await reader.read(FlatTree(), RowSearch(), ProcessColumn.reads(ProcessColumn.usual, sort: nil))
-            return content(read?.rows.first?.row, .cpuTime)?.text
+            return content(read?.rows.first, .cpuTime)?.text
         }
         var text: String?
         for _ in 0..<50 where text != "1:00.00" { text = await shown(isClosed: false) }   // an answer may take longer than the 50 ms
