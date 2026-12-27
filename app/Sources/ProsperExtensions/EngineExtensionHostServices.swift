@@ -147,6 +147,14 @@ public final class EngineExtensionHostServices: ExtensionHostServices, @unchecke
         KillProcessSupport.kill(pid: pid, force: force)
     }
 
+    public func processStartTime(pid: Int32) -> UInt64? {
+        KillProcessSupport.startTime(pid)
+    }
+
+    public func processKill(pid: Int32, force: Bool, expectedStart: UInt64) -> String? {
+        KillProcessSupport.kill(pid: pid, force: force, expectedStart: expectedStart)
+    }
+
     // MARK: Working: fs, timers, take owners, teardown (#2748, plan #2745 phase 3)
 
     // #2748: moved from LiveExtensionHostServices (the fs rows), verbatim.

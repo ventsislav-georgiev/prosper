@@ -163,8 +163,8 @@ final class ProsperExtensionsTargetTests: XCTestCase {
     ]
     /// The public func/var count of the files that hold requirement witnesses: E's working answers, the protocol's
     /// defaults (every requirement), the forwards (every requirement).
-    static let publicWitnesses = ["EngineExtensionHostServices.swift": 30, "ExtensionHostAPI.swift": 111,
-                                  "ExtensionHostServicesForwarding.swift": 111]
+    static let publicWitnesses = ["EngineExtensionHostServices.swift": 32, "ExtensionHostAPI.swift": 113,
+                                  "ExtensionHostServicesForwarding.swift": 113]
 
     /// Both manifests declare the target over the kernel, the kit and TOMLDecoder; ProsperApp and the rows depend on
     /// it; it is not in the umbrella and is not app-only (OQ-257). #2761: the root declares its product and the kit's

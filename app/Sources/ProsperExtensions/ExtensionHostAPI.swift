@@ -47,6 +47,11 @@ public protocol ExtensionHostServices: AnyObject, Sendable {
     // an extension can never reach a signal past a guard.
     func processKillRefusal(pid: Int32) -> String?
     func processKill(pid: Int32, force: Bool) -> String?
+    /// #3030: when `pid` started (`KillProcessSupport.startTime`), nil when it cannot be read.
+    func processStartTime(pid: Int32) -> UInt64?
+    /// #3030: as `processKill(pid:force:)`, only while `pid` is still the process that started at `expectedStart`.
+    /// Its own requirement, so a host written before it still compiles; a host that answers one answers both.
+    func processKill(pid: Int32, force: Bool, expectedStart: UInt64) -> String?
     // Outbound HTTP (trusted-extension capability; http/https only, size-capped).
     func httpRequest(method: String, url: String, headers: [String: String],
                      body: String?, timeout: TimeInterval) async -> HTTPResponse?
@@ -481,6 +486,9 @@ extension ExtensionHostServices {
     /// both to the kernel's `KillProcessSupport` (EngineExtensionHostServices, #2747).
     public func processKillRefusal(pid: Int32) -> String? { "process control unavailable" }
     public func processKill(pid: Int32, force: Bool) -> String? { "process control unavailable" }
+    public func processStartTime(pid: Int32) -> UInt64? { nil }
+    /// Never falls back to `processKill(pid:force:)`: that would drop the check the caller asked for.
+    public func processKill(pid: Int32, force: Bool, expectedStart: UInt64) -> String? { "process control unavailable" }
     public func fsExists(_ path: String) -> Bool { false }
     public func fsAttributesJSON(_ path: String) -> String { #"{"exists":false}"# }
     public func fsRead(_ path: String) -> String? { nil }
@@ -585,7 +593,7 @@ package struct ExtensionHost: Sendable {
     /// shown, sent or written; `log` and `sleep` stay too). Every other one refuses a retired call.
     package static let retiredReads: Set<String> = [
         "__h_clip_read", "__h_clip_history",
-        "__h_proc_refusal", "__h_window_frame", "__h_time", "__h_date", "__h_sleep", "__h_pref_get",
+        "__h_proc_refusal", "__h_proc_start", "__h_window_frame", "__h_time", "__h_date", "__h_sleep", "__h_pref_get",
         "__h_perms_has", "__h_json_decode", "__h_json_encode", "__h_fs_list_dirs", "__h_apps_search",
         "__h_snippets_all", "__h_snippets_get", "__h_snippets_expand", "__h_snippets_phone",
         "__h_snippets_replacements", "__h_snippets_config", "__h_snippets_collections", "__h_snippets_ignored",
@@ -809,10 +817,26 @@ package struct ExtensionHost: Sendable {
                 if let why = services.processKillRefusal(pid: pid) { rt.push(why) } else { rt.pushNil() }
                 return 1
             }
+            // #3030: the start time as decimal text. As a Lua float it would lose digits in tostring ("%.14g").
+            lua.register("__h_proc_start") { rt in
+                let pid = Int32(intArgument(rt, 1, in: pidRange) ?? 0)
+                if let start = services.processStartTime(pid: pid) { rt.push(String(start)) } else { rt.pushNil() }
+                return 1
+            }
             lua.register("__h_proc_kill") { rt in
                 let pid = Int32(intArgument(rt, 1, in: pidRange) ?? 0)
                 let force = rt.boolArgument(2) ?? false
-                if let why = services.processKill(pid: pid, force: force) { rt.push(why) } else { rt.pushNil() }
+                let why: String?
+                // #3030: a third argument that is given is a check asked for, also a nil one (start_time of a process
+                // that is gone): it is never dropped.
+                if rt.argumentCount < 3 {
+                    why = services.processKill(pid: pid, force: force)
+                } else if let start = rt.stringArgument(3).flatMap({ UInt64($0) }) {
+                    why = services.processKill(pid: pid, force: force, expectedStart: start)
+                } else {
+                    why = "not a start time"
+                }
+                if let why { rt.push(why) } else { rt.pushNil() }
                 return 1
             }
             // #1563: (timeout, max_bytes, argv...) from the host.process.run wrapper, which checked every argv entry
@@ -839,6 +863,7 @@ package struct ExtensionHost: Sendable {
                 rt.push("host.process is restricted to system extensions")
                 return 1
             }
+            lua.register("__h_proc_start") { rt in rt.pushNil(); return 1 }
             lua.register("__h_proc_kill") { rt in
                 rt.push("host.process is restricted to system extensions")
                 return 1
@@ -1468,10 +1493,11 @@ package struct ExtensionHost: Sendable {
         -- Process control. refusal(pid) -> nil when the kill is allowed, else the
         -- reason; kill(pid, force) -> nil when the signal was sent, else the reason.
         -- The rules live natively (KillProcessSupport) and kill re-checks them.
+        -- start_time(pid) -> opaque text, or nil; kill(pid, force, start) sends only while the pid still has it (#3030).
         -- run{ argv = { "/abs/path", "arg", ... }, timeout = s (<= 10), max_bytes = n (<= 1 MiB, per stream) }
         -- -> { ok, status, stdout, stderr, timed_out, truncated [, error] } (#1563, system tier). argv[1] runs
         -- directly: no shell, no PATH lookup; each argument is passed as it is.
-        process = { refusal = __h_proc_refusal, kill = __h_proc_kill, run = function(opts)
+        process = { refusal = __h_proc_refusal, start_time = __h_proc_start, kill = __h_proc_kill, run = function(opts)
             if type(opts) ~= "table" or type(opts.argv) ~= "table" then
                 error("host.process.run: argv must be a table", 2)
             end
@@ -1534,7 +1560,7 @@ package struct ExtensionHost: Sendable {
     __h_clip_read = nil; __h_clip_write = nil; __h_clip_history = nil
     __h_llm_complete = nil; __h_llm_translate = nil
     __h_shell_run = nil
-    __h_proc_refusal = nil; __h_proc_kill = nil; __h_proc_run = nil
+    __h_proc_refusal = nil; __h_proc_start = nil; __h_proc_kill = nil; __h_proc_run = nil
     __h_fallback_list = nil; __h_fallback_save = nil
     __h_fallback_mode_get = nil; __h_fallback_mode_set = nil; __h_fallback_import = nil
     __h_pref_get = nil; __h_pref_set = nil

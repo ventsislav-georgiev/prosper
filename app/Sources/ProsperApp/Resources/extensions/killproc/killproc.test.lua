@@ -174,4 +174,48 @@ run("kill 501!")
 h.eq(env.shellLog[before + 1], "ps -o comm= -p 501", "the kill path issues its targeted ps, never the cache")
 h.eq(env.kills[1].pid, "501", "and the kill goes through host.process")
 
+-- ── 13. the kill means the process that was listed (#3030) ───────────────────
+local function listed(starts)
+    host, env = newHost{ comm = { ["501"] = "/Applications/Safari.app/Contents/MacOS/Safari" } }
+    env.processStarts["501"] = starts
+    G = h.load(h.dir() .. "init.lua", host); run = G.killproc_run
+end
+
+-- not reused: the listed value reaches the kill as it was read
+listed("1790000000123457")
+run("kill ")
+run("kill 501!")
+h.eq(env.kills[1].start, "1790000000123457", "the start time passes through unchanged")
+
+-- reused between the list and the pick, however old the list is
+listed("1790000000123457")
+run("kill ")
+env.processStarts["501"] = "1790000000123458"
+env.now = env.now + 60
+h.eq(run("kill 501!"), "Refused (501): it has ended", "reused before the pick: refused")
+h.eq(env.dialogConfirm, nil, "and the new process is not asked about")
+h.eq(#env.kills, 0, "and nothing is sent")
+run("kill 501!")
+h.eq(env.kills[1].start, "1790000000123458", "the next commit means the process that is there now")
+
+-- reused while the question is up, for a listed pid and for one typed without a list
+for _, list_first in ipairs({ true, false }) do
+    listed("1790000000123457")
+    if list_first then run("kill ") end
+    host.dialog.confirm = function(o)
+        env.dialogConfirm = o
+        env.processStarts["501"] = "1790000000123458"
+        return true
+    end
+    h.eq(run("kill 501!"), "Refused (501): it has ended", "reused before the answer: refused")
+    h.eq(env.dialogConfirm ~= nil, true, "the question was shown")
+    h.eq(#env.kills, 0, "nothing is sent")
+    h.eq(#env.notifications, 0, "nothing is reported as sent")
+end
+
+-- a start time that cannot be read is never an unchecked kill
+listed(false)
+h.eq(run("kill 501!"), "Refused (501): it has ended", "no start time: refused")
+h.eq(#env.kills, 0, "no start time: nothing sent")
+
 print("✅ killproc")

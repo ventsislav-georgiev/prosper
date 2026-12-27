@@ -599,6 +599,14 @@ A background call still running when its extension is turned off, untrusted, res
 - `host.fallback.*` — fallback-search provider list/save/mode/import ([`fallback-search`](app/Sources/ProsperApp/Resources/extensions/fallback-search/) owns the settings UI; per-keystroke row building is native)
 - the coding agent and destructive file ops (trash)
 
+### Ending a process (`host.process`)
+
+System tier only (§ above).
+
+- `host.process.refusal(pid)` → `nil` when the process may be ended, else the reason as text (pid 1, Prosper itself, a protected name, no such process, another user's process).
+- `host.process.start_time(pid)` → when the process started, as text, or `nil` when it cannot be read (the process is gone, belongs to another user, or the extension is below the system tier). Treat the text as opaque: keep it and pass it back unchanged. It is text and not a number because `tostring` on a large Lua number can lose digits. From Prosper 2.213.0.
+- `host.process.kill(pid, force [, start])` → `nil` when the signal was sent (SIGTERM, or SIGKILL when `force` is true), else the reason. The rules of `refusal` are checked again. `start` is from Prosper 2.213.0: with it, the signal is sent only while `pid` is still the process that started then; otherwise the reason is `it has ended`. macOS gives the pid of an ended process to a new one, so read `start_time` when you show the process and pass it here. Leave `start` out and there is no such check, as before 2.213.0. A given value that is not a start time, `nil` included, is refused with `not a start time`. An older Prosper has no `start_time` and ignores `start`; set `min_version` if you rely on it.
+
 ### `host.process.run`
 
 Runs one program directly, with no shell. System tier only (§ above).

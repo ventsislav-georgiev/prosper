@@ -8,7 +8,8 @@ import ProsperEngineKernel
 /// accident. ProsperExtensionsForwardingTests pins that every requirement has a forward here.
 ///
 /// A type that overrides a plain call and also needs its #1550 owner form to reach that override implements the owner
-/// form too: the owner forms below go to `base`, not to the type's own plain call.
+/// form too: the owner forms below go to `base`, not to the type's own plain call. #3030: the same holds for
+/// `processKill`: a type that overrides one of the two overrides both.
 public protocol ExtensionHostServicesForwarding: ExtensionHostServices {
     var base: any ExtensionHostServices { get }
 }
@@ -24,6 +25,8 @@ extension ExtensionHostServicesForwarding {
     public func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) { await base.shellRunCapped(command) }
     public func processKillRefusal(pid: Int32) -> String? { base.processKillRefusal(pid: pid) }
     public func processKill(pid: Int32, force: Bool) -> String? { base.processKill(pid: pid, force: force) }
+    public func processStartTime(pid: Int32) -> UInt64? { base.processStartTime(pid: pid) }
+    public func processKill(pid: Int32, force: Bool, expectedStart: UInt64) -> String? { base.processKill(pid: pid, force: force, expectedStart: expectedStart) }
     public func httpRequest(method: String, url: String, headers: [String: String], body: String?, timeout: TimeInterval) async -> HTTPResponse? { await base.httpRequest(method: method, url: url, headers: headers, body: body, timeout: timeout) }
     public func focusedWindowFrame() -> WindowFrame? { base.focusedWindowFrame() }
     public func setFocusedWindowFrame(x: Double, y: Double, width: Double, height: Double) -> Bool { base.setFocusedWindowFrame(x: x, y: y, width: width, height: height) }

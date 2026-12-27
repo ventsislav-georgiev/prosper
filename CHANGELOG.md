@@ -27,6 +27,8 @@ tag from the now-released section and put it on the new top draft.
   just ended. (#3015)
 - System Stats: ending a program from the "Top processes" list now only ends the program you clicked. If it has already
   ended and macOS gave its process number to another program, Prosper says so and leaves the other one alone. (#3019)
+- Kill Process: ending a program from the list now ends only the program you saw there. If it ended in the meantime and
+  macOS gave its number to another program, Prosper says "it has ended" and leaves the other one alone. (#3030)
 
 ## v2.212.0
 

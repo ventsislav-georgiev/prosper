@@ -111,7 +111,7 @@ final class ExtensionRetiredCallTests: XCTestCase {
     /// #1242 (QA 998 R1238b-1): every host function a retired call may still make, as a literal: a function moved
     /// into ExtensionHost.retiredReads (or out of it) fails testEveryHostFunctionIsClassed until it is named here.
     private static let reads: Set<String> = [
-        "__h_clip_read", "__h_clip_history", "__h_proc_refusal", "__h_window_frame", "__h_time", "__h_date",
+        "__h_clip_read", "__h_clip_history", "__h_proc_refusal", "__h_proc_start", "__h_window_frame", "__h_time", "__h_date",
         "__h_sleep", "__h_pref_get", "__h_perms_has", "__h_json_decode", "__h_json_encode", "__h_fs_list_dirs",
         "__h_apps_search", "__h_snippets_all", "__h_snippets_get", "__h_snippets_expand", "__h_snippets_phone",
         "__h_snippets_replacements", "__h_snippets_config", "__h_snippets_collections", "__h_snippets_ignored",
@@ -149,7 +149,7 @@ final class ExtensionRetiredCallTests: XCTestCase {
     func testEveryHostFunctionIsClassed() throws {
         XCTAssertEqual(Set(ExtensionHost.retiredRefusals.keys), Set(Self.gated.keys))
         XCTAssertEqual(ExtensionHost.retiredReads, Self.reads, "the read set moved")
-        XCTAssertEqual(Self.reads.count, 46)
+        XCTAssertEqual(Self.reads.count, 47)
         XCTAssertTrue(ExtensionHost.retiredReads.isDisjoint(with: Self.gated.keys), "a function is both read and refused")
         XCTAssertTrue(Set(Self.releases).isSubset(of: Self.gated.keys), "a releasing function is not refused")
         for (privileged, trusted) in [(true, true), (false, true), (false, false)] {

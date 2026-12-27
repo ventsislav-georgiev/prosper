@@ -3,10 +3,47 @@
 // with stubbed name and owner resolvers and a spy in place of kill(2), so no test
 // ever signals a real process through them.
 
+import LuaRuntime
 import XCTest
 @testable import ProsperApp
 import ProsperEngineKernel
+import ProsperExtensions
 @testable import StatsCore
+
+/// #3030: a host with one process, 501 "Safari", under the real rules; the signal is a spy. Used by one thread at a time.
+private final class KillHost: ExtensionHostServices, @unchecked Sendable {
+    var start: UInt64?
+    var startAtAnswer: UInt64?
+    var asked = false
+    var calls: [String] = []
+    var sent: [Int32] = []
+    var result: String?
+    init(start: UInt64?) { self.start = start }
+
+    private func kill(_ pid: Int32, _ force: Bool, _ expected: UInt64?) -> String? {
+        KillProcessSupport.kill(pid: pid, force: force, expectedStart: expected, name: { $0 == 501 ? "Safari" : nil },
+                                owner: { _ in geteuid() }, own: 4242, start: { _ in self.start },
+                                send: { p, _ in self.sent.append(p); return 0 })
+    }
+    func processKillRefusal(pid: Int32) -> String? { pid == 501 ? nil : "no such process" }
+    func processStartTime(pid: Int32) -> UInt64? { pid == 501 ? start : nil }
+    func processKill(pid: Int32, force: Bool) -> String? { calls.append("\(pid) \(force)"); return kill(pid, force, nil) }
+    func processKill(pid: Int32, force: Bool, expectedStart: UInt64) -> String? {
+        calls.append("\(pid) \(force) \(expectedStart)")
+        return kill(pid, force, expectedStart)
+    }
+    func shellRunCapped(_ command: String) async -> (text: String, truncated: Bool, exit: ShellExit?) {
+        let path = "/Applications/Safari.app/Contents/MacOS/Safari"
+        return (command.hasPrefix("ps -Ao") ? "  501  12.5  524288 " + path : path, false, .exit(0))
+    }
+    func dialogConfirm(json: String) async -> Bool { asked = true; start = startAtAnswer; return true }
+}
+
+/// A host that writes nothing of its own.
+private final class KillForwarding: ExtensionHostServicesForwarding, @unchecked Sendable {
+    let base: any ExtensionHostServices
+    init(base: any ExtensionHostServices) { self.base = base }
+}
 
 final class KillProcessSupportTests: XCTestCase {
     /// Fake process table: everything else "does not exist".
@@ -295,6 +332,100 @@ final class KillProcessSupportTests: XCTestCase {
             .appendingPathComponent("../../Sources/ProsperApp/SystemStats/StatsPopupView.swift")
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(
             "if selection.isReplaced(in: snapshot.listedProcesses(module)) { selection = ProcessSelection() }"))
+    }
+
+    // MARK: host.process and the Kill Process extension (#3030)
+
+    /// The Lua call hands the start time over with every digit; without a third argument it is the call it was.
+    func testTheLuaKillPassesTheStartTimeOnAndRefusesAMalformedOne() throws {
+        let host = KillHost(start: .max)
+        let lua = try LuaRuntime()
+        try ExtensionHost(extensionID: "com.test.kill", services: host, privileged: true).install(into: lua)
+        try lua.run("""
+        function same() return tostring(host.process.kill(501, false, host.process.start_time(501))) end
+        function missing() return tostring(host.process.kill(501, true)) end
+        function bad()
+            local out = {}
+            for _, v in ipairs({ "", "abc", "-1", "1.7e+15", 1.5, "18446744073709551616", true, {} }) do
+                out[#out + 1] = host.process.kill(501, false, v) or "sent"
+            end
+            out[#out + 1] = host.process.kill(501, false, nil) or "sent"
+            return table.concat(out, ",")
+        end
+        """)
+        XCTAssertEqual(try lua.callGlobal("same"), "nil")
+        XCTAssertEqual(host.calls, ["501 false 18446744073709551615"])
+        XCTAssertEqual(try lua.callGlobal("missing"), "nil")
+        XCTAssertEqual(host.calls, ["501 false 18446744073709551615", "501 true"], "missing: the call without a check")
+        XCTAssertEqual(try lua.callGlobal("bad"), Array(repeating: "not a start time", count: 9).joined(separator: ","))
+        XCTAssertEqual(host.calls.count, 2, "a malformed start time reaches no kill")
+        XCTAssertEqual(host.sent, [501, 501])
+    }
+
+    /// Below the system tier there is no start time and no kill, with or without the new argument.
+    func testTheStartTimeNeedsTheSystemTier() throws {
+        let host = KillHost(start: 5)
+        let lua = try LuaRuntime()
+        try ExtensionHost(extensionID: "com.test.kill", services: host, privileged: false).install(into: lua)
+        try lua.run("""
+        function go() return tostring(host.process.start_time(501)) .. "|" .. host.process.kill(501, false, "5") end
+        """)
+        XCTAssertEqual(try lua.callGlobal("go"), "nil|host.process is restricted to system extensions")
+        XCTAssertEqual(host.calls, [])
+    }
+
+    /// The bundled init.lua over the real bridge and the real rules, with a fake process and a spy for the signal.
+    func testTheExtensionEndsOnlyTheProcessThatWasListed() throws {
+        let rows: [(name: String, list: Bool, atPick: UInt64?, atAnswer: UInt64?, asked: Bool, sent: Bool)] = [
+            ("not reused", true, 1_790_000_000_123_457, 1_790_000_000_123_457, true, true),
+            ("typed without a list", false, 1_790_000_000_123_457, 1_790_000_000_123_457, true, true),
+            ("reused between list and pick", true, 1_790_000_000_123_458, 1_790_000_000_123_458, false, false),
+            ("reused between pick and answer", true, 1_790_000_000_123_457, 1_790_000_000_123_458, true, false),
+            ("gone between pick and answer", true, 1_790_000_000_123_457, nil, true, false),
+        ]
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProsperApp/Resources/extensions/killproc/init.lua"), encoding: .utf8)
+        for row in rows {
+            let host = KillHost(start: 1_790_000_000_123_457)
+            host.startAtAnswer = row.atAnswer
+            let list = row.list, atPick = row.atPick
+            let done = expectation(description: row.name)
+            DispatchQueue.global().async {   // the dialog call blocks its thread
+                do {
+                    let lua = try LuaRuntime()
+                    try ExtensionHost(extensionID: "com.test.kill", services: host, privileged: true).install(into: lua)
+                    try lua.run(source)
+                    if list { _ = try lua.callGlobal("killproc_run", ["kill "]) }
+                    host.start = atPick
+                    host.result = try lua.callGlobal("killproc_run", ["kill 501!"])
+                } catch { host.result = "threw: \(error)" }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 20)
+            XCTAssertEqual(host.result, row.sent ? "Sent -TERM to Safari (pid 501)" : "Refused (501): it has ended", row.name)
+            XCTAssertEqual(host.asked, row.asked, row.name)
+            XCTAssertEqual(host.sent, row.sent ? [501] : [], row.name)
+        }
+    }
+
+    /// The engine's services and a forwarding host both keep the check: a child this row started, meant with another
+    /// start time, lives.
+    func testTheEnginesServicesCheckTheStartTime() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        defer { child.terminate(); child.waitUntilExit() }
+        let pid = child.processIdentifier
+        let engine = EngineExtensionHostServices(defaults: scratchDefaults("kill3030"))
+        for host in [engine, KillForwarding(base: engine)] as [any ExtensionHostServices] {
+            XCTAssertEqual(host.processStartTime(pid: pid), KillProcessSupport.startTime(pid))
+            XCTAssertTrue(host.processStartTime(pid: pid) != nil)
+            XCTAssertEqual(host.processKill(pid: pid, force: false, expectedStart: 1), "it has ended")
+            XCTAssertEqual(host.processKill(pid: 1, force: false, expectedStart: 1), "system pid")
+        }
+        XCTAssertTrue(child.isRunning)
     }
 
     // MARK: the kill call itself

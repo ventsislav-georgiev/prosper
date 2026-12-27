@@ -1,0 +1,46 @@
+{
+ "entry": 3030,
+ "filter": "KillProcessSupportTests",
+ "mutants": [
+  {
+   "name": "K1 the Lua kill drops the start time",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+   "old": "why = services.processKill(pid: pid, force: force, expectedStart: start)",
+   "new": "_ = start; why = services.processKill(pid: pid, force: force)",
+   "filter": "KillProcessSupportTests/testTheLuaKillPassesTheStartTimeOnAndRefusesAMalformedOne",
+   "expect": "killed"
+  },
+  {
+   "name": "K2 a malformed start time is taken as a missing one",
+   "file": "app/Sources/ProsperExtensions/ExtensionHostAPI.swift",
+   "old": "                    why = \"not a start time\"\n",
+   "new": "                    why = services.processKill(pid: pid, force: force)\n",
+   "filter": "KillProcessSupportTests/testTheLuaKillPassesTheStartTimeOnAndRefusesAMalformedOne",
+   "expect": "killed"
+  },
+  {
+   "name": "K3 the extension does not pass the start time at the kill",
+   "file": "app/Sources/ProsperApp/Resources/extensions/killproc/init.lua",
+   "old": "host.process.kill(tonumber(pid), force, start)",
+   "new": "host.process.kill(tonumber(pid), force)",
+   "filter": "KillProcessSupportTests/testTheExtensionEndsOnlyTheProcessThatWasListed",
+   "expect": "killed"
+  },
+  {
+   "name": "K4 the extension means the process of now, not the listed one",
+   "file": "app/Sources/ProsperApp/Resources/extensions/killproc/init.lua",
+   "old": "then start = p.start end",
+   "new": "then start = now end",
+   "filter": "KillProcessSupportTests/testTheExtensionEndsOnlyTheProcessThatWasListed",
+   "expect": "killed"
+  },
+  {
+   "name": "K5 the start time is read after the question",
+   "file": "app/Sources/ProsperApp/Resources/extensions/killproc/init.lua",
+   "old": "host.process.kill(tonumber(pid), force, start)",
+   "new": "host.process.kill(tonumber(pid), force, host.process.start_time(tonumber(pid)))",
+   "filter": "KillProcessSupportTests/testTheExtensionEndsOnlyTheProcessThatWasListed",
+   "expect": "killed"
+  }
+ ]
+}

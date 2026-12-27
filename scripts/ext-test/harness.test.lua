@@ -248,6 +248,9 @@ do  -- system-only functions below the system tier (privileged = false, trusted 
     h.eq(host.process.refusal(501), PROC_REFUSED, "process.refusal: the host's string")
     h.eq(n(host.process.kill(501, true)), 1, "process.kill refused: one value")
     h.eq(host.process.kill(501, false), PROC_REFUSED, "process.kill: the host's string")
+    h.eq(host.process.kill(501, false, "1700000000000001"), PROC_REFUSED, "process.kill with a start time: the same string")
+    h.eq(n(host.process.start_time(501)), 1, "process.start_time refused: one value")
+    h.eq(host.process.start_time(501), nil, "process.start_time refused: nil")
     h.eq(#env.kills, 0, "process.kill refused: nothing killed")
     h.eq(n(host.files.act("trash", "/Users/example/a.txt")), 0, "files.act refused: no value")
     h.eq(env.fileAct, nil, "files.act refused: nothing recorded")
@@ -332,6 +335,22 @@ do  -- the default (no option) is the system level: every group answers as befor
     h.eq(host.process.kill(501, true), nil, "default: process.kill sends")
     h.eq(env.kills[1].pid .. ":" .. tostring(env.kills[1].force), "501:true", "default: the kill recorded")
     h.eq(host.process.refusal(501), nil, "default: nothing to refuse")
+    -- #3030: the start time, as the host's __h_proc_start and __h_proc_kill answer
+    h.eq(env.kills[1].start, nil, "no third argument: no check")
+    local start = host.process.start_time(501)
+    h.eq(type(start), "string", "start_time is text")
+    h.eq(host.process.kill(501, false, start), nil, "the same process: sent")
+    h.eq(env.kills[2].start, start, "the start time is recorded as it was given")
+    env.processStarts["501"] = "1700000000000002"
+    h.eq(host.process.kill(501, false, start), "it has ended", "the pid was reused: refused")
+    env.processStarts["501"] = false
+    h.eq(host.process.start_time(501), nil, "a process that is gone has no start time")
+    h.eq(host.process.kill(501, false, start), "it has ended", "the process is gone: refused")
+    for _, bad in ipairs({ "", "abc", "1.7e+15", true, {} }) do
+        h.eq(host.process.kill(501, false, bad), "not a start time", "malformed: " .. tostring(bad))
+    end
+    h.eq(host.process.kill(501, false, nil), "not a start time", "a given nil is not a missing argument")
+    h.eq(#env.kills, 2, "a refused kill sends nothing")
     host.files.act("reveal", "/Users/example/a.txt")
     h.eq(env.fileAct.id .. ":" .. env.fileAct.path, "reveal:/Users/example/a.txt", "default: files.act recorded")
     host.caffeinate.prevent_idle_sleep("system", true)

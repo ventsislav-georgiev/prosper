@@ -15,7 +15,9 @@
 -- another user) live once,
 -- natively, in KillProcessSupport, reached through `host.process`:
 --   * host.process.refusal(pid) -> nil when the kill is allowed, else the reason
---   * host.process.kill(pid, force) -> nil when sent, else the reason
+--   * host.process.start_time(pid) -> when it started (opaque text), or nil
+--   * host.process.kill(pid, force, start) -> nil when sent, else the reason; it
+--     sends only while the pid is still the process that started at `start` (#3030)
 -- The native side re-checks every rule and resolves the process name from the pid
 -- itself, so nothing this file does can talk a kill past a guard. The stats popups
 -- call the same seam natively. What stays local to this file:
@@ -37,10 +39,11 @@ local function human_rss(kb)
     return string.format("%d KB", kb)
 end
 
--- One `ps` call -> { { pid, cpu, rss, comm, name }, ... } sorted by CPU desc.
+-- One `ps` call -> { { pid, cpu, rss, comm, name, start }, ... } sorted by CPU desc.
 -- Cached for CACHE_SECS: host.shell.run spawns a login shell (hundreds of ms) and
 -- ps walks every process, and the runner calls this on every settled keystroke.
--- Display only: the kill path (comm_for, host.process) never reads this cache.
+-- The kill path reads one thing from it, however old it is: `start`, which says
+-- which process the person saw under that pid (#3030).
 local CACHE_SECS = 2
 local cached_rows, cached_at
 local function processes()
@@ -55,6 +58,7 @@ local function processes()
             rows[#rows + 1] = {
                 pid = pid, cpu = tonumber(cpu) or 0, rss = tonumber(rss) or 0,
                 comm = comm, name = basename(comm),
+                start = host.process.start_time(tonumber(pid)),
             }
         end
     end
@@ -103,6 +107,14 @@ local function comm_for(pid)
     return first and trim(first) or nil
 end
 
+-- The listed process is not the one with this pid any more: say so and forget the
+-- list, or its old start time would refuse the pid's new process for ever. The next
+-- commit asks about that one, by its own name.
+local function refuse_and_relist(pid, why)
+    cached_rows = nil
+    return "Refused (" .. pid .. "): " .. why
+end
+
 local function do_kill(pid, force)
     -- Re-validate before ANY shell use — comm_for below interpolates the pid. The
     -- only caller's pattern already constrains this to digits; kept as the local
@@ -113,6 +125,16 @@ local function do_kill(pid, force)
     -- kill below re-checks anyway — this call is a courtesy, not the gate.
     local why = host.process.refusal(tonumber(pid))
     if why then return "Refused (" .. pid .. "): " .. why end
+
+    -- Which process is meant: the one listed under this pid, or, when none was
+    -- listed, the one that has it now. Read before its name and before the dialog.
+    -- A listed one that is gone is refused here in the native words, not asked about.
+    local now = host.process.start_time(tonumber(pid))
+    local start = now
+    for _, p in ipairs(cached_rows or {}) do
+        if tonumber(p.pid) == tonumber(pid) then start = p.start end
+    end
+    if not now or start ~= now then return refuse_and_relist(pid, "it has ended") end
 
     local name = basename(comm_for(pid))
     local signal = force and "-9" or "-TERM"
@@ -126,10 +148,10 @@ local function do_kill(pid, force)
     end
 
     -- No shell: the signal goes through the native seam, which runs the guards
-    -- again against the pid's CURRENT identity (it may have been recycled while
-    -- the confirm dialog was up).
-    local refused = host.process.kill(tonumber(pid), force)
-    if refused then return "Refused (" .. pid .. "): " .. refused end
+    -- again against the pid's CURRENT identity and refuses when it was recycled
+    -- while the confirm dialog was up.
+    local refused = host.process.kill(tonumber(pid), force, start)
+    if refused then return refuse_and_relist(pid, refused) end
     host.notify("Sent " .. signal, name .. " (pid " .. pid .. ")")
     return string.format("Sent %s to %s (pid %s)", signal, name, pid)
 end

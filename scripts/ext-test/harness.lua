@@ -248,6 +248,7 @@ local function swiftTrim(s)
 end
 
 local PROCESS_REFUSED = "host.process is restricted to system extensions"
+local PROCESS_START = "1700000000000001"
 
 -- Build a stub host. opts: { power, pct, shellOut, shellTruncated, shellExit, screens, date, now, frame,
 -- apps, files, fsDirs, fsExists, translateResult, agentResult, httpResponse,
@@ -311,7 +312,11 @@ function M.makeHost(opts)
         -- are NOT reimplemented here — a test states the answers it wants as
         -- { [pid string] = "reason" }; anything absent is killable. env.kills is the
         -- ordered log of signals that got through: { { pid = "501", force = false } }.
+        -- A kill given a third argument also records it as `start`.
         processRefusals = opts.processRefusals or {},
+        -- host.process.start_time: { [pid string] = "digits" }, or false for a process that is gone; anything
+        -- absent started at PROCESS_START. A test changes an entry to say that the pid was reused.
+        processStarts = opts.processStarts or {},
         kills = {},
         -- Every AppleScript source passed to host.osascript.run, in order.
         -- osaRouter(src) -> { ok=, output=, error= } lets a test fail a specific
@@ -345,6 +350,11 @@ function M.makeHost(opts)
     -- { cmd =, keep_running =, timed_out =, killed = }, so #env.shellCalls == 0 = nothing ran.
     -- The real host's `automation = privileged || trusted` (ExtensionHostAPI.swift install()).
     local function automation() return env.privileged or env.trusted end
+    local function process_start(pid)
+        local start = env.processStarts[tostring(pid)]
+        if start == nil then return PROCESS_START end
+        return start or nil
+    end
     local function shell_run(cmd, opts)
         if opts == false then opts = nil end   -- `cond and { keep_running = true }`
         if opts ~= nil then
@@ -392,18 +402,27 @@ function M.makeHost(opts)
         },
         json = { encode = encode, decode = decode },
         shell = { run = shell_run },
-        -- Below the system tier (privileged = false) both answer ONE string,
-        -- "host.process is restricted to system extensions", and nothing is killed.
+        -- Below the system tier (privileged = false) refusal and kill answer ONE string,
+        -- "host.process is restricted to system extensions", start_time nil, and nothing is killed.
         process = {
             refusal = function(pid)
                 if not env.privileged then return PROCESS_REFUSED end
                 return env.processRefusals[tostring(pid)]
             end,
-            kill = function(pid, force)
+            start_time = function(pid)
+                if not env.privileged then return nil end
+                return process_start(pid)
+            end,
+            -- A third argument that is given, also a nil one, is checked as the real host does.
+            kill = function(pid, force, ...)
                 if not env.privileged then return PROCESS_REFUSED end
+                local start = ...
+                local given = select("#", ...) > 0
+                if given and not (type(start) == "string" and start:match("^%d+$")) then return "not a start time" end
                 local why = env.processRefusals[tostring(pid)]
                 if why then return why end
-                env.kills[#env.kills + 1] = { pid = tostring(pid), force = force and true or false }
+                if given and start ~= process_start(pid) then return "it has ended" end
+                env.kills[#env.kills + 1] = { pid = tostring(pid), force = force and true or false, start = start }
                 return nil
             end,
         },
