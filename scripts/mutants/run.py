@@ -400,14 +400,21 @@ def changed_lists(files, root, since):
 # rows took 376 to 608 s); 2849, 2850, 2853, 2854 and 2856 are guesses after them.
 # 1720, 2796, 2825, 2909 and 2961 are from the nightly of 2026-12-26 (run 51934820154, shard 0), 2968 to
 # 2978 from its shard 1 (a bit above the mean row where the slow first one counts); 2982 and 2985 are guesses after 2972.
-EST_LIST, EST_MUTANT = 120, 120
-EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,
-                 1026: 140, 1071: 135, 1242: 140, 1550: 140, 1563: 140, 1564: 145, 1566: 140, 1568: 150, 1623: 170,
+# The last lines (1419 to 2966) and 1071, 1566, 1785 and 2793 are from the nightly of 2026-12-27 (run 52096073127: all three
+# shards spent their 15000 s and left 22 rows NOT RUN) and the wave before it; 2910 and 2965 are guesses after their neighbours.
+# EST_LIST: the first rows of its 21 lists that did not open a job ran about 150 s above their list's other rows, of the
+# wave before 164 (96 to 228). A job's own first build is a step of its own, outside of the budget.
+EST_LIST, EST_MUTANT = 160, 120
+EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 190, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,
+                 1026: 140, 1071: 170, 1242: 140, 1550: 140, 1563: 140, 1564: 145, 1566: 175, 1568: 150, 1623: 170,
                  1625: 145, 1630: 140, 1860: 200, 2755: 200, 2756: 180, 2759: 190, 2760: 190, 2761: 145, 2762: 200,
-                 2764: 200, 2793: 290, 2795: 230, 2796: 240, 2820: 230, 2823: 170, 2825: 200, 2826: 215, 2835: 320,
+                 2764: 200, 2793: 320, 2795: 230, 2796: 240, 2820: 230, 2823: 170, 2825: 200, 2826: 215, 2835: 320,
                  2839: 300, 2849: 230, 2850: 230, 2853: 230, 2854: 230, 2856: 230,
                  1720: 185, 2909: 180, 2961: 260, 2968: 170, 2971: 335, 2972: 240, 2973: 150, 2975: 275, 2976: 270,
-                 2978: 245, 2982: 240, 2985: 240}
+                 2978: 245, 2982: 240, 2985: 240,
+                 1419: 150, 1538: 175, 1601: 185, 1615: 195, 1622: 200, 1629: 175, 1636: 185, 2857: 395, 2858: 415,
+                 2859: 395, 2863: 135, 2869: 160, 2205: 140, 2457: 155, 2709: 140, 2751: 190, 2966: 265,
+                 2910: 180, 2965: 200}
 
 
 # Days in which the nightly's rotation passes every list once (#2987). At 7 a day's slice had grown to over three times what

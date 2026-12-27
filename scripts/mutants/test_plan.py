@@ -19,8 +19,17 @@ def setUpModule():
     os.environ.pop("GITHUB_STEP_SUMMARY", None)  # made-up plans do not belong in the CI job's summary
 
 
+def pin_estimates(test):
+    """The made-up budgets are worked out at these; RealRotation uses the real ones."""
+    for name in ("EST_LIST", "EST_MUTANT"):
+        pinned = unittest.mock.patch.object(run, name, 120)
+        pinned.start()
+        test.addCleanup(pinned.stop)
+
+
 class SincePlan(unittest.TestCase):
     def setUp(self):
+        pin_estimates(self)
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("MUT_SCRATCH"))
         self.r = self.tmp.name
         for rel, body in {
@@ -254,6 +263,7 @@ class Budget(unittest.TestCase):
     """#1884: a spent --budget starts no baseline; plan sizes the matrix by estimated time."""
 
     def setUp(self):
+        pin_estimates(self)
         self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get("MUT_SCRATCH"))
         self.calls = []
         self.real = run.swift
