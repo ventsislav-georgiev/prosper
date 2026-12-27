@@ -11,15 +11,6 @@ import SMCKit
 // restart (LidHelperCore.graceCheck); resident memory is a few hundred KB and it
 // exits entirely when no client is connected and no grace runs.
 
-// Code-signing requirement the connecting client MUST satisfy before this root
-// daemon will touch a system power setting. Pins to Prosper's bundle id + Team
-// (Developer ID anchor) so no other local process can ask root to disable sleep.
-// A self-signed / ad-hoc dev build does NOT satisfy `anchor apple generic`, so
-// the feature is simply inert there — acceptable: it is a release-only path.
-private let clientRequirement =
-    "identifier \"eu.illegible.prosper\" and anchor apple generic and "
-    + "certificate leaf[subject.OU] = \"V5XV3994L8\""
-
 // Idle window: launchd relaunches us on the next message, so exiting frees ALL
 // memory at zero cost. 10s is long enough to coalesce a quick toggle-off/on.
 private let idleExitSeconds = 10
@@ -81,9 +72,10 @@ final class Helper: NSObject, ProsperHelperProtocol, NSXPCListenerDelegate, @unc
     // translates XPC calls into core calls and does the SMC writes the core asks for.
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection conn: NSXPCConnection) -> Bool {
-        // The OS invalidates the connection automatically if the peer fails this
+        // The listener has refused strangers already (guardListener, below). Checked again on
+        // every message: the OS invalidates the connection if the peer fails this
         // requirement, so an impostor never reaches setLidSleepDisabled.
-        conn.setCodeSigningRequirement(clientRequirement)
+        conn.setCodeSigningRequirement(HelperClientRule.requirement)
         conn.exportedInterface = NSXPCInterface(with: ProsperHelperProtocol.self)
         conn.exportedObject = self
         // Capture the connection IDENTITY (a value type — no retain cycle on conn's
@@ -500,6 +492,9 @@ extension SMCFanController: FanHardware {
 let delegate = Helper()
 let listener = NSXPCListener(machServiceName: helperMachServiceName)
 listener.delegate = delegate
+// #3047: before resume. A peer that is not Prosper never reaches the delegate, so it is
+// not counted as a client and does not cancel the idle exit.
+HelperClientRule.guardListener(listener)
 // Settle a `disablesleep` left at 1 by a prior daemon (LidHelperCore's grace), THEN
 // arm the idle exit, both BEFORE accepting connections: a daemon launchd spun up for
 // a handshake that never completes still exits instead of lingering, and the

@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# The entitlements of every program nested in Prosper.app (#3047): one table, the pass that signs by it and the check
+# that fails the bundle when a program differs from it. bundle.sh runs both; the check also runs alone on any folder.
+#
+#   nested-entitlements.sh sign  <app> <codesign flags...>   sign each nested program again with its own row
+#   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row, verify the seal
+#   nested-entitlements.sh check-plain <app>                 the same for a build signed without any entitlements
+#
+# Self-test: python3 -I -B scripts/ci/nested_entitlements_test.py
+set -euo pipefail
+
+JIT=com.apple.security.cs.allow-jit
+
+# <Mach-O inside the app>|<what codesign signs: the file or its bundle>|<entitlements, space separated, sorted by key>
+# The order is the signing order: a program stands before the bundle that holds it.
+# "Answers": the process macOS holds responsible for its privacy questions (TCC). Nothing here disclaims it, so a child
+# Prosper starts is answered for by Prosper, and a program launchd starts answers for itself.
+# Give a program a right only with the reason in its row.
+table() {
+  cat <<TABLE
+# Root daemon: pmset, IOKit power and SMC, XPC. No JIT, no Apple Events, no EventKit, no audio. Answers: itself (launchd).
+Contents/MacOS/ProsperHelper|Contents/MacOS/ProsperHelper|
+# Holds a socket and checks a signature (Darwin, Security); runs nothing. Answers: Prosper.
+Contents/MacOS/CCPoolKeeper|Contents/MacOS/CCPoolKeeper|
+# XPC broker, Foundation only; runs nothing. Answers: itself (launchd agent).
+Contents/MacOS/ProsperExtensionBroker|Contents/MacOS/ProsperExtensionBroker|
+# C, libSystem and libutil only. It never had any: --deep does not sign what lies in Resources, bundle.sh signs dch on
+# its own, without entitlements. Answers: Prosper while it runs; after that not measured.
+Contents/Resources/dch|Contents/Resources/dch|
+# JavaScriptCore needs JIT. Upstream's own build has no Apple Events, microphone or calendars either. Answers: Prosper.
+Contents/Helpers/bun|Contents/Helpers/bun|$JIT
+# Upstream signs it with JIT and none of the other three. Answers: Prosper.
+Contents/Helpers/codex|Contents/Helpers/codex|$JIT
+# Sparkle ships none of the four. Upstream's Autoupdate carries com.apple.application-identifier in its ad hoc signature;
+# our build never kept it, and it stays out: like keychain-access-groups it needs a profile a bare program cannot hold.
+# Answers: itself (launchd starts the XPC services and the installer).
+Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate|Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate|
+Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater|Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app|
+Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader|Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc|
+Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS/Installer|Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc|
+# Libraries: macOS reads entitlements from a program, never from a library it loads.
+Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle|Contents/Frameworks/Sparkle.framework|
+Contents/Frameworks/llama.framework/Versions/A/llama|Contents/Frameworks/llama.framework|
+TABLE
+}
+rows() { table | grep -v '^#'; }
+
+# The app's own program is not nested: bundle.sh signs it with the app.
+MAIN=Contents/MacOS/ProsperApp
+
+sign_nested() {
+  local app="$1" file target ents key plist
+  shift
+  plist="$(mktemp -t prosper-nested-ent)"
+  while IFS='|' read -r file target ents; do
+    [[ -f "$app/$file" ]] || continue
+    if [[ -z "$ents" ]]; then
+      codesign "$@" --preserve-metadata=identifier "$app/$target"
+    else
+      {
+        printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n'
+        for key in $ents; do printf '\t<key>%s</key>\n\t<true/>\n' "$key"; done
+        printf '</dict>\n</plist>\n'
+      } > "$plist"
+      codesign "$@" --preserve-metadata=identifier --entitlements "$plist" "$app/$target"
+    fi
+  done < <(rows)
+  rm -f "$plist"
+}
+
+# Every Mach-O file below the folder, by its first four bytes, relative to it. Links are not followed.
+machos() {
+  /usr/bin/perl -MFile::Find -e '
+    my $root = shift;
+    find({ no_chdir => 1, wanted => sub {
+      return if -l $_ || !-f _;
+      open(my $f, "<:raw", $_) or die "cannot read $_: $!\n";
+      my $n = read($f, my $b, 4);
+      print substr($_, length($root) + 1), "\n"
+        if $n && $n == 4 && unpack("H*", $b) =~ /^(cafebabe|cafebabf|cffaedfe|cefaedfe|feedfacf|feedface)$/;
+    } }, $root);' "$1" | LC_ALL=C sort
+}
+
+# The entitlements a file is signed with: sorted keys on one line; a value other than true is shown, so it never matches.
+entitlements_of() {
+  local xml
+  xml="$(codesign -d --entitlements - --xml "$1" 2>/dev/null)" || return 1
+  [[ -n "$xml" ]] || return 0
+  xml="$(plutil -convert xml1 -o - - <<< "$xml")" || return 1
+  /usr/bin/perl -0777 -ne '
+    my @k;
+    while (m{<key>(.*?)</key>\s*(<[^>]*>)}gs) { push @k, $2 eq "<true/>" ? $1 : "$1=$2" }
+    print join(" ", sort @k);' <<< "$xml"
+}
+
+check_nested() {
+  local app="$1" plain="$2" list file row want got bad=0 seen=0
+  list="$(machos "$app")" || { echo "error: cannot list the programs in $app" >&2; return 1; }
+  while IFS= read -r file; do
+    [[ -n "$file" && "$file" != "$MAIN" ]] || continue
+    seen=$((seen + 1))
+    row="$(rows | awk -F'|' -v f="$file" '$1 == f')"
+    if [[ -z "$row" ]]; then
+      echo "error: $file is not in the table of scripts/nested-entitlements.sh: add it with the entitlements it needs and why." >&2
+      bad=1; continue
+    fi
+    want="${row##*|}"
+    [[ "$plain" == 0 ]] || want=""
+    if ! got="$(entitlements_of "$app/$file")"; then
+      echo "error: $file is not signed, or its entitlements cannot be read." >&2
+      bad=1; continue
+    fi
+    if [[ "$got" != "$want" ]]; then
+      echo "error: $file carries entitlements [$got], the table says [$want]." >&2
+      bad=1
+    fi
+  done <<< "$list"
+  if [[ "$seen" == 0 ]]; then
+    echo "error: no nested program found in $app" >&2
+    bad=1
+  fi
+  if ! codesign --verify --deep --strict "$app"; then
+    echo "error: the signature of $app does not verify." >&2
+    bad=1
+  fi
+  [[ "$bad" == 0 ]] || return 1
+  if [[ "$plain" == 0 ]]; then
+    echo "Entitlements: $seen nested programs carry what the table says."
+  else
+    echo "Entitlements: $seen nested programs, all in the table, carry none."
+  fi
+}
+
+usage() { echo "usage: nested-entitlements.sh sign <app> <codesign flags...> | check <app> | check-plain <app>" >&2; exit 2; }
+[[ $# -ge 2 && -d "$2" ]] || usage
+APP="${2%/}"
+case "$1" in
+  sign) shift 2; [[ $# -gt 0 ]] || usage; sign_nested "$APP" "$@" ;;
+  check) check_nested "$APP" 0 ;;
+  check-plain) check_nested "$APP" 1 ;;
+  *) usage ;;
+esac

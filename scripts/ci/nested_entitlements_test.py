@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Self-test for nested-entitlements.sh (#3047): python3 -I -B scripts/ci/nested_entitlements_test.py
+
+Builds a made-up Prosper.app from one tiny C program in the system temp dir and signs it ad hoc (no keychain, no
+certificate, no timestamp). Nothing in it is ever started. macOS only: it needs cc and codesign.
+"""
+
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT = os.path.join(SCRIPTS, "nested-entitlements.sh")
+AUDIO = "com.apple.security.device.audio-input"
+CALENDARS = "com.apple.security.personal-information.calendars"
+EVENTS = "com.apple.security.automation.apple-events"
+JIT = "com.apple.security.cs.allow-jit"
+FOUR = {JIT, EVENTS, CALENDARS, AUDIO}
+SPARKLE = "Contents/Frameworks/Sparkle.framework"
+LLAMA = "Contents/Frameworks/llama.framework"
+HELPER = "Contents/MacOS/ProsperHelper"
+BROKER = "Contents/MacOS/ProsperExtensionBroker"
+AUTOUPDATE = SPARKLE + "/Versions/B/Autoupdate"
+UPDATER = SPARKLE + "/Versions/B/Updater.app"
+XPC = SPARKLE + "/Versions/B/XPCServices"
+
+# What each program must end up with, written out here a second time on purpose: a change of the table is a decision.
+WANT = {
+    HELPER: set(),
+    "Contents/MacOS/CCPoolKeeper": set(),
+    BROKER: set(),
+    "Contents/Resources/dch": set(),
+    "Contents/Helpers/bun": {JIT},
+    "Contents/Helpers/codex": {JIT},
+    AUTOUPDATE: set(),
+    UPDATER + "/Contents/MacOS/Updater": set(),
+    XPC + "/Downloader.xpc/Contents/MacOS/Downloader": set(),
+    XPC + "/Installer.xpc/Contents/MacOS/Installer": set(),
+    SPARKLE + "/Versions/B/Sparkle": set(),
+    LLAMA + "/Versions/A/llama": set(),
+}
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def codesign(*args):
+    r = run("/usr/bin/codesign", *args)
+    if r.returncode:
+        raise AssertionError(f"codesign {args}: {r.stderr}")
+    return r
+
+
+def info(path, name, identifier, kind):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        plistlib.dump({"CFBundleExecutable": name, "CFBundleIdentifier": identifier, "CFBundlePackageType": kind,
+                       "CFBundleName": name, "CFBundleVersion": "1"}, f)
+
+
+class NestedEntitlementsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.root = cls._tmp.name
+        src = os.path.join(cls.root, "t.c")
+        with open(src, "w") as f:
+            f.write("int main(void) { return 0; }\nint lib(void) { return 1; }\n")
+        cls.exe, cls.lib = os.path.join(cls.root, "exe"), os.path.join(cls.root, "lib")
+        for args in ([src, "-o", cls.exe], ["-dynamiclib", src, "-o", cls.lib]):
+            subprocess.run(["/usr/bin/cc", *args], check=True, capture_output=True)
+        cls.ent = os.path.join(cls.root, "four.plist")
+        with open(cls.ent, "wb") as f:
+            plistlib.dump({k: True for k in FOUR}, f)
+        # As bundle.sh leaves the app after its --deep pass: every nested program carries the four.
+        cls.deep = os.path.join(cls.root, "deep", "Prosper.app")
+        cls.build(cls.deep)
+        codesign("--force", "--sign", "-", os.path.join(cls.deep, "Contents/Resources/dch"))
+        codesign("--force", "--sign", "-", "--identifier", "eu.illegible.prosper.extensions",
+                 os.path.join(cls.deep, BROKER))
+        codesign("--force", "--sign", "-", "--options", "runtime", "--deep", "--preserve-metadata=identifier",
+                 "--entitlements", cls.ent, cls.deep)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    @classmethod
+    def build(cls, app):
+        info(app + "/Contents/Info.plist", "ProsperApp", "eu.illegible.prosper", "APPL")
+        for rel in ["Contents/MacOS/ProsperApp", *WANT]:
+            os.makedirs(os.path.dirname(os.path.join(app, rel)), exist_ok=True)
+            library = rel.endswith(("/Sparkle", "/llama"))
+            shutil.copy(cls.lib if library else cls.exe, os.path.join(app, rel))
+        with open(app + "/Contents/Helpers/plugin-host.js", "w") as f:
+            f.write("// not a program\n")
+        for bundle, name, kind in [(UPDATER, "Updater", "APPL"), (XPC + "/Downloader.xpc", "Downloader", "XPC!"),
+                                   (XPC + "/Installer.xpc", "Installer", "XPC!")]:
+            info(f"{app}/{bundle}/Contents/Info.plist", name, "org.example." + name, kind)
+        for fw, version, name, links in [(SPARKLE, "B", "Sparkle", ["Autoupdate", "Updater.app", "XPCServices"]),
+                                         (LLAMA, "A", "llama", [])]:
+            info(f"{app}/{fw}/Versions/{version}/Resources/Info.plist", name, "org.example." + name, "FMWK")
+            os.symlink(version, f"{app}/{fw}/Versions/Current")
+            for link in [name, "Resources", *links]:
+                os.symlink("Versions/Current/" + link, f"{app}/{fw}/{link}")
+
+    def setUp(self):
+        self.app = os.path.join(self.root, self._testMethodName, "Prosper.app")
+        # ditto keeps extended attributes: the signature of plugin-host.js, a script, lies in them.
+        subprocess.run(["/usr/bin/ditto", self.deep, self.app], check=True)
+
+    def tearDown(self):
+        shutil.rmtree(os.path.dirname(self.app))
+
+    def path(self, rel):
+        return os.path.join(self.app, rel)
+
+    def rights(self, rel):
+        out = subprocess.run(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", self.path(rel)],
+                             capture_output=True, check=True).stdout
+        return set(plistlib.loads(out)) if out else set()
+
+    def described(self, rel):
+        return codesign("-dv", self.path(rel)).stderr
+
+    def seal(self):
+        codesign("--force", "--sign", "-", "--options", "runtime", "--entitlements", self.ent, self.app)
+
+    def sign(self):
+        """What bundle.sh does after its --deep pass."""
+        r = run("/bin/bash", SCRIPT, "sign", self.app, "--force", "--sign", "-", "--options", "runtime")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.seal()
+
+    def check(self, mode="check"):
+        return run("/bin/bash", SCRIPT, mode, self.app)
+
+    def resign(self, rel, keys, *flags):
+        plist = os.path.join(os.path.dirname(self.app), "e.plist")
+        with open(plist, "wb") as f:
+            plistlib.dump(keys, f)
+        codesign("--force", "--sign", "-", *flags, "--entitlements", plist, self.path(rel))
+
+    def test_the_deep_pass_alone_gives_the_four_and_fails_the_check(self):
+        self.assertEqual(self.rights(HELPER), FOUR)
+        self.assertEqual(self.rights(AUTOUPDATE), FOUR)
+        # dch lies in Resources, where --deep does not go: it never had them.
+        self.assertEqual(self.rights("Contents/Resources/dch"), set())
+        r = self.check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"error: {HELPER} carries entitlements [", r.stderr)
+
+    def test_after_the_pass_each_program_has_its_own_and_the_app_verifies(self):
+        self.sign()
+        self.assertEqual({rel: self.rights(rel) for rel in WANT}, WANT)
+        self.assertEqual(self.rights("Contents/MacOS/ProsperApp"), FOUR)
+        codesign("--verify", "--deep", "--strict", self.app)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{len(WANT)} nested programs", r.stdout)
+
+    def test_the_pass_keeps_identifiers_and_the_hardened_runtime(self):
+        before = {rel: re.search(r"^Identifier=(.*)$", self.described(rel), re.M).group(1) for rel in WANT}
+        self.assertEqual(before[BROKER], "eu.illegible.prosper.extensions")
+        self.sign()
+        for rel, identifier in before.items():
+            text = self.described(rel)
+            self.assertIn(f"Identifier={identifier}\n", text, rel)
+            self.assertRegex(text, r"flags=\S*runtime", rel)
+
+    def test_a_missing_optional_program_is_no_error(self):
+        for name in ["bun", "codex"]:
+            os.remove(self.path("Contents/Helpers/" + name))
+        self.sign()
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_signature_that_fails_stops_the_pass(self):
+        r = run("/bin/bash", SCRIPT, "sign", self.app, "--force", "--sign", "No Such Identity 3047")
+        self.assertNotEqual(r.returncode, 0)
+
+    def assertRed(self, *parts, mode="check"):
+        r = self.check(mode)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        for part in parts:
+            self.assertIn(part, r.stderr)
+
+    def test_an_extra_right_is_red(self):
+        self.sign()
+        self.resign(HELPER, {JIT: True})
+        self.seal()
+        self.assertRed(f"error: {HELPER} carries entitlements [{JIT}], the table says [].")
+
+    def test_a_keychain_group_on_the_updater_is_red(self):
+        self.sign()
+        self.resign(AUTOUPDATE, {"keychain-access-groups": ["TEAM.example"]})
+        codesign("--force", "--sign", "-", self.path(SPARKLE))
+        self.seal()
+        self.assertRed(f"error: {AUTOUPDATE} carries entitlements [keychain-access-groups=<array>]")
+
+    def test_a_missing_right_is_red(self):
+        self.sign()
+        self.resign("Contents/Helpers/bun", {})
+        self.seal()
+        self.assertRed(f"error: Contents/Helpers/bun carries entitlements [], the table says [{JIT}].")
+
+    def test_a_right_set_to_false_is_red(self):
+        self.sign()
+        self.resign("Contents/Helpers/bun", {JIT: False})
+        self.seal()
+        self.assertRed(f"{JIT}=<false/>")
+
+    def test_an_unknown_program_is_red(self):
+        self.sign()
+        shutil.copy(self.exe, self.path("Contents/MacOS/NewHelper"))
+        codesign("--force", "--sign", "-", self.path("Contents/MacOS/NewHelper"))
+        self.seal()
+        self.assertRed("error: Contents/MacOS/NewHelper is not in the table")
+
+    def test_an_unsigned_program_is_red(self):
+        self.sign()
+        codesign("--remove-signature", self.path("Contents/Resources/dch"))
+        self.seal()
+        self.assertRed("error: Contents/Resources/dch is not signed")
+
+    def test_a_seal_older_than_its_programs_is_red(self):
+        self.sign()
+        codesign("--force", "--sign", "-", "--identifier", "other", self.path(HELPER))
+        self.assertRed("does not verify")
+
+    def test_a_folder_without_programs_is_red(self):
+        shutil.rmtree(self.path("Contents"))
+        self.assertRed("no nested program found")
+
+    def test_a_plain_build_carries_none(self):
+        self.assertRed(f"error: {HELPER} carries entitlements [", mode="check-plain")
+        codesign("--force", "--deep", "--preserve-metadata=identifier", "--sign", "-", self.app)
+        r = self.check("check-plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_bundle_sh_signs_seals_and_checks_in_order(self):
+        with open(os.path.join(SCRIPTS, "bundle.sh"), encoding="utf-8") as f:
+            text = f.read()
+        notarized, plain = text[text.index('BASE_ENT="$(mktemp'):].split("\nelse\n  # --- Self-signed", 1)
+        order = ['--deep --preserve-metadata=identifier --entitlements "$BASE_ENT" "$APP"',
+                 'nested-entitlements.sh" sign "$APP" "${SIGN_FLAGS[@]}"',
+                 'codesign "${SIGN_FLAGS[@]}" --entitlements "$BASE_ENT" "$APP"',
+                 'if [[ -f "$PROFILE_SRC" ]]; then',
+                 '--entitlements "$APP_ENT" "$APP"',
+                 '\n  bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"\n']
+        at = [notarized.find(s) for s in order]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at))
+        self.assertIn('\n  bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"\n', plain)
+
+
+if __name__ == "__main__":
+    unittest.main()

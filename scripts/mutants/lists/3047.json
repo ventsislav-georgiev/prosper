@@ -1,0 +1,38 @@
+{
+ "entry": 3047,
+ "filter": "HelperClientRuleTests",
+ "mutants": [
+  {
+   "name": "listener_rule_not_set",
+   "file": "app/Sources/ProsperHelperProtocol/HelperClientRule.swift",
+   "old": "        listener.setConnectionCodeSigningRequirement(requirement)\n",
+   "new": "        _ = listener\n",
+   "filter": "HelperClientRuleTests/testAStrangerIsRefusedBeforeItCounts",
+   "expect": "killed"
+  },
+  {
+   "name": "requirement_malformed",
+   "file": "app/Sources/ProsperHelperProtocol/HelperClientRule.swift",
+   "old": "and anchor apple generic and \"\n",
+   "new": "and anchor apple generic and and \"\n",
+   "filter": "HelperClientRuleTests/testTheRequirementCompilesAndIsTheOneInstalledHelpersAsk",
+   "expect": "killed"
+  },
+  {
+   "name": "helper_does_not_guard_its_listener",
+   "file": "app/Sources/ProsperHelper/main.swift",
+   "old": "\nHelperClientRule.guardListener(listener)\n",
+   "new": "\n",
+   "filter": "HelperClientRuleTests/testTheHelperGuardsTheListenerAndEachConnection",
+   "expect": "killed"
+  },
+  {
+   "name": "connection_check_dropped",
+   "file": "app/Sources/ProsperHelper/main.swift",
+   "old": "        conn.setCodeSigningRequirement(HelperClientRule.requirement)\n",
+   "new": "",
+   "filter": "HelperClientRuleTests/testTheHelperGuardsTheListenerAndEachConnection",
+   "expect": "killed"
+  }
+ ]
+}

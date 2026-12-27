@@ -33,6 +33,8 @@ tag from the now-released section and put it on the new top draft.
   CPU, memory, disk use and user. Click a column to sort by it; your selection and place in the list stay put while the
   numbers change. Turn it on in Settings › Extensions, then open it from the command runner or with a shortcut you
   record. (#3021, #3022)
+- The background helper that keeps your Mac awake with the lid closed now turns other apps away before they connect, and
+  the helper programs inside Prosper no longer carry permissions they do not use. (#3047)
 
 ## v2.212.0
 

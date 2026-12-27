@@ -471,6 +471,15 @@ PLIST
     echo "warn: codesign failed — bundle is not validly signed. codesign output:" >&2
     sed 's/^/  codesign(deep): /' /tmp/prosper-cs.log >&2
   fi
+  # #3047: the pass above gave the nested programs the app's four entitlements, the root helper too. Sign each one
+  # again with only its own (the table in nested-entitlements.sh), inside out, then seal the app again WITHOUT --deep:
+  # the seal covers the nested signatures, so it comes after them, with or without a profile.
+  if ! bash "$ROOT/scripts/nested-entitlements.sh" sign "$APP" "${SIGN_FLAGS[@]}" >/tmp/prosper-cs-nested.log 2>&1 ||
+     ! codesign "${SIGN_FLAGS[@]}" --entitlements "$BASE_ENT" "$APP" >>/tmp/prosper-cs-nested.log 2>&1; then
+    echo "error: signing the nested programs again failed. codesign output:" >&2
+    sed 's/^/  codesign(nested): /' /tmp/prosper-cs-nested.log >&2
+    exit 1
+  fi
   rm -f "$BASE_ENT"
 
   if [[ -f "$PROFILE_SRC" ]]; then
@@ -492,6 +501,8 @@ PLIST
   else
     echo "Entitlements: hardened runtime only (no scripts/embedded.provisionprofile — iCloud-Keychain sync stays on the device key)."
   fi
+  # Fails the bundle when a nested program carries other entitlements than its row, or has no row.
+  bash "$ROOT/scripts/nested-entitlements.sh" check "$APP"
   echo "Signed for notarization. Next: scripts/notarize.sh   (submits + staples)."
 else
   # --- Self-signed / ad-hoc path (unchanged) ----------------------------------
@@ -502,6 +513,8 @@ else
   # after every update (per-build cdhash partition list).
   codesign --force --deep --preserve-metadata=identifier --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || \
     echo "warn: codesign failed; permissions may not persist across rebuilds." >&2
+  # No entitlements here, but a nested program without a row in the table fails now, not in the release.
+  bash "$ROOT/scripts/nested-entitlements.sh" check-plain "$APP"
 fi
 
 echo "Bundled: $APP"
