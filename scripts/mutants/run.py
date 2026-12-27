@@ -402,7 +402,7 @@ def changed_lists(files, root, since):
 # 2978 from its shard 1 (a bit above the mean row where the slow first one counts); 2982 and 2985 are guesses after 2972.
 # The last lines (1419 to 2966) and 1071, 1566, 1785 and 2793 are from the nightly of 2026-12-27 (run 52096073127: all three
 # shards spent their 15000 s and left 22 rows NOT RUN) and the wave before it; 2910 and 2965 are guesses after their neighbours.
-# EST_LIST: the first rows of its 21 lists that did not open a job ran about 150 s above their list's other rows, of the
+# EST_LIST: the first rows of its 21 lists that did not open a job ran about 160 s above their list's other rows, of the
 # wave before 164 (96 to 228). A job's own first build is a step of its own, outside of the budget.
 EST_LIST, EST_MUTANT = 160, 120
 EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 190, 1544: 140, 896: 125, 1570: 140, 1247: 210, 1997: 860, 1959: 750,

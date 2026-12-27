@@ -331,6 +331,18 @@ final class ProgramReaderTests: XCTestCase {
         XCTAssertTrue(ProgramReader.user(ofFile: nil, person: 501) == nil)
     }
 
+    /// #3085: the file's own owner is asked for, not only worked out: with the setuid bit it is not the person who starts it.
+    func testASetuidFileIsReadAsItsOwners() async throws {
+        let file = tempDir().appendingPathComponent("practice")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: file)
+        let other = ProgramReader(ourTeam: nil, person: getuid() + 1) { _ in [] }   // someone else than the file's owner
+        for (mode, user) in [(mode_t(0o755), getuid() + 1), (0o4755, getuid())] {
+            XCTAssertEqual(chmod(file.path, mode), 0)
+            let facts = await other.facts(file: file, session: .none)
+            XCTAssertEqual(facts.user, user, String(mode, radix: 8))
+        }
+    }
+
     // MARK: the pieces a real maker's signature would be needed for
 
     func testWhatASignatureCheckMeans() {
