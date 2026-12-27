@@ -442,23 +442,27 @@ struct CleanupProof: Sendable {
     /// #2977: the dates of our own changes, out of the log. A log that cannot be read has none, nor has a test process.
     var ours: @Sendable (_ now: Date) -> CleanupOurs = { CleanupRecord.standard.read().ours(now: $0) }
 
-    /// Everything the start folders lead to, asked about once.
-    func look(_ starts: [String]) async -> CleanupLooked {
-        let found = await finder.find(starts)
-        let used = await sessions(found.items)
-        let verdicts = await prove(found.items, used)
+    /// Everything the start folders lead to, asked about once. Nobody acts on this answer, only on that of `again`, so dch,
+    /// which can be slow, is asked beside the programs and the files (#3081). `tell` hears what it is doing.
+    func look(_ starts: [String], tell: @escaping CleanupProgress.Tell = { _ in }) async -> CleanupLooked {
+        let found = await finder.find(starts, tell: tell), items = found.items
+        let steps = CleanupSteps(of: items.filter(\.keptSoFar.isEmpty).count, tell)
+        async let used = sessions(items, steps)
+        let seen = await see(items, atOnce: finder.atOnce, steps)
+        let verdicts = Self.verdicts(seen, await used)
         return CleanupLooked(verdicts: verdicts, skipped: found.skipped, stopped: found.stopped || Task.isCancelled)
     }
 
     /// One item, anew. `starts`: the folders of the sessions as they are now, those that led to the item among them. The
-    /// slow question comes first, so the answers of git, of the programs and of the files are the fresh ones (plan C6).
+    /// slow question comes first, so the answers of git, of the programs and of the files are the fresh ones (plan C6):
+    /// nothing runs beside it here.
     func again(_ shown: CleanupVerdict, starts: [String]) async -> CleanupAgain {
         let path = shown.item.path
         let used = await sessions([shown.item])
         let found = await finder.find(starts, only: path)
         guard !found.stopped, !Task.isCancelled else { return .kept([.stopped]) }
         guard let item = found.items.first(where: { $0.path.utf8.elementsEqual(path.utf8) }) else { return .kept([.notFound]) }
-        let verdict = await prove([item], used).first
+        let verdict = Self.verdicts(await see([item], atOnce: 1), used).first
         guard let verdict, !Task.isCancelled else { return .kept([.stopped]) }
         guard verdict.offered else { return .kept(verdict.why) }
         let changes = verdict.changes(since: shown)
@@ -472,27 +476,48 @@ struct CleanupProof: Sendable {
         return CleanupFinder.holder((item.path as NSString).deletingLastPathComponent).map { [item.path, $0] }
     }
 
-    private func sessions(_ items: [CleanupItem]) async -> [String: CleanupUse.Answer] {
-        await dch.ask(items.filter(\.keptSoFar.isEmpty).flatMap { Self.folders(of: $0) ?? [] }, now: now)
+    private func sessions(_ items: [CleanupItem], _ steps: CleanupSteps? = nil) async -> [String: CleanupUse.Answer] {
+        let used = await dch.ask(items.filter(\.keptSoFar.isEmpty).flatMap { Self.folders(of: $0) ?? [] }, now: now)
+        steps?.sessionsKnown()
+        return used
     }
 
-    private func prove(_ items: [CleanupItem], _ used: [String: CleanupUse.Answer]) async -> [CleanupVerdict] {
-        let clear = items.filter(\.keptSoFar.isEmpty).map(\.path)
-        let opened = clear.isEmpty || Task.isCancelled ? CleanupOpened() : await open.look(for: clear)
+    /// Every source but dch, for one item.
+    private struct Seen: Sendable {
+        let judged: CleanupJudged, open: CleanupOpen, quiet: CleanupQuiet, lost: CleanupLost, passedOver: Int
+    }
+
+    /// The programs first, then the items, each with git and then its walk; the answers in the order of `items`.
+    private func see(_ items: [CleanupItem], atOnce: Int, _ steps: CleanupSteps? = nil) async -> [Seen] {
+        let clear = items.filter(\.keptSoFar.isEmpty)
+        let opened = clear.isEmpty || Task.isCancelled ? CleanupOpened() : await open.look(for: clear.map(\.path))
+        steps?.programsSeen()
         let ours = clear.isEmpty ? CleanupOurs() : self.ours(now())   // read once for all of them
-        var all: [CleanupVerdict] = []
+        let see: @Sendable (CleanupItem) async -> Seen = { item in
+            let lost = await self.lost(item)
+            let judged = await CleanupFinder.judge(item, ours: ours)   // the walk, so the last change is the last thing read
+            return Seen(judged: judged, open: opened.answers[item.path] ?? .cannotTell("no answer about open files"),
+                        quiet: CleanupQuiet.of(judged.measure, now: now()), lost: lost, passedOver: opened.passedOver)
+        }
+        var measured = await CleanupFew.each(clear, atOnce: atOnce, done: { steps?.measured($0) }, see)[...]
+        var all: [Seen] = []
         for item in items {
-            let asked = item.keptSoFar.isEmpty ? Self.folders(of: item) ?? [] : []
+            // One that is kept already takes no git and no walk.
+            if item.keptSoFar.isEmpty { if let one = measured.popFirst() { all.append(one) } } else { all.append(await see(item)) }
+        }
+        return all
+    }
+
+    /// With dch's answers, which may have come after everything else.
+    private static func verdicts(_ seen: [Seen], _ used: [String: CleanupUse.Answer]) -> [CleanupVerdict] {
+        seen.map { one in
+            let item = one.judged.item
+            let asked = item.keptSoFar.isEmpty ? folders(of: item) ?? [] : []
             let answers = asked.map { used[$0] ?? .no(.notAsked) }
             // The first is the item itself; only a build folder has a second, the repository around it.
             let use = answers.first.map { first in answers.dropFirst().reduce(first) { $0.and($1.aroundABuildFolder) } } ?? .no(.notAsked)
-            let lost = await self.lost(item)
-            let judged = await CleanupFinder.judge(item, ours: ours)   // the walk, so the last change is the last thing read
-            all.append(CleanupVerdict(judged, use,
-                                      opened.answers[item.path] ?? .cannotTell("no answer about open files"),
-                                      CleanupQuiet.of(judged.measure, now: now()), lost, passedOver: opened.passedOver))
+            return CleanupVerdict(one.judged, use, one.open, one.quiet, one.lost, passedOver: one.passedOver)
         }
-        return all
     }
 
     private func lost(_ item: CleanupItem) async -> CleanupLost {

@@ -70,7 +70,7 @@ struct CleanupView: View {
     var outside = CleanupOutside.standard
 
     var body: some View {
-        CleanupPage(state: model.state, look: { model.look() }, stop: { model.stop() }, close: close, canLook: model.canLook,
+        CleanupPage(state: model.state, progress: model.progress, look: { model.look() }, stop: { model.stop() }, close: close, canLook: model.canLook,
                     removing: CleanupRemoving(removal: model.removal, said: model.said, past: model.past, offers: { model.offers($0) },
                                               ask: { model.ask($0) }, no: { model.no() }, yes: { model.yes($0) },
                                               stop: { model.stopRemoval(of: $0) }, readPast: { model.readPast() }, outside: outside))
@@ -81,6 +81,8 @@ struct CleanupView: View {
 struct CleanupPage: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // re-themes in place, as AgentMapView
     let state: CleanupModel.State
+    /// What the look is doing, told while there is one.
+    var progress: CleanupProgress?
     let look: () -> Void
     let stop: () -> Void
     let close: () -> Void
@@ -163,7 +165,10 @@ struct CleanupPage: View {
         case .looking(let since):
             VStack(spacing: sz(10)) {
                 if !reduceMotion { ProgressView().controlSize(.small).accessibilityHidden(true) }
-                words([CleanupPageWords.since(since)])
+                VStack(spacing: 0) {
+                    words([CleanupPageWords.since(since)])
+                    CleanupProgressLine(progress: progress)
+                }
             }
         case .stopped:
             words([CleanupPageWords.stopped])
@@ -181,6 +186,24 @@ struct CleanupPage: View {
             }
         }
         .frame(maxWidth: sz(460)).padding(sz(20))
+    }
+}
+
+/// #3081: one line of one height, also while there is nothing to tell, so nothing on the page moves when it changes. VoiceOver
+/// hears each phase once; its numbers are only drawn, or it would talk without end.
+struct CleanupProgressLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared
+    let progress: CleanupProgress?
+
+    var body: some View {
+        let phase = progress.map(CleanupWords.phase)
+        Text(verbatim: progress.map(CleanupWords.progress) ?? " ").font(Neon.font(12)).monospacedDigit()
+            .foregroundStyle(Neon.textSecondary)
+            .lineLimit(1).truncationMode(.tail)
+            .padding(.horizontal, sz(20))
+            .accessibilityLabel(Text(verbatim: phase ?? ""))
+            .accessibilityHidden(phase == nil)
+            .onChange(of: phase, initial: true) { _, new in if let new { CleanupPage.announce(new) } }
     }
 }
 

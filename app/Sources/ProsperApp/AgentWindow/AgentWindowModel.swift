@@ -1505,7 +1505,7 @@ final class AgentWindowModel: ObservableObject {
     /// Its extension is on (AgentsWindow.cleanupOn tells it). Off: no way in, and nothing of it is kept.
     @Published private(set) var cleanupOn = false
     /// Tests give their own: the real one walks folders.
-    var cleanupFind: @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) }
+    var cleanupFind: CleanupModel.Find = { await CleanupModel.proof().look($0, tell: $1) }
     /// #2972: the same for the one that takes a folder away.
     var cleanupRemove: CleanupModel.Remove = CleanupModel.engine
 

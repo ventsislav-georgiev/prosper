@@ -207,7 +207,7 @@ final class CleanupRemovingTests: XCTestCase {
     /// A model that has looked and found `verdicts`.
     private func looked(_ verdicts: [CleanupVerdict], _ hands: CleanupHands, now: Date,
                         record: @escaping @Sendable () -> CleanupRecord.Read = { .init() }) async -> CleanupModel {
-        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _ in CleanupLooked(verdicts: verdicts, skipped: [:], stopped: false) },
+        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _, _ in CleanupLooked(verdicts: verdicts, skipped: [:], stopped: false) },
                              now: { now }, remove: { await hands.remove($0, $1, $2) }, record: record)
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -379,7 +379,7 @@ final class CleanupRemovingTests: XCTestCase {
         let m = CleanupModel(sessions: { var s = start; s.cwd = cwd.value; return [s] }, history: {
             main.value += [Thread.isMainThread]
             return [DchHistoryRecord(key: AgentSessionKey(dir: "/d", name: "api-qa"), cwd: old.value)]
-        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
+        }, find: { _, _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
            record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -395,7 +395,7 @@ final class CleanupRemovingTests: XCTestCase {
 
     func testAHistoryThatCannotBeReadRemovesNothing() async throws {
         let made = try await made(), hands = CleanupHands(), copy = made.copy, now = made.now
-        let m = CleanupModel(sessions: { [] }, history: { nil }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) },
+        let m = CleanupModel(sessions: { [] }, history: { nil }, find: { _, _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) },
                              now: { now }, remove: { await hands.remove($0, $1, $2) }, record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -456,7 +456,7 @@ final class CleanupRemovingTests: XCTestCase {
             reads.value += 1
             if reads.value == 2 { _ = gate.wait(timeout: .now() + 30) }
             return []
-        }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
+        }, find: { _, _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now }, remove: { await hands.remove($0, $1, $2) },
            record: { .init() })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
@@ -704,7 +704,7 @@ final class CleanupRemovingTests: XCTestCase {
     /// neither git nor a Trash nor a log.
     func testTheModelsOwnRemoverIsTheEngine() async throws {
         let made = try await made(), copy = made.copy, now = made.now
-        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now })
+        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _, _ in CleanupLooked(verdicts: [copy], skipped: [:], stopped: false) }, now: { now })
         m.look()
         await wait("the look") { !self.rows(m).isEmpty }
         await removeFirst(m)

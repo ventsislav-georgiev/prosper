@@ -120,6 +120,8 @@ struct CleanupFinder: Sendable {
     var home = NSHomeDirectory()
     var own = [Bundle.main.bundlePath]
     var disk = CleanupDisk.real
+    /// So many work copies are asked about at once, each with one git after the other.
+    var atOnce = CleanupFew.atOnce
 
     // MARK: Paths
 
@@ -165,7 +167,7 @@ struct CleanupFinder: Sendable {
 
     // MARK: The look
 
-    private struct Repository {
+    private struct Repository: Sendable {
         let common: String
         let git: CleanupGit
         var copies: [CleanupCopy]
@@ -174,7 +176,9 @@ struct CleanupFinder: Sendable {
     }
 
     /// `only`: look at this one path alone. Every start is still read, so what the others say about it is known.
-    func find(_ starts: [String], only: String? = nil) async -> CleanupFound {
+    /// `tell` hears how far it is.
+    func find(_ starts: [String], only: String? = nil, tell: @escaping CleanupProgress.Tell = { _ in }) async -> CleanupFound {
+        tell(.starts)
         var found = CleanupFound()
         guard let git else {
             for s in starts { found.skipped[s] = .gitMissing }
@@ -199,34 +203,62 @@ struct CleanupFinder: Sendable {
         }
         if Task.isCancelled { found.stopped = true; return found }
 
-        let known = repositories.flatMap { $0.copies.compactMap(\.path) }
-        var looked: Set<String> = []
-        for r in repositories {
-            var clear: [String: [String]] = [:]   // top folder: its build folders with nothing against them so far
-            var notes: [String: CleanupKept] = [:]   // top folder: why not every package in it was looked at
-            for top in r.tops where looked.insert(top).inserted {
-                if let only, !Self.isIn(only, top) { continue }
-                guard Self.realPath(top).map({ Self.same($0, top) }) == true, never(top) == nil,
-                      top == r.tops.first || entry(of: top, r) != nil || Self.isMain(top, r) else { continue }
-                let (places, note) = await self.places(in: top, r)
-                if Task.isCancelled { found.stopped = true; return found }
-                notes[top] = note
-                let items = await look(places, in: top, r, reals, known)
-                if Task.isCancelled { found.stopped = true; return found }
-                for item in items {
-                    found.items.append(item)
-                    if item.keptSoFar.isEmpty { clear[top, default: []].append(String(item.path.dropFirst(top.count + 1))) }
-                }
+        // Most of a look is git, started many times for each copy, and no copy's answer needs another's: a few at a time
+        // (#3081). First every build folder, because a copy says which of them it holds. For one path nothing runs beside.
+        let all = repositories, folders = reals, known = all.flatMap { $0.copies.compactMap(\.path) }
+        let atOnce = only == nil ? self.atOnce : 1
+        var looked: Set<String> = [], tops: [(at: Int, top: String)] = [], copies: [(at: Int, copy: Int)] = []
+        for (at, r) in all.enumerated() {
+            for top in r.tops where looked.insert(top).inserted && only.map({ Self.isIn($0, top) }) ?? true { tops.append((at, top)) }
+            for (i, c) in r.copies.enumerated() where only.map({ o in c.path.map { Self.same($0, o) } ?? false }) ?? true { copies.append((at, i)) }
+        }
+        let topCount = tops.count, copyCount = copies.count
+        if topCount > 0 { tell(.builds(0, of: topCount)) }
+        let built = await CleanupFew.each(tops, atOnce: atOnce, done: { tell(.builds($0, of: topCount)) }) { one in
+            await builds(in: one.top, all[one.at], folders, known)
+        }
+        // Per repository, by top folder. nil in `built`: stopped, and what was looked at by half is no answer.
+        var byTop = Array(repeating: [String: Built](), count: all.count)
+        for (one, b) in zip(tops, built) { if let b { byTop[one.at][one.top] = b } else { found.stopped = true } }
+        var checked: [CleanupItem?] = []
+        if !found.stopped {
+            let builds = byTop
+            if copyCount > 0 { tell(.copies(0, of: copyCount)) }
+            checked = await CleanupFew.each(copies, atOnce: atOnce, done: { tell(.copies($0, of: copyCount)) }) { one in
+                if Task.isCancelled { return nil }
+                let r = all[one.at], c = r.copies[one.copy], b = c.path.flatMap { builds[one.at][$0] }
+                var item = await look(c, main: one.copy == 0, r, folders, known, clear: b?.clear ?? [])
+                if let note = b?.note, !item.keptSoFar.contains(note) { item.keptSoFar.append(note) }
+                return Task.isCancelled ? nil : item
             }
-            for (i, c) in r.copies.enumerated() {
-                if let only, c.path.map({ !Self.same($0, only) }) ?? true { continue }
-                var item = await look(c, main: i == 0, r, reals, known, clear: c.path.flatMap { clear[$0] } ?? [])
-                if let note = c.path.flatMap({ notes[$0] }), !item.keptSoFar.contains(note) { item.keptSoFar.append(note) }
-                if Task.isCancelled { found.stopped = true; return found }
-                found.items.append(item)
-            }
+            if checked.contains(where: { $0 == nil }) { found.stopped = true }
+        }
+        for at in all.indices {
+            for one in tops where one.at == at { found.items += byTop[at][one.top]?.items ?? [] }
+            for (one, item) in zip(copies, checked) where one.at == at { if let item { found.items.append(item) } }
         }
         return found
+    }
+
+    /// What was found of build folders in one top folder.
+    private struct Built: Sendable {
+        var items: [CleanupItem] = []
+        /// Those with nothing against them so far, below the top.
+        var clear: [String] = []
+        /// Why not every package in it was looked at.
+        var note: CleanupKept?
+    }
+
+    /// nil: stopped.
+    private func builds(in top: String, _ r: Repository, _ starts: [String], _ known: [String]) async -> Built? {
+        if Task.isCancelled { return nil }
+        guard Self.realPath(top).map({ Self.same($0, top) }) == true, never(top) == nil,
+              top == r.tops.first || entry(of: top, r) != nil || Self.isMain(top, r) else { return Built() }
+        let (places, note) = await self.places(in: top, r)
+        if Task.isCancelled { return nil }
+        let items = await look(places, in: top, r, starts, known)
+        if Task.isCancelled { return nil }
+        return Built(items: items, clear: items.filter(\.keptSoFar.isEmpty).map { String($0.path.dropFirst(top.count + 1)) }, note: note)
     }
 
     static let mostManifests = 200

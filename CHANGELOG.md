@@ -53,6 +53,8 @@ tag from the now-released section and put it on the new top draft.
   page that is only slow still gets all of them. (#3084)
 - Unused folders: a shorter list. The main folders of your repositories, which are never offered, stand in one line you can
   open; what is kept is sorted by the space it takes; a size or date that was not measured is left out. (#3079)
+- Unused folders: a look is faster. It asks git about several work copies at once, and asks which sessions use them while it
+  measures. The page says what it is doing, with numbers. (#3081)
 
 ## v2.212.0
 

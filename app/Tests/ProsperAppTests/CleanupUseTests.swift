@@ -585,6 +585,174 @@ final class CleanupUseTests: XCTestCase {
         XCTAssertEqual(again, .kept([.open(.used([.init(pid: back, program: "sleep", how: "runs in it")], count: 1))]))
     }
 
+    // MARK: Side by side (#3081)
+
+    /// What happened, in order.
+    private final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = [], steps: [CleanupProgress] = []
+        func add(_ s: String) { lock.withLock { lines.append(s) } }
+        func step(_ p: CleanupProgress) { lock.withLock { steps.append(p) } }
+        var all: [String] { lock.withLock { lines } }
+        var told: [CleanupProgress] { lock.withLock { steps } }
+        /// Is it there within 20 seconds?
+        func has(_ s: String) async -> Bool {
+            for _ in 0..<2000 {
+                if all.contains(s) { return true }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+    }
+
+    /// Notes when it is asked, and calls everything free.
+    private struct Noted: CleanupOpenFolders {
+        let notes: Notes
+        func look(for folders: [String]) async -> CleanupOpened {
+            notes.add("programs")
+            return CleanupOpened(answers: Dictionary(folders.map { ($0, .free) }, uniquingKeysWith: { a, _ in a }))
+        }
+    }
+
+    /// Two repositories with a bit of everything; the first copies are the slowest, so the answers come in another order.
+    func testSideBySideSaysTheSameInTheSameOrder() async throws {
+        let s = try Repo(tempDir())
+        for n in ["a", "b", "c", "d", "e", "dirty", "locked"] { try s.copy(n) }
+        try s.put("dirty/new")
+        try s.git(["worktree", "lock", s.path("locked")], in: "repo")
+        for n in ["repo", "c", "e"] { try s.put(n + "/.build/workspace-state.json", "{}") }
+        try s.put("other/file")
+        try s.git(["init", "-q", "-b", "main"], in: "other")
+        try s.git(["add", "."], in: "other")
+        try s.git(["commit", "-qm", "one"], in: "other")
+        try s.git(["worktree", "add", "-q", "-b", "z", s.path("z")], in: "other")
+        let fake = Fake(), starts = [s.path("repo"), s.path("other"), s.path("home"), s.path("none")]
+        fake.say(s.path("b"), [row("live", "cwd")])
+        fake.say(s.path("d"), [row("live", "listed", 5)])
+        var proof = s.proof(fake.dch())
+        XCTAssertEqual(proof.finder.atOnce, 4)
+        proof.finder.atOnce = 1
+        let one = await proof.look(starts)
+        proof.finder.atOnce = 4
+        proof.finder.git = CleanupGit(tool: try s.script("case \"$PWD\" in */repo|*/a) sleep 0.3;; */b) sleep 0.15;; esac; exec '\(s.tool)' \"$@\""), extra: Repo.quiet)
+        let four = await proof.look(starts)
+        XCTAssertEqual(four, one)
+        XCTAssertEqual(one.verdicts.map(\.item.path), (["repo/.build", "c/.build", "e/.build", "repo", "a", "b", "c", "d", "dirty", "e", "locked"]
+                                                       + ["other", "z"]).map(s.path))
+        XCTAssertEqual(one.verdicts.filter(\.offered).map(\.item.path), ["repo/.build", "c/.build", "e/.build", "a", "d", "z"].map(s.path))
+        XCTAssertEqual(one.skipped.count, 2)
+        XCTAssertFalse(one.stopped)
+        proof.finder.git = CleanupGit(tool: s.tool, extra: Repo.quiet)
+        for v in one.verdicts where v.offered {   // one after the other, dch first
+            let again = await proof.again(v, starts: starts)
+            XCTAssertEqual(again, .offered(v))
+        }
+    }
+
+    func testNeverMoreThanFourGitsAtOnce() async throws {
+        let s = try Repo(tempDir())
+        for n in ["a", "b", "c", "d", "e", "f", "g", "h"] { try s.copy(n) }
+        var proof = s.proof(Fake().dch())
+        let log = s.path("log")
+        proof.finder.git = CleanupGit(tool: try s.script("echo + >> '\(log)'; sleep 0.05; '\(s.tool)' \"$@\"; r=$?; echo - >> '\(log)'; exit $r"), extra: Repo.quiet)
+        let looked = await proof.look([s.path("repo")])
+        XCTAssertEqual(looked.verdicts.filter(\.offered).count, 8)
+        var now = 0, most = 0
+        for line in try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n") {
+            now += line == "+" ? 1 : -1
+            most = max(most, now)
+        }
+        XCTAssertEqual(now, 0)
+        XCTAssertLessThanOrEqual(most, 4)
+        XCTAssertGreaterThan(most, 1, "side by side at all")
+    }
+
+    /// dch answers only after the programs were looked at: one after the other this would never come.
+    func testALookAsksDchBesideTheProgramsAndAgainAsksItFirst() async throws {
+        let s = try Repo(tempDir())
+        try s.copy("one")
+        let notes = Notes(), log = s.path("log"), starts = [s.path("repo")]
+        let beside = Fake().dch { folders in await notes.has("programs") ? .ended(0, Fake.json(folders)) : .late }
+        let looked = await s.proof(beside, open: Noted(notes: notes)).look(starts).verdicts.first { $0.item.path == s.path("one") }
+        let shown = try XCTUnwrap(looked)
+        XCTAssertEqual(shown.why, [])
+
+        let after = Notes()
+        var proof = s.proof(Fake().dch { folders in
+            after.add("dch")
+            try? await Task.sleep(for: .milliseconds(300))
+            after.add(FileManager.default.fileExists(atPath: log) ? "git was started" : "dch ended")
+            return .ended(0, Fake.json(folders))
+        }, open: Noted(notes: after))
+        proof.finder.git = CleanupGit(tool: try s.script("echo + >> '\(log)'; exec '\(s.tool)' \"$@\""), extra: Repo.quiet)
+        let again = await proof.again(shown, starts: starts)
+        XCTAssertEqual(again, .offered(shown))
+        XCTAssertEqual(after.all, ["dch", "dch ended", "programs"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: log), "git was asked, and after dch")
+    }
+
+    /// One git that hangs keeps its own copy and holds up no other; a dch that hangs leaves the other answers as they are.
+    func testWhatHangsCostsOnlyItsLimit() async throws {
+        let s = try Repo(tempDir())
+        for n in ["a", "b", "c", "d", "e", "f"] { try s.copy(n) }
+        var proof = s.proof(Fake().dch())
+        proof.finder.git = CleanupGit(tool: try s.script("case \"$PWD $1\" in */a\\ status) echo $$ >> \"$PIDS\"; exec sleep 60;; esac; exec '\(s.tool)' \"$@\""),
+                                      limit: 5, extra: Repo.quiet)
+        let looked = await proof.look([s.path("repo")])
+        XCTAssertEqual(looked.verdicts.filter(\.offered).map(\.item.path), ["b", "c", "d", "e", "f"].map(s.path))
+        XCTAssertEqual(looked.verdicts.first { $0.item.path == s.path("a") }?.why, [.found(.cannotTell("git's status could not be read"))])
+        XCTAssertFalse(looked.stopped)
+        XCTAssertEqual(s.pids.count, 1)
+        let gitGone = await gone(s.pids)
+        XCTAssertTrue(gitGone)
+
+        let tool = try s.script("echo $$ >> \"$PIDS\"; exec sleep 60")
+        var dch = CleanupDch(binary: { DchCommand.Binary(path: tool, version: [1, 303, 1]) }, sockets: { ["/nowhere", "/nowhere2"] })
+        dch.milliseconds = 4000
+        dch.grace = 1
+        let late = await s.proof(dch).look([s.path("repo")])
+        let clear = late.verdicts.filter { $0.item.keptSoFar.isEmpty }
+        XCTAssertEqual(clear.count, 6)
+        for v in clear { XCTAssertEqual(v.why, [.sessions(.late)], v.item.path) }
+        XCTAssertEqual(s.pids.count, 2, "asked once")
+        let dchGone = await gone(s.pids)
+        XCTAssertTrue(dchGone)
+    }
+
+    func testTheProgressCountsUpToTheTotal() async throws {
+        let s = try Repo(tempDir())
+        for n in ["a", "b", "c", "dirty"] { try s.copy(n) }
+        try s.put("dirty/new")
+        try s.put("repo/.build/workspace-state.json", "{}")
+        let notes = Notes()
+        _ = await s.proof(Fake().dch()).look([s.path("repo")]) { notes.step($0) }
+        let told = notes.told
+        var first: [CleanupProgress] = [.starts]
+        for i in 0...5 { first.append(.builds(i, of: 5)) }
+        for i in 0...5 { first.append(.copies(i, of: 5)) }
+        XCTAssertEqual(Array(told.prefix(13)), first)
+        let rest = Array(told.dropFirst(13)), numbers = rest.compactMap(\.count)
+        XCTAssertEqual(rest.first, .programs)
+        XCTAssertTrue(numbers.allSatisfy { $0.all == 4 }, "the build folder and three copies; what is kept is not measured")
+        XCTAssertEqual(numbers.map(\.done), numbers.map(\.done).sorted())
+        XCTAssertTrue(rest.last == .sessions || rest.last == .measuring(4, of: 4), "\(rest)")
+
+        let nothing = Notes()
+        _ = await s.proof(Fake().dch()).look([s.path("home")]) { nothing.step($0) }
+        XCTAssertEqual(nothing.told, [.starts], "nobody is asked anything then")
+    }
+
+    /// Of the steps that run beside each other the one told is always one that is missing.
+    func testTheStepToldIsOneThatIsMissing() {
+        let slow = Notes(), quick = Notes()
+        let a = CleanupSteps(of: 2) { slow.step($0) }
+        a.programsSeen(); a.measured(1); a.measured(2); a.sessionsKnown()
+        XCTAssertEqual(slow.told, [.programs, .measuring(0, of: 2), .measuring(1, of: 2), .sessions], "and nothing after it")
+        let b = CleanupSteps(of: 2) { quick.step($0) }
+        b.sessionsKnown(); b.programsSeen(); b.measured(1); b.measured(2)
+        XCTAssertEqual(quick.told, [.programs, .programs, .measuring(0, of: 2), .measuring(1, of: 2), .measuring(2, of: 2)])
+    }
+
     // MARK: Again
 
     func testAgainForOneItem() async throws {

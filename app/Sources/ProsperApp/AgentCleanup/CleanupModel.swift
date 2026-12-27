@@ -133,7 +133,12 @@ final class CleanupModel: ObservableObject {
     /// Takes one item away. It calls `begins` when a cancel is no longer obeyed; see CleanupRemover.
     typealias Remove = @Sendable (_ shown: CleanupVerdict, _ starts: [String], _ begins: @escaping @Sendable () -> Void) async -> CleanupOutcome
 
+    /// The look itself; it tells what it is doing as often as it likes.
+    typealias Find = @Sendable (_ starts: [String], _ tell: @escaping CleanupProgress.Tell) async -> CleanupLooked
+
     @Published private(set) var state = State.notLooked
+    /// #3081: what the look is doing; nil when none is under way.
+    @Published private(set) var progress: CleanupProgress?
     /// One at a time.
     @Published private(set) var removal = CleanupRemoval.nothing
     /// By the id of the row, until the next look.
@@ -143,12 +148,16 @@ final class CleanupModel: ObservableObject {
 
     private let sessions: @MainActor () -> [AgentSession]
     private let reader: @MainActor () -> @Sendable () -> [DchHistoryRecord]?
-    private let find: @Sendable ([String]) async -> CleanupLooked
+    private let find: Find
     private let now: @Sendable () -> Date
     private let remove: Remove
     private let record: @Sendable () -> CleanupRecord.Read
     /// Held here alone; what it runs holds the model weakly.
     private var running: CleanupLook<Void>?
+    /// Brings `progress` here from that look; held as `running` is.
+    private var showing: CleanupLook<Void>?
+    /// The page changes no more often than this.
+    nonisolated static let between = Duration.milliseconds(250)
     private var turn = 0
 
     /// What each row of the present answer was made from.
@@ -171,7 +180,7 @@ final class CleanupModel: ObservableObject {
     /// `sessions`: the list as it is shown now. `reader`: asked when a look starts; what it gives reads History off the main
     /// thread, and says nil when it could not be read.
     init(sessions: @escaping @MainActor () -> [AgentSession], reader: @escaping @MainActor () -> @Sendable () -> [DchHistoryRecord]?,
-         find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
+         find: @escaping Find = { await CleanupModel.proof().look($0, tell: $1) },
          now: @escaping @Sendable () -> Date = { Date() },
          remove: @escaping Remove = CleanupModel.engine,
          record: @escaping @Sendable () -> CleanupRecord.Read = { CleanupRecord.standard.read() }) {
@@ -185,7 +194,7 @@ final class CleanupModel: ObservableObject {
 
     /// With a History that needs nothing from the main actor.
     convenience init(sessions: @escaping @MainActor () -> [AgentSession], history: @escaping @Sendable () -> [DchHistoryRecord]?,
-                     find: @escaping @Sendable ([String]) async -> CleanupLooked = { await CleanupModel.proof().look($0) },
+                     find: @escaping Find = { await CleanupModel.proof().look($0, tell: $1) },
                      now: @escaping @Sendable () -> Date = { Date() },
                      remove: @escaping Remove = CleanupModel.engine,
                      record: @escaping @Sendable () -> CleanupRecord.Read = { CleanupRecord.standard.read() }) {
@@ -226,12 +235,21 @@ final class CleanupModel: ObservableObject {
         verdicts = [:]
         went = []
         turn += 1
+        progress = .history
         state = .looking(since: now())
+        // Only the newest step waits; those that come faster than the page changes are passed over.
+        let (steps, newest) = AsyncStream.makeStream(of: CleanupProgress.self, bufferingPolicy: .bufferingNewest(1)), number = turn
+        showing = CleanupLook { [weak self] in
+            for await step in steps {
+                guard await self?.show(step, number) == true else { return }
+                try? await Task.sleep(for: Self.between)
+            }
+        }
         let turn = turn, sessions = sessions(), history = reader(), find = find, now = now
         running = CleanupLook { [weak self] in
             let records = await Self.offMain(history)
             guard !Task.isCancelled else { return }
-            let looked = await find(CleanupStarts.folders(sessions: sessions, history: records ?? []))
+            let looked = await find(CleanupStarts.folders(sessions: sessions, history: records ?? [])) { newest.yield($0) }
             let time = now()
             let rows = CleanupRow.arranged(looked.verdicts.map { (row: CleanupRow($0, now: time), with: $0) })
             let list = CleanupList(looked, rows: rows.map { $0.row }, historyWasRead: records != nil)
@@ -251,12 +269,26 @@ final class CleanupModel: ObservableObject {
         guard case .looking = state else { return }
         turn += 1
         running = nil   // ends the question, the walk and dch's process
+        endProgress()
         state = .stopped
+    }
+
+    /// false: that look was stopped, has ended, or another one runs. Nothing more of it is shown.
+    private func show(_ step: CleanupProgress, _ turn: Int) -> Bool {
+        guard turn == self.turn, case .looking = state else { return false }
+        progress = step
+        return true
+    }
+
+    private func endProgress() {
+        showing = nil
+        progress = nil
     }
 
     private func land(_ answer: State, _ verdicts: [String: CleanupVerdict], _ turn: Int) {
         guard turn == self.turn else { return }   // stopped, and perhaps started anew, while the answer was on its way
         running = nil
+        endProgress()
         self.verdicts = verdicts
         if case .looked(_, let list) = answer { notes = list.notes }
         state = answer

@@ -1,0 +1,30 @@
+{
+  "entry": 3081,
+  "filter": "CleanupUseTests|CleanupModelTests|CleanupViewTests",
+  "mutants": [
+    {"name": "p1_dch_is_waited_for_first", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "async let used = sessions(items, steps)", "new": "let used = await sessions(items, steps)",
+     "expect": "killed", "filter": "CleanupUseTests/testALookAsksDchBesideTheProgramsAndAgainAsksItFirst", "note": "the stand-in waits 20 s for the programs, then says it is late"},
+    {"name": "p2_again_reads_the_rest_before_dch", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupUse.swift",
+     "old": "        let used = await sessions([shown.item])\n        let found = await finder.find(starts, only: path)\n", "new": "        let found = await finder.find(starts, only: path)\n        let used = await sessions([shown.item])\n",
+     "expect": "killed", "filter": "CleanupUseTests/testALookAsksDchBesideTheProgramsAndAgainAsksItFirst", "note": "git's answers would be as old as dch is slow"},
+    {"name": "p3_the_answers_in_the_order_they_come", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupProgress.swift",
+     "old": "answers[i] = answer", "new": "answers[ended] = i < 0 ? nil : answer",
+     "expect": "killed", "filter": "CleanupUseTests/testSideBySideSaysTheSameInTheSameOrder", "note": "an answer would stand for another folder"},
+    {"name": "p4_all_at_once", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupProgress.swift",
+     "old": "min(max(atOnce, 1), all.count)", "new": "all.count",
+     "expect": "killed", "filter": "CleanupUseTests/testNeverMoreThanFourGitsAtOnce", "note": "8 work copies"},
+    {"name": "p5_the_line_outlives_its_look", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "        showing = nil\n        progress = nil\n", "new": "        showing = nil\n",
+     "expect": "killed", "filter": "CleanupModelTests/testTheProgressIsShownInTimeAndEndsWithItsLook|CleanupModelTests/testStopInEachPhaseLeavesNothingRunningAndNothingTold", "note": "the line would stay after the end"},
+    {"name": "p6_every_step_is_drawn", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "try? await Task.sleep(for: Self.between)", "new": "",
+     "expect": "killed", "filter": "CleanupModelTests/testTheProgressIsShownInTimeAndEndsWithItsLook", "note": "200 steps in half a second"},
+    {"name": "p7_a_step_that_is_done_is_told", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupProgress.swift",
+     "old": "else if $0.measured < all || !$0.sessions && !$0.asked {", "new": "else if $0.measured <= all {",
+     "expect": "killed", "filter": "CleanupUseTests/testTheStepToldIsOneThatIsMissing", "note": "dch, the slowest, would never be named"},
+    {"name": "p8_each_number_is_spoken", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "let phase = progress.map(CleanupWords.phase)", "new": "let phase = progress.map(CleanupWords.progress)",
+     "expect": "killed", "filter": "CleanupViewTests/testTheProgressIsDrawnWithItsNumbersAndSpokenOncePerPhase", "note": "VoiceOver would talk without end"}
+  ]
+}

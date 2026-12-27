@@ -14,6 +14,24 @@ enum CleanupWords {
 
     private static let quietDays = days(CleanupUse.quietFor)
 
+    // MARK: What a look is doing
+
+    static func phase(_ p: CleanupProgress) -> String {
+        switch p {
+        case .history: "Reading History"
+        case .starts: "Finding work copies"
+        case .builds: "Looking for build folders"
+        case .copies: "Asking git about each work copy"
+        case .programs: "Looking at the running programs"
+        case .measuring: "Measuring what may be unused"
+        case .sessions: "Asking which sessions use them"
+        }
+    }
+
+    static func progress(_ p: CleanupProgress) -> String {
+        phase(p) + (p.count.map { ": \($0.done) of \($0.all) done" } ?? "")
+    }
+
     // MARK: Pieces
 
     static func shown(_ text: String, _ max: Int = 160) -> String {

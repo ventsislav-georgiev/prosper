@@ -1,3 +1,4 @@
+import Combine
 import Darwin
 import Foundation
 @testable import ProsperApp
@@ -159,7 +160,7 @@ final class CleanupModelTests: XCTestCase {
 
     private func looked(_ s: Repo, _ dch: CleanupDch) async -> CleanupList? {
         let proof = s.proof(dch), start = session(s.path("repo"))
-        let m = CleanupModel(sessions: { [start] }, history: { [] }, find: { await proof.look($0) }, now: Repo.later)
+        let m = CleanupModel(sessions: { [start] }, history: { [] }, find: { starts, _ in await proof.look(starts) }, now: Repo.later)
         m.look()
         await wait("the answer") { m.state != .notLooked && self.list(m) != nil }
         return list(m)
@@ -180,7 +181,7 @@ final class CleanupModelTests: XCTestCase {
         let calls = Calls(), start = session("/a"), old = record("/b", agent: "/c"), now = self.now
         let m = CleanupModel(sessions: { calls.say("sessions"); return [start] },
                              history: { calls.say(Thread.isMainThread ? "history on main" : "history"); return [old] },
-                             find: { await calls.find($0) }, now: { now })
+                             find: { starts, _ in await calls.find(starts) }, now: { now })
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(m.state, .notLooked)
         XCTAssertEqual(calls.all, [], "nothing is read before the person asks")
@@ -209,7 +210,7 @@ final class CleanupModelTests: XCTestCase {
 
     func testStopAndALateAnswer() async {
         let calls = Calls(), now = self.now
-        let m = CleanupModel(sessions: { [] }, history: { nil }, find: { await calls.find($0) }, now: { now })
+        let m = CleanupModel(sessions: { [] }, history: { nil }, find: { starts, _ in await calls.find(starts) }, now: { now })
         m.look()
         await wait("the question") { calls.asked.count == 1 }
         m.stop()
@@ -233,7 +234,7 @@ final class CleanupModelTests: XCTestCase {
             _ = read.wait(timeout: .now() + 30)
             calls.say("read")
             return []
-        }, find: { await calls.find($0) })
+        }, find: { starts, _ in await calls.find(starts) })
         m.look()
         await wait("the read") { calls.all == ["reading"] }
         m.stop()
@@ -250,7 +251,7 @@ final class CleanupModelTests: XCTestCase {
         let s = try Repo(tempDir())
         try s.copy("one")
         let proof = s.proof(try s.silentDch()), start = session(s.path("repo"))
-        func model() -> CleanupModel { CleanupModel(sessions: { [start] }, history: { [] }, find: { await proof.look($0) }) }
+        func model() -> CleanupModel { CleanupModel(sessions: { [start] }, history: { [] }, find: { starts, _ in await proof.look(starts) }) }
         let stopped = model()
         stopped.look()
         await wait("dch") { s.pids.count == 1 }
@@ -267,8 +268,104 @@ final class CleanupModelTests: XCTestCase {
         await gone(s.pids.last)
     }
 
-    // MARK: The rows
+    // MARK: What it is doing (#3081)
 
+    /// Stop in every phase: what ran is gone, and nothing more is told.
+    func testStopInEachPhaseLeavesNothingRunningAndNothingTold() async throws {
+        struct Hangs: CleanupOpenFolders {
+            let calls: Calls
+            func look(for folders: [String]) async -> CleanupOpened {
+                calls.say("asked")
+                try? await Task.sleep(for: .seconds(60))
+                calls.say(Task.isCancelled ? "ended" : "not ended")
+                return CleanupOpened()
+            }
+        }
+        // What of git hangs, and the words of the phase. dch hangs in the last one, the programs in the one before.
+        for (hangs, phase) in [("worktree\\ *", "Finding work copies"), ("ls-files\\ *Package.swift*", "Looking for build folders"),
+                               ("status\\ *", "Asking git about each work copy"), ("*--remotes", "Measuring what may be unused"),
+                               ("", "Looking at the running programs"), ("", "Asking which sessions use them")] {
+            let s = try Repo(tempDir()), calls = Calls(), start = session(s.path("repo"))
+            for n in ["a", "b", "c", "d", "e"] { try s.copy(n) }
+            try s.put("bin/git", "#!/bin/sh\ncase \"$*\" in \(hangs.isEmpty ? "none" : hangs)) echo $$ >> '\(s.path("pids"))'; exec sleep 60;; esac\nexec '\(s.tool)' \"$@\"\n")
+            XCTAssertEqual(chmod(s.path("bin/git"), 0o755), 0)
+            var proof = s.proof(phase.contains("sessions") ? try s.silentDch() : fakeDch())
+            proof.finder.git = CleanupGit(tool: s.path("bin/git"), limit: 60, extra: Repo.quiet)
+            if phase.contains("programs") { proof.open = Hangs(calls: calls) }
+            let m = CleanupModel(sessions: { [start] }, history: { [] }, find: { [proof] in
+                let looked = await proof.look($0, tell: $1)
+                calls.say("look ended")
+                return looked
+            })
+            m.look()
+            XCTAssertEqual(m.progress, .history)
+            await wait("what hangs in: " + phase) { calls.all == ["asked"] || !s.pids.isEmpty }
+            await wait(phase) { m.progress.map(CleanupWords.phase) == phase }
+            m.stop()
+            XCTAssertTrue(m.progress == nil, phase)
+            XCTAssertEqual(m.state, .stopped, phase)
+            await wait("the end of the look in: " + phase) { calls.all.contains("look ended") }
+            for pid in s.pids { await gone(pid) }
+            if phase.contains("programs") { XCTAssertEqual(calls.all, ["asked", "ended", "look ended"]) }
+            try? await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(m.progress == nil, "late: " + phase)
+            XCTAssertEqual(m.state, .stopped, phase)
+        }
+    }
+
+    /// The page changes a few times a second however often the look tells, shows the newest, and hears nothing of an old look.
+    func testTheProgressIsShownInTimeAndEndsWithItsLook() async {
+        final class Tells: @unchecked Sendable {
+            private let lock = NSLock()
+            private var kept: [CleanupProgress.Tell] = []
+            func keep(_ t: @escaping CleanupProgress.Tell) { lock.withLock { kept.append(t) } }
+            var all: [CleanupProgress.Tell] { lock.withLock { kept } }
+        }
+        let calls = Calls(), tells = Tells(), now = self.now
+        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { tells.keep($1); return await calls.find($0) }, now: { now })
+        XCTAssertTrue(m.progress == nil)
+        var shown: [CleanupProgress] = []
+        let watch = m.$progress.sink { if let p = $0 { shown.append(p) } }
+        defer { watch.cancel() }
+        m.look()
+        await wait("the look") { tells.all.count == 1 }
+        let clock = ContinuousClock(), begun = clock.now
+        for i in 0...200 {
+            tells.all.first?(.copies(i, of: 200))
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        await wait("the newest") { m.progress == .copies(200, of: 200) }
+        let most = Int((clock.now - begun) / CleanupModel.between) + 3   // the first of all, the first told, and a part of a time
+        XCTAssertLessThanOrEqual(shown.count, most)
+        XCTAssertGreaterThan(shown.count, 2)
+        XCTAssertEqual(shown.first, .history)
+
+        m.stop()
+        XCTAssertTrue(m.progress == nil)
+        m.look()
+        await wait("the second look") { tells.all.count == 2 }
+        tells.all.first?(.copies(1, of: 200))
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(m.progress, .history, "the first look tells nothing any more")
+        tells.all.last?(.sessions)
+        await wait("the step of the second") { m.progress == .sessions }
+        calls.gates[1].signal()
+        await wait("the answer") { self.list(m) != nil }
+        XCTAssertTrue(m.progress == nil, "gone at the end")
+        tells.all.last?(.programs)
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(m.progress == nil)
+        calls.gates[0].signal()
+    }
+
+    func testTheWordsOfTheProgress() {
+        let steps: [CleanupProgress] = [.history, .starts, .builds(0, of: 43), .copies(14, of: 43), .programs, .measuring(9, of: 9), .sessions]
+        XCTAssertEqual(steps.map(CleanupWords.progress), [
+            "Reading History", "Finding work copies", "Looking for build folders: 0 of 43 done", "Asking git about each work copy: 14 of 43 done",
+            "Looking at the running programs", "Measuring what may be unused: 9 of 9 done", "Asking which sessions use them"])
+    }
+
+    // MARK: The rows
     func testTheRowsOfALook() async throws {
         let s = try Repo(tempDir())
         try s.copy("one", branch: "fix-login")
@@ -343,7 +440,7 @@ final class CleanupModelTests: XCTestCase {
         let five = await s.proof(fakeDch()).look([s.path("repo")]).verdicts
         XCTAssertEqual(five.count, 5)
         let many = CleanupLooked(verdicts: (0..<40).flatMap { _ in five }, skipped: [:], stopped: false)
-        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _ in many }, now: Repo.later)
+        let m = CleanupModel(sessions: { [] }, history: { [] }, find: { _, _ in many }, now: Repo.later)
         m.look()
         await wait("the answer") { self.list(m) != nil }
         let rows = try XCTUnwrap(list(m)).rows

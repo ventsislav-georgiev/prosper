@@ -157,7 +157,7 @@ final class CleanupViewTests: XCTestCase {
         let prior = CleanupPage.event
         defer { CleanupPage.event = prior }
         let asked = Tally()
-        let model = CleanupModel(sessions: { asked.n += 1; return [] }, history: { nil }, find: { _ in
+        let model = CleanupModel(sessions: { asked.n += 1; return [] }, history: { nil }, find: { _, _ in
             try? await Task.sleep(for: .seconds(60))
             return CleanupLooked(verdicts: [], skipped: [:], stopped: true)
         }, now: { [at] in at })
@@ -198,7 +198,7 @@ final class CleanupViewTests: XCTestCase {
     func testTheViewFollowsItsModel() async {
         let gate = AsyncStream<Void>.makeStream(), at = self.at
         let asked = Tally(); var closed = 0
-        let model = CleanupModel(sessions: { asked.n += 1; return [] }, history: { nil }, find: { _ in
+        let model = CleanupModel(sessions: { asked.n += 1; return [] }, history: { nil }, find: { _, _ in
             for await _ in gate.stream { break }
             return CleanupLooked(verdicts: [], skipped: ["/Users/example/gone": .gone], stopped: false)
         }, now: { at })
@@ -240,8 +240,42 @@ final class CleanupViewTests: XCTestCase {
         }
     }
 
-    // MARK: The answer
+    /// #3081: drawn with its numbers, spoken once for each phase, and nothing else on the page moves with it.
+    func testTheProgressIsDrawnWithItsNumbersAndSpokenOncePerPhase() async throws {
+        let told = CleanupPage.announce, log = Presses(), at = self.at
+        defer { CleanupPage.announce = told }
+        CleanupPage.announce = { log.told.append($0) }
+        func shown(_ p: CleanupProgress?) -> some View {
+            CleanupPage(state: .looking(since: at), progress: p, look: {}, stop: {}, close: {}).environment(\._accessibilityReduceMotion, true)
+        }
+        let (win, host) = AXTreeSupport.hosted(shown(nil), small)
+        defer { win.contentView = nil; win.close() }
+        let restore = AXTreeSupport.axOn()
+        defer { restore() }
+        func picture() throws -> Data {
+            settle(host)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+        let since = CleanupPageWords.since(at)
+        var pictures: [Data] = [], places: [CGRect] = []
+        for p in [nil, .starts, .copies(1, of: 200), .copies(2, of: 200), .copies(200, of: 200), .sessions] as [CleanupProgress?] {
+            host.rootView = shown(p)
+            pictures.append(try picture())
+            let words = p.map(CleanupWords.phase) ?? since
+            let t = AXTreeSupport.poll(host) { self.has($0, words) }
+            XCTAssertTrue(has(t, words), words)
+            XCTAssertEqual(count(t, containing: "200"), 0, "the numbers are not spoken")
+            places.append(try XCTUnwrap(t.first { $0.reads(since) }?.frame))
+        }
+        XCTAssertEqual(Set(pictures).count, pictures.count, "each is drawn, the numbers too")
+        XCTAssertEqual(Set(places.map { "\($0)" }).count, 1, "\(places)")
+        XCTAssertEqual(log.told, ["Finding work copies", "Asking git about each work copy", "Asking which sessions use them"])
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
 
+    // MARK: The answer
     func testTheGroupsAndTheirRows() async {
         let list = CleanupList(rows: [row("a", .unused, bytes: 2), row("b", .unused, bytes: 1), row("c"), row("d", facts: ["Only one of d."])],
                                notes: ["A note."])
