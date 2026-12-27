@@ -170,8 +170,10 @@ final class XrayFieldBoxTests: XCTestCase {
                 let what = "\(tab) at \(scale): pane \(s.top), field \(at), list \(list.minY), text \(s.textX ?? -1), between \(s.between), before \(old)"
                 // the pane's top is a header measured alone, rounded up under text size 1; at 1 every number is whole
                 let close = scale == 1 ? 0.1 : 0.95
+                // and with one pixel to the point, as in CI, a field of 10 points stands on a whole one: up to 1 more
+                let middle = scale == 1 ? 0.6 : 1.1
                 XCTAssertEqual(list.minY, s.top + sz(10) + old.height + sz(4) + s.between, accuracy: close, what)
-                XCTAssertEqual(at.midY, s.top + sz(10) + old.height / 2, accuracy: scale == 1 ? 0.6 : 0.95, what)
+                XCTAssertEqual(at.midY, s.top + sz(10) + old.height / 2, accuracy: middle, what)
                 XCTAssertEqual(s.textX ?? -1, sz(10) + old.text, accuracy: 1.1, what)
                 XCTAssertEqual(s.fields.count, 1, what)
                 XCTAssertEqual(field.placeholderString ?? field.placeholderAttributedString?.string, want.placeholder, what)
