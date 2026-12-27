@@ -139,13 +139,14 @@ package struct ProgramReader: Sendable {
         }
     }
 
-    /// Signed by `team` with a certificate from Apple (the rule of PortKeeper.systemSignedLikeApp), or by the Mac App Store:
-    /// Apple signs those again, its certificate names no team, and the team in the signature is then Apple's word.
+    /// Signed by `team` with a certificate from Apple (the rule of PortKeeper.systemSignedLikeApp), or by the App Store,
+    /// for the Mac (6.1.9) or for iPhone and iPad (6.1.3): Apple signs those again, its certificate names no team, and the
+    /// team in the signature is then Apple's word.
     static func makersRequirement(_ team: String) -> SecRequirement? {
         guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
         var requirement: SecRequirement?
         let text = "anchor apple generic and (certificate leaf[subject.OU] = \"\(team)\""
-            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists)"
+            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.3] exists)"
         return SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess ? requirement : nil
     }
 

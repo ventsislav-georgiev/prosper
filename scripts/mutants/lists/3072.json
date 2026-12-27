@@ -27,7 +27,7 @@
      "old": "facts.identifier = Self.kernelIdentifier(token)", "new": "facts.identifier = info[kSecCodeInfoIdentifier as String] as? String",
      "expect": "killed", "filter": "ProgramReaderTests/testAProgramRebuiltInPlaceWhileItRuns", "note": "a harmless file hides a protected program that runs"},
     {"name": "m9_the_app_store_is_no_maker", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
-     "old": " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists)", "new": ")",
+     "old": " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists", "new": "",
      "expect": "killed", "filter": "ProgramReaderTests/testAMakerIsATeamsCertificateOrTheAppStoresBothUnderApple", "note": "nearly every App Store program is refused as a changed copy"}
   ]
 }

@@ -256,7 +256,8 @@ final class ProgramReaderTests: XCTestCase {
         var text: CFString?
         XCTAssertEqual(SecRequirementCopyString(requirement, [], &text), errSecSuccess)
         XCTAssertEqual(text as String?, "anchor apple generic and (certificate leaf[subject.OU] = ABCDE12345"
-            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */)")
+            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */"
+            + " or certificate leaf[field.1.2.840.113635.100.6.1.3] /* exists */)")
         for bad in ["", "A\" or anchor apple", "ABCDE 2345"] { XCTAssertTrue(ProgramReader.makersRequirement(bad) == nil, bad) }
     }
 
