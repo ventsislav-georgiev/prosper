@@ -142,10 +142,13 @@ extension CallerSession {
         },
         arguments: { firstArguments($0, 5) },
         owner: { path in
-            guard let fd = ControlServer.connect(path) else { return nil }
-            defer { Darwin.close(fd) }
-            var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
-            return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 ? pid : nil
+            for _ in 0..<2 {   // a second connection: the first may meet a full queue or be closed before it was asked
+                guard let fd = ControlServer.connect(path) else { continue }
+                defer { Darwin.close(fd) }
+                var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
+                if getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 { return pid }
+            }
+            return nil
         },
         plain: { path in
             guard let real = realpath(path, nil) else { return path }

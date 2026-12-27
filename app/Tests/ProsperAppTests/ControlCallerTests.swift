@@ -56,7 +56,13 @@ final class ControlCallerTests: XCTestCase {
 
     /// Sends the request, closes the sending side as the ctl command line does, and does not read.
     private func ask(_ path: String, _ command: String, _ id: String, _ ms: Int) throws -> Int32 {
-        let fd = try XCTUnwrap(ControlServer.connect(path))
+        // The server's queue holds 16: on a busy Mac 200 quick callers can fill it, and macOS refuses the next one.
+        var reached = ControlServer.connect(path), tries = 0
+        while reached == nil, tries < 200 {
+            usleep(10_000)
+            (reached, tries) = (ControlServer.connect(path), tries + 1)
+        }
+        let fd = try XCTUnwrap(reached)
         XCTAssertTrue(ControlServer.writeAll(fd, Self.line(command, id, ms)))
         XCTAssertEqual(shutdown(fd, SHUT_WR), 0)
         return fd

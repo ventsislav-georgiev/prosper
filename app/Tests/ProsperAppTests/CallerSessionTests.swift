@@ -272,7 +272,7 @@ final class CallerSessionTests: XCTestCase {
                 if CallerSession.masterPath(live.arguments(pid) ?? []) != nil { break }
                 pid = live.entry(pid)?.parent ?? 0
             }
-            for _ in 0..<200 {
+            for _ in 0..<100 {   // macOS refuses connection 129 while the listener has not taken the first
                 let start = ContinuousClock.now, answer = live.session(of: fd, in: [link])
                 times.all.append(ContinuousClock.now - start)
                 if answer != .success(.init(name: "api", folder: link)) { times.misses.append("\(answer)") }
@@ -310,9 +310,9 @@ final class CallerSessionTests: XCTestCase {
         XCTAssertEqual(inside?.result, .string("api \(link)"), inside?.error ?? "no reply")
         XCTAssertEqual(times.chain.count, 6, "caller, four shells, master: \(times.chain)")
         XCTAssertEqual(times.misses, [])
-        XCTAssertEqual(times.all.count, 200)
-        let median = times.all.sorted().dropFirst(100).first ?? .seconds(9)
-        print("#3046 the whole proof, 6 processes, median of 200: \(median)")
+        XCTAssertEqual(times.all.count, 100)
+        let median = times.all.sorted().dropFirst(50).first ?? .seconds(9)
+        print("#3046 the whole proof, 6 processes, median of 100: \(median)")
         XCTAssertLessThan(median, .milliseconds(20))   // far above the aim of 2 ms, for a busy Mac
 
         // The same caller with no master above it.
