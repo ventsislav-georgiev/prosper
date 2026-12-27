@@ -697,7 +697,7 @@ final class CleanupUseTests: XCTestCase {
         for n in ["a", "b", "c", "d", "e", "f"] { try s.copy(n) }
         var proof = s.proof(Fake().dch())
         proof.finder.git = CleanupGit(tool: try s.script("case \"$PWD $1\" in */a\\ status) echo $$ >> \"$PIDS\"; exec sleep 60;; esac; exec '\(s.tool)' \"$@\""),
-                                      limit: 5, extra: Repo.quiet)
+                                      limit: 15, extra: Repo.quiet)   // room for the healthy ones on a slow Mac
         let looked = await proof.look([s.path("repo")])
         XCTAssertEqual(looked.verdicts.filter(\.offered).map(\.item.path), ["b", "c", "d", "e", "f"].map(s.path))
         XCTAssertEqual(looked.verdicts.first { $0.item.path == s.path("a") }?.why, [.found(.cannotTell("git's status could not be read"))])

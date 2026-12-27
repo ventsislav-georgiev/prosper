@@ -366,6 +366,7 @@ final class CleanupModelTests: XCTestCase {
     }
 
     // MARK: The rows
+
     func testTheRowsOfALook() async throws {
         let s = try Repo(tempDir())
         try s.copy("one", branch: "fix-login")

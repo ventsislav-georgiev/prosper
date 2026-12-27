@@ -276,6 +276,7 @@ final class CleanupViewTests: XCTestCase {
     }
 
     // MARK: The answer
+
     func testTheGroupsAndTheirRows() async {
         let list = CleanupList(rows: [row("a", .unused, bytes: 2), row("b", .unused, bytes: 1), row("c"), row("d", facts: ["Only one of d."])],
                                notes: ["A note."])
