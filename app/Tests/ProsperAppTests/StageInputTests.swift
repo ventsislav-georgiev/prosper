@@ -115,7 +115,7 @@ final class StageInputTests: XCTestCase {
     func testWhatStopsHoldingInTheMiddle() throws {
         let rows: [(String, StageRefusal, @Sendable (Rig) -> Void)] = [
             ("it moved by a point", .moved, { [r = moved(1789)] in $0.runner.change { $0.windows = [StageListed(id: 1000, pid: 100, layer: 0, rect: r)] } }),
-            ("it closed", .noWindow, { $0.runner.change { $0.windows = [] } }), ("in front", .inFront, { $0.runner.change { $0.front = 100 } }),
+            ("it closed", .noWindow, { $0.runner.change { $0.windows = [] } }), ("in front", .tookFront, { $0.runner.change { $0.front = 100 } }), ("nobody knows who is in front", .inFront, { $0.runner.change { $0.front = nil } }),
             ("the display has gone and macOS has not said so", .noDisplay, { $0.maker.change(tells: false) { held, _ in held = nil } }),
         ]
         for (what, why, change) in rows {

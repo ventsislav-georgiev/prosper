@@ -184,6 +184,10 @@ package final class StageClient: @unchecked Sendable {
     package func key(_ hand: StageHand, code: UInt8, _ modifiers: StageModifiers = []) async -> Reply { await send(.input(hand, .key(code, modifiers))) }
     package func type(_ hand: StageHand, _ text: String) async -> Reply { await send(.input(hand, .text(StageText(text)))) }
 
+    /// #3110: Prosper may work in the app again after it came to the front twice (StageNews.tookFront). Only for a person's
+    /// press, never for an agent.
+    package func resume(_ app: StageAppID) async -> Reply { await send(.resume(app)) }
+
     private func send(_ request: StageRequest) async -> Reply {
         if let no = request.refusal { return .failure(.refused(no)) }
         return await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in

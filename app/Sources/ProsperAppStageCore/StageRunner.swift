@@ -76,6 +76,11 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         package var owners: [UInt32: Int32] = [:]
         /// `post` answers false.
         package var takesEvents = true
+        // #3110
+        /// Who is in front at the next questions, one for each; the last of them stays.
+        package var script: [Int32?] = []
+        /// The program in front does not go when the front is given to another.
+        package var holdsFront = false
         package init() {}
     }
     package static let first = StageRect(x: 100, y: 100, width: 800, height: 600)!
@@ -83,7 +88,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
-    private var slow: [Int32: StageMoves] = [:]
+    private var slow: [Int32: StageMoves] = [:], questions = 0
 
     package init(_ state: State = State()) { self.state = state }
 
@@ -184,7 +189,20 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         return count > 0
     }
 
-    package func front() -> Int32? { lock.withLock { state.front } }
-    package func giveFront(to app: StageAppID) { lock.withLock { calls.append("front \(app.pid)"); state.front = app.pid } }
+    /// #3110: so often somebody asked who is in front.
+    package var frontQuestions: Int { lock.withLock { questions } }
+    package func front() -> Int32? {
+        lock.withLock {
+            questions += 1
+            if !state.script.isEmpty { state.front = state.script.removeFirst() }
+            return state.front
+        }
+    }
+    package func giveFront(to app: StageAppID) {
+        lock.withLock {
+            calls.append("front \(app.pid)")
+            if !state.holdsFront { state.front = app.pid }
+        }
+    }
 }
 #endif

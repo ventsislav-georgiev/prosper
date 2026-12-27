@@ -133,6 +133,23 @@ final class StageAppsClientTests: XCTestCase {
         XCTAssertLessThan(StageAppLimits().input, StageClientLimits().answer, "else Prosper takes a long text for a hung helper")
     }
 
+    /// #3110
+    func testAnAppThatTakesTheFrontTwiceWaitsForResume() async throws {
+        let helper = Helper(), c = client(helper.spawner), hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside)
+        _ = await c.open(bundle, by: .agent)
+        helper.runner.afterEvent { [weak helper] in if $0 == 5 || $0 == 11 { helper?.runner.change { $0.front = 100 } } }   // six events, then six more
+        for isPaused in [false, true] {
+            let got = await c.type(hand, "abcdef")
+            guard case .success(.partly(_, .tookFront)) = got else { return XCTFail("\(got)") }
+            await until("the news") { self.news.now.contains(.tookFront(self.app, isPaused: isPaused)) }
+        }
+        helper.runner.change { $0.front = 90 }
+        let waits = await c.type(hand, "abc"), goesOn = await c.resume(app), works = await c.type(hand, "abc")
+        XCTAssertEqual([waits, goesOn, works], [.failure(.refused(.paused)), .success(.done(0)), .success(.done(3))])
+        await c.stop()
+        XCTAssertEqual(gone.now, [])
+    }
+
     func testWhatCannotBeSentIsRefusedWithoutAWord() async throws {
         let helper = Helper(serves: false), c = try await ready(helper), hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside), p = StagePoint(x: 10, y: 20)
         let got = [await c.click(hand, at: p, clicks: 3), await c.click(hand, at: StagePoint(x: 800, y: 0)), await c.drag(hand, from: p, to: StagePoint(x: 0, y: -1)), await c.scroll(hand, at: p, down: 51),

@@ -34,8 +34,8 @@ package struct StageReady: Equatable, Sendable {
 
 package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
-    /// 5: an app that opens late (#3112).
-    package static let version: UInt8 = 5
+    /// 5: an app that opens late (#3112). 6: an app that takes the front (#3110).
+    package static let version: UInt8 = 6
     /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
@@ -78,6 +78,7 @@ package enum StageWire {
         case .bringHome(let app): [3] + bytes(app)
         case .quit(let app): [4] + bytes(app)
         case .input(let hand, let input): [5] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.input(input)
+        case .resume(let app): [6] + bytes(app)
         }
     }
 
@@ -118,6 +119,7 @@ package enum StageWire {
         case .ended(let app): [2] + bytes(app)
         case .left(let windows): [3] + bytes(windows)
         case .openedLate(let number): [4] + bytes(number)
+        case .tookFront(let app, let isPaused): [5] + bytes(app) + [isPaused ? 1 : 0]
         }
     }
 

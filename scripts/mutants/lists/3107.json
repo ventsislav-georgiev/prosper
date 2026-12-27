@@ -3,7 +3,7 @@
   "filter": "StageInputTests|StageWireTests",
   "mutants": [
     {"name": "m1_the_program_in_front_is_clicked", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
-     "old": "        guard let front = runner.front(), front != id.pid else { return .inFront }   // unknown counts as in front\n", "new": "",
+     "old": "        guard let front, front != id.pid else { return .inFront }   // unknown counts as in front\n", "new": "",
      "expect": "killed", "filter": "StageInputTests/testWhatMustHoldBeforeTheFirstEvent", "note": "the made-up runner writes the events down, none is sent"},
     {"name": "m2_a_window_that_moved_is_clicked", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
      "old": "        guard window.rect == hand.rect else { return .moved }\n", "new": "",

@@ -54,13 +54,16 @@ package enum StageRequest: Equatable, Sendable {
     case quit(StageAppID)
     /// #3107: a click, a drag, scrolling, a key or text for one window.
     case input(StageHand, StageInput)
+    /// #3110: ends the pause of a program that came to the front twice; `.done(0)`, also when it was not paused. Only a
+    /// person's press may send it, never an agent: the pause is there because the person may be using the program.
+    case resume(StageAppID)
 
     /// Not nil: it cannot be sent.
     package var refusal: StageRefusal? {
         switch self {
         case .open(let bundle, let file): StageWire.isPath(bundle) && file.map(StageWire.isPath) ?? true ? nil : .badPath
         case .input(let hand, let input): input.refusal(in: hand.rect)
-        case .windows, .bringHome, .quit: nil
+        case .windows, .bringHome, .quit, .resume: nil
         }
     }
 
@@ -68,7 +71,7 @@ package enum StageRequest: Equatable, Sendable {
     package func accepts(_ answer: StageAnswer) -> Bool {
         switch (self, answer) {
         case (_, .refused), (.open, .opened), (.open, .alreadyOpen), (.windows, .windows), (.bringHome, .home), (.bringHome, .ended),
-             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly): true
+             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly), (.resume, .done): true
         default: false
         }
     }
@@ -98,6 +101,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case noDisplay = 1, noRight, tooMany, badPath, notStarted, endedEarly, notOurs, busy
     // #3107
     case noWindow, moved, notInside, outside, inFront, secureInput, badText, outOfRange, missingCall, notSent, tooSlow
+    // #3110
+    case tookFront, paused
 
     package var words: String {
         switch self {
@@ -120,6 +125,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .missingCall: "This version of macOS cannot do this for a window in the background."
         case .notSent: "macOS did not take the event."
         case .tooSlow: "It took too long, so Prosper stopped in the middle."
+        case .tookFront: "The app came to the front while Prosper worked in it, so Prosper stopped."
+        case .paused: "The app came to the front twice while Prosper worked in it, so Prosper waits until you let it go on."
         }
     }
 }
@@ -134,6 +141,9 @@ package enum StageNews: Equatable, Sendable {
     /// #3112: the request to open with this number was refused with `.notStarted`, and macOS started the app after all. It is
     /// on the main display and not ours: never moved, never asked to quit.
     case openedLate(UInt32)
+    /// #3110: it came to the front while Prosper worked in it or just after. The program before got the front back, if it
+    /// still runs. `isPaused`: the second time in 10 s; the front stays, and nothing is sent until `.resume`.
+    case tookFront(StageAppID, isPaused: Bool)
 }
 
 /// #3112: one app has one path here, whatever links lead to it.
@@ -226,6 +236,7 @@ struct StageParts {
         case 3: return .bringHome(try app())
         case 4: return .quit(try app())
         case 5: return .input(StageHand(app: try app(), window: try number(), rect: try rect()), try input())
+        case 6: return .resume(try app())
         default: throw .payload
         }
     }
@@ -261,6 +272,10 @@ struct StageParts {
         case 2: return .ended(try app())
         case 3: return .left(windows: try number())
         case 4: return .openedLate(try number())
+        case 5:
+            let app = try app(), mark = try byte()
+            guard mark <= 1 else { throw .payload }
+            return .tookFront(app, isPaused: mark == 1)
         default: throw .payload
         }
     }

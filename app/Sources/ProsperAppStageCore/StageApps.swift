@@ -28,6 +28,12 @@ package struct StageAppLimits: Sendable {
     package var home = 2.0
     /// Between two pieces of news about the windows of one program.
     package var news = 0.1
+    /// #3110: from one look at the front to the next while a program is guarded.
+    package var guarding = 0.015
+    /// So long after the end of a request its program is still guarded.
+    package var after = 1.0
+    /// A program that takes the front again within this time is paused.
+    package var twice = 10.0
     package init() {}
 }
 
@@ -84,6 +90,12 @@ final class StageApps: @unchecked Sendable {
         var isGivenUp = false
         /// #3107: the window that got the activation records last, and when.
         var active: (window: UInt32, at: Double)?
+        /// #3110: the end of the guard after the last request.
+        var guardedUntil = -Double.infinity
+        /// It was in front at the last look of the guard. Only a change counts.
+        var isInFront = false
+        /// When it last came to the front by itself, and whether nothing is sent to it until `.resume`.
+        var tookAt: Double?, isPaused = false
         /// What Prosper heard last.
         var told: [UInt32: Bool] = [:], rects: [UInt32: StageRect] = [:], toldAt = -Double.infinity, isUntold = false
         init(bundle: String, number: UInt32, now: Double, calm: Double) { (self.bundle, since, job, self.calm) = (bundle, now, .opening(number), calm) }
@@ -103,6 +115,8 @@ final class StageApps: @unchecked Sendable {
     /// The number of the look that is awaited, and when it comes. Another one makes it void.
     private var turn = 0, next = Double.infinity
     private var letting: (until: Double, done: (UInt32) -> Void)?
+    /// #3110: the next look at the front is on its way.
+    private var isGuarding = false
 
     init(runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue, places: @escaping () -> Places, say: @escaping (StageMessage) -> Void) {
         (self.runner, self.limits, self.queue, self.places, self.say) = (runner, limits, queue, places, say)
@@ -127,7 +141,14 @@ final class StageApps: @unchecked Sendable {
             change(number, id) { $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
         case .input(let hand, let input):
             guard runner.canSend(input.need) else { return say(.answer(number, .refused(.missingCall))) }
-            change(number, hand.app) { work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input), input.need) }
+            change(number, hand.app) {
+                if $0.isPaused { return say(.answer(number, .refused(.paused))) }
+                work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input), input.need)
+            }
+        case .resume(let id):   // beside a running request too, for it sends and moves nothing
+            guard let app = ours(number, id) else { return }
+            if app.isPaused { (app.isPaused, app.tookAt) = (false, nil) }
+            say(.answer(number, .done(0)))
         }
     }
 
@@ -139,7 +160,7 @@ final class StageApps: @unchecked Sendable {
         guard apps.count < Self.most else { return refuse(.tooMany) }
         let app = App(bundle: bundle, number: number, now: now(), calm: now() + limits.start), before = runner.pids()
         apps.append(app)
-        noteFront(app)
+        noteFront(app, runner.front())
         runner.start(bundle: bundle, file: file) { [weak self] pid in
             guard let self else { return }
             queue.async { self.started(app, pid, before) }
@@ -167,10 +188,19 @@ final class StageApps: @unchecked Sendable {
 
     /// `body` for the program itself and only with no other request for it open.
     private func change(_ number: UInt32, _ id: StageAppID, _ body: (App) -> Void) {
-        guard let app = apps.first(where: { $0.id == id }), runner.started(id.pid) == id.started else { return say(.answer(number, .refused(.notOurs))) }
+        guard let app = ours(number, id) else { return }
         guard app.number == nil else { return say(.answer(number, .refused(.busy))) }
         body(app)
         look()
+    }
+
+    /// nil: it is not, and that was answered.
+    private func ours(_ number: UInt32, _ id: StageAppID) -> App? {
+        guard let app = apps.first(where: { $0.id == id }), runner.started(id.pid) == id.started else {
+            say(.answer(number, .refused(.notOurs)))
+            return nil
+        }
+        return app
     }
 
     private func list() -> StageAnswer {
@@ -196,6 +226,13 @@ final class StageApps: @unchecked Sendable {
         if app.active?.window != work.hand.window || now() - (app.active?.at ?? 0) >= limits.active { app.active = nil }
         if need == .button, app.active == nil { work.steps = StageStep.records + work.steps }
         app.job = .working(work)
+        let front = runner.front()
+        if isGuarded(app) {
+            see(app, front)   // it may have come to the front since the last look
+        } else {
+            noteFront(app, front)
+            app.isInFront = front == work.hand.app.pid   // then the person uses it, and `hindrance` refuses
+        }
         go(app, work)
     }
 
@@ -211,6 +248,7 @@ final class StageApps: @unchecked Sendable {
             work.isSent = true
             work.held = step.event.release
             if step.event == .focus { app.active = (work.hand.window, now()) }
+            guardFront()
         }
         if step.event.isWhole { work.count += 1 }
         queue.asyncAfter(deadline: .now() + step.pause * limits.pace) { [weak self] in self?.go(app, work) }
@@ -227,7 +265,9 @@ final class StageApps: @unchecked Sendable {
         guard stage.holds(window.rect), app.goal == .stage else { return .notInside }
         if event.isRecord, runner.owner(of: hand.window) != id.pid { return .notOurs }
         if event.isPress, runner.isSecure() { return .secureInput }
-        guard let front = runner.front(), front != id.pid else { return .inFront }   // unknown counts as in front
+        let front = runner.front()
+        if work.isSent { see(app, front) }   // #3110: when it has just come there, this ends `work` with .tookFront
+        guard let front, front != id.pid else { return .inFront }   // unknown counts as in front
         return nil
     }
 
@@ -245,6 +285,7 @@ final class StageApps: @unchecked Sendable {
         guard case .working(let work) = app.job else { return }
         _ = release(app, work)
         app.job = .none
+        if work.isSent { app.guardedUntil = now() + limits.after }
         if why == .inFront { app.active = nil }   // the person made another window or program the active one
         say(.answer(work.number, why.map { work.isSent ? .partly(work.count, $0) : .refused($0) } ?? .done(work.count)))
     }
@@ -315,7 +356,7 @@ final class StageApps: @unchecked Sendable {
 
     private func step(_ app: App, _ all: [StageListed], _ places: Places, _ now: Double) {
         guard let id = app.id else {
-            noteFront(app)
+            noteFront(app, runner.front())
             guard now - app.since >= limits.start else { return }
             app.isGivenUp = true
             return drop(app, .refused(.notStarted))
@@ -326,7 +367,7 @@ final class StageApps: @unchecked Sendable {
             if app.number == nil { say(.news(.ended(id))) }
             return drop(app, .ended)
         }
-        if now < app.calm, case .stage = app.goal { giveFrontBack(app, id) }
+        if now < app.calm, case .stage = app.goal, !isGuarded(app) { giveFrontBack(app, id) }   // a guarded one: `took`
         drive(app, id, all.filter { $0.pid == id.pid }, places, now)
         finish(app, id, places, now)
         tell(app, id, now)
@@ -428,16 +469,73 @@ final class StageApps: @unchecked Sendable {
 
     // MARK: The front
 
-    private func noteFront(_ app: App) {
-        guard let pid = runner.front(), app.fronts.last?.pid != pid, let time = runner.started(pid) else { return }
+    private func noteFront(_ app: App, _ front: Int32?) {
+        guard let pid = front, app.fronts.last?.pid != pid, let time = runner.started(pid) else { return }
         app.fronts = app.fronts.suffix(1) + [StageAppID(pid: pid, started: time)]
     }
 
     /// Once for each start. The program in front may be ours before macOS has said its pid, so the last two are kept.
     private func giveFrontBack(_ app: App, _ id: StageAppID) {
-        noteFront(app)
+        noteFront(app, runner.front())
         guard !app.gaveBack, runner.front() == id.pid, let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started else { return }
         app.gaveBack = true
         runner.giveFront(to: before)
+    }
+
+    // MARK: #3110: the guard of the front
+
+    /// From the first event of a request until `after` its end. Not once its windows go home: the person asked for it.
+    private func isGuarded(_ app: App) -> Bool {
+        guard case .stage = app.goal else { return false }
+        if case .working(let work) = app.job, work.isSent { return true }
+        return now() < app.guardedUntil
+    }
+
+    /// A light timer of its own, for the window list can take 100 ms. It ends by itself when nothing is guarded.
+    private func guardFront() {
+        guard !isGuarding, apps.contains(where: isGuarded) else { return }
+        isGuarding = true
+        queue.asyncAfter(deadline: .now() + limits.guarding) { [weak self] in
+            guard let self else { return }
+            isGuarding = false
+            let guarded = apps.filter(isGuarded)
+            guard !guarded.isEmpty else { return }
+            let front = runner.front()
+            for app in guarded { see(app, front) }
+            guardFront()
+        }
+    }
+
+    /// One look at the front for a guarded program. An unknown front says nothing. A program that stays there after the
+    /// front was given back is not counted again until another one was seen in front.
+    private func see(_ app: App, _ front: Int32?) {
+        guard let front, let id = app.id else { return }
+        noteFront(app, front)
+        let was = app.isInFront
+        app.isInFront = front == id.pid && runner.started(id.pid) == id.started
+        if app.isInFront, !was { took(app, id) }
+    }
+
+    /// It came to the front while Prosper worked in it, so the person's keys would go there. The first time the program that
+    /// was there just before gets the front back, and never another one. The second time within `twice` the front stays: the
+    /// helper cannot tell a click in the Dock from the program's own doing, and who asks for it twice means it. The program
+    /// is paused then. It is never ended or hidden for this.
+    private func took(_ app: App, _ id: StageAppID) {
+        let now = now(), isTwice = app.tookAt.map { now - $0 < limits.twice } ?? false
+        (app.tookAt, app.isPaused) = (now, isTwice)
+        (app.gaveBack, app.active) = (true, nil)   // the one time of its start (giveFrontBack) is used up too
+        if case .working(let work) = app.job { stop(app, work.isSent ? .tookFront : .inFront) }   // not sent: found at its beginning
+        if isTwice {
+            app.guardedUntil = -.infinity   // from here on the person uses it
+        } else if let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started, !hasJustTaken(before, now) {
+            runner.giveFront(to: before)
+        }
+        say(.news(.tookFront(id, isPaused: isTwice)))
+    }
+
+    /// Another program of ours the front was taken from a moment ago: it does not get it back by this. The one that was
+    /// given the front may still be on its way there.
+    private func hasJustTaken(_ id: StageAppID, _ now: Double) -> Bool {
+        apps.contains { $0.id == id && !$0.isPaused && $0.tookAt.map { now - $0 < limits.after } ?? false }
     }
 }

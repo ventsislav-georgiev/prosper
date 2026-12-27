@@ -118,6 +118,7 @@ package enum StageTry {
         case .news(.windows(_, let count, let staying)): "news: \(count) windows, \(staying) staying"
         case .news(.ended): "news: the app has ended"
         case .news(.openedLate): "news: the app opened after all"
+        case .news(.tookFront(_, let isPaused)): "news: the app came to the front" + (isPaused ? " again and is paused" : "")
         default: "\(message)"
         }
     }

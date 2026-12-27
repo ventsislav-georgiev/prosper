@@ -1,0 +1,27 @@
+{
+  "entry": 3110,
+  "filter": "StageGuardTests",
+  "mutants": [
+    {"name": "m1_given_back_the_second_time_too", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        } else if let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started, !hasJustTaken", "new": "        }\n        if let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started, !hasJustTaken",
+     "expect": "killed", "filter": "StageGuardTests/testTwiceInTenSecondsPauses", "note": "made-up runner: nothing is activated"},
+    {"name": "m2_not_given_back", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "!hasJustTaken(before, now) {\n            runner.giveFront(to: before)\n", "new": "!hasJustTaken(before, now) {\n",
+     "expect": "killed", "filter": "StageGuardTests/testTakenInTheSecondAfterTheEnd", "note": "made-up runner"},
+    {"name": "m3_given_to_a_program_that_ended", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "runner.started(before.pid) == before.started, !hasJustTaken(before, now) {", "new": "!hasJustTaken(before, now) {",
+     "expect": "killed", "filter": "StageGuardTests/testTheProgramBeforeHasEndedOrItsPidIsAnothers", "note": "made-up runner"},
+    {"name": "m4_a_stay_counts_as_a_second_time", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        let was = app.isInFront\n", "new": "        let was = false\n",
+     "expect": "killed", "filter": "StageGuardTests/testAStayInFrontDoesNotCountAgain", "note": "made-up runner"},
+    {"name": "m5_the_pause_is_not_kept", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "                if $0.isPaused { return say(.answer(number, .refused(.paused))) }\n", "new": "",
+     "expect": "killed", "filter": "StageGuardTests/testTwiceInTenSecondsPauses", "note": "made-up runner"},
+    {"name": "m6_the_button_stays_down", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        _ = release(app, work)\n        app.job = .none\n", "new": "        app.job = .none\n",
+     "expect": "killed", "filter": "StageGuardTests/testTakenInTheMiddleOfADragLetsTheButtonGo", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m7_guarded_after_bring_home", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard case .stage = app.goal else { return false }\n", "new": "",
+     "expect": "killed", "filter": "StageGuardTests/testBringHomeEndsTheWatch", "note": "made-up runner"}
+  ]
+}
