@@ -100,6 +100,8 @@ Claude can open a page as strict itself. Only you can make that page normal agai
 
 Run the commands inside a live agent session, with the `ProsperApp` binary in `Prosper.app/Contents/MacOS`. Each prints one JSON reply.
 
+Prosper finds out itself which session a command runs in: it looks for the session above the process that calls, at the start of each command. The name in `DCH_SESSION` does not count, so a command cannot use the pages of another session by mistake. When there is no session above it, for example because the shell that started it in the background has ended, or when that session does not answer, the command is refused with `invalid` and says why. This keeps sessions apart. It is no wall against a program of the same user, which can start commands in any session.
+
 ```sh
 ProsperApp ctl web.open --json '{"url":"http://localhost:3000"}'
 ProsperApp ctl web.reload --json '{"block":"w-k3f9zq"}'

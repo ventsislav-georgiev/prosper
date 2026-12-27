@@ -15,14 +15,14 @@ final class ProsperControlTargetTests: XCTestCase {
         .deletingLastPathComponent()
     private static let controlDir = appDir.appendingPathComponent("Sources/ProsperControl", isDirectory: true)
 
-    static let controlFiles = ["ControlCLI.swift", "ControlChange.swift", "ControlDepth.swift", "ControlRegistry.swift", "ControlServer.swift"]
-    static let movedTypes = ["ControlJSON", "ControlRequest", "ControlReply", "ControlError", "ControlArg", "ControlCommand",
+    static let controlFiles = ["CallerSession.swift", "ControlCLI.swift", "ControlChange.swift", "ControlDepth.swift", "ControlRegistry.swift", "ControlServer.swift"]
+    static let movedTypes = ["CallerSession", "ControlJSON", "ControlRequest", "ControlReply", "ControlError", "ControlArg", "ControlCommand",
                              "ControlRegistry", "ControlServer", "ControlCLI", "ControlDepth", "ControlChangeLog", "ControlChange"]
     /// The public declarations, per file in source order: what a host needs to serve its own commands.
     static let publicAPI = [
         "ControlRegistry.swift": ["enum ControlJSON", "init", "func encode", "struct ControlError", "let message", "let code", "init",
                                   "struct ControlArg", "init", "struct ControlCommand", "var endsWithCaller", "init", "protocol ControlChangeLog",
-                                  "struct ControlRegistry", "var changeLog", "var sender", "var from", "var offMessage", "init",
+                                  "struct ControlRegistry", "var changeLog", "var sender", "var from", "var sessionFolders", "var offMessage", "init",
                                   "func register", "func registerDescribe"],   // #2740: describe, for a host's registry
         // #2728: the change helper, so a host builds its state-changing commands as Prosper does
         "ControlChange.swift": ["struct ControlChange", "var summary", "var result", "var verb", "var object", "var note",

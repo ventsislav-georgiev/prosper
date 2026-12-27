@@ -56,6 +56,7 @@ final class EngineControlTests: XCTestCase {
                         "xray.ref", "xray.search", "xray.tasks"])
         XCTAssertEqual(withDCH.commands.keys.sorted(), (DCHControl.names + DCHControlSessions.names).sorted())
         XCTAssertTrue(DCHControl.names.allSatisfy { withDCH.commands[$0]?.mutates == false }, "phase 2 moves reads only")
+        XCTAssertEqual(withDCH.sessionFolders(), [DchCommand.defaultSocketDir], "#3046: the folder of its session list")
         var none = ControlRegistry()
         engine([]).registerControlCommands(into: &none)
         XCTAssertEqual(none.commands.count, 0)

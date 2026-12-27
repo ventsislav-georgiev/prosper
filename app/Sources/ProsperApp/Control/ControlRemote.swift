@@ -68,8 +68,8 @@ enum ControlRemote {
 
     // MARK: - Prosper Remote messages: remote.wait and remote.reply (#2780, design 3.5)
 
-    static let waitNeedsSession = "remote.wait needs DCH_SESSION: run it inside a dch session"
-    static let replyNeedsSession = "remote.reply needs DCH_SESSION"
+    static let waitNeedsSession = "remote.wait answers for the session it runs in: run it inside a live agent session"
+    static let replyNeedsSession = "remote.reply speaks for the session it runs in: run it inside a live agent session"
     static let channelOff = "Prosper Remote messages are off: turn them on in Settings > Account"
     static let notSignedIn = "not signed in"
     static let replyMax = 8000
@@ -106,7 +106,7 @@ enum ControlRemote {
 
     static var channel = Channel.live
 
-    /// The caller's dch name (the request's `from`, its DCH_SESSION); nil outside a dch session.
+    /// The caller's dch name: #3046: of the session its process was found in (`provesSession`), not what it says; nil outside one.
     static func caller(_ from: String?) -> String? {
         guard let n = from?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty else { return nil }
         return n
@@ -118,9 +118,10 @@ enum ControlRemote {
         guard c.credentials() != nil, c.statusLine != ChannelClient.signedOutLine else { throw ControlError(notSignedIn) }
     }
 
-    /// The caller's live local session, by its exact dch name (F12's first step: DCH_SESSION is a name, not a title).
-    static func live(_ name: String, _ env: Channel) throws -> AgentSession {
-        guard let s = (env.sessions() ?? []).first(where: { $0.name == name }) else { throw ControlError(noLiveSession(name)) }
+    /// The caller's live local session, by its exact dch name (a name, not a title), and by its folder when that is known: two
+    /// folders can each have a session of one name.
+    static func live(_ name: String, in folder: String?, _ env: Channel) throws -> AgentSession {
+        guard let s = (env.sessions() ?? []).first(where: { $0.name == name && (folder == nil || $0.key.dir == folder) }) else { throw ControlError(noLiveSession(name)) }
         return s
     }
 
@@ -130,12 +131,12 @@ enum ControlRemote {
 
     /// remote.wait: the caller's messages after `after` from the delivered log at once, else the next message handed
     /// to this wait (ChannelDelivery.beginWait), else {timeout: true, next} after `timeout` seconds. One wait per session.
-    static func wait(_ args: [String: ControlJSON], from: String?) async throws -> ControlJSON {
+    static func wait(_ args: [String: ControlJSON], from: String?, in folder: String?) async throws -> ControlJSON {
         let env = channel
         guard let name = caller(from) else { throw ControlError(waitNeedsSession) }
         let client = env.client()
         try ready(client)
-        let s = try live(name, env)
+        let s = try live(name, in: folder, env)
         var timeout = defaultTimeout
         if case .number(let t)? = args["timeout"] {
             guard timeoutRange.contains(t) else { throw ControlError("timeout must be 1 to 60 seconds") }
@@ -178,12 +179,12 @@ enum ControlRemote {
 
     /// remote.reply: the caller's text to the operator's phone (kind reply, design 4.3). With `to`, the id must be in
     /// the caller's delivered log (the forgery check, 2.2); without, the reply is unprompted.
-    static func reply(_ args: [String: ControlJSON], from: String?) async throws -> ControlChange {
+    static func reply(_ args: [String: ControlJSON], from: String?, in folder: String?) async throws -> ControlChange {
         let env = channel
         guard let name = caller(from) else { throw ControlError(replyNeedsSession) }
         let client = env.client()
         try ready(client)
-        let s = try live(name, env)
+        let s = try live(name, in: folder, env)
         let to = ControlSessions.string(args, "to")
         if let to, !client.delivered.contains(id: to, session: s.name) { throw ControlError(notDelivered(to, name)) }
         if case .string(let raw)? = args["text"], raw.utf8.count > replyMax { throw ControlError(tooLong) }
@@ -207,6 +208,12 @@ enum ControlRemote {
 extension ControlRegistry {
     /// #1863: wired in ControlRegistry.standard().
     static func registerRemote(_ r: inout ControlRegistry) {
+        // #3046: they act as the session the caller was found in.
+        func proven(_ command: ControlCommand) -> ControlCommand {
+            var command = command
+            command.provesSession = true
+            return command
+        }
         r.register(ControlCommand(name: "remote.list",
                                   summary: "List other machines as Agent Sessions does: each host, its sessions and its History records, and whether sessions.new can start there.",
                                   args: [:], mutates: false) { _, _ in try ControlRemote.list() })
@@ -215,16 +222,16 @@ extension ControlRegistry {
             "name": ControlArg(type: "string", required: true, summary: "the record's name on that host, from remote.list's history"),
         ]) { _, a in try ControlRemote.resume(a) })
         // #2780 (design 3.5): read the operator's Prosper Remote messages and answer them, as the calling session.
-        r.register(ControlCommand(name: "remote.wait",
-                                  summary: "Wait for the next Prosper Remote messages addressed to the calling session (its DCH_SESSION): {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session.",
+        r.register(proven(ControlCommand(name: "remote.wait",
+                                  summary: "Wait for the next Prosper Remote messages addressed to the session this command runs in, which Prosper finds itself: {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session.",
                                   args: [
                                       "after": ControlArg(type: "number", summary: "a seq from an earlier reply's next; messages after it. Absent: only messages that arrive during the call"),
                                       "timeout": ControlArg(type: "number", summary: "seconds, 1 to 60, default 50"),
                                   ], mutates: false,
                                   run: { _, _ in throw ControlError("remote.wait waits for a message: send it through the control channel") },
-                                  runAsync: { reg, a in try await ControlRemote.wait(a, from: reg.from) }))
+                                  runAsync: { reg, a in try await ControlRemote.wait(a, from: reg.from, in: reg.fromFolder) })))
         // OQ-2773: a change, so it is refused while "Let agents control Prosper" is off.
-        r.register(ControlCommand(name: "remote.reply",
+        r.register(proven(ControlCommand(name: "remote.reply",
                                   summary: "Send text to the operator's Prosper Remote app, as the calling session: {id, sent: true}, or {id, queued: true} when the server is unreachable (sent later, in order). Pass to: the message id you were given.",
                                   args: [
                                       "to": ControlArg(type: "string", summary: "the message id from the header; absent: an unprompted message"),
@@ -232,9 +239,9 @@ extension ControlRegistry {
                                   ], mutates: true,
                                   run: { _, _ in throw ControlError("remote.reply waits for its post: send it through the control channel") },
                                   runAsync: { reg, a in
-                                      let c = try await ControlRemote.reply(a, from: reg.from)
+                                      let c = try await ControlRemote.reply(a, from: reg.from, in: reg.fromFolder)
                                       reg.changeLog?.record(command: "remote.reply", change: c, sender: reg.sender)
                                       return c.result
-                                  }))
+                                  })))
     }
 }

@@ -20,6 +20,7 @@ extension ControlRegistry {
         r.trapsOnDuplicate = true   // #2740: Prosper registers each name once (a debug build traps on a second)
         r.changes = ControlChanges.shared   // #2646: the change log port, which also names the sender
         r.offMessage = ControlChanges.offError   // #2728 (n1): Prosper's switch is in Settings; the framework's is neutral
+        r.sessionFolders = { AgentIsland.liveSocketDirs() }   // #3046: where the listed sessions have their sockets
         ControlRegistry.registerDescribe(&r)     // #2728: ProsperControl's (text unchanged, Fixtures/ctl-describe.json)
         r.register(ControlCommand(name: "ping", summary: "Check that Prosper is running and answering.",
                                   args: [:], mutates: false) { _, _ in .string("pong") })

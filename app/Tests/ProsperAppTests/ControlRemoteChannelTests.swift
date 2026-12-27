@@ -241,7 +241,7 @@ final class ControlRemoteChannelTests: XCTestCase {
     func testWaitRefusals() async {
         let r = await rig()
         let noSession = await r.call("remote.wait", from: nil)
-        XCTAssertEqual(noSession.error, "remote.wait needs DCH_SESSION: run it inside a dch session")
+        XCTAssertEqual(noSession.error, ControlRemote.waitNeedsSession)
         let ghost = await r.call("remote.wait", from: "web")
         XCTAssertEqual(ghost.error, "no live session named web")
         r.client.credentials = { nil }
@@ -308,10 +308,42 @@ final class ControlRemoteChannelTests: XCTestCase {
         XCTAssertEqual(r.replyBodies().last?["unprompted"] as? Bool, false)
     }
 
+    /// #3046: through a socket both act as the session the caller was found in, also in its folder, and the name it gives counts
+    /// for nothing.
+    func testTheyActAsTheSessionTheCallerWasFoundIn() async throws {
+        let r = await rig()
+        r.instantTimeout = true
+        var ends: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+        let (fd, other) = (ends.first ?? -1, ends.last ?? -1)
+        defer { close(fd); close(other) }
+        let lines = [#"{"cmd":"remote.wait","args":{"timeout":1},"from":"web"}"#, #"{"cmd":"remote.reply","args":{"text":"done"},"from":"web"}"#,
+                     #"{"cmd":"remote.wait","args":{"timeout":1}}"#, #"{"cmd":"remote.reply","args":{"text":"done"}}"#]
+        r.registry.finds("api", in: Rig.dir)
+        for line in lines {
+            let reply = await r.registry.reply(to: Data(line.utf8), caller: fd)
+            XCTAssertTrue(reply.ok, "\(line): \(reply.error ?? "")")
+        }
+        XCTAssertEqual(r.replyBodies().count, 2)
+        for (name, folder) in [("web", Rig.dir), ("api", "/Users/example/other")] {
+            r.registry.finds(name, in: folder)
+            for line in lines.map({ $0.replacingOccurrences(of: #""web""#, with: #""api""#) }) {
+                let reply = await r.registry.reply(to: Data(line.utf8), caller: fd)
+                XCTAssertEqual(reply.error, "no live session named \(name)", line)
+            }
+        }
+        r.registry.findsNone()
+        for line in lines.map({ $0.replacingOccurrences(of: #""web""#, with: #""api""#) }) {
+            let reply = await r.registry.reply(to: Data(line.utf8), caller: fd)
+            XCTAssertEqual([reply.error, reply.code], [CallerSession.Refusal.outside.error.message, "invalid"], line)
+        }
+        XCTAssertEqual(r.replyBodies().count, 2, "nothing more was sent")
+    }
+
     func testReplyWithoutDCHSessionIsRefused() async {
         let r = await rig()
         let reply = await r.call("remote.reply", #"{"text":"done"}"#, from: nil)
-        XCTAssertEqual(reply.error, "remote.reply needs DCH_SESSION")
+        XCTAssertEqual(reply.error, ControlRemote.replyNeedsSession)
         XCTAssertTrue(r.replyBodies().isEmpty)
     }
 

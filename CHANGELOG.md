@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a search field above the table finds processes by name, path, user or `pid:123`, in every script.
   Match case, regular expression, fuzzy and exclude are in its menu, and the number of hidden processes is always
   shown. (#3023)
+- `ProsperApp ctl`: the browser pane's commands, `remote.wait` and `remote.reply` now find out themselves which agent session
+  they run in, so one session can no longer use the pages of another by its name. A command that was cut loose from its
+  session (`nohup`, a tmux server) is refused now. (#3046)
 - The background helper that keeps your Mac awake with the lid closed now turns other apps away before they connect, and
   the helper programs inside Prosper no longer carry permissions they do not use. (#3047)
 

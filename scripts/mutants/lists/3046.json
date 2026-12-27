@@ -1,0 +1,31 @@
+{
+  "entry": 3046,
+  "filter": "CallerSessionTests",
+  "mutants": [
+    {"name": "m1_the_farthest_master", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "if let path = Self.masterPath(arguments) { return .master(pid, entry, path: path) }",
+     "new": "if let path = Self.masterPath(arguments) { if entry.parent > 1, let above, case .master(let p, let e, let far) = walk(from: Caller(pid: entry.parent, token: caller.token)), above.isSame(as: above) { return .master(p, e, path: far) }; return .master(pid, entry, path: path) }",
+     "expect": "killed", "filter": "CallerSessionTests/testTheNearestOfTwoMasters", "note": "a session started inside another acts as the outer one"},
+    {"name": "m2_anyone_may_own_the_socket", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "guard owner(path) == pid,", "new": "guard owner(path) != nil,",
+     "expect": "killed", "filter": "CallerSessionTests/testTheSocketIsNotTheMasters", "note": "what is left of an ended session acts as the new one of its name"},
+    {"name": "m3_any_folder", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "folders.first(where: { plain($0) == own })", "new": "Optional(folders.first ?? own)",
+     "expect": "killed", "filter": "CallerSessionTests/testAMasterInAnotherFolder", "note": "a session of the same name in a folder of somebody else"},
+    {"name": "m4_the_start_is_not_looked_at", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "{ seconds == other.seconds && microseconds == other.microseconds }", "new": "{ seconds == other.seconds }",
+     "expect": "killed", "filter": "CallerSessionTests/testAnotherProcessHasThePidOnTheNextRead", "note": "a reused pid leads into another session"},
+    {"name": "m5_no_second_try", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "for _ in 0..<2 {", "new": "for _ in 0..<1 {",
+     "expect": "killed", "filter": "CallerSessionTests/testAParentEndsDuringTheWalk", "note": "a shell that ends at the wrong moment has the command refused"},
+    {"name": "m6_unreadable_is_passed_over", "file": "app/Sources/ProsperControl/CallerSession.swift",
+     "old": "} else if entry.isOurs {", "new": "} else if entry.isOurs, false {",
+     "expect": "killed", "filter": "CallerSessionTests/testArgumentsThatCannotBeRead", "note": "the master above the right one is taken"},
+    {"name": "m7_web_list_believes_the_name", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
+     "old": "            command.provesSession = true\n", "new": "            command.provesSession = name != \"web.list\"\n",
+     "expect": "killed", "filter": "WebCallerSessionTests/testEveryWebCommandGoesByTheFoundSession", "note": "one command shows the pages of the session it names"},
+    {"name": "m8_remote_reply_believes_the_name", "file": "app/Sources/ProsperApp/Control/ControlRemote.swift",
+     "old": "            command.provesSession = true\n", "new": "            command.provesSession = command.name != \"remote.reply\"\n",
+     "expect": "killed", "filter": "ControlRemoteChannelTests/testTheyActAsTheSessionTheCallerWasFoundIn", "note": "a session writes to the phone as another"}
+  ]
+}

@@ -103,6 +103,7 @@ extension WebBlockHost {
                                          run: { _, _ in throw ControlError("\(name) waits for the page: send it through the control channel") },
                                          runAsync: run)
             command.endsWithCaller = true
+            command.provesSession = true
             registry.register(command)
         }
         let block = ControlArg(type: "string", required: true, summary: "the id web.open gave you, such as w-k3f9zq")
@@ -343,7 +344,8 @@ extension WebBlockHost {
 
     // MARK: whose block
 
-    /// The calling session. Any program of this user can write any name there: this keeps sessions apart, it is no wall.
+    /// The calling session. #3046: the registry has found it from the caller's process (`provesSession`). That keeps sessions apart;
+    /// it is no wall against a program of this user.
     private func session(_ registry: ControlRegistry) throws -> String {
         let name = (registry.from ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, host?.isLive(session: name) == true else {

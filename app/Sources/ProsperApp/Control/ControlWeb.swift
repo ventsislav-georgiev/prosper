@@ -12,6 +12,7 @@ extension ControlRegistry {
                                          run: { _, _ in throw ControlError("\(name) waits for the page: send it through the control channel") },
                                          runAsync: { try await AgentWebPages.shared.run(name, $0, $1) })
             command.endsWithCaller = true
+            command.provesSession = true
             r.register(command)
         }
         let block = ControlArg(type: "string", required: true, summary: "the id web.open gave you, such as w-k3f9zq")

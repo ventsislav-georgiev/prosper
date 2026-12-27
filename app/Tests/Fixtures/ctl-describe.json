@@ -869,7 +869,7 @@
       },
       "mutates" : false,
       "name" : "remote.wait",
-      "summary" : "Wait for the next Prosper Remote messages addressed to the calling session (its DCH_SESSION): {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session."
+      "summary" : "Wait for the next Prosper Remote messages addressed to the session this command runs in, which Prosper finds itself: {messages: [{id, seq, header, text, sent_at}], next}, or {timeout: true, next} when none came. A message handed to a wait is delivered (the operator gets that receipt) and is not typed into the session."
     },
     {
       "args" : {

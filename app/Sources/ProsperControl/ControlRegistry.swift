@@ -5,7 +5,7 @@ import ProsperEngineKernel
 // registry, the request and reply types, the server and the CLI client; Foundation and the kernel only. Prosper's own
 // commands (`ControlRegistry.standard()` and every handler) stay in ProsperApp. Public: what a host needs to serve its
 // own commands (ControlJSON, ControlError, ControlArg, ControlCommand, ControlRegistry's init and register, and
-// ControlServer's init, start and stop; #2834: ControlCommand's endsWithCaller; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
+// ControlServer's init, start and stop; #2834: ControlCommand's endsWithCaller; #3046: the registry's sessionFolders; #2728: ControlChange, ControlCommand.change, ControlChangeLog, the registry's
 // changeLog, offMessage and, to read, sender; #2740: registerDescribe, and register reports a refused duplicate);
 // everything else is `package` (ProsperControlTargetTests pins the list).
 
@@ -57,8 +57,8 @@ public indirect enum ControlJSON: Sendable, Equatable, Codable {
 package struct ControlRequest: Codable, Equatable {
     package var cmd: String
     package var args: [String: ControlJSON]?
-    /// #2047: the client's DCH_SESSION (the dch session it runs in), absent outside one. Display only: the notice and
-    /// the log name that session; the peer uid check stays the gate.
+    /// #2047: the client's DCH_SESSION (the dch session it runs in), absent outside one. For the notice and
+    /// the log, which name that session. #3046: a command that acts as the session (`provesSession`) does not go by it.
     package var from: String? = nil
 
     package init(cmd: String, args: [String: ControlJSON]?, from: String? = nil) {
@@ -139,6 +139,9 @@ public struct ControlCommand: Sendable {
     /// cancels the task `runAsync` runs in; the command has to notice that (`Task.isCancelled`) and clean up. False, the
     /// default: it finishes, whoever still listens.
     public var endsWithCaller = false
+    /// #3046: true: the command acts as the session it is called from. Before it runs the reply path finds that session itself
+    /// (CallerSession) and puts it into the registry's `from`, whatever the request says; with none it is refused.
+    package var provesSession = false
 
     public init(name: String, summary: String, args: [String: ControlArg], mutates: Bool,
                 run: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON,
@@ -204,8 +207,16 @@ public struct ControlRegistry: Sendable {
     /// #2728: public to read, so a host command names its caller; only the reply path sets it.
     public package(set) var sender: String?
     /// #2780: the request's `from` (the client's DCH_SESSION, a dch name) for every command, read or change; nil outside a
-    /// dch session. remote.wait and remote.reply act as that session; only the reply path sets it.
+    /// dch session. Any program can write any name there. #3046: for a command with `provesSession` it is the session the
+    /// caller was found in instead. Only the reply path sets it.
     public package(set) var from: String?
+    /// #3046: the session folder the caller was found in; nil when nobody looked.
+    package var fromFolder: String?
+    /// #3046: the folders in which the host's sessions have their sockets: a command with `provesSession` serves no session
+    /// of another folder. Read off the main thread, once per such command. None by default, so all of them are refused.
+    public var sessionFolders: @Sendable () -> [String] = { [] }
+    /// How a caller's session is found; rows give their own.
+    package var callerSession = CallerSession.live
     /// #1808, #2728 (n1): the reply of a state-changing command while the host's agentControlEnabled is off. Neutral for
     /// a host; Prosper's `standard()` sets "agent control is off in Settings", where its switch lives.
     public var offMessage = "agent control is off"
@@ -263,6 +274,7 @@ public struct ControlRegistry: Sendable {
     /// Parse one request line, check it, run its command on main. Never throws: every failure is an error reply.
     /// `caller`: the connected socket the line came from, for a command that ends with its caller (#2834). It stays the
     /// server's: nothing here closes it, and nothing here knows it any more when this returns.
+    /// nil: a call from inside the host, which is not checked and may say whose it is; ControlServer always has a socket.
     package func reply(to line: Data, caller: Int32? = nil) async -> ControlReply {
         guard let req = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
             return .failure("bad request: expected one JSON line {\"cmd\": \"...\", \"args\": {...}}")
@@ -271,11 +283,22 @@ public struct ControlRegistry: Sendable {
         let args = req.args ?? [:]
         do {
             try cmd.validate(args)
-            let registry = self
+            var registry = self
+            registry.from = req.from
+            // #3046: once, before the command starts: it holds until the command ends.
+            var refusal: ControlError?
+            if cmd.provesSession, let caller {
+                registry.from = nil
+                switch callerSession.session(of: caller, in: sessionFolders()) {
+                case .success(let found): (registry.from, registry.fromFolder) = (found.name, found.folder)
+                case .failure(let why): refusal = why.error
+                }
+            }
+            let asked = registry, refused = refusal
             let result = if cmd.endsWithCaller, let caller {
-                try await ControlCallerWatch.run(caller) { try await Self.run(cmd, registry, args, from: req.from) }
+                try await ControlCallerWatch.run(caller) { try await Self.run(cmd, asked, args, refused) }
             } else {
-                try await Self.run(cmd, registry, args, from: req.from)
+                try await Self.run(cmd, asked, args, refused)
             }
             return ControlReply(ok: true, result: result, error: nil)
         } catch let e as ControlError {
@@ -288,12 +311,12 @@ public struct ControlRegistry: Sendable {
     /// Checked on main with the run itself, so a flip of the switch cannot land between check and change.
     @MainActor
     private static func run(_ cmd: ControlCommand, _ registry: ControlRegistry, _ args: [String: ControlJSON],
-                            from: String?) async throws -> ControlJSON {
+                            _ refusal: ControlError?) async throws -> ControlJSON {
         if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(registry.offMessage) }
+        if let refusal { throw refusal }
         var registry = registry
-        registry.from = from
         // #2047: once per change, never for a read; one pass over the live sessions (#2646: through the change log port).
-        if cmd.mutates, let from { registry.sender = registry.changeLog?.sender(for: from) }
+        if cmd.mutates, let from = registry.from { registry.sender = registry.changeLog?.sender(for: from) }
         if let a = cmd.runAsync { return try await a(registry, args) }
         return try cmd.run(registry, args)
     }

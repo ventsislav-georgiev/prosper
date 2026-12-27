@@ -412,8 +412,10 @@ extension Engine {
     /// (`ControlRegistry.registerDescribe`) and sets neither `changeLog` nor `offMessage`: with no change log a change
     /// still runs and replies, and nothing is recorded or undoable. A name already in `r` is kept (register refuses
     /// the engine's), so a host's own command registered first wins over the engine's of the same name.
+    /// #3046: `.dch` also sets `sessionFolders`, the folder of its session list.
     public nonisolated func registerControlCommands(into r: inout ControlRegistry) {
         if components.contains(.dch) { DCHControl.register(&r, port: EngineDCHControlPort(state: controlState)) }
+        if components.contains(.dch) { r.sessionFolders = { [DchCommand.defaultSocketDir] } }   // #3046: the folder its session list reads (installed liveDirs)
         // #2739: the pool's commands read `agentPool` (the existing accessor) with one hop in each command's runAsync.
         if components.contains(.agentPool) { AgentPoolControlCommands.register(&r, port: EngineAgentPoolControlPort(engine: self)) }
     }

@@ -241,6 +241,7 @@ import XCTest
             XCTAssertEqual(ours[name]?.args, command.args, name)
             XCTAssertEqual(ours[name]?.mutates, command.mutates, name)
             XCTAssertEqual(ours[name]?.endsWithCaller, command.endsWithCaller, name)
+            XCTAssertEqual([ours[name]?.provesSession, command.provesSession], [true, true], name)   // #3046
         }
     }
 
