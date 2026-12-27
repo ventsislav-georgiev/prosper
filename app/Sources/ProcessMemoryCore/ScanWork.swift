@@ -1,0 +1,365 @@
+import Foundation
+
+/// One running scan. Its threads take one piece after the other; the first reason to stop ends them all.
+final class ScanWork: @unchecked Sendable {
+    /// A part of memory to look at: new, or a block of the scan before.
+    private struct Piece {
+        let address: UInt64
+        let starts: Int
+        let length: Int
+        var held: ScanBlock?
+    }
+
+    /// Room for one piece and what is read beyond it. Counted, so a test can show how many live at once.
+    private final class Buffer {
+        let bytes: UnsafeMutableRawBufferPointer
+        private let live: LiveCount
+
+        init(_ settings: ScanSettings) {
+            // The largest type is 8 bytes, so at most 7 lie beyond the piece.
+            bytes = .allocate(byteCount: settings.pieceSize + 8, alignment: 16_384)
+            live = settings.buffers
+            live.add()
+        }
+
+        deinit {
+            bytes.deallocate()
+            live.drop()
+        }
+
+        func first(_ count: Int) -> UnsafeMutableRawBufferPointer { .init(rebasing: bytes[0..<count]) }
+    }
+
+    let isFirst: Bool
+    private let rule: ScanRule
+    private let step: Int
+    private let memory: any TargetMemory
+    private let settings: ScanSettings
+    private let pageSize: Int
+    private let baseDisk: UInt64
+    private let baseMemory: Int
+
+    private let lock = NSLock()
+    // All below under the lock.
+    private var base: ScanResult?
+    private var reason: ScanStop?
+    private var ranges: [AddressRange] = []
+    /// The range or the held block that is next, and how far into the range.
+    private var at = (index: 0, address: UInt64(0))
+    private var doneBytes: UInt64 = 0
+    private var allBytes: UInt64 = 0
+    private var blocks: [ScanBlock] = []
+    private var file: OldValueFile?
+    private var count = 0
+    private var usedMemory = 0
+    private var usedDisk: UInt64 = 0
+    /// Given out and not written yet, so the disk does not know of it.
+    private var pendingDisk: UInt64 = 0
+    private var notRead: UInt64 = 0
+    private var dropped = 0
+
+    init(rule: ScanRule, step: Int, base: ScanResult?, memory: any TargetMemory, settings: ScanSettings) {
+        self.rule = rule
+        self.step = step
+        self.base = base
+        self.memory = memory
+        self.settings = settings
+        isFirst = base == nil
+        baseDisk = base?.diskBytes ?? 0
+        baseMemory = base?.memoryBytes ?? 0
+        pageSize = min(max(1, memory.pageSize), 1 << 30)
+    }
+
+    var progress: ScanProgress { lock.withLock { ScanProgress(done: doneBytes, all: allBytes) } }
+    var stopped: ScanStop? { lock.withLock { reason } }
+
+    /// The first reason stays.
+    func stop(_ why: ScanStop) { lock.withLock { reason = reason ?? why } }
+
+    /// Runs the whole scan on this thread and helpers of the system. Nil when it was stopped. Holds nothing afterwards.
+    func run() -> ScanResult? {
+        defer { lock.withLock { (blocks, file, base) = ([], nil, nil) } }
+        do throws(ScanStop) {
+            let pieces = try prepare()
+            if pieces > 0 {
+                DispatchQueue.concurrentPerform(iterations: min(max(1, settings.workers), pieces)) { _ in work() }
+            }
+        } catch { stop(error) }
+        return lock.withLock {
+            if reason != nil { return nil }
+            return ScanResult(type: rule.type, kind: rule.kind, step: step,
+                              blocks: blocks.sorted { $0.address < $1.address }, file: file, diskBytes: usedDisk,
+                              memoryBytes: usedMemory, notReadBytes: notRead, droppedCount: dropped)
+        }
+    }
+
+    /// Finds out what there is to read, and gives the number of pieces.
+    private func prepare() throws(ScanStop) -> Int {
+        try check()
+        if let base = lock.withLock({ base }) {
+            lock.withLock { allBytes = base.blocks.reduce(0) { $0 + UInt64($1.starts) } }
+            return base.blocks.count
+        }
+        let found: [AddressRange]
+        do { found = AddressRange.joined(try memory.regions()) } catch {
+            throw error == .targetGone ? .targetGone : .noRegions
+        }
+        // The ranges lie apart, so their sum fits.
+        let all = found.reduce(UInt64(0)) { $0 + $1.size }
+        // "Unknown" keeps everything, so it is known before the start whether that fits.
+        if rule.kind == .unknown, let full = refusal(of: all, pending: 0, used: 0) { throw full }
+        lock.withLock { (ranges, allBytes, at) = (found, all, (0, found.first?.start ?? 0)) }
+        let piece = UInt64(settings.pieceSize)
+        return found.reduce(0) { $0 + Int($1.size / piece) + 1 }
+    }
+
+    private func check() throws(ScanStop) {
+        if let reason = stopped { throw reason }
+    }
+
+    private func work() {
+        let now = Buffer(settings)
+        var old: Buffer?
+        do throws(ScanStop) {
+            while let piece = try nextPiece() {
+                switch piece.held?.form {
+                case nil: try first(piece, now)
+                case .sparse(let offsets, let values)?: try sparse(piece, offsets, values, now)
+                case .dense(let hits, let copy)?:
+                    if old == nil, rule.kind.needsOldBytes { old = Buffer(settings) }
+                    try dense(piece, hits, copy, now, old)
+                }
+                lock.withLock { doneBytes += UInt64(piece.starts) }
+            }
+        } catch { stop(error) }
+    }
+
+    private func nextPiece() throws(ScanStop) -> Piece? {
+        try check()
+        return lock.withLock {
+            if let base {
+                guard at.index < base.blocks.count else { return nil }
+                defer { at.index += 1 }
+                let block = base.blocks[at.index]
+                return Piece(address: block.address, starts: block.starts, length: block.length, held: block)
+            }
+            guard at.index < ranges.count else { return nil }
+            let range = ranges[at.index]
+            let left = range.end - at.address
+            let starts = Int(min(UInt64(settings.pieceSize), left))
+            // A value over the border belongs to the piece it starts in. A range holds nothing beyond its end.
+            let beyond = step < rule.type.size ? rule.type.size - 1 : 0
+            let piece = Piece(address: at.address, starts: starts,
+                              length: starts + Int(min(UInt64(beyond), left - UInt64(starts))))
+            at.address += UInt64(starts)
+            if at.address == range.end {
+                at.index += 1
+                if at.index < ranges.count { at.address = ranges[at.index].start }
+            }
+            return piece
+        }
+    }
+
+    // MARK: The three kinds of pieces
+
+    private func first(_ piece: Piece, _ buffer: Buffer) throws(ScanStop) {
+        let now = buffer.first(piece.length)
+        let bad = try read(0..<piece.length, of: piece, into: now)
+        var hits = compare(UnsafeRawBufferPointer(now), nil, starts: piece.starts, step: step)
+        for range in bad { hits.remove(slots(touching: range, of: hits.slots)) }
+        try keep(piece, hits, UnsafeRawBufferPointer(now))
+    }
+
+    private func dense(_ piece: Piece, _ before: PieceHits, _ copy: OldCopy, _ buffer: Buffer,
+                       _ oldBuffer: Buffer?) throws(ScanStop) {
+        let now = buffer.first(piece.length)
+        var held = before
+        var lost = 0
+        for range in try read(0..<piece.length, of: piece, into: now) {
+            lost += held.remove(slots(touching: range, of: held.slots))
+        }
+        lock.withLock { dropped += lost }
+        guard held.count > 0 else { return }
+        let old = oldBuffer?.first(piece.length)
+        if let old {
+            let file = lock.withLock { base?.file }
+            do { try copy.load(0..<piece.length, from: file, into: old) } catch { throw .file(error) }
+        }
+        var hits = compare(UnsafeRawBufferPointer(now), old.map { UnsafeRawBufferPointer($0) }, starts: piece.starts,
+                           step: step)
+        hits.keep(in: held)
+        try keep(piece, hits, UnsafeRawBufferPointer(now))
+    }
+
+    /// Reads only the pages with hits, and compares the values packed one behind the other.
+    private func sparse(_ piece: Piece, _ offsets: [UInt32], _ values: [UInt8], _ buffer: Buffer) throws(ScanStop) {
+        let size = rule.type.size
+        let now = buffer.first(piece.length)
+        var bad: [Range<Int>] = []
+        var span: Range<Int>?
+        for offset in offsets {
+            let low = max(0, pageStart(Int(offset), of: piece))
+            let high = min(piece.length, pageStart(Int(offset) + size - 1, of: piece) + pageSize)
+            if let open = span, low <= open.upperBound {
+                span = open.lowerBound..<max(open.upperBound, high)
+            } else {
+                if let span { bad += try read(span, of: piece, into: now) }
+                span = low..<high
+            }
+        }
+        if let span { bad += try read(span, of: piece, into: now) }
+
+        var places: [UInt32] = [], new: [UInt8] = [], old: [UInt8] = []
+        places.reserveCapacity(offsets.count)
+        new.reserveCapacity(values.count)
+        old.reserveCapacity(values.count)
+        var next = 0
+        for (index, place) in offsets.enumerated() {
+            let offset = Int(place)
+            // Both lists go up, so a bad range below this place is below all that follow.
+            while next < bad.count, bad[next].upperBound <= offset { next += 1 }
+            if next < bad.count, bad[next].lowerBound < offset + size { continue }
+            places.append(place)
+            new.append(contentsOf: now[offset..<offset + size])
+            old.append(contentsOf: values[index * size..<(index + 1) * size])
+        }
+        lock.withLock { dropped += offsets.count - places.count }
+
+        let hits = new.withUnsafeBytes { new in
+            old.withUnsafeBytes { compare(new, $0, starts: new.count, step: size) }
+        }
+        guard hits.count > 0 else { return }
+        var foundPlaces: [UInt32] = [], foundValues: [UInt8] = []
+        foundPlaces.reserveCapacity(hits.count)
+        foundValues.reserveCapacity(hits.count * size)
+        hits.forEachOffset { offset in
+            foundPlaces.append(places[offset / size])
+            foundValues.append(contentsOf: new[offset..<offset + size])
+        }
+        try add(piece, .sparse(offsets: foundPlaces, values: foundValues))
+    }
+
+    private func compare(_ now: UnsafeRawBufferPointer, _ old: UnsafeRawBufferPointer?, starts: Int,
+                         step: Int) -> PieceHits {
+        var hits = PieceHits()
+        do { try PieceCompare.run(rule, piece: now, old: old, starts: starts, step: step, into: &hits) } catch {
+            // The session checked the step, and old bytes are always as long as the new ones.
+            preconditionFailure("\(error)")
+        }
+        return hits
+    }
+
+    // MARK: Reading
+
+    /// Start of the target's page that holds this byte of the piece; below 0 when the page starts before the piece.
+    private func pageStart(_ offset: Int, of piece: Piece) -> Int {
+        offset - Int((piece.address + UInt64(offset)) % UInt64(pageSize))
+    }
+
+    /// Fills this part of the piece. What fails or comes short is halved down to single pages; pages that still fail
+    /// are filled with zeros and given back, lowest first.
+    private func read(_ range: Range<Int>, of piece: Piece,
+                      into buffer: UnsafeMutableRawBufferPointer) throws(ScanStop) -> [Range<Int>] {
+        var bad: [Range<Int>] = [], open = [range]
+        while let part = open.popLast() {
+            try check()
+            var count = 0
+            do {
+                count = try memory.read(piece.address + UInt64(part.lowerBound),
+                                        into: UnsafeMutableRawBufferPointer(rebasing: buffer[part]))
+            } catch {
+                if error == .targetGone { throw .targetGone }
+            }
+            if count >= part.count { continue }
+            // Whole pages in front that were read are good.
+            let from = count > 0 ? max(part.lowerBound, pageStart(part.lowerBound + count, of: piece)) : part.lowerBound
+            let rest = from..<part.upperBound
+            let second = pageStart(from, of: piece) + pageSize
+            if second >= rest.upperBound {
+                memset(buffer.baseAddress! + rest.lowerBound, 0, rest.count)
+                bad.append(rest)
+            } else {
+                let middle = max(second, pageStart(from + rest.count / 2, of: piece))
+                open.append(middle..<rest.upperBound)
+                open.append(from..<middle)
+            }
+        }
+        // Bytes beyond the piece belong to the next one, which counts them.
+        let lost = bad.reduce(0) { $0 + $1.clamped(to: 0..<piece.starts).count }
+        lock.withLock { notRead += UInt64(lost) }
+        return bad
+    }
+
+    /// The slots whose value lies in `range`, with one byte or more.
+    private func slots(touching range: Range<Int>, of slots: Int) -> Range<Int> {
+        let size = rule.type.size
+        let low = range.lowerBound < size ? 0 : (range.lowerBound - size) / step + 1
+        let high = (range.upperBound - 1) / step + 1
+        return min(low, slots)..<max(min(low, slots), min(high, slots))
+    }
+
+    // MARK: Keeping
+
+    private func keep(_ piece: Piece, _ hits: PieceHits, _ now: UnsafeRawBufferPointer) throws(ScanStop) {
+        guard hits.count > 0 else { return }
+        guard ScanBlock.isSparse(count: hits.count, slots: hits.slots) else {
+            var copy = OldCopy(of: now)
+            try write(&copy, now)
+            return try add(piece, .dense(hits, copy))
+        }
+        let size = rule.type.size
+        var offsets: [UInt32] = [], values: [UInt8] = []
+        offsets.reserveCapacity(hits.count)
+        values.reserveCapacity(hits.count * size)
+        hits.forEachOffset { offset in
+            offsets.append(UInt32(offset))
+            values.append(contentsOf: now[offset..<offset + size])
+        }
+        try add(piece, .sparse(offsets: offsets, values: values))
+    }
+
+    /// Why these bytes may not go to the disk; nil when they may.
+    private func refusal(of bytes: UInt64, pending: UInt64, used: UInt64) -> ScanStop? {
+        let limits = settings.limits
+        if bytes > limits.disk - min(limits.disk, used) { return .disk(limit: limits.disk) }
+        let (needed, over) = limits.mustStayFree.addingReportingOverflow(bytes)
+        let (sum, overToo) = needed.addingReportingOverflow(pending)
+        return over || overToo || settings.freeSpace() < sum ? .freeSpace(mustStay: limits.mustStayFree) : nil
+    }
+
+    private func write(_ copy: inout OldCopy, _ now: UnsafeRawBufferPointer) throws(ScanStop) {
+        let bytes = UInt64(copy.stored)
+        guard bytes > 0 else { return }
+        let target: Result<OldValueFile, ScanStop> = lock.withLock {
+            if let full = refusal(of: bytes, pending: pendingDisk, used: baseDisk + usedDisk) { return .failure(full) }
+            do throws(OldValueFault) {
+                let file: OldValueFile
+                if let made = self.file { file = made } else {
+                    file = try OldValueFile(folder: settings.folder, calls: settings.calls, live: settings.files)
+                }
+                self.file = file
+                usedDisk += bytes
+                pendingDisk += bytes
+                return .success(file)
+            } catch { return .failure(.file(error)) }
+        }
+        let file = try target.get()
+        copy.offset = file.room(for: copy.stored)
+        do { try copy.write(now, to: file) } catch { throw .file(error) }
+        lock.withLock { pendingDisk -= bytes }
+    }
+
+    private func add(_ piece: Piece, _ form: ScanBlock.Form) throws(ScanStop) {
+        let block = ScanBlock(address: piece.address, starts: piece.starts, length: piece.length, form: form)
+        let limits = settings.limits
+        let full: ScanStop? = lock.withLock {
+            if rule.kind != .unknown, block.count > limits.results - count { return .results(limit: limits.results) }
+            if block.memory > limits.memory - baseMemory - usedMemory { return .memory(limit: limits.memory) }
+            count += block.count
+            usedMemory += block.memory
+            blocks.append(block)
+            return nil
+        }
+        if let full { throw full }
+    }
+}

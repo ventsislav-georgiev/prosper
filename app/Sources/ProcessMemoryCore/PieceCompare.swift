@@ -34,6 +34,42 @@ public struct PieceHits: Equatable, Sendable {
         return result
     }
 
+    /// Takes the hits in `range` out and gives how many there were.
+    @discardableResult
+    mutating func remove(_ range: Range<Int>) -> Int {
+        let range = range.clamped(to: 0..<slots)
+        guard !range.isEmpty else { return 0 }
+        if isAll {
+            isAll = false
+            words = [UInt64](repeating: .max, count: slots / 64 + (slots % 64 == 0 ? 0 : 1))
+            if slots % 64 != 0 { words[words.count - 1] = (1 << UInt64(slots % 64)) - 1 }
+        }
+        let before = count
+        for index in range.lowerBound / 64...(range.upperBound - 1) / 64 {
+            let low = max(range.lowerBound - index * 64, 0), high = min(range.upperBound - index * 64, 64)
+            let mask = (UInt64.max >> UInt64(64 - (high - low))) << UInt64(low)
+            count -= (words[index] & mask).nonzeroBitCount
+            words[index] &= ~mask
+        }
+        return before - count
+    }
+
+    /// Keeps only hits that `held` has too. Both are of the same piece and step.
+    mutating func keep(in held: PieceHits) {
+        precondition(slots == held.slots && step == held.step)
+        if held.isAll { return }
+        if isAll {
+            self = held
+            return
+        }
+        var found = 0
+        for index in words.indices {
+            words[index] &= held.words[index]
+            found += words[index].nonzeroBitCount
+        }
+        count = found
+    }
+
     fileprivate mutating func keepAll(slots: Int, step: Int) {
         (self.slots, self.step, count, isAll, words) = (slots, step, slots, true, [])
     }
