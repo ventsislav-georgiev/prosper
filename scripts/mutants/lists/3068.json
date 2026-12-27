@@ -33,7 +33,7 @@
      "old": "if version == 0 { return .oldMacOS }", "new": "if version == 0 { return .proven(StageProven(token: token, read: self.token)) }",
      "expect": "killed", "filter": "StagePeerTests/testTheParentMustBeTheProgramThatStartedUs", "note": "before macOS 15.4 every parent passes step 0"},
     {"name": "m11_a_ready_of_a_gone_helper", "file": "app/Sources/ProsperAppStageCore/StagePeer.swift",
-     "old": "case .gone: decoder.onlyLastWords = true", "new": "case .gone: break",
+     "old": "            decoder.onlyLastWords = true\n", "new": "",
      "expect": "killed", "filter": "StageClientTests/testOfAHelperThatIsGoneOnlyItsLastWordsCount", "note": "a display is told that went with its helper"},
     {"name": "m12_the_child_inherits_the_mask", "file": "app/Sources/ProsperAppBlock/StageProcess.swift",
      "old": "POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK))", "new": "POSIX_SPAWN_SETSID))",

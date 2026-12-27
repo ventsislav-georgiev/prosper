@@ -244,6 +244,22 @@ package enum StagePipe {
         return peek(fd) == 0
     }
 
+    /// What still lies in the pipe, read out of it, once the other end is closed. nil: it is not closed after that time, and
+    /// what was read is for nobody. The wait is the one of `isAtEnd`.
+    static func rest(_ fd: Int32, within milliseconds: Int32 = 200) -> [UInt8]? {
+        let end = ContinuousClock.now + .milliseconds(milliseconds)
+        var rest: [UInt8] = [], wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        repeat {
+            _ = poll(&wait, 1, milliseconds)
+            switch receive(fd) {
+            case .bytes(let more): rest += more
+            case .nothing: break
+            case .end: return rest
+            }
+        } while ContinuousClock.now < end
+        return nil
+    }
+
     private static func peek(_ fd: Int32) -> Int {
         var one: UInt8 = 0
         return recv(fd, &one, 1, MSG_PEEK | MSG_DONTWAIT)

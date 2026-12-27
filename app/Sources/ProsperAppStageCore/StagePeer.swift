@@ -108,8 +108,9 @@ package struct StagePeer: Sendable {
 package struct StageProven: Sendable {
     package enum Look: Equatable, Sendable {
         case same
-        /// The pipe has ended and nothing more lies in it; what was read were the last words.
-        case gone
+        /// The pipe has ended: what was read were its last words, and so is the rest that still lay there. Between a read and
+        /// this look it can have said more.
+        case gone(rest: [UInt8])
         case other
     }
     /// The whole audit token, 32 bytes.
@@ -119,7 +120,7 @@ package struct StageProven: Sendable {
     /// Not for other modules: who gets `.gone` must take last words only, and `hand` sees to that.
     func look(_ pipe: Int32) -> Look {
         if let now = read(pipe) { return now == token ? .same : .other }
-        return StagePipe.isAtEnd(pipe) ? .gone : .other
+        return StagePipe.rest(pipe).map(Look.gone) ?? .other
     }
 
     /// Hands bytes that were just read from `pipe` to the decoder. false: they are somebody else's, and none was handed on.
@@ -127,10 +128,11 @@ package struct StageProven: Sendable {
     package func hand(_ bytes: [UInt8], from pipe: Int32, to decoder: inout StageDecoder) -> Bool {
         switch look(pipe) {
         case .other: return false
-        case .gone: decoder.onlyLastWords = true
-        case .same: break
+        case .gone(let rest):
+            decoder.onlyLastWords = true
+            decoder.push(bytes + rest)
+        case .same: decoder.push(bytes)
         }
-        decoder.push(bytes)
         return true
     }
 }

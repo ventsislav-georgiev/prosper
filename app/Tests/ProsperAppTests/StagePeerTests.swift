@@ -87,7 +87,7 @@ final class StagePeerTests: XCTestCase {
         isLater.now = true
         XCTAssertEqual(proven.look(ends.helper), .other, "somebody still holds the other end")
         close(ends.prosper)
-        XCTAssertEqual(proven.look(ends.helper), .gone)
+        XCTAssertEqual(proven.look(ends.helper), .gone(rest: []))
     }
 
     private final class Flag: @unchecked Sendable {
@@ -162,6 +162,25 @@ final class StagePeerTests: XCTestCase {
                 while let m = try decoder.next() { got.append(m) }
                 XCTAssertEqual(got, isGone ? want : said, "gone: \(isGone)")
             }
+        }
+    }
+
+    /// The helper says its last two things and ends while the first is being looked at.
+    func testLastWordsThatCameAfterTheReadCountToo() throws {
+        let left = StageMessage.news(.left(windows: 1)), ready = StageMessage.ready(StageReady(display: 7, width: 1, height: 1))
+        for isGone in [true, false] {
+            let ends = try XCTUnwrap(StagePipe.pair()), isLater = Flag()
+            defer { close(ends.prosper); if !isGone { close(ends.helper) } }
+            let proven = try XCTUnwrap(peer { $0.token = { isLater.now ? nil : PortKeeper.systemPeerToken($0) } }.prove(ends.prosper))
+            XCTAssertTrue(StagePipe.send(left, to: ends.helper))
+            guard case .bytes(let bytes) = StagePipe.receive(ends.prosper) else { return XCTFail("nothing came") }
+            for m in [ready, .stopped] { XCTAssertTrue(StagePipe.send(m, to: ends.helper)) }
+            isLater.now = true
+            if isGone { close(ends.helper) }
+            var decoder = StageDecoder(), got: [StageMessage] = []
+            XCTAssertEqual(proven.hand(bytes, from: ends.prosper, to: &decoder), isGone, "without a token and with its end open it is somebody else's")
+            while let m = try decoder.next() { got.append(m) }
+            XCTAssertEqual(got, isGone ? [left, .stopped] : [])
         }
     }
 
