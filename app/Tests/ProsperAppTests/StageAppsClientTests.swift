@@ -42,6 +42,7 @@ final class StageAppsClientTests: XCTestCase {
         }
         // For the stand-in.
         func say(_ m: StageMessage) { XCTAssertTrue(StagePipe.send(m, to: lock.withLock { pipes.last ?? -1 })) }
+        func say(bytes: [UInt8]) { XCTAssertEqual(Darwin.send(lock.withLock { pipes.last ?? -1 }, bytes, bytes.count, 0), bytes.count) }
         func heard() -> [StageMessage] {
             lock.withLock {
                 if let pipe = pipes.last, case .bytes(let b) = StagePipe.receive(pipe) { decoder.push(b) }
@@ -206,6 +207,8 @@ final class StageAppsClientTests: XCTestCase {
         await until("eight") { self.requests(helper).count == 8 }
         let ninth = await c.windows()
         XCTAssertEqual(ninth, .failure(.tooManyRequests))
+        let picture = await c.picture(StageHand(app: app, window: 1, rect: StageAppsRig.inside), covers: .nothing)
+        XCTAssertEqual(picture, .failure(.tooManyRequests))
         let asked = requests(helper)
         XCTAssertEqual(Set(asked.map(\.0)).count, 8, "each has its own number")
         for (number, _) in asked.reversed() { helper.say(.answer(number, .windows([], foreign: number, more: 0))) }
@@ -286,6 +289,71 @@ final class StageAppsClientTests: XCTestCase {
         await c.stop()
         XCTAssertEqual(news.now.last, .left(windows: 1))
         XCTAssertEqual(gone.now, [], "a stop is no loss")
+    }
+
+    // MARK: #3109: a picture
+
+    private var hand: StageHand { StageHand(app: app, window: 1000, rect: StageAppsRig.inside) }
+    private func small(_ count: Int = 10_000) -> StagePicture { StagePicture(png: Data(repeating: 7, count: count), width: 800, height: 600, scale: 1)! }
+
+    func testAPictureLongerThanThePipeHolds() async throws {
+        var state = StageFakeRunner.State()
+        state.isNoisy = true
+        let helper = Helper(state), c = client(helper.spawner), cover = StageCover(x: 1, y: 1, width: 5, height: 5)!
+        _ = await c.open(bundle, by: .agent)
+        async let other = c.windows()
+        let got = await c.picture(hand, covers: .places([cover]))
+        guard case .success(let picture) = got else { return XCTFail("\(got)") }
+        XCTAssertEqual([picture.width, picture.height, picture.scale], [800, 600, 1])
+        XCTAssertGreaterThan(picture.png.count, 1_000_000)
+        guard case .success(.windows) = await other else { return XCTFail("no list") }
+        helper.runner.change { $0.mayCapture = false }
+        let no = await c.picture(hand, covers: .nothing)
+        XCTAssertEqual(no, .failure(.refused(.cannotSee)))
+        for covers in [StageCovers.places([]), .places(Array(repeating: cover, count: 65)), .places([StageCover(x: 800, y: 0, width: 1, height: 1)!])] {
+            let bad = await c.picture(hand, covers: covers)
+            XCTAssertEqual(bad, .failure(.refused(.badCovers)))
+        }
+        await c.stop()
+        XCTAssertEqual(gone.now, [])
+        XCTAssertLessThan(StageAppLimits().picture + StageServerLimits().write, StageClientLimits().answer, "else Prosper takes a long picture for a hung helper")
+    }
+
+    func testALongFrameNobodyAskedForEndsTheHelper() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), waiting = Task { await c.windows() }
+        await until("the request") { self.requests(helper).count == 1 }
+        helper.say(.answer(1, .picture(small())))
+        guard case .failure(.failed(let reason)) = await waiting.value else { return XCTFail("no failure") }
+        XCTAssertTrue(reason.contains("does not understand"))
+        helper.exit()
+        await c.stop()
+    }
+
+    /// The stop is said while the picture is on its way: nobody gets it, and what the helper says behind it is still heard.
+    func testAPictureAfterTheStopIsDropped() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), asked = Task { [hand] in await c.picture(hand, covers: .nothing) }
+        await until("the request") { self.requests(helper).count == 1 }
+        let frame = StageWire.frame(.answer(1, .picture(small())))
+        helper.say(bytes: Array(frame.prefix(5000)))
+        async let stopped: Void = c.stop()
+        let got = await asked.value
+        XCTAssertEqual(got, .failure(.stopped))
+        helper.say(bytes: Array(frame.dropFirst(5000)))
+        helper.say(.news(.left(windows: 1)))
+        await until("what comes behind it") { self.news.now == [.left(windows: 1)] }
+        helper.exit()
+        await stopped
+        XCTAssertEqual(gone.now, [])
+    }
+
+    func testAPictureThatNeverArrivesWholeIsAHungHelper() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper) { $0.answer = 0.2 }, asked = Task { [hand] in await c.picture(hand, covers: .nothing) }
+        await until("the request") { self.requests(helper).count == 1 }
+        helper.say(bytes: Array(StageWire.frame(.answer(1, .picture(small()))).dropLast()))
+        let got = await asked.value
+        XCTAssertEqual(got, .failure(.failed("The helper for app blocks does not answer.")))
+        helper.exit()
+        await c.stop()
     }
 
     // MARK: #3112: an app that opens late

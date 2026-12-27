@@ -196,6 +196,20 @@ package final class StageClient: @unchecked Sendable {
     /// press, never for an agent.
     package func resume(_ app: StageAppID) async -> Reply { await send(.resume(app)) }
 
+    /// #3109: a picture of one window of an open app, whatever it shows, with `covers` painted over. `hand` is the window as the
+    /// caller saw it; it may have moved since, but not changed its size. The caller must know every place that may not be seen:
+    /// here and in the helper nobody looks for password fields. The bytes are in memory only, and in no log.
+    ///
+    /// Thrown away on its way when the app comes to the front (`.tookFront`), quits or ends (`.notOurs`), goes home
+    /// (`.notInside`), when the Mac is locked (`.away`), and at a stop.
+    package func picture(_ hand: StageHand, covers: StageCovers) async -> Result<StagePicture, StageTrouble> {
+        switch await send(.picture(hand, covers)) {
+        case .success(.picture(let picture)): .success(picture)
+        case .success: .failure(.refused(.noPicture))   // never: `answered` takes no other answer
+        case .failure(let trouble): .failure(trouble)
+        }
+    }
+
     private func send(_ request: StageRequest) async -> Reply {
         if let no = request.refusal { return .failure(.refused(no)) }
         return await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in
@@ -212,6 +226,7 @@ package final class StageClient: @unchecked Sendable {
         let number = lastNumber
         requests[number] = (request, reply)
         if case .open(let bundle, _) = request { opens[number] = (bundle, false) }
+        if case .picture = request { decoder.awaitPicture(number) }   // also after a stop: then `answered` drops it
         _ = StagePipe.send(.request(number, request), to: pipe)   // a helper that is gone already shows as the pipe's end
         awaitAnswer(number)
     }

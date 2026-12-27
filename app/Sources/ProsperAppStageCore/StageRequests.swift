@@ -57,12 +57,16 @@ package enum StageRequest: Equatable, Sendable {
     /// #3110: ends the pause of a program that came to the front twice; `.done(0)`, also when it was not paused. Only a
     /// person's press may send it, never an agent: the pause is there because the person may be using the program.
     case resume(StageAppID)
+    /// #3109: a picture of one window as it is, these places of it painted over. Which places is for Prosper to know; here
+    /// nothing is judged but their number and that each lies in the window.
+    case picture(StageHand, StageCovers)
 
     /// Not nil: it cannot be sent.
     package var refusal: StageRefusal? {
         switch self {
         case .open(let bundle, let file): StageWire.isPath(bundle) && file.map(StageWire.isPath) ?? true ? nil : .badPath
         case .input(let hand, let input): input.refusal(in: hand.rect)
+        case .picture(let hand, let covers): covers.refusal(in: hand.rect)
         case .windows, .bringHome, .quit, .resume: nil
         }
     }
@@ -71,7 +75,7 @@ package enum StageRequest: Equatable, Sendable {
     var goesWhileAway: Bool {
         switch self {
         case .windows, .resume: true
-        case .open, .bringHome, .quit, .input: false
+        case .open, .bringHome, .quit, .input, .picture: false
         }
     }
 
@@ -79,7 +83,7 @@ package enum StageRequest: Equatable, Sendable {
     package func accepts(_ answer: StageAnswer) -> Bool {
         switch (self, answer) {
         case (_, .refused), (.open, .opened), (.open, .alreadyOpen), (.windows, .windows), (.bringHome, .home), (.bringHome, .ended),
-             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly), (.resume, .done): true
+             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly), (.resume, .done), (.picture, .picture): true
         default: false
         }
     }
@@ -101,6 +105,8 @@ package enum StageAnswer: Equatable, Sendable {
     case done(UInt32)
     /// It ended in the middle, after so many whole ones. Something went out even with 0.
     case partly(UInt32, StageRefusal)
+    /// #3109. The only answer that can be longer than StageWire.longest.
+    case picture(StagePicture)
     /// Nothing was sent, nothing was done.
     case refused(StageRefusal)
 }
@@ -117,6 +123,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case focusUnknown, otherWindow
     // #3121
     case notAnswering
+    // #3109
+    case cannotSee, badCovers, noPicture, wrongPicture, tooLarge
 
     package var words: String {
         switch self {
@@ -145,6 +153,11 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .focusUnknown: "Prosper cannot tell whether the cursor is in a password field."
         case .otherWindow: "The cursor is in another window of the app."
         case .notAnswering: "The app is not answering."
+        case .cannotSee: "Prosper may not take pictures of windows. Allow Prosper in System Settings, Privacy & Security, Screen & System Audio Recording."
+        case .badCovers: "The places to cover in the picture are missing, more than 64, or not in the window."
+        case .noPicture: "macOS did not give a picture of the window."
+        case .wrongPicture: "The picture is not as large as the window, so Prosper threw it away."
+        case .tooLarge: "The picture of the window is too large."
         }
     }
 }
@@ -259,8 +272,37 @@ struct StageParts {
         case 4: return .quit(try app())
         case 5: return .input(StageHand(app: try app(), window: try number(), rect: try rect()), try input())
         case 6: return .resume(try app())
+        case 7: return .picture(StageHand(app: try app(), window: try number(), rect: try rect()), try covers())
         default: throw .payload
         }
+    }
+
+    /// A list of none is read as one, and refused in words (StageCovers.refusal).
+    mutating func covers() throws(Problem) -> StageCovers {
+        switch try byte() {
+        case 1: return .nothing
+        case 2:
+            let count = Int(try byte())
+            guard count <= StageCovers.most else { throw .payload }
+            var places: [StageCover] = []
+            for _ in 0..<count {
+                guard let place = StageCover(x: try fraction(), y: try fraction(), width: try fraction(), height: try fraction()) else { throw .payload }
+                places.append(place)
+            }
+            return .places(places)
+        default: throw .payload
+        }
+    }
+    mutating func fraction() throws(Problem) -> Double { Double(bitPattern: UInt64(try number()) << 32 | UInt64(try number())) }
+
+    /// All that is left. With a mark other than 0 the picture was withdrawn while it was on its way.
+    mutating func picture() throws(Problem) -> StageAnswer {
+        let width = Int(try number()), height = Int(try number()), scale = Int(try byte())
+        guard rest.count > 1, let mark = rest.last, let picture = StagePicture(png: Data(rest.dropLast()), width: width, height: height, scale: scale) else { throw .payload }
+        rest = []
+        if mark == 0 { return .picture(picture) }
+        guard let why = StageRefusal(rawValue: mark) else { throw .payload }
+        return .refused(why)
     }
 
     mutating func answer() throws(Problem) -> StageAnswer {

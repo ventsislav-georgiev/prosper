@@ -41,6 +41,11 @@ package struct StageServerLimits: Sendable {
     /// they have 1.8, and with 1 s they have 0.6: both ends stay below the lifeline (1.5) and below Prosper's own 4 s.
     package var homeShare = 0.6
     package var apps = StageAppLimits()
+    /// #3109: from the first byte of a picture to its last, and for all that waits behind it. With StageAppLimits.picture
+    /// below StageClientLimits.answer (30 s).
+    package var write = 10.0
+    /// From one piece of it to the next.
+    package var piece = 0.002
     package init() {}
 }
 
@@ -73,10 +78,14 @@ package final class StageServer: @unchecked Sendable {
     private var deadline = 0.0
     private var end = StageExit.done
     private var last: StageMessage?
+    /// #3109: everything after `ask` goes through it.
+    private let out: StageOutbox
+    private var isPushing = false
 
     /// Takes ownership of `pipe`. Without a `runner` it holds a display and opens no program.
     package init(pipe: Int32, queue: DispatchQueue, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil,
                  limits: StageServerLimits = StageServerLimits(), peer: StagePeer, onEnd: @escaping @Sendable (StageExit) -> Void) {
+        out = StageOutbox(limit: limits.write)
         (self.pipe, self.queue, self.maker, self.runner, self.limits, self.peer, self.onEnd) = (pipe, queue, maker, runner, limits, peer, onEnd)
     }
 
@@ -151,7 +160,26 @@ package final class StageServer: @unchecked Sendable {
 
     /// For the programs. What does not go out means that Prosper is gone or reads no more; the end comes after the look that runs now.
     private func say(_ message: StageMessage) {
-        if !StagePipe.send(message, to: pipe) { queue.async { self.leave(.done) } }
+        if !send(message) { queue.async { self.leave(.done) } }
+    }
+
+    /// false: Prosper is gone or reads no more.
+    @discardableResult
+    private func send(_ message: StageMessage) -> Bool {
+        guard out.send(message, to: pipe, at: now()) else { return false }
+        pushLater()
+        return true
+    }
+
+    /// #3109: while something waits behind a picture that does not fit into the pipe. Everything else goes on in between.
+    private func pushLater() {
+        guard !isPushing, !out.isEmpty else { return }
+        isPushing = true
+        after(limits.piece) {
+            $0.isPushing = false
+            guard !$0.out.isEmpty else { return }
+            if $0.out.push(to: $0.pipe, at: $0.now()) { $0.pushLater() } else { $0.leave(.done) }
+        }
     }
 
     /// By its names, for macOS may give it another id when the Mac comes back (#3108).
@@ -195,10 +223,10 @@ package final class StageServer: @unchecked Sendable {
         if let runner {
             apps = StageApps(runner: runner, limits: limits.apps, queue: queue, places: { [weak self] in self?.places() ?? .init(others: []) },
                              sight: { [weak self] in self?.check() ?? .clear },
-                             say: { [weak self] in self?.say($0) })
+                             out: out, say: { [weak self] in self?.say($0) })
         }
         let ready = StageReady(display: d.id, width: UInt32(clamping: d.width), height: UInt32(clamping: d.height))
-        if !StagePipe.send(.ready(ready), to: pipe) { leave(.done) }
+        if !send(.ready(ready)) { leave(.done) }
     }
 
     /// macOS changed the display list while the display was in use.
@@ -280,14 +308,14 @@ package final class StageServer: @unchecked Sendable {
     private func leave(_ end: StageExit, first: StageMessage? = nil, last: StageMessage? = nil, within: Double? = nil) {
         guard state != .leaving, state != .ended else { return }
         state = .leaving
-        if let first { _ = StagePipe.send(first, to: pipe) }
+        if let first { send(first) }
         (self.end, self.last) = (end, last)
         let time = within ?? limits.leave
         deadline = now() + time
         guard let apps else { return letGo() }
         apps.letGo(until: now() + time * limits.homeShare) { [weak self] left in
             guard let self else { return }
-            if left > 0 { _ = StagePipe.send(.news(.left(windows: left)), to: pipe) }
+            if left > 0 { send(.news(.left(windows: left))) }
             letGo()
         }
     }
@@ -300,7 +328,9 @@ package final class StageServer: @unchecked Sendable {
     private func waitUntilGone() {
         guard state == .leaving else { return }
         guard display != nil, ours(in: maker.displays()) != nil else {
-            if let last { _ = StagePipe.send(last, to: pipe) }
+            if let last { send(last) }
+            last = nil
+            if !out.isEmpty, now() < deadline { return after(limits.look) { $0.waitUntilGone() } }   // #3109: the rest of a picture, and what waits behind it
             return finish(end)
         }
         guard now() < deadline else { return finish(.held) }
@@ -318,6 +348,7 @@ package final class StageServer: @unchecked Sendable {
     /// `onEnd` ends the process at once, as the helper's does, that handler never runs and the kernel closes the file:
     /// Prosper sees the same end of the pipe.
     private func closePipe() {
+        out.close()
         if let source { source.cancel() } else { close(pipe) }   // a second time it is -1, which closes nothing
         (source, pipe) = (nil, -1)
     }

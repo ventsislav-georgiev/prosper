@@ -211,6 +211,8 @@ package final class StageTryRunner: StageRunning, @unchecked Sendable {
     package func forgetFocus(of app: StageAppID) { real.forgetFocus(of: app) }
     package func owner(of window: UInt32) -> Int32? { real.owner(of: window) }
     package func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool { real.post(event, to: app, window: window, at: rect) }
+    package func mayCapture() -> Bool { real.mayCapture() }
+    package func capture(_ window: UInt32, of app: StageAppID, _ done: @escaping @Sendable (StageTaken?) -> Void) { real.capture(window, of: app, done) }
     package func giveFront(to app: StageAppID) {
         lock.withLock { if given == nil { given = now() } }
         real.giveFront(to: app)

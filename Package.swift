@@ -202,7 +202,7 @@ let package = Package(
             name: "ProsperAppStageCore",
             dependencies: ["CCPoolKeeperCore"],
             path: "app/Sources/ProsperAppStageCore",
-            linkerSettings: [.linkedFramework("CoreGraphics")]
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("ImageIO")]
         ),
         .target(
             name: "ProsperAppBlock",

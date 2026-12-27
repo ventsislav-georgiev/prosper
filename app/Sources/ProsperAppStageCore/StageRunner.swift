@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// One entry of the window list, numbers only.
@@ -53,6 +54,13 @@ package protocol StageRunning: AnyObject, Sendable {
     func owner(of window: UInt32) -> Int32?
     /// Sends one event at once. false: nothing went out. `rect`: where the window is.
     func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool
+
+    // #3109
+    /// The right to take pictures of windows. Only a look: macOS shows no question.
+    func mayCapture() -> Bool
+    /// This window alone: no sheet or menu of it, no shadow, no pointer, at the scale of its display. It returns at once; `done`
+    /// comes once, on any thread, or never. nil: macOS gave none.
+    func capture(_ window: UInt32, of app: StageAppID, _ done: @escaping @Sendable (StageTaken?) -> Void)
 }
 
 #if DEBUG
@@ -100,6 +108,16 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         package var script: [Int32?] = []
         /// The program in front does not go when the front is given to another.
         package var holdsFront = false
+        // #3109
+        package var mayCapture = true
+        package var scale = 1.0
+        /// `capture` answers by itself; else `answerCapture` does.
+        package var capturesAtOnce = true
+        package var givesPicture = true
+        /// The picture is so many pixels larger than its window.
+        package var wider = 0, higher = 0
+        /// A picture that cannot be made short; else all of it is one light grey.
+        package var isNoisy = false
         package init() {}
     }
     package static let first = StageRect(x: 100, y: 100, width: 800, height: 600)!
@@ -108,6 +126,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
     private var slow: [Int32: StageMoves] = [:], questions = 0, lists = 0
+    private var captures: [(UInt32, @Sendable (StageTaken?) -> Void)] = []
     private var focusAsked: [Int32] = [], focusForgotten: [Int32] = [], unanswered: [@Sendable (StageSeen) -> Void] = []
 
     package init(_ state: State = State()) { self.state = state }
@@ -233,6 +252,46 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         }
         tell?(count)
         return count > 0
+    }
+
+    // #3109
+    package func mayCapture() -> Bool { lock.withLock { state.mayCapture } }
+    package func capture(_ window: UInt32, of app: StageAppID, _ done: @escaping @Sendable (StageTaken?) -> Void) {
+        let taken = lock.withLock { () -> StageTaken?? in
+            calls.append("capture \(window)")
+            guard state.capturesAtOnce else { captures.append((window, done)); return nil }
+            return .some(made(window))
+        }
+        if let taken { done(taken) }
+    }
+    /// The answer to the oldest capture that waits, as its window is now. false: none does.
+    @discardableResult
+    package func answerCapture() -> Bool {
+        let answer = lock.withLock { captures.isEmpty ? nil : captures.removeFirst() }.map { waits in (waits.1, lock.withLock { made(waits.0) }) }
+        answer.map { $0.0($0.1) }
+        return answer != nil
+    }
+    private func made(_ window: UInt32) -> StageTaken? {
+        guard state.givesPicture, let rect = state.windows.first(where: { $0.id == window })?.rect else { return nil }
+        return Self.image(width: Int(Double(rect.width) * state.scale) + state.wider, height: Int(Double(rect.height) * state.scale) + state.higher, isNoisy: state.isNoisy)
+            .map { StageTaken($0, scale: state.scale) }
+    }
+    package static func image(width: Int, height: Int, isNoisy: Bool = false) -> CGImage? {
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 200, count: width * height * 4)
+        if isNoisy {
+            bytes.withUnsafeMutableBytes { bytes in
+                var seed: UInt64 = 3109
+                for i in stride(from: 0, to: bytes.count - 7, by: 8) {
+                    seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                    bytes.storeBytes(of: seed ^ (seed >> 29), toByteOffset: i, as: UInt64.self)
+                }
+            }
+        }
+        return CGDataProvider(data: Data(bytes) as CFData).flatMap {
+            CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                    provider: $0, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        }
     }
 
     /// #3110: so often somebody asked who is in front.

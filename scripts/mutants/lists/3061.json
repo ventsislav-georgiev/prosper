@@ -21,7 +21,7 @@
      "old": "guard phase == .starting else { return }   // a late one, after a stop\n            phase = .ready(ready)", "new": "guard phase != .off else { return }\n            phase = .ready(ready)",
      "expect": "killed", "filter": "StageClientTests/testALateReadyAfterAStopIsIgnored", "note": "the next start gets the old display"},
     {"name": "m7_frame_length_unchecked", "file": "app/Sources/ProsperAppStageCore/StageWire.swift",
-     "old": "guard said >= 2, said <= UInt32(StageWire.longest) else", "new": "guard said >= 2 else",
+     "old": "guard said >= 2, said <= UInt32(pictures.isEmpty ? StageWire.longest : StageWire.longestPicture) else", "new": "guard said >= 2 else",
      "expect": "killed", "filter": "StageWireTests/testALengthOutsideTheLimitIsRefusedAtOnce", "note": "a length of 4 GB is waited for"},
     {"name": "m8_a_second_helper_beside_the_old", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
      "old": "} else if !list.contains(where: order.names) {", "new": "} else {",

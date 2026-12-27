@@ -267,7 +267,7 @@ let package = Package(
         .target(
             name: "ProsperAppStageCore",
             dependencies: ["CCPoolKeeperCore"],
-            linkerSettings: [.linkedFramework("CoreGraphics")]
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("ImageIO")]
         ),
         // #3061: Prosper's side of app blocks, no product yet; nothing in ProsperApp uses it so far.
         .target(
@@ -396,7 +396,8 @@ let package = Package(
         // #3061: started by Prosper only (ProsperAppBlock); copied and signed by scripts/bundle.sh like CCPoolKeeper.
         .executableTarget(
             name: "ProsperAppStage",
-            dependencies: ["ProsperAppStageCore"]
+            dependencies: ["ProsperAppStageCore"],
+            linkerSettings: [.linkedFramework("ScreenCaptureKit")]   // #3109
         ),
         // Dummy GUI app driven by the e2e suites. A real external process so it
         // can be the frontmost app (xctest can't on macOS 14+); shows one

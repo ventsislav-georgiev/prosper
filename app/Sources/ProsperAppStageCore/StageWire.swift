@@ -36,10 +36,17 @@ package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
     /// 5: an app that opens late (#3112). 6: an app that takes the front (#3110).
     /// 7: the Mac is locked or its screen is off (#3108). 8: why a key is not typed (#3114). 9: an app that is silent (#3121).
-    package static let version: UInt8 = 9
-    /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
+    /// 10: a picture of a window (#3109).
+    package static let version: UInt8 = 10
+    /// The longest frame but one with a picture, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
+    /// #3109: the longest with a picture. Only an answer that is awaited may have it (StageDecoder.awaitPicture).
+    package static let longestPicture = 16 * 1024 * 1024
+    /// The bytes before the picture itself, with the length; behind it is one more, the mark (StageOutbox).
+    package static let pictureHead = 19
+    /// The most bytes of the picture itself.
+    package static let mostPicture = longestPicture + 4 - pictureHead - 1
     /// macOS takes no longer path: PATH_MAX is 1024 with the zero at its end.
     package static let longestPath = 1023
     /// The most windows in one answer; StageAnswer.windows says how many more there are.
@@ -61,6 +68,12 @@ package enum StageWire {
         case .failed(let reason): body.append(5); body += cut(reason)
         case .ask: body.append(6)
         case .request(let number, let request): body.append(7); body += bytes(number) + self.request(request)
+        case .answer(let number, .picture(let p)):
+            body.append(10)
+            body += bytes(number) + bytes(UInt32(p.width)) + bytes(UInt32(p.height))   // StagePicture has checked them
+            body.append(UInt8(p.scale))
+            body += p.png
+            body.append(0)
         case .answer(let number, let answer): body.append(8); body += bytes(number) + self.answer(answer)
         case .news(let news): body.append(9); body += self.news(news)
         }
@@ -80,6 +93,7 @@ package enum StageWire {
         case .quit(let app): [4] + bytes(app)
         case .input(let hand, let input): [5] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.input(input)
         case .resume(let app): [6] + bytes(app)
+        case .picture(let hand, let covers): [7] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.covers(covers)
         }
     }
 
@@ -93,6 +107,17 @@ package enum StageWire {
             let utf8 = text.fits ? Array(text.string.utf8) : []
             return [5, UInt8(utf8.count >> 8), UInt8(utf8.count & 0xFF)] + utf8
         }
+    }
+
+    /// More than fit go as none, which the other end refuses.
+    private static func covers(_ covers: StageCovers) -> [UInt8] {
+        guard case .places(let all) = covers else { return [1] }
+        let places = all.count <= StageCovers.most ? all : []
+        var out: [UInt8] = [2, UInt8(places.count)]
+        for place in places {
+            for side in [place.x, place.y, place.width, place.height] { out += withUnsafeBytes(of: side.bitPattern.bigEndian) { Array($0) } }
+        }
+        return out
     }
 
     private static func answer(_ answer: StageAnswer) -> [UInt8] {
@@ -111,6 +136,7 @@ package enum StageWire {
         case .refused(let why): return [7, why.rawValue]
         case .done(let count): return [8] + bytes(count)
         case .partly(let count, let why): return [9] + bytes(count) + [why.rawValue]
+        case .picture: return []   // never: it has a frame of its own
         }
     }
 
@@ -165,11 +191,16 @@ package struct StageDecoder: Sendable {
     private var problem: Problem?
     /// Set by StageProven.hand: every other message is left out.
     var onlyLastWords = false
+    /// #3109: the numbers of our questions for a picture without an answer yet.
+    private var pictures: Set<UInt32> = []
 
     package init() {}
 
     /// Nothing is kept, not even a part of a frame.
     package var isEmpty: Bool { kept.isEmpty }
+
+    /// Prosper has asked for a picture with this number. One frame with it may be long; until then none may, and none has a picture.
+    package mutating func awaitPicture(_ number: UInt32) { pictures.insert(number) }
 
     package mutating func push(_ bytes: [UInt8]) {
         if problem == nil { kept += bytes }
@@ -193,8 +224,13 @@ package struct StageDecoder: Sendable {
     private mutating func read() throws(Problem) -> StageMessage? {
         guard kept.count >= 4 else { return nil }
         let said = StageWire.number(kept[0..<4])
-        guard said >= 2, said <= UInt32(StageWire.longest) else { throw .length }
-        let length = Int(said)   // 2 to 4096 by the line above
+        guard said >= 2, said <= UInt32(pictures.isEmpty ? StageWire.longest : StageWire.longestPicture) else { throw .length }
+        let length = Int(said)   // 2 to 16 MB by the line above
+        if length > StageWire.longest {   // judged before the rest of it is awaited
+            guard kept.count >= 10 else { return nil }
+            guard kept[4] == StageWire.version else { throw .version }
+            guard kept[5] == 10, pictures.contains(StageWire.number(kept[6..<10])) else { throw .length }
+        }
         guard kept.count - 4 >= length else { return nil }
         let body = Array(kept[4..<(4 + length)])
         kept.removeFirst(4 + length)
@@ -211,12 +247,19 @@ package struct StageDecoder: Sendable {
             guard rest.count <= StageWire.longestReason, let reason = String(bytes: rest, encoding: .utf8) else { throw .payload }
             return .failed(reason)
         case 6: try size(0); return .ask
-        case 7, 8, 9:
+        case 7, 8, 9, 10:
             var parts = StageParts(rest: rest)
             let message: StageMessage
             switch body[1] {
             case 7: message = .request(try parts.number(), try parts.request())
-            case 8: message = .answer(try parts.number(), try parts.answer())
+            case 8:
+                let number = try parts.number()
+                message = .answer(number, try parts.answer())
+                pictures.remove(number)
+            case 10:
+                let number = try parts.number()
+                guard pictures.remove(number) != nil else { throw .payload }
+                message = .answer(number, try parts.picture())
             default: message = .news(try parts.news())
             }
             guard parts.rest.isEmpty else { throw .payload }
@@ -249,7 +292,7 @@ package enum StagePipe {
         setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    /// Never waits: a frame that does not fit at once counts as a broken pipe (at most eight requests are open, and StageWire.room holds their answers).
+    /// Never waits: a frame that does not fit at once counts as a broken pipe (at most eight requests are open, and StageWire.room holds their answers). For a picture: StageOutbox.
     package static func send(_ message: StageMessage, to fd: Int32) -> Bool {
         let bytes = StageWire.frame(message)
         return Darwin.send(fd, bytes, bytes.count, 0) == bytes.count

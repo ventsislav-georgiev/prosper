@@ -41,6 +41,10 @@ package struct StageAppLimits: Sendable {
     package var home = 2.0
     /// Between two pieces of news about the windows of one program.
     package var news = 0.1
+    /// #3109: from the question for a picture to its first byte on the way to Prosper.
+    package var picture = 5.0
+    /// The most bytes a picture may have.
+    package var pictureBytes = StageWire.mostPicture
     /// #3110: from one look at the front to the next while a program is guarded.
     package var guarding = 0.015
     /// So long after the end of a request its program is still guarded.
@@ -133,12 +137,17 @@ final class StageApps: @unchecked Sendable {
     private var letting: (until: Double, done: (UInt32) -> Void)?
     /// #3110: the next look at the front is on its way.
     private var isGuarding = false
+    /// #3109: the picture that is asked for, and the capture that has not come back yet with the end of its time.
+    private var shot: StageShot?, capturing: (shot: StageShot, until: Double)?
+    private let out: StageOutbox
+    private let painting = DispatchQueue(label: "eu.illegible.prosper.stage-picture", qos: .userInitiated)
     /// #3108: when the rest began (`rest`).
     private var restedAt = 0.0
 
     /// `sight` asks macOS each time. What it finds may call `rest`, `goAway`, `goOn` or `letGo` before it answers.
     init(runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue, places: @escaping () -> Places, sight: @escaping () -> StageSight,
-         say: @escaping (StageMessage) -> Void) {
+         out: StageOutbox, say: @escaping (StageMessage) -> Void) {
+        self.out = out
         (self.runner, self.limits, self.queue, self.places, self.sight, self.say) = (runner, limits, queue, places, sight, say)
     }
 
@@ -146,9 +155,9 @@ final class StageApps: @unchecked Sendable {
 
     // MARK: Requests
 
-    /// A request with this number is not answered yet. At most four can be: one for each program (`busy`), the rest is
-    /// answered at once, so there is no count to keep here.
-    func isOpen(_ number: UInt32) -> Bool { apps.contains { $0.number == number } }
+    /// A request with this number is not answered yet. At most five can be: one for each program (`busy`) and one
+    /// picture, the rest is answered at once, so there is no count to keep here.
+    func isOpen(_ number: UInt32) -> Bool { apps.contains { $0.number == number } || shot?.number == number || out.picture == number }
 
     func take(_ number: UInt32, _ request: StageRequest) {
         if let no = request.refusal { return say(.answer(number, .refused(no))) }
@@ -156,15 +165,16 @@ final class StageApps: @unchecked Sendable {
         case .open(let bundle, let file): open(number, bundle, file)
         case .windows: say(.answer(number, list()))
         case .bringHome(let id):
-            change(number, id) { $0.job = .homing(number, until: now() + limits.home, leaves: false); sendHome($0) }
+            change(number, id) { discard(.notInside, of: id); $0.job = .homing(number, until: now() + limits.home, leaves: false); sendHome($0) }
         case .quit(let id):
-            change(number, id) { $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
+            change(number, id) { discard(.notOurs, of: id); $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
         case .input(let hand, let input):
             guard runner.canSend(input.need) else { return say(.answer(number, .refused(.missingCall))) }
             change(number, hand.app) {
                 if $0.isPaused { return say(.answer(number, .refused(.paused))) }
                 work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input), input.need)
             }
+        case .picture(let hand, let covers): shoot(number, hand, covers)
         case .resume(let id):   // beside a running request too, for it sends and moves nothing
             guard let app = ours(number, id) else { return }
             if app.isPaused { (app.isPaused, app.tookAt) = (false, nil) }
@@ -392,6 +402,77 @@ final class StageApps: @unchecked Sendable {
         say(.answer(work.number, why.map { work.isSent ? .partly(work.count, $0) : .refused($0) } ?? .done(work.count)))
     }
 
+    // MARK: #3109: a picture of one window
+
+    /// Beside a running input: it changes nothing. One at a time, and one that macOS never gives back is waited for no longer
+    /// than its limit.
+    private func shoot(_ number: UInt32, _ hand: StageHand, _ covers: StageCovers) {
+        func refuse(_ why: StageRefusal) { say(.answer(number, .refused(why))) }
+        guard runner.mayCapture() else { return refuse(.cannotSee) }
+        guard let app = ours(number, hand.app) else { return }
+        if app.isPaused { return refuse(.paused) }
+        if case .quitting = app.job { return refuse(.busy) }
+        if self.shot?.isWriting == true, out.picture == nil { self.shot = nil }   // the last one is out
+        guard self.shot == nil, out.picture == nil, capturing.map({ now() >= $0.until }) ?? true else { return refuse(.busy) }
+        if let why = obstacle(hand) { return refuse(why) }
+        let new = StageShot(number, hand, covers)
+        self.shot = new
+        capturing = (new, now() + limits.picture)
+        queue.asyncAfter(deadline: .now() + limits.picture) { [weak self] in self?.answer(new, .refused(.tooSlow)) }
+        runner.capture(hand.window, of: hand.app) { [weak self] taken in
+            guard let self else { return }
+            queue.async { self.captured(new, taken) }
+        }
+    }
+
+    /// The capture came back, maybe too late or for a picture that was thrown away: `answer` drops it then.
+    private func captured(_ shot: StageShot, _ taken: StageTaken?) {
+        if capturing?.shot === shot { capturing = nil }
+        if let why = obstacle(shot.hand) { return answer(shot, .refused(why)) }
+        guard let taken else { return answer(shot, .refused(.noPicture)) }
+        let most = limits.pictureBytes
+        painting.async { [weak self] in
+            let made = StagePainter.answer(taken, of: shot.hand.rect, shot.covers, most: most)
+            guard let self else { return }
+            queue.async { self.answer(shot, made) }
+        }
+    }
+
+    /// Everything that must hold right before the capture and right after it. The window may have moved, but not off our
+    /// display, and its size is the one the covers were counted in.
+    private func obstacle(_ hand: StageHand) -> StageRefusal? {
+        let id = hand.app
+        if sight().isAway { return .away }
+        guard runner.started(id.pid) == id.started, let app = apps.first(where: { $0.id == id }) else { return .notOurs }
+        guard let stage = places().stage else { return .noDisplay }
+        guard let window = runner.windows().first(where: { $0.id == hand.window && $0.counts }) else { return .noWindow }
+        guard window.pid == id.pid, runner.owner(of: hand.window) == id.pid else { return .notOurs }
+        guard stage.holds(window.rect), app.goal == .stage else { return .notInside }
+        guard (window.rect.width, window.rect.height) == (hand.rect.width, hand.rect.height) else { return .moved }
+        return nil
+    }
+
+    /// Once for each picture. From here on only the outbox knows how far it is; its mark waits for the last look at the program.
+    private func answer(_ shot: StageShot, _ answer: StageAnswer) {
+        guard self.shot === shot, !shot.isWriting else { return }
+        if case .picture = answer {
+            shot.isWriting = true
+            out.verdict = { [runner] in runner.started(shot.hand.app.pid) == shot.hand.app.started ? nil : .notOurs }
+        } else {
+            self.shot = nil
+        }
+        say(.answer(shot.number, answer))
+    }
+
+    /// Throws away the picture of this program, or of any: Prosper gets the refusal instead, also when a part of the picture is
+    /// out already.
+    private func discard(_ why: StageRefusal, of id: StageAppID? = nil) {
+        guard let shot, id == nil || shot.hand.app == id else { return }
+        if !shot.isWriting { return answer(shot, .refused(why)) }
+        if out.picture == shot.number { out.withdraw(why) }
+        self.shot = nil
+    }
+
     // MARK: #3108: the Mac is locked or its screen is off
 
     /// From here to `goOn` no window is moved and no front is given or guarded, and no limit of a start, a quit or a way
@@ -401,6 +482,7 @@ final class StageApps: @unchecked Sendable {
     /// Nothing more is sent, and what is held down comes up. The guard after a request is over too: the lock screen takes
     /// the front, and so does what macOS shows after it.
     func goAway() {
+        discard(.away)
         for app in apps {
             stop(app, .away)
             (app.guardedUntil, app.active) = (-.infinity, nil)
@@ -428,6 +510,8 @@ final class StageApps: @unchecked Sendable {
     /// Brings home what is still held, until `until` at the latest, then says how many windows could not be. Requests that
     /// are open get no answer any more. No program is asked to quit.
     func letGo(until: Double, _ done: @escaping (UInt32) -> Void) {
+        if shot?.isWriting == true { discard(.notOurs) }
+        shot = nil
         apps.removeAll { $0.id == nil }
         for app in apps {
             if case .working(let work) = app.job { _ = release(app, work) }   // before its windows go home
@@ -541,6 +625,7 @@ final class StageApps: @unchecked Sendable {
 
     private func drop(_ app: App, _ answer: StageAnswer, _ number: UInt32? = nil) {
         let number = number ?? app.number
+        if let id = app.id { discard(.notOurs, of: id) }
         forget(app)
         apps.removeAll { $0 === app }
         for other in apps { other.fronts.removeAll { $0 == app.id } }   // nobody knows any more that it was ours
@@ -679,6 +764,7 @@ final class StageApps: @unchecked Sendable {
         let now = now(), isTwice = app.tookAt.map { now - $0 < limits.twice } ?? false
         (app.tookAt, app.isPaused) = (now, isTwice)
         (app.gaveBack, app.active) = (true, nil)   // the one time of its start (giveFrontBack) is used up too
+        discard(.tookFront, of: id)
         if case .working(let work) = app.job { stop(app, work.isSent ? .tookFront : .inFront) }   // not sent: found at its beginning
         if isTwice {
             app.guardedUntil = -.infinity   // from here on the person uses it

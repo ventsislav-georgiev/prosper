@@ -19,8 +19,8 @@ final class AppBlockTargetTests: XCTestCase {
 
     func testTheImportsOfTheThreeTargets() throws {
         let allowed: [String: Set<String>] = [
-            "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ObjectiveC"],
-            "ProsperAppStage": ["AppKit", "ApplicationServices", "Carbon.HIToolbox", "Darwin", "Foundation", "ProsperAppStageCore"],
+            "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ImageIO", "ObjectiveC"],
+            "ProsperAppStage": ["AppKit", "ApplicationServices", "Carbon.HIToolbox", "CoreGraphics", "Darwin", "Foundation", "ProsperAppStageCore", "ScreenCaptureKit"],
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
             "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
@@ -80,6 +80,21 @@ final class AppBlockTargetTests: XCTestCase {
         let real = try XCTUnwrap(sources("ProsperAppStage")["StageRealInput.swift"])
         XCTAssertEqual(real.components(separatedBy: "post(app.pid, event)").count, 2, "the one place an event leaves from")
         XCTAssertFalse(real.contains("SetFrontProcess"))
+    }
+
+    /// #3109: a picture is taken in one file, of one window by itself, and never with a question by macOS.
+    func testAPictureIsTakenOfOneWindowInOneFile() throws {
+        for target in ["ProsperAppStageCore", "ProsperAppStage", "ProsperAppBlock"] {
+            for (file, text) in try sources(target) {
+                for word in ["CGRequestScreenCaptureAccess", "CGWindowListCreateImage", "CGDisplayCreateImage", "SCStream("] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+                for word in ["SCShareableContent", "SCScreenshotManager", "SCContentFilter"] where file != "StageRealCapture.swift" { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+            }
+        }
+        let real = try XCTUnwrap(sources("ProsperAppStage")["StageRealCapture.swift"])
+        for line in ["SCContentFilter(desktopIndependentWindow: found)", "how.includeChildWindows = false", "how.ignoreShadowsSingleWindow = true", "how.showsCursor = false"] { XCTAssertTrue(real.contains(line), line) }
+        XCTAssertEqual(real.components(separatedBy: "SCContentFilter(").count, 2)
+        let right = try XCTUnwrap(real.range(of: "guard mayCapture() else { return done(nil) }")), first = try XCTUnwrap(real.range(of: "SCShareableContent."))
+        XCTAssertLessThan(right.lowerBound, first.lowerBound, "without the right the call behind it asks the person")
     }
 
     func testNothingInProsperUsesAppBlocksYet() throws {

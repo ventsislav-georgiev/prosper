@@ -1,0 +1,30 @@
+{
+  "entry": 3109,
+  "filter": "StagePictureTests|StageWireTests",
+  "mutants": [
+    {"name": "m1_covers_are_rounded_inwards", "file": "app/Sources/ProsperAppStageCore/StagePicture.swift",
+     "old": "min(Double(width), ((x + self.width) * scale).rounded(.up))", "new": "min(Double(width), ((x + self.width) * scale).rounded(.down))",
+     "expect": "killed", "filter": "StagePictureTests/testCoversAreRoundedOutwardsToWholePixels", "note": "a made-up image"},
+    {"name": "m2_the_uncovered_image_is_encoded", "file": "app/Sources/ProsperAppStageCore/StagePicture.swift",
+     "old": "        page.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))\n", "new": "        page.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))\n        if height > 0 { return page.makeImage() }\n",
+     "expect": "killed", "filter": "StagePictureTests/testCoversAreRoundedOutwardsToWholePixels", "note": "a made-up image"},
+    {"name": "m3_any_size_of_the_picture_will_do", "file": "app/Sources/ProsperAppStageCore/StagePicture.swift",
+     "old": "guard image.width == width, image.height == height, width <=", "new": "guard width <=",
+     "expect": "killed", "filter": "StagePictureTests/testAPictureOfAnotherSizeIsRefusedWhateverTheCovers", "note": "a made-up image"},
+    {"name": "m4_an_empty_list_means_no_covers", "file": "app/Sources/ProsperAppStageCore/StagePicture.swift",
+     "old": "guard (1...Self.most).contains(places.count)", "new": "guard (0...Self.most).contains(places.count)",
+     "expect": "killed", "filter": "StagePictureTests/testWhichCoversAreRefused", "note": "numbers only"},
+    {"name": "m5_a_window_on_any_display", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard stage.holds(window.rect), app.goal == .stage else { return .notInside }\n        guard (window", "new": "guard stage.width > 0, app.goal == .stage else { return .notInside }\n        guard (window",
+     "expect": "killed", "filter": "StagePictureTests/testNoCaptureOfAWindowThatIsNotRight", "note": "the made-up runner writes the capture down; nothing is captured"},
+    {"name": "m6_a_long_frame_of_any_number", "file": "app/Sources/ProsperAppStageCore/StageWire.swift",
+     "old": "guard kept[5] == 10, pictures.contains(StageWire.number(kept[6..<10])) else { throw .length }", "new": "guard kept[5] == 10 else { throw .length }",
+     "expect": "killed", "filter": "StageWireTests/testALongFrameNobodyAskedForIsRefused", "note": "bytes only"},
+    {"name": "m7_a_late_picture_is_sent", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard self.shot === shot, !shot.isWriting else { return }", "new": "guard !shot.isWriting else { return }",
+     "expect": "killed", "filter": "StagePictureTests/testACaptureThatComesTooLateIsDropped", "note": "made-up runner"},
+    {"name": "m8_the_end_before_the_last_byte_is_missed", "file": "app/Sources/ProsperAppStageCore/StageOutbox.swift",
+     "old": "parts[0].bytes[count - 1] == 0, let why = verdict() {", "new": "parts[0].bytes[count - 1] == 0, let why = verdict(), why == .away {",
+     "expect": "killed", "filter": "StagePictureTests/testTheEndOfTheProgramIsSeenBeforeTheLastByte", "note": "made-up runner, a socket pair of the row"}
+  ]
+}

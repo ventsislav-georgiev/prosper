@@ -57,7 +57,10 @@ final class StageAppsRig: @unchecked Sendable {
     }
     deinit { if isOpen { close(pipe) } }
 
-    func say(_ m: StageMessage, line: UInt = #line) { XCTAssertTrue(StagePipe.send(m, to: pipe), line: line) }
+    func say(_ m: StageMessage, line: UInt = #line) {
+        if case .request(let number, .picture) = m { decoder.awaitPicture(number) }
+        XCTAssertTrue(StagePipe.send(m, to: pipe), line: line)
+    }
     func shut() { isOpen = false; close(pipe) }
 
     /// The next message; nil after `seconds` or at the pipe's end.

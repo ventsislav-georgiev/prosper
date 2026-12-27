@@ -19,6 +19,8 @@ final class StageWireTests: XCTestCase {
         .news(.windows(app, count: 2, staying: 1)), .news(.ended(app)), .news(.left(windows: 3)), .news(.openedLate(.max)),
         .request(11, .resume(app)), .news(.tookFront(app, isPaused: false)), .news(.tookFront(app, isPaused: true)),
         .news(.away(true)), .news(.away(false)),
+        .request(12, .picture(hand, .nothing)), .request(13, .picture(hand, .places([]))),
+        .request(14, .picture(hand, .places(Array(repeating: StageCover(x: -0.5, y: 1.0 / 3, width: 0.001, height: 1_000_000)!, count: 64)))),
     ] + StageRefusal.allCases.map { .answer(8, .refused($0)) }
     private static let app = StageAppID(pid: 4321, started: 0x0006_1234_89AB_CDEF)
     private static let hand = StageHand(app: app, window: 9, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!)
@@ -51,13 +53,13 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 8, 3]), .version, "the one before the reason for an app that is silent")
-        XCTAssertEqual(problem([0, 0, 0, 2, 10, 3]), .version, "a newer one")
-        XCTAssertEqual(problem([0, 0, 0, 2, 9, 10]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 9, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 3, 9, 6, 0]), .payload, "ask with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 9, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 9, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 9, 3]), .version, "the one before pictures")
+        XCTAssertEqual(problem([0, 0, 0, 2, 11, 3]), .version, "a newer one")
+        XCTAssertEqual(problem([0, 0, 0, 2, 10, 11]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 10, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 10, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 10, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 10, 5, 0xFF]), .payload, "not text")
     }
 
     private func framed(_ body: [UInt8]) -> [UInt8] { [0, 0, UInt8((body.count + 1) >> 8), UInt8((body.count + 1) & 0xFF), StageWire.version] + body }
@@ -75,18 +77,103 @@ final class StageWireTests: XCTestCase {
             ("a path too long", j([7], number, [1], path(1024), [0, 0])), ("no bundle", j([7], number, [1, 0, 0, 0, 0])),
             ("not absolute", j([7], number, [1], path(5, 0x61), [0, 0])), ("a zero in it", j([7], number, [1, 0, 2, 0x2F, 0, 0, 0])),
             ("a longer length than bytes", j([7], number, [1, 0, 9, 0x2F, 0x61])), ("no text", j([7], number, [1, 0, 2, 0x2F, 0xFF, 0, 0])),
-            ("something behind it", j([7], number, [2, 0])), ("no such request", j([7], number, [7])), ("no number", [7, 0, 0]),
+            ("something behind it", j([7], number, [2, 0])), ("no such request", j([7], number, [8])), ("no number", [7, 0, 0]),
             ("half a program", j([7], number, [4, 0, 0, 0, 100])), ("pid 1", j([7], number, [4, 0, 0, 0, 1], zeros)), ("pid -1", j([7], number, [4, 255, 255, 255, 255], zeros)),
             ("65 windows", j([8], number, [3], zeros, [65], many(65))), ("fewer windows than said", j([8], number, [3], zeros, [2], window)),
             ("a mark too many", j([8], number, [3], zeros, [1], Array(window.dropLast()), [4])),
             ("a place without sense", j([8], number, [3], zeros, [1], number, app, [0x7F, 0, 0, 0], zeros, [0, 0, 0, 0, 0])),
-            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 26])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 7], number)),
+            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 31])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 7], number)),
             ("away, and no word whether", [9, 6]), ("an away of 2", [9, 6, 2]), ("something behind it", [9, 6, 1, 0]),
             ("nobody goes on", j([7], number, [6])), ("half a program goes on", j([7], number, [6, 0, 0, 0, 100])), ("something behind it", j([7], number, [6], app, [0])),
             ("in front, and no word of a pause", j([9, 5], app)), ("a pause of 2", j([9, 5], app, [2])), ("something behind it", j([9, 5], app, [1, 0])),
             ("half a number of a late app", [9, 4, 0, 0, 1]), ("something behind it", j([9, 4], number, [0])),
         ]
         for (what, body) in wrong { XCTAssertEqual(problem(framed(body)), .payload, what) }
+    }
+
+    // MARK: #3109: a picture
+
+    private static func picture(_ count: Int, scale: Int = 2) -> StagePicture { StagePicture(png: Data(repeating: 0xAA, count: count), width: 800, height: 600, scale: scale)! }
+    private func waiting(_ numbers: UInt32...) -> StageDecoder {
+        var d = StageDecoder()
+        numbers.forEach { d.awaitPicture($0) }
+        return d
+    }
+    private func problem(_ bytes: [UInt8], _ decoder: StageDecoder) -> StageDecoder.Problem? {
+        var d = decoder
+        d.push(bytes)
+        do { while try d.next() != nil {} } catch { return error }
+        return nil
+    }
+
+    func testAPictureComesBackInAnyPieces() throws {
+        let long = StageMessage.answer(5, .picture(Self.picture(100_000))), short = StageMessage.answer(6, .picture(Self.picture(1, scale: 1)))
+        let bytes = [long, .stopped, short, .stop].flatMap(StageWire.frame)
+        for piece in [1000, 2048, bytes.count] {
+            var d = waiting(5, 6), got: [StageMessage] = []
+            for start in stride(from: 0, to: bytes.count, by: piece) {
+                d.push(Array(bytes[start..<min(start + piece, bytes.count)]))
+                while let m = try d.next() { got.append(m) }
+            }
+            XCTAssertEqual(got, [long, .stopped, short, .stop], "pieces of \(piece)")
+        }
+    }
+
+    /// A long frame is taken only as the answer to an open question for a picture, and that is judged by its first ten bytes.
+    func testALongFrameNobodyAskedForIsRefused() {
+        let long = StageWire.frame(.answer(5, .picture(Self.picture(100_000)))), short = StageWire.frame(.answer(5, .picture(Self.picture(10))))
+        XCTAssertNil(problem(long, waiting(5)))
+        XCTAssertEqual(problem(Array(long.prefix(4)), waiting()), .length, "nobody asked")
+        XCTAssertEqual(problem(Array(long.prefix(10)), waiting(4, 6)), .length, "another number")
+        XCTAssertEqual(problem(short, waiting()), .payload, "a short one that nobody asked for")
+        XCTAssertEqual(problem(short, waiting(4)), .payload, "a short one with another number")
+        XCTAssertEqual(problem(long + short, waiting(5)), .payload, "a second one with the same number")
+        XCTAssertEqual(problem(long + long, waiting(5, 6)), .length, "and a long second one, with another question open")
+        for kind in 1...9 as ClosedRange<UInt8> { XCTAssertEqual(problem([0, 0, 0x10, 1, StageWire.version, kind, 0, 0, 0, 5], waiting(5)), .length, "kind \(kind) keeps 4096") }
+        XCTAssertEqual(problem([0, 0, 0x10, 1, 9, 10, 0, 0, 0, 5], waiting(5)), .version)
+        XCTAssertNil(problem([1, 0, 0, 0, StageWire.version, 10, 0, 0, 0, 5], waiting(5)), "16 MB are allowed; its bytes are awaited")
+        XCTAssertEqual(problem([1, 0, 0, 1], waiting(5)), .length, "one byte more is not")
+        var answered = waiting(5)
+        answered.push(StageWire.frame(.answer(5, .refused(.noPicture))))
+        XCTAssertEqual(try answered.next(), .answer(5, .refused(.noPicture)))
+        XCTAssertEqual(problem(Array(long.prefix(4)), answered), .length, "after a refusal none is awaited")
+    }
+
+    func testTheLongestPictureFits() {
+        let png = StageWire.mostPicture
+        XCTAssertEqual(StageWire.frame(.answer(5, .picture(Self.picture(png)))).count - 4, StageWire.longestPicture)
+        XCTAssertEqual(StageWire.frame(.answer(5, .picture(Self.picture(1)))).count, StageWire.pictureHead + 2)
+    }
+
+    func testAPictureWithAWrongPartIsRefused() {
+        let good = StageWire.frame(.answer(5, .picture(Self.picture(5000))))
+        func with(_ change: (inout [UInt8]) -> Void) -> [UInt8] { var bytes = good; change(&bytes); return bytes }
+        let next = StageWire.frame(.stopped)
+        XCTAssertEqual(problem(with { $0[3] &-= 1 } + next, waiting(5)), .payload, "a length one too short: the mark is a byte of the picture")
+        XCTAssertNil(problem(with { $0[2] += 1 }, waiting(5)), "one too long: its rest is awaited")
+        XCTAssertEqual(problem(with { $0[2] += 1 } + [UInt8](repeating: 0xFF, count: 256), waiting(5)), .payload, "and what comes then is no mark")
+        XCTAssertEqual(problem(with { $0[18] = 0 }, waiting(5)), .payload, "no scale")
+        XCTAssertEqual(problem(with { $0[18] = 5 }, waiting(5)), .payload)
+        XCTAssertEqual(problem(with { ($0[12], $0[13]) = (0, 0) }, waiting(5)), .payload, "no width")
+        XCTAssertEqual(problem(with { $0[14] = 1 }, waiting(5)), .payload, "a height past every picture")
+        XCTAssertEqual(problem(framed([10, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0]), waiting(5)), .payload, "a mark and no picture")
+        var withdrawn = waiting(5)
+        withdrawn.push(with { $0[$0.count - 1] = StageRefusal.tookFront.rawValue })
+        XCTAssertEqual(try withdrawn.next(), .answer(5, .refused(.tookFront)))
+    }
+
+    func testCoversOnTheWire() {
+        let app: [UInt8] = [0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 1], number: [UInt8] = [0, 0, 0, 1], rect: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 9]
+        let zero = [UInt8](repeating: 0, count: 8), one: [UInt8] = [0x3F, 0xF0, 0, 0, 0, 0, 0, 0], none: [UInt8] = [0x7F, 0xF8, 0, 0, 0, 0, 0, 0], endless: [UInt8] = [0x7F, 0xF0, 0, 0, 0, 0, 0, 0]
+        func ask(_ covers: [UInt8]) -> StageDecoder.Problem? { problem(framed([7] + number + [7] + app + number + rect + covers)) }
+        let place = zero + zero + one + one
+        XCTAssertNil(ask([1]), "none, and it says so")
+        XCTAssertNil(ask([2, 1] + place))
+        XCTAssertNil(ask([2, 64] + (0..<64).flatMap { _ in place }))
+        for (what, covers) in [("nothing said", []), ("no such word", [0]), ("none, and one behind it", [1] + place), ("no count", [2]), ("65", [2, 65] + (0..<65).flatMap { _ in place }), ("fewer than said", [2, 2] + place),
+                               ("no number", [2, 1] + none + zero + one + one), ("endless", [2, 1] + zero + zero + endless + one), ("no size", [2, 1] + zero + zero + zero + one)] as [(String, [UInt8])] {
+            XCTAssertEqual(ask(covers), .payload, what)
+        }
     }
 
     /// #3107: every number of a click, a drag, scrolling, a key and a text at its limit and one past it.
