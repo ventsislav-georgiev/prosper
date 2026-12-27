@@ -11,7 +11,8 @@
 -- trailing sentinel can never be a prefix of what the user is still typing.
 --
 -- TRUST BOUNDARY — and it is NOT here. The refusal rules (pid <= 1, Prosper's own
--- pid, the protected-name blocklist, a process that no longer exists) live once,
+-- pid, the protected-name blocklist, a process that no longer exists, a process of
+-- another user) live once,
 -- natively, in KillProcessSupport, reached through `host.process`:
 --   * host.process.refusal(pid) -> nil when the kill is allowed, else the reason
 --   * host.process.kill(pid, force) -> nil when sent, else the reason

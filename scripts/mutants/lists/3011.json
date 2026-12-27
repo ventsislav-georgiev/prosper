@@ -1,0 +1,78 @@
+{
+ "entry": 3011,
+ "filter": "KillProcessSupportTests",
+ "mutants": [
+  {
+   "name": "N1 nettop looks names up again",
+   "file": "app/Sources/StatsCore/NetProcessReader.swift",
+   "old": "[\"-n\", \"-P\", \"-L\", \"2\"",
+   "new": "[\"-P\", \"-L\", \"2\"",
+   "filter": "StatsPollerPauseTests/testNettopArgumentsSkipNameLookups",
+   "expect": "killed"
+  },
+  {
+   "name": "K1 no name from the path",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        if let base = path(pid)?.split(separator: \"/\").last { return String(base) }\n",
+   "new": "",
+   "filter": "KillProcessSupportTests/testNameFallsBackToThePathThenTheShortRecord",
+   "expect": "killed"
+  },
+  {
+   "name": "K2 no name from the short record",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        return short(pid)\n",
+   "new": "        return nil\n",
+   "filter": "KillProcessSupportTests/testNameFallsBackToThePathThenTheShortRecord",
+   "expect": "killed"
+  },
+  {
+   "name": "K3 an own nameless process is named by the fallback",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        if owner(pid) == geteuid() { return nil }\n",
+   "new": "",
+   "filter": "KillProcessSupportTests/testThisUsersNamelessProcessIsNotNamedByTheFallback",
+   "expect": "killed"
+  },
+  {
+   "name": "K4 an unreadable owner is allowed",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "guard let uid = owner(pid) else { return \"owner unknown\" }",
+   "new": "guard let uid = owner(pid) else { return nil }",
+   "filter": "KillProcessSupportTests/testUnreadableOwnerRefused",
+   "expect": "killed"
+  },
+  {
+   "name": "K5 root reads as another user",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "return uid == 0 ? \"belongs to root\"",
+   "new": "return uid == 1 ? \"belongs to root\"",
+   "filter": "KillProcessSupportTests/testAnotherUsersProcessRefusedWithItsOwner",
+   "expect": "killed"
+  },
+  {
+   "name": "K6 the real name reader has no fallback",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "path: executablePath, short: shortName)",
+   "new": "path: { _ in nil }, short: { _ in nil })",
+   "filter": "KillProcessSupportTests/testRealReadersNameAProcessOfRoot",
+   "expect": "killed"
+  },
+  {
+   "name": "K7 the owner rule itself is gone",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "        return uid == 0 ? \"belongs to root\" : \"belongs to another user\"\n",
+   "new": "        return nil\n",
+   "filter": "KillProcessSupportTests/testAnotherUsersProcessRefusedWithItsOwner",
+   "expect": "killed"
+  },
+  {
+   "name": "K8 kill asks the rules without the given owner",
+   "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
+   "old": "refusal(pid: pid, name: name, owner: owner, own: own)",
+   "new": "refusal(pid: pid, name: name, own: own)",
+   "filter": "KillProcessSupportTests",
+   "expect": "killed"
+  }
+ ]
+}

@@ -105,4 +105,12 @@ extension StatsPollerPauseTests {
         g.reconcile(popoverShown: true)
         XCTAssertFalse(g.hidden, "a shown popover clears a stale pause")
     }
+
+    /// #3011: without `-n` nettop looks up the names of addresses and a reading takes 5 s instead of 1 s. `-P` (per
+    /// process), `-d` and `-L 2` (the second block is a delta) are what `parse` relies on. Starts nothing.
+    func testNettopArgumentsSkipNameLookups() {
+        let args = NetProcessReader.arguments
+        for flag in ["-n", "-P", "-d"] { XCTAssertTrue(args.contains(flag), "\(flag) missing: \(args)") }
+        XCTAssertTrue(args.joined(separator: " ").contains("-L 2 "), "two samples: \(args)")
+    }
 }

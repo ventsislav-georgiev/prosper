@@ -51,21 +51,24 @@ public final class NetProcessReader {
         }
     }
 
+    /// `-n`: no name lookups of addresses. Only bytes per process are read, and the lookups took 4 s of a reading (#3011).
+    static let arguments = ["-n", "-P", "-L", "2", "-d", "-x", "-J", "bytes_in,bytes_out", "-t", "external"]
+
     static func run(limit: Int) -> [NetProcInfo] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-        p.arguments = ["-P", "-L", "2", "-d", "-x", "-J", "bytes_in,bytes_out", "-t", "external"]
+        p.arguments = arguments
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return [] }
 
-        // Watchdog: nettop is usually ~0.2–1 s, but a cold/contended run (DNS/route
-        // resolution, many live flows behind a VPN) can take ~5 s to emit its second
-        // delta sample. A too-tight timeout kills it before that sample flushes, so
-        // parse sees no delta rows, the cache never fills, and the popup is stuck on
-        // "Sampling…" forever. 10 s clears the worst case with headroom; a genuinely
-        // wedged process is still bounded (running stays true and coalesces until then).
+        // Watchdog: a reading takes ~1 s, the interval between the two samples (the ~5 s
+        // seen before were the name lookups that `-n` turns off, not contention). A
+        // too-tight timeout kills nettop before the second sample flushes, so parse sees
+        // no delta rows, the cache never fills, and the popup is stuck on "Sampling…"
+        // forever. 10 s leaves headroom; a genuinely wedged process is still bounded
+        // (running stays true and coalesces until then).
         let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: watchdog)
 

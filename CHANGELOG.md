@@ -18,7 +18,13 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.212.0 *(unreleased)*
+## v2.213.0 *(unreleased)*
+
+- The list of programs using the network in System Stats now fills about four seconds sooner. (#3011)
+- Kill Process and the lists in System Stats now say "belongs to root" or "belongs to another user" about a program you
+  cannot stop, instead of "no such process". (#3011)
+
+## v2.212.0
 
 - Cleanup after agents: a folder that looks unused has its own "Remove…" button. It first asks on the page itself: which
   folder, how big, what would be lost, and whether it goes to the Trash (build folders) or for good (work copies, which git

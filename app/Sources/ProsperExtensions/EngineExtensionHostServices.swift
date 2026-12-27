@@ -137,8 +137,8 @@ public final class EngineExtensionHostServices: ExtensionHostServices, @unchecke
         await ShellRunner.run(command, cap: ShellRunner.hostOutputCap)
     }
 
-    /// host.process: KillProcessSupport's rules (pid <= 1, this process, the name blocklist, a gone pid); the
-    /// signal call re-checks them itself, so no caller reaches a signal past a refusal.
+    /// host.process: KillProcessSupport's rules (pid <= 1, this process, the name blocklist, a gone pid,
+    /// another user's process); the signal call re-checks them itself, so no caller reaches a signal past a refusal.
     public func processKillRefusal(pid: Int32) -> String? {
         KillProcessSupport.refusal(pid: pid)
     }
