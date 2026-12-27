@@ -223,20 +223,23 @@ final class StageInputTests: XCTestCase {
 
     // MARK: Passwords, records, private calls
 
+    /// #3114: only for a program that does not say where its cursor is; the rule itself is in StageFocusTests.
     func testSecureInput() throws {
-        let rig = try rig()
+        var state = StageFakeRunner.State()
+        state.focus = .unknown
+        let rig = try rig(state)
         rig.runner.change { $0.isSecure = true }
-        XCTAssertEqual(rig.ask(1, .input(hand, text("abc"))), .refused(.secureInput))
-        XCTAssertEqual(rig.ask(2, .input(hand, .key(0, []))), .refused(.secureInput))
+        XCTAssertEqual(rig.ask(1, .input(hand, text("abc"))), .refused(.focusUnknown))
+        XCTAssertEqual(rig.ask(2, .input(hand, .key(0, []))), .refused(.focusUnknown))
         XCTAssertEqual(rig.runner.events, [])
         XCTAssertEqual(rig.ask(3, .input(hand, click())), .done(1), "a click tells nobody a password")
-        let later = try self.rig()
+        let later = try self.rig(state)
         later.runner.afterEvent { [weak later] in if $0 == 4 { later?.runner.change { $0.isSecure = true } } }
-        XCTAssertEqual(later.ask(1, .input(hand, text("abcdef"))), .partly(2, .secureInput))
+        XCTAssertEqual(later.ask(1, .input(hand, text("abcdef"))), .partly(2, .focusUnknown))
         XCTAssertEqual(later.runner.events, strikes("ab"))
-        let down = try self.rig()
+        let down = try self.rig(state)
         down.runner.afterEvent { [weak down] in if $0 == 5 { down?.runner.change { $0.isSecure = true } } }
-        XCTAssertEqual(down.ask(1, .input(hand, text("abcdef"))), .partly(3, .secureInput))
+        XCTAssertEqual(down.ask(1, .input(hand, text("abcdef"))), .partly(3, .focusUnknown))
         XCTAssertEqual(down.runner.events, strikes("abc"), "the key that was down came up")
     }
 

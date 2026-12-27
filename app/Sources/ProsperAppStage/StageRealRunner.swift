@@ -91,6 +91,53 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
         }
     }
 
+    // MARK: #3114: where the cursor is
+
+    /// On the queue of the program. Nobody waits longer than this, so it asks no longer either.
+    private static let patience = StageAppLimits().focus
+
+    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void) {
+        guard let reach = reaches[app] else { return done(.unknown) }
+        let end = DispatchTime.now().uptimeNanoseconds + UInt64(Self.patience * 1e9)
+        reach.queue.async { done(Self.focus(in: reach, until: end)) }
+    }
+
+    /// Two questions, for the element and for its kind and window, and nothing that a person has typed is asked. Without the
+    /// right to use Accessibility macOS answers with an error.
+    private static func focus(in reach: Reach, until end: UInt64) -> StageFocus {
+        /// Gives the next call the rest of the time. false: none is left; zero would mean the default of macOS.
+        func limit(_ element: AXUIElement) -> Bool {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < end else { return false }
+            return AXUIElementSetMessagingTimeout(element, max(0.001, Float(end - now) / 1e9)) == .success
+        }
+        guard !reach.moves.isOver, startTime(reach.app.pid) == reach.app.started, limit(reach.element) else { return .unknown }
+        defer { AXUIElementSetMessagingTimeout(reach.element, 0.3) }   // as the moves and the notices have it
+        var found: CFTypeRef?, answers: CFArray?
+        guard AXUIElementCopyAttributeValue(reach.element, kAXFocusedUIElementAttribute as CFString, &found) == .success,
+              let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .unknown }
+        let element = found as! AXUIElement
+        guard !reach.moves.isOver, limit(element) else { return .unknown }
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXWindowAttribute] as CFArray
+        guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(), &answers) == .success,
+              let values = answers as? [AnyObject], values.count == 3 else { return .unknown }
+        var window: UInt32?
+        if CFGetTypeID(values[2]) == AXUIElementGetTypeID() {
+            let holder = values[2] as! AXUIElement
+            if limit(holder) { window = number(of: holder) }
+        }
+        return StageFocus(role: values[0] as? String, subrole: values[1] as? String, isSubroleKnown: values[1] is String || isNone(values[1]), window: window)
+    }
+
+    /// In a list of answers the error of one stands in its place. True: the element has no such thing.
+    private static func isNone(_ answer: AnyObject) -> Bool {
+        if answer is NSNull { return true }
+        guard CFGetTypeID(answer) == AXValueGetTypeID() else { return false }
+        let value = answer as! AXValue
+        var error = AXError.success
+        return AXValueGetType(value) == .axError && AXValueGetValue(value, .axError, &error) && [.noValue, .attributeUnsupported, .notImplemented].contains(error)
+    }
+
     // MARK: Notices
 
     func watch(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) {

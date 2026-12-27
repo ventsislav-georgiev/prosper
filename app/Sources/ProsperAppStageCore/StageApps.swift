@@ -20,6 +20,8 @@ package struct StageAppLimits: Sendable {
     /// #3107: a click or a text that is not all out by then ends there. Below StageClientLimits.answer (30 s), after which
     /// Prosper takes the helper for hung.
     package var input = 20.0
+    /// #3114: so long the answer where the cursor is may take before one key.
+    package var focus = 0.3
     /// So long the activation records of a window count.
     package var active = 10.0
     /// The pauses between events are multiplied by it.
@@ -85,12 +87,14 @@ final class StageApps: @unchecked Sendable {
         var windows: [UInt32: Window] = [:]
         /// The end of the fast look.
         var calm: Double
-        /// The last two programs in front, the newest last, and whether the front was given back.
+        /// The last programs in front, each once and the newest last, and whether the front was given back.
         var fronts: [StageAppID] = [], gaveBack = false
         /// #3112: its open was answered with "macOS did not start the app" because the time was over.
         var isGivenUp = false
         /// #3107: the window that got the activation records last, and when.
         var active: (window: UInt32, at: Double)?
+        /// #3114: a question for its focus is out, maybe one whose answer nobody awaits any more.
+        var isAsked = false
         /// #3110: the end of the guard after the last request.
         var guardedUntil = -Double.infinity
         /// It was in front at the last look of the guard. Only a change counts.
@@ -242,13 +246,16 @@ final class StageApps: @unchecked Sendable {
     }
 
     /// The next event of `work`. The pause after it is scheduled, so a stop and other requests come in between.
-    private func go(_ app: App, _ work: StageWork) {
+    /// `focus`: the answer for this one event; a key is not pressed without (`ask`).
+    private func go(_ app: App, _ work: StageWork, _ focus: StageFocus? = nil) {
         guard case .working(let current) = app.job, current === work, let id = app.id else { return }   // it was ended meanwhile
-        guard let step = work.steps.popFirst() else { return stop(app, nil) }
+        guard let step = work.steps.first else { return stop(app, nil) }
+        if step.event.isPress, focus == nil { return ask(app, work) }
+        work.steps.removeFirst()
         if step.event.isRelease {
             if let why = release(app, work) { return stop(app, why) }
         } else {
-            if let why = hindrance(app, id, work, step.event) { return stop(app, why) }
+            if let why = hindrance(app, id, work, step.event, focus) { return stop(app, why) }
             guard runner.post(step.event, to: id, window: work.hand.window, at: work.hand.rect) else { return stop(app, .notSent) }
             work.isSent = true
             work.held = step.event.release
@@ -259,8 +266,53 @@ final class StageApps: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + step.pause * limits.pace) { [weak self] in self?.go(app, work) }
     }
 
+    // MARK: #3114: where the cursor is
+
+    /// Asks the program itself, before every key: a Tab in the text can lead into a password field, and macOS does not say
+    /// reliably who holds secure input. Everything else goes on meanwhile. `go` comes with the answer, or with `.unknown`
+    /// when the time is over.
+    private func ask(_ app: App, _ work: StageWork) {
+        work.question += 1
+        work.isAsking = true
+        let mine = work.question, seconds = max(0, min(limits.focus, work.until - now()))
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.answered(app, work, mine, .unknown) }
+        askFocus(app)
+    }
+
+    /// One question is out for each program at most: behind one that hangs the next waits here, and its time runs.
+    private func askFocus(_ app: App) {
+        guard !app.isAsked, case .working(let work) = app.job, work.isAsking, let id = app.id else { return }
+        app.isAsked = true
+        let mine = work.question
+        runner.focus(of: id) { [weak self] focus in
+            guard let self else { return }
+            queue.async {
+                app.isAsked = false
+                self.answered(app, work, mine, focus)
+                self.askFocus(app)   // the question that has waited for this answer
+            }
+        }
+    }
+
+    /// Only the first answer to the last question counts; `go` sees whether `work` still runs.
+    private func answered(_ app: App, _ work: StageWork, _ question: Int, _ focus: StageFocus) {
+        guard work.isAsking, work.question == question else { return }
+        work.isAsking = false
+        go(app, work, focus)
+    }
+
+    /// Not nil: no key is pressed there. Secure input alone says little, for any program can hold it, so it counts only when
+    /// the program does not tell.
+    private func refusal(_ focus: StageFocus, _ hand: StageHand) -> StageRefusal? {
+        switch focus {
+        case .password: .secureInput
+        case .other(let window): window == nil || window == hand.window ? nil : .otherWindow
+        case .unknown: runner.isSecure() ? .focusUnknown : nil
+        }
+    }
+
     /// Everything that must hold right before one event, asked anew each time; the front last, for a person changes it.
-    private func hindrance(_ app: App, _ id: StageAppID, _ work: StageWork, _ event: StageEvent) -> StageRefusal? {
+    private func hindrance(_ app: App, _ id: StageAppID, _ work: StageWork, _ event: StageEvent, _ focus: StageFocus?) -> StageRefusal? {
         let hand = work.hand
         if sight().isAway { return .away }   // it has ended `work` then
         guard now() < work.until else { return .tooSlow }
@@ -270,7 +322,7 @@ final class StageApps: @unchecked Sendable {
         guard window.rect == hand.rect else { return .moved }
         guard stage.holds(window.rect), app.goal == .stage else { return .notInside }
         if event.isRecord, runner.owner(of: hand.window) != id.pid { return .notOurs }
-        if event.isPress, runner.isSecure() { return .secureInput }
+        if event.isPress, let why = refusal(focus ?? .unknown, hand) { return why }
         let front = runner.front()
         if work.isSent { see(app, front) }   // #3110: when it has just come there, this ends `work` with .tookFront
         guard let front, front != id.pid else { return .inFront }   // unknown counts as in front
@@ -448,6 +500,7 @@ final class StageApps: @unchecked Sendable {
         let number = number ?? app.number
         forget(app)
         apps.removeAll { $0 === app }
+        for other in apps { other.fronts.removeAll { $0 == app.id } }   // nobody knows any more that it was ours
         if let number { say(.answer(number, answer)) }
     }
 
@@ -520,13 +573,23 @@ final class StageApps: @unchecked Sendable {
 
     private func noteFront(_ app: App, _ front: Int32?) {
         guard let pid = front, app.fronts.last?.pid != pid, let time = runner.started(pid) else { return }
-        app.fronts = app.fronts.suffix(1) + [StageAppID(pid: pid, started: time)]
+        let new = StageAppID(pid: pid, started: time)
+        app.fronts = (app.fronts.filter { $0 != new } + [new]).suffix(Self.most + 1)   // at most four are ours, so one is not
     }
 
-    /// Once for each start. The program in front may be ours before macOS has said its pid, so the last two are kept.
+    /// Who gets the front when `id` has taken it: the last program before it that is none of ours. Two of ours can take it
+    /// one right after the other. One the person uses counts like any other: it is paused or was brought home. nil: that
+    /// one has ended, and nobody gets it instead.
+    private func frontBefore(_ app: App, _ id: StageAppID) -> StageAppID? {
+        let ours = apps.filter { $0.goal == .stage && !$0.isPaused }
+        guard let last = app.fronts.last(where: { front in front != id && !ours.contains { $0.id == front } }) else { return nil }
+        return runner.started(last.pid) == last.started ? last : nil
+    }
+
+    /// Once for each start. The program in front may be ours before macOS has said its pid.
     private func giveFrontBack(_ app: App, _ id: StageAppID) {
         noteFront(app, runner.front())
-        guard !app.gaveBack, runner.front() == id.pid, let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started else { return }
+        guard !app.gaveBack, runner.front() == id.pid, let before = frontBefore(app, id) else { return }
         app.gaveBack = true
         runner.giveFront(to: before)
     }
@@ -565,8 +628,8 @@ final class StageApps: @unchecked Sendable {
         if app.isInFront, !was, !sight().rests { took(app, id) }   // the lock screen may have come (#3108)
     }
 
-    /// It came to the front while Prosper worked in it, so the person's keys would go there. The first time the program that
-    /// was there just before gets the front back, and never another one. The second time within `twice` the front stays: the
+    /// It came to the front while Prosper worked in it, so the person's keys would go there. The first time the program
+    /// that was there before gets the front back (`frontBefore`). The second time within `twice` the front stays: the
     /// helper cannot tell a click in the Dock from the program's own doing, and who asks for it twice means it. The program
     /// is paused then. It is never ended or hidden for this.
     private func took(_ app: App, _ id: StageAppID) {
@@ -576,15 +639,9 @@ final class StageApps: @unchecked Sendable {
         if case .working(let work) = app.job { stop(app, work.isSent ? .tookFront : .inFront) }   // not sent: found at its beginning
         if isTwice {
             app.guardedUntil = -.infinity   // from here on the person uses it
-        } else if let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started, !hasJustTaken(before, now) {
+        } else if let before = frontBefore(app, id) {
             runner.giveFront(to: before)
         }
         say(.news(.tookFront(id, isPaused: isTwice)))
-    }
-
-    /// Another program of ours the front was taken from a moment ago: it does not get it back by this. The one that was
-    /// given the front may still be on its way there.
-    private func hasJustTaken(_ id: StageAppID, _ now: Double) -> Bool {
-        apps.contains { $0.id == id && !$0.isPaused && $0.tookAt.map { now - $0 < limits.after } ?? false }
     }
 }

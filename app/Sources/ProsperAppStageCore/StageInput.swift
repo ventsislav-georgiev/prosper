@@ -159,6 +159,22 @@ struct StageStep {
     static let records = [StageStep(.active, 0.05), StageStep(.focus, 0.25)]
 }
 
+/// #3114: where the next key of a program goes.
+package enum StageFocus: Equatable, Sendable {
+    case password
+    /// Any other element, and the window it is in; nil: that cannot be told.
+    case other(window: UInt32?)
+    /// The program names no element, does not say of what kind it is, or did not answer in time.
+    case unknown
+
+    /// `role` nil: it gave none. `isSubroleKnown`: it gave a subrole or said that there is none. The kinds are those of
+    /// AppFacts.isSecure (ProsperAppBlock).
+    package init(role: String?, subrole: String?, isSubroleKnown: Bool, window: UInt32?) {
+        let secret = "AXSecureTextField"
+        if role == secret || subrole == secret { self = .password } else if role != nil, isSubroleKnown { self = .other(window: window) } else { self = .unknown }
+    }
+}
+
 /// One request that is being sent. On the server's queue only.
 final class StageWork: @unchecked Sendable {
     let number: UInt32, hand: StageHand, until: Double
@@ -166,5 +182,7 @@ final class StageWork: @unchecked Sendable {
     /// The button or key that is down: the event that lets it go.
     var held: StageEvent?
     var count: UInt32 = 0, isSent = false
+    /// #3114: the number of the last question for the focus, and whether its answer is awaited. No key is down then.
+    var question = 0, isAsking = false
     init(_ number: UInt32, _ hand: StageHand, _ steps: [StageStep], until: Double) { (self.number, self.hand, self.steps, self.until) = (number, hand, steps[...], until) }
 }

@@ -38,8 +38,11 @@ package protocol StageRunning: AnyObject, Sendable {
     // #3107. Real events go to one process only, never into the stream of the person's own mouse and keyboard.
     /// This macOS has the private calls for it.
     func canSend(_ need: StageInput.Need) -> Bool
-    /// A password field is in use, in any program.
+    /// Secure input is on, for any program; macOS does not say reliably for which.
     func isSecure() -> Bool
+    /// #3114: what has the focus in the program. Only a look, and no text is read. It returns at once; `done` comes once, on any
+    /// thread, and late when the program hangs.
+    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void)
     /// The process the window belongs to, asked from the system apart from the window list.
     func owner(of window: UInt32) -> Int32?
     /// Sends one event at once. false: nothing went out. `rect`: where the window is.
@@ -76,6 +79,10 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         package var owners: [UInt32: Int32] = [:]
         /// `post` answers false.
         package var takesEvents = true
+        // #3114
+        package var focus = StageFocus.other(window: nil)
+        /// Programs that hang: a question for their focus waits for `answerFocus`.
+        package var silent: Set<Int32> = []
         // #3110
         /// Who is in front at the next questions, one for each; the last of them stays.
         package var script: [Int32?] = []
@@ -89,6 +96,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
     private var slow: [Int32: StageMoves] = [:], questions = 0
+    private var focusAsked: [Int32] = [], unanswered: [@Sendable (StageFocus) -> Void] = []
 
     package init(_ state: State = State()) { self.state = state }
 
@@ -176,6 +184,24 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
 
     package func canSend(_ need: StageInput.Need) -> Bool { lock.withLock { !state.missing.contains(need) } }
     package func isSecure() -> Bool { lock.withLock { state.isSecure } }
+    package func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void) {
+        let answer = lock.withLock { () -> StageFocus? in
+            focusAsked.append(app.pid)
+            guard state.silent.contains(app.pid) else { return state.focus }
+            unanswered.append(done)
+            return nil
+        }
+        if let answer { done(answer) }
+    }
+    /// The programs asked for their focus, one entry for each question.
+    package var focusQuestions: [Int32] { lock.withLock { focusAsked } }
+    /// The answer to the oldest question that waits. false: none does.
+    @discardableResult
+    package func answerFocus(_ focus: StageFocus) -> Bool {
+        let done = lock.withLock { unanswered.isEmpty ? nil : unanswered.removeFirst() }
+        done?(focus)
+        return done != nil
+    }
     package func owner(of window: UInt32) -> Int32? { lock.withLock { state.owners[window] ?? state.windows.first { $0.id == window }?.pid } }
     package func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool {
         let (count, tell): (Int, (@Sendable (Int) -> Void)?) = lock.withLock {

@@ -1,0 +1,30 @@
+{
+  "entry": 3114,
+  "filter": "StageFocusTests",
+  "mutants": [
+    {"name": "m1_a_password_field_counts_only_with_secure_input", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        case .password: .secureInput\n", "new": "        case .password: runner.isSecure() ? .secureInput : nil\n",
+     "expect": "killed", "filter": "StageFocusTests/testEachLineOfTheRule", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m2_secure_input_of_another_program_stops_the_typing", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        case .other(let window): window == nil", "new": "        case .other(let window): runner.isSecure() ? .secureInput : window == nil",
+     "expect": "killed", "filter": "StageFocusTests/testEachLineOfTheRule", "note": "made-up runner"},
+    {"name": "m3_asked_once_for_a_whole_text", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if step.event.isPress, focus == nil { return ask(app, work) }", "new": "if step.event.isPress, focus == nil, work.question == 0 { return ask(app, work) }",
+     "expect": "killed", "filter": "StageFocusTests/testATabIntoAPasswordField", "note": "made-up runner"},
+    {"name": "m4_a_late_answer_counts_for_the_next_key", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard work.isAsking, work.question == question else { return }", "new": "guard work.isAsking else { return }",
+     "expect": "killed", "filter": "StageFocusTests/testALateAnswerDoesNotCountForTheNextKey", "note": "made-up runner"},
+    {"name": "m5_questions_pile_up_behind_a_hanging_program", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard !app.isAsked, case .working(let work) = app.job", "new": "guard case .working(let work) = app.job",
+     "expect": "killed", "filter": "StageFocusTests/testNoAnswerInTimeIsNotKnown", "note": "made-up runner"},
+    {"name": "m6_typed_into_another_window", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "window == hand.window ? nil : .otherWindow", "new": "window == hand.window ? nil : nil",
+     "expect": "killed", "filter": "StageFocusTests/testEachLineOfTheRule", "note": "made-up runner"},
+    {"name": "m7_the_rule_of_the_start_beside_the_guard", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "case .stage = app.goal, !isGuarded(app) { giveFrontBack(app, id) }", "new": "case .stage = app.goal { giveFrontBack(app, id) }",
+     "expect": "killed", "filter": "StageGuardTests/testTheRuleOfTheStartRestsWhileTheGuardLooks", "note": "made-up runner: nothing is activated"},
+    {"name": "m8_the_front_goes_to_another_one_of_ours", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "front != id && !ours.contains { $0.id == front }", "new": "front != id && (true || ours.isEmpty)",
+     "expect": "killed", "filter": "StageGuardTests/testTwoOfOursOneRightAfterTheOther", "note": "made-up runner"}
+  ]
+}

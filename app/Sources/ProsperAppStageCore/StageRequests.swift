@@ -113,6 +113,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case tookFront, paused
     // #3108
     case away
+    // #3114
+    case focusUnknown, otherWindow
 
     package var words: String {
         switch self {
@@ -129,7 +131,7 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .notInside: "The window is not on the invisible display for app blocks."
         case .outside: "The point is not in the window."
         case .inFront: "The app is in front, where you may be using it, so Prosper sends it nothing."
-        case .secureInput: "A password field is in use on this Mac, so Prosper types nothing."
+        case .secureInput: "The cursor is in a password field."
         case .badText: "The text holds a character that cannot be typed."
         case .outOfRange: "That is more than one request can ask for: 2 clicks, 50 lines, or 500 characters of text."
         case .missingCall: "This version of macOS cannot do this for a window in the background."
@@ -138,6 +140,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .tookFront: "The app came to the front while Prosper worked in it, so Prosper stopped."
         case .paused: "The app came to the front twice while Prosper worked in it, so Prosper waits until you let it go on."
         case .away: "The Mac is locked or its screen is off, so app blocks wait."
+        case .focusUnknown: "Prosper cannot tell whether the cursor is in a password field."
+        case .otherWindow: "The cursor is in another window of the app."
         }
     }
 }

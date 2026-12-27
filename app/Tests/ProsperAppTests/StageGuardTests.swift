@@ -155,6 +155,18 @@ final class StageGuardTests: XCTestCase {
         XCTAssertEqual(given(rig), ["front 90"])
     }
 
+    /// Only the guard does it then: a front that the rule of the start gave back would be told to nobody.
+    func testTheRuleOfTheStartRestsWhileTheGuardLooks() throws {
+        let rig = try worked { ($0.apps.settle, $0.apps.guarding) = (60, 60) }
+        rig.runner.change { $0.front = 100 }
+        usleep(150_000)   // many looks of the start
+        XCTAssertEqual(given(rig), [])
+        XCTAssertEqual(rig.ask(2, .input(hand, text("b"))), .refused(.inFront))
+        hearsTaken(rig, isPaused: false)
+        XCTAssertEqual(given(rig), ["front 90"])
+        XCTAssertEqual(taken(rig), [false])
+    }
+
     func testTheProgramBeforeHasEndedOrItsPidIsAnothers() throws {
         for time in [nil, 901] as [UInt64?] {
             let rig = try worked()
@@ -309,7 +321,47 @@ final class StageGuardTests: XCTestCase {
         XCTAssertEqual(rig.ask(3, .input(hand, text("c"))), .done(1))
         rig.runner.change { $0.front = 100 }
         hearsTaken(rig, isPaused: false)
-        XCTAssertEqual(given(rig), ["front 90"], "not to the one the front was just taken from")
+        XCTAssertEqual(given(rig), ["front 90", "front 90"], "not to the one the front was just taken from")
+    }
+
+    /// Two programs, each guarded after a request.
+    private func two() throws -> (Rig, StageAppID) {
+        let rig = try worked(), other = rig.open("Other", pid: 101)
+        XCTAssertEqual(rig.ask(2, .input(StageHand(app: other, window: 1010, rect: Rig.inside), text("b"))), .done(1))
+        return (rig, other)
+    }
+
+    /// The second takes it from the first, before anybody saw the program of the person there again.
+    func testTwoOfOursOneRightAfterTheOther() throws {
+        let (rig, other) = try two()
+        rig.runner.change { $0.script = [100, 101] }
+        rig.heard("the other one") { $0 == .tookFront(other, isPaused: false) }
+        XCTAssertEqual(taken(rig), [false])
+        XCTAssertEqual(given(rig), ["front 90", "front 90"])
+        XCTAssertEqual(rig.runner.now.front, 90)
+    }
+
+    /// The first has ended by then: it still was one of ours.
+    func testTheFrontPassesAnEndedOneOfOurs() throws {
+        let (rig, other) = try two()
+        rig.runner.change { ($0.front, $0.holdsFront) = (101, true) }
+        rig.heard("the other one") { $0 == .tookFront(other, isPaused: false) }
+        looked(rig)
+        rig.runner.change { $0.processes[101] = nil; $0.windows.removeAll { $0.pid == 101 } }
+        rig.heard("its end") { $0 == .ended(other) }
+        rig.runner.change { $0.front = 100 }
+        hearsTaken(rig, isPaused: false)
+        XCTAssertEqual(given(rig), ["front 90", "front 90"])
+    }
+
+    func testOneThatWasBroughtHomeGetsTheFrontBack() throws {
+        let (rig, other) = try two()
+        XCTAssertEqual(rig.ask(3, .bringHome(app)), .home(left: 0))
+        rig.runner.change { $0.front = 100 }
+        looked(rig)
+        rig.runner.change { $0.front = 101 }
+        rig.heard("the other one") { $0 == .tookFront(other, isPaused: false) }
+        XCTAssertEqual(given(rig), ["front 100"], "the person uses it")
     }
 
     func testAPausedProgramThatThePersonUsesGetsTheFrontBack() throws {
