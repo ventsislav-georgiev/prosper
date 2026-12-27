@@ -1,0 +1,30 @@
+{
+  "entry": 3071,
+  "filter": "ProcessMemoryPermissionTests",
+  "mutants": [
+    {"name": "m1_a_yes_after_ten_minutes_counts", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "        let late = timePassed()\n", "new": "        let late = event == .tick ? timePassed() : []\n",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testRow1NoAnswerFoldsTheQuestionAndIsNotANo", "note": "only a tick looks at the clock"},
+    {"name": "m2_another_session_of_the_name_gets_the_port", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "guard found == session else { return end(.sessionEnded) }", "new": "guard found?.masterPID == session.masterPID else { return end(.sessionEnded) }",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testRow4ANewSessionOfTheSameNameGetsNothing", "note": "the start of the master is not compared"},
+    {"name": "m3_an_exec_before_the_port_is_missed", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "guard found == target else { return end(.targetReplaced) }", "new": "guard found.pid == target.pid else { return end(.targetReplaced) }",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testRow3AnotherProgramBehindTheNumberGetsNothingRead", "note": "the number alone decides"},
+    {"name": "m4_a_question_for_reading_gives_changing", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "access: question.wants == .read ? .read : access)", "new": "access: access)",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testAQuestionForReadingNeverGivesChanging", "note": "more than was asked for"},
+    {"name": "m5_an_end_does_not_wait_for_the_write", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "return orders + (writes ? [.finishWrite] : Self.cleaning)", "new": "return orders + Self.cleaning",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testRows5And6EndsDuringACommandAndDuringAWrite", "note": "holds are let go around a half write"},
+    {"name": "m6_put_back_is_offered_after_a_switch_went_off", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "offers: offers && other.offersPutBack)", "new": "offers: offers)",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testTheOfferStandsTenMinutesAndOnlyWhereTheProgramStillRuns", "note": "the second end is not looked at"},
+    {"name": "m7_a_silent_tool_stays_in_put_back", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "now - since >= Self.toolTime", "new": "now - since >= Self.offerTime",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testRow8AToolThatDoesNotAnswerIsEndedAfterTwoSeconds", "note": "a hold of a hanging tool goes on for minutes"},
+    {"name": "m8_each_save_has_its_own_limit", "file": "app/Sources/ProcessMemoryCore/AgentPermission.swift",
+     "old": "guard bytes <= Self.saveLimit - saved else", "new": "guard bytes <= Self.saveLimit else",
+     "expect": "killed", "filter": "ProcessMemoryPermissionTests/testSavedFilesCountTogetherAgainst64MB", "note": "64 MB for one file, not for all"}
+  ]
+}
