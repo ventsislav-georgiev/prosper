@@ -23,6 +23,8 @@ struct CleanupMade: Sendable {
     let build: CleanupVerdict
     /// Something speaks against it.
     let used: CleanupVerdict
+    /// The main folder of their repository.
+    let main: CleanupVerdict
 
     @MainActor private static var held: CleanupMade?
 
@@ -99,12 +101,13 @@ struct CleanupMade: Sendable {
         crowded = try look("crowded", first)
         build = try look("repo/.build", first)
         used = try look("used", first)
+        main = try look("repo", first)
         try put("one/more", String(repeating: "y", count: 50_000))
         try git(["add", "."], in: "one")
         try git(["commit", "-qm", "two"], in: "one")
         later = try look("one", await proof.look([root + "/repo"]).verdicts)
         self.now = now
-        XCTAssertEqual([copy, later, crowded, build, used].map(\.offered), [true, true, true, true, false])
+        XCTAssertEqual([copy, later, crowded, build, used, main].map(\.offered), [true, true, true, true, false, false])
     }
 }
 

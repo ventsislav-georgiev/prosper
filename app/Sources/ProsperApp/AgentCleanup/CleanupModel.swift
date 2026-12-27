@@ -17,12 +17,14 @@ enum CleanupStarts {
 
 /// One thing the look found. Every text is ready to draw: what came from outside went through OutsideText.
 struct CleanupRow: Equatable, Identifiable, Sendable {
-    enum Group: Equatable, Sendable { case unused, kept }
+    /// `mainFolder`: kept too, but nothing could ever change that, so it stands apart (#3079).
+    enum Group: Equatable, Sendable { case unused, kept, mainFolder }
 
     /// The same from one look to the next. Not to be drawn.
     var id: String
     let path: String
     let kind: String
+    /// Empty when it was not measured, and so is `lastChange`: no answer is not told. One that was tried and failed has words.
     let size: String
     let lastChange: String
     let group: Group
@@ -30,8 +32,8 @@ struct CleanupRow: Equatable, Identifiable, Sendable {
     let facts: [String]
     /// What would be lost; nil for what is kept, where nobody has shown that all of it is in git.
     let lost: String?
-    /// On disk as far as it was measured; for the order.
-    let bytes: Int64
+    /// On disk as far as it was measured, nil when it was not; for the order.
+    let bytes: Int64?
 }
 
 extension CleanupRow {
@@ -40,24 +42,33 @@ extension CleanupRow {
         id = (build ? "build:" : "copy:") + v.item.path
         path = CleanupWords.path(v.item.path)
         kind = CleanupWords.kind(v.item.kind)
-        size = CleanupWords.size(v.judged.measure)
-        lastChange = CleanupWords.lastChange(v.judged.measure?.lastChange, now)
-        group = v.offered ? .unused : .kept
+        size = v.judged.measure.map { CleanupWords.size($0) } ?? ""
+        lastChange = v.judged.measure.map { CleanupWords.lastChange($0.lastChange, now) } ?? ""
+        group = Self.group(offered: v.offered, v.why)
         facts = v.offered ? CleanupWords.facts(v, now: now)
             : CleanupWords.capped(v.why.map { CleanupWords.reason($0, item: v.item.path, now: now) })
         lost = v.offered ? CleanupWords.lost(v.lost) : nil
-        bytes = v.judged.measure?.bytes ?? 0
+        bytes = v.judged.measure?.bytes
     }
 
-    /// Unused first, the largest first; then the kept ones by path. An id that is there twice gets a number.
+    /// A main folder is one whatever else is said of it.
+    static func group(offered: Bool, _ why: [CleanupVerdict.Reason]) -> Group {
+        offered ? .unused : why.contains(.found(.mainCopy)) ? .mainFolder : .kept
+    }
+
+    /// Unused first, then the kept ones, the largest first in both: that could give back the most. What was not measured comes
+    /// after what was, by path. Then the main folders by path. An id that is there twice gets a number.
     static func arranged(_ rows: [CleanupRow]) -> [CleanupRow] { arranged(rows.map { (row: $0, with: ()) }).map { $0.row } }
 
     /// Each row keeps what came with it.
     static func arranged<With>(_ rows: [(row: CleanupRow, with: With)]) -> [(row: CleanupRow, with: With)] {
-        let unused = rows.filter { $0.row.group == .unused }.sorted { ($1.row.bytes, $0.row.id) < ($0.row.bytes, $1.row.id) }
-        let kept = rows.filter { $0.row.group == .kept }.sorted { ($0.row.path, $0.row.id) < ($1.row.path, $1.row.id) }
+        let unused = rows.filter { $0.row.group == .unused }.sorted { ($1.row.space, $0.row.id) < ($0.row.space, $1.row.id) }
+        let kept = rows.filter { $0.row.group == .kept }.sorted {
+            ($1.row.space, $0.row.path, $0.row.id) < ($0.row.space, $1.row.path, $1.row.id)
+        }
+        let main = rows.filter { $0.row.group == .mainFolder }.sorted { ($0.row.path, $0.row.id) < ($1.row.path, $1.row.id) }
         var times: [String: Int] = [:]
-        return (unused + kept).map { one in
+        return (unused + kept + main).map { one in
             var row = one.row
             let n = times[row.id, default: 0] + 1
             times[row.id] = n
@@ -65,6 +76,9 @@ extension CleanupRow {
             return (row, one.with)
         }
     }
+
+    /// For the order: not measured is less than nothing.
+    private var space: Int64 { bytes ?? -1 }
 
     /// The same row as one that is kept.
     func kept(_ why: [String]) -> CleanupRow {

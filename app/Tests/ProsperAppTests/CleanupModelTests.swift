@@ -279,9 +279,12 @@ final class CleanupModelTests: XCTestCase {
         let l = await looked(s, fakeDch([s.path("one"): [By(how: "listed", last: last)], s.path("used"): [By()],
                                          s.path("repo"): [By(session: "revivable")]]))
         let rows = try XCTUnwrap(l).rows
-        XCTAssertEqual(rows.map(\.path), [s.path("repo/.build"), s.path("one"), s.path("oddname"), s.path("repo"), s.path("used")],
-                       "unused first, the largest first; kept by path")
-        XCTAssertEqual(rows.map(\.group), [.unused, .unused, .kept, .kept, .kept])
+        XCTAssertEqual(rows.map(\.path), [s.path("repo/.build"), s.path("one"), s.path("oddname"), s.path("used"), s.path("repo")],
+                       "unused first, the largest first; two kept ones of one size by path; the main folder last")
+        XCTAssertEqual(rows.map(\.group), [.unused, .unused, .kept, .kept, .mainFolder])
+        XCTAssertEqual(rows.last.map { [$0.size, $0.lastChange] }, ["", ""], "it was not measured, and nothing is said of that")
+        XCTAssertTrue(rows.last.map { $0.bytes == nil } ?? false)
+        XCTAssertEqual(rows.dropLast().filter { $0.size.isEmpty || !$0.lastChange.hasPrefix("last change ") || $0.bytes == nil }, [], "the others were")
         XCTAssertEqual(rows.map(\.lost), ["Only built files. The next build takes longer.",
                                           "Nothing that is not in git. Branch fix-login stays, with 1 commit not on any server.", nil, nil, nil])
         XCTAssertEqual(rows.first?.kind, "Build folder (Swift)")
@@ -294,7 +297,8 @@ final class CleanupModelTests: XCTestCase {
             "No running program was seen with something open in it. 2 open files of Apple's own programs could not be seen.",
             "The last change in it was 20 days ago.",
             "Git has everything in it, and nothing it began there is left half done."])
-        XCTAssertEqual(rows.last?.facts, ["The session “api” works in it."])
+        XCTAssertEqual(rows.dropLast().last?.facts, ["The session “api” works in it."])
+        XCTAssertEqual(rows.last?.facts, ["It is the main folder of its repository."])
         XCTAssertEqual(l?.notes, [])
         XCTAssertEqual(l?.skippedCount, 0)
         let again = await looked(s, fakeDch())
@@ -326,7 +330,7 @@ final class CleanupModelTests: XCTestCase {
         try s.copy("two")
         for version in [nil, [1, 303, 0]] as [[Int]?] {
             let l = await looked(s, fakeDch(version: version))
-            XCTAssertEqual(l?.rows.map(\.group), [.kept, .kept, .kept])
+            XCTAssertEqual(l?.rows.map(\.group), [.kept, .kept, .mainFolder])
             XCTAssertEqual(l?.notes, ["dch 1.303.1 or newer is needed to tell what is unused. Until then everything found is kept."])
             XCTAssertEqual(l?.rows.first?.facts, ["The sessions could not be asked: dch is missing or too old."])
         }
@@ -343,7 +347,7 @@ final class CleanupModelTests: XCTestCase {
         m.look()
         await wait("the answer") { self.list(m) != nil }
         let rows = try XCTUnwrap(list(m)).rows
-        XCTAssertEqual(rows.map(\.group), Array(repeating: .unused, count: 160) + Array(repeating: .kept, count: 40))
+        XCTAssertEqual(rows.map(\.group), Array(repeating: .unused, count: 160) + Array(repeating: .mainFolder, count: 40))
         XCTAssertEqual(Set(rows.map(\.id)).count, 200)
         XCTAssertEqual(Set(rows.map(\.path)).count, 5)
         m.look()
@@ -352,18 +356,63 @@ final class CleanupModelTests: XCTestCase {
     }
 
     func testTheOrderAndTheSkippedFolders() {
-        func row(_ path: String, _ group: CleanupRow.Group, _ bytes: Int64 = 0) -> CleanupRow {
+        func row(_ path: String, _ group: CleanupRow.Group, _ bytes: Int64? = nil) -> CleanupRow {
             CleanupRow(id: path, path: path, kind: "", size: "", lastChange: "", group: group, facts: [], lost: nil, bytes: bytes)
         }
         let l = CleanupList(rows: [row("/k2", .kept, 900), row("/b", .unused, 5), row("/k1", .kept), row("/c", .unused, 70), row("/a", .unused, 5),
                                    row("/k1", .kept)],
                             skipped: Dictionary(uniqueKeysWithValues: (100..<300).map { ("/s/\($0)", .gone) }))
-        XCTAssertEqual(l.rows.map(\.path), ["/c", "/a", "/b", "/k1", "/k1", "/k2"])
+        XCTAssertEqual(l.rows.map(\.path), ["/c", "/a", "/b", "/k2", "/k1", "/k1"])
         XCTAssertEqual(Set(l.rows.map(\.id)).count, 6, "a path that is there twice has two ids")
         XCTAssertEqual(l.skipped.count, 20)
         XCTAssertEqual(l.skipped.first, "/s/100: The folder is no longer there.")
         XCTAssertEqual(l.skippedCount, 200)
         XCTAssertEqual(CleanupWords.capped((0..<25).map { "\($0)" } + ["0"]).last, "And 5 more.")
+    }
+
+    /// #3079: a copy that went away between the search and the measuring: tried and failed, which is told.
+    func testWhatCouldNotBeMeasuredSaysSo() async throws {
+        struct Takes: CleanupOpenFolders {
+            let path: String
+            func look(for folders: [String]) async -> CleanupOpened {
+                try? FileManager.default.removeItem(atPath: path)
+                return await NothingOpen().look(for: folders)
+            }
+        }
+        let s = try Repo(tempDir())
+        try s.copy("one")
+        var proof = s.proof(fakeDch())
+        proof.open = Takes(path: s.path("one"))
+        let verdicts = await proof.look([s.path("repo")]).verdicts
+        let row = try XCTUnwrap(verdicts.first { $0.item.path == s.path("one") }.map { CleanupRow($0, now: Repo.later()) })
+        XCTAssertEqual([row.size, row.lastChange], ["size not known", "last change not known"])
+        XCTAssertEqual(row.group, .kept)
+        XCTAssertTrue(row.facts.contains("When it last changed is not known."), "\(row.facts)")
+    }
+
+    /// #3079: what could give back the most stands first; a size that is only "at least" counts with what is known of it.
+    func testTheOrderOfTheKeptOnes() {
+        func row(_ path: String, _ m: CleanupFinder.Measure?, _ group: CleanupRow.Group = .kept) -> CleanupRow {
+            CleanupRow(id: path, path: path, kind: "Work copy", size: m.map { CleanupWords.size($0) } ?? "", lastChange: "", group: group,
+                       facts: [], lost: nil, bytes: m?.bytes)
+        }
+        let rows = [row("/a-main", nil, .mainFolder), row("/a-open", nil), row("/b-none", .init(bytes: 0)), row("/c-same", .init(bytes: 5000)),
+                    row("/b-same", .init(bytes: 5000)), row("/a-unknown", .init(bytes: 0, atLeast: true)), row("/z-least", .init(bytes: 9000, atLeast: true)),
+                    row("/y-most", .init(bytes: .max)), row("/b-main", .init(bytes: .max), .mainFolder), row("/0-open", nil), row("/x", .init(bytes: 1), .unused)]
+        let want = ["/x", "/y-most", "/z-least", "/b-same", "/c-same", "/a-unknown", "/b-none", "/0-open", "/a-open", "/a-main", "/b-main"]
+        let list = CleanupList(rows: rows)
+        XCTAssertEqual(list.rows.map(\.path), want)
+        XCTAssertEqual(CleanupList(rows: rows.reversed()).rows.map(\.path), want, "however they came")
+        XCTAssertEqual(list.with(list.rows, notes: []), list, "the same again after a removal")
+        XCTAssertEqual(list.rows.first { $0.path == "/a-unknown" }?.size, "size not known", "tried and failed is an answer")
+    }
+
+    func testAMainFolderIsOneWhateverElseIsSaidOfIt() {
+        let three: [CleanupVerdict.Reason] = [.found(.startFolder), .found(.mainCopy), .found(.locked(""))]
+        XCTAssertEqual(CleanupRow.group(offered: false, three), .mainFolder)
+        XCTAssertEqual(CleanupRow.group(offered: false, [.found(.mainCopy)]), .mainFolder)
+        XCTAssertEqual(CleanupRow.group(offered: false, [.found(.startFolder)]), .kept)
+        XCTAssertEqual(CleanupRow.group(offered: true, []), .unused)
     }
 
     // MARK: The words

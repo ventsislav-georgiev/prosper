@@ -1,0 +1,27 @@
+{
+  "entry": 3079,
+  "filter": "CleanupViewTests|CleanupModelTests|AgentCleanupOpenTests/testTheLineOfTheMainFoldersIsInNobodysWay",
+  "mutants": [
+    {"name": "m1_a_main_folder_stands_among_the_kept", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "why.contains(.found(.mainCopy)) ? .mainFolder : .kept", "new": "why == [.found(.mainCopy)] ? .mainFolder : .kept",
+     "expect": "killed", "filter": "CleanupModelTests/testAMainFolderIsOneWhateverElseIsSaidOfIt", "note": "a list of reasons, no folder"},
+    {"name": "m2_the_kept_ones_by_path_alone", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "($1.row.space, $0.row.path, $0.row.id) < ($0.row.space, $1.row.path, $1.row.id)", "new": "($0.row.path, $0.row.id) < ($1.row.path, $1.row.id)",
+     "expect": "killed", "filter": "CleanupModelTests/testTheOrderOfTheKeptOnes", "note": "made-up rows"},
+    {"name": "m3_not_measured_stands_as_nothing", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "{ bytes ?? -1 }", "new": "{ bytes ?? 0 }",
+     "expect": "killed", "filter": "CleanupModelTests/testTheOrderOfTheKeptOnes", "note": "made-up rows"},
+    {"name": "m4_not_measured_is_told_again", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupModel.swift",
+     "old": "v.judged.measure.map { CleanupWords.size($0) } ?? \"\"", "new": "CleanupWords.size(v.judged.measure)",
+     "expect": "killed", "filter": "CleanupModelTests/testTheRowsOfALook", "note": "a repository of the row's own"},
+    {"name": "m5_an_empty_separator", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "[row.kind, row.size, row.lastChange].filter { !$0.isEmpty }", "new": "[row.kind, row.size, row.lastChange]",
+     "expect": "killed", "filter": "CleanupViewTests/testWhatWasNotMeasuredIsLeftOut", "note": "the page there has no model"},
+    {"name": "m6_the_line_is_open_from_the_start", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "if mainIsOpen { rows(main) }", "new": "rows(main)",
+     "expect": "killed", "filter": "CleanupViewTests/testTheMainFoldersStandInOneFoldedLineAtTheEndOfKept", "note": "the page there has no model"},
+    {"name": "m7_only_main_folders_have_no_heading", "file": "app/Sources/ProsperApp/AgentCleanup/CleanupView.swift",
+     "old": "if !kept.isEmpty || !main.isEmpty { heading", "new": "if !kept.isEmpty { heading",
+     "expect": "killed", "filter": "CleanupViewTests/testTheMainFoldersStandInOneFoldedLineAtTheEndOfKept", "note": "the page there has no model"}
+  ]
+}

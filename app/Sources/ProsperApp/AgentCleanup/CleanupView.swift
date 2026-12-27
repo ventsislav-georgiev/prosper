@@ -44,13 +44,21 @@ enum CleanupPageWords {
     static func more(_ n: Int) -> String {
         n == 1 ? "1 more reason" : n < CleanupWords.mostLines ? "\(n) more reasons" : "\(CleanupWords.mostLines) or more other reasons"
     }
+    static func mainFolders(_ n: Int) -> String {
+        (n == 1 ? "1 main folder of a repository" : "\(n) main folders of repositories") + ", never offered here"
+    }
     static func skipped(_ n: Int) -> String { n == 1 ? "1 folder was not searched" : "\(n) folders were not searched" }
     static func andMore(_ n: Int) -> String { "And \(n) more." }
     static func lost(_ text: String) -> String { "Would be lost: " + text }
 
+    /// What it is, its size and its last change, as far as there is something to say.
+    static func pieces(_ row: CleanupRow, _ between: String) -> String {
+        [row.kind, row.size, row.lastChange].filter { !$0.isEmpty }.joined(separator: between)
+    }
+
     /// A row as one sentence, in the order it is drawn.
     static func spoken(_ row: CleanupRow, facts: [String], state: String? = nil) -> String {
-        ([[row.path, row.kind, row.size, row.lastChange].joined(separator: ", ") + "."] + facts + [row.lost.map(lost), state].compactMap { $0 })
+        ([row.path + ", " + pieces(row, ", ") + "."] + facts + [row.lost.map(lost), state].compactMap { $0 })
             .joined(separator: " ")
     }
 }
@@ -184,6 +192,7 @@ struct CleanupAnswer: View {
     let removing: CleanupRemoving
     @State private var opened: Set<String> = []
     @State private var skippedIsOpen = false
+    @State private var mainIsOpen = false
     /// The row whose question, Stop or removal has just gone: its next button gets the keyboard back.
     @State private var keysTo: String?
     @State private var pastIsOpen = false
@@ -193,6 +202,7 @@ struct CleanupAnswer: View {
 
     var body: some View {
         let unused = list.rows.filter { $0.group == .unused }, kept = list.rows.filter { $0.group == .kept }
+        let main = list.rows.filter { $0.group == .mainFolder }
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: sz(8)) {
@@ -204,8 +214,12 @@ struct CleanupAnswer: View {
                         heading(.unused, unused.count)
                         if unused.isEmpty { line(CleanupPageWords.nothingUnused) }
                         rows(unused)
-                        if !kept.isEmpty { heading(.kept, kept.count) }
+                        if !kept.isEmpty || !main.isEmpty { heading(.kept, kept.count) }   // the main folders have a number of their own
                         rows(kept)
+                        if !main.isEmpty {
+                            CleanupMoreButton(name: CleanupPageWords.mainFolders(main.count), isOpen: mainIsOpen) { mainIsOpen.toggle() }
+                            if mainIsOpen { rows(main) }
+                        }
                     }
                     if list.skippedCount > 0 { skipped }
                     line(CleanupWords.unseen, Neon.textSecondary).padding(.top, sz(8))
@@ -271,7 +285,7 @@ struct CleanupRowView: View {
     var body: some View {
         let _ = Self.bodyProbe?(row.id)
         // Everything that speaks for "unused" is seen at once; of the reasons to keep something the first is enough.
-        let behind = row.group == .kept ? max(0, row.facts.count - 1) : 0
+        let behind = row.group != .unused ? max(0, row.facts.count - 1) : 0
         let facts = isOpen || behind == 0 ? row.facts : Array(row.facts.prefix(1))
         let state = removing.state(of: row)
         VStack(alignment: .leading, spacing: sz(6)) {
@@ -280,7 +294,7 @@ struct CleanupRowView: View {
                     Text(verbatim: row.path).font(Neon.font(12.5, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         .help(Text(verbatim: row.path))
-                    Text(verbatim: [row.kind, row.size, row.lastChange].joined(separator: "  ·  "))
+                    Text(verbatim: CleanupPageWords.pieces(row, "  ·  "))
                         .font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
                     ForEach(Array(facts.enumerated()), id: \.offset) { text($0.element) }
                     if let lost = row.lost { text(CleanupPageWords.lost(lost), weight: .semibold) }

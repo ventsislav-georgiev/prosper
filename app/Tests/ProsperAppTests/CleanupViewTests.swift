@@ -22,11 +22,11 @@ final class CleanupViewTests: XCTestCase {
     // MARK: Made up
 
     private func row(_ id: String, _ group: CleanupRow.Group = .kept, path: String? = nil, facts: [String]? = nil, lost: String? = nil,
-                     bytes: Int64 = 0) -> CleanupRow {
+                     bytes: Int64 = 0, size: String = "about 1.2 GB", last: String = "last change 20 days ago") -> CleanupRow {
         let reasons = ["Reason one of \(id).", "Reason two of \(id).", "Reason three of \(id)."], found = ["Fact one of \(id).", "Fact two of \(id)."]
         let gone: String? = group == .unused ? "Only built files. The next build takes longer." : nil
-        return CleanupRow(id: id, path: path ?? "/Users/example/projects/\(id)", kind: "Work copy", size: "about 1.2 GB",
-                          lastChange: "last change 20 days ago", group: group, facts: facts ?? (group == .kept ? reasons : found),
+        return CleanupRow(id: id, path: path ?? "/Users/example/projects/\(id)", kind: "Work copy", size: size,
+                          lastChange: last, group: group, facts: facts ?? (group == .unused ? found : reasons),
                           lost: lost ?? gone, bytes: bytes)
     }
 
@@ -314,6 +314,171 @@ final class CleanupViewTests: XCTestCase {
             let t = AXTreeSupport.poll(host) { self.has($0, "2 more reasons") }
             XCTAssertTrue(self.has(t, "2 more reasons"))
             XCTAssertFalse(self.has(t, CleanupPageWords.fewer))
+        }
+    }
+
+    // MARK: The main folders (#3079)
+
+    private func mains(_ n: Int, facts: [String] = ["It is the main folder of its repository."]) -> [CleanupRow] {
+        (0..<n).map { row(String(format: "main-%03d", $0), .mainFolder, facts: facts, size: "", last: "") }
+    }
+
+    /// 3 kept, of which one was not measured, and 12 main folders.
+    private var mostlyMain: CleanupList {
+        CleanupList(rows: [row("web", facts: ["The session “api” works in it."], bytes: 1_200_000_000),
+                           row("shop", facts: ["It has changes that are not committed: “a.swift”."], bytes: 48_000_000, size: "about 48 MB", last: "last change 3 days ago"),
+                           row("docs", facts: ["Somebody locked it in git."], size: "", last: "")] + mains(12))
+    }
+
+    private func value(_ t: [AXTreeNode], _ line: String) -> String? { t.first { $0.reads(line) }?.value }
+
+    func testTheMainFoldersStandInOneFoldedLineAtTheEndOfKept() async {
+        let one = "1 main folder of a repository, never offered here", twelve = "12 main folders of repositories, never offered here"
+        XCTAssertEqual([1, 2, 12].map(CleanupPageWords.mainFolders), [one, "2 main folders of repositories, never offered here", twelve])
+        let kept = [row("web", facts: ["Only one of web."]), row("shop", facts: ["Only one of shop."])]
+        let cases: [([CleanupRow], String, String?, Int)] = [
+            (kept, "Kept (2)", nil, 0), (kept + mains(1), "Kept (2)", one, 1), (kept + mains(12), "Kept (2)", twelve, 12),
+            (mains(12), "Kept (0)", twelve, 12), ([row("a", .unused)] + mains(1), "Kept (0)", one, 1)]
+        for still in [true, false] {
+            for (rows, heading, line, n) in cases {
+                await on(page(.looked(at: at, CleanupList(rows: rows, skipped: ["/Users/example/gone": .gone])), still: still), CGSize(width: 1400, height: 2400)) { host, _ in
+                    let others = rows.filter { $0.group == .kept }.map(\.path).sorted(), after = "1 folder was not searched"
+                    func order(_ t: [AXTreeNode]) -> [String] {
+                        t.filter { !$0.ignored }.compactMap { node in
+                            ([heading, after] + [line].compactMap { $0 }).first { node.reads($0) }
+                                ?? rows.map(\.path).first { p in node.names.contains { $0.hasPrefix(p + ", ") } }
+                        }.filter { !$0.hasSuffix("/a") }
+                    }
+                    var t = AXTreeSupport.poll(host) { self.has($0, after) && self.has($0, heading) }
+                    XCTAssertEqual(order(t), [heading] + others + [line].compactMap { $0 } + [after], heading)
+                    XCTAssertEqual(self.count(t, containing: "main folder"), line == nil ? 0 : 1, "one line, and none of its rows")
+                    guard let line else { return }
+                    XCTAssertEqual(self.value(t, line), "closed")
+                    self.press(host, line)
+                    t = AXTreeSupport.poll(host) { self.count($0, containing: "/main-") == n }
+                    XCTAssertEqual(order(t), [heading] + others + [line] + self.mains(n).map(\.path) + [after], "opened, by path")
+                    XCTAssertEqual(self.value(t, line), "open")
+                    XCTAssertTrue(self.has(t, "/Users/example/projects/main-000, Work copy. It is the main folder of its repository."))
+                    self.press(host, line)
+                    t = AXTreeSupport.poll(host) { self.count($0, containing: "/main-") == 0 }
+                    XCTAssertEqual(order(t), [heading] + others + [line, after], "and shut")
+                }
+            }
+        }
+    }
+
+    func testAMainFolderWithThreeReasonsOpensInsideTheLine() async {
+        let list = CleanupList(rows: mains(1, facts: ["It is the main folder of its repository.", "Reason two.", "Reason three."]))
+        let line = CleanupPageWords.mainFolders(1), start = "/Users/example/projects/main-000, Work copy. It is the main folder of its repository."
+        await on(page(.looked(at: at, list))) { host, _ in
+            XCTAssertFalse(self.has(AXTreeSupport.poll(host) { self.has($0, line) }, "2 more reasons"))
+            self.press(host, line)
+            XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, start) }, start))
+            self.press(host, "2 more reasons")
+            let whole = start + " Reason two. Reason three."
+            XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, whole) }, whole))
+            self.press(host, line)
+            XCTAssertEqual(self.count(AXTreeSupport.poll(host) { self.count($0, containing: start) == 0 }, containing: start), 0)
+            self.press(host, line)
+            XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, whole) }, whole), "what was open in it is open again")
+        }
+    }
+
+    func testOfManyMainFoldersOnlyAPartIsBuiltAndNoneBeforeTheLineIsOpened() async throws {
+        var built: [String] = []
+        CleanupRowView.bodyProbe = { built.append($0) }
+        defer { CleanupRowView.bodyProbe = nil }
+        let line = CleanupPageWords.mainFolders(200)
+        for still in [true, false] {
+            built = []
+            try await on(page(.looked(at: at, CleanupList(rows: mains(200))), still: still)) { host, _ in
+                _ = AXTreeSupport.poll(host) { self.has($0, line) }
+                XCTAssertEqual(built, [])
+                self.press(host, line)
+                _ = AXTreeSupport.poll(host) { _ in built.contains("main-000") }
+                self.settle(host)
+                XCTAssertTrue(built.contains("main-000"))
+                XCTAssertLessThan(Set(built).count, 60, "only what is in view, and a little more")
+                let scroll = try XCTUnwrap(self.scroller(host)), all = try XCTUnwrap(scroll.documentView)
+                // In steps, as a person scrolls: a jump to the end right after opening stops short, at row 192 of 200.
+                for _ in 0..<100 where !built.contains("main-199") {
+                    all.scroll(NSPoint(x: 0, y: scroll.contentView.bounds.minY + (all.isFlipped ? 600 : -600)))
+                    self.settle(host, 2)
+                }
+                XCTAssertTrue(built.contains("main-199"), "the end was reached: \(Set(built).sorted().suffix(3))")
+                all.scroll(NSPoint(x: 0, y: all.isFlipped ? 0 : all.bounds.height))
+                self.settle(host)
+                XCTAssertEqual(self.value(AXTreeSupport.poll(host) { self.value($0, line) == "open" }, line), "open")
+            }
+        }
+    }
+
+    /// Of size and last change each known or not measured. Drawn: the same picture as one text without the missing piece.
+    func testWhatWasNotMeasuredIsLeftOut() async throws {
+        let size = "about 1.2 GB", last = "last change 20 days ago", none = "size not known", never = "last change not known"
+        let cases = [(size, last, "Work copy  ·  about 1.2 GB  ·  last change 20 days ago", "Work copy, about 1.2 GB, last change 20 days ago."),
+                     (size, "", "Work copy  ·  about 1.2 GB", "Work copy, about 1.2 GB."),
+                     ("", last, "Work copy  ·  last change 20 days ago", "Work copy, last change 20 days ago."),
+                     ("", "", "Work copy", "Work copy."),
+                     (none, never, "Work copy  ·  size not known  ·  last change not known", "Work copy, size not known, last change not known.")]
+        func picture(_ row: CleanupRow) throws -> Data {
+            let (win, host) = AXTreeSupport.hosted(page(.looked(at: at, CleanupList(rows: [row]))), small)
+            defer { win.contentView = nil; win.close() }
+            settle(host)
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+        var pictures: [Data] = []
+        for (size, last, drawn, spoken) in cases {
+            let one = row("c", facts: ["Only one of c."], size: size, last: last)
+            XCTAssertEqual(CleanupPageWords.pieces(one, "  ·  "), drawn)
+            let sentence = "/Users/example/projects/c, " + spoken + " Only one of c."
+            await on(page(.looked(at: at, CleanupList(rows: [one])))) { host, _ in
+                XCTAssertTrue(self.has(AXTreeSupport.poll(host) { self.has($0, sentence) }, sentence), sentence)
+            }
+            let asOneText = CleanupRow(id: one.id, path: one.path, kind: drawn, size: "", lastChange: "", group: .kept, facts: one.facts, lost: nil, bytes: nil)
+            pictures.append(try picture(one))
+            XCTAssertTrue(pictures.last == (try picture(asOneText)), drawn)
+        }
+        XCTAssertEqual(Set(pictures).count, cases.count, "each is drawn as its own")
+    }
+
+    /// The same answer drawn again keeps the line open, the next one folds it.
+    func testLookAgainFoldsTheMainFolders() async {
+        let line = CleanupPageWords.mainFolders(12)
+        await on(page(.looked(at: at, mostlyMain)), CGSize(width: 1400, height: 2400)) { host, _ in
+            self.press(host, line)
+            XCTAssertEqual(self.value(AXTreeSupport.poll(host) { self.value($0, line) == "open" }, line), "open")
+            host.rootView = self.page(.looked(at: self.at, self.mostlyMain.with(Array(self.mostlyMain.rows.dropFirst()), notes: ["One went."])))
+            var t = AXTreeSupport.poll(host) { self.has($0, "Kept (2)") }
+            XCTAssertEqual(self.value(t, line), "open")
+            XCTAssertEqual(self.count(t, containing: "/main-"), 12)
+            host.rootView = self.page(.looked(at: self.at.addingTimeInterval(60), self.mostlyMain))
+            t = AXTreeSupport.poll(host) { self.value($0, line) == "closed" }
+            XCTAssertEqual(self.value(t, line), "closed")
+            XCTAssertEqual(self.count(t, containing: "/main-"), 0)
+        }
+    }
+
+    func testTheLineFitsTheSmallestWindowAtTheLargestSize() async throws {
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        ThemeRuntime.scale = CGFloat(Preferences.uiScaleRange.upperBound)
+        let line = CleanupPageWords.mainFolders(12)
+        for still in [true, false] {
+            try await on(page(.looked(at: at, CleanupList(rows: mains(12))), still: still), small) { host, win in
+                self.press(host, line)
+                let t = AXTreeSupport.poll(host) { self.count($0, containing: "/main-") > 0 }
+                XCTAssertEqual(host.frame.size, self.small, "the page asks for no more room than it gets")
+                let button = try XCTUnwrap(t.first { $0.reads(line) })
+                XCTAssertGreaterThan(button.frame.height, 0)
+                XCTAssertGreaterThan(self.count(t, containing: "/main-"), 0)
+                for n in t where !n.ignored && !n.names.isEmpty && n.frame.width > 0 {
+                    XCTAssertGreaterThanOrEqual(n.frame.minX, win.frame.minX - 1, "\(n.name.prefix(40))")
+                    XCTAssertLessThanOrEqual(n.frame.maxX, win.frame.maxX + 1, "\(n.name.prefix(40))")
+                }
+            }
         }
     }
 
@@ -734,7 +899,7 @@ final class CleanupViewTests: XCTestCase {
             ("not-looked", .notLooked), ("looking", .looking(since: at)), ("stopped", .stopped), ("looked", .looked(at: at, sample)),
             ("nothing-found", .looked(at: at, CleanupList(rows: []))),
             ("nothing-unused", .looked(at: at, CleanupList(rows: sample.rows.filter { $0.group == .kept }))),
-            ("asked", three), ("running", three), ("begun", three), ("stopping", three), ("said", three)]
+            ("main-folders", .looked(at: at, mostlyMain)), ("asked", three), ("running", three), ("begun", three), ("stopping", three), ("said", three)]
         let presses = Presses(), again = CleanupSaid(text: CleanupRemoveWords.keptStarting, again: true)   // #2972
         let removals = ["asked": removing(presses, .asking(question(1, "a"))), "running": removing(presses, .running(row: "a", since: at, stop: .can)),
                         "begun": removing(presses, .running(row: "a", since: at, stop: .tooLate)),
@@ -762,7 +927,7 @@ final class CleanupViewTests: XCTestCase {
                         return png
                     }
                     pictures.insert(try draw(""))
-                    if folder != nil, name == "looked", let all = scroller(host)?.documentView {   // the kept ones and the end
+                    if folder != nil, ["looked", "main-folders"].contains(name), let all = scroller(host)?.documentView {   // the kept ones and the end
                         for _ in 0..<4 {
                             all.scroll(NSPoint(x: 0, y: all.isFlipped ? all.bounds.height : 0))
                             settle(host)
