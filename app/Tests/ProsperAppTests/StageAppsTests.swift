@@ -297,7 +297,7 @@ final class StageAppsTests: XCTestCase {
     }
 
     func testWindowsGoHomeBeforeTheDisplayGoes() throws {
-        let rig = try Rig { $0.leave = 20 }
+        let rig = try Rig { ($0.leave, $0.apps.refuses) = (20, 60) }   // a slow Mac: it must not count as staying meanwhile
         rig.open()
         rig.runner.change { $0.fixed = [1000] }
         rig.say(.stop)
