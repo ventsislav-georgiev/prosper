@@ -1,0 +1,381 @@
+// #3049: the practice program of the Process Memory Lab. It holds a few values that another program may find and change
+// in its memory, and it changes them itself on command: one line on standard input, one answer line on standard output.
+// C, not Swift: a `volatile` value lies at one address and every read and write really touches the memory.
+//
+//   list                    every value: name, type, size, address ("chain" is reached from `base` over two pointers)
+//   say NAME                what it reads now
+//   set NAME VALUE          whole numbers in base 10; a float or double; for `text` the rest of the line (63 bytes)
+//   add NAME VALUE          a sum that does not fit is refused
+//   rise NAME MS | stop     +1 every MS milliseconds, one value at a time
+//   region PAGES            once: every 8 bytes hold REGION_MARK plus their own offset
+//   hide K | lock K | drop K | page K    page K: no access, read only, given back; what the kernel says of it now
+//   answer                  what the function `answer` returns, and where its code lies
+//   quit
+//
+// `beat` belongs to a second thread, which adds 1 every 50 ms. The program ends on `quit`, when standard input ends, and
+// in any case after --limit seconds (120), by the kernel's alarm. It writes no file and opens no window and no network.
+// With --hand-port it sends its own task port, once, to the port its parent put in the third registered slot
+// (mach_ports_register, SERVICE_SLOT) before the start, so nobody has to ask macOS for it. Never to the first slot:
+// launchd's bootstrap port lies there. Without the switch nothing is handed out.
+#include <errno.h>
+#include <locale.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define REGION_MARK 0x5052414300000000ull
+enum { TEXT_SIZE = 64, MOST_PAGES = 524288 /* 8 GiB of 16 KiB pages */, MOST_LIMIT = 3600, MOST_MS = 60000 };
+
+// ---------------------------------------------------------------- the values
+typedef struct { int64_t unused[3]; int32_t value; } Last;
+typedef struct { int64_t unused[2]; Last *last; } Middle;
+
+static volatile int8_t i8 = 11;
+static volatile int16_t i16 = 1111;
+static volatile int32_t i32 = 111111;
+static volatile int64_t i64 = 1111111111111;
+static volatile float real4 = 1.5f;
+static volatile double real8 = 2.25;
+static volatile char text[TEXT_SIZE] = "practice";
+static volatile uint64_t beat = 0;
+static Middle *volatile base;
+
+typedef enum { WHOLE, REAL, TEXT } Kind;
+typedef struct { const char *name, *type; Kind kind; unsigned size; volatile void *at; } Value;   // at NULL: over `base`
+static const Value values[] = {
+    {"i8", "int8", WHOLE, 1, &i8}, {"i16", "int16", WHOLE, 2, &i16}, {"i32", "int32", WHOLE, 4, &i32},
+    {"i64", "int64", WHOLE, 8, &i64}, {"float", "float", REAL, 4, &real4}, {"double", "double", REAL, 8, &real8},
+    {"text", "utf8", TEXT, TEXT_SIZE, text}, {"chain", "int32", WHOLE, 4, NULL}, {"beat", "int64", WHOLE, 8, &beat},
+};
+enum { VALUES = sizeof values / sizeof *values };
+
+__attribute__((noinline, used)) static int answer(void) { return 42; }
+static int (*volatile ask_answer)(void) = answer;   // volatile, so the result is never worked out by the compiler
+
+// ---------------------------------------------------------------- own memory, asked of the kernel: a bad address is an error, not a crash
+static bool peek(mach_vm_address_t at, void *to, mach_vm_size_t size) {
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), at, size, (mach_vm_address_t)to, &got) == KERN_SUCCESS && got == size;
+}
+
+/// The protection at `at`, or -1 when nothing is there.
+static int protection(mach_vm_address_t at) {
+    mach_vm_address_t start = at;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    kern_return_t rc = mach_vm_region(mach_task_self(), &start, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object);
+    return rc != KERN_SUCCESS || start > at ? -1 : info.protection;
+}
+
+/// Where the value lies now, 0 when the chain leads nowhere: another program may have changed its pointers.
+static mach_vm_address_t place(const Value *v) {
+    if (v->at) return (mach_vm_address_t)v->at;
+    Last *last = NULL;
+    if (!peek((mach_vm_address_t)base + offsetof(Middle, last), &last, sizeof last)) return 0;
+    mach_vm_address_t at = (mach_vm_address_t)last + offsetof(Last, value);
+    char probe[4];
+    return peek(at, probe, sizeof probe) ? at : 0;
+}
+
+typedef union { int64_t whole; double real; char text[TEXT_SIZE + 1]; } Content;
+
+static bool load(const Value *v, Content *c) {
+    char raw[TEXT_SIZE];
+    mach_vm_address_t at = place(v);
+    if (!at || !peek(at, raw, v->size)) return false;
+    memset(c, 0, sizeof *c);
+    if (v->kind == TEXT) { memcpy(c->text, raw, TEXT_SIZE); return true; }
+    if (v->kind == REAL) {
+        float f;
+        if (v->size == 4) { memcpy(&f, raw, 4); c->real = f; } else memcpy(&c->real, raw, 8);
+        return true;
+    }
+    int8_t b; int16_t h; int32_t w;
+    switch (v->size) {
+    case 1: memcpy(&b, raw, 1); c->whole = b; break;
+    case 2: memcpy(&h, raw, 2); c->whole = h; break;
+    case 4: memcpy(&w, raw, 4); c->whole = w; break;
+    default: memcpy(&c->whole, raw, 8);
+    }
+    return true;
+}
+
+/// An ordinary store by this program's own code, as a watchpoint would see it.
+static bool store(const Value *v, const Content *c) {
+    mach_vm_address_t at = place(v);
+    if (!at) return false;
+    int now = protection(at);
+    if (now < 0 || !(now & VM_PROT_WRITE)) return false;
+    if (v->kind == TEXT) for (int i = 0; i < TEXT_SIZE; i++) ((volatile char *)at)[i] = c->text[i];
+    else if (v->kind == REAL && v->size == 4) *(volatile float *)at = (float)c->real;
+    else if (v->kind == REAL) *(volatile double *)at = c->real;
+    else if (v->size == 1) *(volatile int8_t *)at = (int8_t)c->whole;
+    else if (v->size == 2) *(volatile int16_t *)at = (int16_t)c->whole;
+    else if (v->size == 4) *(volatile int32_t *)at = (int32_t)c->whole;
+    else *(volatile int64_t *)at = c->whole;
+    return true;
+}
+
+// ---------------------------------------------------------------- answers
+/// One line. An answer nobody takes ends the program: the parent is gone.
+__attribute__((format(printf, 1, 2))) static void say(const char *format, ...) {
+    va_list list;
+    va_start(list, format);
+    vprintf(format, list);
+    va_end(list);
+    putchar('\n');
+    if (fflush(stdout) != 0) exit(0);
+}
+
+static void say_value(const Value *v) {
+    Content c;
+    if (!load(v, &c)) { say("error %s cannot be read", v->name); return; }
+    if (v->kind == WHOLE) { say("ok %s %lld", v->name, (long long)c.whole); return; }
+    if (v->kind == REAL) { say("ok %s %.*g", v->name, v->size == 4 ? 9 : 17, c.real); return; }
+    for (char *p = c.text; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';   // an answer stays one line
+    say("ok %s %s", v->name, c.text);
+}
+
+static void say_list(void) {
+    char line[1024];
+    size_t used = 0;
+    for (int i = 0; i < VALUES; i++) {
+        const Value *v = &values[i];
+        int n = snprintf(line + used, sizeof line - used, " | %s %s %u 0x%llx", v->name, v->type, v->size, place(v));
+        if (n < 0 || (size_t)n >= sizeof line - used) { say("error the list is too long"); return; }
+        used += (size_t)n;
+    }
+    say("ok%s | base pointer 8 0x%llx +0x%zx +0x%zx", line + 2, (mach_vm_address_t)&base, offsetof(Middle, last), offsetof(Last, value));
+}
+
+// ---------------------------------------------------------------- numbers from a line
+static bool whole(const char *s, int64_t low, int64_t high, int64_t *to) {
+    if (!s || !(*s == '-' || (*s >= '0' && *s <= '9'))) return false;
+    char *end;
+    errno = 0;
+    long long n = strtoll(s, &end, 10);
+    if (errno || end == s || *end || n < low || n > high) return false;
+    *to = n;
+    return true;
+}
+static int64_t highest(const Value *v) { return INT64_MAX >> (64 - 8 * v->size); }
+
+static bool parse(const Value *v, const char *s, Content *to) {
+    memset(to, 0, sizeof *to);
+    if (v->kind == WHOLE) return whole(s, -highest(v) - 1, highest(v), &to->whole);
+    if (v->kind == TEXT) {
+        size_t n = strlen(s);
+        if (n >= TEXT_SIZE || mbstowcs(NULL, s, 0) == (size_t)-1) return false;   // too long, or not UTF-8
+        memcpy(to->text, s, n);
+        return true;
+    }
+    char *end;
+    errno = 0;
+    to->real = v->size == 4 ? strtof(s, &end) : strtod(s, &end);
+    return end != s && !*end && !(errno == ERANGE && (to->real > 1 || to->real < -1));   // too large; "inf" itself is fine
+}
+
+static bool add(const Value *v, const Content *by) {
+    Content c;
+    if (v->kind == TEXT || !load(v, &c)) return false;
+    if (v->kind == REAL) c.real += by->real;
+    else if (__builtin_add_overflow(c.whole, by->whole, &c.whole) || c.whole > highest(v) || c.whole < -highest(v) - 1) return false;
+    return store(v, &c);
+}
+
+// ---------------------------------------------------------------- the region
+static mach_vm_address_t region = 0;
+static int64_t region_pages = 0;
+
+static void make_region(const char *count) {
+    int64_t n;
+    if (region) { say("error there is a region already"); return; }
+    if (!whole(count, 1, MOST_PAGES, &n)) { say("error a region has 1 to %d pages", MOST_PAGES); return; }
+    mach_vm_size_t size = (mach_vm_size_t)n * vm_page_size;
+    kern_return_t rc = mach_vm_allocate(mach_task_self(), &region, size, VM_FLAGS_ANYWHERE);
+    if (rc != KERN_SUCCESS) { region = 0; say("error no memory (%d)", rc); return; }
+    for (mach_vm_size_t at = 0; at < size; at += 8) *(volatile uint64_t *)(region + at) = REGION_MARK + at;
+    region_pages = n;
+    say("ok region %lld pages 0x%llx", (long long)n, region);
+}
+
+/// `hide`, `lock` and `drop` change a page; all four answer with what the kernel says of it afterwards.
+static void page(const char *command, const char *which) {
+    static unsigned char gone[MOST_PAGES];   // the place of a page given back may serve something else by now
+    int64_t k;
+    if (!whole(which, 0, region_pages - 1, &k)) { say("error no such page"); return; }
+    mach_vm_address_t at = region + (mach_vm_address_t)k * vm_page_size;
+    if (strcmp(command, "page") != 0) {
+        if (gone[k]) { say("error page %lld is gone", (long long)k); return; }
+        kern_return_t rc;
+        if (!strcmp(command, "drop")) { rc = mach_vm_deallocate(mach_task_self(), at, vm_page_size); gone[k] = rc == KERN_SUCCESS; }
+        else rc = mach_vm_protect(mach_task_self(), at, vm_page_size, FALSE, strcmp(command, "hide") ? VM_PROT_READ : VM_PROT_NONE);
+        if (rc != KERN_SUCCESS) { say("error page %lld stays as it is (%d)", (long long)k, rc); return; }
+    }
+    int now = protection(at);
+    const char *state = now < 0 ? "gone" : gone[k] ? "reused" : now & VM_PROT_WRITE ? "read-write" : now & VM_PROT_READ ? "read-only" : "no-access";
+    uint64_t first = 0;
+    if (!gone[k] && peek(at, &first, sizeof first)) say("ok page %lld 0x%llx %s 0x%llx", (long long)k, at, state, first);
+    else say("ok page %lld 0x%llx %s unread", (long long)k, at, state);
+}
+
+// ---------------------------------------------------------------- commands
+static const Value *rising = NULL;
+static uint64_t rise_every = 0, rise_due = 0;   // nanoseconds
+static uint64_t clock_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+/// A value the line may change; answers itself when there is none.
+static const Value *changeable(const char *name) {
+    for (int i = 0; name && i < VALUES; i++) {
+        if (strcmp(values[i].name, name) != 0) continue;
+        if (values[i].at == &beat) { say("error beat belongs to the second thread"); return NULL; }
+        return &values[i];
+    }
+    say("error no such value");
+    return NULL;
+}
+
+/// One line, already without its end. False: quit.
+static bool obey(char *line) {
+    const char *const wrong = "error no such command";
+    char *words[4] = {0}, *rest = NULL;   // rest: all after the second word and one space, for `set text`
+    if (!strncmp(line, "set text ", 9)) { words[0] = "set"; words[1] = "text"; rest = line + 9; }
+    else {
+        char *next = line;
+        for (int i = 0; i < 4 && next; i++) words[i] = strsep(&next, " ");
+        if (words[3]) { say("%s", wrong); return true; }
+        rest = words[2];
+    }
+    const char *c = words[0];
+    int more = rest ? 2 : words[1] ? 1 : 0;
+
+    if (more == 0 && !strcmp(c, "quit")) { say("ok quit"); return false; }
+    if (more == 0 && !strcmp(c, "list")) say_list();
+    else if (more == 0 && !strcmp(c, "stop")) { rising = NULL; say("ok stop"); }
+    else if (more == 0 && !strcmp(c, "answer")) say("ok answer %d 0x%llx", ask_answer(), (mach_vm_address_t)answer);
+    else if (more == 1 && !strcmp(c, "region")) make_region(words[1]);
+    else if (more == 1 && (!strcmp(c, "hide") || !strcmp(c, "lock") || !strcmp(c, "drop") || !strcmp(c, "page"))) page(c, words[1]);
+    else if (more == 1 && !strcmp(c, "say")) {
+        for (int i = 0; i < VALUES; i++) if (!strcmp(values[i].name, words[1])) { say_value(&values[i]); return true; }
+        say("error no such value");
+    } else if (more == 2 && (!strcmp(c, "set") || !strcmp(c, "add"))) {
+        const Value *v = changeable(words[1]);
+        if (!v) return true;
+        Content to;
+        if (!parse(v, rest, &to)) say("error %s does not take that", v->name);
+        else if (!(*c == 's' ? store(v, &to) : add(v, &to))) say("error %s stays as it is", v->name);
+        else say_value(v);
+    } else if (more == 2 && !strcmp(c, "rise")) {
+        const Value *v = changeable(words[1]);
+        int64_t ms;
+        if (!v) return true;
+        if (v->kind != WHOLE || !whole(rest, 1, MOST_MS, &ms)) { say("error a whole number rises every 1 to %d ms", MOST_MS); return true; }
+        rising = v;
+        rise_every = (uint64_t)ms * 1000000;
+        rise_due = clock_now() + rise_every;
+        say("ok rise %s %lld", v->name, (long long)ms);
+    } else say("%s", wrong);
+    return true;
+}
+
+// ---------------------------------------------------------------- start
+static void *second_thread(void *unused) {
+    (void)unused;
+    for (;;) { usleep(50000); beat = beat + 1; }
+    return NULL;
+}
+
+/// This program's own task port to the port the parent registered before the start, once (the way of #3017).
+static bool hand_port(void) {
+    mach_port_array_t ports = NULL;
+    mach_msg_type_number_t n = 0;
+    if (mach_ports_lookup(mach_task_self(), &ports, &n) != KERN_SUCCESS || n <= SERVICE_SLOT) return false;
+    mach_port_t parent = ports[SERVICE_SLOT];
+    if (parent == MACH_PORT_NULL || parent == bootstrap_port) return false;
+    struct { mach_msg_header_t head; mach_msg_body_t body; mach_msg_port_descriptor_t port; } m;
+    memset(&m, 0, sizeof m);
+    m.head.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+    m.head.msgh_size = sizeof m;
+    m.head.msgh_remote_port = parent;
+    m.head.msgh_id = 3049;
+    m.body.msgh_descriptor_count = 1;
+    m.port.name = mach_task_self();
+    m.port.disposition = MACH_MSG_TYPE_COPY_SEND;
+    m.port.type = MACH_MSG_PORT_DESCRIPTOR;
+    return mach_msg(&m.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 500, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+}
+
+int main(int argc, char **argv) {
+    // A parent may have blocked or ignored these; an ignored SIGPIPE is caught by say().
+    sigset_t alarms;
+    sigemptyset(&alarms);
+    sigaddset(&alarms, SIGALRM);
+    signal(SIGALRM, SIG_DFL);
+    sigprocmask(SIG_UNBLOCK, &alarms, NULL);
+
+    int64_t limit = 120;
+    bool hand = false;
+    alarm((unsigned)limit);
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--hand-port")) hand = true;
+        else if (!strcmp(argv[i], "--limit") && i + 1 < argc && whole(argv[i + 1], 1, MOST_LIMIT, &limit)) i++;
+        else { say("error start with --limit SECONDS (1 to %d) or --hand-port", MOST_LIMIT); return 2; }
+    }
+    alarm((unsigned)limit);
+
+    setlocale(LC_CTYPE, "en_US.UTF-8");
+    Middle *middle = calloc(1, sizeof *middle);
+    Last *last = calloc(1, sizeof *last);
+    pthread_t thread;
+    if (!middle || !last || pthread_create(&thread, NULL, second_thread, NULL) != 0) { say("error no memory"); return 1; }
+    last->value = 777;
+    middle->last = last;
+    base = middle;
+    const char *port = !hand ? "kept" : hand_port() ? "handed" : "not-taken";
+    say("ready %d page %lu limit %lld port %s", getpid(), (unsigned long)vm_page_size, (long long)limit, port);
+
+    char line[512], chunk[4096];
+    size_t used = 0;
+    bool bad = false;   // the line is too long or holds a zero byte
+    for (;;) {
+        int wait = -1;
+        if (rising) {
+            uint64_t now = clock_now();
+            if (now >= rise_due) {
+                const Content one = {.whole = 1};
+                if (!add(rising, &one)) rising = NULL;   // at its highest, or the chain is broken: it stays
+                rise_due += rise_every;
+                if (rise_due < now) rise_due = now + rise_every;   // held for a while: go on from here, no burst
+                now = clock_now();
+            }
+            wait = rise_due > now ? (int)((rise_due - now) / 1000000) + 1 : 0;
+        }
+        struct pollfd in = {.fd = STDIN_FILENO, .events = POLLIN};
+        if (poll(&in, 1, wait) <= 0) continue;
+        ssize_t n = read(STDIN_FILENO, chunk, sizeof chunk);
+        if (n <= 0) return 0;   // the parent is gone; a line without its end does not count
+        for (ssize_t i = 0; i < n; i++) {
+            if (chunk[i] != '\n') {
+                if (used + 1 < sizeof line && chunk[i] != 0) line[used++] = chunk[i]; else bad = true;
+                continue;
+            }
+            line[used] = 0;
+            used = 0;
+            if (bad) { bad = false; say("error the line is too long or holds a zero byte"); }
+            else if (!obey(line)) return 0;
+        }
+    }
+}

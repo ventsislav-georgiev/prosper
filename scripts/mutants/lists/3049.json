@@ -1,0 +1,46 @@
+{
+ "entry": 3049,
+ "filter": "MemoryPracticeTests/testTheTimeLimitEndsItWithItsInputStillOpen",
+ "mutants": [
+  {
+   "name": "P1 the start value of the limit is ignored",
+   "file": "app/Sources/MemoryPractice/main.c",
+   "old": "    alarm((unsigned)limit);\n\n    setlocale",
+   "new": "\n    setlocale",
+   "filter": "MemoryPracticeTests/testTheTimeLimitEndsItWithItsInputStillOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "P2 the port is handed without the switch",
+   "file": "app/Sources/MemoryPractice/main.c",
+   "old": "!hand ? \"kept\" : hand_port()",
+   "new": "hand_port()",
+   "filter": "MemoryPracticeTests/testWithoutTheSwitchNoPortIsHandedAndWithoutATakerNoneIsSent",
+   "expect": "killed"
+  },
+  {
+   "name": "P3 a sum past the type is stored cut",
+   "file": "app/Sources/MemoryPractice/main.c",
+   "old": " || c.whole > highest(v) || c.whole < -highest(v) - 1) return false;",
+   "new": ") return false;",
+   "filter": "MemoryPracticeTests/testSetAndAddChangeAValueAndSayReadsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "P4 a hidden page stays readable",
+   "file": "app/Sources/MemoryPractice/main.c",
+   "old": "strcmp(command, \"hide\") ? VM_PROT_READ : VM_PROT_NONE",
+   "new": "VM_PROT_READ",
+   "filter": "MemoryPracticeTests/testPagesOfTheRegionAreHiddenLockedAndGivenBack",
+   "expect": "killed"
+  },
+  {
+   "name": "P5 stop does not stop",
+   "file": "app/Sources/MemoryPractice/main.c",
+   "old": "{ rising = NULL; say(\"ok stop\"); }",
+   "new": "say(\"ok stop\");",
+   "filter": "MemoryPracticeTests/testAValueRisesUntilStop",
+   "expect": "killed"
+  }
+ ]
+}

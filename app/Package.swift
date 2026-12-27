@@ -406,6 +406,12 @@ let package = Package(
                 .linkedFramework("Foundation"),
             ]
         ),
+        // #3049: the practice program of the Process Memory Lab: values in memory that change on command. The tests start it
+        // as a child (MemoryPracticeTests); scripts/bundle.sh copies programs by name and does not name this one yet. C, so
+        // that a `volatile` value is really read and written each time. No dependency.
+        .executableTarget(
+            name: "MemoryPractice"
+        ),
         // Unit tests for the deterministic command-runner engines (calc, units).
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
