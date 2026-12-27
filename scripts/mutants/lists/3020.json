@@ -47,8 +47,8 @@
   {
    "name": "name-cache",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "if let before, before.shortName == record.shortName {",
-   "new": "if let before, before.shortName != record.shortName {",
+   "old": "if let before, before.shortName == record.shortName, ",
+   "new": "if let before, before.shortName != record.shortName, ",
    "expect": "killed"
   },
   {

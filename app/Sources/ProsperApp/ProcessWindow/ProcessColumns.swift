@@ -12,6 +12,8 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case user, root, nice, state
     case threads, switches, faults, wakeups, openFiles
     case started, age, path
+    case signer, team, sandboxed, hardened, architecture
+    case appName, version, bundleID, responsible
 
     private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
     var spec: ProcessColumnSpec { Self.specs[self] ?? made }
@@ -104,6 +106,24 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .path:
             return .words("Path", "Path of the program", width: 320, lacking: { _ in ProcessColumnSpec.noPath },
                           text: { $0.path.map(ProcessText.shown) }, key: { $0.path.map(F.folded) })
+
+        // #3088
+        case .signer:
+            return .fact("Signed by", "Signed by, as macOS says of the running program", width: 170, reads: .signing, \.signing, text: F.signer)
+        case .team:
+            return .fact("Team", "Team of the developer", width: 110, reads: .signing, \.signing,
+                         none: { $0.isTeamKnown ? ProcessColumnSpec.noTeam : ProcessColumnSpec.refused }) { $0.team }
+        case .sandboxed: return .fact("Sandboxed", "Runs in a sandbox", width: 90, reads: .sandbox, \.isSandboxed, isYesNo: true, text: F.yesNo)
+        case .hardened:
+            return .fact("Hardened", "Hardened runtime", width: 90, reads: .signing, \.signing, isYesNo: true) { F.yesNo($0.isHardened) }
+        case .architecture:
+            return .words("Architecture", "Architecture it runs as", width: 110, lacking: { _ in ProcessColumnSpec.refused },
+                          text: { $0.architecture.map(F.architecture) }, key: { $0.architecture.map(F.architecture) })
+        case .appName: return .fact("App", "App name", width: 170, reads: .bundle, \.bundle, none: ProcessColumnSpec.noBundle) { $0.name }
+        case .version: return .fact("Version", width: 90, reads: .bundle, \.bundle, none: ProcessColumnSpec.noBundle) { $0.version }
+        case .bundleID: return .fact("Bundle ID", width: 220, reads: .bundle, \.bundle, none: ProcessColumnSpec.noBundle) { $0.identifier }
+        case .responsible:
+            return .fact("Responsible", "Responsible app", width: 170, reads: .responsible, \.responsible, text: F.responsible)
         }
     }
 }
@@ -117,6 +137,23 @@ struct ProcessColumnSpec: Sendable {
     static let full = "macOS has stopped counting for this program: its counter is full."
     static let noPath = "macOS does not give the path of this program."
     static let noStart = "The start time of this program is not known, or your Mac's clock stands before it."
+
+    static let notComing = "macOS has not answered yet."
+    static let noCall = "This version of macOS does not tell this."
+    static let noTeam = "This program was not signed by a developer team."
+    static let noApp = "This program is not part of an app or another bundle."
+    static let guardedApp = "This program lies in a folder that macOS protects. Prosper does not open its files there."
+    static let unreadableApp = "The description of the app around this program cannot be read."
+    static let silentApp = "The app around this program does not say."
+
+    @Sendable static func noBundle(_ bundle: ProcessBundle) -> String {
+        switch bundle.problem {
+        case .noBundle: noApp
+        case .guarded: guardedApp
+        case .unreadable: unreadableApp
+        case nil: silentApp
+        }
+    }
 
     /// In the header.
     let title: String
@@ -144,6 +181,25 @@ struct ProcessColumnSpec: Sendable {
              lacking: lacking, text: text, sorted: { sort($0, $1, by: key) })
     }
 
+    /// #3088: a column of the facts that are read once per process. `none`: why a given fact has no text. Yes stands
+    /// before No, as in "Runs as root".
+    static func fact<Value>(
+        _ title: String, _ name: String? = nil, width: CGFloat, reads: ProcessReads,
+        _ place: KeyPath<ProcessFacts, ProcessAnswer<Value>> & Sendable, isYesNo: Bool = false,
+        none: @escaping @Sendable (Value) -> String = { _ in refused }, text: @escaping @Sendable (Value) -> String?
+    ) -> Self {
+        let shown: Text = { $0.facts[keyPath: place].value.flatMap(text).map(ProcessText.shown) }
+        return words(title, name, width: width, reads: reads, lacking: { row in
+            switch row.facts[keyPath: place] {
+            case .notAsked: tooEarly
+            case .late: notComing
+            case .missing: noCall
+            case .refused: reads == .bundle ? noPath : nil
+            case .given(let value): none(value)
+            }
+        }, text: shown, key: { row in shown(row).map { isYesNo ? ($0 == "Yes" ? "0" : "1") : ProcessFormat.folded($0) } })
+    }
+
     /// A value that is not finite is none.
     static func number(
         _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, reads: ProcessReads = [],
@@ -160,6 +216,7 @@ struct ProcessColumnSpec: Sendable {
         let isGiven: Bool? = if reads.contains(.files) { row.openFiles.isGiven }
             else if reads.contains(.task) { row.task.isGiven }
             else if reads.contains(.children) { row.children.map { _ in true } }
+            else if !reads.isDisjoint(with: .facts) { false }       // `lacking` has said everything else
             else { row.numbers != nil }
         return switch isGiven {
         case nil: Self.tooEarly
@@ -185,8 +242,8 @@ private extension ProcessAnswer {
     /// nil: not asked.
     var isGiven: Bool? {
         switch self {
-        case .notAsked: nil
-        case .refused: false
+        case .notAsked, .late: nil
+        case .refused, .missing: false
         case .given: true
         }
     }
@@ -229,6 +286,31 @@ enum ProcessFormat {
         let (hours, minutes, rest) = (all / 360_000, all / 6_000 % 60, all / 100 % 60)
         return hours > 0 ? String(format: "%ld:%02ld:%02ld", hours, minutes, rest)
             : String(format: "%ld:%02ld.%02ld", minutes, rest, all % 100)
+    }
+
+    @Sendable static func yesNo(_ value: Bool) -> String? { value ? "Yes" : "No" }
+
+    /// What the kernel says about the running program. No file was checked, so no word here promises more.
+    @Sendable static func signer(_ signing: ProcessSigning) -> String? {
+        switch signing.signer {
+        case .apple: "Apple"
+        case .developer: "Developer" + (signing.team.map { " (\($0))" } ?? "")
+        case .adHoc: "Ad hoc"
+        case .none: "Not signed"
+        case .unknown: "Not known"
+        }
+    }
+
+    @Sendable static func architecture(_ architecture: ProcessArchitecture) -> String {
+        switch architecture {
+        case .apple: "Apple"
+        case .rosetta: "Intel (Rosetta)"
+        case .intel: "Intel"
+        }
+    }
+
+    @Sendable static func responsible(_ owner: ProcessResponsible) -> String? {
+        owner.name.map { "\($0) (\(owner.pid))" } ?? "PID \(owner.pid)"
     }
 
     @Sendable static func state(_ state: ProcessState) -> String? {

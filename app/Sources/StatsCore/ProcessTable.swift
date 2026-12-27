@@ -66,13 +66,33 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
     public static let files = ProcessReads(rawValue: 2)
     /// No call, but a walk over the list: how many children each process has.
     public static let children = ProcessReads(rawValue: 4)
+
+    // #3088: asked once per process, by ProcessFactBook; `ProcessTable.read` does not look at them.
+    public static let signing = ProcessReads(rawValue: 8)
+    public static let sandbox = ProcessReads(rawValue: 16)
+    public static let responsible = ProcessReads(rawValue: 32)
+    public static let bundle = ProcessReads(rawValue: 64)
+    public static let ids = ProcessReads(rawValue: 128)
+    static let eachFact = [signing, sandbox, responsible, bundle, ids]
+    public static let facts = ProcessReads(eachFact)
 }
 
 /// What came of a call that is made only when asked for.
 public enum ProcessAnswer<Value: Sendable & Equatable>: Sendable, Equatable {
-    case notAsked, refused, given(Value)
+    /// `late`: asked, and the answer has not come. `missing`: this macOS does not have the call.
+    case notAsked, late, missing, refused, given(Value)
 
     public var value: Value? { if case .given(let value) = self { value } else { nil } }
+
+    func map<New>(_ change: (Value) -> New) -> ProcessAnswer<New> {
+        switch self {
+        case .notAsked: .notAsked
+        case .late: .late
+        case .missing: .missing
+        case .refused: .refused
+        case .given(let value): .given(change(value))
+        }
+    }
 }
 
 /// What a process has used since it started, and its memory now.
@@ -125,6 +145,10 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     /// Context switches per second; nil as `rates`.
     public internal(set) var switchRate: Double?
     public internal(set) var openFiles = ProcessAnswer<Int>.notAsked
+    /// #3088: how often this process has become another program (exec) since it was first listed.
+    var program = 0
+    public internal(set) var architecture: ProcessArchitecture?     // nil: not known
+    var box: ProcessFactBox?                                        // `facts`; nil: nothing asked yet
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.
@@ -143,6 +167,7 @@ struct ProcessRecord: Sendable {
     var state: ProcessState
     var nice: Int32
     var shortName: String               // the kernel cuts it at 16 bytes
+    var isTranslated = false            // by Rosetta
 }
 
 /// Counters as rusage gives them. CPU time stays in mach ticks, as `ProcSampler.cpuRate` wants it.
@@ -155,6 +180,7 @@ struct ProcessUsage: Sendable {
     var peakMemory: UInt64 = 0
     var residentMemory: UInt64 = 0
     var wakeups: UInt64 = 0
+    var program: UUID?                  // of the program file, given to it when it was built
 }
 
 struct ProcessSource: Sendable {
@@ -168,6 +194,7 @@ struct ProcessSource: Sendable {
     // Both nil: refused.
     var task: @Sendable (Int32) -> ProcessTaskNumbers? = { _ in nil }
     var files: @Sendable (Int32) -> Int? = { _ in nil }
+    var isAppleSilicon = ProcessSource.liveIsAppleSilicon
 
     static let live = ProcessSource(
         now: NetworkReader.monotonicSeconds, list: liveList,
@@ -215,8 +242,15 @@ struct ProcessSource: Sendable {
             state: ProcessState(Int32(info.kp_proc.p_stat)), nice: Int32(info.kp_proc.p_nice),
             shortName: withUnsafeBytes(of: info.kp_proc.p_comm) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-            })
+            },
+            isTranslated: info.kp_proc.p_flag & P_TRANSLATED != 0)
     }
+
+    /// The Mac, not this program: it may run in Rosetta itself.
+    static let liveIsAppleSilicon: Bool = {
+        var value: Int32 = 0, size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
+    }()
 
     static func liveUsage(_ pid: Int32, version: Int32) -> Result<ProcessUsage, POSIXError> {
         // The kernel writes the whole struct where the pointer points, so it must be the struct itself
@@ -230,7 +264,8 @@ struct ProcessSource: Sendable {
         return .success(ProcessUsage(cpuTicks: info.ri_user_time &+ info.ri_system_time, memory: info.ri_phys_footprint,
                                      diskRead: info.ri_diskio_bytesread, diskWritten: info.ri_diskio_byteswritten,
                                      systemTicks: info.ri_system_time, peakMemory: info.ri_lifetime_max_phys_footprint,
-                                     residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups))
+                                     residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups,
+                                     program: UUID(uuid: info.ri_uuid)))
     }
 
     @Sendable static func liveTask(_ pid: Int32) -> ProcessTaskNumbers? {
@@ -296,6 +331,9 @@ public struct ProcessTable: Sendable {
         var shortName: String
         var name: String
         var path: String?
+        /// The program file as the numbers name it; nil while they are refused. And how many programs there were before.
+        var program: UUID?
+        var programs = 0
         /// The base: what the next rates are compared with, and when it was read.
         var usage: ProcessUsage?
         var time: Double
@@ -346,14 +384,16 @@ public struct ProcessTable: Sendable {
             let before = known[record.id]
             let usage = source.usage(record.id.pid)
             var now: Known
-            // The same process with another short name has started another program (exec), so its path is new too.
-            if let before, before.shortName == record.shortName {
+            // The same process with another short name or another program file has started another program (exec), so its
+            // path is new too. The same file started again does not show, nor one of the same name that refuses its numbers.
+            if let before, before.shortName == record.shortName, !Self.isAnother(usage?.program, than: before.program) {
                 now = before
             } else {
                 let path = source.path(record.id.pid)
                 now = Known(shortName: record.shortName, name: Self.name(short: record.shortName, path: path),
-                            path: path, usage: nil, time: time)
+                            path: path, programs: before.map { $0.programs + 1 } ?? 0, usage: nil, time: time)
             }
+            now.program = usage?.program ?? now.program
             // A clock that went back gives a negative time: not "too soon", or the base would stay for good.
             if let before, before.usage != nil, usage != nil, (0..<Self.shortestSpan).contains(time - before.time) {
                 now.usage = before.usage
@@ -375,10 +415,17 @@ public struct ProcessTable: Sendable {
                 numbers: usage.map(Self.numbers),
                 rates: now.rates, age: age >= 0 ? age : nil,
                 children: children.map { $0[record.id.pid] ?? 0 }, task: task, switchRate: now.switches?.rate,
-                openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files)))
+                openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files), program: now.programs,
+                architecture: source.isAppleSilicon ? (record.isTranslated ? .rosetta : .apple) : .intel))
         }
         known = next
         return rows
+    }
+
+    /// Only when both are known.
+    private static func isAnother(_ now: UUID?, than before: UUID?) -> Bool {
+        guard let now, let before else { return false }
+        return now != before
     }
 
     private static func answer<Value>(_ isAsked: Bool, _ pid: Int32, _ ask: (Int32) -> Value?) -> ProcessAnswer<Value> {

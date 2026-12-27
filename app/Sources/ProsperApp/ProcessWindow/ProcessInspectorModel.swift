@@ -17,15 +17,26 @@ actor ProcessReader {
     private var table = ProcessTable()
     private var finder = RowFinder()
     private let source: Source?             // nil: this Mac
+    /// #3088: nil: the rows come with their facts, or without.
+    private let book: ProcessFactBook?
 
-    init(source: Source? = nil) { self.source = source }
+    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil) {
+        self.source = source
+        let live = LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }
+        book = (facts ?? (source == nil ? live : nil)).map { ProcessFactBook($0) }
+    }
 
-    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads) async -> Reading? {
+    /// Asks no more facts, also not in a reading that runs.
+    nonisolated func close() { book?.close() }
+
+    /// `first`: the rows on screen, whose facts are asked first.
+    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, first: Set<ProcessIdentity> = []) async -> Reading? {
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read")
         if let source { read = await source(reads) } else { read = table.read(reads) }
         Perf.end("process.read", reading)
-        guard let rows = read else { return nil }
+        guard var rows = read else { return nil }
+        if let book { rows = await book.fill(rows, reads, first: first) }
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
         let found = finder.find(search, in: rows)
@@ -75,6 +86,8 @@ final class ProcessInspectorModel: ObservableObject {
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
+    /// #3088: the processes on screen; the table sets it.
+    var onScreen: (() -> Set<ProcessIdentity>)?
     /// Give the keys to the search field, or to the table; the views set them. `pick`: with nothing selected, select a row.
     var focusField: (() -> Void)?, focusTable: ((_ pick: Bool) -> Void)?
     var announce: (String) -> Void = { text in
@@ -115,6 +128,7 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// `interval` and `columns` as they were kept, and `keep` and `keepColumns` for new ones.
     init(source: ProcessReader.Source? = nil,
+         facts: (any ProcessFactReader)? = nil,
          signals: ProcessSignals = ProcessSignals(),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -126,7 +140,7 @@ final class ProcessInspectorModel: ObservableObject {
          ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
-        reader = ProcessReader(source: source)
+        reader = ProcessReader(source: source, facts: facts)
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns
@@ -141,6 +155,7 @@ final class ProcessInspectorModel: ObservableObject {
         task?.cancel()
         matching?.cancel()
         saying?.cancel()
+        reader.close()
     }
 
     func start() {
@@ -153,7 +168,8 @@ final class ProcessInspectorModel: ObservableObject {
         isStopped = true
         for running in [task, matching, saying] { running?.cancel() }
         (task, matching, saying) = (nil, nil, nil)
-        (onChange, onColumns, focusField, focusTable) = (nil, nil, nil, nil)
+        reader.close()
+        (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
         actions.stop()
         search = RowSearch()
         status = RowSearchStatus()
@@ -206,8 +222,8 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads) = self?.beginReading() {
-                let reading = await reader.read(tree, search, reads)
+            while let (tree, search, reads, first) = self?.beginReading() {
+                let reading = await reader.read(tree, search, reads, first: first)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -224,10 +240,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, Set<ProcessIdentity>) {
         isReading = true
         begun = now()
-        return (tree, search, reads)
+        return (tree, search, reads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [])
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.

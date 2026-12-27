@@ -3,6 +3,7 @@
 
 import AppKit
 import Darwin
+import StatsCore
 
 /// Maps helper processes to the app responsible for them and gives processes
 /// a human name. Shared by the resource breakdown and the volume mixer, so
@@ -34,20 +35,10 @@ enum ResponsibleProcess {
         return cache
     }()
 
-    /// `responsibility_get_pid_responsible_for_pid`, exported by libsystem and
-    /// used by the system for the same grouping; resolved at runtime so a
-    /// missing symbol degrades to per-process rows instead of breaking.
-    private static let resolve: (@convention(c) (pid_t) -> pid_t)? = {
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2) /* RTLD_DEFAULT */,
-                                 "responsibility_get_pid_responsible_for_pid")
-        else { return nil }
-        return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
-    }()
-
+    /// The system's own grouping. Where the call is missing or refused it is
+    /// the process itself, so rows are per process instead of broken.
     static func owner(of pid: pid_t) -> pid_t {
-        guard let resolve else { return pid }
-        let owner = resolve(pid)
-        return owner > 0 ? owner : pid
+        LiveProcessFacts.responsiblePID(of: pid) ?? pid
     }
 
     /// The regular app to bill the process to, following the parent chain

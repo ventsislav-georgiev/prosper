@@ -34,10 +34,11 @@ final class ProcessFeed: @unchecked Sendable {
     @MainActor func model(signals: ProcessSignals? = nil, interval: ProcessInterval = .usual,
                           keep: @escaping (ProcessInterval) -> Void = { _ in },
                           keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
+                          facts: (any ProcessFactReader)? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
-        let model = ProcessInspectorModel(source: { await self.read($0) }, signals: signals ?? none, interval: interval, keep: keep,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, signals: signals ?? none, interval: interval, keep: keep,
                                           keepColumns: keepColumns, now: now,
                                           pause: { try await self.wait($0) },
                                           resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)
@@ -525,7 +526,8 @@ final class ProcessTableViewTests: XCTestCase {
         func rows(_ round: Int) -> [ProcessRow] {
             (1...1_300).map { n in
                 let v = n % 2 == 0 ? (n * 7 + round * 131) % 2_600 : n   // half of them change
-                return fakeProcess(Int32(n), parent: Int32(n / 8), cpu: Double(v) / 100, memory: UInt64(v) << 20, disk: Double(v) * 1_000)
+                return fakeProcess(Int32(n), parent: Int32(n / 8), path: "/Applications/A\(n).app/Contents/MacOS/a", cpu: Double(v) / 100,
+                                   memory: UInt64(v) << 20, disk: Double(v) * 1_000)
             }
         }
         for sort in [ProcessColumn?.none, .cpu] {

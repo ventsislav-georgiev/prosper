@@ -57,6 +57,9 @@ tag from the now-released section and put it on the new top draft.
   measures. The page says what it is doing, with numbers. (#3081)
 - Process Inspector: right-click the table's header to show more columns, such as threads, open files, peak memory, disk read and
   write, start time or path. A column is read only while you show it. (#3087)
+- Process Inspector: each program now has its icon, and new columns show who signed it, its team, whether it runs in a sandbox
+  or with the hardened runtime, Apple or Intel, the app's name, version and bundle ID, and the app responsible for it
+  (right-click the header to add them). (#3088)
 - ccpool: the small helper that keeps the proxy port open during an update now checks at every request that it still
   talks to the same Prosper process, not only when Prosper connects. (#3069)
 

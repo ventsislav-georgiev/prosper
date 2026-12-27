@@ -26,7 +26,7 @@ struct ProcessTableLook {
     /// #3024: the second sign of a parent that does not fit a search: under Increase Contrast `dim` is `text`.
     let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
     let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
-    let rowHeight = sz(22), headerHeight = sz(24), gap = sz(6), indent = sz(14)
+    let rowHeight = sz(22), headerHeight = sz(24), gap = sz(6), indent = sz(14), icon = sz(16)
 
     private static func slanted(_ font: NSFont) -> NSFont {
         NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: font.pointSize) ?? font
@@ -41,6 +41,7 @@ struct ProcessCellContent: Equatable {
     var depth = 0
     var branch = Branch.none
     var isDim = false                       // a parent that does not fit the search itself
+    var icon: NSImage?                      // #3088: the name column only, set by the controller
 
     static let dash = "\u{2013}"
     static let ownUser = geteuid()
@@ -79,6 +80,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private(set) var changedCells = 0
 
     private let model: ProcessInspectorModel
+    private let icons: ProcessIcons
     /// Selected processes that a search hides now; the selection has them again when they are shown.
     private var away: Set<ProcessIdentity> = []
     private var isRefreshing = false
@@ -86,8 +88,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// As `table.tableColumns`, left to right.
     private var columns: [ProcessColumn] = []
 
-    init(model: ProcessInspectorModel) {
+    init(model: ProcessInspectorModel, icons: ProcessIcons = ProcessIcons()) {
         self.model = model
+        self.icons = icons
         super.init()
         let header = ProcessHeaderView(frame: table.headerView?.frame ?? .zero)
         header.onMenu = { [weak self] in self?.columnMenu() }
@@ -124,6 +127,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         applyLook()
+        icons.onCome = { [weak self] in self?.fillIcons() }
+        model.onScreen = { [weak self] in self?.onScreen() ?? [] }
         model.onChange = { [weak self] in self?.refresh() }
         model.onColumns = { [weak self] in
             self?.arrangeColumns()
@@ -176,6 +181,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     private func applyLook() {
+        icons.use(points: look.icon)
         table.rowHeight = look.rowHeight
         table.backgroundColor = look.background
         scroll.backgroundColor = look.background
@@ -330,9 +336,29 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item), self.look)
             for (n, column) in self.columns.enumerated() {
                 guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
-                if cell.show(ProcessCellContent(item, column), self.look) { self.changedCells += 1 }
+                if cell.show(self.content(item, column), self.look) { self.changedCells += 1 }
             }
         }
+    }
+
+    private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
+        var content = ProcessCellContent(item, column)
+        if column == .name { content.icon = icons.image(for: item.row.path) }
+        return content
+    }
+
+    /// #3088: an icon has come: only the name cells are looked at, and only those with another icon are touched.
+    private func fillIcons() {
+        guard let n = columns.firstIndex(of: .name) else { return }
+        table.enumerateAvailableRowViews { view, place in
+            guard self.shown.indices.contains(place), let cell = view.view(atColumn: n) as? ProcessCell else { return }
+            cell.show(self.icons.image(for: self.shown[place].row.path))
+        }
+    }
+
+    private func onScreen() -> Set<ProcessIdentity> {
+        let range = table.rows(in: table.visibleRect)
+        return Set((range.location..<range.location + range.length).compactMap { shown.indices.contains($0) ? shown[$0].id : nil })
     }
 
     // MARK: NSTableView
@@ -345,7 +371,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessCell ?? ProcessCell(column) { [weak self] cell in
             self?.triangle(cell)
         }
-        _ = cell.show(ProcessCellContent(shown[row], column), look)
+        _ = cell.show(content(shown[row], column), look)
         return cell
     }
 
@@ -519,6 +545,7 @@ final class ProcessRowView: NSTableRowView {
 final class ProcessCell: NSView {
     let label = NSTextField(labelWithString: "")
     private(set) var triangle: NSButton?
+    private(set) var icon: NSImageView?
     private(set) var content: ProcessCellContent?
     private let column: ProcessColumn
     private let onTriangle: (NSView) -> Void
@@ -541,6 +568,11 @@ final class ProcessCell: NSView {
         button.sendAction(on: .leftMouseDown)       // before a refresh can put another process under the pointer
         addSubview(button)
         triangle = button
+        let picture = NSImageView()
+        picture.imageScaling = .scaleProportionallyDown
+        picture.setAccessibilityElement(false)          // the row says its name
+        addSubview(picture)
+        icon = picture
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -551,7 +583,11 @@ final class ProcessCell: NSView {
         guard new != old || restyled else { return false }
         content = new
         self.look = look
-        if restyled { triangle?.contentTintColor = look.dim }
+        if restyled {
+            triangle?.contentTintColor = look.dim
+            icon?.contentTintColor = look.dim           // the general picture; an app keeps its colours
+        }
+        if let icon, icon.image !== new.icon { icon.image = new.icon }
         if restyled || new.isDim != old?.isDim {
             label.font = switch (column.spec.isText, new.isDim) {
             case (true, false): look.font
@@ -579,6 +615,13 @@ final class ProcessCell: NSView {
         return true
     }
 
+    /// Another icon and nothing else: its place is kept from the start, so no text moves.
+    func show(_ new: NSImage) {
+        guard let icon, content != nil, icon.image !== new else { return }
+        content?.icon = new
+        icon.image = new
+    }
+
     override func layout() {
         super.layout()
         guard let look else { return }
@@ -587,6 +630,10 @@ final class ProcessCell: NSView {
             left += CGFloat(content?.depth ?? 0) * look.indent
             triangle.frame = NSRect(x: left, y: 0, width: look.indent, height: bounds.height)
             left += look.indent + look.gap / 2
+        }
+        if let icon {
+            icon.frame = NSRect(x: left, y: ((bounds.height - look.icon) / 2).rounded(), width: look.icon, height: look.icon)
+            left += look.icon + look.gap
         }
         let height = label.intrinsicContentSize.height
         label.frame = NSRect(x: left, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - left - look.gap, 0), height: height)

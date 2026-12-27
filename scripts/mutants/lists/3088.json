@@ -1,0 +1,70 @@
+{
+ "entry": 3088,
+ "filter": "ProcessFactBookTests",
+ "mutants": [
+  {
+   "name": "asked-at-every-refresh",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "            entry.asked.formUnion(job.fact)\n",
+   "new": "",
+   "filter": "ProcessFactBookTests/testAskedOnceOverTenRefreshesAndForgottenWithTheProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-keeps-the-facts",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "entries[row.id].flatMap { $0.program == row.program ? $0 : nil }",
+   "new": "entries[row.id]",
+   "filter": "ProcessFactBookTests/testAnotherProgramInTheSameProcessIsAskedAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-file-is-no-sign",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": ", !Self.isAnother(usage?.program, than: before.program) {",
+   "new": " {",
+   "filter": "ProcessFactBookTests/testAnotherNameOrAnotherProgramFileIsAnotherProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "facts-no-column-needs",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "let wanted = reads.intersection(.facts)",
+   "new": "let wanted = ProcessReads.facts",
+   "filter": "ProcessFactBookTests/testWhatNoColumnNeedsIsNotAsked",
+   "expect": "killed"
+  },
+  {
+   "name": "goes-on-past-its-time",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "for job in jobs where isFirst || DispatchTime.now() < end {",
+   "new": "for job in jobs {",
+   "filter": "ProcessFactColumnTests/testPausedOrClosedDuringTheFirstFillingNothingMoreIsAsked",
+   "expect": "killed"
+  },
+  {
+   "name": "closed-and-asked-again",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "            isClosed = true\n",
+   "new": "",
+   "filter": "ProcessFactBookTests/testClosedDuringAFillingItAsksNothingMore",
+   "expect": "killed"
+  },
+  {
+   "name": "a-link-out-of-the-bundle",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": " list.hasPrefix(home + \"/\"),",
+   "new": " !home.isEmpty,",
+   "filter": "ProcessFactBookTests/testABrokenHugeOrForeignListIsOneFailedFact",
+   "expect": "killed"
+  },
+  {
+   "name": "an-ended-program-is-in-a-sandbox",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "case 1: isThere(pid) ? .given(true) : .refused",
+   "new": "case 1: .given(true)",
+   "filter": "ProcessFactBookTests/testOwnProcessAndAChildOnTheRealMac",
+   "expect": "killed"
+  }
+ ]
+}
