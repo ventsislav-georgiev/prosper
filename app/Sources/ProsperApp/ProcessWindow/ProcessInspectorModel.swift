@@ -13,6 +13,9 @@ actor ProcessReader {
         let flat: [FlatRow]
         let tree: FlatTree
         var totals = ProcessTotals()
+        // #3091
+        var traits: [ProcessIdentity: ProcessRowTraits] = [:]
+        var marks = ProcessRowMarks()
     }
 
     private var table = ProcessTable()
@@ -43,7 +46,8 @@ actor ProcessReader {
     }
 
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
-    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = []) async -> Reading? {
+    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
+              past: ProcessRowPast = ProcessRowPast()) async -> Reading? {
         async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read")
@@ -57,10 +61,13 @@ actor ProcessReader {
         let all = await ofMac ?? ProcessTotals()
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
-        let found = finder.find(search, in: rows)
+        // #3091: a row that has just ended is searched and put in order like the others, so it stays where it was.
+        let marks = past.marks(for: rows), listed = rows + marks.endedRows
+        let found = finder.find(search, in: listed)
         var tree = tree
-        let flat = tree.rows(of: rows, fitting: found.fitting)
-        return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all)
+        let flat = tree.rows(of: listed, fitting: found.fitting)
+        return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
+                       traits: ProcessRowTraits.of(rows), marks: marks)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -108,6 +115,8 @@ final class ProcessInspectorModel: ObservableObject {
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
     /// #3122: all processes, after each reading; for the windows of single programs.
     var onReading: (([ProcessRow]) -> Void)?
+    /// #3091: other colours, the same rows.
+    var onColours: (() -> Void)?
     /// #3088: the processes on screen; the table sets it.
     var onScreen: (() -> Set<ProcessIdentity>)?
     /// Give the keys to the search field, or to the table; the views set them. `pick`: with nothing selected, select a row.
@@ -129,6 +138,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
         didSet {
+            if isCovered, !oldValue { dropMarks() }
             guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
             run()
         }
@@ -136,6 +146,18 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// Rows are hidden by a search now.
     var isSearching: Bool { found.fitting != nil }
+
+    // #3091: the row colours: the ones that are switched off, what is true of each process, and the new and ended ones.
+    private(set) var coloursOff: Set<ProcessRowKind>
+    private var traits: [ProcessIdentity: ProcessRowTraits] = [:]
+    private(set) var marks = ProcessRowMarks()
+    static let markTime = Duration.seconds(1)
+    /// Since the last reading the list was not looked at for a while: the next one marks nothing.
+    private var isGap = true
+    private var round = 0, expired = 0
+    private var roundEnds: [Int: SuspendingClock.Instant] = [:]
+    /// The one timer of the marks; none without marks.
+    private(set) var marking: Task<Void, Never>?
 
     private var last: [ProcessRow] = []
     /// What `last` was read with.
@@ -150,7 +172,8 @@ final class ProcessInspectorModel: ObservableObject {
     private var took = Duration.zero
     private var begun: SuspendingClock.Instant?
     private let reader: ProcessReader
-    private let pause: Pause, resting: Pause
+    private let pause: Pause, resting: Pause, highlighting: Pause
+    private let keepColours: (Set<ProcessRowKind>) -> Void
     private let keep: (ProcessInterval) -> Void, keepColumns: ([ProcessColumn]) -> Void
     private let now: () -> SuspendingClock.Instant
 
@@ -166,10 +189,13 @@ final class ProcessInspectorModel: ObservableObject {
          keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
          sets: [ProcessColumnSet] = [],
          keepSets: @escaping ([ProcessColumnSet]) -> Void = { _ in },
+         coloursOff: Set<ProcessRowKind> = [],
+         keepColours: @escaping (Set<ProcessRowKind>) -> Void = { _ in },
          now: @escaping () -> SuspendingClock.Instant = { SuspendingClock.now },
          pause: @escaping Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          resting: @escaping Pause = { try await Task.sleep(for: $0) },
-         ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
+         ending: @escaping Pause = { try await Task.sleep(for: $0) },
+         highlighting: @escaping Pause = { try await Task.sleep(for: $0) }) {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
@@ -180,6 +206,9 @@ final class ProcessInspectorModel: ObservableObject {
         self.now = now
         self.pause = pause
         self.resting = resting
+        self.highlighting = highlighting
+        self.coloursOff = coloursOff
+        self.keepColours = keepColours
         choice.model = self
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
@@ -189,6 +218,7 @@ final class ProcessInspectorModel: ObservableObject {
         task?.cancel()
         matching?.cancel()
         saying?.cancel()
+        marking?.cancel()
         reader.close()
     }
 
@@ -200,8 +230,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     func stop() {
         isStopped = true
-        for running in [task, matching, saying] { running?.cancel() }
-        (task, matching, saying) = (nil, nil, nil)
+        for running in [task, matching, saying, marking] { running?.cancel() }
+        (task, matching, saying, marking) = (nil, nil, nil, nil)
+        (onColours, traits, roundEnds) = (nil, [:], [:])
+        marks = ProcessRowMarks()
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
         onReading = nil
@@ -228,6 +260,7 @@ final class ProcessInspectorModel: ObservableObject {
     func togglePause() {
         guard !isStopped else { return }
         refresh.isPaused.toggle()
+        if refresh.isPaused { dropMarks() }
         announce(refresh.spoken)
         guard !isReading else { return }
         if refresh.isPaused { rest() } else { run() }
@@ -260,8 +293,8 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, mac, first) = self?.beginReading() {
-                let reading = await reader.read(tree, search, reads, mac: mac, first: first)
+            while let (tree, search, reads, mac, first, past) = self?.beginReading() {
+                let reading = await reader.read(tree, search, reads, mac: mac, first: first, past: past)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -278,10 +311,12 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>, ProcessRowPast) {
         isReading = true
         begun = now()
-        return (tree, search, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [])
+        round += 1
+        return (tree, search, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
+                ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff))
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -296,12 +331,13 @@ final class ProcessInspectorModel: ObservableObject {
             frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
             onReading?(last)
+            takeMarks(of: reading)
             if search != searched, search.isOn {
                 match()                                     // typed during the reading: these rows, the new text
             } else {
                 matching?.cancel()                          // it would bring older rows' answer
                 found = search == searched ? reading.found : RowsFound()
-                if tree == started, search == searched {
+                if tree == started, search == searched, marks == reading.marks {
                     tree = reading.tree
                     show(reading.flat)
                 } else {
@@ -323,6 +359,83 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// #3094: the status bar has the same numbers as the header, from the same reading. Covered or hidden it asks for none.
     private var statusReads: ProcessReads { isCovered || !frame.settings.showsStatusBar ? [] : [.cpuTotal, .memoryTotal] }
+
+    // MARK: row colours (#3091)
+
+    func kind(of id: ProcessIdentity) -> ProcessRowKind? {
+        var all = traits[id] ?? []
+        if marks.new[id] != nil { all.insert(ProcessRowTraits(.new)) }
+        if isEnded(id) { all.insert(ProcessRowTraits(.ended)) }
+        return ProcessRowKind.first(all, off: coloursOff)
+    }
+
+    /// Its row is still there, for a second, and nothing can be done with it.
+    func isEnded(_ id: ProcessIdentity) -> Bool { marks.ended[id] != nil }
+
+    func toggleColour(_ kind: ProcessRowKind) { setColoursOff(coloursOff.symmetricDifference([kind])) }
+
+    func setColoursOff(_ new: Set<ProcessRowKind>) {
+        guard new != coloursOff, !isStopped else { return }
+        let changed = new.symmetricDifference(coloursOff)
+        coloursOff = new
+        keepColours(new)
+        choice.coloursChanged()
+        if changed.count == 1, let only = changed.first {
+            announce("\(only.name), \(new.contains(only) ? "off" : "on")")
+        } else {
+            announce(new.isEmpty ? "All colours on" : "Colours changed")
+        }
+        change { $0.drop(new) }
+        onColours?()
+    }
+
+    /// What happened meanwhile wins: a pause, a cover, marks whose second is over, a colour switched off.
+    private func takeMarks(of reading: ProcessReader.Reading) {
+        traits = reading.traits
+        marks = isGap ? ProcessRowMarks() : reading.marks
+        isGap = refresh.isPaused || isCovered
+        marks.expire(through: expired)
+        marks.drop(coloursOff)
+        if marks.has(round: round) { roundEnds[round] = now().advanced(by: Self.markTime) }
+        waitForMarks()
+    }
+
+    /// Paused or covered: the marks go now, no timer stays, and the next reading makes none.
+    private func dropMarks() {
+        isGap = true
+        change { $0 = ProcessRowMarks() }
+    }
+
+    /// The rows are put in order again only when an ended one goes.
+    private func change(_ body: (inout ProcessRowMarks) -> Void) {
+        var new = marks
+        body(&new)
+        guard new != marks else { return }
+        let isLess = new.ended.count != marks.ended.count
+        marks = new
+        if isLess { reorder() } else { onColours?() }
+        waitForMarks()
+    }
+
+    private func waitForMarks() {
+        guard let oldest = marks.oldest else {
+            marking?.cancel()
+            marking = nil
+            roundEnds = [:]
+            return
+        }
+        guard marking == nil else { return }            // it waits for an older round, and then for this one
+        let time = max(roundEnds[oldest].map { now().duration(to: $0) } ?? .zero, .zero), highlighting = highlighting
+        marking = Task { [weak self] in
+            do { try await highlighting(time) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            marking = nil
+            expired = max(expired, oldest)
+            roundEnds[oldest] = nil
+            change { $0.expire(through: oldest) }
+            waitForMarks()
+        }
+    }
 
     // MARK: columns (#3087)
 
@@ -420,7 +533,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// The rows stay as they are until the reader has the answer: matching never holds the main thread.
     private func match() {
         matching?.cancel()
-        let reader = reader, search = search, rows = last
+        let reader = reader, search = search, rows = last + marks.endedRows
         matching = Task { [weak self] in
             guard let found = await reader.find(search, in: rows), !Task.isCancelled else { return }
             self?.found = found
@@ -428,14 +541,14 @@ final class ProcessInspectorModel: ObservableObject {
         }
     }
 
-    private func reorder() { show(tree.rows(of: last, fitting: found.fitting)) }
+    private func reorder() { show(tree.rows(of: last + marks.endedRows, fitting: found.fitting)) }
 
     private func show(_ new: [FlatRow]) {
         rows = new
         var now = RowSearchStatus()
         if search.isOn {
             let total = Set(last.map(\.id)).count
-            now = RowSearchStatus(isOn: true, shown: new.lazy.filter(\.fits).count, total: total,
+            now = RowSearchStatus(isOn: true, shown: new.lazy.filter { $0.fits && !self.isEnded($0.id) }.count, total: total,
                                   isEmpty: new.isEmpty && total > 0, problem: found.problem)
         }
         if status != now { status = now }

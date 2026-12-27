@@ -1,0 +1,70 @@
+{
+  "entry": 3091,
+  "filter": "ProcessRowColourTests",
+  "mutants": [
+    {
+      "name": "an-ended-row-can-be-ended",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+      "old": "shown.indices.contains($0) && !isEnded($0) ? shown[$0].id : nil",
+      "new": "shown.indices.contains($0) ? shown[$0].id : nil",
+      "filter": "ProcessRowColourTableTests/testTheSelectionStaysForTheSecondAndNoActionTakesIt",
+      "expect": "killed"
+    },
+    {
+      "name": "an-ended-row-is-selected-anew",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+      "old": "!isEnded($0) || now.contains($0)",
+      "new": "!isEnded($0) || !now.contains($0)",
+      "filter": "ProcessRowColourTableTests/testTheSelectionStaysForTheSecondAndNoActionTakesIt",
+      "expect": "killed"
+    },
+    {
+      "name": "all-rows-after-a-pause-are-green",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessRowColour.swift",
+      "old": "        guard !isGap else { return ProcessRowMarks() }\n",
+      "new": "",
+      "filter": "ProcessRowColourTableTests/testASearchABranchAndAPauseMakeNothingGreen",
+      "expect": "killed"
+    },
+    {
+      "name": "a-timer-while-paused",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+      "old": "        if refresh.isPaused { dropMarks() }\n",
+      "new": "",
+      "filter": "ProcessRowColourTableTests/testClosedOrPausedWhileARowIsRed",
+      "expect": "killed"
+    },
+    {
+      "name": "a-reading-brings-an-ended-row-back",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+      "old": "        marks.expire(through: expired)\n",
+      "new": "",
+      "filter": "ProcessRowColourTableTests/testTheSecondEndsDuringAReading",
+      "expect": "killed"
+    },
+    {
+      "name": "an-app-is-a-launchd-job",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessRowColour.swift",
+      "old": "if row.parentPID == 1, !Self.isApp(path) {",
+      "new": "if row.parentPID == 1 {",
+      "filter": "ProcessRowColourTests/testTheRule",
+      "expect": "killed"
+    },
+    {
+      "name": "the-held-name-has-no-colour",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+      "old": "if (row as? ProcessRowView)?.fillRow(isSelected: isSelected, in: bounds) != true {",
+      "new": "if true {",
+      "filter": "ProcessRowColourTableTests/testTheHeldNameHasTheColourOfItsRow",
+      "expect": "killed"
+    },
+    {
+      "name": "tab-stays-on-the-shade",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnChooser.swift",
+      "old": "if let view = first() { view.window?.makeFirstResponder(view) }",
+      "new": "_ = first()",
+      "filter": "ProcessRowColourTableTests/testTabGoesFromTheShadeToTheFirstField",
+      "expect": "killed"
+    }
+  ]
+}

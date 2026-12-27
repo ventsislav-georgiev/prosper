@@ -4,7 +4,7 @@ import AppKit
 /// one place; `ProcessMenu` and `tools` say where it stands.
 enum ProcessCommand: Hashable {
     case settings, close
-    case columns, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
+    case columns, colours, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
     case options, end, forceEnd, details, pause
 
     struct Look: Equatable {
@@ -30,6 +30,7 @@ enum ProcessCommand: Hashable {
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
+        case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
         case .refresh:
             return Look(title: "Refresh", tip: "Read the list now (\u{2318}R)", symbol: "arrow.clockwise", key: "r")
         case .every(let interval):
@@ -64,6 +65,7 @@ enum ProcessCommand: Hashable {
         case .settings, .options: frame.openSettings()
         case .close: frame.close()
         case .columns: model.choice.openChooser()
+        case .colours: model.choice.openColours()
         case .refresh: model.refreshNow()
         case .every(let interval): model.choose(interval)
         case .automatic, .pause: model.togglePause()
@@ -98,7 +100,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.columns), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
+            .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
             .command(.toolbar), .command(.statusBar), .command(.onTop),
         ]),

@@ -4,7 +4,7 @@ import Foundation
 /// the columns; it publishes nothing at a refresh.
 @MainActor
 final class ProcessColumnChoice: ObservableObject {
-    enum Panel { case chooser, naming }
+    enum Panel { case chooser, naming, colours }
 
     @Published private(set) var panel: Panel?
     @Published private(set) var sets: [ProcessColumnSet]
@@ -47,6 +47,8 @@ final class ProcessColumnChoice: ObservableObject {
 
     func openChooser() { open(.chooser) }
     func askName() { open(.naming) }
+    /// #3091: the legend of the row colours.
+    func openColours() { open(.colours) }
 
     func close() {
         guard panel != nil else { return }
@@ -57,6 +59,8 @@ final class ProcessColumnChoice: ObservableObject {
 
     /// The model's columns are others now.
     func columnsChanged() { if panel == .chooser { objectWillChange.send() } }
+
+    func coloursChanged() { if panel == .colours { objectWillChange.send() } }
 
     // MARK: the chooser
 

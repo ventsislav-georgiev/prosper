@@ -36,7 +36,8 @@ final class ProcessInspectorWindow {
     var makeModel: () -> ProcessInspectorModel = {
         let model = ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
-                              sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 })
+                              sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 },
+                              coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
         return model
     }

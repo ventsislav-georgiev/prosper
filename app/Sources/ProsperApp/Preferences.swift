@@ -245,6 +245,7 @@ enum Preferences {
         static let processInspectorStatusBar = "processInspectorStatusBar"
         static let processInspectorOnTop = "processInspectorOnTop"
         static let processInspectorTab = "processInspectorTab"
+        static let processInspectorColoursOff = "processInspectorColoursOff"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1947,6 +1948,12 @@ enum Preferences {
             defaults.set(newValue.isOnTop, forKey: Keys.processInspectorOnTop)
             defaults.set(newValue.tab, forKey: Keys.processInspectorTab)
         }
+    }
+
+    /// #3091: the row colours of the Process Inspector that are switched off, in its window. No Settings pane has it.
+    static var processInspectorColoursOff: Set<ProcessRowKind> {
+        get { ProcessRowKind.off(stored: defaults.object(forKey: Keys.processInspectorColoursOff)) }
+        set { defaults.set(newValue.map(\.rawValue).sorted(), forKey: Keys.processInspectorColoursOff) }
     }
 
     /// Base sampling period (seconds) for every System Stats module. Higher = less

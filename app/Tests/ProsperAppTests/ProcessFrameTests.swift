@@ -105,7 +105,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Settings\u{2026}", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["Columns\u{2026}", "Search Options", "", "Refresh Now", "Refresh Interval",
+        XCTAssertEqual(view?.items.map(\.title), ["Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "", "Refresh Now", "Refresh Interval",
                                                   "Refresh Automatically", "", "Show Toolbar", "Show Status Bar", "Keep on Top"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
         XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Refresh Automatically", "Show Toolbar", "Show Status Bar"])
@@ -127,6 +127,9 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertTrue(s.model.choice.panel == .chooser)
         press(item("Close Window", system))
         XCTAssertTrue(s.w.window != nil, "nothing under a panel")
+        s.model.choice.close()
+        press(item("Row Colours\u{2026}", view))
+        XCTAssertTrue(s.model.choice.panel == .colours)
         s.model.choice.close()
         press(item("Close Window", system))
         XCTAssertTrue(s.w.window == nil)

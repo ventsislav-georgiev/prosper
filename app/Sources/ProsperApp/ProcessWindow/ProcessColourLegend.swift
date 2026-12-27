@@ -1,0 +1,193 @@
+import AppKit
+import SwiftUI
+
+/// #3091: "Row Colours…": each colour with its name, what it means and a switch.
+struct ProcessColourLegend: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var choice: ProcessColumnChoice
+    @State private var keys = ProcessChooserKeys()
+
+    var body: some View {
+        let off = choice.model?.coloursOff ?? []
+        ProcessPanel(title: "Row Colours", size: CGSize(width: sz(520), height: 0), close: { choice.close() }, first: { [keys] in keys.field }) {
+            ProcessColourList(off: off, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) },
+                              onSay: { choice.model?.announce($0) }, onCancel: { choice.close() }, onMake: { [keys] in keys.field = $0 })
+            HStack(spacing: sz(8)) {
+                ProcessButton(title: "Reset", isOn: !off.isEmpty) { choice.model?.setColoursOff([]) }
+                    .help("Switch all colours on")
+                Spacer(minLength: 0)
+                ProcessButton(title: "Done") { choice.close() }
+            }
+        }
+    }
+}
+
+struct ProcessColourList: NSViewRepresentable {
+    let off: Set<ProcessRowKind>
+    let generation: Int
+    let onToggle: (ProcessRowKind) -> Void
+    let onSay: (String) -> Void
+    let onCancel: () -> Void
+    let onMake: (NSView) -> Void
+
+    func makeNSView(context: Context) -> ProcessColourListView {
+        let view = ProcessColourListView()
+        onMake(view)
+        return view
+    }
+    func updateNSView(_ view: ProcessColourListView, context: Context) { view.show(self) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProcessColourListView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width.map { $0.isFinite ? $0 : sz(480) } ?? sz(480), height: nsView.wantedHeight)
+    }
+}
+
+/// Up and Down pick a colour, Space switches it, Tab goes on, Escape closes the panel.
+final class ProcessColourListView: NSView {
+    private(set) var rows: [ProcessColourRow] = []
+    private(set) var picked = 0
+    private var list: ProcessColourList?
+    private var generation: Int?
+    private var rowHeight: CGFloat { sz(24) }
+    var wantedHeight: CGFloat { rowHeight * CGFloat(ProcessRowKind.allCases.count) }
+
+    init() {
+        super.init(frame: .zero)
+        for kind in ProcessRowKind.allCases {
+            let row = ProcessColourRow(kind) { [weak self] in self?.list?.onToggle(kind) }
+            rows.append(row)
+            addSubview(row)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Row colours")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    func show(_ new: ProcessColourList) {
+        let restyled = generation != new.generation
+        (list, generation) = (new, new.generation)
+        let paints = restyled ? ProcessRowPaint.all() : nil
+        for row in rows { row.show(isOn: !new.off.contains(row.kind), paints?[row.kind]) }
+        if restyled {
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
+
+    /// After the shade has taken the keys.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            if let self { window?.makeFirstResponder(self) }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        for (n, row) in rows.enumerated() { row.frame = NSRect(x: 0, y: CGFloat(n) * rowHeight, width: bounds.width, height: rowHeight) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard window?.firstResponder === self else { return }
+        NSColor(Neon.textPrimary).setStroke()
+        let ring = NSBezierPath(roundedRect: NSRect(x: 1, y: CGFloat(picked) * rowHeight + 1, width: bounds.width - 2, height: rowHeight - 2),
+                                xRadius: sz(4), yRadius: sz(4))
+        ring.lineWidth = 1.5
+        ring.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+
+    override func keyDown(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch event.keyCode {
+        case 48 where held.isEmpty: window?.selectKeyView(following: self)
+        case 48 where held == .shift: window?.selectKeyView(preceding: self)
+        case 53: list?.onCancel()
+        case 49 where !event.isARepeat: if rows.indices.contains(picked) { list?.onToggle(rows[picked].kind) }
+        case 125: pick(picked + 1)
+        case 126: pick(picked - 1)
+        default: break
+        }
+    }
+
+    private func pick(_ place: Int) {
+        guard rows.indices.contains(place) else { return }
+        picked = place
+        needsDisplay = true
+        list?.onSay(rows[place].spoken)
+    }
+}
+
+final class ProcessColourRow: NSView {
+    let kind: ProcessRowKind
+    let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let meaning = NSTextField(labelWithString: "")
+    private(set) var paint: ProcessRowPaint?
+    private var isOn = true
+    private let onToggle: () -> Void
+
+    init(_ kind: ProcessRowKind, onToggle: @escaping () -> Void) {
+        self.kind = kind
+        self.onToggle = onToggle
+        super.init(frame: .zero)
+        tick.target = self
+        tick.action = #selector(press)
+        tick.refusesFirstResponder = true           // Space in the list switches the row
+        tick.setAccessibilityLabel("\(kind.name): \(kind.meaning)")
+        meaning.stringValue = kind.meaning
+        meaning.lineBreakMode = .byTruncatingTail
+        meaning.setAccessibilityElement(false)      // the tick says it
+        toolTip = kind.meaning
+        addSubview(tick)
+        addSubview(meaning)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    var spoken: String { "\(kind.name), \(isOn ? "on" : "off")" }
+
+    func show(isOn: Bool, _ paint: ProcessRowPaint?) {
+        self.isOn = isOn
+        tick.state = isOn ? .on : .off
+        guard let paint else { return }
+        self.paint = paint
+        meaning.font = .systemFont(ofSize: sz(12))
+        meaning.textColor = NSColor(Neon.textPrimary)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override var isFlipped: Bool { true }
+    private var swatch: NSRect { NSRect(x: sz(28), y: sz(2), width: sz(104), height: bounds.height - sz(4)) }
+
+    override func layout() {
+        super.layout()
+        let box = tick.intrinsicContentSize, text = meaning.intrinsicContentSize.height, left = swatch.maxX + sz(10)
+        tick.frame = NSRect(x: sz(6), y: ((bounds.height - box.height) / 2).rounded(), width: box.width, height: box.height)
+        meaning.frame = NSRect(x: left, y: ((bounds.height - text) / 2).rounded(), width: max(bounds.width - left - sz(6), 0), height: text)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let paint else { return }
+        paint.fill.setFill()
+        swatch.fill()
+        NSColor(Neon.stroke).setFill()
+        swatch.frame()
+        let text = NSAttributedString(string: kind.name, attributes: [.font: NSFont.systemFont(ofSize: sz(12)), .foregroundColor: paint.text])
+        text.draw(at: NSPoint(x: swatch.minX + sz(6), y: swatch.midY - text.size().height / 2))
+    }
+
+    /// The tick is the model's.
+    @objc private func press() {
+        tick.state = isOn ? .on : .off
+        onToggle()
+    }
+}

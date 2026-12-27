@@ -37,15 +37,21 @@ final class ProcessFeed: @unchecked Sendable {
                           keep: @escaping (ProcessInterval) -> Void = { _ in },
                           columns: [ProcessColumn] = ProcessColumn.usual, keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
                           sets: [ProcessColumnSet] = [], keepSets: @escaping ([ProcessColumnSet]) -> Void = { _ in },
+                          // #3091: a row about something else has no colours, so no ended row stays.
+                          coloursOff: Set<ProcessRowKind> = Set(ProcessRowKind.allCases),
+                          keepColours: @escaping (Set<ProcessRowKind>) -> Void = { _ in },
+                          highlighting: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) },
                           facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
         let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, signals: signals ?? none,
                                           interval: interval, keep: keep,
-                                          columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets, now: now,
+                                          columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets,
+                                          coloursOff: coloursOff, keepColours: keepColours, now: now,
                                           pause: { try await self.wait($0) },
-                                          resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)
+                                          resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending,
+                                          highlighting: highlighting)
         model.announce = { [weak self] in self?.said.append($0) }
         return model
     }

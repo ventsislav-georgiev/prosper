@@ -169,6 +169,8 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var architecture: ProcessArchitecture?     // nil: not known
     var box: ProcessFactBox?                                        // `facts`; nil: nothing asked yet
     public internal(set) var group: ProcessGroup?                   // #3089: nil: not asked for, or its group is not known
+    public internal(set) var isTraced = false                       // #3091: a debugger holds it
+    public internal(set) var isBackground: Bool?                    // #3091: macOS gave it the background role; nil: refused
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.
@@ -188,6 +190,7 @@ struct ProcessRecord: Sendable {
     var nice: Int32
     var shortName: String               // the kernel cuts it at 16 bytes
     var isTranslated = false            // by Rosetta
+    var isTraced = false                // by a debugger
 }
 
 /// Counters as rusage gives them. CPU time stays in mach ticks, as `ProcSampler.cpuRate` wants it.
@@ -217,12 +220,13 @@ struct ProcessSource: Sendable {
     var task: @Sendable (Int32) -> ProcessTaskNumbers? = { _ in nil }
     var files: @Sendable (Int32) -> Int? = { _ in nil }
     var isAppleSilicon = ProcessSource.liveIsAppleSilicon
+    var isBackground: @Sendable (Int32) -> Bool? = { _ in nil }
 
     static let live = ProcessSource(
         now: NetworkReader.monotonicSeconds, list: liveList,
         usage: { pid in newestUsage { liveUsage(pid, version: $0) } },
         path: livePath, userName: liveUserName,
-        task: liveTask, files: { countFiles($0) })
+        task: liveTask, files: { countFiles($0) }, isBackground: liveIsBackground)
 
     /// Version 6 of the numbers, or version 4 from a kernel that does not know 6 (EINVAL). A process that
     /// refuses (EPERM) or is gone (ESRCH) is not asked twice.
@@ -265,7 +269,8 @@ struct ProcessSource: Sendable {
             shortName: withUnsafeBytes(of: info.kp_proc.p_comm) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
             },
-            isTranslated: info.kp_proc.p_flag & P_TRANSLATED != 0)
+            isTranslated: info.kp_proc.p_flag & P_TRANSLATED != 0,
+            isTraced: info.kp_proc.p_flag & P_TRACED != 0)
     }
 
     /// The Mac, not this program: it may run in Rosetta itself.
@@ -304,6 +309,15 @@ struct ProcessSource: Sendable {
                                      program: UUID(uuid: info.ri_uuid),
                                      energy: isNewest && liveCountsEnergy ? info.ri_energy_nj : nil,
                                      fastTicks: isNewest && liveHasFastCores ? info.ri_user_ptime &+ info.ri_system_ptime : nil))
+    }
+
+    /// PRIO_DARWIN_ROLE, 6, and its value PRIO_DARWIN_ROLE_DARWIN_BG, also 6: xnu's bsd/sys/resource_private.h, not in the SDK.
+    /// 0.2 microseconds a call (#2996); refused for programs of other users. Pid 0 would mean this program itself.
+    @Sendable static func liveIsBackground(_ pid: Int32) -> Bool? {
+        guard pid > 0, let who = id_t(exactly: pid) else { return nil }
+        errno = 0
+        let role = getpriority(6, who)
+        return errno == 0 ? role == 6 : nil
     }
 
     @Sendable static func liveTask(_ pid: Int32) -> ProcessTaskNumbers? {
@@ -454,7 +468,8 @@ public struct ProcessTable: Sendable {
                 rates: now.rates, age: age >= 0 ? age : nil,
                 children: children.map { $0[record.id.pid] ?? 0 }, task: task, switchRate: now.switches?.rate,
                 openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files), program: now.programs,
-                architecture: source.isAppleSilicon ? (record.isTranslated ? .rosetta : .apple) : .intel))
+                architecture: source.isAppleSilicon ? (record.isTranslated ? .rosetta : .apple) : .intel,
+                isTraced: record.isTraced, isBackground: source.isBackground(record.id.pid)))
         }
         known = next
         return rows

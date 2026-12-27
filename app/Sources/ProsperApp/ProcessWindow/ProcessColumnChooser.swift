@@ -10,6 +10,7 @@ struct ProcessColumnLayer: View {
         switch choice.panel {
         case .chooser: ProcessColumnChooser(choice: choice)
         case .naming: ProcessSetNameCard(choice: choice)
+        case .colours: ProcessColourLegend(choice: choice)
         case nil: EmptyView()
         }
     }
@@ -21,16 +22,18 @@ struct ProcessBehindPanel: ViewModifier {
     func body(content: Content) -> some View { content.disabled(choice.panel != nil) }
 }
 
-private struct ProcessPanel<Content: View>: View {
+struct ProcessPanel<Content: View>: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let title: String
     let size: CGSize
     let close: () -> Void
+    /// Where Tab goes from the shade, which has the keys after a click beside the card.
+    let first: () -> NSView?
     @ViewBuilder let content: Content
 
     var body: some View {
         ZStack {
-            QuestionKeys(spoken: title, cancel: close, turn: {}, press: {})
+            QuestionKeys(spoken: title, cancel: close, turn: { if let view = first() { view.window?.makeFirstResponder(view) } }, press: {})
             VStack(alignment: .leading, spacing: sz(10)) {
                 Text(title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary).accessibilityAddTraits(.isHeader)
                 content
@@ -58,12 +61,17 @@ private extension View {
 struct ProcessSetNameCard: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var choice: ProcessColumnChoice
+    @State private var keys = ProcessChooserKeys()
 
     var body: some View {
-        ProcessPanel(title: "Save the Columns as a Set", size: CGSize(width: sz(400), height: 0), close: { choice.close() }) {
+        ProcessPanel(title: "Save the Columns as a Set", size: CGSize(width: sz(400), height: 0), close: { choice.close() },
+                     first: { [keys] in keys.field }) {
             ScaledTextField(placeholder: "Name of the set", text: Binding(get: { choice.name }, set: { choice.type($0) }),
                             onSubmit: { choice.save() }, fontSize: 12.5, plain: true, focusOnAppear: true, onCancel: { choice.close() },
-                            onMake: { $0.setAccessibilityLabel("Name of the set") })
+                            onMake: { [keys] in
+                                $0.setAccessibilityLabel("Name of the set")
+                                keys.field = $0
+                            })
                 .processField()
             if let note = choice.note {
                 Text(note).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
@@ -84,12 +92,16 @@ struct ProcessColumnChooser: View {
     @State private var keys = ProcessChooserKeys()
 
     var body: some View {
-        ProcessPanel(title: "Choose Columns", size: CGSize(width: sz(620), height: sz(480)), close: { choice.close() }) {
+        ProcessPanel(title: "Choose Columns", size: CGSize(width: sz(620), height: sz(480)), close: { choice.close() },
+                     first: { [keys] in keys.field }) {
             HStack(alignment: .top, spacing: sz(12)) {
                 VStack(spacing: sz(8)) {
                     ScaledTextField(placeholder: "Find a column", text: $choice.filter, fontSize: 12.5, plain: true, focusOnAppear: true,
                                     onCancel: { choice.close() }, onDown: { [keys] in keys.go(to: keys.all) },
-                                    onMake: { $0.setAccessibilityLabel("Find a column") })
+                                    onMake: { [keys] in
+                                        $0.setAccessibilityLabel("Find a column")
+                                        keys.field = $0
+                                    })
                         .processField()
                     ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
                                     generation: liveTheme.generation, onToggle: { choice.tick($0) }, onCancel: { choice.close() },
@@ -124,6 +136,8 @@ struct ProcessColumnChooser: View {
 @MainActor
 final class ProcessChooserKeys {
     weak var all: NSView?
+    /// #3091: the first field of the panel.
+    weak var field: NSView?
 
     func go(to view: NSView?) { view.map { _ = $0.window?.makeFirstResponder($0) } }
 }

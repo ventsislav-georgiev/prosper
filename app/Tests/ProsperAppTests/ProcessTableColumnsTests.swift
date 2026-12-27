@@ -468,12 +468,12 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         }
         let menu = try XCTUnwrap(header.onMenu?(2))
         XCTAssertEqual(menu.items.map(\.title), ["Hide CPU", ""] + ProcessColumnGroup.allCases.map(\.rawValue)
-            + ["", "Choose Columns\u{2026}", "Column Sets", "Usual Columns"])
+            + ["", "Choose Columns\u{2026}", "Column Sets", "Usual Columns", "", "Row Colours\u{2026}"])
         XCTAssertEqual(items(menu).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(items(menu).map(\.title)), Set(ProcessColumn.allCases.map(\.spec.name)), "every column once")
         XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "Memory", "Disk", "User"])
         XCTAssertEqual(items(menu).filter { !$0.isEnabled }.map(\.title), ["Name"])
-        XCTAssertEqual(menu.items.last?.isEnabled, false, "they are shown")
+        XCTAssertEqual(menu.items.first { $0.title == "Usual Columns" }?.isEnabled, false, "they are shown")
         press(items(menu).first { $0.title == "Nice value" })
         press(menu.items.first)
         XCTAssertEqual(ids(controller), ["name", "pid", "memory", "disk", "user", "nice"])
@@ -482,7 +482,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual(next.items.first?.title, "Hide Name")
         XCTAssertEqual(next.items.first?.isEnabled, false)
         XCTAssertEqual(header.onMenu?(-1)?.items.first?.title, "Process", "past the last column there is nothing to hide")
-        press(next.items.last)
+        press(next.items.first { $0.title == "Usual Columns" })
         XCTAssertEqual(model.columns, ProcessColumn.usual)
         let rect = header.headerRect(ofColumn: 3), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,

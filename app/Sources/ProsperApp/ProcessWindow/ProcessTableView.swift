@@ -20,6 +20,8 @@ struct ProcessTableView: NSViewRepresentable {
 struct ProcessTableLook {
     let generation: Int
     let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary)
+    /// #3091: the fill of a row and what stands on it.
+    let paints = ProcessRowPaint.all()
     let background = NSColor(Neon.card), raised = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
     let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
     let font = NSFont.systemFont(ofSize: sz(12)), digits = NSFont.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular)
@@ -27,6 +29,19 @@ struct ProcessTableLook {
     let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
     let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
     let rowHeight = sz(18), headerHeight = sz(24), totalHeight = sz(14), gap = sz(6), indent = sz(14), icon = sz(16)
+
+    func paint(_ kind: ProcessRowKind?) -> ProcessRowPaint? { kind.flatMap { paints[$0] } }
+
+    /// #3091: a row with a colour, and the ground of its held name: the fill and, selected, a mark at the left and an edge.
+    fileprivate func fill(_ paint: ProcessRowPaint, isSelected: Bool, in bounds: NSRect) {
+        paint.fill.setFill()
+        bounds.fill()
+        guard isSelected else { return }
+        let edge = max(sz(1.5), 1)
+        paint.text.setFill()
+        for part in [NSRect(x: 0, y: 0, width: sz(5), height: bounds.height), NSRect(x: 0, y: 0, width: bounds.width, height: edge),
+                     NSRect(x: 0, y: bounds.height - edge, width: bounds.width, height: edge)] { part.fill() }
+    }
 
     private static func slanted(_ font: NSFont) -> NSFont {
         NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: font.pointSize) ?? font
@@ -43,6 +58,7 @@ struct ProcessCellContent: Equatable {
     var branch = Branch.none
     var isDim = false                       // a parent that does not fit the search itself
     var icon: NSImage?                      // #3088: the name column only, set by the controller
+    var kind: ProcessRowKind?               // #3091: the colour of its row, set by the controller
 
     static let dash = "\u{2013}"
     static let ownUser = geteuid()
@@ -64,10 +80,10 @@ struct ProcessCellContent: Equatable {
     }
 
     /// What VoiceOver says for the whole row.
-    static func spoken(_ item: FlatRow) -> String {
+    static func spoken(_ item: FlatRow, _ kind: ProcessRowKind? = nil) -> String {
         let row = item.row
         return "\(row.shownName), PID \(row.id.pid), CPU \(ProcessColumn.cpu.spec.text(row) ?? "not known")"
-            + (item.fits ? "" : ", does not fit the search")
+            + (kind.map { ", \($0.word)" } ?? "") + (item.fits ? "" : ", does not fit the search")
     }
 }
 
@@ -147,6 +163,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         icons.onCome = { [weak self] in self?.fillIcons() }
         model.onScreen = { [weak self] in self?.onScreen() ?? [] }
         model.onChange = { [weak self] in self?.refresh() }
+        model.onColours = { [weak self] in self?.fillCells() }
         model.onColumns = { [weak self] in
             if self?.arrangeColumns() == true { self?.sizeColumns() }
         }
@@ -236,6 +253,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             for set in sets { add(set.name, to: gone) { $0.choice.remove(set) } }
         }
         add("Usual Columns", to: menu, isEnabled: shown != ProcessColumn.usual) { $0.show(ProcessColumn.usual) }
+        menu.addItem(.separator())
+        add("Row Colours\u{2026}", to: menu) { $0.choice.openColours() }
         return menu
     }
 
@@ -391,13 +410,21 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     private func tellSelection() { model.actions.select(selectedIDs) }
+    /// #3091: without the ones that have ended: what is done with a selection is not done with them.
     private var selectedIDs: [ProcessIdentity] {
-        table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0].id : nil }
+        table.selectedRowIndexes.compactMap { shown.indices.contains($0) && !isEnded($0) ? shown[$0].id : nil }
+    }
+    private func isEnded(_ place: Int) -> Bool { shown.indices.contains(place) && model.isEnded(shown[place].id) }
+
+    /// An ended row that is selected stays so for its second; by mouse, keys or Select All none is selected anew.
+    func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+        let now = tableView.selectedRowIndexes, allowed = proposed.filteredIndexSet { !isEnded($0) || now.contains($0) }
+        return allowed.isEmpty && !proposed.isEmpty ? now : allowed
     }
 
     /// The parent named on the card.
     private func pick(_ id: ProcessIdentity) {
-        guard let place = shown.firstIndex(where: { $0.id == id }) else { return }
+        guard let place = shown.firstIndex(where: { $0.id == id }), !isEnded(place) else { return }
         takeKeys(pick: false)
         table.selectRowIndexes([place], byExtendingSelection: false)
         table.scrollRowToVisible(place)
@@ -408,7 +435,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// A row that is not selected is selected first, as Finder does. The menu keeps its programs: a refresh while it is
     /// open moves rows, not what it is about.
     func menu(at place: Int) -> NSMenu? {
-        guard shown.indices.contains(place), !model.isAsking else { return nil }
+        guard shown.indices.contains(place), !isEnded(place), !model.isAsking else { return nil }
         if !table.selectedRowIndexes.contains(place) { table.selectRowIndexes([place], byExtendingSelection: false) }
         return Self.rowMenu(selectedIDs, model.actions)
     }
@@ -450,7 +477,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// From the search field into the table; `pick`: with nothing selected, select the first row that fits.
     private func takeKeys(pick: Bool) {
         table.window?.makeFirstResponder(table)
-        guard pick, table.selectedRow < 0, let first = shown.firstIndex(where: \.fits) else { return }
+        guard pick, table.selectedRow < 0, let first = shown.indices.first(where: { shown[$0].fits && !isEnded($0) }) else { return }
         table.selectRowIndexes([first], byExtendingSelection: false)
         table.scrollRowToVisible(first)
     }
@@ -480,7 +507,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.enumerateAvailableRowViews { view, place in
             guard self.shown.indices.contains(place) else { return }
             let item = self.shown[place]
-            (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item), self.look)
+            self.fill(view as? ProcessRowView, item)
             for (n, column) in columns.enumerated() {
                 guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
                 if cell.show(self.content(item, column), self.look) { self.changedCells += 1 }
@@ -490,8 +517,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     private func content(_ item: FlatRow, _ column: ProcessColumn) -> ProcessCellContent {
         var content = ProcessCellContent(item, column)
-        if column == .name { content.icon = icons.image(for: item.row.path) }
+        let kind = model.kind(of: item.id)
+        if item.fits { content.kind = kind }            // a parent that does not fit the search stays grey
+        if column == .name {
+            content.icon = icons.image(for: item.row.path)
+            content.note = ProcessNameTip.text(item.row, kind)
+        }
         return content
+    }
+
+    private func fill(_ view: ProcessRowView?, _ item: FlatRow) {
+        let kind = model.kind(of: item.id)
+        view?.show(ProcessCellContent.spoken(item, kind), look, item.fits ? kind : nil)
     }
 
     /// #3088: an icon has come: only the name cells are looked at, and only those with another icon are touched.
@@ -528,7 +565,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let id = NSUserInterfaceItemIdentifier("row")
         let view = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessRowView ?? ProcessRowView()
         view.identifier = id
-        view.show(ProcessCellContent.spoken(shown[row]), look)
+        fill(view, shown[row])
         return view
     }
 
@@ -538,7 +575,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// Letters typed find a row by its name; the system collects them, for every script.
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
-        guard tableColumn?.identifier.rawValue == ProcessColumn.name.rawValue, shown.indices.contains(row) else { return nil }
+        guard tableColumn?.identifier.rawValue == ProcessColumn.name.rawValue, shown.indices.contains(row), !isEnded(row) else { return nil }
         return shown[row].row.shownName
     }
 
@@ -556,13 +593,14 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let place = table.selectedRow
         guard shown.indices.contains(place) else { return false }
         let item = shown[place]
+        guard !isEnded(place) else { return false }
         if open {
             guard item.hasChildren, !item.isOpen else { return false }
             model.setOpen(item.id, true)
         } else if item.isOpen {
             model.setOpen(item.id, false)
         } else {
-            guard let parent = shown[..<place].lastIndex(where: { $0.depth < item.depth }) else { return false }
+            guard let parent = shown[..<place].lastIndex(where: { $0.depth < item.depth }), !isEnded(parent) else { return false }
             table.selectRowIndexes([parent], byExtendingSelection: false)
             table.scrollRowToVisible(parent)
         }
@@ -732,14 +770,22 @@ final class ProcessHeaderCell: NSTableHeaderCell {
 
 final class ProcessRowView: NSTableRowView {
     private var raised = NSColor.clear, mark = NSColor.clear
+    /// #3091
+    private(set) var kind: ProcessRowKind?
+    private var look: ProcessTableLook?
+    /// How often it was asked to be drawn again, for the test that no other row is.
+    private(set) var changes = 0
     private var generation: Int?
     private var spoken = ""
 
-    func show(_ spoken: String, _ look: ProcessTableLook) {
-        if generation != look.generation {
+    func show(_ spoken: String, _ look: ProcessTableLook, _ kind: ProcessRowKind? = nil) {
+        if generation != look.generation || self.kind != kind {
             generation = look.generation
             (raised, mark) = (look.raised, look.mark)
+            (self.kind, self.look) = (kind, look)
+            changes += 1
             needsDisplay = true
+            name?.ground?.needsDisplay = true
         }
         if self.spoken != spoken {
             self.spoken = spoken
@@ -747,7 +793,19 @@ final class ProcessRowView: NSTableRowView {
         }
     }
 
+    /// true: the row has a colour, and that is drawn.
+    fileprivate func fillRow(isSelected: Bool, in bounds: NSRect) -> Bool {
+        guard let look, let paint = look.paint(kind) else { return false }
+        look.fill(paint, isSelected: isSelected, in: bounds)
+        return true
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        if !fillRow(isSelected: false, in: bounds) { super.drawBackground(in: dirtyRect) }
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
+        guard !fillRow(isSelected: true, in: bounds) else { return }
         raised.setFill()
         bounds.fill()
         mark.setFill()
@@ -792,12 +850,14 @@ final class ProcessNameGround: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let look else { return }
-        let isSelected = (superview?.superview as? NSTableRowView)?.isSelected ?? false
-        (isSelected ? look.raised : look.background).withAlphaComponent(1).setFill()
-        bounds.fill()
-        if isSelected {
-            look.mark.setFill()
-            NSRect(x: 0, y: 0, width: sz(3), height: bounds.height).fill()
+        let row = superview?.superview as? NSTableRowView, isSelected = row?.isSelected ?? false
+        if (row as? ProcessRowView)?.fillRow(isSelected: isSelected, in: bounds) != true {
+            (isSelected ? look.raised : look.background).withAlphaComponent(1).setFill()
+            bounds.fill()
+            if isSelected {
+                look.mark.setFill()
+                NSRect(x: 0, y: 0, width: sz(3), height: bounds.height).fill()
+            }
         }
         look.line.setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
@@ -864,11 +924,12 @@ final class ProcessCell: NSView {
         guard new != old || restyled else { return false }
         content = new
         self.look = look
-        if restyled {
-            triangle?.contentTintColor = look.dim
-            icon?.contentTintColor = look.dim           // the general picture; an app keeps its colours
-            ground?.look = look
+        let recoloured = restyled || new.kind != old?.kind, paint = look.paint(new.kind)
+        if recoloured {
+            triangle?.contentTintColor = paint?.dim ?? look.dim
+            icon?.contentTintColor = paint?.dim ?? look.dim     // the general picture; an app keeps its colours
         }
+        if restyled { ground?.look = look }
         if let icon, icon.image !== new.icon { icon.image = new.icon }
         if restyled || new.isDim != old?.isDim {
             label.font = switch (column.spec.isText, new.isDim) {
@@ -881,11 +942,13 @@ final class ProcessCell: NSView {
         }
         if label.stringValue != new.text { label.stringValue = new.text }
         let isDim = new.isDim || new.hint != nil
-        if restyled || isDim != old.map({ $0.isDim || $0.hint != nil }) { label.textColor = isDim ? look.dim : look.text }
+        if recoloured || isDim != old.map({ $0.isDim || $0.hint != nil }) {
+            label.textColor = isDim ? paint?.dim ?? look.dim : paint?.text ?? look.text
+        }
         let help = new.hint ?? new.note
         if old.flatMap({ $0.hint ?? $0.note }) != help {
             label.toolTip = help
-            label.setAccessibilityHelp(help)
+            if column != .name { label.setAccessibilityHelp(help) }     // the row says what of it matters
         }
         if let triangle, new.branch != old?.branch || new.text != old?.text || restyled {
             let open = new.branch == .open

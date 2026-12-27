@@ -76,6 +76,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: double click a program (or press Return) to open a window of its own: who signed the file, its version
   and path, its arguments (hidden until you press Show), working folder, start time, parent, user and more. Every value
   can be selected and copied, and the window keeps the last values when the program ends. (#3122)
+- Process Inspector: rows have colours. You see at once what is yours, part of macOS, started by launchd or run as root,
+  and what is suspended, debugged or in the background. A program that starts is green for a second, one that ends stays
+  red for a second. View > Row Colours says what each colour means and switches it off. (#3091)
 
 ## v2.212.0
 

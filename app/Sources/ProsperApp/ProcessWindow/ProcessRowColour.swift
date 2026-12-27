@@ -1,0 +1,255 @@
+import AppKit
+import ProsperEngineKernel
+import StatsCore
+
+/// #3091: what the colour of a row says. The first one that is true and switched on wins, in this order.
+enum ProcessRowKind: String, CaseIterable, Sendable {
+    case new, ended, debugged, suspended, background, root, system, job, own
+
+    var name: String {
+        switch self {
+        case .new: "New"
+        case .ended: "Ended"
+        case .debugged: "Debugged"
+        case .suspended: "Suspended"
+        case .background: "Background"
+        case .root: "Root"
+        case .system: "macOS"
+        case .job: "Launchd job"
+        case .own: "Mine"
+        }
+    }
+
+    var meaning: String {
+        switch self {
+        case .new: "Has just started; shown for 1 second"
+        case .ended: "Has just ended; shown for 1 second"
+        case .debugged: "A debugger is attached to it"
+        case .suspended: "Stopped; it does not run until it is resumed"
+        case .background: "macOS runs it in the background, with low priority"
+        case .root: "Runs as root and is not part of macOS"
+        case .system: "Part of macOS, whoever runs it"
+        case .job: "Started by launchd and not an app you opened"
+        case .own: "Runs as you"
+        }
+    }
+
+    /// In what VoiceOver says for a row.
+    var word: String {
+        switch self {
+        case .system: "part of macOS"
+        case .job: "launchd job"
+        case .own: "yours"
+        default: rawValue
+        }
+    }
+
+    /// The light theme's fill, 0xRRGGBB.
+    var rgb: Int {
+        switch self {
+        case .new: 0x7FFF00
+        case .ended: 0xFF3C28
+        case .debugged: 0xCCBBFF
+        case .suspended: 0x777777
+        case .background: 0x00FF80
+        case .root: 0xFFAA00
+        case .system: 0xAACCFF
+        case .job: 0xCCFFFF
+        case .own: 0xFFFFAA
+        }
+    }
+
+    /// The dark theme's: how strong the same hue is, and how much of the brightness that the text allows it has. The kinds
+    /// that most rows have are the calm ones.
+    fileprivate var dark: (saturation: Double, share: Double) {
+        switch self {
+        case .new: (1, 0.95)
+        case .ended: (0.85, 0.95)
+        case .debugged: (0.5, 0.95)
+        case .suspended: (0, 0.75)
+        case .background: (1, 0.55)
+        case .root: (1, 0.8)
+        case .system: (0.6, 0.32)
+        case .job: (0.75, 0.5)
+        case .own: (0.7, 0.3)
+        }
+    }
+
+    static func first(_ traits: ProcessRowTraits, off: Set<ProcessRowKind>) -> ProcessRowKind? {
+        allCases.first { traits.contains(ProcessRowTraits($0)) && !off.contains($0) }
+    }
+
+    /// As it was stored: the ones that are switched off. What has another shape, or a name of a newer version, is passed over.
+    static func off(stored: Any?) -> Set<ProcessRowKind> {
+        Set((stored as? [Any] ?? []).compactMap { ($0 as? String).flatMap(ProcessRowKind.init(rawValue:)) })
+    }
+}
+
+/// All that is true of a process, for the switches: with a colour off the next one that is true counts.
+struct ProcessRowTraits: OptionSet, Sendable {
+    let rawValue: Int
+    init(rawValue: Int) { self.rawValue = rawValue }
+    init(_ kind: ProcessRowKind) { rawValue = 1 << (ProcessRowKind.allCases.firstIndex(of: kind) ?? 0) }
+
+    private static let debugged = Self(.debugged), suspended = Self(.suspended), background = Self(.background)
+    private static let root = Self(.root), system = Self(.system), job = Self(.job), own = Self(.own)
+
+    /// From the reading alone. A fact that is not known makes nothing true.
+    init(_ row: ProcessRow, ownUser: uid_t = ProcessCellContent.ownUser) {
+        var all: Self = []
+        if row.isTraced { all.insert(.debugged) }
+        if row.state == .stopped { all.insert(.suspended) }
+        if row.isBackground == true { all.insert(.background) }
+        if row.id.pid == 0 {
+            all.insert(.system)                         // the kernel has no file
+        } else if let path = row.path {
+            if Self.isOfMacOS(path) {
+                all.insert(.system)
+            } else if row.userID == 0 {
+                all.insert(.root)
+            }
+            if row.parentPID == 1, !Self.isApp(path) { all.insert(.job) }
+        }
+        if row.userID == ownUser { all.insert(.own) }
+        self = all
+    }
+
+    static func of(_ rows: [ProcessRow]) -> [ProcessIdentity: ProcessRowTraits] {
+        Dictionary(rows.lazy.map { ($0.id, ProcessRowTraits($0)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The places only macOS itself writes to. /usr/local and the data volume are the person's.
+    static func isOfMacOS(_ path: String) -> Bool {
+        if path.hasPrefix("/System/") { return !path.hasPrefix("/System/Volumes/Data/") }
+        if path.hasPrefix("/usr/") { return !path.hasPrefix("/usr/local/") }
+        return path.hasPrefix("/sbin/") || path.hasPrefix("/bin/") || path.hasPrefix("/Library/Apple/")
+    }
+
+    /// The main program of an app that stands in no other app: launchd starts those too, when the person opens them.
+    static func isApp(_ path: String) -> Bool {
+        guard let main = path.range(of: ".app/Contents/MacOS/"), path.range(of: ".app/")?.lowerBound == main.lowerBound else { return false }
+        return !path[main.upperBound...].contains("/")
+    }
+}
+
+/// #3091: the rows that have just come and the ones that have just ended. A round is one reading; its marks end together.
+struct ProcessRowMarks: Equatable, Sendable {
+    struct Ended: Equatable, Sendable {
+        let row: ProcessRow, round: Int         // with its last values
+    }
+    private(set) var new: [ProcessIdentity: Int] = [:]
+    private(set) var ended: [ProcessIdentity: Ended] = [:]
+
+    var isEmpty: Bool { new.isEmpty && ended.isEmpty }
+    var endedRows: [ProcessRow] { ended.values.map(\.row) }
+    var oldest: Int? { (Array(new.values) + ended.values.map(\.round)).min() }
+    func has(round: Int) -> Bool { new.values.contains(round) || ended.values.contains { $0.round == round } }
+
+    mutating func take(_ rows: [ProcessRow], after last: [ProcessRow], round: Int, off: Set<ProcessRowKind>) {
+        let there = Set(rows.lazy.map(\.id)), before = Set(last.lazy.map(\.id))
+        if !off.contains(.new) {
+            // One that the kernel left out of a single list is not new.
+            for id in there where !before.contains(id) && ended[id] == nil { new[id] = round }
+        }
+        new = new.filter { there.contains($0.key) }
+        ended = ended.filter { !there.contains($0.key) }
+        guard !off.contains(.ended) else { return }
+        for row in last where !there.contains(row.id) { ended[row.id] = Ended(row: row, round: round) }
+    }
+
+    mutating func expire(through round: Int) {
+        new = new.filter { $0.value > round }
+        ended = ended.filter { $0.value.round > round }
+    }
+
+    mutating func drop(_ off: Set<ProcessRowKind>) {
+        if off.contains(.new) { new = [:] }
+        if off.contains(.ended) { ended = [:] }
+    }
+}
+
+/// What a reading needs of the one before it. Without a gap (the first one, a pause, a covered window) it marks what changed.
+struct ProcessRowPast: Sendable {
+    var last: [ProcessRow] = []
+    var marks = ProcessRowMarks()
+    var isGap = true
+    var round = 0
+    var off: Set<ProcessRowKind> = []
+
+    func marks(for rows: [ProcessRow]) -> ProcessRowMarks {
+        guard !isGap else { return ProcessRowMarks() }
+        var marks = marks
+        marks.take(rows, after: last, round: round, off: off)
+        return marks
+    }
+}
+
+/// The fill of a row and what stands on it, for the theme that is on.
+struct ProcessRowPaint {
+    static let leastContrast = 4.5
+    let fill: NSColor, text: NSColor, dim: NSColor
+
+    @MainActor static func all() -> [ProcessRowKind: ProcessRowPaint] {
+        let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary), ground = NSColor(Neon.card)
+        let isDark = luminance(text) > luminance(ground)
+        return Dictionary(uniqueKeysWithValues: ProcessRowKind.allCases.map { kind in
+            let light = color(kind.rgb), fill = isDark ? darkened(light, kind.dark, under: text) : light
+            let shown = contrast(text, fill) >= leastContrast ? text
+                : contrast(.black, fill) >= contrast(.white, fill) ? NSColor.black : NSColor.white
+            return (kind, ProcessRowPaint(fill: fill, text: shown, dim: contrast(dim, fill) >= leastContrast ? dim : shown))
+        })
+    }
+
+    private static func color(_ rgb: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(rgb >> 16 & 0xFF) / 255, green: CGFloat(rgb >> 8 & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+    }
+
+    /// The same hue at the brightness that is `share` of the most the text allows.
+    private static func darkened(_ light: NSColor, _ dark: (saturation: Double, share: Double), under text: NSColor) -> NSColor {
+        let most = max((luminance(text) + 0.05) / (leastContrast + 0.1) - 0.05, 0.02), wanted = most * dark.share
+        func at(_ brightness: Double) -> NSColor {
+            // Through HSB of sRGB: NSColor's own hue initialiser is of another colour space.
+            let h = Double(light.hueComponent) * 6, s = dark.saturation, v = brightness
+            func part(_ n: Double) -> CGFloat {
+                let k = (n + h).truncatingRemainder(dividingBy: 6)
+                return CGFloat(v - v * s * max(0, min(k, 4 - k, 1)))
+            }
+            return NSColor(srgbRed: part(5), green: part(3), blue: part(1), alpha: 1)
+        }
+        var low = 0.0, high = 1.0
+        for _ in 0..<20 {
+            let middle = (low + high) / 2
+            if luminance(at(middle)) < wanted { low = middle } else { high = middle }
+        }
+        return at(low)
+    }
+
+    static func luminance(_ color: NSColor) -> Double {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        func linear(_ v: CGFloat) -> Double { v <= 0.03928 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+    }
+
+    static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+}
+
+/// #3091: the tooltip of the name. Texts of foreign programs are one line each; arguments are never shown.
+enum ProcessNameTip {
+    static func text(_ row: ProcessRow, _ kind: ProcessRowKind?) -> String {
+        func line(_ name: String, _ text: String) -> String { "\(name): \(ProcessText.shown(String(text.prefix(1_024))))" }
+        var lines: [String] = []
+        if let path = row.path { lines.append(line("Path", path)) }
+        lines.append(line("User", row.user ?? "\(row.userID)"))
+        if let kind { lines.append(line(kind.name, kind.meaning)) }
+        if let app = row.facts.responsible.value, app.pid != row.id.pid {
+            lines.append(line("Responsible app", app.name.map { "\($0) (\(app.pid))" } ?? "PID \(app.pid)"))
+        }
+        if let bundle = row.facts.bundle.value, let name = bundle.name {
+            lines.append(line("Bundle", ([name] + [bundle.version, bundle.identifier.map { "(\($0))" }].compactMap { $0 }).joined(separator: " ")))
+        }
+        return lines.joined(separator: "\n")
+    }
+}
