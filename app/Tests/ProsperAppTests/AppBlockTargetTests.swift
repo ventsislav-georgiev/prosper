@@ -21,7 +21,8 @@ final class AppBlockTargetTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ObjectiveC"],
             "ProsperAppStage": ["Darwin", "Foundation", "ProsperAppStageCore"],
-            "ProsperAppBlock": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
+            // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
+            "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) {

@@ -1,0 +1,30 @@
+{
+  "entry": 3063,
+  "filter": "AppBlockReaderTests",
+  "mutants": [
+    {"name": "m1_an_element_is_visited_again", "file": "app/Sources/ProsperAppBlock/AppWalk.swift",
+     "old": "elements.filter { known.insert($0).inserted }", "new": "elements.filter { known.insert($0).inserted || true }",
+     "expect": "killed", "filter": "AppBlockReaderTests/testATreeThatContainsItselfIsReadOnce", "note": "ends at 5,000 elements, so it does not hang"},
+    {"name": "m2_a_hanging_question_is_skipped", "file": "app/Sources/ProsperAppBlock/AppWalk.swift",
+     "old": "            case .unresponsive: throw .unresponsive\n", "new": "            case .unresponsive: return nil\n",
+     "expect": "killed", "filter": "AppBlockReaderTests/testAHangingProgramCostsOneLimit", "note": "a made-up clock, no real wait"},
+    {"name": "m3_only_the_role_makes_a_password_field", "file": "app/Sources/ProsperAppBlock/AppTree.swift",
+     "old": "!isKindKnown || role == Self.secret || subrole == Self.secret", "new": "!isKindKnown || role == Self.secret",
+     "expect": "killed", "filter": "AppBlockReaderTests/testAPasswordFieldIsNeverAskedForItsValue", "note": "made-up fields only"},
+    {"name": "m4_an_unknown_place_is_enough", "file": "app/Sources/ProsperAppBlock/AppNode.swift",
+     "old": "isComplete && !places.contains(.unknown)", "new": "isComplete",
+     "expect": "killed", "filter": "AppBlockReaderTests/testThePlacesOfPasswordFields", "note": "the picture would show it"},
+    {"name": "m5_the_window_of_a_ref_is_not_checked", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
+     "old": "guard facts.role == entry.role, try isIn(entry, last.window),", "new": "guard facts.role == entry.role,",
+     "expect": "killed", "filter": "AppBlockReaderTests/testARefIsGoodOnlyWithTheSameRoleInTheSameWindow", "note": "an element moved to another window"},
+    {"name": "m6_the_role_of_a_ref_is_not_checked", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
+     "old": "guard facts.role == entry.role, try", "new": "guard try",
+     "expect": "killed", "filter": "AppBlockReaderTests/testARefIsGoodOnlyWithTheSameRoleInTheSameWindow", "note": "a button that became a link"},
+    {"name": "m7_the_size_has_no_limit", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
+     "old": "guard room >= 0 else { break }", "new": "guard room >= Int.min else { break }",
+     "expect": "killed", "filter": "AppBlockReaderTests/testTheAnswerIsValidJSONOfAtMost64KB", "note": "all 1,501 nodes"},
+    {"name": "m8_any_program_is_woken", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
+     "old": "if under == nil, isElectron, waking", "new": "if under == nil, waking",
+     "expect": "killed", "filter": "AppBlockReaderTests/testOnlyANearlyEmptyElectronProgramIsWoken", "note": "made-up program only"}
+  ]
+}

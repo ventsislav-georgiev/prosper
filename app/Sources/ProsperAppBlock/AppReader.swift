@@ -1,0 +1,262 @@
+import CoreGraphics
+import Dispatch
+import Foundation
+
+/// #3063: reads the windows of one program for an agent: what they show, where an element of the last snapshot is now, and what a
+/// picture must cover. One reader per block. It changes nothing in the program but AXManualAccessibility of an Electron one.
+/// A question can wait a second, so all of them run on a queue of the reader's own, neither the main thread nor Swift's shared
+/// ones. Nothing of the program is logged, stands in an error or goes to a file. Nothing in Prosper uses it yet.
+package actor AppReader<Tree: AppTree> {
+    package typealias Element = Tree.Element
+
+    /// Where an element of a snapshot is.
+    package struct Spot: Equatable, Sendable {
+        package var element: Element, window: Element
+        /// In points, from the upper left corner of the window; nil when it cannot be told.
+        package var box: CGRect?
+        package var isDisabled: Bool
+    }
+
+    private enum Waking { case untried, set, no }
+
+    private let queue = DispatchSerialQueue(label: "eu.illegible.prosper.app-reader")
+    package nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private let tree: Tree, limits: AppReadLimits, isElectron: Bool
+    private let now: @Sendable () -> ContinuousClock.Instant, pause: @Sendable (Duration) async -> Void
+    private var waking = Waking.untried, isClosed = false
+    /// The numbers of the windows, as an agent names them. A window keeps its number while it is there.
+    private var numbers: [Element: Int] = [:], lastNumber = 0
+    /// Goes up when the refs are over: a snapshot from before gives none.
+    private var life = 0
+    /// The last snapshot, whose refs are good.
+    package private(set) var last: AppRead<Element>?
+
+    package init(_ tree: Tree, isElectron: Bool, limits: AppReadLimits = AppReadLimits(), now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+                 pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        (self.tree, self.isElectron, self.limits, self.now, self.pause) = (tree, isElectron, limits, now, pause)
+    }
+
+    // MARK: windows
+
+    package static var mostWindows: Int { 20 }
+
+    package func windows() throws(AppReadFailure) -> AppWindows {
+        try check()
+        let end = now() + limits.time
+        guard let all = try ask({ () throws(AppAskFailure) in try tree.list(.windows, of: tree.program, from: 0, limit: 200) }) else { return AppWindows(windows: [], more: 0) }
+        let focused = try ask { () throws(AppAskFailure) in try tree.link(.focusedWindow, of: tree.program) }
+        var found: [(Element, AppFacts)] = [], more = all.total - all.elements.count
+        for window in all.elements {
+            guard found.count < Self.mostWindows, now() < end else { more += 1; continue }
+            guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { continue }
+            found.append((window, facts))
+            // A sheet is among the children of its window.
+            for child in try ask({ () throws(AppAskFailure) in try tree.list(.children, of: window, from: 0, limit: 200) })?.elements ?? [] where now() < end {
+                guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: child) }), facts.role == "AXSheet" else { continue }
+                if found.count < Self.mostWindows { found.append((child, facts)) } else { more += 1 }
+            }
+        }
+        try check()
+        let present = Set(found.map(\.0)).union(all.elements)
+        numbers = numbers.filter { present.contains($0.key) || $0.key == last?.window }
+        return AppWindows(windows: found.map { window, facts in
+            let size = facts.box.flatMap { AppBox($0) }
+            return AppWindow(window: number(of: window), role: facts.role == "AXSheet" ? "sheet" : facts.subrole?.hasSuffix("Dialog") == true ? "dialog" : "window",
+                             title: AppText.field(facts.title) ?? "", width: size?.width, height: size?.height, focused: window == focused ? true : nil)
+        }, more: more)
+    }
+
+    private func number(of window: Element) -> Int {
+        if let number = numbers[window] { return number }
+        lastNumber += 1
+        numbers[window] = lastNumber
+        return lastNumber
+    }
+
+    /// `window`: a number of `windows`; without one the window that has the focus in the program, or its main or first one.
+    private func window(_ number: Int?) throws(AppReadFailure) -> Element {
+        if let number {
+            guard let window = numbers.first(where: { $0.value == number })?.key else { throw .noWindow }
+            return window
+        }
+        for link in [AppLink.focusedWindow, .mainWindow] {
+            if let window = try ask({ () throws(AppAskFailure) in try tree.link(link, of: tree.program) }) { return window }
+        }
+        guard let first = try ask({ () throws(AppAskFailure) in try tree.list(.windows, of: tree.program, from: 0, limit: 1) })?.elements.first else { throw .noWindow }
+        return first
+    }
+
+    // MARK: snapshot
+
+    /// `under`: a ref of the last snapshot, whose window is taken then. `find`: only what has this text in its label, text or value.
+    /// The refs of the one before are over once this one is there; when it fails they stay.
+    package func snapshot(window number: Int? = nil, max: Int = 500, under: String? = nil, find: String? = nil) async throws(AppReadFailure) -> AppSnapshot {
+        try check()
+        let life = life, root: Element, home: Element, window: Element
+        if let under {
+            let (entry, spot) = try resolve(under)
+            (root, home, window) = (entry.element, entry.home, spot.window)
+        } else {
+            window = try self.window(number)
+            (root, home) = (window, window)
+        }
+        let most = Swift.min(Swift.max(max, 1), 2_000), aim = AppWalk<Tree>.Aim.nodes(max: most, find: find)
+        var title = "", walk = try look(aim, root, home, window, &title)
+        if under == nil, isElectron, waking == .untried, walk.walked <= limits.few, walk.left.stopped == nil {
+            walk = try await wake(walk) { () throws(AppReadFailure) in try self.look(aim, root, home, window, &title) }
+        }
+        try check()
+        guard life == self.life else { throw .ended }
+        return tell(walk, window, title, under: under == nil ? nil : root, find: find)
+    }
+
+    private func look(_ aim: AppWalk<Tree>.Aim, _ root: Element, _ home: Element, _ window: Element, _ title: inout String) throws(AppReadFailure) -> AppWalk<Tree> {
+        guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { throw .noWindow }
+        title = AppText.field(facts.title) ?? ""
+        var walk = AppWalk(tree, limits, aim, frame: facts.box, now: now)
+        try walk.run(from: root, home: home)
+        return walk
+    }
+
+    /// Cuts the nodes at the end so that the whole is at most `limits.bytes` as JSON, and gives the rest their refs.
+    private func tell(_ walk: AppWalk<Tree>, _ window: Element, _ title: String, under: Element?, find: String?) -> AppSnapshot {
+        let number = AppCount.next(), encoder = JSONEncoder()
+        var out = AppSnapshot(snapshot: number, window: self.number(of: window), title: title, nodes: [], truncated: false, left: walk.left)
+        // 256: for the counts, which can still get longer.
+        var room = limits.bytes - 256 - ((try? encoder.encode(out).count) ?? limits.bytes)
+        for (i, var node) in walk.nodes.enumerated() {
+            if !walk.entries[i].isSecret { node.ref = "s\(number):e\(i + 1)" }
+            room -= ((try? encoder.encode(node).count) ?? limits.bytes) + 1
+            guard room >= 0 else { break }
+            out.nodes.append(node)
+        }
+        out.left.nodes += walk.nodes.count - out.nodes.count
+        let left = out.left
+        out.truncated = left.nodes > 0 || left.elements > 0 || left.unread > 0 || left.stopped != nil
+        last = AppRead(number: number, window: window, under: under, find: find, nodes: out.nodes, entries: Array(walk.entries.prefix(out.nodes.count)), isCut: out.truncated)
+        return out
+    }
+
+    // MARK: refs
+
+    /// Looks whether the element still answers, with the same role and in the same window, and where it is.
+    package func locate(_ ref: String) throws(AppReadFailure) -> Spot {
+        try check()
+        return try resolve(ref).spot
+    }
+
+    private func resolve(_ ref: String) throws(AppReadFailure) -> (entry: AppEntry<Element>, spot: Spot) {
+        guard let last, let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), Int(parts.1) == last.number,
+              let i = Int(parts.2), i > 0, i <= last.entries.count else { throw .stale }
+        let entry = last.entries[i - 1]
+        if entry.isSecret { throw .secret }
+        guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: entry.element) }) else { throw .replaced }
+        if facts.isSecret { throw .secret }
+        guard facts.role == entry.role, try isIn(entry, last.window),
+              let frame = try ask({ () throws(AppAskFailure) in try tree.facts(of: last.window) }) else { throw .replaced }
+        var box: CGRect?
+        if let place = facts.box, let origin = frame.box, AppBox.isPlace(place), AppBox.isPlace(origin) { box = place.offsetBy(dx: -origin.minX, dy: -origin.minY) }
+        return (entry, Spot(element: entry.element, window: last.window, box: box, isDisabled: facts.enabled == false))
+    }
+
+    /// An element in a sheet may name the sheet or the window under it, so both are right. One that names none is followed up.
+    private func isIn(_ entry: AppEntry<Element>, _ window: Element) throws(AppReadFailure) -> Bool {
+        let homes: Set = [entry.home, window], end = now() + limits.time
+        if homes.contains(entry.element) { return true }
+        if let named = try ask({ () throws(AppAskFailure) in try tree.link(.window, of: entry.element) }) { return homes.contains(named) }
+        var at = entry.element
+        for _ in 0..<200 where now() < end {
+            guard let above = try ask({ () throws(AppAskFailure) in try tree.link(.parent, of: at) }) else { return false }
+            if homes.contains(above) { return true }
+            at = above
+        }
+        return false
+    }
+
+    /// The refs so far are over, as when the person takes the block.
+    package func forget() {
+        last = nil
+        life += 1
+    }
+
+    // MARK: covers
+
+    /// All places in the window that a picture must cover, from a look of its own that asks no value of anything. The window's own
+    /// place is read before and after: when it moved meanwhile, no place is certain.
+    package func secrets(window number: Int? = nil) throws(AppReadFailure) -> AppSecrets {
+        try check()
+        let window = try self.window(number)
+        guard let before = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { throw .noWindow }
+        var walk = AppWalk(tree, limits, .secrets, frame: before.box, now: now)
+        try walk.run(from: window, home: window)
+        let after = try ask { () throws(AppAskFailure) in try tree.facts(of: window) }
+        try check()
+        var out = walk.secrets
+        if after == nil || after?.box != before.box { out.isComplete = false }
+        return out
+    }
+
+    // MARK: Electron
+
+    /// Chromium inside the bundle builds its elements only when asked.
+    package nonisolated static func hasElectron(_ bundle: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        let path = bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
+    }
+
+    /// Asks once and looks until there are more than a few elements and two looks in a row find as many.
+    private func wake(_ first: AppWalk<Tree>, _ look: () throws(AppReadFailure) -> AppWalk<Tree>) async throws(AppReadFailure) -> AppWalk<Tree> {
+        waking = .set   // before the question: one without an answer may have been heard
+        let tree = tree
+        _ = try ask { () throws(AppAskFailure) in try tree.setManualAccessibility(true) }
+        let end = now() + limits.waking
+        var walk = first
+        while now() < end {
+            await pause(.milliseconds(250))
+            if Task.isCancelled { throw .cancelled }
+            try check()
+            let before = walk.walked
+            walk = try look()
+            if walk.walked > limits.few, walk.walked == before { break }
+        }
+        return walk
+    }
+
+    /// The end of the block. False: AXManualAccessibility was set here and the program did not say that it is off again.
+    @discardableResult package func close() -> Bool {
+        forget()
+        isClosed = true
+        numbers = [:]
+        guard waking == .set, tree.isRunning() else { return true }
+        waking = .no
+        return (try? tree.setManualAccessibility(false)) == true
+    }
+
+    // MARK: -
+
+    private func check() throws(AppReadFailure) {
+        if isClosed || !tree.isRunning() { throw .ended }
+    }
+
+    /// nil: the element is gone or this question failed.
+    private func ask<T>(_ question: () throws(AppAskFailure) -> T?) throws(AppReadFailure) -> T? {
+        do { return try question() } catch {
+            switch error {
+            case .unresponsive: throw .unresponsive
+            case .denied: throw .denied
+            case .gone, .unread:
+                if !tree.isRunning() { throw .ended }
+                return nil
+            }
+        }
+    }
+}
+
+/// One count for all blocks, so that a ref of another one is never taken for one of this.
+enum AppCount {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var count = 0
+    static func next() -> Int { lock.withLock { count += 1; return count } }
+}
