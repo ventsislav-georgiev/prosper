@@ -71,7 +71,9 @@ final class StageWindowsTests: XCTestCase {
         rig.open()
         for n in 1...3 {
             rig.until("inside before jump \(n)") { rig.rect(1000) == Rig.inside }
-            usleep(100_000)   // seen inside, also by the slow look
+            let listed = rig.runner.listed
+            usleep(100_000)   // the slow look too
+            rig.until("seen inside before jump \(n)") { rig.runner.listed > listed }   // or two jumps count as one
             rig.runner.change(tell: n == 1 ? 100 : nil) { $0.windows = [self.listed(1000, StageFakeRunner.first)] }   // once by the notice, then by the look alone
         }
         rig.heard("it stays") { if case .windows(_, 1, 1) = $0 { true } else { false } }

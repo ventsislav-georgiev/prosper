@@ -107,7 +107,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
-    private var slow: [Int32: StageMoves] = [:], questions = 0
+    private var slow: [Int32: StageMoves] = [:], questions = 0, lists = 0
     private var focusAsked: [Int32] = [], focusForgotten: [Int32] = [], unanswered: [@Sendable (StageSeen) -> Void] = []
 
     package init(_ state: State = State()) { self.state = state }
@@ -116,6 +116,8 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     package var log: [String] { lock.withLock { calls } }
     package func asked(_ word: String) -> [String] { log.filter { $0.hasPrefix(word) } }
     package var now: State { lock.withLock { state } }
+    /// So often the window list was asked for.
+    package var listed: Int { lock.withLock { lists } }
     package var watched: Set<Int32> { lock.withLock { Set(watching.keys) } }
 
     /// Changes the world; with `tell` the notice for this program comes.
@@ -145,7 +147,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         if let answer { done(answer) }
     }
     package func started(_ pid: Int32) -> UInt64? { lock.withLock { state.processes[pid] } }
-    package func windows() -> [StageListed] { lock.withLock { state.windows } }
+    package func windows() -> [StageListed] { lock.withLock { lists += 1; return state.windows } }
     package func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
         let slow = lock.withLock { () -> StageMoves? in
             calls.append("move \(window)" + (resized ? " resized" : ""))

@@ -137,12 +137,13 @@ final class XrayFieldBoxTests: XCTestCase {
 
     /// The five as they were, macOS's own bordered field: its line and 8 points (measured at the parent on macOS 27: 18, 20, 23
     /// and 30 at the four text sizes), its text 4 points in. Another macOS may draw its own bordered field otherwise, so
-    /// that field itself is held to these numbers on macOS 27 alone.
+    /// that field itself is held to these numbers on macOS 27 alone. The line comes from the font, not from a plain field:
+    /// once in CI such a field, measured before any layout, was 12 high at text size 1 (the height at 0.8) and not 15.
     func before(_ placeholder: String) throws -> (height: CGFloat, text: CGFloat) {
-        let field = TextField(placeholder, text: .constant("")).font(Neon.font(XrayText.row))
-        let old: (height: CGFloat, text: CGFloat) = (fitting(field.textFieldStyle(.plain).frame(width: 300)).height + 8, 4)
+        let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: XrayText.row * ThemeRuntime.scale))
+        let old: (height: CGFloat, text: CGFloat) = (line + 8, 4)
         if #available(macOS 27, *) {
-            let stock = try measure(field.textFieldStyle(.roundedBorder))
+            let stock = try measure(TextField(placeholder, text: .constant("")).font(Neon.font(XrayText.row)).textFieldStyle(.roundedBorder))
             XCTAssertEqual(stock.height, old.height, accuracy: 0.1, "control: macOS's own")
             XCTAssertEqual(stock.text, old.text, accuracy: 0.1, "control: macOS's own")
         }
