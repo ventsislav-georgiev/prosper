@@ -1,4 +1,5 @@
 import AppKit
+import ProsperBlockCore
 import ProsperControl
 import WebKit
 
@@ -203,8 +204,8 @@ extension WebBlockHost {
         let owner = try own(registry, args), id = owner.id
         if owner.taking.isOn { throw Self.personHas }
         if owner.moving != nil { throw Self.personOpens }
-        if let run = owner.running, !run.isReload, !run.isWait { throw Self.busy("another command runs on this block") }
-        if blocks.input(for: id)?.isBusy == true { throw Self.busy("the person uses the page") }
+        if let run = owner.running, !run.isReload, !run.isWait { throw ControlError.busy("another command runs on this block") }
+        if blocks.input(for: id)?.isBusy == true { throw ControlError.busy("the person uses the page") }
         blocks.makeWay(id)   // an older reload answers now, and the view stays
         let (url, isShown) = reloads(owner)
         // No Undo: that of the open which made the block is not for one made again.
@@ -222,11 +223,11 @@ extension WebBlockHost {
         (owner.strict, owner.asked, owner.address) = (strict, url, WebAddress.origin(URL(string: url)))
         let run = WebRun()
         (run.isOpen, run.isReload) = (true, reload != nil)
-        owner.running?.stop()
+        owner.runs.cancel()
         owner.running = run
-        defer { owner.ends(run) }
+        defer { owner.runs.end(run) }
         let state = await blocks.open(owner.id, url, strict: strict, again: reload?.isShown == true, within: reload?.limit) ?? .loaded
-        guard owner.running === run else { throw Self.gone("the block was closed, or opened again") }
+        guard owner.running === run else { throw ControlError.gone("the block was closed, or opened again") }
 
         let now = blocks.state(of: owner.id), address = now?.address ?? owner.address
         var reply: [String: ControlJSON] = ["block": .string(owner.id), "address": .string(address), "title": .string(owner.taking.isOn ? "" : now?.title ?? "")]
@@ -298,7 +299,7 @@ extension WebBlockHost {
     private func close(_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON {
         let owner = try own(registry, args)
         if owner.taking.isOn { throw Self.personHas }
-        if let run = owner.running, !run.isWait { throw Self.busy("another command runs on this block") }
+        if let run = owner.running, !run.isWait { throw ControlError.busy("another command runs on this block") }
         if owner.moving != nil { throw Self.personOpens }
         end(owner.id)
         return .object(["closed": .bool(true)])
@@ -315,8 +316,8 @@ extension WebBlockHost {
         for owner in id.map({ [owners[$0]].compactMap(\.self) }) ?? Array(owners.values) {
             if owner.isHidden { closedHidden.insert(owner.id) }
             owners[owner.id] = nil
-            owner.running?.stop()
-            (owner.running, owner.moving) = (nil, nil)
+            owner.runs.cancel()
+            owner.moving = nil
             pictures.drop(owner.id)
         }
     }
@@ -341,7 +342,7 @@ extension WebBlockHost {
     private func picked(_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON {
         let none = "your session has no such pick: ask the person to pick it again"
         let owner = try own(registry, args, or: none)
-        guard let pick = owner.picks.first(where: { $0.id == args.string("pick") }) else { throw Self.gone(none) }
+        guard let pick = owner.picks.first(where: { $0.id == args.string("pick") }) else { throw ControlError.gone(none) }
         return pick.answer
     }
 
@@ -363,7 +364,7 @@ extension WebBlockHost {
                      or none: String = "your session has no such web block: web.list names those it has, web.open makes one") throws -> WebOwner {
         let session = try session(registry)
         guard let owner = owners[args.string("block") ?? ""], !owner.isHidden, owner.session == session else {
-            throw Self.gone(none)
+            throw ControlError.gone(none)
         }
         return owner
     }
@@ -375,45 +376,31 @@ extension WebBlockHost {
         let owner = try own(registry, args)
         if owner.taking.isOn { throw Self.personHas }
         if owner.moving != nil, blocks.state(of: owner.id) == nil { throw Self.personOpens }
-        if owner.running != nil { throw Self.busy("another command runs on this block") }
+        if owner.running != nil { throw ControlError.busy("another command runs on this block") }
         let view = try pageView(of: owner)
         let run = WebRun(), page = WebPage(owner: owner, run: run, view: view, reader: owner.reader(of: view), given: owner.taking.given)
         run.isWait = isWait
         view.guardian.block?.refusedWindow = nil
-        return try await runs(run, of: owner) { try await steps(page) }
+        return try await owner.runs.run(run) { try await steps(page) }
     }
 
     /// The view of a block that has a page.
     func pageView(of owner: WebOwner) throws -> WebBlockView {
         guard let state = blocks.state(of: owner.id), let view = blocks.view(for: owner.id) as? WebBlockView else {
-            throw Self.gone("the block has no page, its last one did not load: use web.open with this block")
+            throw ControlError.gone("the block has no page, its last one did not load: use web.open with this block")
         }
-        if state.isCrashed { throw Self.gone("the page crashed: use web.open with this block") }
+        if state.isCrashed { throw ControlError.gone("the page crashed: use web.open with this block") }
         return view
-    }
-
-    /// `run` is the one command of the block until `steps` end.
-    func runs(_ run: WebRun, of owner: WebOwner, _ steps: @escaping @MainActor () async throws -> ControlJSON) async throws -> ControlJSON {
-        owner.running = run
-        defer { owner.ends(run) }
-        let work = Task { try await steps() }
-        run.stop = { work.cancel() }
-        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
     /// After every wait of a command: is it still the one that runs, on the same page view?
     func check(_ page: WebPage) throws {
         try checkRun(page)
-        if blocks.state(of: page.owner.id)?.isCrashed == true { throw Self.gone("the page crashed: use web.open with this block") }
-        guard blocks.view(for: page.owner.id) === page.view else { throw Self.gone("the block was closed") }
+        if blocks.state(of: page.owner.id)?.isCrashed == true { throw ControlError.gone("the page crashed: use web.open with this block") }
+        guard blocks.view(for: page.owner.id) === page.view else { throw ControlError.gone("the block was closed") }
     }
 
-    func checkRun(_ page: WebPage) throws { try checkRun(page.run, of: page.owner) }
-
-    func checkRun(_ run: WebRun, of owner: WebOwner) throws {
-        guard owner.running === run else { throw Self.gone("the block was closed, or opened again") }
-        if Task.isCancelled { throw Self.gone("the caller went away") }
-    }
+    func checkRun(_ page: WebPage) throws { try page.owner.runs.check(page.run) }
 
     /// #2950: the person took the page over since the command began, and has it or gave it back.
     func isTaken(_ page: WebPage) -> Bool { page.owner.taking.isOn || page.owner.taking.given != page.given }
@@ -426,9 +413,7 @@ extension WebBlockHost {
 
     static let takenWords = "the person has the page and will give it back"
     static var personHas: ControlError { ControlError("\(takenWords); nothing was sent, and trying again does not help before they do", code: "busy") }
-    static var personOpens: ControlError { busy("the person opens a page in this block") }
-    static func busy(_ why: String) -> ControlError { ControlError("\(why); nothing was sent, try again in a few seconds", code: "busy") }
-    static func gone(_ why: String) -> ControlError { ControlError(why, code: "gone") }
+    static var personOpens: ControlError { ControlError.busy("the person opens a page in this block") }
 }
 
 /// One block of a session, from its first open to its close.
@@ -442,7 +427,8 @@ extension WebBlockHost {
     var strict = false
     /// Goes up when an open makes the block again after a failed load. `isUnrecorded`: this one is not in the change log yet.
     var life = 0, isUnrecorded = false
-    var running: WebRun?
+    let runs = BlockRuns<WebRun>()
+    var running: WebRun? { get { runs.present } set { runs.present = newValue } }
     /// #2836: the person opened it. Until it is shared it is not there for an agent.
     let isPersons: Bool
     var isShared = false
@@ -456,7 +442,7 @@ extension WebBlockHost {
     /// #2878: what the person asked about, the newest last. Nowhere but here.
     private(set) var picks: [WebPick] = []
     /// #2950: whether the person has the page.
-    let taking = WebTaking()
+    let taking = BlockTaking()
     /// #2968: what its page wrote to the console.
     let console = WebConsole()
     /// #2840: what an agent points at on the page. Its element stays known to the reader as long as this is here.
@@ -467,8 +453,6 @@ extension WebBlockHost {
     private var earlier: Set<String> = [], spent: Set<String> = []
 
     init(id: String, session: String, isPersons: Bool = false) { (self.id, self.session, self.isPersons) = (id, session, isPersons) }
-
-    func ends(_ run: WebRun) { if running === run { running = nil } }
 
     /// Two asks can wait in a busy session, so a new pick does not end the one before; the 9th ends the 1st.
     func offers(_ pick: WebPick) {
@@ -519,7 +503,6 @@ extension WebBlockHost {
 
 /// One command that runs.
 @MainActor final class WebRun {
-    var stop: () -> Void = {}
     /// A web.open or a web.reload, not a command on the page. `isReload`: the latter.
     var isOpen = false, isReload = false
     /// #2795: a web.wait, which gives way to a web.reload and a web.close too.
@@ -533,14 +516,7 @@ extension WebBlockHost {
 /// What a command works on.
 @MainActor struct WebPage {
     let owner: WebOwner, run: WebRun, view: WebBlockView, reader: WebReader
-    /// WebTaking.given when the command began.
+    /// BlockTaking.given when the command began.
     let given: Int
     var input: WebInput { view.input }
-}
-
-/// The registry has checked the types.
-extension [String: ControlJSON] {
-    func string(_ key: String) -> String? { if case .string(let s)? = self[key] { s } else { nil } }
-    func bool(_ key: String) -> Bool? { if case .bool(let b)? = self[key] { b } else { nil } }
-    func number(_ key: String) -> Double? { if case .number(let n)? = self[key] { n } else { nil } }
 }

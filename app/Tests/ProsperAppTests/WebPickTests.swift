@@ -3,6 +3,7 @@ import ProsperControl
 import ProsperEngineKernel
 import WebKit
 import XCTest
+import ProsperBlockCore
 @testable import ProsperWebBlock
 
 @MainActor private final class PickHost: WebBlockHost {
@@ -104,7 +105,7 @@ private extension ControlReply {
     }
 
     func testAnIdIsNew() {
-        let ids = Set((0..<200).map { _ in WebPick.newID() })
+        let ids = Set((0..<200).map { _ in BlockWords.newID() })
         XCTAssertEqual(ids.count, 200)
         XCTAssertTrue(ids.allSatisfy { $0.wholeMatch(of: /p-[a-z0-9]{6}/) != nil })
     }
@@ -448,7 +449,7 @@ private extension ControlReply {
         r.commands.owners[id]?.running = busy
         again = try await r.picked(id, pick.id).bytes()
         XCTAssertEqual(again, bytes, "a command runs")
-        r.commands.owners[id]?.ends(busy)
+        r.commands.owners[id]?.runs.end(busy)
         let went = await r.commands.go(id, to: r.server.url("/two"))
         XCTAssertEqual(went, .loaded(id))
         again = try await r.picked(id, pick.id).bytes()

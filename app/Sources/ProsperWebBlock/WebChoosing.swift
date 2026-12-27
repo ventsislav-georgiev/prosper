@@ -1,4 +1,5 @@
 import Foundation
+import ProsperBlockCore
 import ProsperControl
 
 /// One web.choose whose arguments are good.
@@ -95,7 +96,7 @@ extension WebBlockCommands {
         case .success(let answer):
             if answer.state == "same" { return nil }
             throw Self.refusal(answer, choice)
-        case .failure(let failure): throw Self.failed(failure, stale: Self.gone("another page came, so nothing was changed"))
+        case .failure(let failure): throw Self.failed(failure, stale: ControlError.gone("another page came, so nothing was changed"))
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperBlockCore
 import ProsperEngineKernel
 import WebKit
 
@@ -166,8 +167,7 @@ extension WebBlockCommands {
         guard let owner = owners[id], owner.isPersons, owner.isShared != on else { return }
         let run = owner.running
         if !on {
-            run?.stop()
-            owner.running = nil
+            owner.runs.cancel()
             owner.endsSharing()
             pictures.drop(id)
         }
@@ -410,10 +410,7 @@ extension WebBlockCommands {
 
     /// In a block that is there. An agent's web.open that runs on it is over, as by a newer web.open.
     private func open(_ url: String, in owner: WebOwner) async -> WebPersonAnswer {
-        if let run = owner.running, run.isOpen {
-            run.stop()
-            owner.running = nil
-        }
+        if owner.running?.isOpen == true { owner.runs.cancel() }
         takeOver(owner)
         return await load(url, in: owner, strict: owner.strict)
     }
@@ -433,43 +430,5 @@ extension WebBlockCommands {
         case .failed(let reason), .refused(let reason): return .failed(owner.id, reason: reason)
         case .unavailable: return .failed(owner.id, reason: "the page's protections could not be built, so nothing was loaded")
         }
-    }
-}
-
-/// #2950: whether the person has the page of one block. It belongs to the block's owner, so a new view, a crash or the end of the
-/// session changes nothing. Only WebInput takes, and only the person's `giveBack` gives back.
-@MainActor final class WebTaking {
-    private(set) var isOn = false
-    /// Goes up with every act of the person that takes the page, also while they have it.
-    private(set) var count = 0
-    /// How often the person gave it back: a command that waited meanwhile stops.
-    private(set) var given = 0
-    /// The page was free and is taken now.
-    var began: @MainActor () -> Void = {}
-    /// #2968: `isOn` is another now, whatever the reason.
-    var changed: @MainActor () -> Void = {}
-
-    /// True: it was free.
-    func take() -> Bool {
-        count += 1
-        if isOn { return false }
-        isOn = true
-        changed()
-        began()
-        return true
-    }
-
-    /// The press was a selection, or no agent may use the block any more.
-    func letGo() {
-        guard isOn else { return }
-        isOn = false
-        changed()
-    }
-
-    func giveBack(as number: Int?) -> Bool {
-        guard isOn, number == nil || number == count else { return false }
-        (isOn, given) = (false, given + 1)
-        changed()
-        return true
     }
 }

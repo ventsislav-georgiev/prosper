@@ -1,4 +1,5 @@
 import Foundation
+import ProsperBlockCore
 import ProsperControl
 
 /// One web.click, web.type or web.choose whose arguments are good.
@@ -98,7 +99,7 @@ extension WebBlockCommands {
         // With nothing told there is nothing to compare and so no wait, but a click needs a moment to open a page.
         if !page.reader.hasTold { await pause(.milliseconds(100)) }
         let news = await settled(page)
-        let other = Self.gone("another page came or is loading, so this step was not sent")
+        let other = ControlError.gone("another page came or is loading, so this step was not sent")
         func checkSame() throws {
             try check(page)
             try checkTaken(page)

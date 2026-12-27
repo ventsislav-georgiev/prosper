@@ -1,4 +1,5 @@
 import Foundation
+import ProsperBlockCore
 import ProsperControl
 import ProsperEngineKernel
 import WebKit
@@ -323,7 +324,7 @@ extension WebBlockCommands {
         if let since, !(0...9e15).contains(since) || since != since.rounded() { throw ControlError("since is a whole number, next of your last web.console", code: "invalid") }
         let owner = try own(registry, args), view = try consolePage(owner)
         await owner.console.asks(within: .milliseconds(200))
-        guard try own(registry, args) === owner, try consolePage(owner) === view else { throw Self.gone("the block was closed, or opened again") }
+        guard try own(registry, args) === owner, try consolePage(owner) === view else { throw ControlError.gone("the block was closed, or opened again") }
         var out = owner.console.answer(since: since.map { Int($0) }, errors: args.bool("errors") == true)
         out["address"] = .string(blocks.state(of: owner.id)?.address ?? "")
         return .object(out)

@@ -1,0 +1,24 @@
+{
+  "entry": 3060,
+  "filter": "BlockRunsTests",
+  "mutants": [
+    {"name": "m1_an_older_end_ends_the_new_one", "file": "app/Sources/ProsperBlockCore/BlockRuns.swift",
+     "old": "{ if present === run { present = nil } }", "new": "{ present = nil }",
+     "expect": "killed", "filter": "BlockRunsTests/testTheEndOfAnOlderOneDoesNotEndTheNewOne", "note": "two commands would run on a block at once"},
+    {"name": "m2_a_cancel_lets_the_work_go_on", "file": "app/Sources/ProsperBlockCore/BlockRuns.swift",
+     "old": "        stop = { work.cancel() }\n", "new": "",
+     "expect": "killed", "filter": "BlockRunsTests/testTheCallersEndAndACancelEndTheWork", "note": "a closed block would still get clicks and text"},
+    {"name": "m3_a_cancel_reaches_an_older_one", "file": "app/Sources/ProsperBlockCore/BlockRuns.swift",
+     "old": "package var present: Run? { didSet { stop = {} } }", "new": "package var present: Run?",
+     "expect": "killed", "filter": "BlockRunsTests/testACancelMeansThePresentOneOnly", "note": "the way to stop would outlive its command"},
+    {"name": "m4_a_command_goes_on_after_a_newer_one", "file": "app/Sources/ProsperBlockCore/BlockRuns.swift",
+     "old": "guard present === run else {", "new": "guard present != nil else {",
+     "expect": "killed", "filter": "BlockRunsTests/testTheCheckSaysWhyItIsOver", "note": "the old command would go on beside the new one"},
+    {"name": "m5_a_command_goes_on_without_its_caller", "file": "app/Sources/ProsperBlockCore/BlockRuns.swift",
+     "old": "        if Task.isCancelled { throw ControlError.gone(\"the caller went away\") }\n", "new": "",
+     "expect": "killed", "filter": "BlockRunsTests/testTheCheckSaysWhyItIsOver", "note": "nobody would read its reply"},
+    {"name": "m6_letting_go_counts_as_giving_back", "file": "app/Sources/ProsperBlockCore/BlockTaking.swift",
+     "old": "        guard isOn else { return }\n        isOn = false\n", "new": "        guard isOn else { return }\n        (isOn, given) = (false, given + 1)\n",
+     "expect": "killed", "filter": "BlockTakingTests/testWhoHasItAndWhoIsTold", "note": "a selection would stop the agent's command"}
+  ]
+}

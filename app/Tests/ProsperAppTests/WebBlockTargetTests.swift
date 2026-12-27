@@ -8,7 +8,7 @@ final class WebBlockTargetTests: XCTestCase {
     private static let files = ["WebAddress.swift", "WebAgentEvent.swift", "WebBlock.swift", "WebBlocks.swift", "WebChoosing.swift", "WebCommands.swift", "WebConsole.swift", "WebConsoleScript.swift", "WebFocus.swift", "WebInput.swift", "WebInputGuards.swift",
                                 "WebPageCommands.swift", "WebPageScript.swift", "WebPerson.swift", "WebPick.swift", "WebPickerNet.swift", "WebPointing.swift", "WebProxy.swift", "WebProxyAddress.swift", "WebProxyRequest.swift",
                                 "WebReader.swift", "WebReaderScript.swift", "WebRules.swift", "WebScreenshot.swift", "WebSteps.swift", "WebStrictCheck.swift", "WebWaiting.swift"]
-    private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl"]
+    private static let allowedImports: Set<String> = ["Foundation", "Darwin", "os", "AppKit", "WebKit", "Network", "ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"]
     private static let publicNames: [String: [String]] = [
         "WebBlocks.swift": [
             "enum WebOpenState",
@@ -89,7 +89,7 @@ final class WebBlockTargetTests: XCTestCase {
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         for (manifest, want) in [(app, ["ProsperApp"]), (root, [])] {   // #2791; the root manifest has no app target
             let own = try XCTUnwrap(manifest.firstMatch(of: /\.target\(\s*name: "ProsperWebBlock",\s*dependencies: \[([^\]]*)\]/))
-            XCTAssertEqual(String(own.1), #""ProsperEngineKernel", "ProsperControl""#)
+            XCTAssertEqual(String(own.1), #""ProsperEngineKernel", "ProsperControl", "ProsperBlockCore""#)
             // Only the app names it as a dependency, so the umbrella cannot reach it through another component.
             let users = manifest.matches(of: /\.(?:target|executableTarget)\(\s*name: "(\w+)",\s*dependencies: \[([^\]]*)\]/)
                 .filter { $0.2.contains(#""ProsperWebBlock""#) }.map { String($0.1) }

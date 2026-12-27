@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import ProsperBlockCore
 import ProsperControl
 import WebKit
 

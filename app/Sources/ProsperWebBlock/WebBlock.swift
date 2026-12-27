@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import ProsperBlockCore
 import WebKit
 
 /// The web view of one block. It holds its delegate itself and keeps it until it is freed, also after the block is closed:
@@ -314,7 +315,7 @@ import WebKit
     /// A page committed while `isAsking`: its address is known once that load has failed.
     private var isUnnamed = false
     /// #2950: whether the person took the page over; nil: no agent may use the block. From WebBlocks.
-    var taking: @MainActor () -> WebTaking? = { nil }
+    var taking: @MainActor () -> BlockTaking? = { nil }
     /// #2968: where the lines of its page go. From WebBlocks.
     var console: @MainActor () -> WebConsole? = { nil }
     /// Nothing of the load `load` asked for is on screen yet.

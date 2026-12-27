@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import XCTest
+import ProsperBlockCore
 @testable import ProsperWebBlock
 
 /// #2966: a window that a page opens after a press is loaded in the page's own block. Two made-up hosts, both answered by the
@@ -190,7 +191,7 @@ import XCTest
 
     func testAPageThatThePersonTookOpensNothingForTheAgent() async throws {
         for isTaken in [true, false] {
-            let (r, _) = try await linkRig(button(Self.late)), taking = WebTaking()
+            let (r, _) = try await linkRig(button(Self.late)), taking = BlockTaking()
             r.view?.guardian.block?.taking = { taking }
             await click(r)
             if isTaken { _ = taking.take() }

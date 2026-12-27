@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import ProsperBlockCore
 import ProsperEngineKernel
 import WebKit
 import os
@@ -93,7 +94,7 @@ public struct WebBlockState: Equatable, Sendable {
     /// #2865: asked after the block's close too.
     package var isHidden: @MainActor (String) -> Bool = { _ in false }
     /// #2950: from the one WebBlockCommands: whether the person took the page of a block over; nil: no agent may use it.
-    var taking: @MainActor (String) -> WebTaking? = { _ in nil }
+    var taking: @MainActor (String) -> BlockTaking? = { _ in nil }
     /// #2968: from the same: where the lines of the block's page go; nil: nowhere, and the page is not listened to.
     var console: @MainActor (String) -> WebConsole? = { _ in nil }
     /// A test's own proxy in the place of ours.

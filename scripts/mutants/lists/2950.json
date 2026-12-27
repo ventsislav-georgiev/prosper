@@ -17,7 +17,7 @@
     {"name": "m5_old_refs_work_after_giving_back", "file": "app/Sources/ProsperWebBlock/WebCommands.swift",
      "old": "        kept?.forget()\n", "new": "",
      "expect": "killed", "filter": "WebTakingTests/testAfterGivingBackOnlyANewSnapshotWorksAndAtOnce", "note": "the agent would click what it saw before the person changed the page"},
-    {"name": "m6_a_late_give_back_ends_a_new_press", "file": "app/Sources/ProsperWebBlock/WebPerson.swift",
+    {"name": "m6_a_late_give_back_ends_a_new_press", "file": "app/Sources/ProsperBlockCore/BlockTaking.swift",
      "old": "guard isOn, number == nil || number == count else", "new": "guard isOn else",
      "expect": "killed", "filter": "WebTakingTests/testGivingBackRacesWithANewPress", "note": "the person would lose the page they just pressed on"}
   ]

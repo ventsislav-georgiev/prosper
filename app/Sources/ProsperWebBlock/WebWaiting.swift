@@ -1,4 +1,5 @@
 import Foundation
+import ProsperBlockCore
 import ProsperControl
 
 /// #2795: web.wait: one call instead of snapshot after snapshot. It looks at the page from here, so the slow timers of a hidden
@@ -61,13 +62,13 @@ extension WebBlockCommands {
     /// The only one that runs while the person has the page, so it reads nothing of it.
     private func waitForGiven(_ registry: ControlRegistry, _ args: [String: ControlJSON], _ limit: Duration) async throws -> ControlJSON {
         let owner = try own(registry, args), run = WebRun()
-        if owner.running != nil { throw Self.busy("another command runs on this block") }
+        if owner.running != nil { throw ControlError.busy("another command runs on this block") }
         run.isWait = true
-        return try await runs(run, of: owner) {
+        return try await owner.runs.run(run) {
             let start = self.clock(), end = start + limit
             while owner.taking.isOn, self.clock() < end {
                 await self.pause(min(.milliseconds(100), end - self.clock()))
-                try self.checkRun(run, of: owner)
+                try owner.runs.check(run)
             }
             return .object(["met": .bool(!owner.taking.isOn), "waited": Self.waited(self.clock() - start)])
         }

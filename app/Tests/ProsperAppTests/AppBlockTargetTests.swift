@@ -21,7 +21,7 @@ final class AppBlockTargetTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ObjectiveC"],
             "ProsperAppStage": ["Darwin", "Foundation", "ProsperAppStageCore"],
-            "ProsperAppBlock": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProsperAppStageCore", "ProsperEngineKernel"],
+            "ProsperAppBlock": ["CCPoolKeeperCore", "Darwin", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) {

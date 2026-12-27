@@ -3,6 +3,7 @@ import ProsperControl
 import ProsperEngineKernel
 import WebKit
 import XCTest
+import ProsperBlockCore
 @testable import ProsperWebBlock
 
 @MainActor private final class TakingHost: WebBlockHost {
@@ -47,7 +48,7 @@ import XCTest
     }
 
     func view() throws -> WebBlockView { try XCTUnwrap(blocks.view(for: id) as? WebBlockView) }
-    var taking: WebTaking? { commands.owners[id]?.taking }
+    var taking: BlockTaking? { commands.owners[id]?.taking }
     /// What the pane reads.
     var number: Int? { commands.taking(of: id) }
 

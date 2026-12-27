@@ -1,4 +1,5 @@
 import AppKit
+import ProsperBlockCore
 import ProsperControl
 import WebKit
 
@@ -20,7 +21,7 @@ extension WebBlockCommands {
                 out["hidden"] = .bool(!page.isOnScreen)
                 if self.blocks.isIncomplete(page.owner.id) { out["incomplete"] = .bool(true) }
                 return .object(out)
-            case .failure(let failure): throw Self.failed(failure, stale: Self.gone("the page changed while it was read: try again"))
+            case .failure(let failure): throw Self.failed(failure, stale: ControlError.gone("the page changed while it was read: try again"))
             }
         }
     }
@@ -106,7 +107,7 @@ extension WebBlockCommands {
     func checkFree(_ page: WebPage) throws {
         if page.view.realWindow == nil { throw ControlError("the page is in no window now, so it takes no clicks or keys", code: "unavailable") }
         try checkTaken(page)
-        if page.input.isBusy { throw Self.busy("the person uses the page") }
+        if page.input.isBusy { throw ControlError.busy("the person uses the page") }
     }
 
     /// #2950: right before something is sent: the waits before it can be longer than the 3 s in which the input itself
@@ -168,7 +169,7 @@ extension WebBlockCommands {
         try check(page)
         switch answer {
         case .success(let yes): return yes
-        case .failure(let failure): throw Self.failed(failure, stale: Self.gone("another page came, so nothing more was sent"))
+        case .failure(let failure): throw Self.failed(failure, stale: ControlError.gone("another page came, so nothing more was sent"))
         }
     }
 
@@ -184,7 +185,7 @@ extension WebBlockCommands {
         let news = await settled(page)
         // Nothing waits from here on, so what is looked at now holds for the whole answer.
         try checkRun(page)
-        guard let state = blocks.state(of: page.owner.id) else { throw Self.gone("the block was closed") }
+        guard let state = blocks.state(of: page.owner.id) else { throw ControlError.gone("the block was closed") }
         var out: [String: ControlJSON] = ["address": .string(state.address), "loading": .bool(state.isLoading)]
         func none(_ why: String) { (out["changes"], out["reason"]) = (.null, .string(why)) }
         if isTaken(page) {
@@ -273,11 +274,11 @@ extension WebBlockCommands {
         case .busy:
             guard let before else {
                 try checkTaken(page)
-                throw Self.busy("the person uses the page")
+                throw ControlError.busy("the person uses the page")
             }
             return Self.interrupted(before)
         case .interrupted(let sent): return Self.interrupted((before ?? 0) + sent)
-        case .gone: throw Self.gone("another page came or the pane was closed, so nothing more was sent")
+        case .gone: throw ControlError.gone("another page came or the pane was closed, so nothing more was sent")
         case .unanswered(let sent):
             // Every key counts itself before its wait, so 0 is a click.
             if sent == 0 {
@@ -296,13 +297,13 @@ extension WebBlockCommands {
             return ControlError("the focus is on a list, a picker or a frame that cannot be read, where this key can open a menu on the person's screen: the key was not sent\(count)",
                                 code: hasRef ? "conflict" : "invalid")
         }
-        let error = failed(failure, stale: gone("another page came, so the key was not sent"))
+        let error = failed(failure, stale: ControlError.gone("another page came, so the key was not sent"))
         return ControlError(error.message + count, code: error.code)
     }
 
     static func failed(_ failure: WebReadFailure, stale: ControlError? = nil) -> ControlError {
         switch failure {
-        case .stale: stale ?? gone("another page came")
+        case .stale: stale ?? ControlError.gone("another page came")
         case .unresponsive: ControlError("the page hangs: it did not answer in time", code: "unresponsive")
         case .failed: ControlError("the page could not be read", code: "unavailable")
         }

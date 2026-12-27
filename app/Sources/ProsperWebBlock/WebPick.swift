@@ -1,4 +1,5 @@
 import Foundation
+import ProsperBlockCore
 import ProsperControl
 import ProsperEngineKernel
 
@@ -32,43 +33,18 @@ public struct WebPick: Equatable, Sendable {
     let number: Int?
     var ref: String? { number.map { "s\($0):e1" } }
 
-    init(id: String = WebPick.newID(), kind: Kind, block: String, address: String, title: String, role: String = "", label: String = "", text: String, isLeftOut: Bool = false, isCut: Bool = false,
+    init(id: String = BlockWords.newID(), kind: Kind, block: String, address: String, title: String, role: String = "", label: String = "", text: String, isLeftOut: Bool = false, isCut: Bool = false,
          link: String? = nil, number: Int?) {
         (self.id, self.kind, self.block, self.isLeftOut, self.number) = (id, kind, block, isLeftOut, number)
         self.address = OutsideText.shown(address, max: Self.addressLimit)
         self.title = OutsideText.shown(title, max: Self.titleLimit)
         self.role = OutsideText.shown(role, max: Self.nameLimit)
         self.label = OutsideText.shown(label, max: Self.nameLimit)
-        let whole = Self.cleaned(text), isLong = whole.count > Self.textLimit
+        let whole = BlockWords.cleaned(text), isLong = whole.count > Self.textLimit
         self.text = isLong ? String(whole.prefix(Self.textLimit - 1)) + "…" : whole
         self.isCut = isCut || isLong
         let to = OutsideText.shown(link ?? "", max: Self.addressLimit)
         self.link = to.isEmpty ? nil : to
-    }
-
-    /// Random, so that an agent cannot guess the one of an ask it did not get.
-    static func newID() -> String { "p-" + String((0..<6).compactMap { _ in "abcdefghijklmnopqrstuvwxyz0123456789".randomElement() }) }
-
-    /// Every line end becomes "\n", a tab four spaces and any other white space one; then the tree's rule for outside text.
-    static func cleaned(_ raw: String) -> String {
-        var plain = String.UnicodeScalarView(), last: Unicode.Scalar?
-        for u in raw.unicodeScalars {
-            switch u {
-            case "\n": if last != "\r" { plain.append("\n") }
-            case "\r", "\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}": plain.append("\n")
-            case "\t": plain.append(contentsOf: "    ".unicodeScalars)
-            default: plain.append(u.properties.isWhitespace ? " " : u)
-            }
-            last = u
-        }
-        var work = OutsideText.Work(), lines: [Substring] = []
-        for line in OutsideText.clean(String(plain), newlines: true, work: &work).split(separator: "\n", omittingEmptySubsequences: false) {
-            let isBlank = line.allSatisfy { $0 == " " }
-            if isBlank, lines.last?.isEmpty ?? true { continue }
-            lines.append(isBlank ? "" : line)
-        }
-        if lines.last?.isEmpty == true { lines.removeLast() }
-        return lines.joined(separator: "\n")
     }
 
     /// Of web.picked. All a page wrote is inside `page`, and only that.

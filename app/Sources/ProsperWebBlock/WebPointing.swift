@@ -1,4 +1,5 @@
 import AppKit
+import ProsperBlockCore
 import ProsperControl
 
 /// #2840: what an agent points at on the page of a block, for the host to draw over the page.
@@ -21,17 +22,15 @@ public struct WebPointing: Equatable, Sendable {
 
 /// #2840: web.point. It takes no event to the page and no focus; only the scroll of `locate` can move something there.
 extension WebBlockCommands {
-    nonisolated static let noteLimit = 200
-
     func showPoint(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
-        let note = try Self.note(args.string("note") ?? "")
+        let note = try BlockWords.note(args.string("note") ?? "")
         return try await onPage(registry, args) { page in
             try self.checkFree(page)
             let input = page.input, documents = input.documents, number = page.reader.holds()
             do {
                 _ = try await self.locate(args.string("ref") ?? "", page, hold: number)
                 try self.checkFree(page)
-                guard page.input === input, input.documents == documents else { throw Self.gone("another page came, so nothing is shown") }
+                guard page.input === input, input.documents == documents else { throw ControlError.gone("another page came, so nothing is shown") }
             } catch {
                 page.reader.releases(number)
                 throw error
@@ -39,14 +38,6 @@ extension WebBlockCommands {
             page.owner.pointed = WebPointed(told: WebPointing(note: note, number: number), reader: page.reader, input: input, documents: documents)
             return .object(["done": .bool(true), "shown": .bool(page.isOnScreen)])
         }
-    }
-
-    /// In one line; too long is refused, so that the agent knows what the person reads.
-    private static func note(_ raw: String) throws -> String {
-        let note = WebPick.cleaned(raw).split { $0 == " " || $0 == "\n" }.joined(separator: " ")
-        if note.isEmpty { throw ControlError("the note is empty: say in a few words what the person should see or do there", code: "invalid") }
-        if note.count > noteLimit { throw ControlError("the note is longer than \(noteLimit) characters", code: "too_large") }
-        return note
     }
 
     // MARK: for the host

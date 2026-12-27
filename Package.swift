@@ -180,10 +180,16 @@ let package = Package(
                 .linkedFramework("Carbon"),              // #2750: TIS input sources, Apple Event consent
             ]
         ),
+        // #3060: what web and app blocks share; the same declaration as app/Package.swift's, no product.
+        .target(
+            name: "ProsperBlockCore",
+            dependencies: ["ProsperEngineKernel", "ProsperControl"],
+            path: "app/Sources/ProsperBlockCore"
+        ),
         // #2793: the web block; the same declaration as app/Package.swift's.
         .target(
             name: "ProsperWebBlock",
-            dependencies: ["ProsperEngineKernel", "ProsperControl"],
+            dependencies: ["ProsperEngineKernel", "ProsperControl", "ProsperBlockCore"],
             path: "app/Sources/ProsperWebBlock",
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -200,7 +206,7 @@ let package = Package(
         ),
         .target(
             name: "ProsperAppBlock",
-            dependencies: ["ProsperEngineKernel", "ProsperAppStageCore", "CCPoolKeeperCore"],
+            dependencies: ["ProsperEngineKernel", "ProsperBlockCore", "ProsperAppStageCore", "CCPoolKeeperCore"],
             path: "app/Sources/ProsperAppBlock"
         ),
         // #2688: the ProsperStats product's targets; the same declarations as app/Package.swift's. SMCKit reads the SMC
