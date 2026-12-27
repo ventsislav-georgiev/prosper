@@ -38,7 +38,7 @@ tag from the now-released section and put it on the new top draft.
   shown. (#3023)
 - Process Inspector: end or force end the selected programs from the right-click menu, the buttons under the table or
   the keyboard (Command-Delete, Option-Command-Delete). It asks first, and says which programs did not end and why. A
-  details card shows a program's path, user, parent and start time, with Show in Finder and Copy.
+  details card shows a program's path, user, parent and start time, with Show in Finder and Copy. (#3024)
 - `ProsperApp ctl`: the browser pane's commands, `remote.wait` and `remote.reply` now find out themselves which agent session
   they run in, so one session can no longer use the pages of another by its name. A command that was cut loose from its
   session (`nohup`, a tmux server) is refused now. (#3046)
