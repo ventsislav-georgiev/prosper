@@ -293,7 +293,13 @@ final class CallerSessionTests: XCTestCase {
         $0 = join("\\0", "dch", "--master-of", $path, "--", "agent");
         socket(my $l, PF_UNIX, SOCK_STREAM, 0) or die; bind($l, pack_sockaddr_un($path)) or die; listen($l, 128) or die;
         $SIG{CHLD} = sub { exit }; if (!fork()) { exec "/bin/sh", "-c", @child }
-        while (1) { accept(my $c, $l) and sysread($c, my $end, 1) }   # as dch: the caller closes first
+        my %open;   # as dch: wait for any of them, take one, close it once its caller has
+        while (1) {
+          my $r = ""; vec($r, fileno($_), 1) = 1 for $l, values %open;
+          select($r, undef, undef, undef) > 0 or next;
+          for (keys %open) { if (vec($r, $_, 1)) { close(delete $open{$_}) } }
+          if (vec($r, fileno($l), 1) && accept(my $c, $l)) { $open{fileno($c)} = $c }
+        }
         """
         func run(_ arguments: [String]) async throws -> ControlReply? {
             let p = Process(), out = Pipe(), end = out.fileHandleForReading
