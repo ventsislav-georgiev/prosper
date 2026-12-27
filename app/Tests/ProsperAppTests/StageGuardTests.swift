@@ -24,6 +24,7 @@ final class StageGuardTests: XCTestCase {
         return rig
     }
     private func given(_ rig: Rig) -> [String] { rig.runner.asked("front") }
+    /// The answer comes first, then the front goes back, then this news: rows that ask who was given the front wait for it.
     private func hearsTaken(_ rig: Rig, isPaused: Bool, line: UInt = #line) {
         rig.heard("in front, paused \(isPaused)", line: line) { $0 == .tookFront(self.app, isPaused: isPaused) }
     }
@@ -73,6 +74,7 @@ final class StageGuardTests: XCTestCase {
         XCTAssertEqual(rig.ask(2, .input(hand, .drag(from: a, to: b))), .partly(0, .tookFront))
         XCTAssertEqual(rig.runner.events.count, 7)
         XCTAssertEqual(rig.runner.events.last, .mouse(.up, StagePoint(x: 120, y: 140), clicks: 1, isDrag: true))
+        hearsTaken(rig, isPaused: false)
         XCTAssertEqual(given(rig), ["front 90"])
         XCTAssertEqual(rig.ask(3, .input(hand, .click(a, clicks: 1))), .done(1))
         XCTAssertEqual(rig.runner.events.count { $0 == .active }, 2, "it is not the active one any more")
@@ -97,6 +99,7 @@ final class StageGuardTests: XCTestCase {
         rig.runner.change { $0.processes[95] = 950; $0.front = 95 }
         rig.runner.afterEvent { [weak rig] in if $0 == 1 { rig?.runner.change { $0.front = 100 } } }
         guard case .partly(_, .tookFront)? = rig.ask(2, .input(hand, text("abc"))) else { return XCTFail("not ended") }
+        hearsTaken(rig, isPaused: false)
         XCTAssertEqual(given(rig), ["front 95"])
     }
 
@@ -114,6 +117,7 @@ final class StageGuardTests: XCTestCase {
         rig.runner.afterEvent { [weak rig] in if $0 == 5 { rig?.runner.change { $0.front = 100 } } }
         XCTAssertEqual(rig.ask(2, .input(hand, text("abcdef"))), .partly(3, .tookFront))
         XCTAssertEqual(rig.runner.events, strikes("abc"))
+        hearsTaken(rig, isPaused: false)
         XCTAssertEqual(given(rig), ["front 90"])
         XCTAssertEqual(taken(rig), [false])
     }
@@ -122,6 +126,7 @@ final class StageGuardTests: XCTestCase {
         let rig = try worked { $0.apps.guarding = 60 }
         rig.runner.change { $0.front = 100 }
         XCTAssertEqual(rig.ask(2, .input(hand, text("b"))), .refused(.inFront))
+        hearsTaken(rig, isPaused: false)
         XCTAssertEqual(given(rig), ["front 90"])
         XCTAssertEqual(taken(rig), [false])
         XCTAssertEqual(rig.ask(3, .input(hand, text("b"))), .done(1))
