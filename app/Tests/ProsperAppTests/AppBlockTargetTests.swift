@@ -20,7 +20,7 @@ final class AppBlockTargetTests: XCTestCase {
     func testTheImportsOfTheThreeTargets() throws {
         let allowed: [String: Set<String>] = [
             "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ObjectiveC"],
-            "ProsperAppStage": ["AppKit", "ApplicationServices", "Darwin", "Foundation", "ProsperAppStageCore"],
+            "ProsperAppStage": ["AppKit", "ApplicationServices", "Carbon.HIToolbox", "Darwin", "Foundation", "ProsperAppStageCore"],
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
             "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
@@ -60,6 +60,26 @@ final class AppBlockTargetTests: XCTestCase {
                 for word in ["kill(", "kAXTitle"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
             }
         }
+    }
+
+    /// #3107: an event goes to one process and from one file. Nothing reaches the stream of the person's own mouse and
+    /// keyboard, the pointer or the clipboard, and one call alone changes the program in front.
+    func testEventsGoToOneProcessOnly() throws {
+        for target in ["ProsperAppStageCore", "ProsperAppStage", "ProsperAppBlock"] {
+            for (file, text) in try sources(target) {
+                for word in ["CGEventPost", "post(tap", "tapPostEvent", "CGWarpMouseCursorPosition", "CGDisplayMoveCursorToPoint", "CGAssociateMouseAndMouseCursorPosition", "CGEventTapCreate",
+                             "tapCreate", "MonitorForEvents", "NSPasteboard"] {
+                    XCTAssertFalse(text.contains(word), "\(file): \(word)")
+                }
+                for word in ["CGEvent(", "EventPostToPid", "postToPid", "PostEventRecordTo", "SetFrontProcess"] where file != "StageRealInput.swift" {
+                    XCTAssertFalse(text.contains(word), "\(file): \(word)")
+                }
+                XCTAssertEqual(text.components(separatedBy: "activate(").count - 1, file == "StageRealRunner.swift" ? 1 : 0, file)
+            }
+        }
+        let real = try XCTUnwrap(sources("ProsperAppStage")["StageRealInput.swift"])
+        XCTAssertEqual(real.components(separatedBy: "post(app.pid, event)").count, 2, "the one place an event leaves from")
+        XCTAssertFalse(real.contains("SetFrontProcess"))
     }
 
     func testNothingInProsperUsesAppBlocksYet() throws {

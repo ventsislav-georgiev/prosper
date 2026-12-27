@@ -21,7 +21,8 @@ private func setUp() -> (maker: any StageDisplayMaking, runner: any StageRunning
         parent.skipsSignature = anyParent
         return (StageFakeDisplay(), StageFakeRunner(), parent)
     case .tryDisplay(let seconds): StageTry.run(seconds: seconds, maker: VirtualDisplayMaker())
-    case .tryApp(let bundle, let seconds): StageTry.run(seconds: seconds, maker: VirtualDisplayMaker(), runner: StageRealRunner(), bundle: bundle)
+    case .tryApp(let bundle, let seconds, let types):
+        StageTry.run(seconds: seconds, maker: VirtualDisplayMaker(), runner: StageRealRunner(), bundle: bundle, types: types)
     #endif
     }
 }

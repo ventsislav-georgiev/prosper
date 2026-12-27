@@ -33,10 +33,10 @@ package struct StageReady: Equatable, Sendable {
 }
 
 package enum StageWire {
-    /// 2: the helper asks first (#3068). 3: programs and their windows (#3062).
-    package static let version: UInt8 = 3
-    /// The longest frame, without its 4 bytes of length. Two of the longest paths (2,057 bytes with all around them) or the
-    /// longest list of windows (2,128) fit, with room to spare.
+    /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
+    package static let version: UInt8 = 4
+    /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
+    /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
     /// macOS takes no longer path: PATH_MAX is 1024 with the zero at its end.
     package static let longestPath = 1023
@@ -76,6 +76,19 @@ package enum StageWire {
         case .windows: [2]
         case .bringHome(let app): [3] + bytes(app)
         case .quit(let app): [4] + bytes(app)
+        case .input(let hand, let input): [5] + bytes(hand.app) + bytes(hand.window) + bytes(hand.rect) + self.input(input)
+        }
+    }
+
+    private static func input(_ input: StageInput) -> [UInt8] {
+        switch input {
+        case .click(let at, let clicks): return [1] + bytes(at) + [clicks]
+        case .drag(let from, let to): return [2] + bytes(from) + bytes(to)
+        case .scroll(let at, let down, let right): return [3] + bytes(at) + [UInt8(bitPattern: down), UInt8(bitPattern: right)]
+        case .key(let code, let modifiers): return [4, code, modifiers.rawValue]
+        case .text(let text):   // one that does not fit goes as none, which the other end refuses
+            let utf8 = text.fits ? Array(text.string.utf8) : []
+            return [5, UInt8(utf8.count >> 8), UInt8(utf8.count & 0xFF)] + utf8
         }
     }
 
@@ -93,6 +106,8 @@ package enum StageWire {
         case .ended: return [5]
         case .stillOpen(let left): return [6] + bytes(left)
         case .refused(let why): return [7, why.rawValue]
+        case .done(let count): return [8] + bytes(count)
+        case .partly(let count, let why): return [9] + bytes(count) + [why.rawValue]
         }
     }
 
@@ -108,12 +123,14 @@ package enum StageWire {
         bytes(UInt32(bitPattern: app.pid)) + bytes(UInt32(truncatingIfNeeded: app.started >> 32)) + bytes(UInt32(truncatingIfNeeded: app.started))
     }
     private static func bytes(_ w: StageWindow) -> [UInt8] {
-        var out: [UInt8] = bytes(w.id) + bytes(w.app)
-        for side in [w.rect.x, w.rect.y, w.rect.width, w.rect.height] { out += bytes(UInt32(bitPattern: Int32(clamping: side))) }
+        var out: [UInt8] = bytes(w.id) + bytes(w.app) + bytes(w.rect)
         let inside: UInt8 = w.isInside ? 1 : 0, stays: UInt8 = w.stays ? 2 : 0
         out.append(inside | stays)
         return out
     }
+    private static func bytes(_ r: StageRect) -> [UInt8] { [r.x, r.y, r.width, r.height].flatMap(side) }
+    private static func bytes(_ p: StagePoint) -> [UInt8] { side(p.x) + side(p.y) }
+    private static func side(_ n: Int) -> [UInt8] { bytes(UInt32(bitPattern: Int32(clamping: n))) }
     /// Two bytes of length, then the text. A path that is no path goes as none, which the other end refuses.
     private static func text(_ path: String) -> [UInt8] {
         let utf8 = isPath(path) ? Array(path.utf8) : []

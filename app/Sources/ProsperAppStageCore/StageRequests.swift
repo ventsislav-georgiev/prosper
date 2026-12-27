@@ -52,18 +52,23 @@ package enum StageRequest: Equatable, Sendable {
     /// Its windows go to the middle of the main display and stay there. The program is still ours.
     case bringHome(StageAppID)
     case quit(StageAppID)
+    /// #3107: a click, a drag, scrolling, a key or text for one window.
+    case input(StageHand, StageInput)
 
     /// Not nil: it cannot be sent.
     package var refusal: StageRefusal? {
-        guard case .open(let bundle, let file) = self else { return nil }
-        return StageWire.isPath(bundle) && file.map(StageWire.isPath) ?? true ? nil : .badPath
+        switch self {
+        case .open(let bundle, let file): StageWire.isPath(bundle) && file.map(StageWire.isPath) ?? true ? nil : .badPath
+        case .input(let hand, let input): input.refusal(in: hand.rect)
+        case .windows, .bringHome, .quit: nil
+        }
     }
 
     /// Whether `answer` can belong to it.
     package func accepts(_ answer: StageAnswer) -> Bool {
         switch (self, answer) {
         case (_, .refused), (.open, .opened), (.open, .alreadyOpen), (.windows, .windows), (.bringHome, .home), (.bringHome, .ended),
-             (.quit, .ended), (.quit, .stillOpen): true
+             (.quit, .ended), (.quit, .stillOpen), (.input, .done), (.input, .partly): true
         default: false
         }
     }
@@ -81,11 +86,18 @@ package enum StageAnswer: Equatable, Sendable {
     case ended
     /// It did not end; it may ask about unsaved work. Its windows are on the main display, and it is no longer ours.
     case stillOpen(left: UInt32)
+    /// All of it went out: so many clicks, keys or characters; a drag and a scroll are one.
+    case done(UInt32)
+    /// It ended in the middle, after so many whole ones. Something went out even with 0.
+    case partly(UInt32, StageRefusal)
+    /// Nothing was sent, nothing was done.
     case refused(StageRefusal)
 }
 
 package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case noDisplay = 1, noRight, tooMany, badPath, notStarted, endedEarly, notOurs, busy
+    // #3107
+    case noWindow, moved, notInside, outside, inFront, secureInput, badText, outOfRange, missingCall, notSent, tooSlow
 
     package var words: String {
         switch self {
@@ -97,6 +109,17 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .endedEarly: "The app ended before it showed a window."
         case .notOurs: "This app is not in an app block any more."
         case .busy: "Prosper is still busy with the last request for this app."
+        case .noWindow: "This window is not there any more."
+        case .moved: "The window has moved or changed its size. Look at it again first."
+        case .notInside: "The window is not on the invisible display for app blocks."
+        case .outside: "The point is not in the window."
+        case .inFront: "The app is in front, where you may be using it, so Prosper sends it nothing."
+        case .secureInput: "A password field is in use on this Mac, so Prosper types nothing."
+        case .badText: "The text holds a character that cannot be typed."
+        case .outOfRange: "That is more than one request can ask for: 2 clicks, 50 lines, or 500 characters of text."
+        case .missingCall: "This version of macOS cannot do this for a window in the background."
+        case .notSent: "macOS did not take the event."
+        case .tooSlow: "It took too long, so Prosper stopped in the middle."
         }
     }
 }
@@ -141,11 +164,39 @@ struct StageParts {
         return path
     }
 
-    mutating func window() throws(Problem) -> StageWindow {
-        let id = try number(), app = try app()
-        func side(_ n: UInt32) -> Int { Int(Int32(bitPattern: n)) }
-        let x = side(try number()), y = side(try number()), width = side(try number()), height = side(try number())
+    mutating func side() throws(Problem) -> Int { Int(Int32(bitPattern: try number())) }
+    mutating func rect() throws(Problem) -> StageRect {
+        let x = try side(), y = try side(), width = try side(), height = try side()
         guard let rect = StageRect(x: x, y: y, width: width, height: height) else { throw .payload }
+        return rect
+    }
+    mutating func point() throws(Problem) -> StagePoint {
+        let x = try side(), y = try side()
+        guard (0...StageRect.far).contains(x), (0...StageRect.far).contains(y) else { throw .payload }
+        return StagePoint(x: x, y: y)
+    }
+    /// Its content is judged later (StageInput.refusal): a character that cannot be typed is no broken pipe.
+    mutating func text() throws(Problem) -> StageText {
+        let count = Int(StageWire.number(try take(2)))   // two bytes, so at most 65,535
+        guard count <= StageText.mostBytes, let string = String(bytes: try take(count), encoding: .utf8) else { throw .payload }
+        return StageText(string)
+    }
+    mutating func input() throws(Problem) -> StageInput {
+        let input: StageInput
+        switch try byte() {
+        case 1: input = .click(try point(), clicks: try byte())
+        case 2: input = .drag(from: try point(), to: try point())
+        case 3: input = .scroll(try point(), down: Int8(bitPattern: try byte()), right: Int8(bitPattern: try byte()))
+        case 4: input = .key(try byte(), StageModifiers(rawValue: try byte()))
+        case 5: input = .text(try text())
+        default: throw .payload
+        }
+        guard input.isInRange else { throw .payload }
+        return input
+    }
+
+    mutating func window() throws(Problem) -> StageWindow {
+        let id = try number(), app = try app(), rect = try rect()
         let marks = try byte()
         guard marks <= 3 else { throw .payload }
         return StageWindow(id: id, app: app, rect: rect, isInside: marks & 1 != 0, stays: marks & 2 != 0)
@@ -159,6 +210,7 @@ struct StageParts {
         case 2: return .windows
         case 3: return .bringHome(try app())
         case 4: return .quit(try app())
+        case 5: return .input(StageHand(app: try app(), window: try number(), rect: try rect()), try input())
         default: throw .payload
         }
     }
@@ -179,6 +231,11 @@ struct StageParts {
         case 7:
             guard let why = StageRefusal(rawValue: try byte()) else { throw .payload }
             return .refused(why)
+        case 8: return .done(try number())
+        case 9:
+            let count = try number()
+            guard let why = StageRefusal(rawValue: try byte()) else { throw .payload }
+            return .partly(count, why)
         default: throw .payload
         }
     }

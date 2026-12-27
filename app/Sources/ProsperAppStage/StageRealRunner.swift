@@ -135,7 +135,7 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
         running.terminate()
     }
 
-    func front() -> Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    func front() -> Int32? { Self.frontNow() ?? NSWorkspace.shared.frontmostApplication?.processIdentifier }
 
     /// The public call of the trial, which brought the front back 5 of 5 times.
     func giveFront(to app: StageAppID) {

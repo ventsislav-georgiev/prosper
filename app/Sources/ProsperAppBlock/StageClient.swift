@@ -164,8 +164,20 @@ package final class StageClient: @unchecked Sendable {
     package func bringHome(_ app: StageAppID) async -> Reply { await send(.bringHome(app)) }
     package func quit(_ app: StageAppID) async -> Reply { await send(.quit(app)) }
 
+    /// #3107: events for one window of an open app. `hand` is the window as the caller saw it; when it is not exactly
+    /// there any more, or its app is in front, the answer says so. `.partly`: it ended in the middle. A drag of a title bar
+    /// ends so, for the window moves.
+    package func click(_ hand: StageHand, at point: StagePoint, clicks: UInt8 = 1) async -> Reply { await send(.input(hand, .click(point, clicks: clicks))) }
+    package func drag(_ hand: StageHand, from: StagePoint, to: StagePoint) async -> Reply { await send(.input(hand, .drag(from: from, to: to))) }
+    package func scroll(_ hand: StageHand, at point: StagePoint, down: Int8, right: Int8 = 0) async -> Reply {
+        await send(.input(hand, .scroll(point, down: down, right: right)))
+    }
+    package func key(_ hand: StageHand, code: UInt8, _ modifiers: StageModifiers = []) async -> Reply { await send(.input(hand, .key(code, modifiers))) }
+    package func type(_ hand: StageHand, _ text: String) async -> Reply { await send(.input(hand, .text(StageText(text)))) }
+
     private func send(_ request: StageRequest) async -> Reply {
-        await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in
+        if let no = request.refusal { return .failure(.refused(no)) }
+        return await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in
             queue.async { self.ask(request) { c.resume(returning: $0) } }
         }
     }

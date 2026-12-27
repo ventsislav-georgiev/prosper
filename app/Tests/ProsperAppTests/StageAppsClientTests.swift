@@ -116,6 +116,32 @@ final class StageAppsClientTests: XCTestCase {
         XCTAssertEqual(gone.now, [])
     }
 
+    // MARK: #3107: clicks and keys
+
+    func testClickDragScrollKeyAndText() async throws {
+        let helper = Helper(), c = client(helper.spawner)
+        _ = await c.open(bundle, by: .agent)
+        let hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside), p = StagePoint(x: 10, y: 20)
+        let got = [await c.click(hand, at: p, clicks: 2), await c.drag(hand, from: p, to: StagePoint(x: 30, y: 40)), await c.scroll(hand, at: p, down: 3), await c.key(hand, code: 53, .shift), await c.type(hand, "abc")]
+        XCTAssertEqual(got, ([2, 1, 1, 1, 3] as [UInt32]).map { .success(.done($0)) })
+        helper.runner.change { $0.front = 100 }
+        let front = await c.type(hand, "abc")
+        XCTAssertEqual(front, .failure(.refused(.inFront)))
+        await c.stop()
+        XCTAssertEqual(gone.now, [])
+        XCTAssertLessThan(StageAppLimits().input, StageClientLimits().answer, "else Prosper takes a long text for a hung helper")
+    }
+
+    func testWhatCannotBeSentIsRefusedWithoutAWord() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside), p = StagePoint(x: 10, y: 20)
+        let got = [await c.click(hand, at: p, clicks: 3), await c.click(hand, at: StagePoint(x: 800, y: 0)), await c.drag(hand, from: p, to: StagePoint(x: 0, y: -1)), await c.scroll(hand, at: p, down: 51),
+                   await c.key(hand, code: 128), await c.type(hand, ""), await c.type(hand, String(repeating: "a", count: 501)), await c.type(hand, "a\u{1B}")]
+        XCTAssertEqual(got, ([.outOfRange, .outside, .outside, .outOfRange, .outOfRange, .outOfRange, .outOfRange, .badText] as [StageRefusal]).map { .failure(.refused($0)) })
+        XCTAssertEqual(requests(helper).count, 0)
+        helper.exit()
+        await c.stop()
+    }
+
     func testTwoOpensAtOnceShareOneHelper() async throws {
         let helper = Helper(), c = client(helper.spawner)
         async let one = c.open("/Applications/One.app", by: .agent)

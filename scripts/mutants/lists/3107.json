@@ -1,0 +1,30 @@
+{
+  "entry": 3107,
+  "filter": "StageInputTests|StageWireTests",
+  "mutants": [
+    {"name": "m1_the_program_in_front_is_clicked", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard let front = runner.front(), front != id.pid else { return .inFront }   // unknown counts as in front\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testWhatMustHoldBeforeTheFirstEvent", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m2_a_window_that_moved_is_clicked", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard window.rect == hand.rect else { return .moved }\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testWhatStopsHoldingInTheMiddle", "note": "made-up runner"},
+    {"name": "m3_the_button_comes_up_twice", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        work.held = nil\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testTheEventsOfEachKind", "note": "made-up runner"},
+    {"name": "m4_a_stop_leaves_the_button_down", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "            if case .working(let work) = app.job { _ = release(app, work) }   // before its windows go home\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testAStopDuringADragLetsTheButtonGoBeforeTheWindowsGoHome", "note": "made-up runner"},
+    {"name": "m5_typed_beside_a_password_field", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        if event.isPress, runner.isSecure() { return .secureInput }\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testSecureInput", "note": "made-up runner"},
+    {"name": "m6_the_button_up_goes_to_another_program", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard let id = app.id, runner.started(id.pid) == id.started else { return .notOurs }\n", "new": "        guard let id = app.id else { return .notOurs }\n",
+     "expect": "killed", "filter": "StageInputTests/testAProgramThatEndsInTheMiddleGetsNothingMore", "note": "the pid is another program's; made-up runner"},
+    {"name": "m7_a_record_for_another_process", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        if event.isRecord, runner.owner(of: hand.window) != id.pid { return .notOurs }\n", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testNoRecordForAWindowOfAnotherProcess", "note": "made-up runner"},
+    {"name": "m8_control_characters_are_typed", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
+     "old": "$0.properties.generalCategory != .control && ", "new": "",
+     "expect": "killed", "filter": "StageInputTests/testTextThatCannotBeTypedIsRefusedBeforeAnythingIsSent", "note": "made-up runner"}
+  ]
+}

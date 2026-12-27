@@ -28,6 +28,7 @@ final class StageAppsRig: @unchecked Sendable {
         (limits.settle, limits.look) = (0.02, 0.005)
         (limits.apps.fast, limits.apps.slow, limits.apps.settle, limits.apps.again) = (0.005, 0.05, 0.05, 0.03)
         (limits.apps.refuses, limits.apps.jumps, limits.apps.quit, limits.apps.home, limits.apps.news) = (0.2, 2, 0.15, 0.3, 0.01)
+        limits.apps.pace = 0.2
         change(&limits)
         return limits
     }

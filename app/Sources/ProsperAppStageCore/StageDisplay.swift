@@ -79,10 +79,10 @@ package final class StageFakeDisplay: StageDisplayMaking, @unchecked Sendable {
     package var log: [String] { lock.withLock { calls } }
     package var isHeld: Bool { lock.withLock { held != nil } }
 
-    /// Change the list as macOS would and tell the server.
-    package func change(_ body: @Sendable (_ held: inout StageDisplay?, _ others: inout [StageDisplay]) -> Void) {
+    /// Change the list as macOS would and tell the server; `tells` false: its word comes later than the look.
+    package func change(tells: Bool = true, _ body: @Sendable (_ held: inout StageDisplay?, _ others: inout [StageDisplay]) -> Void) {
         let tell = lock.withLock { body(&held, &others); return changed }
-        tell?()
+        if tells { tell?() }
     }
 
     package func missing() -> String? { lock.withLock { ways.missing } }

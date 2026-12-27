@@ -33,6 +33,16 @@ package protocol StageRunning: AnyObject, Sendable {
     func quit(_ app: StageAppID)
     func front() -> Int32?
     func giveFront(to app: StageAppID)
+
+    // #3107. Real events go to one process only, never into the stream of the person's own mouse and keyboard.
+    /// This macOS has the private calls for it.
+    func canSend(_ need: StageInput.Need) -> Bool
+    /// A password field is in use, in any program.
+    func isSecure() -> Bool
+    /// The process the window belongs to, asked from the system apart from the window list.
+    func owner(of window: UInt32) -> Int32?
+    /// Sends one event at once. false: nothing went out. `rect`: where the window is.
+    func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool
 }
 
 #if DEBUG
@@ -56,13 +66,20 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         /// A window that goes along when the first of the pair moves, as a sheet does.
         package var attached: [UInt32: UInt32] = [:]
         package var quits = true
+        // #3107
+        package var isSecure = false
+        package var missing: Set<StageInput.Need> = []
+        /// Windows whose owner is another than the window list says.
+        package var owners: [UInt32: Int32] = [:]
+        /// `post` answers false.
+        package var takesEvents = true
         package init() {}
     }
     package static let first = StageRect(x: 100, y: 100, width: 800, height: 600)!
 
     private let lock = NSLock()
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
-    private var waiting: [@Sendable (Int32?) -> Void] = []
+    private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
 
     package init(_ state: State = State()) { self.state = state }
 
@@ -122,6 +139,27 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
             state.windows.removeAll { $0.pid == app.pid }
         }
     }
+    /// #3107: the events that went out, and to which "pid/window".
+    package var events: [StageEvent] { lock.withLock { sent } }
+    package var reached: Set<String> { lock.withLock { targets } }
+    /// Called right after each event with its number, from 1, on the server's queue.
+    package func afterEvent(_ body: @escaping @Sendable (Int) -> Void) { lock.withLock { onPost = body } }
+
+    package func canSend(_ need: StageInput.Need) -> Bool { lock.withLock { !state.missing.contains(need) } }
+    package func isSecure() -> Bool { lock.withLock { state.isSecure } }
+    package func owner(of window: UInt32) -> Int32? { lock.withLock { state.owners[window] ?? state.windows.first { $0.id == window }?.pid } }
+    package func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool {
+        let (count, tell): (Int, (@Sendable (Int) -> Void)?) = lock.withLock {
+            guard state.takesEvents else { return (0, nil) }
+            sent.append(event)
+            targets.insert("\(app.pid)/\(window)")
+            calls.append("event")
+            return (sent.count, onPost)
+        }
+        tell?(count)
+        return count > 0
+    }
+
     package func front() -> Int32? { lock.withLock { state.front } }
     package func giveFront(to app: StageAppID) { lock.withLock { calls.append("front \(app.pid)"); state.front = app.pid } }
 }

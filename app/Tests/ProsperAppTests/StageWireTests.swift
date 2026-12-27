@@ -9,6 +9,9 @@ final class StageWireTests: XCTestCase {
         .ask, .hello(serial: 0xDEAD_BEEF), .ready(StageReady(display: 7, width: 1440, height: 900)), .stop, .stopped, .failed("No display: “x”."), .failed(""),
         .request(1, .open(bundle: "/Applications/Exämple.app", file: nil)), .request(.max, .open(bundle: "/a", file: "/b c")), .request(3, .windows),
         .request(4, .bringHome(app)), .request(5, .quit(app)),
+        .request(6, .input(hand, .click(StagePoint(x: 0, y: 599), clicks: 2))), .request(7, .input(hand, .drag(from: StagePoint(x: 1, y: 2), to: StagePoint(x: 799, y: 0)))),
+        .request(8, .input(hand, .scroll(StagePoint(x: 5, y: 6), down: -50, right: 50))), .request(9, .input(hand, .key(127, [.shift, .control, .option, .command]))),
+        .request(10, .input(hand, .text(StageText("Aé👩‍👧\n")))), .answer(9, .done(500)), .answer(10, .partly(0, .moved)),
         .answer(1, .opened(app, windows: 2)), .answer(2, .alreadyOpen), .answer(3, .windows([], foreign: 7, more: 0)),
         .answer(4, .windows([StageWindow(id: 9, app: app, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!, isInside: false, stays: true),
                              StageWindow(id: 10, app: app, rect: StageRect(x: 1728, y: 0, width: 1, height: 0)!, isInside: true, stays: false)], foreign: 0, more: 3)),
@@ -16,6 +19,7 @@ final class StageWireTests: XCTestCase {
         .news(.windows(app, count: 2, staying: 1)), .news(.ended(app)), .news(.left(windows: 3)),
     ] + StageRefusal.allCases.map { .answer(8, .refused($0)) }
     private static let app = StageAppID(pid: 4321, started: 0x0006_1234_89AB_CDEF)
+    private static let hand = StageHand(app: app, window: 9, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!)
 
     private func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? {
         var d = StageDecoder()
@@ -45,12 +49,12 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 2, 3]), .version, "the one before programs")
-        XCTAssertEqual(problem([0, 0, 0, 2, 3, 10]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 3, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 3, 3, 6, 0]), .payload, "ask with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 3, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 3, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 3, 3]), .version, "the one before clicks")
+        XCTAssertEqual(problem([0, 0, 0, 2, 4, 10]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 4, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 4, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 4, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 4, 5, 0xFF]), .payload, "not text")
     }
 
     private func framed(_ body: [UInt8]) -> [UInt8] { [0, 0, UInt8((body.count + 1) >> 8), UInt8((body.count + 1) & 0xFF), StageWire.version] + body }
@@ -68,14 +72,39 @@ final class StageWireTests: XCTestCase {
             ("a path too long", j([7], number, [1], path(1024), [0, 0])), ("no bundle", j([7], number, [1, 0, 0, 0, 0])),
             ("not absolute", j([7], number, [1], path(5, 0x61), [0, 0])), ("a zero in it", j([7], number, [1, 0, 2, 0x2F, 0, 0, 0])),
             ("a longer length than bytes", j([7], number, [1, 0, 9, 0x2F, 0x61])), ("no text", j([7], number, [1, 0, 2, 0x2F, 0xFF, 0, 0])),
-            ("something behind it", j([7], number, [2, 0])), ("no such request", j([7], number, [5])), ("no number", [7, 0, 0]),
+            ("something behind it", j([7], number, [2, 0])), ("no such request", j([7], number, [6])), ("no number", [7, 0, 0]),
             ("half a program", j([7], number, [4, 0, 0, 0, 100])), ("pid 1", j([7], number, [4, 0, 0, 0, 1], zeros)), ("pid -1", j([7], number, [4, 255, 255, 255, 255], zeros)),
             ("65 windows", j([8], number, [3], zeros, [65], many(65))), ("fewer windows than said", j([8], number, [3], zeros, [2], window)),
             ("a mark too many", j([8], number, [3], zeros, [1], Array(window.dropLast()), [4])),
             ("a place without sense", j([8], number, [3], zeros, [1], number, app, [0x7F, 0, 0, 0], zeros, [0, 0, 0, 0, 0])),
-            ("no such reason", j([8], number, [7, 0])), ("no such answer", j([8], number, [9])), ("no such news", [9, 4]),
+            ("no such reason", j([8], number, [7, 0])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", [9, 4]),
         ]
         for (what, body) in wrong { XCTAssertEqual(problem(framed(body)), .payload, what) }
+    }
+
+    /// #3107: every number of a click, a drag, scrolling, a key and a text at its limit and one past it.
+    func testTheLimitsOfClicksAndKeys() {
+        func j(_ parts: [UInt8]...) -> [UInt8] { parts.flatMap { $0 } }
+        let app: [UInt8] = [0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 1], number: [UInt8] = [0, 0, 0, 1], point: [UInt8] = [0, 0, 0, 5, 0, 0, 0, 5]
+        let rect: [UInt8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 9], far: [UInt8] = [0, 0x0F, 0x42, 0x40]
+        func input(_ parts: [UInt8]...) -> StageDecoder.Problem? { problem(framed(j([7], number, [5], app, number, rect, parts.flatMap { $0 }))) }
+        func text(_ s: String, says: Int? = nil) -> [UInt8] { let n = says ?? s.utf8.count; return [5, UInt8(n >> 8), UInt8(n & 0xFF)] + Array(s.utf8) }
+        let good: [(String, [UInt8])] = [
+            ("two clicks", j([1], point, [2])), ("the farthest point", j([1], far, far, [1])), ("a drag", j([2], point, point)), ("50 lines", j([3], point, [50, 206])),
+            ("the last key", [4, 127, 15]), ("500 characters", text(String(repeating: "é", count: 500))), ("4000 bytes", text(String(repeating: "👩‍👧", count: 363) + "abcdefg")),
+        ]
+        for (what, body) in good { XCTAssertNil(input(body), what) }
+        let wrong: [(String, [UInt8])] = [
+            ("no click", j([1], point, [0])), ("three clicks", j([1], point, [3])), ("a point below zero", j([1], [255, 255, 255, 255, 0, 0, 0, 5], [1])),
+            ("a point too far", j([1], [0, 0x0F, 0x42, 0x41], far, [1])), ("half a drag", j([2], point)), ("51 lines", j([3], point, [51, 0])), ("51 to the left", j([3], point, [0, 205])),
+            ("key 128", [4, 128, 0]), ("a fifth modifier", [4, 0, 16]), ("no text", [5, 0, 0]), ("501 characters", text(String(repeating: "a", count: 501))),
+            ("4001 bytes", text(String(repeating: "👩‍👧", count: 363) + "abcdefgh")), ("a text longer than its bytes", text("ab", says: 3)), ("something behind the text", text("ab", says: 1)),
+            ("half a character", [5, 0, 1, 0xC3]), ("no such kind", [6]), ("nothing", []),
+        ]
+        for (what, body) in wrong { XCTAssertEqual(input(body), .payload, what) }
+        XCTAssertEqual(problem(framed(j([7], number, [5], app, number, [0x7F, 0, 0, 0], Array(rect.dropFirst(4)), [4, 0, 0]))), .payload, "a window without a place")
+        let longest = StageText(String(repeating: "👩‍👧", count: 363) + "abcdefg")
+        XCTAssertLessThanOrEqual(StageWire.frame(.request(1, .input(Self.hand, .text(longest)))).count - 4, StageWire.longest)
     }
 
     /// Eight of the longest answers lie in the pipe before anybody reads.

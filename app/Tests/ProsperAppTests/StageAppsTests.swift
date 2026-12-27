@@ -303,7 +303,11 @@ final class StageAppsTests: XCTestCase {
     }
 
     func testTheTryNeedsItsSecondWord() {
-        XCTAssertEqual(StageProgram.from(["--try-app", bundle, "5", "--make-a-real-display"]), .tryApp(bundle: bundle, seconds: 5))
+        XCTAssertEqual(StageProgram.from(["--try-app", bundle, "5", "--make-a-real-display"]), .tryApp(bundle: bundle, seconds: 5, types: false))
+        XCTAssertEqual(StageProgram.from(["--try-app", bundle, "5", "--make-a-real-display", "--type-and-click"]), .tryApp(bundle: bundle, seconds: 5, types: true))
+        XCTAssertNil(StageProgram.from(["--try-app", bundle, "5", "--type-and-click"]))
+        XCTAssertNil(StageProgram.from(["--try-app", bundle, "5", "--make-a-real-display", "--other"]))
+        XCTAssertNil(StageProgram.from(["--try-app", bundle, "5", "--make-a-real-display", "--type-and-click", "x"]))
         for refused in [["--try-app", bundle, "5"], ["--try-app", bundle, "5", "--yes"], ["--try-app", "Example.app", "5", "--make-a-real-display"],
                         ["--try-app", bundle, "0", "--make-a-real-display"], ["--try-app", bundle, "21", "--make-a-real-display"], ["--try-app", bundle, "x", "--make-a-real-display"]] {
             XCTAssertNil(StageProgram.from(refused), "\(refused)")

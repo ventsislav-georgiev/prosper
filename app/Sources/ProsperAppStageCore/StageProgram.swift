@@ -11,7 +11,8 @@ package enum StageProgram: Equatable, Sendable {
     /// A REAL display for some seconds, without Prosper.
     case tryDisplay(seconds: Int)
     /// #3062: the same with a REAL app, which is opened, kept for some seconds and asked to quit.
-    case tryApp(bundle: String, seconds: Int)
+    /// #3107: `types`: it also gets a click, three characters and some scrolling.
+    case tryApp(bundle: String, seconds: Int, types: Bool)
     #endif
 
     /// nil: refused.
@@ -24,8 +25,9 @@ package enum StageProgram: Equatable, Sendable {
         // a short one into the code, where no search finds it as text.
         if arguments.count == 3, arguments[0] == "--try-display", arguments[2] == "--make-a-real-display",
            let seconds = Int(arguments[1]), (1...8).contains(seconds) { return .tryDisplay(seconds: seconds) }
-        if arguments.count == 4, arguments[0] == "--try-app", arguments[3] == "--make-a-real-display", StageWire.isPath(arguments[1]),
-           let seconds = Int(arguments[2]), (1...20).contains(seconds) { return .tryApp(bundle: arguments[1], seconds: seconds) }
+        let types = arguments.count == 5 && arguments[4] == "--type-and-click"
+        if arguments.count == 4 || types, arguments[0] == "--try-app", arguments[3] == "--make-a-real-display", StageWire.isPath(arguments[1]),
+           let seconds = Int(arguments[2]), (1...20).contains(seconds) { return .tryApp(bundle: arguments[1], seconds: seconds, types: types) }
         #endif
         return nil
     }
@@ -35,7 +37,7 @@ package enum StageProgram: Equatable, Sendable {
 /// The try by hand: the server as Prosper would use it, spoken to from this same process. Prints the display list before
 /// and after, and of an app times and counts only. For the main queue; ends the process.
 package enum StageTry {
-    package static func run(seconds: Int, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil, bundle: String? = nil) -> Never {
+    package static func run(seconds: Int, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil, bundle: String? = nil, types: Bool = false) -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         // Then the kernel ends us, and with us the display, even if a call into macOS never returns. With an app: 20 s for
         // its start, 7 to quit, 3 to leave and the seconds asked for.
@@ -67,9 +69,17 @@ package enum StageTry {
                     _ = list(maker, "while it is there")
                     if let bundle { say(.request(1, .open(bundle: bundle, file: nil))) } else { later(.stop) }
                 case .answer(1, .opened(let app, _)):
+                    box.app = app
                     say(.request(2, .windows))
-                    later(.request(3, .quit(app)))
-                case .answer(2, _): break
+                case .answer(let number, let answer) where (2...6).contains(number) && number != 3:
+                    if number > 2 { print("after \(Int((now() - box.asked) * 1000)) ms") }
+                    if number == 2, types, case .windows(let windows, _, _) = answer { box.hand = windows.first(where: \.isInside).map { StageHand(app: $0.app, window: $0.id, rect: $0.rect) } }
+                    if let next = next(number, box.hand) {
+                        box.asked = now()
+                        say(next)
+                    } else if let app = box.app {
+                        later(.request(3, .quit(app)))
+                    }
                 case .answer: say(.stop)   // the quit, or no start
                 default: break
                 }
@@ -79,6 +89,20 @@ package enum StageTry {
         server.start()
         kept = (server, source)
         StageLoop.run()
+    }
+
+    private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    /// #3107: after the list of windows a click in the middle, "abc" and three lines, one after the other.
+    static func next(_ answered: UInt32, _ hand: StageHand?) -> StageMessage? {
+        guard let hand else { return nil }
+        let middle = StagePoint(x: hand.rect.width / 2, y: hand.rect.height / 2)
+        return switch answered {
+        case 2: .request(4, .input(hand, .click(middle, clicks: 1)))
+        case 4: .request(5, .input(hand, .text(StageText("abc"))))
+        case 5: .request(6, .input(hand, .scroll(middle, down: 3, right: 0)))
+        default: nil
+        }
     }
 
     /// No pid, no place: only what came, and how much of it.
@@ -95,7 +119,7 @@ package enum StageTry {
     }
 
     nonisolated(unsafe) private static var kept: Any?   // main queue only
-    private final class Box: @unchecked Sendable { var decoder = StageDecoder() }   // main queue only
+    private final class Box: @unchecked Sendable { var decoder = StageDecoder(), app: StageAppID?, hand: StageHand?, asked = 0.0 }   // main queue only
 
     private static func list(_ maker: any StageDisplayMaking, _ when: String) -> [StageDisplay] {
         let all = maker.displays().sorted { $0.id < $1.id }
@@ -173,6 +197,10 @@ package final class StageTryRunner: StageRunning, @unchecked Sendable {
         }
         return front
     }
+    package func canSend(_ need: StageInput.Need) -> Bool { real.canSend(need) }
+    package func isSecure() -> Bool { real.isSecure() }
+    package func owner(of window: UInt32) -> Int32? { real.owner(of: window) }
+    package func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool { real.post(event, to: app, window: window, at: rect) }
     package func giveFront(to app: StageAppID) {
         lock.withLock { if given == nil { given = now() } }
         real.giveFront(to: app)

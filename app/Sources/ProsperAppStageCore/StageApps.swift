@@ -17,6 +17,13 @@ package struct StageAppLimits: Sendable {
     package var jumps = 5
     /// From the request to quit to "still open". The trial measured 0.1 to 0.4 s.
     package var quit = 5.0
+    /// #3107: a click or a text that is not all out by then ends there. Below StageClientLimits.answer (30 s), after which
+    /// Prosper takes the helper for hung.
+    package var input = 20.0
+    /// So long the activation records of a window count.
+    package var active = 10.0
+    /// The pauses between events are multiplied by it.
+    package var pace = 1.0
     /// For the way home while the display stays.
     package var home = 2.0
     /// Between two pieces of news about the windows of one program.
@@ -50,6 +57,8 @@ final class StageApps: @unchecked Sendable {
         case quitting(UInt32, until: Double)
         /// Its windows go home; `leaves`: it did not quit and is no longer ours after that.
         case homing(UInt32, until: Double, leaves: Bool)
+        /// #3107: events go out.
+        case working(StageWork)
     }
     private struct Window {
         var rect: StageRect
@@ -71,6 +80,8 @@ final class StageApps: @unchecked Sendable {
         var calm: Double
         /// The last two programs in front, the newest last, and whether the front was given back.
         var fronts: [StageAppID] = [], gaveBack = false
+        /// #3107: the window that got the activation records last, and when.
+        var active: (window: UInt32, at: Double)?
         /// What Prosper heard last.
         var told: [UInt32: Bool] = [:], rects: [UInt32: StageRect] = [:], toldAt = -Double.infinity, isUntold = false
         init(bundle: String, number: UInt32, now: Double, calm: Double) { (self.bundle, since, job, self.calm) = (bundle, now, .opening(number), calm) }
@@ -79,6 +90,7 @@ final class StageApps: @unchecked Sendable {
             switch job {
             case .none: nil
             case .opening(let n), .quitting(let n, _), .homing(let n, _, _): n
+            case .working(let work): work.number
             }
         }
     }
@@ -103,6 +115,7 @@ final class StageApps: @unchecked Sendable {
     func isOpen(_ number: UInt32) -> Bool { apps.contains { $0.number == number } }
 
     func take(_ number: UInt32, _ request: StageRequest) {
+        if let no = request.refusal { return say(.answer(number, .refused(no))) }
         switch request {
         case .open(let bundle, let file): open(number, bundle, file)
         case .windows: say(.answer(number, list()))
@@ -110,6 +123,9 @@ final class StageApps: @unchecked Sendable {
             change(number, id) { $0.job = .homing(number, until: now() + limits.home, leaves: false); sendHome($0) }
         case .quit(let id):
             change(number, id) { $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
+        case .input(let hand, let input):
+            guard runner.canSend(input.need) else { return say(.answer(number, .refused(.missingCall))) }
+            change(number, hand.app) { work(on: $0, StageWork(number, hand, input.steps, until: now() + limits.input), input.need) }
         }
     }
 
@@ -166,13 +182,78 @@ final class StageApps: @unchecked Sendable {
 
     private func holder(of w: StageListed) -> App? { apps.first { $0.id?.pid == w.pid && $0.id?.started == runner.started(w.pid) } }
 
+    // MARK: #3107: clicks and keys
+
+    /// Records: a program that was never told it is active takes no click in some of its views (#3044: 0 of 5 in TextEdit).
+    /// They cost 0.3 s, so they count for a while, but not after another window of the program was used.
+    private func work(on app: App, _ work: StageWork, _ need: StageInput.Need) {
+        if app.active?.window != work.hand.window || now() - (app.active?.at ?? 0) >= limits.active { app.active = nil }
+        if need == .button, app.active == nil { work.steps = StageStep.records + work.steps }
+        app.job = .working(work)
+        go(app, work)
+    }
+
+    /// The next event of `work`. The pause after it is scheduled, so a stop and other requests come in between.
+    private func go(_ app: App, _ work: StageWork) {
+        guard case .working(let current) = app.job, current === work, let id = app.id else { return }   // it was ended meanwhile
+        guard let step = work.steps.popFirst() else { return stop(app, nil) }
+        if step.event.isRelease {
+            if let why = release(app, work) { return stop(app, why) }
+        } else {
+            if let why = hindrance(app, id, work, step.event) { return stop(app, why) }
+            guard runner.post(step.event, to: id, window: work.hand.window, at: work.hand.rect) else { return stop(app, .notSent) }
+            work.isSent = true
+            work.held = step.event.release
+            if step.event == .focus { app.active = (work.hand.window, now()) }
+        }
+        if step.event.isWhole { work.count += 1 }
+        queue.asyncAfter(deadline: .now() + step.pause * limits.pace) { [weak self] in self?.go(app, work) }
+    }
+
+    /// Everything that must hold right before one event, asked anew each time; the front last, for a person changes it.
+    private func hindrance(_ app: App, _ id: StageAppID, _ work: StageWork, _ event: StageEvent) -> StageRefusal? {
+        let hand = work.hand
+        guard now() < work.until else { return .tooSlow }
+        guard runner.started(id.pid) == id.started else { return .notOurs }
+        guard let stage = places().stage else { return .noDisplay }
+        guard let window = runner.windows().first(where: { $0.id == hand.window && $0.pid == id.pid && $0.counts }) else { return .noWindow }
+        guard window.rect == hand.rect else { return .moved }
+        guard stage.holds(window.rect), app.goal == .stage else { return .notInside }
+        if event.isRecord, runner.owner(of: hand.window) != id.pid { return .notOurs }
+        if event.isPress, runner.isSecure() { return .secureInput }
+        guard let front = runner.front(), front != id.pid else { return .inFront }   // unknown counts as in front
+        return nil
+    }
+
+    /// Lets go of the button or key that is down, once. Also when the window has moved, is in front or has closed, for a
+    /// program that never hears of it goes on dragging; only not to another process. Not nil: it did not go out.
+    private func release(_ app: App, _ work: StageWork) -> StageRefusal? {
+        guard let up = work.held else { return nil }
+        work.held = nil
+        guard let id = app.id, runner.started(id.pid) == id.started else { return .notOurs }
+        return runner.post(up, to: id, window: work.hand.window, at: work.hand.rect) ? nil : .notSent
+    }
+
+    /// Ends what is being sent, if anything, and answers. `why` nil: all of it went out.
+    private func stop(_ app: App, _ why: StageRefusal?) {
+        guard case .working(let work) = app.job else { return }
+        _ = release(app, work)
+        app.job = .none
+        if why == .inFront { app.active = nil }   // the person made another window or program the active one
+        say(.answer(work.number, why.map { work.isSent ? .partly(work.count, $0) : .refused($0) } ?? .done(work.count)))
+    }
+
     // MARK: Letting go of all
 
     /// Brings home what is still held, until `until` at the latest, then says how many windows could not be. Requests that
     /// are open get no answer any more. No program is asked to quit.
     func letGo(until: Double, _ done: @escaping (UInt32) -> Void) {
         apps.removeAll { $0.id == nil }
-        for app in apps { app.job = .none; sendHome(app) }
+        for app in apps {
+            if case .working(let work) = app.job { _ = release(app, work) }   // before its windows go home
+            app.job = .none
+            sendHome(app)
+        }
         letting = (until, done)
         look()
     }
@@ -217,7 +298,12 @@ final class StageApps: @unchecked Sendable {
             }
         }
         guard !apps.isEmpty else { return }
-        let isFast = letting != nil || apps.contains { app in if case .none = app.job { now < app.calm } else { true } }
+        let isFast = letting != nil || apps.contains { app in
+            switch app.job {
+            case .none, .working: now < app.calm   // events look for themselves (hindrance)
+            case .opening, .quitting, .homing: true
+            }
+        }
         schedule(isFast ? limits.fast : apps.contains(where: \.isUntold) ? limits.news : limits.slow)
     }
 
@@ -229,6 +315,7 @@ final class StageApps: @unchecked Sendable {
         }
         guard runner.started(id.pid) == id.started else {   // gone, or its pid is another program's
             if case .opening = app.job { return drop(app, .refused(.endedEarly)) }
+            stop(app, .notOurs)
             if app.number == nil { say(.news(.ended(id))) }
             return drop(app, .ended)
         }
@@ -241,7 +328,7 @@ final class StageApps: @unchecked Sendable {
     /// What a request waited for has come, or its time is over.
     private func finish(_ app: App, _ id: StageAppID, _ places: Places, _ now: Double) {
         switch app.job {
-        case .none: break
+        case .none, .working: break
         case .opening(let number):
             guard app.windows.values.contains(where: { $0.there != nil || $0.stays }) || now - app.since >= limits.start else { return }
             app.job = .none
