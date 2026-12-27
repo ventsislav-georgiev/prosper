@@ -34,11 +34,12 @@ final class ProcessFeed: @unchecked Sendable {
     @MainActor func model(signals: ProcessSignals? = nil, interval: ProcessInterval = .usual,
                           keep: @escaping (ProcessInterval) -> Void = { _ in },
                           keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
-                          facts: (any ProcessFactReader)? = nil,
+                          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
-        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, signals: signals ?? none, interval: interval, keep: keep,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, signals: signals ?? none,
+                                          interval: interval, keep: keep,
                                           keepColumns: keepColumns, now: now,
                                           pause: { try await self.wait($0) },
                                           resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)

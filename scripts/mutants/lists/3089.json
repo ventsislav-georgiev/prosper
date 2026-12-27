@@ -1,0 +1,70 @@
+{
+ "entry": 3089,
+ "filter": "ProcessGroupBookTests",
+ "mutants": [
+  {
+   "name": "a-shared-number-stands-for-one",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "public var isOne: Bool { members == 1 && isComplete }",
+   "new": "public var isOne: Bool { isComplete }",
+   "filter": "ProcessGroupBookTests/testSeveralMembersShareANumberAndSayIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-member-that-may-be-there-is-forgotten",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "public var isOne: Bool { members == 1 && isComplete }",
+   "new": "public var isOne: Bool { members == 1 }",
+   "filter": "ProcessGroupBookTests/testWhoIsAMemberMustBeKnown",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-came-and-went-makes-a-jump",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "            if old?.only != group.only { old?.only = nil }\n",
+   "new": "",
+   "filter": "ProcessGroupBookTests/testAMemberThatComesOrGoesMakesOneDashAndNoJump",
+   "expect": "killed"
+  },
+  {
+   "name": "another-group-under-the-same-number",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "if let old, !old.members.isDisjoint(with: group.members) {",
+   "new": "if let old {",
+   "filter": "ProcessGroupBookTests/testAReusedPidAndAReusedGroupStartAnew",
+   "expect": "killed"
+  },
+  {
+   "name": "all-groups-are-asked-for-the-cpu-column",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "reads.contains(.coalitions) ? Array(needy) : []",
+   "new": "reads.contains(.coalitions) ? Array(groups.keys) : []",
+   "filter": "ProcessGroupBookTests/testOnlyWhatAColumnNeedsIsAsked",
+   "expect": "killed"
+  },
+  {
+   "name": "a-field-not-written-is-a-number",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "record[place] == .max ? nil : record[place]",
+   "new": "record[place]",
+   "filter": "ProcessGroupBookTests/testAFieldThatWasNotWrittenIsNotZero",
+   "expect": "killed"
+  },
+  {
+   "name": "the-group-wins-over-the-own-number",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+   "old": "            if row.numbers != nil { return own(row) }\n",
+   "new": "            if row.group == nil { return own(row) }\n",
+   "filter": "ProcessGroupBookTests/testTheProcesssOwnNumberWins",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-hangs-is-asked-again",
+   "file": "app/Sources/StatsCore/CoalitionReader.swift",
+   "old": "!isClosed && asked.insert(id).inserted",
+   "new": "!isClosed && (asked.insert(id).inserted || true)",
+   "filter": "ProcessGroupBookTests/testAnAnswerThatNeverComesDoesNotHoldTheOthers",
+   "expect": "killed"
+  }
+ ]
+}

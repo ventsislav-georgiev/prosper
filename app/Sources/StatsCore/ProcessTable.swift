@@ -75,6 +75,15 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
     public static let ids = ProcessReads(rawValue: 128)
     static let eachFact = [signing, sandbox, responsible, bundle, ids]
     public static let facts = ProcessReads(eachFact)
+
+    // #3089: by ProcessGroupBook, which needs the `ids`; `ProcessTable.read` does not look at them.
+    /// One call for each group of processes with a member whose numbers macOS refuses.
+    public static let coalitions = ProcessReads(rawValue: 256)
+    /// One call for each group.
+    public static let appUse = ProcessReads(rawValue: 512)
+    /// No call for a group, but a walk over the list: who belongs together.
+    public static let appMembers = ProcessReads(rawValue: 1_024)
+    public static let groups: ProcessReads = [coalitions, appUse, appMembers]
 }
 
 /// What came of a call that is made only when asked for.
@@ -104,6 +113,9 @@ public struct ProcessNumbers: Sendable, Equatable {
     public internal(set) var systemSeconds = 0.0            // the part of cpuSeconds spent in the kernel
     public internal(set) var peakMemory: UInt64 = 0         // the largest physical footprint so far, bytes
     public internal(set) var residentMemory: UInt64 = 0     // bytes
+    // #3089; nil: this Mac or this macOS does not tell.
+    public internal(set) var energy: Double?                // joules
+    public internal(set) var fastSeconds: Double?           // the part of cpuSeconds spent on the fast cores
 }
 
 /// The change per second since the last reading of the same process that was compared, which is at least
@@ -115,6 +127,7 @@ public struct ProcessRates: Sendable, Equatable {
     public internal(set) var cpuSystem: Double?     // the part of cpu spent in the kernel; nil: its counter went back
     public internal(set) var wakeups: Double?       // nil: its counter went back
     public internal(set) var memoryChange = 0.0     // bytes, not per second
+    public internal(set) var power: Double?         // #3089: watts; nil: not told, or its counter went back
 }
 
 public struct ProcessTaskNumbers: Sendable, Equatable {
@@ -149,6 +162,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     var program = 0
     public internal(set) var architecture: ProcessArchitecture?     // nil: not known
     var box: ProcessFactBox?                                        // `facts`; nil: nothing asked yet
+    public internal(set) var group: ProcessGroup?                   // #3089: nil: not asked for, or its group is not known
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.
@@ -181,6 +195,8 @@ struct ProcessUsage: Sendable {
     var residentMemory: UInt64 = 0
     var wakeups: UInt64 = 0
     var program: UUID?                  // of the program file, given to it when it was built
+    var energy: UInt64?                 // nanojoules
+    var fastTicks: UInt64?              // counted in cpuTicks too: on the fast cores
 }
 
 struct ProcessSource: Sendable {
@@ -252,6 +268,12 @@ struct ProcessSource: Sendable {
         return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
     }()
 
+    /// Whether there are fast cores and others.
+    static let liveHasFastCores: Bool = {
+        var value: Int32 = 0, size = MemoryLayout<Int32>.size
+        return sysctlbyname("hw.nperflevels", &value, &size, nil, 0) == 0 && value > 1
+    }()
+
     static func liveUsage(_ pid: Int32, version: Int32) -> Result<ProcessUsage, POSIXError> {
         // The kernel writes the whole struct where the pointer points, so it must be the struct itself
         // (see ProcSampler.rusage). Version 6 begins with the fields of version 4 and is the larger one.
@@ -260,12 +282,16 @@ struct ProcessSource: Sendable {
             p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, version, $0) }
         }
         guard rc == 0 else { return .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)) }
+        // Only version 6 has the energy and the fast cores. The energy: 3 s of one busy core were 10.7 J (measured, Apple silicon).
+        let isNewest = version >= RUSAGE_INFO_V6
         // Wakeups: 100 timed sleeps add 100 to the interrupt counter and nothing to ri_pkg_idle_wkups (measured).
         return .success(ProcessUsage(cpuTicks: info.ri_user_time &+ info.ri_system_time, memory: info.ri_phys_footprint,
                                      diskRead: info.ri_diskio_bytesread, diskWritten: info.ri_diskio_byteswritten,
                                      systemTicks: info.ri_system_time, peakMemory: info.ri_lifetime_max_phys_footprint,
                                      residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups,
-                                     program: UUID(uuid: info.ri_uuid)))
+                                     program: UUID(uuid: info.ri_uuid),
+                                     energy: isNewest && liveIsAppleSilicon ? info.ri_energy_nj : nil,
+                                     fastTicks: isNewest && liveHasFastCores ? info.ri_user_ptime &+ info.ri_system_ptime : nil))
     }
 
     @Sendable static func liveTask(_ pid: Int32) -> ProcessTaskNumbers? {
@@ -487,7 +513,13 @@ public struct ProcessTable: Sendable {
         return ProcessNumbers(cpuSeconds: seconds(usage.cpuTicks),
                               memory: usage.memory, diskRead: usage.diskRead, diskWritten: usage.diskWritten,
                               systemSeconds: seconds(usage.systemTicks), peakMemory: usage.peakMemory,
-                              residentMemory: usage.residentMemory)
+                              residentMemory: usage.residentMemory,
+                              energy: usage.energy.map { Double($0) / 1_000_000_000 }, fastSeconds: usage.fastTicks.map(seconds))
+    }
+
+    private static func power(from before: UInt64?, to now: UInt64?, seconds: Double) -> Double? {
+        guard let before, let now, now >= before, seconds > 0 else { return nil }
+        return Double(now - before) / 1_000_000_000 / seconds
     }
 
     /// nil without two readings, without time between them, and for a counter that went back (#3087: it was 0).
@@ -502,7 +534,8 @@ public struct ProcessTable: Sendable {
             cpuSystem: now.systemTicks < before.systemTicks
                 ? nil : ProcSampler.cpuRate(from: before.systemTicks, to: now.systemTicks, seconds: seconds),
             wakeups: now.wakeups < before.wakeups ? nil : Double(now.wakeups - before.wakeups) / seconds,
-            memoryChange: Double(now.memory) - Double(before.memory))
+            memoryChange: Double(now.memory) - Double(before.memory),
+            power: power(from: before.energy, to: now.energy, seconds: seconds))
     }
 
     /// Each row under its parent, every row exactly once. Roots and siblings keep the order they came in, so

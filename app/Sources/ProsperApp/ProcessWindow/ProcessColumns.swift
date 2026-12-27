@@ -11,6 +11,8 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     case disk, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
     case user, root, nice, state
     case threads, switches, faults, wakeups, openFiles
+    case power, energy, fastCores
+    case appCPU, appMemory, appPower
     case started, age, path
     case signer, team, sandboxed, hardened, architecture
     case appName, version, bundleID, responsible
@@ -41,22 +43,24 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .children:
             return .number("Children", "Number of children", width: 80, reads: .children, text: F.whole) { $0.children.map { Double($0) } }
 
-        case .cpu: return .number("CPU", width: 70, isUsual: true, isRate: true, text: StatsFormat.percent) { $0.rates?.cpu }
+        case .cpu:
+            return .counted("CPU", width: 70, isUsual: true, isRate: true, text: StatsFormat.percent, together: F.percent,
+                            own: { $0.rates?.cpu }, group: { $0.rates.cpu })
         case .cpuOfMac:
-            return .number("Mac CPU", "CPU, share of the whole Mac", width: 80, isRate: true, text: F.percent) {
-                ($0.rates?.cpu).map { $0 / F.cores }
-            }
+            return .counted("Mac CPU", "CPU, share of the whole Mac", width: 80, isRate: true, text: F.percent,
+                            own: { ($0.rates?.cpu).map { $0 / F.cores } }, group: { $0.rates.cpu.map { $0 / F.cores } })
         case .cpuAverage:
-            return .number("CPU avg", "CPU, average since the start", width: 80, text: F.percent) { row in
+            return .counted("CPU avg", "CPU, average since the start", width: 80, ownLacks: ProcessColumnSpec.noStart, text: F.percent, own: { row in
                 row.age.flatMap { age in age > 0 ? row.numbers.map { $0.cpuSeconds / age } : nil }
-            }
+            }, group: { $0.cpuAverage })
         case .cpuSystem:
             return .number("CPU sys", "CPU used by the system for the program", width: 80, isRate: true, text: F.percent) { $0.rates?.cpuSystem }
         case .cpuProgram:
             return .number("CPU own", "CPU used by the program itself", width: 80, isRate: true, text: F.percent) {
                 $0.rates.flatMap { rates in rates.cpuSystem.map { max(rates.cpu - $0, 0) } }
             }
-        case .cpuTime: return .number("CPU time", "CPU time in all", width: 100, text: F.cpuTime) { $0.numbers?.cpuSeconds }
+        case .cpuTime:
+            return .counted("CPU time", "CPU time in all", width: 100, text: F.cpuTime, own: { $0.numbers?.cpuSeconds }, group: { $0.cpuSeconds })
 
         case .memory: return .number("Memory", width: 90, isUsual: true, text: StatsFormat.bytes) { ($0.numbers?.memory).map { Double($0) } }
         case .peakMemory: return .number("Peak", "Peak memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.peakMemory).map { Double($0) } }
@@ -67,13 +71,22 @@ enum ProcessColumn: String, CaseIterable, Sendable {
         case .virtualSize:
             return .number("Virtual", "Virtual size", width: 90, reads: .task, text: StatsFormat.bytes) { ($0.task.value?.virtualSize).map { Double($0) } }
 
-        case .disk: return .number("Disk", width: 100, isUsual: true, isRate: true, text: StatsFormat.rateMenu) { $0.diskRate }
-        case .diskRead: return .number("Read/s", "Disk read rate", width: 100, isRate: true, text: StatsFormat.rateMenu) { $0.rates?.diskRead }
-        case .diskWrite: return .number("Write/s", "Disk write rate", width: 100, isRate: true, text: StatsFormat.rateMenu) { $0.rates?.diskWritten }
+        case .disk:
+            return .counted("Disk", width: 100, isUsual: true, isRate: true, text: StatsFormat.rateMenu, own: { $0.diskRate }, group: { all in
+                all.rates.diskRead.flatMap { read in all.rates.diskWritten.map { read + $0 } }
+            })
+        case .diskRead:
+            return .counted("Read/s", "Disk read rate", width: 100, isRate: true, text: StatsFormat.rateMenu,
+                            own: { $0.rates?.diskRead }, group: { $0.rates.diskRead })
+        case .diskWrite:
+            return .counted("Write/s", "Disk write rate", width: 100, isRate: true, text: StatsFormat.rateMenu,
+                            own: { $0.rates?.diskWritten }, group: { $0.rates.diskWritten })
         case .diskReadTotal:
-            return .number("Read", "Disk read since the start", width: 90, text: StatsFormat.bytes) { ($0.numbers?.diskRead).map { Double($0) } }
+            return .counted("Read", "Disk read since the start", width: 90, text: StatsFormat.bytes,
+                            own: { ($0.numbers?.diskRead).map { Double($0) } }, group: { ($0.usage.value?.diskRead).map { Double($0) } })
         case .diskWrittenTotal:
-            return .number("Written", "Disk written since the start", width: 90, text: StatsFormat.bytes) { ($0.numbers?.diskWritten).map { Double($0) } }
+            return .counted("Written", "Disk written since the start", width: 90, text: StatsFormat.bytes,
+                            own: { ($0.numbers?.diskWritten).map { Double($0) } }, group: { ($0.usage.value?.diskWritten).map { Double($0) } })
 
         case .user:
             return .words("User", width: 130, isUsual: true, text: { $0.user.map(ProcessText.shown) ?? String($0.userID) },
@@ -94,6 +107,28 @@ enum ProcessColumn: String, CaseIterable, Sendable {
                            text: F.whole) { ($0.task.value?.faults).map { Double($0) } }
         case .wakeups: return .number("Wakeups/s", "Wakeups per second", width: 100, isRate: true, text: F.whole) { $0.rates?.wakeups }
         case .openFiles: return .number("Files", "Open files", width: 70, reads: .files, text: F.whole) { $0.openFiles.value.map { Double($0) } }
+
+        // #3089
+        case .power:
+            return .counted("Power", "Power used now", width: 80, isRate: true, isEnergy: true, text: F.watts,
+                            own: { $0.rates?.power }, group: { $0.rates.power })
+        case .energy:
+            return .counted("Energy", "Energy used since the start", width: 90, isEnergy: true, text: F.energy,
+                            own: { $0.numbers?.energy }, group: { $0.energy })
+        case .fastCores:
+            return .number("Fast cores", "Share of the CPU time on the fast cores, since the start", width: 90,
+                           lacking: { row in row.numbers.flatMap { $0.fastSeconds == nil ? ProcessColumnSpec.oneKind : nil } }, text: F.percent) { row in
+                row.numbers.flatMap { all in all.cpuSeconds > 0 ? all.fastSeconds.map { min($0 / all.cpuSeconds, 1) } : nil }
+            }
+        case .appCPU:
+            return .app("App CPU", "CPU of the app with its helpers", width: 80, isRate: true, reads: .appUse, text: StatsFormat.percent) { $0.rates.cpu }
+        case .appMemory:
+            return .app("App memory", "Memory of the app with its helpers", width: 100, reads: .appMembers, text: StatsFormat.bytes) {
+                $0.members > $0.membersWithoutMemory ? $0.memory : nil
+            }
+        case .appPower:
+            return .app("App power", "Power used now by the app with its helpers", width: 90, isRate: true, reads: .appUse, text: F.watts,
+                        counter: { $0.energy }) { $0.rates.power }
 
         case .started:
             return .number("Started", "Start time", width: 170, lacking: { _ in ProcessColumnSpec.noStart }, text: F.date) {
@@ -145,6 +180,8 @@ struct ProcessColumnSpec: Sendable {
     static let guardedApp = "This program lies in a folder that macOS protects. Prosper does not open its files there."
     static let unreadableApp = "The description of the app around this program cannot be read."
     static let silentApp = "The app around this program does not say."
+    static let countedTogether = "Counted by macOS for this program, with its ended helpers and earlier runs"
+    static let oneKind = "This Mac has one kind of cores, or macOS does not tell them apart."
 
     @Sendable static func noBundle(_ bundle: ProcessBundle) -> String {
         switch bundle.problem {
@@ -169,6 +206,8 @@ struct ProcessColumnSpec: Sendable {
     let reads: ProcessReads
     /// Why there is no value, where the reasons above do not say it.
     let lacking: Text?
+    /// #3089: what is to be said about a value that is there.
+    let note: Text?
     /// nil: a dash.
     let text: Text
     let sorted: @Sendable (_ rows: [ProcessRow], _ ascending: Bool) -> [ProcessRow]
@@ -178,7 +217,7 @@ struct ProcessColumnSpec: Sendable {
         text: @escaping Text, key: @escaping @Sendable (ProcessRow) -> Key?
     ) -> Self {
         Self(title: title, name: name ?? title, width: width, isText: true, isUsual: isUsual, isRate: false, reads: reads,
-             lacking: lacking, text: text, sorted: { sort($0, $1, by: key) })
+             lacking: lacking, note: nil, text: text, sorted: { sort($0, $1, by: key) })
     }
 
     /// #3088: a column of the facts that are read once per process. `none`: why a given fact has no text. Yes stands
@@ -203,11 +242,76 @@ struct ProcessColumnSpec: Sendable {
     /// A value that is not finite is none.
     static func number(
         _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, reads: ProcessReads = [],
-        lacking: Text? = nil, text: @escaping @Sendable (Double) -> String?, value: @escaping @Sendable (ProcessRow) -> Double?
+        lacking: Text? = nil, note: Text? = nil, text: @escaping @Sendable (Double) -> String?, value: @escaping @Sendable (ProcessRow) -> Double?
     ) -> Self {
         let known: @Sendable (ProcessRow) -> Double? = { value($0).flatMap { $0.isFinite ? $0 : nil } }
         return Self(title: title, name: name ?? title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads,
-                    lacking: lacking, text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) })
+                    lacking: lacking, note: note, text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) })
+    }
+
+    /// #3089: a number that macOS refuses for other users' programs and tells of their group. The process's own always wins; the
+    /// group's stands in only while the program is alone there. `together`: the text for the number that several share.
+    /// `ownLacks`: why there is no value although the process's own numbers are known.
+    static func counted(
+        _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, isEnergy: Bool = false,
+        ownLacks: String? = nil, text: @escaping @Sendable (Double) -> String?, together: (@Sendable (Double) -> String?)? = nil,
+        own: @escaping @Sendable (ProcessRow) -> Double?, group: @escaping @Sendable (ProcessGroup) -> Double?
+    ) -> Self {
+        number(title, name, width: width, isUsual: isUsual, isRate: isRate, reads: .coalitions, lacking: { row in
+            if let numbers = row.numbers { return isEnergy && numbers.energy == nil ? refused : ownLacks }
+            guard let all = row.group else { return nil }
+            switch all.usage {
+            case .late: return notComing
+            case .notAsked, .missing, .refused: return nil      // as if there were no groups
+            case .given(let usage):
+                if all.members > 1 {
+                    let shared = group(all).flatMap { $0.isFinite ? (together ?? text)($0) : nil }
+                    return "Shared by \(all.members) processes" + (shared.map { ": \($0) together" } ?? "")
+                }
+                if !all.isComplete { return notComing }
+                return isRate && !(isEnergy && usage.energy == nil) ? tooEarly : nil
+            }
+        }, note: { $0.numbers == nil ? countedTogether : nil }, text: text) { row in
+            if row.numbers != nil { return own(row) }
+            guard let all = row.group, all.isOne, !isRate || all.hasOwnRates else { return nil }
+            return group(all)
+        }
+    }
+
+    /// #3089: one number for an app with its helpers; each of them shows it.
+    static func app(
+        _ title: String, _ name: String, width: CGFloat, isRate: Bool = false, reads: ProcessReads,
+        text: @escaping @Sendable (Double) -> String?, counter: @escaping @Sendable (CoalitionUsage) -> UInt64? = { $0.cpuTicks },
+        value: @escaping @Sendable (ProcessGroup) -> Double?
+    ) -> Self {
+        let isMemory = reads == .appMembers
+        return number(title, name, width: width, isRate: isRate, reads: reads, lacking: { row in
+            if row.state == .zombie { return refused }
+            guard let all = row.group else {
+                return switch row.facts.ids {
+                case .late: notComing
+                case .missing: noCall
+                case .refused: refused
+                case .notAsked, .given: tooEarly
+                }
+            }
+            return switch all.usage {
+            case .late: notComing
+            case _ where isMemory: refused
+            case .notAsked: tooEarly
+            case .missing: noCall
+            case .refused: refused
+            case .given(let usage): counter(usage) == nil ? refused : tooEarly
+            }
+        }, note: { row in
+            guard let all = row.group else { return nil }
+            let others = all.members - 1
+            let together = others > 0 ? "Together with \(others) other process\(others == 1 ? "" : "es")" : nil
+            let missing = isMemory && all.membersWithoutMemory > 0
+                ? "The memory of \(all.membersWithoutMemory) of them is not known" : nil
+            let said = [together, missing].compactMap { $0 }
+            return said.isEmpty ? nil : said.joined(separator: ". ")
+        }, text: text) { $0.group.flatMap(value) }
     }
 
     /// Why `text` is nil for this row.
@@ -216,7 +320,7 @@ struct ProcessColumnSpec: Sendable {
         let isGiven: Bool? = if reads.contains(.files) { row.openFiles.isGiven }
             else if reads.contains(.task) { row.task.isGiven }
             else if reads.contains(.children) { row.children.map { _ in true } }
-            else if !reads.isDisjoint(with: .facts) { false }       // `lacking` has said everything else
+            else if !reads.isDisjoint(with: .facts) { false }       // `lacking` has said everything else; so it has of an app
             else { row.numbers != nil }
         return switch isGiven {
         case nil: Self.tooEarly
@@ -261,6 +365,17 @@ enum ProcessFormat {
     @Sendable static func whole(_ value: Double) -> String? { Int(exactly: value.rounded()).map { String($0) } }
     /// With a tenth: a share of the whole Mac is often below one percent.
     @Sendable static func percent(_ share: Double) -> String? { String(format: "%.1f%%", share * 100) }
+
+    @Sendable static func watts(_ watts: Double) -> String? {
+        let small = max(watts, 0) * 1_000
+        return small < 999.5 ? String(format: "%.0f mW", small) : String(format: "%.1f W", watts)
+    }
+
+    /// In the unit of a battery: 1 Wh is 3,600 J.
+    @Sendable static func energy(_ joules: Double) -> String? {
+        let small = max(joules, 0) / 3.6
+        return small < 999.5 ? String(format: "%.0f mWh", small) : String(format: "%.1f Wh", small / 1_000)
+    }
 
     @Sendable static func change(_ bytes: Double) -> String? {
         let text = StatsFormat.bytes(abs(bytes))

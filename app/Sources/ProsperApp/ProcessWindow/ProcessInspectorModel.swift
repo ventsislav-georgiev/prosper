@@ -19,15 +19,22 @@ actor ProcessReader {
     private let source: Source?             // nil: this Mac
     /// #3088: nil: the rows come with their facts, or without.
     private let book: ProcessFactBook?
+    /// #3089: nil: the rows come with their groups, or without.
+    private let groups: ProcessGroupBook?
 
-    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil) {
+    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil) {
         self.source = source
         let live = LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }
         book = (facts ?? (source == nil ? live : nil)).map { ProcessFactBook($0) }
+        let liveGroups: (any CoalitionReader)? = source == nil ? LiveCoalitions() : nil
+        groups = (coalitions ?? liveGroups).map { ProcessGroupBook($0) }
     }
 
-    /// Asks no more facts, also not in a reading that runs.
-    nonisolated func close() { book?.close() }
+    /// Asks no more facts and groups, also not in a reading that runs.
+    nonisolated func close() {
+        book?.close()
+        groups?.close()
+    }
 
     /// `first`: the rows on screen, whose facts are asked first.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, first: Set<ProcessIdentity> = []) async -> Reading? {
@@ -36,7 +43,10 @@ actor ProcessReader {
         if let source { read = await source(reads) } else { read = table.read(reads) }
         Perf.end("process.read", reading)
         guard var rows = read else { return nil }
-        if let book { rows = await book.fill(rows, reads, first: first) }
+        // Who belongs together is one of the facts.
+        let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
+        if let book { rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first) }
+        if let groups { rows = await groups.fill(rows, reads) }
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
         let found = finder.find(search, in: rows)
@@ -129,6 +139,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// `interval` and `columns` as they were kept, and `keep` and `keepColumns` for new ones.
     init(source: ProcessReader.Source? = nil,
          facts: (any ProcessFactReader)? = nil,
+         coalitions: (any CoalitionReader)? = nil,
          signals: ProcessSignals = ProcessSignals(),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -140,7 +151,7 @@ final class ProcessInspectorModel: ObservableObject {
          ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
-        reader = ProcessReader(source: source, facts: facts)
+        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions)
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns

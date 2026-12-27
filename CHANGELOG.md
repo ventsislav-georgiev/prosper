@@ -64,6 +64,8 @@ tag from the now-released section and put it on the new top draft.
   talks to the same Prosper process, not only when Prosper connects. (#3069)
 - While another program has secure input on (for example a password field) and completions are paused, the menu bar now
   names that program. (#3115)
+- Process Inspector: CPU and disk use now also stand for most programs of the system and of other users, and there are
+  new columns for power, energy and an app together with its helpers. (#3089)
 
 ## v2.212.0
 

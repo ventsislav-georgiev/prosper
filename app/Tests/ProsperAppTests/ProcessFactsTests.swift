@@ -466,7 +466,7 @@ final class ProcessFactColumnTests: XCTestCase {
         feed.go()
         await eventually("sorted by it") { feed.waits.count == 4 }
         XCTAssertEqual(fake.calls.count, 2)
-        XCTAssertEqual(feed.asked.suffix(2), [[], .signing])
+        XCTAssertEqual(feed.asked.suffix(2), [.coalitions, [.signing, .coalitions]])
     }
 
     func testPausedOrClosedDuringTheFirstFillingNothingMoreIsAsked() async {

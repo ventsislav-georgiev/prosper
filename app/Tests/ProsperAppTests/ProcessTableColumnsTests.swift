@@ -184,11 +184,13 @@ final class ProcessTableColumnsTests: XCTestCase {
         var row = ProcessRow(
             id: ProcessIdentity(pid: Int32(k), startSeconds: 1_000 * k, startMicroseconds: 0), parentPID: Int32(k), userID: k == 1 ? 0 : 501,
             user: "u\(k)", state: k == 1 ? .running : .sleeping, nice: Int32(k), name: "n\(k)", path: "/opt/n\(k)",
-            numbers: ProcessNumbers(cpuSeconds: 100 * n * n, memory: u, diskRead: u, diskWritten: u, systemSeconds: n, peakMemory: u, residentMemory: u),
-            rates: ProcessRates(cpu: n, diskRead: n, diskWritten: n, cpuSystem: n / 4, wakeups: n, memoryChange: n),
+            numbers: ProcessNumbers(cpuSeconds: 100 * n * n, memory: u, diskRead: u, diskWritten: u, systemSeconds: n, peakMemory: u, residentMemory: u,
+                                    energy: n, fastSeconds: 10 * n * n * n),
+            rates: ProcessRates(cpu: n, diskRead: n, diskWritten: n, cpuSystem: n / 4, wakeups: n, memoryChange: n, power: n),
             age: 100 * n, children: k,
             task: .given(ProcessTaskNumbers(threads: k, running: 0, switches: u, faults: u, virtualSize: u)), switchRate: n, openFiles: .given(k))
         row.architecture = k == 1 ? .apple : .rosetta
+        row.group = ProcessGroup(members: 2, memory: n, usage: .given(CoalitionUsage()), rates: .init(cpu: n, power: n))
         row.facts.signing = .given(ProcessSigning(flags: k == 1 ? 0x2001_0001 : 0x2000_0001, team: "TEAM\(k)"))
         row.facts.isSandboxed = .given(k == 1)
         row.facts.bundle = .given(ProcessBundle(name: "App \(k)", version: "\(k).0", identifier: "com.example.\(k)"))
@@ -206,12 +208,14 @@ final class ProcessTableColumnsTests: XCTestCase {
             id: ProcessIdentity(pid: 7, startSeconds: 1_000_000, startMicroseconds: 0), parentPID: 3, userID: 0, user: "root", state: .sleeping,
             nice: 5, name: "tool", path: "/usr/bin/tool",
             numbers: ProcessNumbers(cpuSeconds: 3_725.5, memory: 50 << 20, diskRead: 3 << 20, diskWritten: 2 << 30, systemSeconds: 1,
-                                    peakMemory: 80 << 20, residentMemory: 60 << 20),
-            rates: ProcessRates(cpu: 1.5, diskRead: 2_000_000, diskWritten: 3_000, cpuSystem: 0.5, wakeups: 12.4, memoryChange: -Double(5 << 20)),
+                                    peakMemory: 80 << 20, residentMemory: 60 << 20, energy: 7_200, fastSeconds: 372.55),
+            rates: ProcessRates(cpu: 1.5, diskRead: 2_000_000, diskWritten: 3_000, cpuSystem: 0.5, wakeups: 12.4, memoryChange: -Double(5 << 20), power: 0.25),
             age: 90_061, children: 2,
             task: .given(ProcessTaskNumbers(threads: 9, running: 0, switches: 100, faults: 4_096, virtualSize: 4 << 30)),
             switchRate: 250, openFiles: .given(11))
         row.architecture = .rosetta
+        row.group = ProcessGroup(members: 3, memory: Double(70 << 20), membersWithoutMemory: 1, usage: .given(CoalitionUsage()),
+                                 rates: .init(cpu: 1.75, power: 3.21))
         row.facts.signing = .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345"))
         row.facts.isSandboxed = .given(false)
         row.facts.bundle = .given(ProcessBundle(name: "Example\nApp", version: "1.2\u{202E}", identifier: "com.example.app"))
@@ -225,6 +229,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB",
             .user: "root", .root: "Yes", .nice: "5", .state: "Sleeping",
             .threads: "9", .switches: "250", .faults: "4096", .wakeups: "12", .openFiles: "11",
+            .power: "250 mW", .energy: "2.0 Wh", .fastCores: "10.0%", .appCPU: "175%", .appMemory: "70 MB", .appPower: "3.2 W",
             .started: row.id.started.formatted(date: .numeric, time: .standard), .age: "1 d 1 h", .path: "/usr/bin/tool",
             .signer: "Developer (ABCDE12345)", .team: "ABCDE12345", .sandboxed: "No", .hardened: "No", .architecture: "Intel (Rosetta)",
             .appName: "Example App", .version: "1.2", .bundleID: "com.example.app", .responsible: "Example (5)",
@@ -285,11 +290,12 @@ final class ProcessTableColumnsTests: XCTestCase {
     }
 
     func testWhatMustBeReadComesFromTheShownAndTheSortedColumn() {
-        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), [])
+        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), .coalitions)
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .virtualSize, .state, .threads, .switches, .faults, .openFiles,
+        XCTAssertEqual(calls, [.children, .cpu, .cpuOfMac, .cpuAverage, .cpuTime, .virtualSize, .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+                               .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
     }
 
@@ -370,7 +376,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         feed.go()
         await eventually("hidden") { feed.waits.count == 5 }
         XCTAssertEqual(kernel.calls, [6, 0])
-        XCTAssertEqual(feed.asked, [[], .task, .task, .task, []])
+        XCTAssertEqual(feed.asked, [.coalitions, [.task, .coalitions], [.task, .coalitions], [.task, .coalitions], .coalitions])
     }
 
     func testShownDuringAReadingItIsReadAfterItAndPausedNotAtAll() async {
@@ -383,7 +389,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         model.setShown(.openFiles, true)
         feed.held = false
         await eventually("one more") { feed.waits.count == 2 }
-        XCTAssertEqual(feed.asked, [[], [], [.task, .files]])
+        XCTAssertEqual(feed.asked, [.coalitions, .coalitions, [.task, .files, .coalitions]])
         XCTAssertEqual(feed.most, 1)
         model.togglePause()
         model.setShown(.children, true)

@@ -38,6 +38,7 @@ struct ProcessCellContent: Equatable {
     enum Branch { case none, open, closed }
     var text: String
     var hint: String?                       // why there is no number
+    var note: String?                       // #3089: what counts in the number that is there
     var depth = 0
     var branch = Branch.none
     var isDim = false                       // a parent that does not fit the search itself
@@ -51,6 +52,7 @@ struct ProcessCellContent: Equatable {
         isDim = !item.fits
         if let value = spec.text(row) {
             text = value
+            note = spec.note?(row)
         } else {
             text = Self.dash
             hint = spec.missing(row, isOwn: row.userID == ownUser)
@@ -600,9 +602,10 @@ final class ProcessCell: NSView {
         if label.stringValue != new.text { label.stringValue = new.text }
         let isDim = new.isDim || new.hint != nil
         if restyled || isDim != old.map({ $0.isDim || $0.hint != nil }) { label.textColor = isDim ? look.dim : look.text }
-        if old?.hint != new.hint {
-            label.toolTip = new.hint
-            label.setAccessibilityHelp(new.hint)
+        let help = new.hint ?? new.note
+        if old.flatMap({ $0.hint ?? $0.note }) != help {
+            label.toolTip = help
+            label.setAccessibilityHelp(help)
         }
         if let triangle, new.branch != old?.branch || new.text != old?.text || restyled {
             let open = new.branch == .open
