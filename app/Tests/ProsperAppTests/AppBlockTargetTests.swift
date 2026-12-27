@@ -20,7 +20,7 @@ final class AppBlockTargetTests: XCTestCase {
     func testTheImportsOfTheThreeTargets() throws {
         let allowed: [String: Set<String>] = [
             "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ObjectiveC"],
-            "ProsperAppStage": ["Darwin", "Foundation", "ProsperAppStageCore"],
+            "ProsperAppStage": ["AppKit", "ApplicationServices", "Darwin", "Foundation", "ProsperAppStageCore"],
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
             "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
@@ -40,6 +40,26 @@ final class AppBlockTargetTests: XCTestCase {
             XCTAssertFalse(text.contains("CGVirtualDisplay") || text.contains("VirtualDisplayMaker"), file)
         }
         XCTAssertTrue(try XCTUnwrap(sources("ProsperAppStage")["main.swift"]).contains("VirtualDisplayMaker()"))
+    }
+
+    /// #3062: programs are started, moved and asked to quit in one file of the helper, and none is ended by force.
+    func testOnlyTheHelperReachesForPrograms() throws {
+        let main = try XCTUnwrap(sources("ProsperAppStage")["main.swift"])
+        XCTAssertTrue(main.contains("case .serve: return (VirtualDisplayMaker(), StageRealRunner(), StagePeer.parent())"))
+        XCTAssertTrue(main.contains("runner: parts.runner"))
+        for target in ["ProsperAppStageCore", "ProsperAppStage", "ProsperAppBlock"] {
+            for (file, text) in try sources(target) {
+                // #3063: the reader sets one switch of a program and nothing else.
+                let text = file == "AXProgram.swift" ? text.replacingOccurrences(of: #"AXUIElementSetAttributeValue($0, "AXManualAccessibility""#, with: "") : text
+                for word in ["NSWorkspace.shared", "NSRunningApplication(", "AXUIElementSetAttributeValue"] where file != "StageRealRunner.swift" {
+                    XCTAssertFalse(text.contains(word), "\(file): \(word)")
+                }
+                XCTAssertFalse(text.contains("forceTerminate"), file)
+                for word in ["kCGWindowName", "kCGWindowOwnerName"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+                guard target != "ProsperAppBlock" else { continue }   // StageProcess there ends the helper itself; the reader reads titles
+                for word in ["kill(", "kAXTitle"] { XCTAssertFalse(text.contains(word), "\(file): \(word)") }
+            }
+        }
     }
 
     func testNothingInProsperUsesAppBlocksYet() throws {

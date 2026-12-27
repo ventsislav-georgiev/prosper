@@ -10,6 +10,8 @@ package enum StageProgram: Equatable, Sendable {
     case fake(anyParent: Bool)
     /// A REAL display for some seconds, without Prosper.
     case tryDisplay(seconds: Int)
+    /// #3062: the same with a REAL app, which is opened, kept for some seconds and asked to quit.
+    case tryApp(bundle: String, seconds: Int)
     #endif
 
     /// nil: refused.
@@ -22,6 +24,8 @@ package enum StageProgram: Equatable, Sendable {
         // a short one into the code, where no search finds it as text.
         if arguments.count == 3, arguments[0] == "--try-display", arguments[2] == "--make-a-real-display",
            let seconds = Int(arguments[1]), (1...8).contains(seconds) { return .tryDisplay(seconds: seconds) }
+        if arguments.count == 4, arguments[0] == "--try-app", arguments[3] == "--make-a-real-display", StageWire.isPath(arguments[1]),
+           let seconds = Int(arguments[2]), (1...20).contains(seconds) { return .tryApp(bundle: arguments[1], seconds: seconds) }
         #endif
         return nil
     }
@@ -29,18 +33,21 @@ package enum StageProgram: Equatable, Sendable {
 
 #if DEBUG
 /// The try by hand: the server as Prosper would use it, spoken to from this same process. Prints the display list before
-/// and after. For the main queue; ends the process.
+/// and after, and of an app times and counts only. For the main queue; ends the process.
 package enum StageTry {
-    package static func run(seconds: Int, maker: any StageDisplayMaking) -> Never {
+    package static func run(seconds: Int, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil, bundle: String? = nil) -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
-        // Ten seconds in all: then the kernel ends us, and with us the display, even if a call into macOS never returns.
+        // Then the kernel ends us, and with us the display, even if a call into macOS never returns. With an app: 20 s for
+        // its start, 7 to quit, 3 to leave and the seconds asked for.
         signal(SIGALRM, SIG_DFL)
-        alarm(10)
+        alarm(bundle == nil ? 10 : UInt32(seconds) + 35)
         let before = list(maker, "before")
         guard let ends = StagePipe.pair() else { print("no socket pair"); exit(1) }
         var me = StagePeer(identifier: "") { getpid() }   // both ends are this process, which is no child of itself
         me.skipsSignature = true
-        let server = StageServer(pipe: ends.helper, queue: .main, maker: maker, peer: me, onEnd: { end in
+        let watch = runner.map { StageTryRunner($0, maker: maker) }
+        let server = StageServer(pipe: ends.helper, queue: .main, maker: maker, runner: watch, peer: me, onEnd: { end in
+            watch?.report.forEach { print($0) }
             let after = list(maker, "after")
             print("end: \(end), the displays are \(after == before ? "as before" : "NOT as before")")
             exit(end.rawValue)
@@ -51,17 +58,40 @@ package enum StageTry {
             guard case .bytes(let bytes) = StagePipe.receive(ends.prosper) else { return }
             box.decoder.push(bytes)
             while let message = try? box.decoder.next() {
-                print("helper: \(message)")
-                if message == .ask { _ = StagePipe.send(.hello(serial: 0x3061), to: ends.prosper) }
-                guard case .ready = message else { continue }
-                _ = list(maker, "while it is there")
-                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { _ = StagePipe.send(.stop, to: ends.prosper) }
+                print("helper: \(words(message))")
+                @Sendable func say(_ message: StageMessage) { _ = StagePipe.send(message, to: ends.prosper) }
+                func later(_ message: StageMessage) { DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { say(message) } }
+                switch message {
+                case .ask: say(.hello(serial: 0x3061))
+                case .ready:
+                    _ = list(maker, "while it is there")
+                    if let bundle { say(.request(1, .open(bundle: bundle, file: nil))) } else { later(.stop) }
+                case .answer(1, .opened(let app, _)):
+                    say(.request(2, .windows))
+                    later(.request(3, .quit(app)))
+                case .answer(2, _): break
+                case .answer: say(.stop)   // the quit, or no start
+                default: break
+                }
             }
         }
         source.resume()
         server.start()
         kept = (server, source)
         StageLoop.run()
+    }
+
+    /// No pid, no place: only what came, and how much of it.
+    private static func words(_ message: StageMessage) -> String {
+        switch message {
+        case .answer(_, .opened(_, let n)): "opened, \(n) windows"
+        case .answer(_, .windows(let ours, let foreign, let more)):
+            "\(ours.count) windows, \(ours.count { $0.isInside }) inside, \(ours.count { $0.stays }) staying, \(more) more, \(foreign) of other apps"
+        case .answer(_, let answer): "\(answer)"
+        case .news(.windows(_, let count, let staying)): "news: \(count) windows, \(staying) staying"
+        case .news(.ended): "news: the app has ended"
+        default: "\(message)"
+        }
     }
 
     nonisolated(unsafe) private static var kept: Any?   // main queue only
@@ -73,6 +103,79 @@ package enum StageTry {
             print("\(when): id=\(d.id) at \(d.x),\(d.y) size \(d.width)x\(d.height) main=\(d.isMain) mirrored=\(d.isMirrored) vendor=\(d.vendor) product=\(d.product)")
         }
         return all
+    }
+}
+#endif
+
+#if DEBUG
+/// Stands between the server and the real runner in a try and measures. Times are from the request to open.
+package final class StageTryRunner: StageRunning, @unchecked Sendable {
+    private let real: any StageRunning, maker: any StageDisplayMaking, now: @Sendable () -> Double
+    private let lock = NSLock()
+    private var asked = 0.0, pid: Int32?, answered: Double?, first: Double?, isOnReal = false, last = 0.0, onReal = 0.0
+    private var moves = 0, taken: Double?, given: Double?, back: Double?, quitAt: Double?, ended: Double?
+
+    package init(_ real: any StageRunning, maker: any StageDisplayMaking,
+                 now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }) {
+        (self.real, self.maker, self.now) = (real, maker, now)
+    }
+
+    package var report: [String] {
+        lock.withLock {
+            func ms(_ time: Double?, from: Double? = nil) -> String { time.map { "\(Int((($0 - (from ?? asked)) * 1000).rounded())) ms" } ?? "never" }
+            return ["macOS answered: \(ms(answered))", "first window: \(ms(first))", "on a real display: \(Int((onReal * 1000).rounded())) ms", "moves: \(moves)",
+                    "took the front: \(ms(taken))", "given back: \(given == nil ? "never" : ms(given, from: taken)), seen back: \(back == nil ? "never" : ms(back, from: taken))",
+                    "ended after the request to quit: \(quitAt == nil ? "not asked" : ms(ended, from: quitAt))"]
+        }
+    }
+
+    package func mayMove() -> Bool { real.mayMove() }
+    package func isRunning(bundle: String) -> Bool { real.isRunning(bundle: bundle) }
+    package func pids() -> Set<Int32> { real.pids() }
+    package func start(bundle: String, file: String?, _ done: @escaping @Sendable (Int32?) -> Void) {
+        lock.withLock { asked = now() }
+        real.start(bundle: bundle, file: file) { [self] pid in
+            lock.withLock { (self.pid, answered) = (pid, now()) }
+            done(pid)
+        }
+    }
+    package func started(_ pid: Int32) -> UInt64? {
+        let time = real.started(pid)
+        lock.withLock { if time == nil, pid == self.pid, quitAt != nil, ended == nil { ended = now() } }
+        return time
+    }
+    package func windows() -> [StageListed] {
+        let all = real.windows(), stage = maker.displays().first { $0.vendor == StageOrder.vendor && $0.product == StageOrder.product }
+            .flatMap { StageRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        lock.withLock {
+            let mine = all.filter { $0.pid == pid && $0.counts }, time = now()
+            if first == nil, !mine.isEmpty { first = time }
+            if isOnReal { onReal += time - last }
+            (isOnReal, last) = (mine.contains { w in !(stage?.holds(w.rect) ?? false) }, time)
+        }
+        return all
+    }
+    package func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
+        lock.withLock { moves += 1 }
+        real.move(window, of: app, to: rect, resized: resized)
+    }
+    package func watch(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) { real.watch(app, changed) }
+    package func unwatch(_ app: StageAppID) { real.unwatch(app) }
+    package func quit(_ app: StageAppID) {
+        lock.withLock { quitAt = now() }
+        real.quit(app)
+    }
+    package func front() -> Int32? {
+        let front = real.front()
+        lock.withLock {
+            if front == pid, front != nil, taken == nil { taken = now() }
+            if given != nil, front != pid, back == nil { back = now() }
+        }
+        return front
+    }
+    package func giveFront(to app: StageAppID) {
+        lock.withLock { if given == nil { given = now() } }
+        real.giveFront(to: app)
     }
 }
 #endif

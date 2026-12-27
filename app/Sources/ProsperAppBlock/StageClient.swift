@@ -26,6 +26,12 @@ package enum StageTrouble: Error, Equatable, Sendable {
     case stopped
     /// The helper before this one does not end.
     case stuck
+    /// No display is there: nothing was opened, or it has gone.
+    case notOpen
+    /// Eight requests wait for their answers already.
+    case tooManyRequests
+    /// The helper is all right and says no.
+    case refused(StageRefusal)
 
     package var words: String {
         switch self {
@@ -40,6 +46,9 @@ package enum StageTrouble: Error, Equatable, Sendable {
         case .failed(let reason): reason
         case .stopped: "App blocks were stopped."
         case .stuck: "The last helper for app blocks does not end. Restart the Mac if this stays."
+        case .notOpen: "No app block is open."
+        case .tooManyRequests: "Prosper is still busy with other requests for app blocks."
+        case .refused(let why): why.words
         }
     }
 }
@@ -57,6 +66,9 @@ package struct StageClientLimits: Sendable {
     package var pause = 10.0
     /// So many failures in a row switch the thing off.
     package var tries = 3
+    /// From a request to its answer. Above the longest of the helper (StageAppLimits: 20 s for a start, 7 s to quit and
+    /// go home); after it the helper counts as hung.
+    package var answer = 30.0
     /// A display that was there this long makes the next failure the first one again.
     package var steady = 60.0
     package init() {}
@@ -68,6 +80,7 @@ package struct StageClientLimits: Sendable {
 package final class StageClient: @unchecked Sendable {
     private enum Phase: Equatable { case off, starting, ready(StageReady), leaving }
     private typealias Answer = @Sendable (Result<StageReady, StageTrouble>) -> Void
+    package typealias Reply = Result<StageAnswer, StageTrouble>
     private static let log = EngineHost.current.log.logger(category: "app-block")
 
     private let queue = DispatchQueue(label: "eu.illegible.prosper.app-block")
@@ -78,6 +91,7 @@ package final class StageClient: @unchecked Sendable {
     private let limits: StageClientLimits
     private let now: @Sendable () -> Double
     private let onGone: @Sendable (String) -> Void
+    private let onNews: @Sendable (StageNews) -> Void
 
     private var phase = Phase.off
     /// The number of the helper; what an older one still says or a limit set for it counts no more.
@@ -91,6 +105,8 @@ package final class StageClient: @unchecked Sendable {
     private var waiting: [Answer] = []
     private var afterLeaving: [(asker: StageAsker, answer: Answer)] = []
     private var stopping: [@Sendable () -> Void] = []
+    private var requests: [UInt32: (request: StageRequest, reply: @Sendable (Reply) -> Void)] = [:]
+    private var lastNumber: UInt32 = 0
     private var isStuck = false
     /// A helper said so. It stays so while this Prosper runs.
     private var isOldMacOS = false
@@ -98,13 +114,15 @@ package final class StageClient: @unchecked Sendable {
     private var lastFailure: Double?
     private var readySince = 0.0
 
-    /// `onGone`: the display was there and went without a stop; the reason in words, on the client's queue.
+    /// `onGone`: the display was there and went without a stop; the reason in words, on the client's queue. So is `onNews`:
+    /// what the helper says about its programs unasked, also while it leaves.
     package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
                  team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
                  proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0) },
                  now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
-                 onGone: @escaping @Sendable (String) -> Void) {
-        (self.serial, self.spawner, self.limits, self.team, self.proof, self.now, self.onGone) = (serial, spawner, limits, team, proof, now, onGone)
+                 onNews: @escaping @Sendable (StageNews) -> Void = { _ in }, onGone: @escaping @Sendable (String) -> Void) {
+        (self.serial, self.spawner, self.limits, self.team, self.proof, self.now) = (serial, spawner, limits, team, proof, now)
+        (self.onNews, self.onGone) = (onNews, onGone)
     }
 
     deinit { source?.cancel() }
@@ -123,7 +141,67 @@ package final class StageClient: @unchecked Sendable {
         }
     }
 
+    /// Opens a program on the invisible display, which is made first when it is not there: for that the rules of `start` hold.
+    ///
+    /// The caller must have checked the list of programs that are never allowed, and the person must have said yes. Nothing
+    /// asks here or in the helper.
+    package func open(_ bundle: String, file: String? = nil, by asker: StageAsker) async -> Reply {
+        let request = StageRequest.open(bundle: bundle, file: file)
+        if let no = request.refusal { return .failure(.refused(no)) }
+        return await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in
+            queue.async {
+                self.begin(asker) { [weak self] in
+                    switch $0 {
+                    case .success: if let self { self.ask(request) { c.resume(returning: $0) } } else { c.resume(returning: .failure(.stopped)) }
+                    case .failure(let trouble): c.resume(returning: .failure(trouble))
+                    }
+                }
+            }
+        }
+    }
+
+    package func windows() async -> Reply { await send(.windows) }
+    package func bringHome(_ app: StageAppID) async -> Reply { await send(.bringHome(app)) }
+    package func quit(_ app: StageAppID) async -> Reply { await send(.quit(app)) }
+
+    private func send(_ request: StageRequest) async -> Reply {
+        await withCheckedContinuation { (c: CheckedContinuation<Reply, Never>) in
+            queue.async { self.ask(request) { c.resume(returning: $0) } }
+        }
+    }
+
     // MARK: On the queue
+
+    private func ask(_ request: StageRequest, _ reply: @escaping @Sendable (Reply) -> Void) {
+        guard case .ready = phase else { return reply(.failure(.notOpen)) }
+        guard requests.count < StageWire.mostOpen else { return reply(.failure(.tooManyRequests)) }
+        lastNumber &+= 1
+        let number = lastNumber
+        requests[number] = (request, reply)
+        _ = StagePipe.send(.request(number, request), to: pipe)   // a helper that is gone already shows as the pipe's end
+        after(limits.answer) {
+            guard $0.requests[number] != nil else { return }
+            $0.closePipe()   // the helper then brings the windows home by itself, if it can
+            $0.lost("The helper for app blocks does not answer.")
+        }
+    }
+
+    private func answered(_ number: UInt32, _ answer: StageAnswer) {
+        guard case .ready = phase else { return }   // a late one; its caller has heard of the end
+        guard let open = requests[number], open.request.accepts(answer) else {
+            closePipe()   // not ended hard: it has programs, whose windows it brings home when the pipe ends
+            return lost(Self.nonsense)
+        }
+        requests[number] = nil
+        if case .refused(let why) = answer { open.reply(.failure(.refused(why))) } else { open.reply(.success(answer)) }
+    }
+
+    /// Every request that waits gets one answer.
+    private func giveUpRequests(_ trouble: StageTrouble) {
+        let open = requests.values
+        requests = [:]
+        open.forEach { $0.reply(.failure(trouble)) }
+    }
 
     private func after(_ seconds: Double, _ body: @escaping @Sendable (StageClient) -> Void) {
         let mine = run
@@ -261,7 +339,9 @@ package final class StageClient: @unchecked Sendable {
             answers.forEach { $0(.success(ready)) }
         case .failed(let reason): lost(reason, as: .failed(reason))
         case .stopped: break   // its end follows
-        case .ask, .hello, .stop: lost(Self.nonsense, hardAfter: 0)
+        case .answer(let number, let answer): answered(number, answer)
+        case .news(let news): if phase == .starting { lost(Self.nonsense, hardAfter: 0) } else { onNews(news) }
+        case .ask, .hello, .stop, .request: lost(Self.nonsense, hardAfter: 0)
         }
     }
 
@@ -273,6 +353,7 @@ package final class StageClient: @unchecked Sendable {
         case .ready:
             if now() - readySince >= limits.steady { failures = 0 }
             countFailure(reason)
+            giveUpRequests(.failed(reason))
             onGone(reason)
         }
         leave(hardAfter: hardAfter ?? limits.leave)
@@ -304,6 +385,7 @@ package final class StageClient: @unchecked Sendable {
         case .leaving: if isStuck { done() } else { stopping.append(done) }
         case .starting, .ready:
             if phase != .starting { failures = 0 }
+            giveUpRequests(.stopped)
             stopping.append(done)
             // Before its proof nothing is said to the helper, and it has no display yet: it is ended hard.
             leave(hardAfter: proven != nil && StagePipe.send(.stop, to: pipe) ? limits.leave : 0)

@@ -13,12 +13,16 @@ package enum StageMessage: Equatable, Sendable {
     case stopped
     /// The reason, in words for a person.
     case failed(String)
+    /// #3062: Prosper asks; the answer carries the same number.
+    case request(UInt32, StageRequest)
+    case answer(UInt32, StageAnswer)
+    case news(StageNews)
 
     /// Still counts from a process that is gone. Anything else tells of something that went with it.
     var isLastWord: Bool {
         switch self {
-        case .failed, .stopped: true
-        case .ask, .hello, .ready, .stop: false
+        case .failed, .stopped, .news(.left): true
+        case .ask, .hello, .ready, .stop, .request, .answer, .news: false
         }
     }
 }
@@ -29,10 +33,19 @@ package struct StageReady: Equatable, Sendable {
 }
 
 package enum StageWire {
-    /// 2: the helper asks first (#3068).
-    package static let version: UInt8 = 2
-    /// The longest frame, without its 4 bytes of length.
-    package static let longest = 1024
+    /// 2: the helper asks first (#3068). 3: programs and their windows (#3062).
+    package static let version: UInt8 = 3
+    /// The longest frame, without its 4 bytes of length. Two of the longest paths (2,057 bytes with all around them) or the
+    /// longest list of windows (2,128) fit, with room to spare.
+    package static let longest = 4096
+    /// macOS takes no longer path: PATH_MAX is 1024 with the zero at its end.
+    package static let longestPath = 1023
+    /// The most windows in one answer; StageAnswer.windows says how many more there are.
+    package static let mostWindows = 64
+    /// The most requests that wait for an answer (StageClient).
+    package static let mostOpen = 8
+    /// What each end of the pipe holds unread: more than eight of the longest frames. The 8 KB of macOS would be less.
+    static let room: Int32 = 65_536
     /// The longest reason, in bytes of UTF-8.
     package static let longestReason = 500
 
@@ -45,11 +58,69 @@ package enum StageWire {
         case .stopped: body.append(4)
         case .failed(let reason): body.append(5); body += cut(reason)
         case .ask: body.append(6)
+        case .request(let number, let request): body.append(7); body += bytes(number) + self.request(request)
+        case .answer(let number, let answer): body.append(8); body += bytes(number) + self.answer(answer)
+        case .news(let news): body.append(9); body += self.news(news)
         }
         return bytes(UInt32(body.count)) + body
     }
 
-    fileprivate static func number(_ bytes: ArraySlice<UInt8>) -> UInt32 { bytes.reduce(0) { $0 << 8 | UInt32($1) } }
+    /// Absolute, no longer than macOS takes, and without the zero that would end it early.
+    package static func isPath(_ path: String) -> Bool {
+        path.utf8.first == UInt8(ascii: "/") && path.utf8.count <= longestPath && !path.utf8.contains(0)
+    }
+
+    private static func request(_ request: StageRequest) -> [UInt8] {
+        switch request {
+        case .open(let bundle, let file): [1] + text(bundle) + text(file ?? "")
+        case .windows: [2]
+        case .bringHome(let app): [3] + bytes(app)
+        case .quit(let app): [4] + bytes(app)
+        }
+    }
+
+    private static func answer(_ answer: StageAnswer) -> [UInt8] {
+        switch answer {
+        case .opened(let app, let windows): return [1] + bytes(app) + bytes(windows)
+        case .alreadyOpen: return [2]
+        case .windows(let windows, let foreign, let more):
+            let sent = windows.prefix(mostWindows)
+            var out: [UInt8] = [3] + bytes(foreign) + bytes(more)
+            out.append(UInt8(sent.count))
+            for window in sent { out += bytes(window) }
+            return out
+        case .home(let left): return [4] + bytes(left)
+        case .ended: return [5]
+        case .stillOpen(let left): return [6] + bytes(left)
+        case .refused(let why): return [7, why.rawValue]
+        }
+    }
+
+    private static func news(_ news: StageNews) -> [UInt8] {
+        switch news {
+        case .windows(let app, let count, let staying): [1] + bytes(app) + bytes(count) + bytes(staying)
+        case .ended(let app): [2] + bytes(app)
+        case .left(let windows): [3] + bytes(windows)
+        }
+    }
+
+    private static func bytes(_ app: StageAppID) -> [UInt8] {
+        bytes(UInt32(bitPattern: app.pid)) + bytes(UInt32(truncatingIfNeeded: app.started >> 32)) + bytes(UInt32(truncatingIfNeeded: app.started))
+    }
+    private static func bytes(_ w: StageWindow) -> [UInt8] {
+        var out: [UInt8] = bytes(w.id) + bytes(w.app)
+        for side in [w.rect.x, w.rect.y, w.rect.width, w.rect.height] { out += bytes(UInt32(bitPattern: Int32(clamping: side))) }
+        let inside: UInt8 = w.isInside ? 1 : 0, stays: UInt8 = w.stays ? 2 : 0
+        out.append(inside | stays)
+        return out
+    }
+    /// Two bytes of length, then the text. A path that is no path goes as none, which the other end refuses.
+    private static func text(_ path: String) -> [UInt8] {
+        let utf8 = isPath(path) ? Array(path.utf8) : []
+        return [UInt8(utf8.count >> 8), UInt8(utf8.count & 0xFF)] + utf8
+    }
+
+    static func number(_ bytes: ArraySlice<UInt8>) -> UInt32 { bytes.reduce(0) { $0 << 8 | UInt32($1) } }
     private static func bytes(_ n: UInt32) -> [UInt8] { withUnsafeBytes(of: n.bigEndian) { Array($0) } }
 
     /// Whole characters only, so a cut reason stays valid text.
@@ -100,7 +171,7 @@ package struct StageDecoder: Sendable {
         guard kept.count >= 4 else { return nil }
         let said = StageWire.number(kept[0..<4])
         guard said >= 2, said <= UInt32(StageWire.longest) else { throw .length }
-        let length = Int(said)   // 2 to 1024 by the line above
+        let length = Int(said)   // 2 to 4096 by the line above
         guard kept.count - 4 >= length else { return nil }
         let body = Array(kept[4..<(4 + length)])
         kept.removeFirst(4 + length)
@@ -117,6 +188,16 @@ package struct StageDecoder: Sendable {
             guard rest.count <= StageWire.longestReason, let reason = String(bytes: rest, encoding: .utf8) else { throw .payload }
             return .failed(reason)
         case 6: try size(0); return .ask
+        case 7, 8, 9:
+            var parts = StageParts(rest: rest)
+            let message: StageMessage
+            switch body[1] {
+            case 7: message = .request(try parts.number(), try parts.request())
+            case 8: message = .answer(try parts.number(), try parts.answer())
+            default: message = .news(try parts.news())
+            }
+            guard parts.rest.isEmpty else { throw .payload }
+            return message
         default: throw .kind
         }
     }
@@ -137,11 +218,13 @@ package enum StagePipe {
     /// Not passed on to a child, and a write to a closed other end is an error, never a signal.
     package static func prepare(_ fd: Int32) {
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        var one: Int32 = 1
+        var one: Int32 = 1, room = StageWire.room
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &room, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
     }
 
-    /// Never waits: a frame that does not fit at once counts as a broken pipe (each side sends a few small frames only).
+    /// Never waits: a frame that does not fit at once counts as a broken pipe (at most eight requests are open, and StageWire.room holds their answers).
     package static func send(_ message: StageMessage, to fd: Int32) -> Bool {
         let bytes = StageWire.frame(message)
         return Darwin.send(fd, bytes, bytes.count, MSG_DONTWAIT) == bytes.count

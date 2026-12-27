@@ -1,0 +1,244 @@
+import Darwin
+import Foundation
+import ProsperAppBlock
+@testable import ProsperAppStageCore
+import XCTest
+
+/// #3062: Prosper's side of the programs. Its helper is a real StageServer with made-up programs in this process, or a
+/// stand-in the row speaks for, and in one row the real program with everything made up.
+final class StageAppsClientTests: XCTestCase {
+    private final class Kept<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: T
+        init(_ v: T) { value = v }
+        var now: T { lock.withLock { value } }
+        func change(_ body: (inout T) -> Void) { lock.withLock { body(&value) } }
+    }
+
+    /// Helpers in this process. `serves` false: only its end of the pipe, which asks and says ready when it is told to.
+    private final class Helper: @unchecked Sendable {
+        let runner: StageFakeRunner, serves: Bool
+        private let lock = NSLock()
+        private var servers: [StageServer] = [], pipes: [Int32] = [], onExit: (@Sendable (Int32) -> Void)?, hits = 0, decoder = StageDecoder(), all: [StageMessage] = []
+        init(serves: Bool = true, _ state: StageFakeRunner.State = .init()) { (self.serves, runner) = (serves, StageFakeRunner(state)) }
+        var count: Int { lock.withLock { pipes.count } }
+        var hardEnds: Int { lock.withLock { hits } }
+
+        var spawner: StageSpawner {
+            { [self] pipe, onExit in
+                let copy = dup(pipe)
+                StagePipe.prepare(copy)
+                lock.withLock { pipes.append(copy); self.onExit = onExit }
+                if serves {
+                    let server = StageServer(pipe: copy, queue: DispatchQueue(label: "stage-test"), maker: StageFakeDisplay(), runner: runner,
+                                             limits: StageAppsRig.limits(), peer: StageAppsRig.me(), onEnd: { onExit($0.rawValue) })
+                    lock.withLock { servers.append(server) }
+                    server.start()
+                } else {
+                    XCTAssertTrue(StagePipe.send(.ask, to: copy))
+                }
+                return StageChild(pid: getpid(), end: { self.lock.withLock { self.hits += 1 }; self.exit(137) })
+            }
+        }
+        // For the stand-in.
+        func say(_ m: StageMessage) { XCTAssertTrue(StagePipe.send(m, to: lock.withLock { pipes.last ?? -1 })) }
+        func heard() -> [StageMessage] {
+            lock.withLock {
+                if let pipe = pipes.last, case .bytes(let b) = StagePipe.receive(pipe) { decoder.push(b) }
+                while let m = try? decoder.next() { all.append(m) }
+                return all
+            }
+        }
+        func exit(_ code: Int32 = 0) {
+            guard !serves else { return }
+            let first = lock.withLock { () -> (@Sendable (Int32) -> Void)? in
+                defer { onExit = nil }
+                if onExit != nil, let pipe = pipes.last { close(pipe) }
+                return onExit
+            }
+            first?(code)
+        }
+    }
+
+    private let bundle = "/Applications/Example.app", app = StageAppID(pid: 100, started: 1000)
+    private let news = Kept<[StageNews]>([]), gone = Kept<[String]>([])
+    private static let noSignature: @Sendable (pid_t) -> StagePeer = {
+        var peer = StagePeer.child($0)
+        peer.skipsSignature = true
+        return peer
+    }
+
+    private func client(_ spawner: @escaping StageSpawner, _ change: (inout StageClientLimits) -> Void = { _ in }) -> StageClient {
+        var limits = StageClientLimits()
+        (limits.leave, limits.hard) = (3, 1)
+        change(&limits)
+        return StageClient(serial: 9, spawner: spawner, limits: limits, team: { "TEAM123456" }, proof: Self.noSignature,
+                           onNews: { [news] n in news.change { $0.append(n) } }, onGone: { [gone] r in gone.change { $0.append(r) } })
+    }
+
+    private func until(_ what: String, line: UInt = #line, _ holds: () -> Bool) async {
+        for _ in 0..<1000 {
+            if holds() { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTFail("not in 5 s: \(what)", line: line)
+    }
+
+    /// A client whose stand-in has said ready.
+    private func ready(_ helper: Helper, _ change: (inout StageClientLimits) -> Void = { _ in }) async throws -> StageClient {
+        let c = client(helper.spawner, change), start = Task { try await c.start(by: .agent) }
+        await until("hello") { helper.heard() == [.hello(serial: 9)] }
+        helper.say(.ready(StageReady(display: 77, width: 1440, height: 900)))
+        _ = try await start.value
+        return c
+    }
+    private func requests(_ helper: Helper) -> [(UInt32, StageRequest)] {
+        helper.heard().compactMap { if case .request(let n, let r) = $0 { (n, r) } else { nil } }
+    }
+
+    func testOpenListBringHomeAndQuit() async throws {
+        let helper = Helper(), c = client(helper.spawner)
+        let opened = await c.open(bundle, by: .agent)
+        XCTAssertEqual(opened, .success(.opened(app, windows: 1)), "the display was made for it")
+        let again = await c.open(bundle, by: .agent)
+        XCTAssertEqual(again, .success(.alreadyOpen))
+        let windows = await c.windows()
+        XCTAssertEqual(windows, .success(.windows([StageWindow(id: 1000, app: app, rect: StageAppsRig.inside, isInside: true, stays: false)], foreign: 0, more: 0)))
+        let home = await c.bringHome(app)
+        XCTAssertEqual(home, .success(.home(left: 0)))
+        let quit = await c.quit(app)
+        XCTAssertEqual(quit, .success(.ended))
+        let twice = await c.quit(app)
+        XCTAssertEqual(twice, .failure(.refused(.notOurs)))
+        await until("news") { self.news.now.contains(.windows(self.app, count: 1, staying: 0)) }
+        await c.stop()
+        XCTAssertEqual(helper.count, 1)
+        XCTAssertEqual(gone.now, [])
+    }
+
+    func testTwoOpensAtOnceShareOneHelper() async throws {
+        let helper = Helper(), c = client(helper.spawner)
+        async let one = c.open("/Applications/One.app", by: .agent)
+        async let two = c.open("/Applications/Two.app", by: .agent)
+        for got in await [one, two] {
+            guard case .success(.opened(_, 1)) = got else { XCTFail("\(got)"); continue }
+        }
+        XCTAssertEqual(helper.count, 1)
+        await c.stop()
+    }
+
+    func testANoIsNoFailureOfTheHelper() async throws {
+        var state = StageFakeRunner.State()
+        state.mayMove = false
+        let helper = Helper(state), c = client(helper.spawner) { $0.tries = 1 }
+        for _ in 0..<2 {
+            let got = await c.open(bundle, by: .agent)
+            XCTAssertEqual(got, .failure(.refused(.noRight)))
+        }
+        XCTAssertEqual(helper.count, 1)
+        await c.stop()
+    }
+
+    func testTheRulesOfAStartHoldForOpen() async throws {
+        let c = client({ _, _ in nil })
+        let first = await c.open(bundle, by: .agent), soon = await c.open(bundle, by: .agent), person = await c.open(bundle, by: .person)
+        XCTAssertEqual([first, soon, person], [.failure(.notStarted), .failure(.tooSoon), .failure(.notStarted)])
+        let windows = await c.windows()
+        XCTAssertEqual(windows, .failure(.notOpen))
+    }
+
+    func testAPathThatCannotBeSentStartsNothing() async throws {
+        let helper = Helper(), c = client(helper.spawner), long = "/" + String(repeating: "a", count: 1023)
+        for (path, file) in [(long, nil), ("Example.app", nil), ("", nil), ("/a\0b", nil), (bundle, long), (bundle, "")] as [(String, String?)] {
+            let got = await c.open(path, file: file, by: .person)
+            XCTAssertEqual(got, .failure(.refused(.badPath)))
+        }
+        XCTAssertEqual(helper.count, 0)
+    }
+
+    func testTheNinthRequestIsRefusedWithoutAWord() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper)
+        let eight = (0..<8).map { _ in Task { await c.windows() } }
+        await until("eight") { self.requests(helper).count == 8 }
+        let ninth = await c.windows()
+        XCTAssertEqual(ninth, .failure(.tooManyRequests))
+        let asked = requests(helper)
+        XCTAssertEqual(Set(asked.map(\.0)).count, 8, "each has its own number")
+        for (number, _) in asked.reversed() { helper.say(.answer(number, .windows([], foreign: number, more: 0))) }
+        var got: Set<UInt32> = []
+        for task in eight { if case .success(.windows(_, let foreign, _)) = await task.value { got.insert(foreign) } }
+        XCTAssertEqual(got, Set(asked.map(\.0)))
+        let next = Task { await c.windows() }
+        await until("a ninth") { self.requests(helper).count == 9 }
+        async let stopped: Void = c.stop()
+        let pending = await next.value
+        XCTAssertEqual(pending, .failure(.stopped))
+        helper.exit()
+        await stopped
+    }
+
+    func testAnAnswerToNoRequestOrOfAnotherKindEndsTheHelperInOrder() async throws {
+        for other in [false, true] {
+            let helper = Helper(serves: false), c = try await ready(helper), before = gone.now.count
+            let waiting = Task { [app] in await c.quit(app) }
+            await until("the request") { self.requests(helper).count == 1 }
+            let number = try XCTUnwrap(requests(helper).first).0
+            helper.say(.answer(other ? number : number + 1, other ? .alreadyOpen : .ended))
+            guard case .failure(.failed(let reason)) = await waiting.value else { XCTFail("no failure"); continue }
+            XCTAssertTrue(reason.contains("does not understand"))
+            XCTAssertEqual(gone.now.count, before + 1)
+            XCTAssertEqual(helper.hardEnds, 0, "it has time to bring its windows home")
+            helper.exit()
+            await c.stop()
+        }
+    }
+
+    func testAHelperThatDoesNotAnswerIsLetGo() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper) { $0.answer = 0.1 }
+        let got = await c.windows()
+        XCTAssertEqual(got, .failure(.failed("The helper for app blocks does not answer.")))
+        XCTAssertEqual(gone.now, ["The helper for app blocks does not answer."])
+        helper.exit()
+        await c.stop()
+    }
+
+    func testAHelperGoneWithARequestOpen() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper), waiting = Task { await c.windows() }
+        await until("the request") { self.requests(helper).count == 1 }
+        helper.exit(137)
+        let got = await waiting.value
+        XCTAssertEqual(got, .failure(.failed("The helper for app blocks ended.")))
+        await c.stop()
+    }
+
+    func testNewsOfAWindowThatStayedArrivesDuringTheStop() async throws {
+        let helper = Helper(), c = client(helper.spawner)
+        _ = await c.open(bundle, by: .agent)
+        helper.runner.change { $0.fixed = [1000] }
+        await c.stop()
+        XCTAssertEqual(news.now.last, .left(windows: 1))
+        XCTAssertEqual(gone.now, [], "a stop is no loss")
+    }
+
+    func testNewsBeforeReadyIsNonsense() async throws {
+        let helper = Helper(serves: false), c = client(helper.spawner), start = Task { [bundle] in await c.open(bundle, by: .agent) }
+        await until("hello") { helper.heard() == [.hello(serial: 9)] }
+        helper.say(.news(.ended(app)))
+        let got = await start.value
+        XCTAssertEqual(got, .failure(.ended))
+        XCTAssertEqual(news.now, [])
+        await c.stop()
+    }
+
+    func testTheRealProgramWithMadeUpAppsOpensAndQuits() async throws {
+        let url = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("ProsperAppStage")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: url.path), "no ProsperAppStage in the build folder")
+        let c = client(StageProcess.spawner(executable: url.path, arguments: ["--fake-display", "--any-parent"]))
+        let opened = await c.open(bundle, by: .agent)
+        XCTAssertEqual(opened, .success(.opened(app, windows: 1)))
+        let quit = await c.quit(app)
+        XCTAssertEqual(quit, .success(.ended))
+        await c.stop()
+        XCTAssertEqual(gone.now, [])
+    }
+}

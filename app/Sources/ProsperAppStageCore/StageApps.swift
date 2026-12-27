@@ -1,0 +1,349 @@
+import Foundation
+
+package struct StageAppLimits: Sendable {
+    /// The look while a program starts, quits or goes home. The trial saw a first window up to 50 ms on a real display.
+    package var fast = 0.01
+    /// The look otherwise, beside the notices of macOS, which not every program sends.
+    package var slow = 1.0
+    /// From the request to the first window. Then the start is over, with a window or without.
+    package var start = 20.0
+    /// The fast look goes on this long after the first window came to rest: some programs lay a second one over it.
+    package var settle = 1.0
+    /// From one request to move a window to the next, and what an attached one waits after its owner has moved.
+    package var again = 0.1
+    /// A window that has not come in this time stays where it is.
+    package var refuses = 3.0
+    /// So often a window that went away is brought back; after that it stays.
+    package var jumps = 5
+    /// From the request to quit to "still open". The trial measured 0.1 to 0.4 s.
+    package var quit = 5.0
+    /// For the way home while the display stays.
+    package var home = 2.0
+    /// Between two pieces of news about the windows of one program.
+    package var news = 0.1
+    package init() {}
+}
+
+/// #3062: the programs of the helper: starts them, keeps their windows on the invisible display and lets them go. Everything
+/// runs on the server's queue.
+///
+/// Whoever sends `open` must have asked before: the list of programs that are never allowed and the question to the person
+/// belong to Prosper's commands. Here nothing asks, so a request that comes over the pipe counts as allowed.
+///
+/// Only programs it started are ever moved, asked to quit or told of, each by pid and start time. No path ends one by force.
+final class StageApps: @unchecked Sendable {
+    static let most = 4
+
+    struct Places {
+        /// nil: macOS does not list our display.
+        var stage: StageRect?
+        var others: [StageRect]
+        /// The main display, or any other when ours is the only one macOS calls so.
+        var home: StageRect?
+    }
+
+    private enum Goal { case stage, home }
+    private enum Job {
+        case none
+        /// The request to open is not answered yet.
+        case opening(UInt32)
+        case quitting(UInt32, until: Double)
+        /// Its windows go home; `leaves`: it did not quit and is no longer ours after that.
+        case homing(UInt32, until: Double, leaves: Bool)
+    }
+    private struct Window {
+        var rect: StageRect
+        /// Since when it is where it should be; nil: it is not.
+        var there: Double?
+        /// Since when it is not, and when it was asked last.
+        var away: Double?, asked: Double?
+        /// The bigger window of the program it lay in when it was first seen away.
+        var owner: UInt32?
+        var jumps = 0, stays = false
+    }
+    private final class App: @unchecked Sendable {   // on the queue only
+        let bundle: String, since: Double
+        /// nil until macOS has started it.
+        var id: StageAppID?
+        var job: Job, goal = Goal.stage
+        var windows: [UInt32: Window] = [:]
+        /// The end of the fast look.
+        var calm: Double
+        /// The last two programs in front, the newest last, and whether the front was given back.
+        var fronts: [StageAppID] = [], gaveBack = false
+        /// What Prosper heard last.
+        var told: [UInt32: Bool] = [:], rects: [UInt32: StageRect] = [:], toldAt = -Double.infinity, isUntold = false
+        init(bundle: String, number: UInt32, now: Double, calm: Double) { (self.bundle, since, job, self.calm) = (bundle, now, .opening(number), calm) }
+
+        var number: UInt32? {
+            switch job {
+            case .none: nil
+            case .opening(let n), .quitting(let n, _), .homing(let n, _, _): n
+            }
+        }
+    }
+
+    private let runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue
+    private let places: () -> Places, say: (StageMessage) -> Void
+    private var apps: [App] = []
+    /// The number of the look that is awaited, and when it comes. Another one makes it void.
+    private var turn = 0, next = Double.infinity
+    private var letting: (until: Double, done: (UInt32) -> Void)?
+
+    init(runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue, places: @escaping () -> Places, say: @escaping (StageMessage) -> Void) {
+        (self.runner, self.limits, self.queue, self.places, self.say) = (runner, limits, queue, places, say)
+    }
+
+    private func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    // MARK: Requests
+
+    /// A request with this number is not answered yet. At most four can be: one for each program (`busy`), the rest is
+    /// answered at once, so there is no count to keep here.
+    func isOpen(_ number: UInt32) -> Bool { apps.contains { $0.number == number } }
+
+    func take(_ number: UInt32, _ request: StageRequest) {
+        switch request {
+        case .open(let bundle, let file): open(number, bundle, file)
+        case .windows: say(.answer(number, list()))
+        case .bringHome(let id):
+            change(number, id) { $0.job = .homing(number, until: now() + limits.home, leaves: false); sendHome($0) }
+        case .quit(let id):
+            change(number, id) { $0.job = .quitting(number, until: now() + limits.quit); runner.quit(id) }
+        }
+    }
+
+    private func open(_ number: UInt32, _ bundle: String, _ file: String?) {
+        let bundle = URL(fileURLWithPath: bundle).standardizedFileURL.path   // with a slash at its end it is the same program
+        func refuse(_ why: StageRefusal) { say(.answer(number, .refused(why))) }
+        guard runner.mayMove() else { return refuse(.noRight) }
+        guard !apps.contains(where: { $0.bundle == bundle }), !runner.isRunning(bundle: bundle) else { return say(.answer(number, .alreadyOpen)) }
+        guard apps.count < Self.most else { return refuse(.tooMany) }
+        let app = App(bundle: bundle, number: number, now: now(), calm: now() + limits.start), before = runner.pids()
+        apps.append(app)
+        noteFront(app)
+        runner.start(bundle: bundle, file: file) { [weak self] pid in
+            guard let self else { return }
+            queue.async { self.started(app, pid, before) }
+        }
+        look()
+    }
+
+    /// Late, after the start was given up or the display goes: the program is not ours and is left alone.
+    private func started(_ app: App, _ pid: Int32?, _ before: Set<Int32>) {
+        guard apps.contains(where: { $0 === app }) else { return }
+        guard let pid, !before.contains(pid) else { return drop(app, .refused(.notStarted)) }   // a pid that was there is the person's
+        guard let time = runner.started(pid) else { return drop(app, .refused(.endedEarly)) }
+        let id = StageAppID(pid: pid, started: time)
+        app.id = id
+        runner.watch(id) { [weak self] in
+            guard let self else { return }
+            queue.async { self.lookSoon() }
+        }
+        look()
+    }
+
+    /// `body` for the program itself and only with no other request for it open.
+    private func change(_ number: UInt32, _ id: StageAppID, _ body: (App) -> Void) {
+        guard let app = apps.first(where: { $0.id == id }), runner.started(id.pid) == id.started else { return say(.answer(number, .refused(.notOurs))) }
+        guard app.number == nil else { return say(.answer(number, .refused(.busy))) }
+        body(app)
+        look()
+    }
+
+    private func list() -> StageAnswer {
+        let places = places(), all = runner.windows().filter(\.counts)
+        var ours: [StageWindow] = [], foreign: UInt32 = 0
+        for w in all {
+            if let app = holder(of: w), let id = app.id {
+                ours.append(StageWindow(id: w.id, app: id, rect: w.rect, isInside: places.stage?.holds(w.rect) ?? false, stays: app.windows[w.id]?.stays ?? false))
+            } else if places.stage?.touches(w.rect) ?? false {
+                foreign += 1
+            }
+        }
+        return .windows(Array(ours.prefix(StageWire.mostWindows)), foreign: foreign, more: UInt32(ours.dropFirst(StageWire.mostWindows).count))
+    }
+
+    private func holder(of w: StageListed) -> App? { apps.first { $0.id?.pid == w.pid && $0.id?.started == runner.started(w.pid) } }
+
+    // MARK: Letting go of all
+
+    /// Brings home what is still held, until `until` at the latest, then says how many windows could not be. Requests that
+    /// are open get no answer any more. No program is asked to quit.
+    func letGo(until: Double, _ done: @escaping (UInt32) -> Void) {
+        apps.removeAll { $0.id == nil }
+        for app in apps { app.job = .none; sendHome(app) }
+        letting = (until, done)
+        look()
+    }
+
+    func hurry(until: Double) {
+        guard let letting else { return }
+        self.letting = (min(letting.until, until), letting.done)
+        look()
+    }
+
+    private func sendHome(_ app: App) {
+        if case .stage = app.goal { app.windows = [:] }   // what was tried on the way here does not count for the way back
+        app.goal = .home
+    }
+
+    // MARK: The look
+
+    private func lookSoon() { if next > now() + limits.fast { schedule(limits.fast) } }
+
+    private func schedule(_ seconds: Double) {
+        turn += 1
+        let mine = turn
+        next = now() + seconds
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, turn == mine else { return }
+            look()
+        }
+    }
+
+    private func look() {
+        turn += 1
+        next = .infinity
+        let all = apps.isEmpty ? [] : runner.windows().filter(\.counts), places = places(), now = now()
+        for app in apps { step(app, all, places, now) }
+        if let letting {
+            let left = apps.reduce(0) { $0 + away($1, places) }
+            guard left > 0, now < letting.until else {
+                self.letting = nil
+                apps.forEach(forget)
+                apps = []
+                return letting.done(UInt32(left))
+            }
+        }
+        guard !apps.isEmpty else { return }
+        let isFast = letting != nil || apps.contains { app in if case .none = app.job { now < app.calm } else { true } }
+        schedule(isFast ? limits.fast : apps.contains(where: \.isUntold) ? limits.news : limits.slow)
+    }
+
+    private func step(_ app: App, _ all: [StageListed], _ places: Places, _ now: Double) {
+        guard let id = app.id else {
+            noteFront(app)
+            if now - app.since >= limits.start { drop(app, .refused(.notStarted)) }
+            return
+        }
+        guard runner.started(id.pid) == id.started else {   // gone, or its pid is another program's
+            if case .opening = app.job { return drop(app, .refused(.endedEarly)) }
+            if app.number == nil { say(.news(.ended(id))) }
+            return drop(app, .ended)
+        }
+        if now < app.calm, case .stage = app.goal { giveFrontBack(app, id) }
+        drive(app, id, all.filter { $0.pid == id.pid }, places, now)
+        finish(app, id, places, now)
+        tell(app, id, now)
+    }
+
+    /// What a request waited for has come, or its time is over.
+    private func finish(_ app: App, _ id: StageAppID, _ places: Places, _ now: Double) {
+        switch app.job {
+        case .none: break
+        case .opening(let number):
+            guard app.windows.values.contains(where: { $0.there != nil || $0.stays }) || now - app.since >= limits.start else { return }
+            app.job = .none
+            app.calm = now + limits.settle
+            say(.answer(number, .opened(id, windows: UInt32(app.windows.count))))
+        case .quitting(let number, let until):
+            guard now >= until else { return }
+            app.job = .homing(number, until: now + limits.home, leaves: true)
+            sendHome(app)
+        case .homing(let number, let until, let leaves):
+            let left = away(app, places)
+            guard left == 0 || now >= until else { return }
+            app.job = .none
+            if leaves { return drop(app, .stillOpen(left: UInt32(left)), number) }
+            say(.answer(number, .home(left: UInt32(left))))
+        }
+    }
+
+    private func drop(_ app: App, _ answer: StageAnswer, _ number: UInt32? = nil) {
+        let number = number ?? app.number
+        forget(app)
+        apps.removeAll { $0 === app }
+        if let number { say(.answer(number, answer)) }
+    }
+
+    private func forget(_ app: App) { if let id = app.id { runner.unwatch(id) } }
+
+    /// Windows that are not at home.
+    private func away(_ app: App, _ places: Places) -> Int { app.windows.values.count { !isHome($0.rect, places) } }
+    private func isHome(_ rect: StageRect, _ places: Places) -> Bool { places.others.contains { $0.holdsMiddle(of: rect) } }
+
+    /// Every window of the program, never one alone: some lay a second one over their first.
+    ///
+    /// Sheets and small panels: the window list does not say what is attached to what. So a window whose middle lies in a
+    /// bigger one of the same program that has to move as well waits until that one has moved. A sheet has then come along;
+    /// what has not is moved for itself. When the bigger one does not move, the smaller one is left with it.
+    private func drive(_ app: App, _ id: StageAppID, _ mine: [StageListed], _ places: Places, _ now: Double) {
+        app.windows = app.windows.filter { old in mine.contains { $0.id == old.key } }
+        let target = if case .home = app.goal { places.home } else { places.stage }
+        func isThere(_ rect: StageRect) -> Bool { if case .home = app.goal { isHome(rect, places) } else { places.stage?.holds(rect) ?? false } }
+        let bySize = mine.sorted { $0.rect.area > $1.rect.area }
+        for w in bySize {
+            var s = app.windows[w.id] ?? Window(rect: w.rect)
+            s.rect = w.rect
+            defer { app.windows[w.id] = s }
+            if isThere(w.rect) {
+                (s.there, s.away, s.asked, s.owner, s.stays) = (s.there ?? now, nil, nil, nil, false)
+                continue
+            }
+            if s.there != nil {
+                s.there = nil
+                s.jumps += 1
+            }
+            if s.away == nil {
+                s.away = now
+                s.owner = bySize.first { $0.rect.area > w.rect.area && $0.rect.holdsMiddle(of: w.rect) && !isThere($0.rect) }?.id
+            }
+            if s.jumps > limits.jumps { s.stays = true }
+            if let owner = s.owner.flatMap({ app.windows[$0] }), !s.stays {
+                if owner.stays { s.stays = true }
+                if owner.there.map({ now - $0 < limits.again }) ?? true { s.away = now; continue }   // its own time starts later
+            }
+            if now - (s.away ?? now) >= limits.refuses { s.stays = true }
+            guard !s.stays, now - (s.asked ?? -.infinity) >= limits.again, let target else { continue }
+            s.asked = now
+            let (rect, resized) = Self.fitted(w.rect, in: target, middle: app.goal == .home)
+            runner.move(w.id, of: id, to: rect, resized: resized)
+        }
+    }
+
+    /// Below the menu bar, which macOS lets no window cover. The size changes only when it does not fit.
+    static func fitted(_ rect: StageRect, in display: StageRect, middle: Bool) -> (StageRect, resized: Bool) {
+        let bar = min(40, display.height), room = display.height - bar
+        let width = min(rect.width, display.width), height = min(rect.height, room)
+        let dx = middle ? (display.width - width) / 2 : min(60, display.width - width)
+        let dy = middle ? (room - height) / 2 : min(10, room - height)
+        let fitted = StageRect(x: display.x + dx, y: display.y + bar + dy, width: width, height: height) ?? display
+        return (fitted, width != rect.width || height != rect.height)
+    }
+
+    /// Prosper hears of windows that came, went, moved or stay, not more often than `news`, and only of a program it knows.
+    private func tell(_ app: App, _ id: StageAppID, _ now: Double) {
+        guard apps.contains(where: { $0 === app }), letting == nil else { return }
+        if case .opening = app.job { return }
+        app.isUntold = app.windows.mapValues(\.stays) != app.told || app.windows.mapValues(\.rect) != app.rects
+        guard app.isUntold, now - app.toldAt >= limits.news else { return }
+        (app.told, app.rects, app.toldAt, app.isUntold) = (app.windows.mapValues(\.stays), app.windows.mapValues(\.rect), now, false)
+        say(.news(.windows(id, count: UInt32(app.windows.count), staying: UInt32(app.windows.values.count { $0.stays }))))
+    }
+
+    // MARK: The front
+
+    private func noteFront(_ app: App) {
+        guard let pid = runner.front(), app.fronts.last?.pid != pid, let time = runner.started(pid) else { return }
+        app.fronts = app.fronts.suffix(1) + [StageAppID(pid: pid, started: time)]
+    }
+
+    /// Once for each start. The program in front may be ours before macOS has said its pid, so the last two are kept.
+    private func giveFrontBack(_ app: App, _ id: StageAppID) {
+        noteFront(app)
+        guard !app.gaveBack, runner.front() == id.pid, let before = app.fronts.last(where: { $0 != id }), runner.started(before.pid) == before.started else { return }
+        app.gaveBack = true
+        runner.giveFront(to: before)
+    }
+}

@@ -31,6 +31,10 @@ package struct StageServerLimits: Sendable {
     /// The same once Prosper is gone.
     package var leaveAlone = 1.0
     package var look = 0.02
+    /// The part of `leave` and `leaveAlone` in which the windows go home first; the rest is for the display. So with 3 s
+    /// they have 1.8, and with 1 s they have 0.6: both ends stay below the lifeline (1.5) and below Prosper's own 4 s.
+    package var homeShare = 0.6
+    package var apps = StageAppLimits()
     package init() {}
 }
 
@@ -43,6 +47,8 @@ package final class StageServer: @unchecked Sendable {
     private var pipe: Int32
     private let queue: DispatchQueue
     private let maker: any StageDisplayMaking
+    private let runner: (any StageRunning)?
+    private var apps: StageApps?
     private let peer: StagePeer
     private let limits: StageServerLimits
     private let onEnd: @Sendable (StageExit) -> Void
@@ -58,10 +64,10 @@ package final class StageServer: @unchecked Sendable {
     private var end = StageExit.done
     private var last: StageMessage?
 
-    /// Takes ownership of `pipe`.
-    package init(pipe: Int32, queue: DispatchQueue, maker: any StageDisplayMaking, limits: StageServerLimits = StageServerLimits(),
-                 peer: StagePeer, onEnd: @escaping @Sendable (StageExit) -> Void) {
-        (self.pipe, self.queue, self.maker, self.limits, self.peer, self.onEnd) = (pipe, queue, maker, limits, peer, onEnd)
+    /// Takes ownership of `pipe`. Without a `runner` it holds a display and opens no program.
+    package init(pipe: Int32, queue: DispatchQueue, maker: any StageDisplayMaking, runner: (any StageRunning)? = nil,
+                 limits: StageServerLimits = StageServerLimits(), peer: StagePeer, onEnd: @escaping @Sendable (StageExit) -> Void) {
+        (self.pipe, self.queue, self.maker, self.runner, self.limits, self.peer, self.onEnd) = (pipe, queue, maker, runner, limits, peer, onEnd)
     }
 
     package func start() { queue.async { self.begin() } }
@@ -121,8 +127,25 @@ package final class StageServer: @unchecked Sendable {
             }
             look()
         case .stop: leave(.done, last: .stopped)
-        case .ask, .ready, .stopped, .failed: leave(.broken)
+        case .request(let number, let request):
+            guard state != .leaving else { return }   // sent before Prosper heard of it
+            guard state != .waiting, apps?.isOpen(number) != true else { return leave(.broken) }
+            guard state == .ready, let apps else { return say(.answer(number, .refused(.noDisplay))) }
+            apps.take(number, request)
+        case .ask, .ready, .stopped, .failed, .answer, .news: leave(.broken)
         }
+    }
+
+    /// For the programs. What does not go out means that Prosper is gone or reads no more; the end comes after the look that runs now.
+    private func say(_ message: StageMessage) {
+        if !StagePipe.send(message, to: pipe) { queue.async { self.leave(.done) } }
+    }
+
+    private func places() -> StageApps.Places {
+        func rect(_ d: StageDisplay) -> StageRect? { StageRect(x: d.x, y: d.y, width: d.width, height: d.height) }
+        let all = maker.displays(), others = all.filter { $0.id != display }
+        return StageApps.Places(stage: all.first { $0.id == display }.flatMap(rect), others: others.compactMap(rect),
+                                home: (others.first(where: \.isMain) ?? others.first).flatMap(rect))
     }
 
     /// Before `ready`: make the display, then wait until macOS lists it as it must be.
@@ -150,6 +173,10 @@ package final class StageServer: @unchecked Sendable {
 
     private func isReady(_ d: StageDisplay) {
         state = .ready
+        if let runner {
+            apps = StageApps(runner: runner, limits: limits.apps, queue: queue, places: { [weak self] in self?.places() ?? .init(others: []) },
+                             say: { [weak self] in self?.say($0) })
+        }
         let ready = StageReady(display: d.id, width: UInt32(clamping: d.width), height: UInt32(clamping: d.height))
         if !StagePipe.send(.ready(ready), to: pipe) { leave(.done) }
     }
@@ -165,16 +192,28 @@ package final class StageServer: @unchecked Sendable {
 
     private func prosperIsGone() {
         closePipe()   // its end would be reported again and again
-        if state == .leaving { deadline = min(deadline, now() + limits.leaveAlone) } else { leave(.done, within: limits.leaveAlone) }
+        guard state == .leaving else { return leave(.done, within: limits.leaveAlone) }
+        deadline = min(deadline, now() + limits.leaveAlone)
+        apps?.hurry(until: now() + limits.leaveAlone * limits.homeShare)
     }
 
-    /// Say `first`, let go of the display, wait until it is gone, say `last`, end.
+    /// Say `first`, bring the windows home, let go of the display, wait until it is gone, say `last`, end.
     private func leave(_ end: StageExit, first: StageMessage? = nil, last: StageMessage? = nil, within: Double? = nil) {
         guard state != .leaving, state != .ended else { return }
         state = .leaving
         if let first { _ = StagePipe.send(first, to: pipe) }
         (self.end, self.last) = (end, last)
-        deadline = now() + (within ?? limits.leave)
+        let time = within ?? limits.leave
+        deadline = now() + time
+        guard let apps else { return letGo() }
+        apps.letGo(until: now() + time * limits.homeShare) { [weak self] left in
+            guard let self else { return }
+            if left > 0 { _ = StagePipe.send(.news(.left(windows: left)), to: pipe) }
+            letGo()
+        }
+    }
+
+    private func letGo() {
         maker.letGo()
         waitUntilGone()
     }

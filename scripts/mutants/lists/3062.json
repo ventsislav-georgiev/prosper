@@ -1,0 +1,30 @@
+{
+  "entry": 3062,
+  "filter": "StageAppsTests|StageWindowsTests|StageAppsClientTests",
+  "mutants": [
+    {"name": "m1_started_without_the_right", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        guard runner.mayMove() else { return refuse(.noRight) }\n", "new": "",
+     "expect": "killed", "filter": "StageAppsTests/testWithoutTheRightNothingIsStarted", "note": "made-up programs only"},
+    {"name": "m2_a_pid_used_again_counts_as_ours", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard let app = apps.first(where: { $0.id == id }), runner.started(id.pid) == id.started else", "new": "guard let app = apps.first(where: { $0.id == id }) else",
+     "expect": "killed", "filter": "StageAppsTests/testAPidUsedAgainIsSeenByTheRequestItself", "note": "the made-up runner writes down a quit for another program"},
+    {"name": "m3_a_pid_that_was_there_is_taken", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "guard let pid, !before.contains(pid) else", "new": "guard let pid else",
+     "expect": "killed", "filter": "StageAppsTests/testAPidThatWasThereBeforeIsNotOurs", "note": "the person's copy is moved, made-up"},
+    {"name": "m4_the_display_goes_before_the_windows", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "        guard let apps else { return letGo() }\n", "new": "        guard let apps else { return letGo() }\n        maker.letGo()\n",
+     "expect": "killed", "filter": "StageAppsTests/testWindowsGoHomeBeforeTheDisplayGoes", "note": "macOS would throw the windows anywhere"},
+    {"name": "m5_the_front_is_given_back_every_time", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        app.gaveBack = true\n", "new": "",
+     "expect": "killed", "filter": "StageWindowsTests/testTheFrontIsGivenBackOnceForAStart", "note": "a person could not bring the app to the front"},
+    {"name": "m6_a_sheet_is_moved_for_itself", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "$0.rect.area > w.rect.area && $0.rect.holdsMiddle", "new": "$0.rect.area < 0 && $0.rect.holdsMiddle",
+     "expect": "killed", "filter": "StageWindowsTests/testASheetComesWithItsWindow", "note": "torn off its window"},
+    {"name": "m7_a_window_is_brought_back_for_ever", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if s.jumps > limits.jumps { s.stays = true }", "new": "",
+     "expect": "killed", "filter": "StageWindowsTests/testAWindowThatJumpsBackIsBroughtBackAFewTimes", "note": "a fight with the program that never ends"},
+    {"name": "m8_a_ninth_request_is_sent", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "guard requests.count < StageWire.mostOpen else { return reply(.failure(.tooManyRequests)) }", "new": "",
+     "expect": "killed", "filter": "StageAppsClientTests/testTheNinthRequestIsRefusedWithoutAWord", "note": "the row's stand-in never answers it; the client gives up after 30 s with another error"}
+  ]
+}
