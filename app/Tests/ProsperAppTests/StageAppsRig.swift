@@ -25,7 +25,7 @@ final class StageAppsRig: @unchecked Sendable {
     /// Short limits, so that a row takes a part of a second.
     static func limits(_ change: (inout StageServerLimits) -> Void = { _ in }) -> StageServerLimits {
         var limits = StageServerLimits()
-        (limits.settle, limits.look) = (0.02, 0.005)
+        (limits.settle, limits.look, limits.away) = (0.02, 0.005, 0.02)
         (limits.apps.fast, limits.apps.slow, limits.apps.settle, limits.apps.again) = (0.005, 0.05, 0.05, 0.03)
         (limits.apps.refuses, limits.apps.jumps, limits.apps.quit, limits.apps.home, limits.apps.news) = (0.2, 2, 0.15, 0.3, 0.01)
         limits.apps.pace = 0.2
@@ -40,10 +40,11 @@ final class StageAppsRig: @unchecked Sendable {
         return peer
     }
 
-    /// `isReady` false: said hello, and the row goes on at once.
-    init(_ state: StageFakeRunner.State = .init(), isReady: Bool = true, _ change: (inout StageServerLimits) -> Void = { _ in }) throws {
+    /// `isReady` false: said hello, and the row goes on at once. `isLocked`: the Mac is, from before that.
+    init(_ state: StageFakeRunner.State = .init(), isReady: Bool = true, isLocked: Bool = false, _ change: (inout StageServerLimits) -> Void = { _ in }) throws {
         let ends = try XCTUnwrap(StagePipe.pair())
         (pipe, runner) = (ends.prosper, StageFakeRunner(state))
+        maker.mark(locked: isLocked)
         let exits = exits
         server = StageServer(pipe: ends.helper, queue: DispatchQueue(label: "stage-test"), maker: maker, runner: runner, limits: Self.limits(change),
                              peer: Self.me(), onEnd: { [exits] in exits.add($0) })

@@ -86,6 +86,7 @@ final class StageServerTests: XCTestCase {
     private func twin(_ serial: UInt32) -> StageDisplay {
         StageDisplay(id: 50, vendor: StageOrder.vendor, product: StageOrder.product, serial: serial, width: 1440, height: 900)
     }
+    private let real = StageDisplay(id: 1, vendor: 1, product: 1, serial: 1, isMain: true, width: 1728, height: 1117)
     private func reason(_ m: StageMessage?) -> String? { if case .failed(let r) = m { r } else { nil } }
 
     func testHelloMakesTheDisplayAndStopLetsItGo() throws {
@@ -211,7 +212,7 @@ final class StageServerTests: XCTestCase {
 
     /// The last helper's display is still listed, so this one has not made its own yet when stop comes.
     func testStopBeforeTheDisplayIsThere() throws {
-        let rig = try Rig(others: [twin(9)])
+        let rig = try Rig(others: [real, twin(9)])
         rig.say(.hello(serial: 9))
         rig.say(.stop)
         XCTAssertEqual(rig.hear(), .stopped)
@@ -231,19 +232,19 @@ final class StageServerTests: XCTestCase {
     }
 
     func testTheOldDisplayOfTheSameProsperIsWaitedForAndAnotherOnesIsNot() throws {
-        let rig = try Rig(others: [twin(9)])
+        let rig = try Rig(others: [real, twin(9)])
         rig.say(.hello(serial: 9))
         XCTAssertNil(rig.hear(0.1))
         XCTAssertEqual(rig.maker.log, [])
-        rig.maker.change { _, others in others = [] }
+        rig.maker.change { _, others in others.removeLast() }
         XCTAssertEqual(rig.hear(), ready)
 
-        let beside = try Rig(others: [twin(8)])   // a beta's, or another user's
+        let beside = try Rig(others: [real, twin(8)])   // a beta's, or another user's
         beside.say(.hello(serial: 9))
         XCTAssertEqual(beside.hear(), ready)
         beside.say(.stop)
         XCTAssertEqual(beside.exit.wait(5), [.done])
-        XCTAssertEqual(beside.maker.displays(), [twin(8)], "untouched")
+        XCTAssertEqual(beside.maker.displays(), [real, twin(8)], "untouched")
     }
 
     func testADisplayThatDoesNotAppearIsLetGo() throws {

@@ -1,0 +1,30 @@
+{
+  "entry": 3108,
+  "filter": "StageAwayTests",
+  "mutants": [
+    {"name": "m1_a_lock_is_not_asked_before_an_event", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        if sight().isAway { return .away }   // it has ended `work` then\n", "new": "",
+     "expect": "killed", "filter": "StageAwayTests/testALockInTheMiddleOfADragLetsTheButtonGo", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m2_the_guard_blames_a_program_at_the_lock", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if app.isInFront, !was, !sight().rests { took(app, id) }", "new": "if app.isInFront, !was { took(app, id) }",
+     "expect": "killed", "filter": "StageAwayTests/testTheGuardAsksForTheLockBeforeItBlamesAProgram", "note": "made-up runner: nothing is activated"},
+    {"name": "m3_windows_are_moved_while_away", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        if rests { return }\n        if now < app.calm", "new": "        if now < app.calm",
+     "expect": "killed", "filter": "StageAwayTests/testAQuitGoesOnAfterTheLockOrEndsDuringIt", "note": "made-up runner"},
+    {"name": "m4_the_limits_run_on", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "            app.since += rested\n", "new": "",
+     "expect": "killed", "filter": "StageAwayTests/testAStartThatMacOSAnswersAfterTheLock", "note": "only the limit of a start; made-up runner"},
+    {"name": "m5_wrong_is_an_end_at_once", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "if now - since >= limits.wrong {", "new": "if now - since >= 0 {",
+     "expect": "killed", "filter": "StageAwayTests/testWrongForAMomentBeforeTheLockIsNoEnd", "note": "made-up display"},
+    {"name": "m6_ours_is_known_by_its_old_id_only", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "        list.first { order?.names($0) ?? false } ?? list.first { $0.id == display }\n", "new": "        list.first { $0.id == display }\n",
+     "expect": "killed", "filter": "StageAwayTests/testALockBetweenTwoRequests", "note": "made-up display"},
+    {"name": "m7_a_start_while_away_is_a_failure", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "            answerAll(.refused(.away))\n", "new": "            fail(.refused(.away))\n",
+     "expect": "killed", "filter": "StageClientTests/testAStartWhileTheMacIsLockedIsNoFailure", "note": "stand-in helper"},
+    {"name": "m8_a_helper_that_is_ending_is_foreign", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "if !StagePipe.isAtEnd(pipe) { doubt() }", "new": "if !StagePipe.isAtEnd(pipe) { refuse() }",
+     "expect": "killed", "filter": "StageClientTests/testAHelperThatEndsJustAfterAnAskItCannotProveSaysWhyByItsExitCode", "note": "stand-in helper; no process is ended"}
+  ]
+}

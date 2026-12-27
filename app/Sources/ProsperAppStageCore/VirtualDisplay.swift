@@ -77,10 +77,15 @@ package final class VirtualDisplayMaker: StageDisplayMaking, @unchecked Sendable
         return ids.prefix(Int(min(count, 32))).map { id in
             let b = CGDisplayBounds(id)
             return StageDisplay(id: id, vendor: CGDisplayVendorNumber(id), product: CGDisplayModelNumber(id), serial: CGDisplaySerialNumber(id),
-                                isMain: CGMainDisplayID() == id, isMirrored: CGDisplayIsInMirrorSet(id) != 0,
+                                isMain: CGMainDisplayID() == id, isMirrored: CGDisplayIsInMirrorSet(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0,
                                 x: whole(b.minX), y: whole(b.minY), width: whole(b.width), height: whole(b.height))
         }
     }
+
+    /// #3108: a look at the window server, without a question to the person.
+    package func isLocked() -> Bool { Self.isLocked(CGSessionCopyCurrentDictionary() as? [String: Any]) }
+    /// macOS leaves the key out while the Mac is not locked (ScreenGate.reading in ProsperClipboard).
+    static func isLocked(_ session: [String: Any]?) -> Bool { session?["CGSSessionScreenIsLocked"] as? Bool ?? false }
 
     package func make(_ order: StageOrder) -> UInt32? {
         guard held == nil, missing() == nil else { return nil }

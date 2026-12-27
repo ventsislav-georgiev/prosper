@@ -21,7 +21,7 @@ package enum StageMessage: Equatable, Sendable {
     /// Still counts from a process that is gone. Anything else tells of something that went with it.
     var isLastWord: Bool {
         switch self {
-        case .failed, .stopped, .news(.left), .news(.openedLate): true
+        case .failed, .stopped, .news(.left), .news(.openedLate), .news(.away(true)): true
         case .ask, .hello, .ready, .stop, .request, .answer, .news: false
         }
     }
@@ -35,7 +35,8 @@ package struct StageReady: Equatable, Sendable {
 package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
     /// 5: an app that opens late (#3112). 6: an app that takes the front (#3110).
-    package static let version: UInt8 = 6
+    /// 7: the Mac is locked or its screen is off (#3108).
+    package static let version: UInt8 = 7
     /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096
@@ -120,6 +121,7 @@ package enum StageWire {
         case .left(let windows): [3] + bytes(windows)
         case .openedLate(let number): [4] + bytes(number)
         case .tookFront(let app, let isPaused): [5] + bytes(app) + [isPaused ? 1 : 0]
+        case .away(let isAway): [6, isAway ? 1 : 0]
         }
     }
 

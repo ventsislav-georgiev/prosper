@@ -81,11 +81,12 @@ final class StageClientTests: XCTestCase {
     /// How the client proves its helper; a row sets it before it makes the client.
     private var proof = StageClientTests.noSignature
 
-    private func client(_ helpers: Helpers, team: String? = "TEAM123456", _ change: (inout StageClientLimits) -> Void = { _ in }) -> StageClient {
+    private func client(_ helpers: Helpers, team: String? = "TEAM123456", macOS: (Int, Int) = (27, 0), _ change: (inout StageClientLimits) -> Void = { _ in }) -> StageClient {
         var limits = StageClientLimits()
-        (limits.leave, limits.hard) = (0.3, 0.3)
+        (limits.leave, limits.hard, limits.doubt) = (0.3, 0.3, 0.05)
         change(&limits)
-        return StageClient(serial: 9, spawner: helpers.spawner, limits: limits, team: { team }, proof: proof, now: { [clock] in clock.now },
+        return StageClient(serial: 9, spawner: helpers.spawner, limits: limits, team: { team }, proof: proof,
+                           macOS: OperatingSystemVersion(majorVersion: macOS.0, minorVersion: macOS.1, patchVersion: 0), now: { [clock] in clock.now },
                            onGone: { [gone] reason in gone.change { $0.append(reason) } })
     }
 
@@ -461,7 +462,8 @@ final class StageClientTests: XCTestCase {
     }
 
     func testOfAHelperThatIsGoneOnlyItsLastWordsCount() async throws {
-        let rows: [(StageMessage, StageTrouble)] = [(.ready(shown), .ended), (.failed("macOS made none."), .failed("macOS made none.")), (.stopped, .ended)]
+        let rows: [(StageMessage, StageTrouble)] = [(.ready(shown), .ended), (.failed("macOS made none."), .failed("macOS made none.")), (.stopped, .ended),
+                                                    (.news(.away(true)), .refused(.away))]
         for (word, want) in rows {
             let helpers = Helpers(), isGone = Kept(false), shut = DispatchSemaphore(value: 0)
             proof = {
@@ -528,6 +530,99 @@ final class StageClientTests: XCTestCase {
         let got = await task.value
         XCTAssertEqual(got, .failure(.stopped))
         XCTAssertEqual(one.endings, 1)
+    }
+
+    // MARK: #3108: a helper that is ending, an old macOS, a locked Mac
+
+    /// Its process is ending, so it cannot be proven, and its pipe closes only later.
+    func testAHelperThatEndsJustAfterAnAskItCannotProveSaysWhyByItsExitCode() async throws {
+        proof = { Self.noSignature($0 + 1) }
+        for (code, want) in [(StageExit.oldMacOS, StageTrouble.oldMacOS), (.failed, .ended)] {
+            let helpers = Helpers(), c = client(helpers) { ($0.ask, $0.doubt, $0.leave) = (0.1, 5, 60) }, task = start(c)
+            let one = try await helper(helpers, after: 0, greeted: false)
+            try await Task.sleep(for: .milliseconds(400))   // longer than the pipe is watched for its end, and than the limit for the ask
+            one.say(.ready(shown))
+            one.say(.failed("Not to be believed."))
+            XCTAssertEqual(one.heard(), [])
+            one.exit(code.rawValue)
+            let got = await task.value
+            XCTAssertEqual(got, .failure(want))
+            await c.stop()
+            XCTAssertEqual(one.endings, 0, "it left by itself")
+        }
+    }
+
+    func testAHelperThatCannotBeProvenAndStaysIsForeignAfterAMoment() async throws {
+        XCTAssertEqual(StageClientLimits().doubt, 1)
+        proof = { Self.noSignature($0 + 1) }
+        let helpers = Helpers()
+        helpers.ignoreEnd = true
+        let c = client(helpers) { ($0.doubt, $0.leave) = (0.4, 60) }, task = start(c)
+        let one = try await helper(helpers, after: 0, greeted: false)
+        one.say(.ready(shown))
+        let got = await task.value
+        XCTAssertEqual(got, .failure(.foreignHelper))
+        XCTAssertEqual(one.heard(), [])
+        await until("its hard end") { one.endings == 1 }
+        one.exit()
+    }
+
+    func testAStopWhileItsEndIsAwaitedEndsItHard() async throws {
+        proof = { Self.noSignature($0 + 1) }
+        let helpers = Helpers(), c = client(helpers) { ($0.doubt, $0.leave) = (60, 60) }, task = start(c)
+        let one = try await helper(helpers, after: 0, greeted: false)
+        try await Task.sleep(for: .milliseconds(300))
+        await c.stop()
+        let got = await task.value
+        XCTAssertEqual(got, .failure(.stopped))
+        XCTAssertEqual(one.endings, 1)
+    }
+
+    func testAnOldMacOSIsSaidBeforeAHelperIsStarted() async throws {
+        for old in [(15, 3), (14, 9)] {
+            let helpers = Helpers(), c = client(helpers, macOS: old)
+            for asker in [StageAsker.agent, .person] {
+                let got = await start(c, asker).value
+                XCTAssertEqual(got, .failure(.oldMacOS))
+            }
+            XCTAssertEqual(helpers.count, 0)
+        }
+        for new in [(15, 4), (26, 0)] {
+            let helpers = Helpers(), c = client(helpers, macOS: new), task = start(c)
+            try await helper(helpers, after: 0).say(.ready(shown))
+            let got = await task.value
+            XCTAssertEqual(got, .success(shown))
+            helpers.last?.exit()
+        }
+    }
+
+    func testAStartWhileTheMacIsLockedIsNoFailure() async throws {
+        let helpers = Helpers(), c = client(helpers)
+        for n in 0..<3 {   // three failures would switch it off, and one would pause it
+            let task = start(c)
+            let one = try await helper(helpers, after: n)
+            one.say(.news(.away(true)))
+            let got = await task.value
+            XCTAssertEqual(got, .failure(.refused(.away)))
+            one.exit()
+            await c.stop()
+            XCTAssertEqual(one.endings, 0)
+        }
+        XCTAssertEqual(StageTrouble.refused(.away).words, "The Mac is locked or its screen is off, so app blocks wait.")
+        let task = start(c)
+        try await helper(helpers, after: 3).say(.ready(shown))
+        let got = await task.value
+        XCTAssertEqual(got, .success(shown))
+        XCTAssertEqual(gone.now, [])
+        helpers.last?.exit()
+    }
+
+    func testBackBeforeReadyIsNonsense() async throws {
+        let helpers = Helpers(), c = client(helpers) { $0.leave = 60 }, task = start(c)
+        try await helper(helpers, after: 0).say(.news(.away(false)))
+        let got = await task.value
+        XCTAssertEqual(got, .failure(.ended))
+        await until("its hard end") { helpers.last?.endings == 1 }
     }
 
     // MARK: What a child inherits

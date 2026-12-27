@@ -18,6 +18,7 @@ final class StageWireTests: XCTestCase {
         .answer(5, .home(left: 1)), .answer(6, .ended), .answer(7, .stillOpen(left: 0)),
         .news(.windows(app, count: 2, staying: 1)), .news(.ended(app)), .news(.left(windows: 3)), .news(.openedLate(.max)),
         .request(11, .resume(app)), .news(.tookFront(app, isPaused: false)), .news(.tookFront(app, isPaused: true)),
+        .news(.away(true)), .news(.away(false)),
     ] + StageRefusal.allCases.map { .answer(8, .refused($0)) }
     private static let app = StageAppID(pid: 4321, started: 0x0006_1234_89AB_CDEF)
     private static let hand = StageHand(app: app, window: 9, rect: StageRect(x: -300, y: 40, width: 800, height: 600)!)
@@ -50,12 +51,13 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 5, 3]), .version, "the one before the guard of the front")
-        XCTAssertEqual(problem([0, 0, 0, 2, 6, 10]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 6, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 3, 6, 6, 0]), .payload, "ask with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 6, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 6, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 6, 3]), .version, "the one before the word of a locked Mac")
+        XCTAssertEqual(problem([0, 0, 0, 2, 8, 3]), .version, "a newer one")
+        XCTAssertEqual(problem([0, 0, 0, 2, 7, 10]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 7, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 7, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 7, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 7, 5, 0xFF]), .payload, "not text")
     }
 
     private func framed(_ body: [UInt8]) -> [UInt8] { [0, 0, UInt8((body.count + 1) >> 8), UInt8((body.count + 1) & 0xFF), StageWire.version] + body }
@@ -78,7 +80,8 @@ final class StageWireTests: XCTestCase {
             ("65 windows", j([8], number, [3], zeros, [65], many(65))), ("fewer windows than said", j([8], number, [3], zeros, [2], window)),
             ("a mark too many", j([8], number, [3], zeros, [1], Array(window.dropLast()), [4])),
             ("a place without sense", j([8], number, [3], zeros, [1], number, app, [0x7F, 0, 0, 0], zeros, [0, 0, 0, 0, 0])),
-            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 22])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 6], number)),
+            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 23])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 7], number)),
+            ("away, and no word whether", [9, 6]), ("an away of 2", [9, 6, 2]), ("something behind it", [9, 6, 1, 0]),
             ("nobody goes on", j([7], number, [6])), ("half a program goes on", j([7], number, [6, 0, 0, 0, 100])), ("something behind it", j([7], number, [6], app, [0])),
             ("in front, and no word of a pause", j([9, 5], app)), ("a pause of 2", j([9, 5], app, [2])), ("something behind it", j([9, 5], app, [1, 0])),
             ("half a number of a late app", [9, 4, 0, 0, 1]), ("something behind it", j([9, 4], number, [0])),

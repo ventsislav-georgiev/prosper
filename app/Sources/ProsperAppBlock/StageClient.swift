@@ -67,10 +67,12 @@ package struct StageClientLimits: Sendable {
     /// So many failures in a row switch the thing off.
     package var tries = 3
     /// From a request to its answer. Above the longest of the helper (StageAppLimits: 20 s for a start, 7 s to quit and
-    /// go home); after it the helper counts as hung.
+    /// go home); after it the helper counts as hung. While the Mac is locked or its screen is off it stands still.
     package var answer = 30.0
     /// A display that was there this long makes the next failure the first one again.
     package var steady = 60.0
+    /// #3108: a helper that is not proven and ends this soon has ended; one that stays is foreign.
+    package var doubt = 1.0
     package init() {}
 }
 
@@ -111,9 +113,13 @@ package final class StageClient: @unchecked Sendable {
     /// #3112: apps this helper was asked to open and that may still open without it, by the number of the request: not
     /// answered, or answered with "macOS did not start the app".
     private var opens: [UInt32: (bundle: String, isAnswered: Bool)] = [:]
+    /// #3108: goes up with each news that the Mac is locked or back. A limit for an answer set before that is void.
+    private var aways = 0
+    /// #3108: the proof failed, and whether the helper ends by itself is awaited. `source` is suspended, so nothing is read.
+    private var isDoubted = false
     private var isStuck = false
-    /// A helper said so. It stays so while this Prosper runs.
-    private var isOldMacOS = false
+    /// This macOS is too old, or a helper said so. It stays so while this Prosper runs.
+    private var isOldMacOS: Bool
     private var failures = 0
     private var lastFailure: Double?
     private var readySince = 0.0
@@ -127,14 +133,16 @@ package final class StageClient: @unchecked Sendable {
     package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
                  team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
                  proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0) },
+                 macOS: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
                  now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
                  onNews: @escaping @Sendable (StageNews) -> Void = { _ in }, onLate: @escaping @Sendable (String) -> Void = { _ in },
                  onGone: @escaping @Sendable (String) -> Void) {
         (self.serial, self.spawner, self.limits, self.team, self.proof, self.now) = (serial, spawner, limits, team, proof, now)
         (self.onNews, self.onLate, self.onGone) = (onNews, onLate, onGone)
+        isOldMacOS = (macOS.majorVersion, macOS.minorVersion) < (15, 4)   // StageTrouble.oldMacOS
     }
 
-    deinit { source?.cancel() }
+    deinit { closePipe() }
 
     /// The display, made now or there already. A second start during the first waits for the same helper.
     package func start(by asker: StageAsker) async throws -> StageReady {
@@ -205,8 +213,13 @@ package final class StageClient: @unchecked Sendable {
         requests[number] = (request, reply)
         if case .open(let bundle, _) = request { opens[number] = (bundle, false) }
         _ = StagePipe.send(.request(number, request), to: pipe)   // a helper that is gone already shows as the pipe's end
+        awaitAnswer(number)
+    }
+
+    private func awaitAnswer(_ number: UInt32) {
+        let mine = aways
         after(limits.answer) {
-            guard $0.requests[number] != nil else { return }
+            guard $0.requests[number] != nil, $0.aways == mine else { return }
             $0.closePipe()   // the helper then brings the windows home by itself, if it can
             $0.lost("The helper for app blocks does not answer.")
         }
@@ -275,6 +288,7 @@ package final class StageClient: @unchecked Sendable {
         waiting = [answer]
         decoder = StageDecoder()
         proven = nil
+        aways = 0
         opens = [:]
         guard let ends = StagePipe.pair() else { phase = .off; return fail(.notStarted) }
         child = spawner(ends.helper) { [weak self] code in
@@ -298,7 +312,7 @@ package final class StageClient: @unchecked Sendable {
         self.source = source
         source.resume()
         after(limits.ask) {
-            guard $0.phase == .starting, $0.proven == nil, $0.source != nil else { return }   // no source: waitForItsExit
+            guard $0.phase == .starting, $0.proven == nil, $0.source != nil, !$0.isDoubted else { return }   // no source: waitForItsExit
             $0.fail(.notStarted)
             $0.leave(hardAfter: 0)
         }
@@ -309,7 +323,7 @@ package final class StageClient: @unchecked Sendable {
         guard phase == .starting else { return }   // stopped before it asked
         guard proven == nil else { return lost(Self.nonsense, hardAfter: 0) }
         guard let child, decoder.isEmpty, let helper = proof(child.pid).prove(pipe) else {
-            if !StagePipe.isAtEnd(pipe) { refuse() }   // else it has ended, and the pipe's end says so next
+            if !StagePipe.isAtEnd(pipe) { doubt() }   // else it has ended, and the pipe's end says so next
             return
         }
         proven = helper
@@ -319,6 +333,16 @@ package final class StageClient: @unchecked Sendable {
             $0.fail(.noDisplay)
             $0.leave(hardAfter: 0)
         }
+    }
+
+    /// #3108: a process that is ending cannot be proven, and its files may close only later. So its end is awaited a moment
+    /// (`ended` then takes its exit code). It hears nothing meanwhile, and nothing it says is read. The pipe stays open: a
+    /// helper that lives would end by itself without it, and would not be told from one that ended.
+    private func doubt() {
+        decoder = StageDecoder()
+        source?.suspend()
+        isDoubted = true
+        after(limits.doubt) { if $0.phase == .starting { $0.refuse() } }
     }
 
     private func refuse() {
@@ -379,8 +403,15 @@ package final class StageClient: @unchecked Sendable {
         case .failed(let reason): lost(reason, as: .failed(reason))
         case .stopped: break   // its end follows
         case .answer(let number, let answer): answered(number, answer)
+        case .news(.away(true)) where phase == .starting:   // #3108: no failure, so there is no pause and no count
+            answerAll(.refused(.away))
+            leave(hardAfter: limits.leave)
         case .news(let news):
             if phase == .starting { return lost(Self.nonsense, hardAfter: 0) }
+            if case .away(let isAway) = news {
+                aways += 1
+                if !isAway { requests.keys.forEach(awaitAnswer) }
+            }
             guard case .openedLate(let number) = news else { return onNews(news) }
             guard let open = opens[number], open.isAnswered else { return }   // told already, or told at the end
             opens[number] = nil
@@ -462,7 +493,7 @@ package final class StageClient: @unchecked Sendable {
     private func ended(_ mine: Int, _ code: Int32) {
         guard run == mine, phase != .off else { return }
         Self.log.notice("helper ended with \(code)")
-        while source != nil, read() {}   // its last words may still lie in the pipe
+        while source != nil, !isDoubted, read() {}   // its last words may still lie in the pipe
         closePipe()
         if proven == nil, code == StageExit.oldMacOS.rawValue {   // counts as no failure: `refusal` makes no second try
             isOldMacOS = true
@@ -483,6 +514,8 @@ package final class StageClient: @unchecked Sendable {
 
     private func closePipe() {
         source?.cancel()   // closes the file
+        if isDoubted { source?.resume() }   // a suspended one never would, and may not be let go of
+        isDoubted = false
         source = nil
         pipe = -1
     }

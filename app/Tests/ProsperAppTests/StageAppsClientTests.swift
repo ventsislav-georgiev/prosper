@@ -73,7 +73,7 @@ final class StageAppsClientTests: XCTestCase {
         (limits.leave, limits.hard) = (3, 1)
         change(&limits)
         return StageClient(serial: 9, spawner: spawner, limits: limits, team: { "TEAM123456" }, proof: Self.noSignature,
-                           onNews: { [news] n in news.change { $0.append(n) } }, onLate: { [late] b in late.change { $0.append(b) } },
+                           macOS: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0), onNews: { [news] n in news.change { $0.append(n) } }, onLate: { [late] b in late.change { $0.append(b) } },
                            onGone: { [gone] r in gone.change { $0.append(r) } })
     }
 
@@ -242,6 +242,30 @@ final class StageAppsClientTests: XCTestCase {
         let got = await c.windows()
         XCTAssertEqual(got, .failure(.failed("The helper for app blocks does not answer.")))
         await until("its end") { self.gone.now == ["The helper for app blocks does not answer."] }   // told a moment after the answer
+        helper.exit()
+        await c.stop()
+    }
+
+    /// #3108: the limit of an answer stands still with the limits of the helper, and begins anew after it.
+    func testNoAnswerIsMissedWhileTheMacIsLocked() async throws {
+        let helper = Helper(serves: false), c = try await ready(helper) { $0.answer = 0.3 }
+        let opening = Task { [bundle] in await c.open(bundle, by: .agent) }
+        await until("the request") { self.requests(helper).count == 1 }
+        helper.say(.news(.away(true)))
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(news.now, [.away(true)])
+        helper.say(.news(.away(false)))
+        helper.say(.answer(1, .opened(app, windows: 1)))
+        let got = await opening.value
+        XCTAssertEqual(got, .success(.opened(app, windows: 1)))
+        XCTAssertEqual(gone.now, [])
+
+        let waiting = Task { await c.windows() }
+        await until("the second request") { self.requests(helper).count == 2 }
+        for isAway in [true, false] { helper.say(.news(.away(isAway))) }
+        let missed = await waiting.value
+        XCTAssertEqual(missed, .failure(.failed("The helper for app blocks does not answer.")), "after it the limit counts again")
+        XCTAssertEqual(news.now, [.away(true), .away(false), .away(true), .away(false)])
         helper.exit()
         await c.stop()
     }

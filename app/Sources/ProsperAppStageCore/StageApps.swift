@@ -77,7 +77,8 @@ final class StageApps: @unchecked Sendable {
         var jumps = 0, stays = false
     }
     private final class App: @unchecked Sendable {   // on the queue only
-        let bundle: String, since: Double
+        let bundle: String
+        var since: Double
         /// nil until macOS has started it.
         var id: StageAppID?
         var job: Job, goal = Goal.stage
@@ -110,16 +111,20 @@ final class StageApps: @unchecked Sendable {
     }
 
     private let runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue
-    private let places: () -> Places, say: (StageMessage) -> Void
+    private let places: () -> Places, sight: () -> StageSight, say: (StageMessage) -> Void
     private var apps: [App] = []
     /// The number of the look that is awaited, and when it comes. Another one makes it void.
     private var turn = 0, next = Double.infinity
     private var letting: (until: Double, done: (UInt32) -> Void)?
     /// #3110: the next look at the front is on its way.
     private var isGuarding = false
+    /// #3108: when the rest began (`rest`).
+    private var restedAt = 0.0
 
-    init(runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue, places: @escaping () -> Places, say: @escaping (StageMessage) -> Void) {
-        (self.runner, self.limits, self.queue, self.places, self.say) = (runner, limits, queue, places, say)
+    /// `sight` asks macOS each time. What it finds may call `rest`, `goAway`, `goOn` or `letGo` before it answers.
+    init(runner: any StageRunning, limits: StageAppLimits, queue: DispatchQueue, places: @escaping () -> Places, sight: @escaping () -> StageSight,
+         say: @escaping (StageMessage) -> Void) {
+        (self.runner, self.limits, self.queue, self.places, self.sight, self.say) = (runner, limits, queue, places, sight, say)
     }
 
     private func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
@@ -257,6 +262,7 @@ final class StageApps: @unchecked Sendable {
     /// Everything that must hold right before one event, asked anew each time; the front last, for a person changes it.
     private func hindrance(_ app: App, _ id: StageAppID, _ work: StageWork, _ event: StageEvent) -> StageRefusal? {
         let hand = work.hand
+        if sight().isAway { return .away }   // it has ended `work` then
         guard now() < work.until else { return .tooSlow }
         guard runner.started(id.pid) == id.started else { return .notOurs }
         guard let stage = places().stage else { return .noDisplay }
@@ -290,6 +296,37 @@ final class StageApps: @unchecked Sendable {
         if work.isSent { app.guardedUntil = now() + limits.after }
         if why == .inFront { app.active = nil }   // the person made another window or program the active one
         say(.answer(work.number, why.map { work.isSent ? .partly(work.count, $0) : .refused($0) } ?? .done(work.count)))
+    }
+
+    // MARK: #3108: the Mac is locked or its screen is off
+
+    /// From here to `goOn` no window is moved and no front is given or guarded, and no limit of a start, a quit or a way
+    /// home runs out. What happens by itself is still told: a start that fails, a program that ends.
+    func rest() { restedAt = now() }
+
+    /// Nothing more is sent, and what is held down comes up. The guard after a request is over too: the lock screen takes
+    /// the front, and so does what macOS shows after it.
+    func goAway() {
+        for app in apps {
+            stop(app, .away)
+            (app.guardedUntil, app.active) = (-.infinity, nil)
+        }
+    }
+
+    /// The display is right again, maybe at another place. Every window is looked at as if for the first time.
+    func goOn() {
+        let rested = now() - restedAt
+        for app in apps {
+            app.since += rested
+            app.calm += rested
+            switch app.job {
+            case .none, .opening, .working: break
+            case .quitting(let number, let until): app.job = .quitting(number, until: until + rested)
+            case .homing(let number, let until, let leaves): app.job = .homing(number, until: until + rested, leaves: leaves)
+            }
+            app.windows = [:]
+        }
+        look()
     }
 
     // MARK: Letting go of all
@@ -332,11 +369,19 @@ final class StageApps: @unchecked Sendable {
         }
     }
 
-    private func look() {
+    /// While the sight rests the server calls it (#3108); it then only sees whether a program has ended.
+    func look() {
+        var rests = false
+        if letting == nil {
+            let mine = turn
+            rests = sight().rests
+            guard turn == mine else { return }   // what it found has led to a look of its own (`goOn`, `letGo`)
+        }
         turn += 1
         next = .infinity
-        let all = apps.isEmpty ? [] : runner.windows().filter(\.counts), places = places(), now = now()
-        for app in apps { step(app, all, places, now) }
+        let all = apps.isEmpty || rests ? [] : runner.windows().filter(\.counts), places = places(), now = now()
+        for app in apps { step(app, all, places, now, rests) }
+        if rests { return }
         if let letting {
             let left = apps.reduce(0) { $0 + away($1, places) }
             guard left > 0, now < letting.until else {
@@ -356,8 +401,9 @@ final class StageApps: @unchecked Sendable {
         schedule(isFast ? limits.fast : apps.contains(where: \.isUntold) ? limits.news : limits.slow)
     }
 
-    private func step(_ app: App, _ all: [StageListed], _ places: Places, _ now: Double) {
+    private func step(_ app: App, _ all: [StageListed], _ places: Places, _ now: Double, _ rests: Bool) {
         guard let id = app.id else {
+            if rests { return }
             noteFront(app, runner.front())
             guard now - app.since >= limits.start else { return }
             app.isGivenUp = true
@@ -369,6 +415,7 @@ final class StageApps: @unchecked Sendable {
             if app.number == nil { say(.news(.ended(id))) }
             return drop(app, .ended)
         }
+        if rests { return }
         if now < app.calm, case .stage = app.goal, !isGuarded(app) { giveFrontBack(app, id) }   // a guarded one: `took`
         drive(app, id, all.filter { $0.pid == id.pid }, places, now)
         finish(app, id, places, now)
@@ -515,7 +562,7 @@ final class StageApps: @unchecked Sendable {
         noteFront(app, front)
         let was = app.isInFront
         app.isInFront = front == id.pid && runner.started(id.pid) == id.started
-        if app.isInFront, !was { took(app, id) }
+        if app.isInFront, !was, !sight().rests { took(app, id) }   // the lock screen may have come (#3108)
     }
 
     /// It came to the front while Prosper worked in it, so the person's keys would go there. The first time the program that

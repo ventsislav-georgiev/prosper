@@ -119,6 +119,7 @@ package enum StageTry {
         case .news(.ended): "news: the app has ended"
         case .news(.openedLate): "news: the app opened after all"
         case .news(.tookFront(_, let isPaused)): "news: the app came to the front" + (isPaused ? " again and is paused" : "")
+        case .news(.away(let isAway)): "news: " + (isAway ? "the Mac is locked or its screen is off" : "the Mac is back")
         default: "\(message)"
         }
     }

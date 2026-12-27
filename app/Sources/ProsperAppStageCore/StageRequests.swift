@@ -67,6 +67,14 @@ package enum StageRequest: Equatable, Sendable {
         }
     }
 
+    /// #3108: it changes nothing on a display, so it is answered while the Mac is locked or its screen is off.
+    var goesWhileAway: Bool {
+        switch self {
+        case .windows, .resume: true
+        case .open, .bringHome, .quit, .input: false
+        }
+    }
+
     /// Whether `answer` can belong to it.
     package func accepts(_ answer: StageAnswer) -> Bool {
         switch (self, answer) {
@@ -103,6 +111,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case noWindow, moved, notInside, outside, inFront, secureInput, badText, outOfRange, missingCall, notSent, tooSlow
     // #3110
     case tookFront, paused
+    // #3108
+    case away
 
     package var words: String {
         switch self {
@@ -127,6 +137,7 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .tooSlow: "It took too long, so Prosper stopped in the middle."
         case .tookFront: "The app came to the front while Prosper worked in it, so Prosper stopped."
         case .paused: "The app came to the front twice while Prosper worked in it, so Prosper waits until you let it go on."
+        case .away: "The Mac is locked or its screen is off, so app blocks wait."
         }
     }
 }
@@ -144,6 +155,10 @@ package enum StageNews: Equatable, Sendable {
     /// #3110: it came to the front while Prosper worked in it or just after. The program before got the front back, if it
     /// still runs. `isPaused`: the second time in 10 s; the front stays, and nothing is sent until `.resume`.
     case tookFront(StageAppID, isPaused: Bool)
+    /// #3108: the Mac is locked or its screen is off (true), or it is back and the display is right again (false). Once for
+    /// each change. Until false every request but `.windows` and `.resume` is refused with `.away`. Before `ready` only true
+    /// comes: the helper then makes no display and ends.
+    case away(Bool)
 }
 
 /// #3112: one app has one path here, whatever links lead to it.
@@ -276,6 +291,10 @@ struct StageParts {
             let app = try app(), mark = try byte()
             guard mark <= 1 else { throw .payload }
             return .tookFront(app, isPaused: mark == 1)
+        case 6:
+            let mark = try byte()
+            guard mark <= 1 else { throw .payload }
+            return .away(mark == 1)
         default: throw .payload
         }
     }
