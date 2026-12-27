@@ -83,6 +83,20 @@ final class StatsHotPathBudgetTests: XCTestCase {
         XCTAssertEqual(rows[0].pid, 512)
     }
 
+    /// REQUIREMENT (#3029): the start times of the listed rows (15 at most in a libproc sample) stay far below the
+    /// sample itself. 100 samples' worth < 500 ms; about 10 ms measured.
+    func testStartTimesOfListedRowsBudget() {
+        let pid = getpid(), began = mach_absolute_time()
+        let clock = ContinuousClock()
+        var found = 0
+        let elapsed = clock.measure {
+            for _ in 0..<1_500 where StartReader.live.identity(pid, began: began) != nil { found += 1 }
+        }
+        XCTAssertEqual(found, 1_500)
+        print("start times of 15 rows: \(elapsed / 100)")
+        XCTAssertLessThan(elapsed, .milliseconds(500), "start times of the rows regressed: \(elapsed)")
+    }
+
     // MARK: - DiskReader (one read per tick; re-enumerates only every 10th)
 
     /// REQUIREMENT: the per-tick disk read is counter arithmetic, NOT a registry

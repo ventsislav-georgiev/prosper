@@ -25,6 +25,15 @@ public struct ProcessIdentity: Hashable, Sendable {
         Date(timeIntervalSince1970: Double(startSeconds) + Double(startMicroseconds) / 1_000_000)
     }
 
+    /// The start time as one number, microseconds since 1970 (the kernel target's `KillProcessSupport.startTime`);
+    /// nil when it does not fit.
+    public var startedMicroseconds: UInt64? {
+        guard let seconds = UInt64(exactly: startSeconds), let rest = UInt64(exactly: startMicroseconds) else { return nil }
+        let (whole, tooLarge) = seconds.multipliedReportingOverflow(by: 1_000_000)
+        let (sum, tooLargeSum) = whole.addingReportingOverflow(rest)
+        return tooLarge || tooLargeSum ? nil : sum
+    }
+
     func isYounger(than other: ProcessIdentity) -> Bool {
         (startSeconds, startMicroseconds) > (other.startSeconds, other.startMicroseconds)
     }

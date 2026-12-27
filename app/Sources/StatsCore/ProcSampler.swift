@@ -20,6 +20,39 @@ public struct ProcInfo: Sendable, Equatable {
     public var diskRead: Double = 0     // bytes/sec
     public var diskWrite: Double = 0    // bytes/sec
     public var diskTotal: Double { diskRead + diskWrite }
+    /// #3029: the process this row was sampled from. nil: its start time could not be read, or another process may
+    /// have taken the pid while the sample was read.
+    public var identity: ProcessIdentity? = nil
+}
+
+/// #3029: which process a sampled pid was. Asked only for the rows a list shows, right after the sample: two calls to
+/// the kernel, about 7 µs a row, where the list of all processes costs 500 µs.
+struct StartReader: Sendable {
+    /// Mach ticks, the clock of `startTicks`. Not the wall clock: that one can be set back while a sample is read.
+    var clock: @Sendable () -> UInt64
+    var start: @Sendable (Int32) -> ProcessIdentity?
+    var startTicks: @Sendable (Int32) -> UInt64?
+
+    static let live = StartReader(clock: { mach_absolute_time() }, start: liveStart,
+                                  startTicks: { ProcSampler.rusage($0)?.ri_proc_start_abstime })
+
+    /// The process that had `pid` since before `began`, the moment before the sample. nil for a younger one: the
+    /// sampled one may have ended and left it the pid. `startTicks` is asked last: when that process is old enough,
+    /// nobody else had the pid at `start` either.
+    func identity(_ pid: Int32, began: UInt64) -> ProcessIdentity? {
+        guard let identity = start(pid), let ticks = startTicks(pid), ticks <= began else { return nil }
+        return identity
+    }
+
+    /// The same record `KillProcessSupport.startTime` compares with. nil for a gone pid and for other users' processes.
+    @Sendable static func liveStart(_ pid: Int32) -> ProcessIdentity? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              let seconds = Int(exactly: info.pbi_start_tvsec),
+              let rest = Int32(exactly: info.pbi_start_tvusec) else { return nil }
+        return ProcessIdentity(pid: pid, startSeconds: seconds, startMicroseconds: rest)
+    }
 }
 
 public struct ProcSampler {
@@ -27,6 +60,8 @@ public struct ProcSampler {
     //        wall time of that reading)
     private var prevCPU: [Int32: (ns: UInt64, read: UInt64, written: UInt64, t: Double)] = [:]
     private let now: () -> Double
+    private let starts: StartReader
+    private let pids: () -> [Int32]
 
     // proc_pid_rusage reports ri_user_time/ri_system_time in MACH time units, not
     // nanoseconds — on Apple Silicon a tick is 125/3 ≈ 41.67 ns, so treating the raw
@@ -63,14 +98,22 @@ public struct ProcSampler {
     }
 
     public init(now: @escaping () -> Double = NetworkReader.monotonicSeconds) {
+        self.init(now: now, starts: .live)
+    }
+
+    init(now: @escaping () -> Double = NetworkReader.monotonicSeconds, starts: StartReader,
+         pids: @escaping () -> [Int32] = ProcSampler.allPIDs) {
         self.now = now
+        self.starts = starts
+        self.pids = pids
     }
 
     /// Top `limit` by memory, by CPU and by disk I/O. One enumeration feeds all three.
     public mutating func sample(limit: Int = 5)
         -> (byCPU: [ProcInfo], byMemory: [ProcInfo], byDisk: [ProcInfo]) {
         let t = now()
-        let pids = Self.allPIDs()
+        let began = starts.clock()
+        let pids = self.pids()
         var infos = [ProcInfo]()
         infos.reserveCapacity(pids.count)
         var live = Set<Int32>()
@@ -96,7 +139,18 @@ public struct ProcSampler {
 
         let byMem = Array(infos.sorted { $0.memory > $1.memory }.prefix(limit))
         let byCPU = Array(infos.sorted { $0.cpu > $1.cpu }.prefix(limit))
-        return (byCPU, byMem, Self.topByDisk(infos, limit: limit))
+        let byDisk = Self.topByDisk(infos, limit: limit)
+        // One process is often in more than one list: each is asked once.
+        var identities: [Int32: ProcessIdentity] = [:]
+        for pid in Set((byCPU + byMem + byDisk).map(\.pid)) { identities[pid] = starts.identity(pid, began: began) }
+        func identified(_ rows: [ProcInfo]) -> [ProcInfo] {
+            rows.map { row in
+                var row = row
+                row.identity = identities[row.pid]
+                return row
+            }
+        }
+        return (identified(byCPU), identified(byMem), identified(byDisk))
     }
 
     // MARK: libproc

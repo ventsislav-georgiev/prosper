@@ -6,6 +6,7 @@
 import XCTest
 @testable import ProsperApp
 import ProsperEngineKernel
+@testable import StatsCore
 
 final class KillProcessSupportTests: XCTestCase {
     /// Fake process table: everything else "does not exist".
@@ -200,15 +201,24 @@ final class KillProcessSupportTests: XCTestCase {
         XCTAssertGreaterThan(first, 0)
     }
 
-    /// The popup's row: read at the click, compared at the ✕. One it could not read is refused, with an older reason first.
+    private func identity(_ pid: pid_t, _ microseconds: Int32) -> ProcessIdentity {
+        ProcessIdentity(pid: pid, startSeconds: 1_700_000_000, startMicroseconds: microseconds)
+    }
+
+    /// The popup's row: taken from the sample, compared at the ✕, so a pid that changed hands before the click (#3029)
+    /// and one that did after it are the same to it. One it could not read is refused, with an older reason first.
     func testThePopupsRowEndsOnlyTheProcessThatWasClicked() {
-        let rows: [(pid: pid_t, atClick: UInt64?, now: UInt64?, why: String?)] = [
-            (501, 5, 5, nil), (501, 5, 6, "it has ended"), (501, 5, nil, "it has ended"),
-            (501, nil, 6, "it has ended"), (501, nil, nil, "it has ended"), (950, nil, nil, "belongs to root"),
+        let base: UInt64 = 1_700_000_000_000_000
+        let rows: [(pid: pid_t, sampled: Int32?, now: UInt64?, why: String?)] = [
+            (501, 5, base + 5, nil), (501, 5, base + 6, "it has ended"), (501, 5, nil, "it has ended"),
+            (501, nil, base + 6, "it has ended"), (501, nil, nil, "it has ended"), (950, nil, nil, "belongs to root"),
         ]
         for row in rows {
             var sent: [pid_t] = []
-            let why = PickedProcess(pid: row.pid, name: "Example", startTime: { _ in row.atClick }).quit(kill: { pid, start in
+            var selection = ProcessSelection()
+            selection.click(PickedProcess(pid: row.pid, name: "Example",
+                                          identity: row.sampled.map { identity(row.pid, $0) }), in: [row.pid])
+            let why = selection.picked?.quit(kill: { pid, start in
                 let (why, signalled) = kill(pid, expected: start, now: row.now)
                 sent = signalled
                 return why
@@ -225,9 +235,66 @@ final class KillProcessSupportTests: XCTestCase {
         child.arguments = ["30"]
         try child.run()
         defer { child.terminate(); child.waitUntilExit() }
-        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep", startTime: { _ in 1 }).quit(), "it has ended")
-        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep").start,
+        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep",
+                                     identity: identity(child.processIdentifier, 1)).quit(), "it has ended")
+        // What a sample reads and what the ✕ compares with are the same number.
+        let sampled = StartReader.live.identity(child.processIdentifier, began: mach_absolute_time())
+        XCTAssertEqual(PickedProcess(pid: child.processIdentifier, name: "sleep", identity: sampled).start,
                        KillProcessSupport.startTime(child.processIdentifier))
+    }
+
+    /// #3029: later samples of the same process, and samples that could not read the start time, keep the row selected
+    /// and the table pinned; another process with the pid ends the selection.
+    func testTheSelectionLivesAsLongAsItsProcess() {
+        var selection = ProcessSelection()
+        XCTAssertFalse(selection.isReplaced(in: [identity(501, 6)]), "nothing is selected")
+        selection.click(PickedProcess(pid: 501, name: "Example", identity: identity(501, 5)), in: [777, 501])
+        XCTAssertEqual(selection.pinnedPIDs, [777, 501])
+        let later: [[ProcessIdentity?]] = [[identity(501, 5)], [identity(777, 9), identity(501, 5)], [nil], [identity(777, 9)], []]
+        for rows in later {
+            XCTAssertFalse(selection.isReplaced(in: rows), "\(rows)")
+        }
+        XCTAssertTrue(selection.isReplaced(in: [identity(777, 9), identity(501, 6)]))
+
+        var unread = ProcessSelection()
+        unread.click(PickedProcess(pid: 501, name: "Example", identity: nil), in: [501])
+        XCTAssertFalse(unread.isReplaced(in: [identity(501, 6)]))
+    }
+
+    func testAClickSelectsAndASecondClickUnselects() {
+        let first = PickedProcess(pid: 501, name: "Example", identity: identity(501, 5))
+        var selection = ProcessSelection()
+        selection.click(first, in: [501, 777])
+        selection.click(PickedProcess(pid: 777, name: "Other", identity: nil), in: [777, 501])
+        XCTAssertEqual(selection.picked?.pid, 777)
+        XCTAssertEqual(selection.pinnedPIDs, [501, 777], "the order of the first click stays")
+        selection.click(PickedProcess(pid: 777, name: "Other", identity: nil), in: [777, 501])
+        XCTAssertTrue(selection.picked == nil)
+        XCTAssertEqual(selection.pinnedPIDs, nil)
+    }
+
+    /// Each popup compares with its own list, and the popup asks at every snapshot.
+    func testEachPopupComparesWithItsOwnRows() throws {
+        func row(_ pid: Int32) -> ProcInfo {
+            ProcInfo(pid: pid, name: "Example", cpu: 0, memory: 0, identity: identity(pid, 5))
+        }
+        var net = NetProcInfo(pid: 5, name: "Example", downBytesPerSec: 1, upBytesPerSec: 1)
+        net.identity = identity(5, 5)
+        var snapshot = StatsSnapshot()
+        XCTAssertTrue(StatsModule.allCases.allSatisfy { snapshot.listedProcesses($0).isEmpty })
+        snapshot.topByCPU = [row(1)]
+        snapshot.topByMemory = [row(2)]
+        snapshot.topByPower = [row(3)]
+        snapshot.topByDisk = [row(4)]
+        snapshot.topByNetwork = [net]
+        let want: [StatsModule: Int32] = [.cpu: 1, .memory: 2, .battery: 3, .disk: 4, .network: 5]
+        for module in StatsModule.allCases {
+            XCTAssertEqual(snapshot.listedProcesses(module), want[module].map { [identity($0, 5)] } ?? [], "\(module)")
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Sources/ProsperApp/SystemStats/StatsPopupView.swift")
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(
+            "if selection.isReplaced(in: snapshot.listedProcesses(module)) { selection = ProcessSelection() }"))
     }
 
     // MARK: the kill call itself

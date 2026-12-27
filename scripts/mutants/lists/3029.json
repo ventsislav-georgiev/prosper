@@ -1,0 +1,54 @@
+{
+ "entry": 3029,
+ "filter": "SampledStartTests|KillProcessSupportTests",
+ "mutants": [
+  {
+   "name": "R1 a process younger than the sample is taken as the row's",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "let ticks = startTicks(pid), ticks <= began else",
+   "new": "startTicks(pid) != nil else",
+   "filter": "SampledStartTests/testOnlyAProcessOlderThanTheSampleIsTheRows",
+   "expect": "killed"
+  },
+  {
+   "name": "R2 the network sample begins after nettop ended",
+   "file": "app/Sources/StatsCore/NetProcessReader.swift",
+   "old": "        let began = starts.clock()\n        guard let text = read() else { return [] }\n",
+   "new": "        guard let text = read() else { return [] }\n        let began = starts.clock()\n",
+   "filter": "SampledStartTests/testNetworkRowsCarryTheirProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "R3 the CPU list loses the process",
+   "file": "app/Sources/StatsCore/TopProcessReader.swift",
+   "old": "identity: r.identity))",
+   "new": "identity: nil))",
+   "filter": "SampledStartTests/testTopRowsCarryTheirProcessIntoTheList",
+   "expect": "killed"
+  },
+  {
+   "name": "R4 the disk list loses the process",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "identified(byMem), identified(byDisk))",
+   "new": "identified(byMem), byDisk)",
+   "filter": "SampledStartTests/testDiskRowsCarryTheirProcess",
+   "expect": "killed"
+  },
+  {
+   "name": "R5 the start time is read after the sample again",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsPopupView.swift",
+   "old": "identity?.startedMicroseconds ?? 0 }",
+   "new": "KillProcessSupport.startTime(pid) ?? 0 }",
+   "filter": "KillProcessSupportTests/testThePopupsRowEndsOnlyTheProcessThatWasClicked",
+   "expect": "killed"
+  },
+  {
+   "name": "R6 the selection moves to a new process with the pid",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsPopupView.swift",
+   "old": "$0.pid == mine.pid && $0 != mine",
+   "new": "$0.pid != mine.pid && $0 == mine",
+   "filter": "KillProcessSupportTests/testTheSelectionLivesAsLongAsItsProcess",
+   "expect": "killed"
+  }
+ ]
+}

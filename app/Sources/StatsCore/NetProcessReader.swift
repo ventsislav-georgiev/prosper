@@ -17,6 +17,8 @@ public struct NetProcInfo: Sendable, Equatable {
     public let name: String
     public let downBytesPerSec: Double
     public let upBytesPerSec: Double
+    /// As `ProcInfo.identity` (#3029).
+    public internal(set) var identity: ProcessIdentity?
     public init(pid: Int32, name: String, downBytesPerSec: Double, upBytesPerSec: Double) {
         self.pid = pid; self.name = name
         self.downBytesPerSec = downBytesPerSec; self.upBytesPerSec = upBytesPerSec
@@ -54,14 +56,26 @@ public final class NetProcessReader {
     /// `-n`: no name lookups of addresses. Only bytes per process are read, and the lookups took 4 s of a reading (#3011).
     static let arguments = ["-n", "-P", "-L", "2", "-d", "-x", "-J", "bytes_in,bytes_out", "-t", "external"]
 
-    static func run(limit: Int) -> [NetProcInfo] {
+    /// #3029: the pids come from nettop, so each row's process is looked up here, at once, against the moment before
+    /// nettop started.
+    static func run(limit: Int, starts: StartReader = .live, read: () -> String? = output) -> [NetProcInfo] {
+        let began = starts.clock()
+        guard let text = read() else { return [] }
+        return parse(text, limit: limit).map { row in
+            var row = row
+            row.identity = starts.identity(row.pid, began: began)
+            return row
+        }
+    }
+
+    static func output() -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
         p.arguments = arguments
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return [] }
+        do { try p.run() } catch { return nil }
 
         // Watchdog: a reading takes ~1 s, the interval between the two samples (the ~5 s
         // seen before were the name lookups that `-n` turns off, not contention). A
@@ -75,8 +89,7 @@ public final class NetProcessReader {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         watchdog.cancel()
-        guard let text = String(data: data, encoding: .utf8) else { return [] }
-        return parse(text, limit: limit)
+        return String(data: data, encoding: .utf8)
     }
 
     /// Parse nettop delta output into per-process rates. Pure (no I/O) for testing.

@@ -24,23 +24,56 @@ private enum LoadColor {
     static let perf   = Color(red: 0.46, green: 0.42, blue: 0.95)   // purple — P-cluster
 }
 
-/// #3019: the process behind a selected row, as it was at the click. macOS can give its pid to another process while
-/// the row stays selected, so the ✕ ends this one or nothing.
+/// #3019: the process behind a selected row. macOS can give its pid to another process while the row stays selected, so
+/// the ✕ ends this one or nothing. #3029: `identity` is the sampled row's, never read at the click, when the pid can
+/// already be another process's.
 struct PickedProcess {
     let pid: Int32
     let name: String
-    /// 0 = it could not be read: no process started then, so `quit` refuses and never signals blindly.
-    let start: UInt64
+    let identity: ProcessIdentity?
 
-    init(pid: Int32, name: String, startTime: (pid_t) -> UInt64? = KillProcessSupport.startTime) {
-        self.pid = pid
-        self.name = name
-        start = startTime(pid) ?? 0
-    }
+    /// 0 = the sample could not read it: no process started then, so `quit` refuses and never signals blindly.
+    var start: UInt64 { identity?.startedMicroseconds ?? 0 }
 
     /// Asks it to quit; nil when asked, else why not.
     func quit(kill: (pid_t, UInt64) -> String? = { KillProcessSupport.kill(pid: $0, force: false, expectedStart: $1) }) -> String? {
         kill(pid, start)
+    }
+}
+
+/// The selected row of a process list and the order its table is pinned to.
+struct ProcessSelection {
+    /// nil = nothing selected and the table is live.
+    private(set) var picked: PickedProcess?
+    /// Row order frozen at selection time (pids, most-important first).
+    private(set) var pinnedPIDs: [Int32]?
+
+    /// Selects the row, or unselects it when it is the selected one.
+    mutating func click(_ row: PickedProcess, in rows: [Int32]) {
+        if picked?.pid == row.pid { self = ProcessSelection(); return }
+        if pinnedPIDs == nil { pinnedPIDs = rows }
+        picked = row
+    }
+
+    /// #3029: a later sample shows another process under the selected pid. A start time missing on either side says
+    /// nothing, so the row stays selected; the ✕ still checks.
+    func isReplaced(in rows: [ProcessIdentity?]) -> Bool {
+        guard let mine = picked?.identity else { return false }
+        return rows.contains { $0.map { $0.pid == mine.pid && $0 != mine } ?? false }
+    }
+}
+
+extension StatsSnapshot {
+    /// The processes behind the rows of this module's popup.
+    func listedProcesses(_ module: StatsModule) -> [ProcessIdentity?] {
+        switch module {
+        case .cpu: return topByCPU?.map(\.identity) ?? []
+        case .memory: return topByMemory?.map(\.identity) ?? []
+        case .battery: return topByPower?.map(\.identity) ?? []
+        case .disk: return topByDisk?.map(\.identity) ?? []
+        case .network: return topByNetwork?.map(\.identity) ?? []
+        case .gpu, .power, .sensors: return []
+        }
     }
 }
 
@@ -100,10 +133,7 @@ struct StatsPopupView: View {
     // again (or the ✕ after a kill) unpins. The kill itself goes through
     // `KillProcessSupport`, the same guard seam the killproc extension calls.
 
-    /// The process of the selected row; nil = nothing selected and the table is live.
-    @State private var selected: PickedProcess?
-    /// Row order frozen at selection time (pids, most-important first).
-    @State private var pinnedPIDs: [Int32]?
+    @State private var selection = ProcessSelection()
     /// Result of the last kill attempt, shown under the table.
     @State private var killNote: String?
 
@@ -116,18 +146,11 @@ struct StatsPopupView: View {
     /// Rows in the pinned order while a row is selected, untouched otherwise.
     /// Processes that appeared since the pin are appended in their current order.
     private func pinnedRows<T>(_ rows: [T], _ pid: (T) -> Int32) -> [T] {
-        guard let order = pinnedPIDs else { return rows }
+        guard let order = selection.pinnedPIDs else { return rows }
         var byPID = Dictionary(rows.map { (pid($0), $0) }, uniquingKeysWith: { a, _ in a })
         var out = order.compactMap { byPID.removeValue(forKey: $0) }
         out.append(contentsOf: rows.filter { byPID[pid($0)] != nil })
         return out
-    }
-
-    private func selectRow(_ pid: Int32, _ name: String, in rows: [Int32]) {
-        killNote = nil
-        if selected?.pid == pid { selected = nil; pinnedPIDs = nil; return }
-        if pinnedPIDs == nil { pinnedPIDs = rows }
-        selected = PickedProcess(pid: pid, name: name)
     }
 
     private func killSelected(_ picked: PickedProcess) {
@@ -139,33 +162,35 @@ struct StatsPopupView: View {
             killNote = "Can't quit \(picked.name): \(why)."
         } else {
             killNote = "Asked \(picked.name) to quit."
-            selected = nil
-            pinnedPIDs = nil
+            selection = ProcessSelection()
         }
     }
 
     /// A process row plus its selection behaviour and, when selected, the ✕.
-    private func killableRow<V: View>(pid: Int32, name: String, order: [Int32],
+    private func killableRow<V: View>(_ row: PickedProcess, order: [Int32],
                                       @ViewBuilder content: () -> V) -> some View {
         HStack(spacing: sz(6)) {
             content()
-            if let picked = selected, picked.pid == pid {
+            if let picked = selection.picked, picked.pid == row.pid {
                 Button { killSelected(picked) } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(Neon.font(12, weight: .semibold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(killEnabled ? Neon.magenta : Neon.textSecondary.opacity(0.5))
-                .help(killEnabled ? "Quit \(picked.name) (pid \(pid))"
+                .help(killEnabled ? "Quit \(picked.name) (pid \(picked.pid))"
                                   : "Kill Process must be enabled in Settings › Extensions")
             }
         }
         .padding(.horizontal, sz(4))
         .padding(.vertical, sz(1))
         .background(RoundedRectangle(cornerRadius: sz(4))
-            .fill(selected?.pid == pid ? Neon.cardHi : .clear))
+            .fill(selection.picked?.pid == row.pid ? Neon.cardHi : .clear))
         .contentShape(Rectangle())
-        .onTapGesture { selectRow(pid, name, in: order) }
+        .onTapGesture {
+            killNote = nil
+            selection.click(row, in: order)
+        }
     }
 
     /// Sensor the user pinned as the headline (menu bar + big readout); nil = auto.
@@ -193,7 +218,8 @@ struct StatsPopupView: View {
         .background(Neon.bgTop)
         .foregroundStyle(Neon.textPrimary)
         .onAppear { if module == .sensors { refreshFans() } }
-        .onReceive(store.$snapshot) { _ in
+        .onReceive(store.$snapshot) { snapshot in
+            if selection.isReplaced(in: snapshot.listedProcesses(module)) { selection = ProcessSelection() }
             guard module == .sensors else { return }
             // Every 3rd tick, off-main: an SMC open/read/close is a full IOKit round
             // trip — cheap, but not main-thread-per-second cheap. 3 ticks still tracks
@@ -1323,7 +1349,7 @@ struct StatsPopupView: View {
     }
 
     private func procRow(_ p: ProcInfo, _ value: String, order: [Int32]) -> some View {
-        killableRow(pid: p.pid, name: p.name, order: order) {
+        killableRow(PickedProcess(pid: p.pid, name: p.name, identity: p.identity), order: order) {
             HStack(spacing: sz(7)) {
                 ProcessIcon(pid: p.pid)
                 Text(p.name).font(Neon.font(.caption)).foregroundStyle(Neon.textPrimary).lineLimit(1)
@@ -1352,7 +1378,7 @@ struct StatsPopupView: View {
             }
             if let procs, !procs.isEmpty {
                 ForEach(procs, id: \.pid) { p in
-                    ioProcRow(pid: p.pid, name: p.name,
+                    ioProcRow(PickedProcess(pid: p.pid, name: p.name, identity: p.identity),
                               in: p.downBytesPerSec, out: p.upBytesPerSec,
                               order: procs.map(\.pid))
                 }
@@ -1363,12 +1389,12 @@ struct StatsPopupView: View {
     }
 
     /// Two-rate process row (in/out columns) shared by the network and disk tables.
-    private func ioProcRow(pid: Int32, name: String, in inRate: Double, out outRate: Double,
+    private func ioProcRow(_ row: PickedProcess, in inRate: Double, out outRate: Double,
                            order: [Int32]) -> some View {
-        killableRow(pid: pid, name: name, order: order) {
+        killableRow(row, order: order) {
             HStack(spacing: sz(7)) {
-                ProcessIcon(pid: pid)
-                Text(name).font(Neon.font(.caption)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                ProcessIcon(pid: row.pid)
+                Text(row.name).font(Neon.font(.caption)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 Spacer(minLength: sz(8))
                 Text(StatsFormat.rateMenu(inRate))
                     .font(Neon.font(.caption, weight: .semibold).monospacedDigit())
@@ -1399,7 +1425,7 @@ struct StatsPopupView: View {
                     .frame(width: sz(64), alignment: .trailing)
             }
             if let procs, !procs.isEmpty {
-                ForEach(procs, id: \.pid) { ioProcRow(pid: $0.pid, name: $0.name,
+                ForEach(procs, id: \.pid) { ioProcRow(PickedProcess(pid: $0.pid, name: $0.name, identity: $0.identity),
                                                       in: $0.diskRead, out: $0.diskWrite,
                                                       order: procs.map(\.pid)) }
             } else {
