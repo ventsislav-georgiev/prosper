@@ -67,4 +67,27 @@ final class AppBlockTargetTests: XCTestCase {
         let table = try String(contentsOf: scripts.appendingPathComponent("nested-entitlements.sh"), encoding: .utf8)
         XCTAssertTrue(table.contains("\nContents/MacOS/ProsperAppStage|Contents/MacOS/ProsperAppStage|\n"))
     }
+
+    /// #3068: the check of a release (nested-entitlements.sh check) on a made-up file: not a program, never started. The
+    /// green side stands in scripts/ci/nested_entitlements_test.py.
+    func testAReleaseWithTheHelpersDebugWordsIsRefused() throws {
+        let app = tempDir().appendingPathComponent("Prosper.app"), helper = app.appendingPathComponent("Contents/MacOS/ProsperAppStage")
+        try FileManager.default.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let script = Self.appDir.deletingLastPathComponent().appendingPathComponent("scripts/nested-entitlements.sh")
+        for (word, isRefused) in [("--any-parent", true), ("--make-a-real-display", true), ("--other", false)] {
+            try (Data([0xCF, 0xFA, 0xED, 0xFE, 0]) + Data(word.utf8) + Data([0])).write(to: helper)
+            let check = Process(), errors = Pipe()
+            check.executableURL = URL(fileURLWithPath: "/bin/bash")
+            check.arguments = [script.path, "check", app.path]
+            check.standardOutput = FileHandle.nullDevice
+            check.standardError = errors
+            try check.run()
+            let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            check.waitUntilExit()
+            XCTAssertNotEqual(check.terminationStatus, 0, "it is not signed either")
+            XCTAssertEqual(said.contains("ProsperAppStage contains \(word): a debug build of it must not ship."), isRefused, said)
+        }
+        let words = try XCTUnwrap(sources("ProsperAppStageCore")["StageProgram.swift"])
+        XCTAssertTrue(words.contains(#""--any-parent""#) && words.contains(#""--make-a-real-display""#), "the script looks for these two")
+    }
 }

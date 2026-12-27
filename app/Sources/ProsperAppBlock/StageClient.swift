@@ -10,7 +10,11 @@ package enum StageAsker: Sendable { case agent, person }
 package enum StageTrouble: Error, Equatable, Sendable {
     /// This Prosper carries no team signature, so the helper would trust nobody.
     case notSigned
+    /// Before 15.4 the helper cannot prove its parent (StageExit.oldMacOS).
+    case oldMacOS
     case notStarted
+    /// What was started cannot prove that it is Prosper's own helper.
+    case foreignHelper
     /// Less than 10 s after a failure.
     case tooSoon
     /// Three failures in a row: off until a person asks.
@@ -26,7 +30,9 @@ package enum StageTrouble: Error, Equatable, Sendable {
     package var words: String {
         switch self {
         case .notSigned: "App blocks need a signed Prosper. This one was built without a team signature."
+        case .oldMacOS: "App blocks need macOS 15.4 or later."
         case .notStarted: "Prosper could not start its helper for app blocks."
+        case .foreignHelper: "The helper for app blocks could not prove that it belongs to Prosper, so Prosper ended it. Install Prosper again if this stays."
         case .tooSoon: "App blocks failed a moment ago. Try again in 10 seconds."
         case .off: "App blocks failed three times in a row, so they are off until you open one yourself."
         case .noDisplay: "The invisible display for app blocks did not appear within 5 seconds."
@@ -39,7 +45,9 @@ package enum StageTrouble: Error, Equatable, Sendable {
 }
 
 package struct StageClientLimits: Sendable {
-    /// From the start of the helper to its display.
+    /// From the start of the helper to its ask. Apart from `start`, so that a slow start takes nothing from the display's time.
+    package var ask = 5.0
+    /// From hello to the display. The helper's own limit (4 s, from the same hello) ends first, so its reason arrives.
     package var start = 5.0
     /// From stop to the helper's end by itself; after that it is ended hard.
     package var leave = 4.0
@@ -65,6 +73,7 @@ package final class StageClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "eu.illegible.prosper.app-block")
     private let serial: UInt32
     private let team: @Sendable () -> String?
+    private let proof: @Sendable (pid_t) -> StagePeer
     private let spawner: StageSpawner
     private let limits: StageClientLimits
     private let now: @Sendable () -> Double
@@ -74,6 +83,8 @@ package final class StageClient: @unchecked Sendable {
     /// The number of the helper; what an older one still says or a limit set for it counts no more.
     private var run = 0
     private var child: StageChild?
+    /// The helper, proven after its ask; nil before.
+    private var proven: StageProven?
     private var pipe: Int32 = -1
     private var source: DispatchSourceRead?
     private var decoder = StageDecoder()
@@ -81,6 +92,8 @@ package final class StageClient: @unchecked Sendable {
     private var afterLeaving: [(asker: StageAsker, answer: Answer)] = []
     private var stopping: [@Sendable () -> Void] = []
     private var isStuck = false
+    /// A helper said so. It stays so while this Prosper runs.
+    private var isOldMacOS = false
     private var failures = 0
     private var lastFailure: Double?
     private var readySince = 0.0
@@ -88,9 +101,10 @@ package final class StageClient: @unchecked Sendable {
     /// `onGone`: the display was there and went without a stop; the reason in words, on the client's queue.
     package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
                  team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
+                 proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0) },
                  now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
                  onGone: @escaping @Sendable (String) -> Void) {
-        (self.serial, self.spawner, self.limits, self.team, self.now, self.onGone) = (serial, spawner, limits, team, now, onGone)
+        (self.serial, self.spawner, self.limits, self.team, self.proof, self.now, self.onGone) = (serial, spawner, limits, team, proof, now, onGone)
     }
 
     deinit { source?.cancel() }
@@ -131,6 +145,7 @@ package final class StageClient: @unchecked Sendable {
 
     private func refusal(_ asker: StageAsker) -> StageTrouble? {
         if team() == nil { return .notSigned }
+        if isOldMacOS { return .oldMacOS }
         if asker == .person { return nil }
         if failures >= limits.tries { return .off }
         if let lastFailure, now() - lastFailure < limits.pause { return .tooSoon }
@@ -143,6 +158,7 @@ package final class StageClient: @unchecked Sendable {
         phase = .starting
         waiting = [answer]
         decoder = StageDecoder()
+        proven = nil
         guard let ends = StagePipe.pair() else { phase = .off; return fail(.notStarted) }
         child = spawner(ends.helper) { [weak self] code in
             guard let self else { return }
@@ -164,7 +180,23 @@ package final class StageClient: @unchecked Sendable {
         source.setCancelHandler { close(fd) }
         self.source = source
         source.resume()
-        _ = StagePipe.send(.hello(serial: serial), to: fd)   // a helper that is gone already shows as the pipe's end
+        after(limits.ask) {
+            guard $0.phase == .starting, $0.proven == nil, $0.source != nil else { return }   // no source: waitForItsExit
+            $0.fail(.notStarted)
+            $0.leave(hardAfter: 0)
+        }
+    }
+
+    /// The helper has proven Prosper and asks. Nothing is said to it before it is proven itself (StagePeer).
+    private func asked() {
+        guard phase == .starting else { return }   // stopped before it asked
+        guard proven == nil else { return lost(Self.nonsense, hardAfter: 0) }
+        guard let child, decoder.isEmpty, let helper = proof(child.pid).prove(pipe) else {
+            if !StagePipe.isAtEnd(pipe) { refuse() }   // else it has ended, and the pipe's end says so next
+            return
+        }
+        proven = helper
+        _ = StagePipe.send(.hello(serial: serial), to: pipe)   // a helper that is gone already shows as the pipe's end
         after(limits.start) {
             guard $0.phase == .starting else { return }
             $0.fail(.noDisplay)
@@ -172,27 +204,53 @@ package final class StageClient: @unchecked Sendable {
         }
     }
 
+    private func refuse() {
+        closePipe()
+        lost(StageTrouble.foreignHelper.words, as: .foreignHelper, hardAfter: 0)
+    }
+
+    /// It ended without an ask; why is in its exit code, which follows (`ended`).
+    private func waitForItsExit() {
+        after(limits.leave) {
+            guard $0.phase == .starting else { return }
+            $0.lost(Self.over, hardAfter: 0)
+        }
+    }
+
+    private static let over = "The helper for app blocks ended."
+    private static let nonsense = "The helper for app blocks said something Prosper does not understand."
+
     /// Whether more may come.
     private func read() -> Bool {
         switch StagePipe.receive(pipe) {
         case .nothing: return false
         case .end:
             closePipe()
-            lost("The helper for app blocks ended.")
+            if phase == .starting, proven == nil { waitForItsExit() } else { lost(Self.over) }
             return false
-        case .bytes(let bytes): decoder.push(bytes)
+        case .bytes(let bytes):
+            if let proven {
+                guard proven.hand(bytes, from: pipe, to: &decoder) else {
+                    refuse()
+                    return false
+                }
+            } else {
+                decoder.push(bytes)
+            }
         }
         do {
             while let message = try decoder.next() { take(message) }
             return true
         } catch {
             closePipe()
-            lost("The helper for app blocks said something Prosper does not understand.", hardAfter: 0)
+            lost(Self.nonsense, hardAfter: 0)
             return false
         }
     }
 
     private func take(_ message: StageMessage) {
+        if message == .ask { return asked() }
+        guard proven != nil else { return refuse() }
         switch message {
         case .ready(let ready):
             guard phase == .starting else { return }   // a late one, after a stop
@@ -203,7 +261,7 @@ package final class StageClient: @unchecked Sendable {
             answers.forEach { $0(.success(ready)) }
         case .failed(let reason): lost(reason, as: .failed(reason))
         case .stopped: break   // its end follows
-        case .hello, .stop: lost("The helper for app blocks said something Prosper does not understand.", hardAfter: 0)
+        case .ask, .hello, .stop: lost(Self.nonsense, hardAfter: 0)
         }
     }
 
@@ -222,6 +280,10 @@ package final class StageClient: @unchecked Sendable {
 
     private func fail(_ trouble: StageTrouble) {
         countFailure(trouble.words)
+        answerAll(trouble)
+    }
+
+    private func answerAll(_ trouble: StageTrouble) {
         let answers = waiting
         waiting = []
         answers.forEach { $0(.failure(trouble)) }
@@ -243,7 +305,8 @@ package final class StageClient: @unchecked Sendable {
         case .starting, .ready:
             if phase != .starting { failures = 0 }
             stopping.append(done)
-            leave(hardAfter: StagePipe.send(.stop, to: pipe) ? limits.leave : 0)
+            // Before its proof nothing is said to the helper, and it has no display yet: it is ended hard.
+            leave(hardAfter: proven != nil && StagePipe.send(.stop, to: pipe) ? limits.leave : 0)
         }
         answers.forEach { $0(.failure(.stopped)) }
     }
@@ -274,7 +337,12 @@ package final class StageClient: @unchecked Sendable {
         Self.log.notice("helper ended with \(code)")
         while source != nil, read() {}   // its last words may still lie in the pipe
         closePipe()
-        lost("The helper for app blocks ended.")
+        if proven == nil, code == StageExit.oldMacOS.rawValue {   // counts as no failure: `refusal` makes no second try
+            isOldMacOS = true
+            answerAll(.oldMacOS)
+        } else {
+            lost(Self.over)
+        }
         phase = .off
         child = nil
         isStuck = false

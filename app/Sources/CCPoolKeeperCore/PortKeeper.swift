@@ -263,19 +263,22 @@ public final class PortKeeper: @unchecked Sendable {
         return team
     }()
 
-    /// The peer's code, found by its audit token, satisfies an Apple-anchored requirement for `team` and `appIdentifier`
-    /// (SecCodeCheckValidity), and its signing info says the same identifier and team.
-    public static func systemSignedLikeApp(_ token: Data, _ team: String) -> Bool {
+    /// The peer is Prosper itself (`appIdentifier`).
+    public static func systemSignedLikeApp(_ token: Data, _ team: String) -> Bool { systemSigned(token, team, appIdentifier) }
+
+    /// The peer's code, found by its audit token, satisfies an Apple-anchored requirement for `team` and `identifier`
+    /// (SecCodeCheckValidity), and its signing info says the same identifier and team. `identifier` is a word of our own code.
+    public static func systemSigned(_ token: Data, _ team: String, _ identifier: String) -> Bool {
         guard team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return false }
         var guest: SecCode?
         let attrs = [kSecGuestAttributeAudit: token as NSData] as CFDictionary
-        let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(appIdentifier)\""
+        let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(identifier)\""
         var req: SecRequirement?
         guard SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req,
               SecCodeCopyGuestWithAttributes(nil, attrs, [], &guest) == errSecSuccess, let guest,
               SecCodeCheckValidity(guest, [], req) == errSecSuccess,
               let info = signingInfo(guest) else { return false }
-        return info.id == appIdentifier && info.team == team
+        return info.id == identifier && info.team == team
     }
 
     private static func signingInfo(_ code: SecCode) -> (id: String?, team: String?)? {

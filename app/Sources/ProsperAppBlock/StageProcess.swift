@@ -4,9 +4,10 @@ import ProsperAppStageCore
 
 /// #3061: the running helper, as StageClient needs it.
 package struct StageChild: Sendable {
+    package let pid: pid_t
     /// Ends it hard. The display goes with it.
     package let end: @Sendable () -> Void
-    package init(end: @escaping @Sendable () -> Void) { self.end = end }
+    package init(pid: pid_t, end: @escaping @Sendable () -> Void) { (self.pid, self.end) = (pid, end) }
 }
 
 /// Starts the helper with `pipe` as its end (the caller keeps and closes its own copy); nil when it did not start.
@@ -32,7 +33,12 @@ package enum StageProcess {
             } else {
                 posix_spawn_file_actions_adddup2(&files, pipe, StagePipe.helperEnd)
             }
-            posix_spawnattr_setflags(&how, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
+            // This runs on a dispatch queue, whose threads block TERM, ALRM and others, and a child inherits that. Handlers
+            // need no reset: Prosper ignores SIGPIPE only (AppDelegate), and so does the helper.
+            var none = sigset_t()
+            sigemptyset(&none)
+            posix_spawnattr_setsigmask(&how, &none)
+            posix_spawnattr_setflags(&how, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK))
             let argv = ([executable] + arguments).map { strdup($0) } + [nil]
             defer { argv.forEach { free($0) } }
             let environment: [UnsafeMutablePointer<CChar>?] = [nil]
@@ -40,7 +46,7 @@ package enum StageProcess {
             guard posix_spawn(&pid, executable, &files, &how, argv, environment) == 0 else { return nil }
             let reaper = Reaper(pid: pid, onExit: onExit)
             reaper.watch()
-            return StageChild(end: { reaper.end() })
+            return StageChild(pid: pid, end: { reaper.end() })
         }
     }
 

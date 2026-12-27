@@ -1,13 +1,12 @@
-import CCPoolKeeperCore
 import Darwin
 import Foundation
 import ProsperAppStageCore
 import XCTest
 
-/// #3061: the messages between Prosper and ProsperAppStage, the proof of the parent and the words the program takes.
+/// #3061: the messages between Prosper and ProsperAppStage, the lifeline and the words the program takes.
 final class StageWireTests: XCTestCase {
     private static let all: [StageMessage] = [
-        .hello(serial: 0xDEAD_BEEF), .ready(StageReady(display: 7, width: 1440, height: 900)), .stop, .stopped, .failed("No display: “x”."), .failed(""),
+        .ask, .hello(serial: 0xDEAD_BEEF), .ready(StageReady(display: 7, width: 1440, height: 900)), .stop, .stopped, .failed("No display: “x”."), .failed(""),
     ]
 
     private func problem(_ bytes: [UInt8]) -> StageDecoder.Problem? {
@@ -38,11 +37,12 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 2, 3]), .version)
-        XCTAssertEqual(problem([0, 0, 0, 2, 1, 9]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 1, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 1, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 1, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 1, 3]), .version, "the one before the helper asked")
+        XCTAssertEqual(problem([0, 0, 0, 2, 2, 9]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 2, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 2, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 2, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 2, 5, 0xFF]), .payload, "not text")
     }
 
     func testAfterAProblemNothingIsReadAnyMore() {
@@ -88,37 +88,7 @@ final class StageWireTests: XCTestCase {
         XCTAssertGreaterThan(messages, 1000)
     }
 
-    // MARK: The parent
-
-    private func parent(_ change: (inout StageParent) -> Void = { _ in }) -> StageParent {
-        var p = StageParent()
-        p.team = { "TEAM123456" }
-        p.parent = { getpid() }   // the pair below has this process at both ends
-        p.signedLikeProsper = { _, team in team == "TEAM123456" }
-        change(&p)
-        return p
-    }
-
-    func testOnlyAProvenParentIsTaken() throws {
-        let ends = try XCTUnwrap(StagePipe.pair())
-        defer { close(ends.prosper); close(ends.helper) }
-        XCTAssertTrue(parent().isProven(ends.helper), "user and token are read from the real socket")
-        XCTAssertFalse(parent { $0.signedLikeProsper = { _, _ in false } }.isProven(ends.helper), "a foreign or unsigned one")
-        XCTAssertFalse(parent { $0.team = { nil } }.isProven(ends.helper), "a build without a team trusts nobody, as the port keeper")
-        XCTAssertFalse(parent { $0.user = { _ in getuid() + 1 } }.isProven(ends.helper), "another user")
-        XCTAssertFalse(parent { $0.token = { _ in nil } }.isProven(ends.helper))
-        XCTAssertFalse(parent { $0.token = { _ in Data([1, 2, 3]) } }.isProven(ends.helper))
-        XCTAssertFalse(parent { $0.parent = { getppid() } }.isProven(ends.helper), "a pipe that leads to somebody other than the parent")
-        XCTAssertFalse(parent().isProven(-1), "no pipe at all")
-    }
-
-    func testTheRealProofRefusesThisTestProgram() throws {
-        let ends = try XCTUnwrap(StagePipe.pair())
-        defer { close(ends.prosper); close(ends.helper) }
-        var p = StageParent()
-        p.parent = { getpid() }
-        XCTAssertFalse(p.isProven(ends.helper), "xctest is not signed as Prosper")
-    }
+    // MARK: The parent's end
 
     func testTheLifelineEndsOnlyAfterTheParent() throws {
         let sleeper = Process()

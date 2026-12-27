@@ -14,12 +14,15 @@ package enum StageExit: Int32, Sendable {
     case failed = 5
     /// macOS still lists the display after it was let go; it goes with this process.
     case held = 6
+    /// This macOS does not say whether Prosper changed since it started us (before 15.4). An exit code, for the helper does
+    /// not ask here, and Prosper takes no other word before `ask`.
+    case oldMacOS = 7
 }
 
 package struct StageServerLimits: Sendable {
-    /// From the start to hello.
+    /// From ask to hello. Prosper answers at once, so this only ends a helper whose Prosper hangs.
     package var hello = 5.0
-    /// From hello to the display. Below Prosper's own 5 s, so that the helper's reason arrives first.
+    /// From hello to the display. Below Prosper's own 5 s, which also start at hello, so that the helper's reason arrives first.
     package var display = 4.0
     /// How long the display must be right without a break before it counts.
     package var settle = 0.5
@@ -31,19 +34,21 @@ package struct StageServerLimits: Sendable {
     package init() {}
 }
 
-/// #3061: the helper's side. It holds one display for one Prosper, and makes none before the other end is proven and has
-/// said hello. Everything runs on `queue`; `onEnd` comes once, on it, after the display was let go.
+/// #3061: the helper's side. It holds one display for one Prosper, and makes none before the other end is proven, was asked
+/// and has said hello (#3068: StagePeer says why in this order). Everything runs on `queue`; `onEnd` comes once, on it, after the display was let go.
 package final class StageServer: @unchecked Sendable {
     private enum State: Equatable { case new, waiting, coming, ready, leaving, ended }
 
-    private let pipe: Int32
+    /// -1 once it is let go.
+    private var pipe: Int32
     private let queue: DispatchQueue
     private let maker: any StageDisplayMaking
-    private let isProven: @Sendable (Int32) -> Bool
+    private let peer: StagePeer
     private let limits: StageServerLimits
     private let onEnd: @Sendable (StageExit) -> Void
 
     private var state = State.new
+    private var prosper: StageProven?
     private var decoder = StageDecoder()
     private var source: DispatchSourceRead?
     private var order: StageOrder?
@@ -55,8 +60,8 @@ package final class StageServer: @unchecked Sendable {
 
     /// Takes ownership of `pipe`.
     package init(pipe: Int32, queue: DispatchQueue, maker: any StageDisplayMaking, limits: StageServerLimits = StageServerLimits(),
-                 isProven: @escaping @Sendable (Int32) -> Bool, onEnd: @escaping @Sendable (StageExit) -> Void) {
-        (self.pipe, self.queue, self.maker, self.limits, self.isProven, self.onEnd) = (pipe, queue, maker, limits, isProven, onEnd)
+                 peer: StagePeer, onEnd: @escaping @Sendable (StageExit) -> Void) {
+        (self.pipe, self.queue, self.maker, self.limits, self.peer, self.onEnd) = (pipe, queue, maker, limits, peer, onEnd)
     }
 
     package func start() { queue.async { self.begin() } }
@@ -69,11 +74,17 @@ package final class StageServer: @unchecked Sendable {
 
     private func begin() {
         guard state == .new else { return }
-        guard isProven(pipe) else { return finish(.foreign) }
+        switch peer.check(pipe) {
+        case .proven(let who): prosper = who
+        case .foreign: return finish(.foreign)
+        case .oldMacOS: return finish(.oldMacOS)
+        }
         StagePipe.prepare(pipe)
+        guard StagePipe.send(.ask, to: pipe) else { return finish(.done) }   // gone since the proof; nothing was made
         state = .waiting
         let source = DispatchSource.makeReadSource(fileDescriptor: pipe, queue: queue)
         source.setEventHandler { [weak self] in self?.read() }
+        source.setCancelHandler { [pipe] in close(pipe) }   // not before the source has ended its watch
         self.source = source
         source.resume()
         after(limits.hello) { if $0.state == .waiting { $0.leave(.broken) } }
@@ -83,7 +94,9 @@ package final class StageServer: @unchecked Sendable {
         switch StagePipe.receive(pipe) {
         case .nothing: return
         case .end: return prosperIsGone()
-        case .bytes(let bytes): decoder.push(bytes)
+        case .bytes(let bytes):
+            guard prosper?.look(pipe) == .same else { return leave(.foreign) }   // nothing of it is decoded
+            decoder.push(bytes)
         }
         do {
             while state != .ended, let message = try decoder.next() { take(message) }
@@ -108,7 +121,7 @@ package final class StageServer: @unchecked Sendable {
             }
             look()
         case .stop: leave(.done, last: .stopped)
-        case .ready, .stopped, .failed: leave(.broken)
+        case .ask, .ready, .stopped, .failed: leave(.broken)
         }
     }
 
@@ -151,8 +164,7 @@ package final class StageServer: @unchecked Sendable {
     }
 
     private func prosperIsGone() {
-        source?.cancel()   // the end of the pipe would be reported again and again
-        source = nil
+        closePipe()   // its end would be reported again and again
         if state == .leaving { deadline = min(deadline, now() + limits.leaveAlone) } else { leave(.done, within: limits.leaveAlone) }
     }
 
@@ -180,9 +192,15 @@ package final class StageServer: @unchecked Sendable {
     private func finish(_ end: StageExit) {
         guard state != .ended else { return }
         state = .ended
-        source?.cancel()
-        source = nil
-        close(pipe)
+        closePipe()
         onEnd(end)
+    }
+
+    /// With a source the file closes in its cancel handler, so after the block that runs now, and after `onEnd`. When
+    /// `onEnd` ends the process at once, as the helper's does, that handler never runs and the kernel closes the file:
+    /// Prosper sees the same end of the pipe.
+    private func closePipe() {
+        if let source { source.cancel() } else { close(pipe) }   // a second time it is -1, which closes nothing
+        (source, pipe) = (nil, -1)
     }
 }

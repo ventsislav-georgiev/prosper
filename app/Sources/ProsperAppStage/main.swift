@@ -10,13 +10,15 @@ signal(SIGPIPE, SIG_IGN)
 signal(SIGHUP, SIG_IGN)
 
 /// What this start is for; nil: refused.
-private func setUp() -> (maker: any StageDisplayMaking, isProven: @Sendable (Int32) -> Bool)? {
-    let proof: @Sendable (Int32) -> Bool = { StageParent().isProven($0) }
+private func setUp() -> (maker: any StageDisplayMaking, peer: StagePeer)? {
     switch StageProgram.from(Array(CommandLine.arguments.dropFirst())) {
     case nil: return nil
-    case .serve: return (VirtualDisplayMaker(), proof)
+    case .serve: return (VirtualDisplayMaker(), StagePeer.parent())
     #if DEBUG
-    case .fake(let anyParent): return (StageFakeDisplay(), { anyParent || proof($0) })
+    case .fake(let anyParent):
+        var parent = StagePeer.parent()
+        parent.skipsSignature = anyParent
+        return (StageFakeDisplay(), parent)
     case .tryDisplay(let seconds): StageTry.run(seconds: seconds, maker: VirtualDisplayMaker())
     #endif
     }
@@ -24,6 +26,6 @@ private func setUp() -> (maker: any StageDisplayMaking, isProven: @Sendable (Int
 
 guard let parts = setUp() else { exit(StageExit.usage.rawValue) }
 let lifeline = StageLifeline.hold(parent: getppid(), after: 1.5) { _exit(StageExit.held.rawValue) }
-let server = StageServer(pipe: StagePipe.helperEnd, queue: .main, maker: parts.maker, isProven: parts.isProven, onEnd: { exit($0.rawValue) })
+let server = StageServer(pipe: StagePipe.helperEnd, queue: .main, maker: parts.maker, peer: parts.peer, onEnd: { exit($0.rawValue) })
 server.start()
 StageLoop.run()

@@ -215,6 +215,39 @@ class NestedEntitlementsTests(unittest.TestCase):
         self.seal()
         self.assertRed(f"{JIT}=<false/>")
 
+    def with_word(self, rel, word):
+        """The tiny program with a word in it, in the place of `rel`, signed as the pass left it."""
+        src, exe = os.path.join(os.path.dirname(self.app), "w.c"), self.path(rel)
+        with open(src, "w") as f:
+            f.write(f'const char *word = "{word}";\nint main(void) {{ return word[0] == 0; }}\n')
+        subprocess.run(["/usr/bin/cc", src, "-o", exe], check=True, capture_output=True)
+        codesign("--force", "--sign", "-", exe)
+        self.seal()
+
+    def test_a_debug_word_in_the_display_helper_is_red_for_a_release_only(self):
+        stage = "Contents/MacOS/ProsperAppStage"
+        for word in ["--any-parent", "--make-a-real-display"]:
+            self.sign()
+            self.with_word(stage, word)
+            self.assertRed(f"{stage} contains {word}: a debug build of it must not ship.")
+        self.with_word(stage, "--any-other")
+        self.assertEqual(self.check().returncode, 0)
+        self.with_word("Contents/MacOS/CCPoolKeeper", "--any-parent")
+        self.assertEqual(self.check().returncode, 0, "only the helper's own words count")
+        self.with_word(stage, "--any-parent")
+        codesign("--force", "--deep", "--preserve-metadata=identifier", "--sign", "-", self.app)
+        r = self.check("check-plain")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_display_helper_that_cannot_be_read_is_red(self):
+        self.sign()
+        with open(SCRIPT, encoding="utf-8") as f:
+            text = f.read()
+        function = text[text.index("no_debug_words() {"):text.index("\ncheck_nested() {")]
+        r = run("/bin/bash", "-c", function + '\nno_debug_words "$1"', "-", self.path("Contents/MacOS/None"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot search", r.stderr)
+
     def test_an_unknown_program_is_red(self):
         self.sign()
         shutil.copy(self.exe, self.path("Contents/MacOS/NewHelper"))

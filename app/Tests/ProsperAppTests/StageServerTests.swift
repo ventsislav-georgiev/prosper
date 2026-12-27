@@ -1,3 +1,4 @@
+import CCPoolKeeperCore
 import Darwin
 import Foundation
 @testable import ProsperAppStageCore
@@ -11,8 +12,19 @@ final class StageServerTests: XCTestCase {
         let pipe: Int32
         private let server: StageServer
         private var decoder = StageDecoder(), isOpen = true
+        /// Which value of the token is another one from now on; nil: the real token.
+        let swapped = Swapped()
 
-        init(_ ways: StageFakeDisplay.Ways = .init(), others: [StageDisplay]? = nil, proven: Bool = true, _ change: (inout StageServerLimits) -> Void = { _ in }) throws {
+        final class Swapped: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: Int?
+            var now: Int? { get { lock.withLock { value } } set { lock.withLock { value = newValue } } }
+        }
+
+        /// Both ends are this process. `early`: what lies in the pipe before the helper looks. With neither that nor a
+        /// failed proof the helper's ask is taken here, so a row can say hello at once.
+        init(_ ways: StageFakeDisplay.Ways = .init(), others: [StageDisplay]? = nil, proven: Bool = true, early: StageMessage? = nil,
+             _ change: (inout StageServerLimits) -> Void = { _ in }) throws {
             let ends = try XCTUnwrap(StagePipe.pair())
             pipe = ends.prosper
             maker = others.map { StageFakeDisplay(ways, others: $0) } ?? StageFakeDisplay(ways)
@@ -20,10 +32,20 @@ final class StageServerTests: XCTestCase {
             (limits.display, limits.settle, limits.leave, limits.leaveAlone, limits.look) = (5, 0.03, 5, 0.3, 0.005)
             change(&limits)
             let box = Exits()
+            var peer = StagePeer(identifier: "org.example.right") { getpid() }
+            peer.team = { "TEAM123456" }
+            peer.signed = { _, _, _ in proven }
+            peer.token = { [swapped] in
+                guard var token = PortKeeper.systemPeerToken($0), token.count == 32 else { return nil }
+                if let value = swapped.now { token[value * 4] ^= 1 }
+                return token
+            }
             server = StageServer(pipe: ends.helper, queue: DispatchQueue(label: "stage-test"), maker: maker, limits: limits,
-                                 isProven: { _ in proven }, onEnd: { box.add($0) })
+                                 peer: peer, onEnd: { box.add($0) })
             exit = box
+            if let early { say(early) }
             server.start()
+            if proven, early == nil { XCTAssertEqual(hear(), .ask) }
         }
         deinit { if isOpen { close(pipe) } }
 
@@ -86,10 +108,105 @@ final class StageServerTests: XCTestCase {
 
     func testAForeignParentGetsNothingAtAll() throws {
         let rig = try Rig(proven: false)
-        _ = StagePipe.send(.hello(serial: 9), to: rig.pipe)
+        XCTAssertNil(rig.hear(), "not even asked")
+        XCTAssertEqual(rig.exit.wait(5), [.foreign])
+        XCTAssertEqual(rig.maker.log, [])
+    }
+
+    // MARK: #3068: a process that turns into another program
+
+    func testHelloBeforeTheAskIsForeign() throws {
+        let rig = try Rig(early: .hello(serial: 9))
         XCTAssertNil(rig.hear())
         XCTAssertEqual(rig.exit.wait(5), [.foreign])
         XCTAssertEqual(rig.maker.log, [])
+    }
+
+    func testAnotherTokenAtHelloIsForeign() throws {
+        for value in [5, 7] {   // another process; the same one after an exec
+            let rig = try Rig()
+            rig.swapped.now = value
+            rig.say(.hello(serial: 9))
+            XCTAssertNil(rig.hear())
+            XCTAssertEqual(rig.exit.wait(5), [.foreign])
+            XCTAssertEqual(rig.maker.log, [], "nothing made")
+        }
+    }
+
+    func testAnotherTokenLaterIsForeignAndLetsTheDisplayGo() throws {
+        for value in [5, 7] {
+            let rig = try Rig()
+            rig.say(.hello(serial: 9))
+            XCTAssertEqual(rig.hear(), ready)
+            rig.swapped.now = value
+            rig.say(.stop)
+            XCTAssertNil(rig.hear(), "its stop is not answered")
+            XCTAssertEqual(rig.exit.wait(5), [.foreign])
+            XCTAssertEqual(rig.maker.log, ["make 9", "let go"])
+        }
+    }
+
+    func testProsperGoneBetweenItsProofAndTheAskIsAnEndInOrder() throws {
+        let ends = try XCTUnwrap(StagePipe.pair()), maker = StageFakeDisplay(), exits = Rig.Exits()
+        var peer = StagePeer(identifier: "org.example.right") { getpid() }
+        peer.team = { "TEAM123456" }
+        peer.signed = { _, _, _ in close(ends.prosper) == 0 }   // the last part of the proof
+        let server = StageServer(pipe: ends.helper, queue: DispatchQueue(label: "stage-test"), maker: maker, peer: peer, onEnd: { exits.add($0) })
+        server.start()
+        XCTAssertEqual(exits.wait(5), [.done])
+        XCTAssertEqual(maker.log, [])
+    }
+
+    // MARK: #3068, round 2
+
+    /// Waits up to 5 s for the end of the pipe and gives back what was said before it; nil: no end.
+    private func saidUntilTheEnd(_ pipe: Int32) throws -> [StageMessage]? {
+        var decoder = StageDecoder(), said: [StageMessage] = []
+        let end = Date(timeIntervalSinceNow: 5)
+        while Date() < end {
+            var wait = pollfd(fd: pipe, events: Int16(POLLIN), revents: 0)
+            _ = poll(&wait, 1, 100)
+            switch StagePipe.receive(pipe) {
+            case .bytes(let b): decoder.push(b)
+            case .nothing: continue
+            case .end: return said
+            }
+            while let m = try decoder.next() { said.append(m) }
+        }
+        return nil
+    }
+
+    private func me() -> StagePeer {
+        var peer = StagePeer(identifier: "org.example.right") { getpid() }
+        peer.team = { "TEAM123456" }
+        peer.signed = { _, _, _ in true }
+        return peer
+    }
+
+    func testAMacOSThatDoesNotKeepWhoStartedUsIsSaidByTheExitCode() throws {
+        let ends = try XCTUnwrap(StagePipe.pair()), maker = StageFakeDisplay(), exits = Rig.Exits()
+        defer { close(ends.prosper) }
+        var peer = me()
+        peer.starter = { Data(count: 56) }
+        let server = StageServer(pipe: ends.helper, queue: DispatchQueue(label: "stage-test"), maker: maker, peer: peer, onEnd: { exits.add($0) })
+        server.start()
+        XCTAssertEqual(exits.wait(5), [.oldMacOS])
+        XCTAssertEqual(try saidUntilTheEnd(ends.prosper), [], "not asked, and the pipe has ended although nothing ever watched it")
+        XCTAssertEqual(maker.log, [])
+    }
+
+    func testThePipeClosesOnlyAfterItsWatchHasEnded() throws {
+        let ends = try XCTUnwrap(StagePipe.pair()), exits = Rig.Exits(), fd = ends.helper
+        defer { close(ends.prosper) }
+        // Broken, when the file is closed already as the server ends: its source has not ended the watch then.
+        let server = StageServer(pipe: fd, queue: DispatchQueue(label: "stage-test"), maker: StageFakeDisplay(), peer: me(),
+                                 onEnd: { exits.add(fcntl(fd, F_GETFD) == -1 ? .broken : $0) })
+        server.start()
+        var ask = pollfd(fd: ends.prosper, events: Int16(POLLIN), revents: 0)
+        XCTAssertEqual(poll(&ask, 1, 5000), 1)
+        XCTAssertTrue(StagePipe.send(.stop, to: ends.prosper))
+        XCTAssertEqual(exits.wait(5), [.done])
+        XCTAssertEqual(try saidUntilTheEnd(ends.prosper), [.ask, .stopped])
     }
 
     /// The last helper's display is still listed, so this one has not made its own yet when stop comes.
@@ -218,7 +335,7 @@ final class StageServerTests: XCTestCase {
     }
 
     func testAnythingElseEndsItAndLetsGo() throws {
-        for bytes in [StageWire.frame(.hello(serial: 1)), StageWire.frame(.stopped), [0, 0, 0, 0]] {
+        for bytes in [StageWire.frame(.hello(serial: 1)), StageWire.frame(.ask), StageWire.frame(.stopped), [0, 0, 0, 0]] {
             let rig = try Rig()
             rig.say(.hello(serial: 9))
             XCTAssertEqual(rig.hear(), ready)

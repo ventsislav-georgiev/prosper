@@ -4,13 +4,23 @@ import Foundation
 /// #3061: what Prosper and its helper ProsperAppStage say to each other, over one socket pair made at the start. A frame
 /// is 4 bytes of length (big endian, of what follows), 1 byte of version, 1 byte of kind and the kind's own bytes.
 package enum StageMessage: Equatable, Sendable {
-    /// Prosper to the helper: make the display, with this serial number.
+    /// The helper's first word, once it has proven Prosper. Whatever Prosper says before it is refused.
+    case ask
+    /// Prosper to the helper, once asked and once it has proven the helper: make the display, with this serial number.
     case hello(serial: UInt32)
     case ready(StageReady)
     case stop
     case stopped
     /// The reason, in words for a person.
     case failed(String)
+
+    /// Still counts from a process that is gone. Anything else tells of something that went with it.
+    var isLastWord: Bool {
+        switch self {
+        case .failed, .stopped: true
+        case .ask, .hello, .ready, .stop: false
+        }
+    }
 }
 
 package struct StageReady: Equatable, Sendable {
@@ -19,7 +29,8 @@ package struct StageReady: Equatable, Sendable {
 }
 
 package enum StageWire {
-    package static let version: UInt8 = 1
+    /// 2: the helper asks first (#3068).
+    package static let version: UInt8 = 2
     /// The longest frame, without its 4 bytes of length.
     package static let longest = 1024
     /// The longest reason, in bytes of UTF-8.
@@ -33,6 +44,7 @@ package enum StageWire {
         case .stop: body.append(3)
         case .stopped: body.append(4)
         case .failed(let reason): body.append(5); body += cut(reason)
+        case .ask: body.append(6)
         }
         return bytes(UInt32(body.count)) + body
     }
@@ -57,8 +69,13 @@ package struct StageDecoder: Sendable {
     package enum Problem: Error, Equatable, Sendable { case length, version, kind, payload }
     private var kept: [UInt8] = []
     private var problem: Problem?
+    /// Set by StageProven.hand: every other message is left out.
+    var onlyLastWords = false
 
     package init() {}
+
+    /// Nothing is kept, not even a part of a frame.
+    package var isEmpty: Bool { kept.isEmpty }
 
     package mutating func push(_ bytes: [UInt8]) {
         if problem == nil { kept += bytes }
@@ -68,7 +85,10 @@ package struct StageDecoder: Sendable {
     package mutating func next() throws(Problem) -> StageMessage? {
         if let problem { throw problem }
         do throws(Problem) {
-            return try read()
+            while let message = try read() {
+                if !onlyLastWords || message.isLastWord { return message }
+            }
+            return nil
         } catch {
             problem = error
             kept = []
@@ -96,6 +116,7 @@ package struct StageDecoder: Sendable {
         case 5:
             guard rest.count <= StageWire.longestReason, let reason = String(bytes: rest, encoding: .utf8) else { throw .payload }
             return .failed(reason)
+        case 6: try size(0); return .ask
         default: throw .kind
         }
     }
@@ -124,6 +145,25 @@ package enum StagePipe {
     package static func send(_ message: StageMessage, to fd: Int32) -> Bool {
         let bytes = StageWire.frame(message)
         return Darwin.send(fd, bytes, bytes.count, MSG_DONTWAIT) == bytes.count
+    }
+
+    /// Something lies in the pipe; it stays there. A pipe that cannot be read counts as one that holds something.
+    package static func holdsBytes(_ fd: Int32) -> Bool {
+        let n = peek(fd)
+        return n > 0 || (n < 0 && errno != EAGAIN)
+    }
+
+    /// The other end is closed and everything it said was read. Waits a moment for that: a process that ends has no token
+    /// any more shortly before its files are closed (measured: one in four).
+    package static func isAtEnd(_ fd: Int32, within milliseconds: Int32 = 200) -> Bool {
+        var wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        _ = poll(&wait, 1, milliseconds)
+        return peek(fd) == 0
+    }
+
+    private static func peek(_ fd: Int32) -> Int {
+        var one: UInt8 = 0
+        return recv(fd, &one, 1, MSG_PEEK | MSG_DONTWAIT)
     }
 
     package enum Got: Equatable { case bytes([UInt8]), nothing, end }

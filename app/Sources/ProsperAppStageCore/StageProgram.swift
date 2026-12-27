@@ -6,7 +6,7 @@ import Foundation
 package enum StageProgram: Equatable, Sendable {
     case serve
     #if DEBUG
-    /// The made-up display. `anyParent`: without the proof of the parent, which a test cannot give.
+    /// The made-up display. `anyParent`: without the parent's signature, which a test cannot give.
     case fake(anyParent: Bool)
     /// A REAL display for some seconds, without Prosper.
     case tryDisplay(seconds: Int)
@@ -18,6 +18,8 @@ package enum StageProgram: Equatable, Sendable {
         #if DEBUG
         if arguments == ["--fake-display"] { return .fake(anyParent: false) }
         if arguments == ["--fake-display", "--any-parent"] { return .fake(anyParent: true) }
+        // scripts/nested-entitlements.sh finds a debug build by this long word. Never shorten or drop it: the compiler puts
+        // a short one into the code, where no search finds it as text.
         if arguments.count == 3, arguments[0] == "--try-display", arguments[2] == "--make-a-real-display",
            let seconds = Int(arguments[1]), (1...8).contains(seconds) { return .tryDisplay(seconds: seconds) }
         #endif
@@ -36,7 +38,9 @@ package enum StageTry {
         alarm(10)
         let before = list(maker, "before")
         guard let ends = StagePipe.pair() else { print("no socket pair"); exit(1) }
-        let server = StageServer(pipe: ends.helper, queue: .main, maker: maker, isProven: { _ in true }, onEnd: { end in
+        var me = StagePeer(identifier: "") { getpid() }   // both ends are this process, which is no child of itself
+        me.skipsSignature = true
+        let server = StageServer(pipe: ends.helper, queue: .main, maker: maker, peer: me, onEnd: { end in
             let after = list(maker, "after")
             print("end: \(end), the displays are \(after == before ? "as before" : "NOT as before")")
             exit(end.rawValue)
@@ -48,6 +52,7 @@ package enum StageTry {
             box.decoder.push(bytes)
             while let message = try? box.decoder.next() {
                 print("helper: \(message)")
+                if message == .ask { _ = StagePipe.send(.hello(serial: 0x3061), to: ends.prosper) }
                 guard case .ready = message else { continue }
                 _ = list(maker, "while it is there")
                 DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { _ = StagePipe.send(.stop, to: ends.prosper) }
@@ -55,7 +60,6 @@ package enum StageTry {
         }
         source.resume()
         server.start()
-        _ = StagePipe.send(.hello(serial: 0x3061), to: ends.prosper)
         kept = (server, source)
         StageLoop.run()
     }

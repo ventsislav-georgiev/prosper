@@ -3,7 +3,8 @@
 # that fails the bundle when a program differs from it. bundle.sh runs both; the check also runs alone on any folder.
 #
 #   nested-entitlements.sh sign  <app> <codesign flags...>   sign each nested program again with its own row
-#   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row, verify the seal
+#   nested-entitlements.sh check <app>                       compare every nested Mach-O with its row, verify the seal,
+#                                                            refuse a ProsperAppStage with its debug words (a release)
 #   nested-entitlements.sh check-plain <app>                 the same for a build signed without any entitlements
 #
 # Self-test: python3 -I -B scripts/ci/nested_entitlements_test.py
@@ -95,6 +96,19 @@ entitlements_of() {
     print join(" ", sort @k);' <<< "$xml"
 }
 
+# #3068: the words only a debug build of ProsperAppStage knows (StageProgram.swift): with them any program could have it
+# make a display. A file that cannot be read counts as one that has them. The check of a release rests on the long word,
+# --make-a-real-display: never shorten or drop it. The compiler can put a short one into the code, not into the file as text.
+no_debug_words() {
+  local word rc
+  for word in --any-parent --make-a-real-display; do
+    rc=0
+    LC_ALL=C /usr/bin/grep -aqF -e "$word" "$1" || rc=$?
+    [[ "$rc" != 0 ]] || { echo "error: $1 contains $word: a debug build of it must not ship." >&2; return 1; }
+    [[ "$rc" == 1 ]] || { echo "error: cannot search $1 for $word." >&2; return 1; }
+  done
+}
+
 check_nested() {
   local app="$1" plain="$2" list file row want got bad=0 seen=0
   list="$(machos "$app")" || { echo "error: cannot list the programs in $app" >&2; return 1; }
@@ -106,6 +120,7 @@ check_nested() {
       echo "error: $file is not in the table of scripts/nested-entitlements.sh: add it with the entitlements it needs and why." >&2
       bad=1; continue
     fi
+    if [[ "$plain" == 0 && "${file##*/}" == ProsperAppStage ]]; then no_debug_words "$app/$file" || bad=1; fi
     want="${row##*|}"
     [[ "$plain" == 0 ]] || want=""
     if ! got="$(entitlements_of "$app/$file")"; then
