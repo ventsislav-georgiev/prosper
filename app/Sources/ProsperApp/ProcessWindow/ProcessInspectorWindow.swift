@@ -22,7 +22,9 @@ final class ProcessInspectorWindow {
     private var coverObserver: NSObjectProtocol?
 
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
-    var makeModel: () -> ProcessInspectorModel = { ProcessInspectorModel() }
+    var makeModel: () -> ProcessInspectorModel = {
+        ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 })
+    }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var rememberFrame: (NSWindow) -> Void = { win in
@@ -113,7 +115,7 @@ struct ProcessInspectorView: View {
                 .overlay { ProcessSearchEmpty(model: model) }
             ProcessCard(actions: model.actions)
             ProcessEndResults(actions: model.actions)
-            ProcessActionBar(actions: model.actions)
+            ProcessActionBar(actions: model.actions, model: model)
         }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
         .background(SettingsBackground())

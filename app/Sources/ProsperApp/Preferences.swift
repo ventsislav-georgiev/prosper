@@ -237,6 +237,7 @@ enum Preferences {
         static let fanHoldUnlock = "fanHoldUnlock"
         // Entry 981: the helper's overheat latch refused this Mac's speed; per Mac, not in SyncedKeys.
         static let fanTripHeld = "fanTripHeld"
+        static let processInspectorInterval = "processInspectorInterval"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1899,6 +1900,12 @@ enum Preferences {
                 defaults.removeObject(forKey: Keys.mixerPreferredInputDevice)
             }
         }
+    }
+
+    /// #3025: the Process Inspector's refresh interval, chosen in its window; milliseconds. No Settings pane has it.
+    static var processInspectorInterval: ProcessInterval {
+        get { ProcessInterval(stored: defaults.object(forKey: Keys.processInspectorInterval)) }
+        set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorInterval) }
     }
 
     /// Base sampling period (seconds) for every System Stats module. Higher = less

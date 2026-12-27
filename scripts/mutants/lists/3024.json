@@ -21,8 +21,8 @@
   {
    "name": "hidden-children-not-said",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "hidden: hidden[id] ?? 0)",
-   "new": "hidden: 0)",
+   "old": "refused: stay, below: below)",
+   "new": "refused: stay)",
    "filter": "ProcessEndTests/testAClosedBranchSaysHowManyAreNotEnded",
    "expect": "killed"
   },

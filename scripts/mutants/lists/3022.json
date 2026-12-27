@@ -29,8 +29,8 @@
   {
    "name": "second-reading-while-one-runs",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "task != nil, !isReading else { return }",
-   "new": "task != nil else { return }",
+   "old": "!refresh.isPaused, !isReading else { return }",
+   "new": "!refresh.isPaused else { return }",
    "filter": "ProcessInspectorModelTests/testOneReadingAtATime",
    "expect": "killed"
   },

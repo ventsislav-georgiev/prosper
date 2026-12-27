@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngineKernel
 import StatsCore
 import SwiftUI
 
@@ -42,14 +43,17 @@ struct ProcessCellContent: Equatable {
     var isDim = false                       // a parent that does not fit the search itself
 
     static let refused = "macOS does not give this number for this program."
+    static let refusedOther = "This program belongs to another user or to the system. macOS does not give its numbers."
     static let tooEarly = "Known after the next reading."
     static let dash = "\u{2013}"
+    static let ownUser = geteuid()
 
-    init(_ item: FlatRow, _ column: ProcessColumn) {
+    init(_ item: FlatRow, _ column: ProcessColumn, ownUser: uid_t = Self.ownUser) {
         let row = item.row
         isDim = !item.fits
         func number(_ value: String?) -> (String, String?) {
-            value.map { ($0, nil) } ?? (Self.dash, row.numbers == nil ? Self.refused : Self.tooEarly)
+            value.map { ($0, nil) }
+                ?? (Self.dash, row.numbers != nil ? Self.tooEarly : row.userID == ownUser ? Self.refused : Self.refusedOther)
         }
         switch column {
         case .name:
@@ -57,9 +61,9 @@ struct ProcessCellContent: Equatable {
             depth = item.depth
             branch = item.hasChildren ? (item.isOpen ? .open : .closed) : .none
         case .pid: text = String(row.id.pid)
-        case .cpu: (text, hint) = number(row.rates.map { StatsFormat.percent($0.cpu) })
+        case .cpu: (text, hint) = number(row.rates.flatMap { $0.cpu.isFinite ? StatsFormat.percent($0.cpu) : nil })
         case .memory: (text, hint) = number(row.numbers.map { StatsFormat.bytes(Double($0.memory)) })
-        case .disk: (text, hint) = number(row.diskRate.map(StatsFormat.rateMenu))
+        case .disk: (text, hint) = number(row.diskRate.flatMap { $0.isFinite ? StatsFormat.rateMenu($0) : nil })
         case .user: text = row.user.map(ProcessText.shown) ?? String(row.userID)
         }
     }
@@ -67,7 +71,7 @@ struct ProcessCellContent: Equatable {
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
+        return "\(row.shownName), PID \(row.id.pid), CPU \(row.rates.flatMap { $0.cpu.isFinite ? StatsFormat.percent($0.cpu) : nil } ?? "not known")"
             + (item.fits ? "" : ", does not fit the search")
     }
 }
@@ -137,6 +141,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.delegate = self
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
         table.onFind = { [weak model] in if model?.actions.question == nil { model?.focusField?() } }
+        table.onRefresh = { [weak model] in if model?.actions.question == nil { model?.refreshNow() } }
+        table.onPause = { [weak model] in model?.togglePause() }
         table.onEndKey = { [weak model] force in
             guard let actions = model?.actions, !actions.selected.isEmpty else { return false }
             actions.ask(force: force, actions.selected)
@@ -196,6 +202,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// in place, which also covers rows that only moved. Selection and scroll place follow the processes.
     /// Those a search hides are selected again after it.
     private func refresh() {
+        let update = Perf.begin("process.table")
+        defer { Perf.end("process.table", update) }
         isRefreshing = true
         defer { isRefreshing = false }
         markSort()
@@ -383,7 +391,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
 final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
-    var onFind: (() -> Void)?
+    var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
     var onEndKey: ((_ force: Bool) -> Bool)?
     var onMenu: ((_ row: Int) -> NSMenu?)?
 
@@ -397,11 +405,25 @@ final class ProcessNSTableView: NSTableView {
             onFind()
             return true
         }
+        // #3025: Command-R as Command-F from anywhere, Command-P only while the table has the keys. A held key counts once.
+        if Self.isCommand("r", event), let onRefresh {
+            if !event.isARepeat { onRefresh() }
+            return true
+        }
+        if Self.isCommand("p", event), window?.firstResponder === self, let onPause {
+            if !event.isARepeat { onPause() }
+            return true
+        }
         // Only while the table has the keys: in the search field Command-Delete deletes the text before the cursor.
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.type == .keyDown, event.keyCode == 51, !event.isARepeat, held == .command || held == [.command, .option],
            window?.firstResponder === self, onEndKey?(held.contains(.option)) == true { return true }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private static func isCommand(_ letter: String, _ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+            && (event.characters?.lowercased() == letter || event.charactersIgnoringModifiers?.lowercased() == letter)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -526,7 +548,10 @@ final class ProcessCell: NSView {
         if label.stringValue != new.text { label.stringValue = new.text }
         let isDim = new.isDim || new.hint != nil
         if restyled || isDim != old.map({ $0.isDim || $0.hint != nil }) { label.textColor = isDim ? look.dim : look.text }
-        if old?.hint != new.hint { label.toolTip = new.hint }
+        if old?.hint != new.hint {
+            label.toolTip = new.hint
+            label.setAccessibilityHelp(new.hint)
+        }
         if let triangle, new.branch != old?.branch || new.text != old?.text || restyled {
             let open = new.branch == .open
             triangle.isHidden = new.branch == .none

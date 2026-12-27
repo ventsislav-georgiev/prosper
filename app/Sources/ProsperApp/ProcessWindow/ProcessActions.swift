@@ -46,8 +46,6 @@ struct ProcessSignals {
 struct EndTarget: Equatable, Identifiable {
     let id: ProcessIdentity
     let name: String
-    /// Programs in its closed branch; they are not ended.
-    var hidden = 0
 
     var label: String { "\(name) (\(id.pid))" }
 }
@@ -76,6 +74,8 @@ struct EndQuestion: Equatable {
     let targets: [EndTarget]
     /// Selected too, but the guards say no: these stay, and why.
     let refused: [String]
+    /// Programs below them that a closed branch or a search hides; they are not ended.
+    var below = 0
 
     var verb: String { force ? "Force End" : "End" }
     var title: String {
@@ -90,10 +90,9 @@ struct EndQuestion: Equatable {
             : "\(one ? "It is" : "They are") asked to quit. Unsaved work may be lost."
     }
     var hidden: String? {
-        let count = targets.reduce(0) { $0 + $1.hidden }
-        guard count > 0 else { return nil }
-        let place = targets.count == 1 ? "below it" : "in closed branches"
-        return count == 1 ? "1 program \(place) is not ended." : "\(count) programs \(place) are not ended."
+        guard below > 0 else { return nil }
+        let place = targets.count == 1 ? "below it" : "below them"
+        return below == 1 ? "1 program \(place) is not ended." : "\(below) programs \(place) are not ended."
     }
     var leftOut: [String] { Self.cut(refused, Self.mostRefused) }
     var spoken: String { ([title] + names + [warning] + [hidden].compactMap { $0 } + leftOut).joined(separator: " ") }
@@ -132,6 +131,8 @@ final class ProcessActions: ObservableObject {
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }
+    /// #3025: the wait after a sent End is over; the model reads once, also while paused, so that ended rows go.
+    var onWaited: (() -> Void)?
     var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
     private var reading: [ProcessRow] = [], rows: [FlatRow] = []
@@ -197,12 +198,10 @@ final class ProcessActions: ObservableObject {
         guard question == nil, !isStopped else { return }
         let wanted = Set(ids)
         let known = Dictionary(reading.lazy.filter { wanted.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let closed = Set(rows.lazy.filter { $0.hasChildren && !$0.isOpen && wanted.contains($0.id) }.map(\.id))
-        let hidden = closed.isEmpty ? [:] : FlatTree.below(closed, in: reading)
         var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = []
         for id in ids {
             guard let row = known[id] else { continue }         // ended, and its row is gone
-            let target = EndTarget(id: id, name: row.shownName, hidden: hidden[id] ?? 0)
+            let target = EndTarget(id: id, name: row.shownName)
             if let why = signals.refusal(id.pid) {
                 refused.append(.refused(target, why))
                 stay.append("\(target.label) is left alone: \(why)")
@@ -211,7 +210,11 @@ final class ProcessActions: ObservableObject {
             }
         }
         guard !targets.isEmpty else { return say(refused) }     // by a key; the entry and the buttons are dimmed
-        let new = EndQuestion(force: force, targets: targets, refused: stay)
+        // Not counted: a program with a row of its own, and one that was selected too.
+        let closed = Set(rows.lazy.filter { $0.hasChildren && !$0.isOpen && !wanted.contains($0.id) }.map(\.id))
+        let below = FlatTree.hidden(below: Set(targets.map(\.id)), in: reading, without: wanted.union(rows.lazy.map(\.id)),
+                                    closed: closed)
+        let new = EndQuestion(force: force, targets: targets, refused: stay, below: below)
         question = new
         announce(new.spoken)
     }
@@ -249,6 +252,7 @@ final class ProcessActions: ObservableObject {
         let mine = sent.filter { newest[$0.id] == round }
         for target in mine { newest[target.id] = nil }
         say(mine.filter { signals.start($0.id.pid) == $0.id.startedMicroseconds }.map { .running($0, force: force) })
+        if !mine.isEmpty { onWaited?() }        // a newer End's wait reads for the others
     }
 
     private func say(_ new: [EndNote]) {

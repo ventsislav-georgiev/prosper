@@ -47,6 +47,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: answering a question in a short drawer, as in the Quake drop-down, keeps the field, Cancel and Send in view. The
   question takes only the height it needs and scrolls when the drawer is short, and no blue ring is drawn over the
   terminal any more. (#3078)
+- Process Inspector: pause the list (Command-P), choose how often it refreshes (0.5 to 10 seconds) and refresh it at once
+  with Command-R. A dash says why a number is missing, and End also counts the programs a search hides. (#3025)
 
 ## v2.212.0
 

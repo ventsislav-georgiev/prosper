@@ -91,14 +91,24 @@ struct FlatTree: Equatable, Sendable {
         return kept.reversed()
     }
 
-    /// #3024: how many processes stand below each of `ids`, all levels, closed branches and hidden rows too.
-    static func below(_ ids: Set<ProcessIdentity>, in reading: [ProcessRow]) -> [ProcessIdentity: Int] {
-        var once = Set<ProcessIdentity>(minimumCapacity: reading.count), counts: [ProcessIdentity: Int] = [:]
-        let tree = ProcessTable.treeOrder(reading.filter { once.insert($0.id).inserted })
-        for (place, item) in tree.enumerated() where ids.contains(item.row.id) {
-            counts[item.row.id] = tree.dropFirst(place + 1).prefix { $0.depth > item.depth }.count
+    /// #3024, #3025: how many processes stand below `ids`, all levels, without those in `known`: the rows a person sees.
+    /// So these are hidden in a closed branch or by a search. One that stands below two of `ids` counts once.
+    /// `closed`: rows on the list with a closed branch of their own, which says by itself that more stands below it.
+    static func hidden(below ids: Set<ProcessIdentity>, in reading: [ProcessRow], without known: Set<ProcessIdentity>,
+                       closed: Set<ProcessIdentity> = []) -> Int {
+        var once = Set<ProcessIdentity>(minimumCapacity: reading.count), count = 0
+        var top = Int.max                   // the depth of the one of `ids` whose branch this is
+        var shut = Int.max                  // the depth of the closed row below it whose branch this is
+        for item in ProcessTable.treeOrder(reading.filter { once.insert($0.id).inserted }) {
+            if item.depth <= top {
+                top = ids.contains(item.row.id) ? item.depth : .max
+                shut = .max
+            } else if item.depth <= shut {
+                shut = closed.contains(item.row.id) ? item.depth : .max
+                if !known.contains(item.row.id) { count += 1 }
+            }
         }
-        return counts
+        return count
     }
 
     /// The order of rows that are otherwise equal: pid, then start time.

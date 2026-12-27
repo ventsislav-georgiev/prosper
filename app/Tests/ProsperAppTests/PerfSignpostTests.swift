@@ -52,7 +52,7 @@ final class PerfSignpostTests: XCTestCase {
         }
         let wanted: Set<String> = ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain",
                                    "clip.capture", "clip.persist", "transcript.publish", "extmenu.set", "stats.render",
-                                   "dock.policy"]
+                                   "dock.policy", "process.read", "process.order", "process.table"]
         XCTAssertEqual(wanted.subtracting(begun), [], "stall-source ops never begun")
         XCTAssertEqual(wanted.subtracting(ended), [], "stall-source ops never ended")
         for name in begun.union(ended) { XCTAssertTrue(PerfDiagnostics.isOpName(name), name) }

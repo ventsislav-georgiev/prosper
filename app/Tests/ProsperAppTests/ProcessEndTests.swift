@@ -222,7 +222,7 @@ final class ProcessEndTests: XCTestCase {
         XCTAssertEqual(s.actions.question?.hidden, "3 programs below it are not ended.", "all levels")
         s.actions.answer(false)
         s.actions.ask(force: false, [family[0].id, family[4].id])
-        XCTAssertEqual(s.actions.question?.hidden, "3 programs in closed branches are not ended.")
+        XCTAssertEqual(s.actions.question?.hidden, "3 programs below them are not ended.")
         s.actions.answer(true)
         XCTAssertEqual(s.fake.sent, ["11 TERM", "15 TERM"])
     }
@@ -295,6 +295,7 @@ final class ProcessEndTests: XCTestCase {
         s.fake.end(14)
         s.clock.go()
         await eventually("said") { s.actions.notes.count == 1 }
+        await eventually("read once after it") { s.feed.waits.count == 2 }
         XCTAssertEqual(s.actions.notes.map(\.text), ["other (15) is still running 5 seconds after End"])
         XCTAssertEqual(s.actions.notes.map(\.offersForce), [true])
         s.actions.ask(force: true, s.actions.notes.map(\.id))
@@ -306,6 +307,7 @@ final class ProcessEndTests: XCTestCase {
         await eventually("waiting") { s.clock.waits.count == 2 }
         s.clock.go()
         await eventually("said") { s.actions.notes.count == 1 }
+        await eventually("read once after it") { s.feed.waits.count == 3 }
         XCTAssertEqual(s.actions.notes.map(\.text), ["other (15) is still running 5 seconds after Force End"])
         XCTAssertEqual(s.actions.notes.map(\.offersForce), [false])
         await s.next(family.filter { $0.id.pid != 15 })

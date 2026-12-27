@@ -25,10 +25,15 @@ final class ProcessFeed: @unchecked Sendable {
     @MainActor var said: [String] = []
 
     /// Without `signals` nothing may be ended, and no real process is asked about.
-    @MainActor func model(signals: ProcessSignals? = nil,
+    /// The clock stands still, so no reading is a slow one unless a row moves it.
+    static let still = SuspendingClock.now
+    @MainActor func model(signals: ProcessSignals? = nil, interval: ProcessInterval = .usual,
+                          keep: @escaping (ProcessInterval) -> Void = { _ in },
+                          now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
-        let model = ProcessInspectorModel(source: { await self.read() }, signals: signals ?? none, pause: { try await self.wait($0) },
+        let model = ProcessInspectorModel(source: { await self.read() }, signals: signals ?? none, interval: interval, keep: keep, now: now,
+                                          pause: { try await self.wait($0) },
                                           resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)
         model.announce = { [weak self] in self?.said.append($0) }
         return model
@@ -286,7 +291,7 @@ final class ProcessTableViewTests: XCTestCase {
         for column in [ProcessColumn.cpu, .memory, .disk] {
             let cell = s.cell(1, column)
             XCTAssertEqual(cell?.label.stringValue, "\u{2013}", "\(column)")
-            XCTAssertEqual(cell?.label.toolTip, "macOS does not give this number for this program.", "\(column)")
+            XCTAssertEqual(cell?.label.toolTip, ProcessCellContent.ownUser == 501 ? ProcessCellContent.refused : ProcessCellContent.refusedOther, "\(column)")
             XCTAssertEqual(cell?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(cell?.label.alignment, .right, "\(column)")
         }

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ProsperEngineKernel
 import StatsCore
 
 /// Reads the processes, searches them and puts the rows in order, all off the main thread.
@@ -20,8 +21,12 @@ actor ProcessReader {
 
     func read(_ tree: FlatTree, _ search: RowSearch) async -> Reading? {
         let read: [ProcessRow]?
+        let reading = Perf.begin("process.read")
         if let source { read = await source() } else { read = table.read() }
+        Perf.end("process.read", reading)
         guard let rows = read else { return nil }
+        let ordering = Perf.begin("process.order")
+        defer { Perf.end("process.order", ordering) }
         let found = finder.find(search, in: rows)
         var tree = tree
         let flat = tree.rows(of: rows, fitting: found.fitting)
@@ -52,15 +57,17 @@ struct RowSearchStatus: Equatable, Sendable {
 /// one model; a stopped model is not started again. A reading ends before the wait for the next one begins, so a
 /// slow one delays the next and two never run together.
 /// #3023: it publishes the search and its status only, not the rows: a refresh draws no SwiftUI view.
+/// #3025: paused, it has no task at all, and the rows of the last reading stay.
 @MainActor
 final class ProcessInspectorModel: ObservableObject {
     typealias Pause = @Sendable (Duration) async throws -> Void
-    static let interval = Duration.seconds(2), coveredInterval = Duration.seconds(5)
+    static let coveredInterval = Duration.seconds(5)
     /// VoiceOver hears the count once the typing rests this long.
     static let rest = Duration.milliseconds(700)
 
     @Published private(set) var search = RowSearch()
     @Published private(set) var status = RowSearchStatus()
+    @Published private(set) var refresh: ProcessRefreshState
     private(set) var rows: [FlatRow] = []
     private(set) var tree = FlatTree()
     /// The table's refresh, called after each change of `rows`.
@@ -78,8 +85,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
         didSet {
-            guard oldValue, !isCovered, task != nil, !isReading else { return }
-            task?.cancel()
+            guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
             run()
         }
     }
@@ -89,22 +95,37 @@ final class ProcessInspectorModel: ObservableObject {
 
     private var last: [ProcessRow] = []
     private var found = RowsFound()
-    private var hasRead = false, isStopped = false
+    private var hasRead = false, isStarted = false, isStopped = false
     private var task: Task<Void, Never>?, matching: Task<Void, Never>?, saying: Task<Void, Never>?
     private var isReading = false
+    /// Asked for during a reading: one more follows it, however often it was asked.
+    private var isAskedAgain = false
+    /// How long the last reading took, on a clock that stands still while the Mac sleeps.
+    private var took = Duration.zero
+    private var begun: SuspendingClock.Instant?
     private let reader: ProcessReader
     private let pause: Pause, resting: Pause
+    private let keep: (ProcessInterval) -> Void
+    private let now: () -> SuspendingClock.Instant
 
+    /// `interval` as it was kept, and `keep` for a new one.
     init(source: ProcessReader.Source? = nil,
          signals: ProcessSignals = ProcessSignals(),
+         interval: ProcessInterval = .usual,
+         keep: @escaping (ProcessInterval) -> Void = { _ in },
+         now: @escaping () -> SuspendingClock.Instant = { SuspendingClock.now },
          pause: @escaping Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          resting: @escaping Pause = { try await Task.sleep(for: $0) },
          ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
+        refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
         reader = ProcessReader(source: source)
+        self.keep = keep
+        self.now = now
         self.pause = pause
         self.resting = resting
         actions.announce = { [weak self] in self?.announce($0) }
+        actions.onWaited = { [weak self] in self?.refreshNow() }
     }
 
     deinit {
@@ -114,7 +135,8 @@ final class ProcessInspectorModel: ObservableObject {
     }
 
     func start() {
-        guard task == nil else { return }
+        guard !isStarted else { return }
+        isStarted = true
         run()
     }
 
@@ -131,27 +153,78 @@ final class ProcessInspectorModel: ObservableObject {
         last = []
     }
 
+    // MARK: when it reads (#3025)
+
+    /// The next wait: the chosen interval, longer while covered, and never shorter than the last reading was, so that
+    /// a slow Mac spends at most half its time on readings.
+    private var wait: Duration {
+        max(refresh.interval.time, isCovered ? Self.coveredInterval : .zero, took)
+    }
+
+    /// Pausing during a reading lets it end and show its rows.
+    func togglePause() {
+        guard !isStopped else { return }
+        refresh.isPaused.toggle()
+        announce(refresh.spoken)
+        guard !isReading else { return }
+        if refresh.isPaused { rest() } else { run() }
+    }
+
+    /// Counts at once: where it changes the wait, the list is read now and the new wait begins.
+    func choose(_ interval: ProcessInterval) {
+        guard interval != refresh.interval, !isStopped else { return }
+        let before = wait
+        refresh.interval = interval
+        keep(interval)
+        announce("Every \(interval.title)" + (refresh.isPaused ? ", paused" : ""))
+        if !refresh.isPaused, !isReading, wait != before { run() }
+    }
+
+    /// One reading, also while paused.
+    func refreshNow() {
+        if isReading { isAskedAgain = true } else { run() }
+    }
+
+    /// Ends the wait; the task that waited does nothing more.
+    private func rest() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// Reads now and goes on from there, in place of the running wait. Never called during a reading.
     private func run() {
+        guard isStarted, !isStopped else { return }
+        rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
             while let (tree, search) = self?.beginReading() {
                 let reading = await reader.read(tree, search)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
-                guard let wait = self?.endReading(reading, startedWith: tree, search) else { return }
-                do { try await pause(wait) } catch { return }
+                guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
+                switch next {
+                case .read: continue
+                case .rest: return
+                case .wait(let time):
+                    do { try await pause(time) } catch { return }
+                }
                 if Task.isCancelled { return }
             }
         }
+        isReading = true                // from here on, before the task's first step: a second ask starts no second one
     }
+
+    private enum Next { case read, wait(Duration), rest }
 
     private func beginReading() -> (FlatTree, RowSearch) {
         isReading = true
+        begun = now()
         return (tree, search)
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
-    private func endReading(_ reading: ProcessReader.Reading?, startedWith started: FlatTree, _ searched: RowSearch) -> Duration {
+    private func endReading(_ reading: ProcessReader.Reading?, startedWith started: FlatTree, _ searched: RowSearch) -> Next {
         isReading = false
+        took = begun.map { $0.duration(to: now()) } ?? .zero
         if let reading {
             last = reading.rows
             hasRead = true
@@ -168,7 +241,16 @@ final class ProcessInspectorModel: ObservableObject {
                 }
             }
         }
-        return isCovered ? Self.coveredInterval : Self.interval
+        if isAskedAgain {
+            isAskedAgain = false
+            isReading = true
+            return .read
+        }
+        if refresh.isPaused {
+            task = nil
+            return .rest
+        }
+        return .wait(wait)
     }
 
     // MARK: the person's clicks and keys

@@ -25,12 +25,15 @@ struct ProcessButton: View {
 struct ProcessActionBar: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var actions: ProcessActions
+    let model: ProcessInspectorModel
 
     var body: some View {
         let selection = actions.selection
         HStack(spacing: sz(8)) {
+            ProcessRefreshControls(model: model)
             Text(selection.text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .help(selection.refusal ?? "")          // beside the refresh controls it may be cut
             ProcessButton(title: "End\u{2026}", isOn: selection.canEnd) { actions.ask(force: false, actions.selected) }
                 .help(selection.refusal ?? "Ask the selected programs to quit (\u{2318}\u{232B})")
             ProcessButton(title: "Force End\u{2026}", isOn: selection.canEnd) { actions.ask(force: true, actions.selected) }

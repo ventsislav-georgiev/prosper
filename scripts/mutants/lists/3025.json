@@ -1,0 +1,70 @@
+{
+ "entry": 3025,
+ "filter": "ProcessRefreshTests",
+ "mutants": [
+  {
+   "name": "a-paused-window-still-reads",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        if refresh.isPaused {\n            task = nil\n            return .rest\n        }\n",
+   "new": "",
+   "filter": "ProcessRefreshTests/testPausedDuringAReadingShowsItAndStops",
+   "expect": "killed"
+  },
+  {
+   "name": "two-loops-after-a-quick-resume",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        guard !isReading else { return }\n        if refresh.isPaused",
+   "new": "        if refresh.isPaused",
+   "filter": "ProcessRefreshTests/testResumePauseResumeQuicklyIsOneLoop",
+   "expect": "killed"
+  },
+  {
+   "name": "the-interval-counts-late",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        if !refresh.isPaused, !isReading, wait != before { run() }\n",
+   "new": "        _ = before\n",
+   "filter": "ProcessRefreshTests/testANewIntervalCountsAtOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "refresh-now-beside-a-reading",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        if isReading { isAskedAgain = true } else { run() }\n",
+   "new": "        run()\n",
+   "filter": "ProcessRefreshTests/testRefreshNowIsOneReadingAndOneMoreDuringAReading",
+   "expect": "killed"
+  },
+  {
+   "name": "covered-shorter-than-chosen",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "max(refresh.interval.time, isCovered ? Self.coveredInterval : .zero, took)",
+   "new": "max(isCovered ? Self.coveredInterval : refresh.interval.time, took)",
+   "filter": "ProcessRefreshTests/testCoveredItWaitsForTheLongerOfTheTwo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-slow-reading-is-not-slowed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": " : .zero, took)",
+   "new": " : .zero)",
+   "filter": "ProcessRefreshTests/testAfterASlowReadingTheWaitIsAsLong",
+   "expect": "killed"
+  },
+  {
+   "name": "children-hidden-by-a-search-not-counted",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "in: reading, without: wanted.union(rows.lazy.map(\\.id)),",
+   "new": "in: reading, without: wanted.union(reading.lazy.map(\\.id)),",
+   "filter": "ProcessRefreshTests/testTheQuestionCountsWhatASearchHidesUnderAnOpenRow",
+   "expect": "killed"
+  },
+  {
+   "name": "no-reading-after-an-end",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        if !mine.isEmpty { onWaited?() }",
+   "new": "",
+   "filter": "ProcessRefreshTests/testAfterAnEndTheRowGoesAlsoWhilePaused",
+   "expect": "killed"
+  }
+ ]
+}
