@@ -205,7 +205,10 @@ package final class StageTryRunner: StageRunning, @unchecked Sendable {
     }
     package func canSend(_ need: StageInput.Need) -> Bool { real.canSend(need) }
     package func isSecure() -> Bool { real.isSecure() }
-    package func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void) { real.focus(of: app, done) }
+    package func secureHolder() -> Int32? { real.secureHolder() }
+    package func responsible(for pid: Int32) -> Int32? { real.responsible(for: pid) }
+    package func focus(of app: StageAppID, _ done: @escaping @Sendable (StageSeen) -> Void) { real.focus(of: app, done) }
+    package func forgetFocus(of app: StageAppID) { real.forgetFocus(of: app) }
     package func owner(of window: UInt32) -> Int32? { real.owner(of: window) }
     package func post(_ event: StageEvent, to app: StageAppID, window: UInt32, at rect: StageRect) -> Bool { real.post(event, to: app, window: window, at: rect) }
     package func giveFront(to app: StageAppID) {

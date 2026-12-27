@@ -51,13 +51,13 @@ final class StageWireTests: XCTestCase {
     }
 
     func testAnotherVersionKindOrPayloadIsRefused() {
-        XCTAssertEqual(problem([0, 0, 0, 2, 7, 3]), .version, "the one before the reasons for a key that is not typed")
-        XCTAssertEqual(problem([0, 0, 0, 2, 9, 3]), .version, "a newer one")
-        XCTAssertEqual(problem([0, 0, 0, 2, 8, 10]), .kind)
-        XCTAssertEqual(problem([0, 0, 0, 3, 8, 3, 0]), .payload, "stop with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 3, 8, 6, 0]), .payload, "ask with something behind it")
-        XCTAssertEqual(problem([0, 0, 0, 5, 8, 1, 0, 0, 0]), .payload, "a short number")
-        XCTAssertEqual(problem([0, 0, 0, 3, 8, 5, 0xFF]), .payload, "not text")
+        XCTAssertEqual(problem([0, 0, 0, 2, 8, 3]), .version, "the one before the reason for an app that is silent")
+        XCTAssertEqual(problem([0, 0, 0, 2, 10, 3]), .version, "a newer one")
+        XCTAssertEqual(problem([0, 0, 0, 2, 9, 10]), .kind)
+        XCTAssertEqual(problem([0, 0, 0, 3, 9, 3, 0]), .payload, "stop with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 3, 9, 6, 0]), .payload, "ask with something behind it")
+        XCTAssertEqual(problem([0, 0, 0, 5, 9, 1, 0, 0, 0]), .payload, "a short number")
+        XCTAssertEqual(problem([0, 0, 0, 3, 9, 5, 0xFF]), .payload, "not text")
     }
 
     private func framed(_ body: [UInt8]) -> [UInt8] { [0, 0, UInt8((body.count + 1) >> 8), UInt8((body.count + 1) & 0xFF), StageWire.version] + body }
@@ -80,7 +80,7 @@ final class StageWireTests: XCTestCase {
             ("65 windows", j([8], number, [3], zeros, [65], many(65))), ("fewer windows than said", j([8], number, [3], zeros, [2], window)),
             ("a mark too many", j([8], number, [3], zeros, [1], Array(window.dropLast()), [4])),
             ("a place without sense", j([8], number, [3], zeros, [1], number, app, [0x7F, 0, 0, 0], zeros, [0, 0, 0, 0, 0])),
-            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 25])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 7], number)),
+            ("no such reason", j([8], number, [7, 0])), ("a reason too many", j([8], number, [7, 26])), ("no such answer", j([8], number, [10])), ("ended for no such reason", j([8], number, [9], number, [0])), ("no such news", j([9, 7], number)),
             ("away, and no word whether", [9, 6]), ("an away of 2", [9, 6, 2]), ("something behind it", [9, 6, 1, 0]),
             ("nobody goes on", j([7], number, [6])), ("half a program goes on", j([7], number, [6, 0, 0, 0, 100])), ("something behind it", j([7], number, [6], app, [0])),
             ("in front, and no word of a pause", j([9, 5], app)), ("a pause of 2", j([9, 5], app, [2])), ("something behind it", j([9, 5], app, [1, 0])),

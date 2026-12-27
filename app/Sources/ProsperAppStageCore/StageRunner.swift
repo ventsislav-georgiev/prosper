@@ -40,9 +40,15 @@ package protocol StageRunning: AnyObject, Sendable {
     func canSend(_ need: StageInput.Need) -> Bool
     /// Secure input is on, for any program; macOS does not say reliably for which.
     func isSecure() -> Bool
+    /// #3121: the process macOS names for it, the first of those that hold it. nil: none, or it does not say.
+    func secureHolder() -> Int32?
+    /// The app a process works for; an app answers with itself. nil: macOS does not say.
+    func responsible(for pid: Int32) -> Int32?
     /// #3114: what has the focus in the program. Only a look, and no text is read. It returns at once; `done` comes once, on any
-    /// thread, and late when the program hangs.
-    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void)
+    /// thread, and late when the program hangs. It keeps the elements it has numbered until `forgetFocus`.
+    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageSeen) -> Void)
+    /// #3121: the request is over. No number is given a second time.
+    func forgetFocus(of app: StageAppID)
     /// The process the window belongs to, asked from the system apart from the window list.
     func owner(of window: UInt32) -> Int32?
     /// Sends one event at once. false: nothing went out. `rect`: where the window is.
@@ -83,6 +89,12 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         package var focus = StageFocus.other(window: nil)
         /// Programs that hang: a question for their focus waits for `answerFocus`.
         package var silent: Set<Int32> = []
+        // #3121
+        package var element: Int? = 1
+        package var isArea = false
+        package var holder: Int32?
+        /// Processes that work for another; nil: macOS does not say. The others are apps of their own.
+        package var helps: [Int32: Int32?] = [:]
         // #3110
         /// Who is in front at the next questions, one for each; the last of them stays.
         package var script: [Int32?] = []
@@ -96,7 +108,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
     private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
     private var slow: [Int32: StageMoves] = [:], questions = 0
-    private var focusAsked: [Int32] = [], unanswered: [@Sendable (StageFocus) -> Void] = []
+    private var focusAsked: [Int32] = [], focusForgotten: [Int32] = [], unanswered: [@Sendable (StageSeen) -> Void] = []
 
     package init(_ state: State = State()) { self.state = state }
 
@@ -184,22 +196,28 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
 
     package func canSend(_ need: StageInput.Need) -> Bool { lock.withLock { !state.missing.contains(need) } }
     package func isSecure() -> Bool { lock.withLock { state.isSecure } }
-    package func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void) {
-        let answer = lock.withLock { () -> StageFocus? in
+    package func secureHolder() -> Int32? { lock.withLock { state.holder } }
+    package func responsible(for pid: Int32) -> Int32? { lock.withLock { state.helps[pid] ?? pid } }
+    package func focus(of app: StageAppID, _ done: @escaping @Sendable (StageSeen) -> Void) {
+        let answer = lock.withLock { () -> StageSeen? in
             focusAsked.append(app.pid)
-            guard state.silent.contains(app.pid) else { return state.focus }
+            guard state.silent.contains(app.pid) else { return StageSeen(state.focus, element: state.element, isArea: state.isArea) }
             unanswered.append(done)
             return nil
         }
         if let answer { done(answer) }
     }
+    package func forgetFocus(of app: StageAppID) { lock.withLock { focusForgotten.append(app.pid) } }
     /// The programs asked for their focus, one entry for each question.
     package var focusQuestions: [Int32] { lock.withLock { focusAsked } }
+    package var focusUnanswered: Int { lock.withLock { unanswered.count } }
+    /// The programs whose elements were let go of, one entry for each time.
+    package var focusLetGo: [Int32] { lock.withLock { focusForgotten } }
     /// The answer to the oldest question that waits. false: none does.
     @discardableResult
-    package func answerFocus(_ focus: StageFocus) -> Bool {
+    package func answerFocus(_ focus: StageFocus, element: Int? = 1) -> Bool {
         let done = lock.withLock { unanswered.isEmpty ? nil : unanswered.removeFirst() }
-        done?(focus)
+        done?(StageSeen(focus, element: element))
         return done != nil
     }
     package func owner(of window: UInt32) -> Int32? { lock.withLock { state.owners[window] ?? state.windows.first { $0.id == window }?.pid } }

@@ -20,8 +20,16 @@ package struct StageAppLimits: Sendable {
     /// #3107: a click or a text that is not all out by then ends there. Below StageClientLimits.answer (30 s), after which
     /// Prosper takes the helper for hung.
     package var input = 20.0
-    /// #3114: so long the answer where the cursor is may take before one key.
+    /// #3114: so long one answer where the cursor is may take. Then the program is asked again.
     package var focus = 0.3
+    /// #3121: so long all questions before one key may take. A program that is still silent then gets no key.
+    package var silence = 2.0
+    /// From one answer to the next question.
+    package var pair = 0.02
+    /// So long after a key that can move the cursor the element before it counts again (StageWait).
+    package var stays = 0.3
+    /// The same in a text of many lines, and before the first key of a request.
+    package var moves = 0.05
     /// So long the activation records of a window count.
     package var active = 10.0
     /// The pauses between events are multiplied by it.
@@ -259,6 +267,7 @@ final class StageApps: @unchecked Sendable {
             guard runner.post(step.event, to: id, window: work.hand.window, at: work.hand.rect) else { return stop(app, .notSent) }
             work.isSent = true
             work.held = step.event.release
+            if case .press(let key) = step.event { work.isMoving = key.text == nil }
             if step.event == .focus { app.active = (work.hand.window, now()) }
             guardFront()
         }
@@ -269,46 +278,75 @@ final class StageApps: @unchecked Sendable {
     // MARK: #3114: where the cursor is
 
     /// Asks the program itself, before every key: a Tab in the text can lead into a password field, and macOS does not say
-    /// reliably who holds secure input. Everything else goes on meanwhile. `go` comes with the answer, or with `.unknown`
-    /// when the time is over.
+    /// reliably who holds secure input. Everything else goes on meanwhile. `go` comes with the answer that counts
+    /// (StageWait), or with `.silent` when the time is over.
     private func ask(_ app: App, _ work: StageWork) {
-        work.question += 1
-        work.isAsking = true
-        let mine = work.question, seconds = max(0, min(limits.focus, work.until - now()))
-        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.answered(app, work, mine, .unknown) }
+        let start = now()
+        work.waits += 1
+        work.turn = .due
+        work.wait = StageWait(isMoving: work.isMoving, before: work.element, start: start, limits: limits)
+        let mine = work.waits, seconds = max(0, min(limits.silence, work.until - start))
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, work.wait != nil, work.waits == mine else { return }
+            work.wait = nil
+            go(app, work, .silent)
+        }
         askFocus(app)
     }
 
-    /// One question is out for each program at most: behind one that hangs the next waits here, and its time runs.
+    /// One question is out for each program at most: behind one that hangs the next waits here, and the time of its key runs.
     private func askFocus(_ app: App) {
-        guard !app.isAsked, case .working(let work) = app.job, work.isAsking, let id = app.id else { return }
+        guard !app.isAsked, case .working(let work) = app.job, work.wait != nil, work.turn == .due, let id = app.id else { return }
         app.isAsked = true
+        work.question += 1
+        work.turn = .out
         let mine = work.question
-        runner.focus(of: id) { [weak self] focus in
+        queue.asyncAfter(deadline: .now() + limits.focus) { [weak self] in self?.answered(app, work, mine, StageSeen(.silent)) }
+        runner.focus(of: id) { [weak self] seen in
             guard let self else { return }
             queue.async {
                 app.isAsked = false
-                self.answered(app, work, mine, focus)
+                self.answered(app, work, mine, seen)
                 self.askFocus(app)   // the question that has waited for this answer
             }
         }
     }
 
-    /// Only the first answer to the last question counts; `go` sees whether `work` still runs.
-    private func answered(_ app: App, _ work: StageWork, _ question: Int, _ focus: StageFocus) {
-        guard work.isAsking, work.question == question else { return }
-        work.isAsking = false
-        go(app, work, focus)
+    /// Only the first answer to the last question counts, and only in its time; `go` and `askFocus` see whether `work` still runs.
+    private func answered(_ app: App, _ work: StageWork, _ question: Int, _ seen: StageSeen) {
+        guard work.turn == .out, work.question == question, var wait = work.wait else { return }
+        if let focus = wait.take(seen, now()) {
+            (work.wait, work.element) = (nil, seen.element)
+            return go(app, work, focus)
+        }
+        (work.wait, work.turn) = (wait, .resting)
+        queue.asyncAfter(deadline: .now() + limits.pair) { [weak self] in
+            guard let self, work.turn == .resting, work.question == question else { return }
+            work.turn = .due
+            askFocus(app)
+        }
     }
 
-    /// Not nil: no key is pressed there. Secure input alone says little, for any program can hold it, so it counts only when
-    /// the program does not tell.
-    private func refusal(_ focus: StageFocus, _ hand: StageHand) -> StageRefusal? {
+    /// Not nil: this key is not pressed there. Secure input alone says little, for any program can hold it, so it counts only
+    /// when the program does not name the field.
+    private func refusal(_ focus: StageFocus, _ hand: StageHand, _ key: StageKey) -> StageRefusal? {
         switch focus {
-        case .password: .secureInput
+        case .silent: .notAnswering
+        case .password: key.writesNothing ? nil : .secureInput
         case .other(let window): window == nil || window == hand.window ? nil : .otherWindow
-        case .unknown: runner.isSecure() ? .focusUnknown : nil
+        case .unknown: isSecure(for: hand.app) ? .focusUnknown : nil
         }
+    }
+
+    /// #3121: secure input is on, and it can be this program that holds it: the one macOS names is this one, works for it,
+    /// has ended, or cannot be told. So Terminal, which can hold it all day, stops nobody.
+    ///
+    /// The limit: macOS names only the first holder. A password field in this program is missed while another program held
+    /// secure input before it, and the program names no field.
+    private func isSecure(for id: StageAppID) -> Bool {
+        guard runner.isSecure() else { return false }
+        guard let holder = runner.secureHolder(), runner.started(holder) != nil, let owner = runner.responsible(for: holder) else { return true }
+        return holder == id.pid || owner == id.pid
     }
 
     /// Everything that must hold right before one event, asked anew each time; the front last, for a person changes it.
@@ -322,7 +360,7 @@ final class StageApps: @unchecked Sendable {
         guard window.rect == hand.rect else { return .moved }
         guard stage.holds(window.rect), app.goal == .stage else { return .notInside }
         if event.isRecord, runner.owner(of: hand.window) != id.pid { return .notOurs }
-        if event.isPress, let why = refusal(focus ?? .unknown, hand) { return why }
+        if case .press(let key) = event, let why = refusal(focus ?? .silent, hand, key) { return why }
         let front = runner.front()
         if work.isSent { see(app, front) }   // #3110: when it has just come there, this ends `work` with .tookFront
         guard let front, front != id.pid else { return .inFront }   // unknown counts as in front
@@ -345,6 +383,7 @@ final class StageApps: @unchecked Sendable {
         let up = work.held
         if release(app, work) == nil, let up, !up.isDrag { work.count += 1 }
         app.job = .none
+        if let id = app.id { runner.forgetFocus(of: id) }
         if work.isSent { app.guardedUntil = now() + limits.after }
         if why == .inFront { app.active = nil }   // the person made another window or program the active one
         say(.answer(work.number, why.map { work.isSent ? .partly(work.count, $0) : .refused($0) } ?? .done(work.count)))
@@ -390,6 +429,7 @@ final class StageApps: @unchecked Sendable {
         for app in apps {
             if case .working(let work) = app.job { _ = release(app, work) }   // before its windows go home
             app.job = .none
+            if let id = app.id { runner.forgetFocus(of: id) }
             sendHome(app)
         }
         letting = (until, done)

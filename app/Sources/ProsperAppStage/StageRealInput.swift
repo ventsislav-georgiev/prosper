@@ -23,6 +23,8 @@ extension StageRealRunner {
         static let pid = find("GetProcessPID", (@convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32).self)
         static let postRecord = find("SLPSPostEventRecordTo", (@convention(c) (UnsafeRawPointer, UnsafeRawPointer) -> Int32).self)
         static let front = find("_SLPSGetFrontProcess", (@convention(c) (UnsafeMutableRawPointer) -> Int32).self)
+        /// The same as in ProcessFactsReader (StatsCore), which this small program does not link.
+        static let responsible = find("responsibility_get_pid_responsible_for_pid", (@convention(c) (pid_t) -> pid_t).self)
     }
     /// macOS' other name for a process.
     private struct Serial { var high: UInt32 = 0, low: UInt32 = 0 }
@@ -38,6 +40,14 @@ extension StageRealRunner {
     }
 
     func isSecure() -> Bool { IsSecureEventInputEnabled() }
+
+    /// The key is there only while secure input is on.
+    func secureHolder() -> Int32? {
+        ((CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionSecureInputPID"] as? Int32).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// -1 for a process that has ended or that macOS does not tell of.
+    func responsible(for pid: Int32) -> Int32? { Call.responsible.map { $0(pid) }.flatMap { $0 > 0 ? $0 : nil } }
 
     /// Asked from the window server at once; NSWorkspace hears of a change only when the run loop turns.
     static func frontNow() -> Int32? {

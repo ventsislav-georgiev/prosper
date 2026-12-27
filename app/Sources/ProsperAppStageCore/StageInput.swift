@@ -111,6 +111,8 @@ package struct StageKey: Equatable, Sendable {
     package let code: UInt8, modifiers: StageModifiers
     /// What it types whatever the keyboard layout says; nil: what the layout says.
     package let text: StageText?
+    /// #3121: Tab and Escape, also with Shift: allowed in a password field, so that whoever landed there can leave it.
+    var writesNothing: Bool { text == nil && (code == 48 || code == 53) && modifiers.subtracting(.shift).isEmpty }
     init(code: UInt8, modifiers: StageModifiers) { (self.code, self.modifiers, text) = (code, modifiers, nil) }
     init(_ character: Character) {
         modifiers = []
@@ -164,14 +166,77 @@ package enum StageFocus: Equatable, Sendable {
     case password
     /// Any other element, and the window it is in; nil: that cannot be told.
     case other(window: UInt32?)
-    /// The program names no element, does not say of what kind it is, or did not answer in time.
+    /// The program answers, but names no element, does not say of what kind it is, or names only a window, itself or a web page
+    /// (#3121), and the field may be anywhere in that. Or Prosper may not ask.
     case unknown
+    /// #3121: it did not answer in time. What is sent now waits in its queue and lands wherever its cursor is later.
+    case silent
 
     /// `role` nil: it gave none. `isSubroleKnown`: it gave a subrole or said that there is none. The kinds are those of
     /// AppFacts.isSecure (ProsperAppBlock).
     package init(role: String?, subrole: String?, isSubroleKnown: Bool, window: UInt32?) {
         let secret = "AXSecureTextField"
-        if role == secret || subrole == secret { self = .password } else if role != nil, isSubroleKnown { self = .other(window: window) } else { self = .unknown }
+        if role == secret || subrole == secret {
+            self = .password
+        } else if let role, isSubroleKnown, !["AXWindow", "AXApplication", "AXWebArea"].contains(role) {
+            self = .other(window: window)
+        } else {
+            self = .unknown
+        }
+    }
+}
+
+/// #3121: one answer of a program.
+package struct StageSeen: Equatable, Sendable {
+    package let focus: StageFocus
+    /// Equal for the same element of this program, in one request. nil: it named none.
+    package let element: Int?
+    /// A text of many lines, where Tab and Return usually stay.
+    package let isArea: Bool
+    package init(_ focus: StageFocus, element: Int? = nil, isArea: Bool = false) { (self.focus, self.element, self.isArea) = (focus, element, isArea) }
+}
+
+/// #3121: from the first question before a key to the answer that counts for it.
+///
+/// A key goes out before the program has handled it, so right after a Tab the program can still name the field before. Then
+/// two answers in a row must name the same element. A field that jumps on by itself after a letter is not waited for.
+struct StageWait {
+    /// The key before can have moved the cursor, or there is none in this request.
+    let isMoving: Bool
+    /// What had the focus before that key; nil: not known.
+    let before: Int?
+    let start: Double, limits: StageAppLimits
+    private var last: StageSeen?
+    /// So many answers in a row named another element than the one before them.
+    private var changes = 0
+    init(isMoving: Bool, before: Int?, start: Double, limits: StageAppLimits) { (self.isMoving, self.before, self.start, self.limits) = (isMoving, before, start, limits) }
+
+    /// Where the cursor is; nil: ask again.
+    mutating func take(_ seen: StageSeen, _ now: Double) -> StageFocus? {
+        if seen.focus == .silent {   // what it said before that is old
+            (last, changes) = (nil, 0)
+            return nil
+        }
+        guard isMoving else { return seen.focus }
+        defer { last = seen }
+        guard let last else { return nil }
+        guard last.element == seen.element else {
+            changes += 1
+            // One change at the very end gets its second answer. Never two the same: not known, but a password field stays one.
+            guard changes > 1, now - start >= limits.stays else { return nil }
+            return seen.focus == .password || last.focus == .password ? .password : .unknown
+        }
+        changes = 0
+        return now - start >= least(seen) ? seen.focus : nil
+    }
+
+    /// So long after the key two equal answers count.
+    private func least(_ seen: StageSeen) -> Double {
+        guard let before else { return limits.moves }
+        // Between two fields it may name none, or for a moment only the page or the window they are in.
+        guard let element = seen.element, seen.focus != .unknown else { return limits.stays }
+        if element != before { return 0 }
+        return seen.isArea ? limits.moves : limits.stays
     }
 }
 
@@ -182,7 +247,14 @@ final class StageWork: @unchecked Sendable {
     /// The button or key that is down: the event that lets it go.
     var held: StageEvent?
     var count: UInt32 = 0, isSent = false
-    /// #3114: the number of the last question for the focus, and whether its answer is awaited. No key is down then.
-    var question = 0, isAsking = false
+    /// #3114: not nil while the next key waits for where the cursor is. No key is down then.
+    var wait: StageWait?
+    /// The number of the last question, and of the last key that has waited.
+    var question = 0, waits = 0
+    /// What is with the question while `wait` is there. `due`: it goes out as soon as none is out for the program.
+    enum Turn { case due, out, resting }
+    var turn = Turn.due
+    /// #3121: the last key can have moved the cursor, or there was none; and the element it was pressed in.
+    var isMoving = true, element: Int?
     init(_ number: UInt32, _ hand: StageHand, _ steps: [StageStep], until: Double) { (self.number, self.hand, self.steps, self.until) = (number, hand, steps[...], until) }
 }

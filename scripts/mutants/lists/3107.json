@@ -15,7 +15,7 @@
      "old": "            if case .working(let work) = app.job { _ = release(app, work) }   // before its windows go home\n", "new": "",
      "expect": "killed", "filter": "StageInputTests/testAStopDuringADragLetsTheButtonGoBeforeTheWindowsGoHome", "note": "made-up runner"},
     {"name": "m5_typed_beside_a_password_field", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
-     "old": "        if event.isPress, let why = refusal(focus ?? .unknown, hand) { return why }\n", "new": "",
+     "old": "        if case .press(let key) = event, let why = refusal(focus ?? .silent, hand, key) { return why }\n", "new": "",
      "expect": "killed", "filter": "StageInputTests/testSecureInput", "note": "made-up runner"},
     {"name": "m6_the_button_up_goes_to_another_program", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
      "old": "        guard let id = app.id, runner.started(id.pid) == id.started else { return .notOurs }\n", "new": "        guard let id = app.id else { return .notOurs }\n",

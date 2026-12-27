@@ -115,6 +115,8 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
     case away
     // #3114
     case focusUnknown, otherWindow
+    // #3121
+    case notAnswering
 
     package var words: String {
         switch self {
@@ -142,6 +144,7 @@ package enum StageRefusal: UInt8, CaseIterable, Sendable {
         case .away: "The Mac is locked or its screen is off, so app blocks wait."
         case .focusUnknown: "Prosper cannot tell whether the cursor is in a password field."
         case .otherWindow: "The cursor is in another window of the app."
+        case .notAnswering: "The app is not answering."
         }
     }
 }

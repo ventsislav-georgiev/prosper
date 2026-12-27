@@ -30,6 +30,7 @@ final class StageAppsRig: @unchecked Sendable {
         (limits.apps.refuses, limits.apps.jumps, limits.apps.quit, limits.apps.home, limits.apps.news) = (0.2, 2, 0.15, 0.3, 0.01)
         limits.apps.pace = 0.2
         (limits.apps.guarding, limits.apps.after) = (0.005, 0)   // the guard after a request only where a row asks for it
+        (limits.apps.pair, limits.apps.stays, limits.apps.moves) = (0.002, 0.02, 0.005)
         change(&limits)
         return limits
     }

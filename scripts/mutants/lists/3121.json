@@ -1,0 +1,30 @@
+{
+  "entry": 3121,
+  "filter": "StageFocusTests|StageWaitTests",
+  "mutants": [
+    {"name": "m1_silence_is_not_known", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "        case .silent: .notAnswering\n", "new": "        case .silent: isSecure(for: hand.app) ? .focusUnknown : nil\n",
+     "expect": "killed", "filter": "StageFocusTests/testAProgramThatStaysSilentGetsNoKey", "note": "the made-up runner writes the events down, none is sent"},
+    {"name": "m2_no_wait_after_a_tab", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "work.isMoving = key.text == nil }", "new": "work.isMoving = key.text == nil && false }",
+     "expect": "killed", "filter": "StageFocusTests/testAPasswordFieldThatComesLate", "note": "made-up runner"},
+    {"name": "m3_the_old_field_counts_early", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
+     "old": "return seen.isArea ? limits.moves : limits.stays", "new": "return limits.moves",
+     "expect": "killed", "filter": "StageWaitTests/testTheNewFieldCountsAtItsSecondAnswer", "note": "numbers only"},
+    {"name": "m4_a_long_text_waits_at_each_line", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
+     "old": "return seen.isArea ? limits.moves : limits.stays", "new": "return limits.stays",
+     "expect": "killed", "filter": "StageWaitTests/testATextOfManyLinesIsQuicker", "note": "numbers only"},
+    {"name": "m5_an_ended_holder_counts_as_another_program", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "let holder = runner.secureHolder(), runner.started(holder) != nil, let owner", "new": "let holder = runner.secureHolder(), let owner",
+     "expect": "killed", "filter": "StageFocusTests/testWhoHoldsSecureInput", "note": "made-up runner: no session dictionary is read"},
+    {"name": "m6_a_helper_counts_as_another_program", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "return holder == id.pid || owner == id.pid", "new": "return holder == id.pid || owner == holder && false",
+     "expect": "killed", "filter": "StageFocusTests/testWhoHoldsSecureInput", "note": "made-up runner"},
+    {"name": "m7_command_tab_in_a_password_field", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
+     "old": " && modifiers.subtracting(.shift).isEmpty", "new": "",
+     "expect": "killed", "filter": "StageFocusTests/testTabAndEscapeLeaveAPasswordField", "note": "made-up runner"},
+    {"name": "m8_a_password_field_that_flickers_is_not_known", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
+     "old": "return seen.focus == .password || last.focus == .password ? .password : .unknown", "new": "return .unknown",
+     "expect": "killed", "filter": "StageWaitTests/testNeverTwoTheSame", "note": "numbers only"}
+  ]
+}

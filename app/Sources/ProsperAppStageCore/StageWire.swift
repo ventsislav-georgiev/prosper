@@ -35,8 +35,8 @@ package struct StageReady: Equatable, Sendable {
 package enum StageWire {
     /// 2: the helper asks first (#3068). 3: programs and their windows (#3062). 4: clicks and keys (#3107).
     /// 5: an app that opens late (#3112). 6: an app that takes the front (#3110).
-    /// 7: the Mac is locked or its screen is off (#3108). 8: why a key is not typed (#3114).
-    package static let version: UInt8 = 8
+    /// 7: the Mac is locked or its screen is off (#3108). 8: why a key is not typed (#3114). 9: an app that is silent (#3121).
+    package static let version: UInt8 = 9
     /// The longest frame, without its 4 bytes of length. The longest text (4,041 bytes with all around it), two of the
     /// longest paths (2,057) or the longest list of windows (2,128) fit.
     package static let longest = 4096

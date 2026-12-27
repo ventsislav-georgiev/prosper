@@ -10,10 +10,12 @@ import ProsperAppStageCore
 /// Called on the main queue, whose run loop NSWorkspace and the observers need. A call into a program can take as long as
 /// that program hangs, so each has a queue of its own for them.
 final class StageRealRunner: StageRunning, @unchecked Sendable {
-    /// What belongs to one program. `observer` is touched on its queue only.
+    /// What belongs to one program. `observer`, `known` and `count` are touched on its queue only.
     private final class Reach: @unchecked Sendable {
         let app: StageAppID, queue: DispatchQueue, element: AXUIElement, moves: StageMoves
         var observer: AXObserver?
+        /// #3121: the elements that had the focus in this request, each with its number, and how many numbers were given.
+        var known: [(element: AXUIElement, number: Int)] = [], count = 0
         let changed: @Sendable () -> Void
         init(_ app: StageAppID, _ changed: @escaping @Sendable () -> Void) {
             (self.app, self.changed) = (app, changed)
@@ -21,6 +23,12 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
             moves = StageMoves(on: queue)
             element = AXUIElementCreateApplication(app.pid)
             AXUIElementSetMessagingTimeout(element, 0.3)
+        }
+        func number(for element: AXUIElement) -> Int {
+            if let old = known.first(where: { CFEqual($0.element, element) }) { return old.number }
+            count += 1   // one for each question at most
+            known.append((element, count))
+            return count
         }
     }
     private var reaches: [StageAppID: Reach] = [:]   // main queue
@@ -93,49 +101,67 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
 
     // MARK: #3114: where the cursor is
 
-    /// On the queue of the program. Nobody waits longer than this, so it asks no longer either.
+    /// On the queue of the program. Nobody waits longer than this for one answer, so it asks no longer either.
     private static let patience = StageAppLimits().focus
 
-    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageFocus) -> Void) {
-        guard let reach = reaches[app] else { return done(.unknown) }
+    func focus(of app: StageAppID, _ done: @escaping @Sendable (StageSeen) -> Void) {
+        guard let reach = reaches[app] else { return done(StageSeen(.unknown)) }
         let end = DispatchTime.now().uptimeNanoseconds + UInt64(Self.patience * 1e9)
         reach.queue.async { done(Self.focus(in: reach, until: end)) }
     }
 
+    /// Behind a question that is still out, on the same queue.
+    func forgetFocus(of app: StageAppID) {
+        guard let reach = reaches[app] else { return }
+        reach.queue.async { reach.known = [] }
+    }
+
     /// Two questions, for the element and for its kind and window, and nothing that a person has typed is asked. Without the
     /// right to use Accessibility macOS answers with an error.
-    private static func focus(in reach: Reach, until end: UInt64) -> StageFocus {
-        /// Gives the next call the rest of the time. false: none is left; zero would mean the default of macOS.
-        func limit(_ element: AXUIElement) -> Bool {
+    ///
+    /// `.silent` (#3121) only when a call ran into its limit (`cannotComplete`) or no time is left for the next one.
+    private static func focus(in reach: Reach, until end: UInt64) -> StageSeen {
+        /// Gives the next call the rest of the time. Not nil: none is left (zero would mean the default of macOS), or it cannot be set.
+        func obstacle(_ element: AXUIElement) -> StageSeen? {
             let now = DispatchTime.now().uptimeNanoseconds
-            guard now < end else { return false }
-            return AXUIElementSetMessagingTimeout(element, max(0.001, Float(end - now) / 1e9)) == .success
+            guard now < end else { return StageSeen(.silent) }
+            return AXUIElementSetMessagingTimeout(element, max(0.001, Float(end - now) / 1e9)) == .success ? nil : StageSeen(.unknown)
         }
-        guard !reach.moves.isOver, startTime(reach.app.pid) == reach.app.started, limit(reach.element) else { return .unknown }
+        func seen(_ error: AXError) -> StageSeen { StageSeen(error == .cannotComplete ? .silent : .unknown) }
+        guard !reach.moves.isOver, startTime(reach.app.pid) == reach.app.started else { return StageSeen(.unknown) }
+        if let no = obstacle(reach.element) { return no }
         defer { AXUIElementSetMessagingTimeout(reach.element, 0.3) }   // as the moves and the notices have it
         var found: CFTypeRef?, answers: CFArray?
-        guard AXUIElementCopyAttributeValue(reach.element, kAXFocusedUIElementAttribute as CFString, &found) == .success,
-              let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return .unknown }
+        let first = AXUIElementCopyAttributeValue(reach.element, kAXFocusedUIElementAttribute as CFString, &found)
+        guard first == .success, let found, CFGetTypeID(found) == AXUIElementGetTypeID() else { return seen(first) }
         let element = found as! AXUIElement
-        guard !reach.moves.isOver, limit(element) else { return .unknown }
+        guard !reach.moves.isOver else { return StageSeen(.unknown) }
+        if let no = obstacle(element) { return no }
         let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXWindowAttribute] as CFArray
-        guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(), &answers) == .success,
-              let values = answers as? [AnyObject], values.count == 3 else { return .unknown }
+        let second = AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(), &answers)
+        guard second == .success, let values = answers as? [AnyObject], values.count == 3 else { return seen(second) }
+        if values.contains(where: { error(of: $0) == .cannotComplete }) { return StageSeen(.silent) }
         var window: UInt32?
         if CFGetTypeID(values[2]) == AXUIElementGetTypeID() {
             let holder = values[2] as! AXUIElement
-            if limit(holder) { window = number(of: holder) }
+            if obstacle(holder) == nil { window = number(of: holder) }
         }
-        return StageFocus(role: values[0] as? String, subrole: values[1] as? String, isSubroleKnown: values[1] is String || isNone(values[1]), window: window)
+        let role = values[0] as? String
+        let focus = StageFocus(role: role, subrole: values[1] as? String, isSubroleKnown: values[1] is String || isNone(values[1]), window: window)
+        return StageSeen(focus, element: reach.number(for: element), isArea: role == kAXTextAreaRole)
     }
 
     /// In a list of answers the error of one stands in its place. True: the element has no such thing.
     private static func isNone(_ answer: AnyObject) -> Bool {
-        if answer is NSNull { return true }
-        guard CFGetTypeID(answer) == AXValueGetTypeID() else { return false }
+        answer is NSNull || error(of: answer).map { [.noValue, .attributeUnsupported, .notImplemented].contains($0) } ?? false
+    }
+
+    /// nil: it is a value.
+    private static func error(of answer: AnyObject) -> AXError? {
+        guard CFGetTypeID(answer) == AXValueGetTypeID() else { return nil }
         let value = answer as! AXValue
         var error = AXError.success
-        return AXValueGetType(value) == .axError && AXValueGetValue(value, .axError, &error) && [.noValue, .attributeUnsupported, .notImplemented].contains(error)
+        return AXValueGetType(value) == .axError && AXValueGetValue(value, .axError, &error) ? error : nil
     }
 
     // MARK: Notices
@@ -153,6 +179,7 @@ final class StageRealRunner: StageRunning, @unchecked Sendable {
         reach.queue.async {
             if let observer = reach.observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
             reach.observer = nil
+            reach.known = []
         }
     }
 
