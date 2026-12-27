@@ -332,21 +332,29 @@ final class WebTestSite: @unchecked Sendable {
     private var missed = false
 
     /// Waits for the title: WebKit reports it apart from the end of the load, at times just after it. In CI a page stood still
-    /// for over 5 s twice on one day (#2990): that is no red, but a LATE PAGE line in the log. At 5 s the page itself is asked,
-    /// once and not awaited: it may not answer, and the question may be what wakes it. After the first miss of a test 5 s.
-    func titled(_ blocks: WebBlocks, _ id: String, _ title: String) async -> Bool {
+    /// for over 5 s twice on one day (#2990): that is no red, but a LATE PAGE line in the log. At 5 s only the view is looked at:
+    /// its address and history entry tell how far the move got (the block reads its title from the view, so the two never differ).
+    /// At 7 s the page itself is asked, once and not awaited: it may not answer, and a title that always comes right after the
+    /// question points to the question waking it. After the first miss of a test 5 s.
+    func titled(_ blocks: WebBlocks, _ id: String, _ title: String, line: UInt = #line) async -> Bool {
         let start = ContinuousClock.now
         func isThere() -> Bool { blocks.state(of: id)?.title == title }
         func seconds() -> String { String(format: "%.2f s", (ContinuousClock.now - start) / .seconds(1)) }
         if await until(.seconds(5), isThere) { return true }
-        var said = missed ? "not asked after an earlier miss" : "the page has not answered"
-        if !missed { (blocks.view(for: id) as? WKWebView)?.evaluateJavaScript("JSON.stringify([document.title, document.readyState])") { value, error in
-            said = "the page said \(value ?? error ?? "nothing") at \(seconds()), the title there before: \(isThere())"
-        } }
-        let came = missed ? false : await until(.seconds(10), isThere)
+        let view = blocks.view(for: id) as? WKWebView, entry = view?.backForwardList.currentItem?.url.absoluteString ?? "none"
+        let had = "the view had '\(view?.title ?? "none")', loading \(view?.isLoading == true), \(view?.url?.absoluteString ?? "none"), entry \(entry) at \(seconds())"
+        var said = missed ? "not asked after an earlier miss" : "not asked"
+        var came = missed ? false : await until(.seconds(2), isThere)
+        if !missed, !came {
+            said = "asked at \(seconds()), no answer"
+            view?.evaluateJavaScript("JSON.stringify([document.title, document.readyState])") { value, error in
+                said = "the page said \(value ?? error ?? "nothing") at \(seconds()), the title there before: \(isThere())"
+            }
+            came = await until(.seconds(8), isThere)
+        }
         if !came { missed = true }
         let state = blocks.state(of: id)
-        late = "\(came ? "LATE PAGE" : "NO PAGE") '\(title)' at \(seconds()): \(said); title '\(state?.title ?? "none")', loading \(state?.isLoading == true), address \(state?.address ?? "none")"
+        late = "\(came ? "LATE PAGE" : "NO PAGE") '\(title)' at \(seconds()), line \(line): \(had); \(said); title '\(state?.title ?? "none")', loading \(state?.isLoading == true), address \(state?.address ?? "none")"
         print("\(late) \(name)")
         return came
     }
