@@ -17,7 +17,9 @@ final class ProcessFeed: @unchecked Sendable {
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
     var reads: Int { lock.withLock { _reads } }
     /// #3087: what each reading was told to take, and who answers it in place of `rows`.
-    var asked: [ProcessReads] { lock.withLock { _asked } }
+    var asked: [ProcessReads] { lock.withLock { _asked.map { $0.subtracting(.totals) } } }
+    /// #3117: and of the numbers of the whole Mac.
+    var askedTotals: [ProcessReads] { lock.withLock { _asked.map { $0.intersection(.totals) } } }
     var answer: (@Sendable (ProcessReads) -> [ProcessRow]?)? { get { lock.withLock { _answer } } set { lock.withLock { _answer = newValue } } }
     var running: Int { lock.withLock { _running } }
     var most: Int { lock.withLock { _most } }
@@ -35,11 +37,11 @@ final class ProcessFeed: @unchecked Sendable {
                           keep: @escaping (ProcessInterval) -> Void = { _ in },
                           columns: [ProcessColumn] = ProcessColumn.usual, keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
                           sets: [ProcessColumnSet] = [], keepSets: @escaping ([ProcessColumnSet]) -> Void = { _ in },
-                          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
+                          facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil, totals: ProcessTotalsBook? = nil,
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
-        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, signals: signals ?? none,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, facts: facts, coalitions: coalitions, totals: totals, signals: signals ?? none,
                                           interval: interval, keep: keep,
                                           columns: columns, keepColumns: keepColumns, sets: sets, keepSets: keepSets, now: now,
                                           pause: { try await self.wait($0) },
@@ -364,17 +366,17 @@ final class ProcessTableViewTests: XCTestCase {
             let cell = s.table.tableColumn(withIdentifier: .init("cpu"))?.headerCell
             return (cell?.stringValue ?? "", cell?.accessibilityLabel())
         }
-        XCTAssertTrue(header() == ("CPU", "CPU, not sorted"))
+        XCTAssertTrue(header() == ("CPU", "CPU, all programs together not known, not sorted"))
         s.click(.cpu)
         XCTAssertEqual(s.pids(), [2, 1, 3])
-        XCTAssertTrue(header() == ("CPU \u{2193}", "CPU, sorted descending"), "\(header())")
+        XCTAssertTrue(header() == ("CPU \u{2193}", "CPU, all programs together not known, sorted descending"), "\(header())")
         XCTAssertEqual(s.cell(2, .name)?.triangle?.isHidden, true)
         s.click(.cpu)
         XCTAssertEqual(s.pids(), [1, 2, 3])
-        XCTAssertTrue(header() == ("CPU \u{2191}", "CPU, sorted ascending"), "\(header())")
+        XCTAssertTrue(header() == ("CPU \u{2191}", "CPU, all programs together not known, sorted ascending"), "\(header())")
         s.click(.cpu)
         XCTAssertEqual(s.controller.shown.map(\.depth), [0, 1, 0])
-        XCTAssertTrue(header() == ("CPU", "CPU, not sorted"))
+        XCTAssertTrue(header() == ("CPU", "CPU, all programs together not known, not sorted"))
     }
 
     func testRightAndLeftOpenCloseAndGoToTheParent() async {

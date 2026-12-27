@@ -290,11 +290,11 @@ final class ProcessTableColumnsTests: XCTestCase {
     }
 
     func testWhatMustBeReadComesFromTheShownAndTheSortedColumn() {
-        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), .coalitions)
+        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), [.coalitions, .totals])
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .cpu, .cpuOfMac, .cpuAverage, .cpuTime, .virtualSize, .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+        XCTAssertEqual(calls, [.children, .cpu, .cpuOfMac, .cpuAverage, .cpuTime, .memory, .virtualSize, .disk, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
     }
@@ -436,7 +436,8 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual(column?.headerCell.stringValue, "Parent")
         XCTAssertEqual(column?.headerCell.accessibilityLabel(), "Parent PID, not sorted")
         XCTAssertEqual(column?.width ?? 0, sz(70), accuracy: 0.5)
-        XCTAssertTrue(table.tableColumn(withIdentifier: .init("cpu"))?.headerToolTip == nil)
+        XCTAssertEqual(table.tableColumn(withIdentifier: .init("cpu"))?.headerToolTip, "CPU, all programs together not known")
+        XCTAssertTrue(table.tableColumn(withIdentifier: .init("user"))?.headerToolTip == nil)
 
         model.setShown(.cpu, false)
         model.setShown(.parentPID, false)
@@ -529,7 +530,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual(clip.bounds.minY, top, accuracy: 0.5)
         XCTAssertEqual(table.tableColumns.map(\.width).sorted(), widths)
         XCTAssertEqual(model.tree.sort?.column, .cpu)
-        XCTAssertEqual(table.tableColumns.last?.headerCell.accessibilityLabel(), "CPU, sorted descending")
+        XCTAssertEqual(table.tableColumns.last?.headerCell.accessibilityLabel(), "CPU, all programs together not known, sorted descending")
         feed.rows = (1...300).map { fakeProcess($0, cpu: Double($0), memory: 9 << 20) }
         XCTAssertEqual(feed.reads, 1, "a move reads nothing")
         feed.go()

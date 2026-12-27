@@ -84,6 +84,12 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
     /// No call for a group, but a walk over the list: who belongs together.
     public static let appMembers = ProcessReads(rawValue: 1_024)
     public static let groups: ProcessReads = [coalitions, appUse, appMembers]
+
+    // #3117: the numbers of the whole Mac, by ProcessTotalsBook; `ProcessTable.read` does not look at them.
+    public static let cpuTotal = ProcessReads(rawValue: 2_048)
+    public static let memoryTotal = ProcessReads(rawValue: 4_096)
+    public static let diskTotal = ProcessReads(rawValue: 8_192)
+    public static let totals: ProcessReads = [cpuTotal, memoryTotal, diskTotal]
 }
 
 /// What came of a call that is made only when asked for.
@@ -357,7 +363,7 @@ public struct ProcessTable: Sendable {
     /// taken at one moment, and over a very short time that error is most of the rate: a program at 100% showed
     /// 77 to 110% at 0.03 s. Below 0.5 s, the shortest interval of the Process Inspector (ProcessInterval), so
     /// that there every reading gives new rates, also one that comes a little early.
-    private static let shortestSpan = 0.4
+    public static let shortestSpan = 0.4
 
     private struct Known {
         var shortName: String

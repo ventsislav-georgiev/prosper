@@ -52,12 +52,15 @@ public struct DiskSample: Sendable, Equatable {
     public let volumes: [DiskVolume]    // boot volume first
     /// Boot-disk NVMe SMART, popover-only. nil on non-NVMe / when not yet sampled.
     public let smart: DiskSMART?
+    /// #3117: false: the 0 of that rate stands for "nothing to compare with".
+    public let isReadKnown: Bool, isWriteKnown: Bool
     public init(readBytesPerSec: Double, writeBytesPerSec: Double,
                 totalRead: UInt64, totalWritten: UInt64, volumes: [DiskVolume],
-                smart: DiskSMART? = nil) {
+                smart: DiskSMART? = nil, isReadKnown: Bool = true, isWriteKnown: Bool = true) {
         self.readBytesPerSec = readBytesPerSec; self.writeBytesPerSec = writeBytesPerSec
         self.totalRead = totalRead; self.totalWritten = totalWritten
         self.volumes = volumes; self.smart = smart
+        self.isReadKnown = isReadKnown; self.isWriteKnown = isWriteKnown
     }
     public var boot: DiskVolume? { volumes.first }
     /// The menu-bar/ring number: boot-volume capacity used.
@@ -74,11 +77,14 @@ protocol DiskSource: AnyObject {
     func counters() -> (read: UInt64, write: UInt64)
     /// Boot-disk NVMe SMART, refreshed on the same 10-tick tier as `refresh()`.
     var smart: DiskSMART? { get }
+    /// #3117: false: no disk with counters was found, so its 0 bytes say nothing.
+    var isCounting: Bool { get }
 }
 
 /// Sources that can't do SMART (test stubs, non-NVMe machines) get nil for free.
 extension DiskSource {
     var smart: DiskSMART? { nil }
+    var isCounting: Bool { true }
 }
 
 public struct DiskReader: StatsReader {
@@ -98,8 +104,9 @@ public struct DiskReader: StatsReader {
     private var cumWrite: UInt64 = 0
     private var volTick = 0
 
-    public init(now: @escaping () -> Double = NetworkReader.monotonicSeconds) {
-        self.init(now: now, source: IOKitDiskSource())
+    /// `smart`: false: the health of the disk is not asked for.
+    public init(now: @escaping () -> Double = NetworkReader.monotonicSeconds, smart: Bool = true) {
+        self.init(now: now, source: IOKitDiskSource(readsSMART: smart))
     }
 
     init(now: @escaping () -> Double, source: DiskSource) {
@@ -118,6 +125,7 @@ public struct DiskReader: StatsReader {
         defer { prevRead = r; prevWrite = w; prevTime = t; seeded = true }
 
         var readRate = 0.0, writeRate = 0.0
+        var isReadKnown = false, isWriteKnown = false
         let dt = t - prevTime
         if seeded, dt > 0, dt <= Self.maxGap {
             let cap = UInt64(Self.maxBytesPerSec * dt)
@@ -127,13 +135,15 @@ public struct DiskReader: StatsReader {
             let dW = w >= prevWrite && w &- prevWrite <= cap ? w - prevWrite : 0
             cumRead &+= dR; cumWrite &+= dW
             readRate = Double(dR) / dt; writeRate = Double(dW) / dt
+            isReadKnown = source.isCounting && r >= prevRead && r &- prevRead <= cap
+            isWriteKnown = source.isCounting && w >= prevWrite && w &- prevWrite <= cap
         }
 
         let vols = source.volumes
         guard !vols.isEmpty else { throw StatsError.unavailable("no mounted volumes") }
         return DiskSample(readBytesPerSec: readRate, writeBytesPerSec: writeRate,
                           totalRead: cumRead, totalWritten: cumWrite, volumes: vols,
-                          smart: source.smart)
+                          smart: source.smart, isReadKnown: isReadKnown, isWriteKnown: isWriteKnown)
     }
 }
 
@@ -156,12 +166,16 @@ final class IOKitDiskSource: DiskSource {
     private(set) var smart: DiskSMART?
     private var drivers: [io_object_t] = []
     private var loggedResolveFailure = false
+    private let readsSMART: Bool
+    var isCounting: Bool { !drivers.isEmpty }
+
+    init(readsSMART: Bool = true) { self.readsSMART = readsSMART }
 
     deinit { releaseDrivers() }
 
     func refresh() {
         volumes = Self.enumerateVolumes()
-        smart = volumes.first.flatMap { NVMeSMART.read(bsdName: $0.bsdName) }
+        smart = !readsSMART ? nil : volumes.first.flatMap { NVMeSMART.read(bsdName: $0.bsdName) }
         releaseDrivers()
         var seen = Set<UInt64>()
         for v in volumes {

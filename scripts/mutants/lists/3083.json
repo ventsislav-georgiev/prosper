@@ -13,8 +13,8 @@
   {
    "name": "no-shortest-span",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "private static let shortestSpan = 0.4",
-   "new": "private static let shortestSpan = 0.0",
+   "old": "public static let shortestSpan = 0.4",
+   "new": "public static let shortestSpan = 0.0",
    "filter": "ProcessTableTests/testAReadingTooSoonKeepsTheRatesAndTakesTheRest",
    "expect": "killed"
   },

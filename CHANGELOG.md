@@ -68,6 +68,8 @@ tag from the now-released section and put it on the new top draft.
   new columns for power, energy and an app together with its helpers. (#3089)
 - Process Inspector: choose the columns in one place, drag them into your own order, and keep sets of columns under a
   name. Right click the table header to find them all by group. (#3090)
+- Process Inspector: the table's header shows CPU, memory and disk use of the whole Mac under the column titles, and the
+  name column stays in place while you scroll sideways. (#3117)
 
 ## v2.212.0
 

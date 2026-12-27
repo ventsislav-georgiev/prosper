@@ -12,6 +12,7 @@ actor ProcessReader {
         let found: RowsFound
         let flat: [FlatRow]
         let tree: FlatTree
+        var totals = ProcessTotals()
     }
 
     private var table = ProcessTable()
@@ -21,9 +22,13 @@ actor ProcessReader {
     private let book: ProcessFactBook?
     /// #3089: nil: the rows come with their groups, or without.
     private let groups: ProcessGroupBook?
+    /// #3117: nil: the numbers of the whole Mac are not read.
+    private let totals: ProcessTotalsBook?
 
-    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil) {
+    init(source: Source? = nil, facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
+         totals: ProcessTotalsBook? = nil) {
         self.source = source
+        self.totals = totals ?? (source == nil ? ProcessTotalsBook() : nil)
         let live = LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }
         book = (facts ?? (source == nil ? live : nil)).map { ProcessFactBook($0) }
         let liveGroups: (any CoalitionReader)? = source == nil ? LiveCoalitions() : nil
@@ -34,10 +39,12 @@ actor ProcessReader {
     nonisolated func close() {
         book?.close()
         groups?.close()
+        totals?.close()
     }
 
     /// `first`: the rows on screen, whose facts are asked first.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, first: Set<ProcessIdentity> = []) async -> Reading? {
+        async let ofMac = totals?.read(reads)
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read")
         if let source { read = await source(reads) } else { read = table.read(reads) }
@@ -47,12 +54,13 @@ actor ProcessReader {
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book { rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first) }
         if let groups { rows = await groups.fill(rows, reads) }
+        let all = await ofMac ?? ProcessTotals()
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
         let found = finder.find(search, in: rows)
         var tree = tree
         let flat = tree.rows(of: rows, fitting: found.fitting)
-        return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree)
+        return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -92,6 +100,8 @@ final class ProcessInspectorModel: ObservableObject {
     @Published private(set) var refresh: ProcessRefreshState
     private(set) var rows: [FlatRow] = []
     private(set) var tree = FlatTree()
+    /// #3117: of the reading that gave the rows.
+    private(set) var totals = ProcessTotals()
     /// #3087: the shown columns, left to right in the person's order (#3090); the name is always the first.
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
@@ -144,6 +154,7 @@ final class ProcessInspectorModel: ObservableObject {
     init(source: ProcessReader.Source? = nil,
          facts: (any ProcessFactReader)? = nil,
          coalitions: (any CoalitionReader)? = nil,
+         totals: ProcessTotalsBook? = nil,
          signals: ProcessSignals = ProcessSignals(),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -158,7 +169,7 @@ final class ProcessInspectorModel: ObservableObject {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
-        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions)
+        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions, totals: totals)
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns
@@ -196,6 +207,7 @@ final class ProcessInspectorModel: ObservableObject {
         found = RowsFound()
         rows = []
         last = []
+        totals = ProcessTotals()
     }
 
     // MARK: when it reads (#3025)
@@ -273,6 +285,7 @@ final class ProcessInspectorModel: ObservableObject {
         if let reading {
             last = reading.rows
             lastReads = reading.reads
+            totals = reading.totals
             hasRead = true
             if search != searched, search.isOn {
                 match()                                     // typed during the reading: these rows, the new text

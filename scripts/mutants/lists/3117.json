@@ -1,0 +1,70 @@
+{
+ "entry": 3117,
+ "filter": "ProcessTotalsTests",
+ "mutants": [
+  {
+   "name": "the-first-reading-is-a-zero",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+   "old": "$0.isReadKnown ? $0.readBytesPerSec : nil",
+   "new": "$0.readBytesPerSec",
+   "filter": "ProcessTotalsTests/testTheFirstReadingHasNoRateAndTheNextHasOne",
+   "expect": "killed"
+  },
+  {
+   "name": "a-rate-over-the-hidden-time",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+   "old": "            last = nil\n            return .give(nil)\n",
+   "new": "            return .give(nil)\n",
+   "filter": "ProcessTotalsTests/testOnlyWhatIsAskedForIsReadAndWhatWasHiddenStartsAnew",
+   "expect": "killed"
+  },
+  {
+   "name": "a-silent-disk-is-asked-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+   "old": "        guard !isOut else { return .give(nil) }\n",
+   "new": "",
+   "filter": "ProcessTotalsTests/testADiskThatDoesNotAnswerHoldsNothingUp",
+   "expect": "killed"
+  },
+  {
+   "name": "a-closed-window-reads",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+   "old": "        guard !lock.withLock({ isClosed }) else { return ProcessTotals() }\n",
+   "new": "",
+   "filter": "ProcessTotalsTests/testClosedItAsksNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "the-header-is-drawn-at-each-refresh",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "        guard isChanged else { return }\n",
+   "new": "",
+   "filter": "ProcessTotalsHeaderTests/testTheHeaderIsDrawnAgainOnlyForAnotherNumber",
+   "expect": "killed"
+  },
+  {
+   "name": "the-header-is-always-high",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "(columns.contains { $0.spec.total != nil } ? look.totalHeight : 0)",
+   "new": "look.totalHeight",
+   "filter": "ProcessTotalsHeaderTests/testTheHeaderIsHigherOnlyWithATotalAndTheRowsStay",
+   "expect": "killed"
+  },
+  {
+   "name": "a-row-that-comes-is-not-held",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "        if column == .name { cell.held = held }\n",
+   "new": "",
+   "filter": "ProcessHeldNameTests/testItIsHeldAfterARefreshAndForRowsThatCome",
+   "expect": "killed"
+  },
+  {
+   "name": "the-name-lies-under-the-others",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "        if subviews.last !== name { subviews = subviews.filter { $0 !== name } + [name] }\n",
+   "new": "",
+   "filter": "ProcessHeldNameTests/testTheNameLiesOverTheOthersAtTheLeftEdge",
+   "expect": "killed"
+  }
+ ]
+}

@@ -14,7 +14,8 @@ import Darwin
 public struct CPUReader: StatsReader {
     private let facts: SystemFacts
     private let eFirst: Bool
-    private var prev: [(user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)] = []
+    typealias Ticks = (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)
+    private var prev: [Ticks] = []
     // Reference type: residency state lives across reads. nil on Intel / when the
     // IOReport "CPU Stats" group or DVFS tables are unavailable → freq stays NaN.
     private let freq: CPUFrequency?
@@ -44,7 +45,7 @@ public struct CPUReader: StatsReader {
 
         let n = Int(cpuCount)
         let stride = Int(CPU_STATE_MAX)   // 4: user, system, idle, nice
-        var cur = [(user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)]()
+        var cur = [Ticks]()
         cur.reserveCapacity(n)
         info.withMemoryRebound(to: UInt32.self, capacity: n * stride) { p in
             for c in 0..<n {
@@ -70,8 +71,9 @@ public struct CPUReader: StatsReader {
                              system: 0, user: 0, idle: 1,
                              perCore: Array(repeating: 0, count: n),
                              loadAverage: loadAvg, uptimeSeconds: uptime,
-                             freqE: f.0, freqP: f.1)
+                             freqE: f.0, freqP: f.1, isLoadKnown: false)
         }
+        let isLoadKnown = Self.isLoadKnown(from: prev, to: cur)
 
         var perCore = [Double](repeating: 0, count: n)
         var sumUser = 0.0, sumSys = 0.0, sumIdle = 0.0, sumTotal = 0.0
@@ -99,7 +101,21 @@ public struct CPUReader: StatsReader {
             idle: sumTotal > 0 ? sumIdle / sumTotal : 1,
             perCore: perCore,
             loadAverage: loadAvg, uptimeSeconds: uptime,
-            freqE: f.0, freqP: f.1)
+            freqE: f.0, freqP: f.1, isLoadKnown: isLoadKnown)
+    }
+
+    /// #3117: time has passed and no counter went back. The counters are 32 bits wide and start again at 0 when full, so
+    /// "back" is a step of more than half of that.
+    static func isLoadKnown(from before: [Ticks], to now: [Ticks]) -> Bool {
+        guard before.count == now.count else { return false }
+        var moved = false
+        for (a, b) in zip(before, now) {
+            for step in [b.user &- a.user, b.system &- a.system, b.idle &- a.idle, b.nice &- a.nice] {
+                if step > UInt32.max / 2 { return false }
+                if step > 0 { moved = true }
+            }
+        }
+        return moved
     }
 
     /// 1/5/15-minute run-queue load averages via libc `getloadavg`.
