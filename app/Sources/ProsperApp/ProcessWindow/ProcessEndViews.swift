@@ -152,6 +152,8 @@ final class QuestionKeysView: NSView {
     var cancel: (() -> Void)?, turn: (() -> Void)?, press: (() -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
+    /// Not a stop for Tab, which would not get on from here: AppKit makes the order of the views in this window itself.
+    override var canBecomeKeyView: Bool { false }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
 

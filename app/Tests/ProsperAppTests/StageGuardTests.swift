@@ -326,13 +326,13 @@ final class StageGuardTests: XCTestCase {
     }
 
     func testNobodyLooksWhenNothingIsGuarded() throws {
-        let rig = try rig { $0.apps.after = 0.1 }
+        let rig = try rig { $0.apps.after = 0.5 }
         assertNobodyLooks(rig, "no request yet")
         let before = rig.runner.frontQuestions
         XCTAssertEqual(rig.ask(2, .input(hand, text("a"))), .done(1))
         looked(rig)
         XCTAssertGreaterThan(rig.runner.frontQuestions, before)
-        usleep(300_000)
+        usleep(700_000)
         assertNobodyLooks(rig, "the time after the request is over")
         rig.runner.change { $0.front = 100 }
         XCTAssertEqual(taken(rig), [], "outside of a request it is the person's doing")

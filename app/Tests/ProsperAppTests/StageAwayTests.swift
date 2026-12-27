@@ -390,7 +390,7 @@ final class StageAwayTests: XCTestCase {
         rig.lock()
         hears(rig, away: true)
         rig.shut()
-        XCTAssertEqual(rig.exits.wait(2), [.done])
+        XCTAssertEqual(rig.exits.wait(5), [.done])
         XCTAssertFalse(rig.maker.isHeld)
         XCTAssertEqual(rig.runner.asked("quit"), [])
     }

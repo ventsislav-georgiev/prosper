@@ -89,23 +89,18 @@ struct ProcessColumnChooser: View {
                 VStack(spacing: sz(8)) {
                     ScaledTextField(placeholder: "Find a column", text: $choice.filter, fontSize: 12.5, plain: true, focusOnAppear: true,
                                     onCancel: { choice.close() }, onDown: { [keys] in keys.go(to: keys.all) },
-                                    onMake: { [keys] in
-                                        $0.setAccessibilityLabel("Find a column")
-                                        keys.field = $0
-                                        keys.join()
-                                    })
+                                    onMake: { $0.setAccessibilityLabel("Find a column") })
                         .processField()
                     ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
                                     generation: liveTheme.generation, onToggle: { choice.tick($0) }, onCancel: { choice.close() },
-                                    onMake: { [keys] in keys.all = $0; keys.join() })
+                                    onMake: { [keys] in keys.all = $0 })
                 }
                 VStack(alignment: .leading, spacing: sz(8)) {
                     Text("Shown, in this order").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                         .padding(.vertical, sz(4))
                     ProcessPickList(label: "Shown columns in their order", rows: ProcessPickRow.order(choice), picked: choice.picked,
                                     generation: liveTheme.generation, onPick: { choice.pick($0) }, onMove: { choice.move($0, to: $1) },
-                                    onStep: { choice.move(by: $0) }, onCancel: { choice.close() },
-                                    onMake: { [keys] in keys.order = $0; keys.join() })
+                                    onStep: { choice.move(by: $0) }, onCancel: { choice.close() })
                     HStack(spacing: sz(8)) {
                         ProcessButton(title: "Up", isOn: choice.step(-1) != nil) { choice.move(by: -1) }
                             .help("Move the column to the left (\u{2318}\u{2191})")
@@ -125,15 +120,10 @@ struct ProcessColumnChooser: View {
     }
 }
 
-/// Tab goes round in the chooser: the filter, all columns, the shown ones.
+/// The down arrow goes from the filter to the list of all columns.
 @MainActor
 final class ProcessChooserKeys {
-    weak var field: NSView?, all: NSView?, order: NSView?
-
-    func join() {
-        guard let field, let all, let order else { return }
-        (field.nextKeyView, all.nextKeyView, order.nextKeyView) = (all, order, field)
-    }
+    weak var all: NSView?
 
     func go(to view: NSView?) { view.map { _ = $0.window?.makeFirstResponder($0) } }
 }
