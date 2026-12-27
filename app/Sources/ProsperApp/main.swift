@@ -18,6 +18,10 @@ AgentCLI.runIfRequested()
 // never launches the app.
 ControlCLI.runIfRequested()
 
+// Unix sockets somebody else handed us are let go here (#3082), before anything below can write to one or start a program.
+// Not earlier: the callers of `agent` and `ctl` (node, for one) read the answer over a unix socket, and both have exited.
+InheritedSockets.letGo()
+
 // Headless inline-completion bench (env-gated): runs the real completion pipeline
 // over a corpus and exits, no GUI/AX/ghost. For fast content/quality iteration.
 HeadlessBenchCLI.runIfRequested()

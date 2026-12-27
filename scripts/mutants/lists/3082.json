@@ -1,0 +1,17 @@
+{
+ "entry": 3082,
+ "filter": "InheritedSocketsTests",
+ "note": "#3082: Prosper lets go of inherited unix sockets at its start.",
+ "mutants": [
+  {"name": "3082-standard-number-kept", "file": "app/Sources/ProsperApp/InheritedSockets.swift", "filter": "InheritedSocketsTests/testASocketAtAStandardNumberBecomesDevNull",
+   "old": "if null < 0 || dup2(null, fd) < 0 { close(fd) }", "new": "if null < 0 { close(fd) }", "expect": "killed"},
+  {"name": "3082-only-the-first-256", "file": "app/Sources/ProsperApp/InheritedSockets.swift", "filter": "InheritedSocketsTests/testASocketAboveIsClosedAlsoFarAbove",
+   "old": "list() ?? Array(0..<getdtablesize())", "new": "Array(Int32(0)..<256)", "expect": "killed"},
+  {"name": "3082-every-socket", "file": "app/Sources/ProsperApp/InheritedSockets.swift", "filter": "InheritedSocketsTests/testEverythingElseStaysAsItIs",
+   "old": "got == 0 && address.ss_family == sa_family_t(AF_UNIX)", "new": "got == 0", "expect": "killed"},
+  {"name": "3082-no-dev-null-kept", "file": "app/Sources/ProsperApp/InheritedSockets.swift", "filter": "InheritedSocketsTests/testWithoutDevNullTheStandardNumberIsClosed",
+   "old": "if null < 0 || dup2(null, fd) < 0 { close(fd) }", "new": "if null >= 0, dup2(null, fd) < 0 { close(fd) }", "expect": "killed"},
+  {"name": "3082-not-called", "file": "app/Sources/ProsperApp/main.swift", "filter": "InheritedSocketsTests/testItsPlaceInMain",
+   "old": "\nInheritedSockets.letGo()\n", "new": "\n", "expect": "killed"}
+ ]
+}
