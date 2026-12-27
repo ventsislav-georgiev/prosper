@@ -318,6 +318,8 @@ let package = Package(
                 // #2791: the web block behind the browser pane.
                 "ProsperWebBlock",
                 "ProsperHelperProtocol",
+                // #3072: AppProfile reads its password managers there.
+                "ProtectedPrograms",
                 "CCPoolKeeperCore",
                 "StatsCore",
                 "SMCKit",
@@ -434,11 +436,18 @@ let package = Package(
         .target(
             name: "ProcessMemoryCore"
         ),
+        // #3072: the programs an agent may never touch, and how a program is recognised, for Process Lab, app blocks and the
+        // process helper. Foundation and Security only, so that the root helper can link it. App-only so far: the root
+        // Package.swift gets it with the first engine target that links it.
+        .target(
+            name: "ProtectedPrograms",
+            linkerSettings: [.linkedFramework("Security")]
+        ),
         // Unit tests for the deterministic command-runner engines (calc, units).
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProsperAppStageCore", "ProsperAppBlock",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProtectedPrograms", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

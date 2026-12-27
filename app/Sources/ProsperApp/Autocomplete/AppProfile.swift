@@ -1,4 +1,5 @@
 import AppKit
+import ProtectedPrograms
 
 /// Classifies the frontmost application so the autocomplete pipeline can adapt to
 /// how that app exposes (or fails to expose) text.
@@ -231,18 +232,8 @@ struct AppProfile: Sendable, Equatable {
 
     /// Credential managers -> never complete. Apple's own secure-field detection
     /// already blocks password inputs, but these apps embed many such fields and
-    /// it's safest to suppress wholesale.
-    static let secureBundleIds: Set<String> = [
-        "com.1password.1password",
-        "com.1password.1password-launcher",
-        "com.agilebits.onepassword",
-        "com.agilebits.onepassword4",
-        "com.apple.passwords",
-        "com.lastpass.lastpassmacdesktop",
-        "com.bitwarden.desktop",
-        "in.sinew.enpass.mac",
-        "com.dashlane.dashlanephoenix",
-    ]
+    /// it's safest to suppress wholesale. The ids stand in ProtectedPrograms' table (#3072).
+    static let secureBundleIds: Set<String> = ProtectedTable.noCompletionIDs
 
     /// Bundle id -> writing surface, for tone/length steering. Lowercased keys.
     /// Covers the common messaging/email/notes/code/docs apps; everything else

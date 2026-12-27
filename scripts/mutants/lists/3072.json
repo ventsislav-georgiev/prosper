@@ -1,0 +1,33 @@
+{
+  "entry": 3072,
+  "filter": "ProgramVerdictTests|ProgramReaderTests",
+  "mutants": [
+    {"name": "m1_a_listed_id_says_no_only_with_a_maker", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "if let group = names.lazy", "new": "if facts.maker != nil, let group = names.lazy",
+     "expect": "killed", "filter": "ProgramVerdictTests/testEveryIdOfTheTableIsNeverWhoeverSignedIt", "note": "an unsigned copy of a password manager is asked for (N3)"},
+    {"name": "m2_the_agent_itself_is_asked_for", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "case .agent, .master: return", "new": "case .agent: break\n        case .master: return",
+     "expect": "killed", "filter": "ProgramVerdictTests/testTheAgentOfALiveSessionIsNeverAndTheSameProgramOutsideIsAsked", "note": "an unsigned Codex of a live session"},
+    {"name": "m3_every_foreign_part_counts", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "if let own, part.identifier.lowercased().hasPrefix(own) {", "new": "if own != nil {",
+     "expect": "killed", "filter": "ProgramVerdictTests/testAnOwnBuildWithForeignPartsIsAsked", "note": "an own game with an engine of others is refused (N4)"},
+    {"name": "m4_the_makers_parts_do_not_count", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "if let own, part.identifier.lowercased().hasPrefix(own) {", "new": "if let own, part.identifier.lowercased() == own + own {",
+     "expect": "killed", "filter": "ProgramVerdictTests/testPartsOfTheMakerGiveAChangedCopyAway", "note": "a changed copy is asked for"},
+    {"name": "m5_unreadable_is_asked", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "if facts.signature == .unreadable { return .never(.unreadable) }", "new": "",
+     "expect": "killed", "filter": "ProgramVerdictTests/testUnreadableIsNeverFine", "note": "a program whose signature cannot be read"},
+    {"name": "m6_a_claimed_team_is_a_maker", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "case errSecCSReqFailed: .invalid", "new": "case errSecCSReqFailed: .valid",
+     "expect": "killed", "filter": "ProgramReaderTests/testWhatASignatureCheckMeans", "note": "a team that did not sign it is shown as the maker"},
+    {"name": "m7_no_time_limit", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "Self.clock.asyncAfter(deadline: end)", "new": "Self.clock.asyncAfter(deadline: end + 25)",
+     "expect": "killed", "filter": "ProgramReaderTests/testTheTimeLimit", "note": "a lookup that hangs holds the caller"},
+    {"name": "m8_the_new_file_speaks_for_the_running_program", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "facts.identifier = Self.kernelIdentifier(token)", "new": "facts.identifier = info[kSecCodeInfoIdentifier as String] as? String",
+     "expect": "killed", "filter": "ProgramReaderTests/testAProgramRebuiltInPlaceWhileItRuns", "note": "a harmless file hides a protected program that runs"},
+    {"name": "m9_the_app_store_is_no_maker", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists)", "new": ")",
+     "expect": "killed", "filter": "ProgramReaderTests/testAMakerIsATeamsCertificateOrTheAppStoresBothUnderApple", "note": "nearly every App Store program is refused as a changed copy"}
+  ]
+}

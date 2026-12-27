@@ -1,0 +1,249 @@
+import Foundation
+import Security
+
+/// #3072: collects ProgramFacts, read-only, on a queue of its own and within `limit`. What cannot be read in time or at
+/// all stays `.unreadable`, which ProgramVerdict never lets through.
+package struct ProgramReader: Sendable {
+    package var ourTeam: String?
+    package var person: uid_t
+    package var limit: TimeInterval
+    /// Where programs with this bundle id are installed (the app asks NSWorkspace). Called on the reader's queue.
+    package var installed: @Sendable (_ bundleID: String) -> [URL]
+
+    package init(ourTeam: String?, person: uid_t, limit: TimeInterval = 5, installed: @escaping @Sendable (String) -> [URL]) {
+        (self.ourTeam, self.person, self.limit, self.installed) = (ourTeam, person, limit, installed)
+    }
+
+    /// The running program an audit token names. The token names one start of it, so a reused process number is not found.
+    package func facts(running token: Data, session: ProgramFacts.Session) async -> ProgramFacts {
+        var empty = ProgramFacts(ourTeam: ourTeam, person: person, session: session)
+        empty.user = Self.user(of: token, person: person)
+        return await answer(empty) { [empty] end in read(running: token, empty, until: end) }
+    }
+
+    /// A program on disk that `person` would start.
+    package func facts(file: URL, session: ProgramFacts.Session) async -> ProgramFacts {
+        var empty = ProgramFacts(ourTeam: ourTeam, person: person, session: session)
+        empty.user = person
+        return await answer(empty) { [empty] end in
+            let (facts, main) = Self.read(file: file, empty)
+            return further(facts, main: main, until: end)
+        }
+    }
+
+    // MARK: the time limit
+
+    private static let work = DispatchQueue(label: "eu.illegible.prosper.program-reader", attributes: .concurrent)
+    private static let clock = DispatchQueue(label: "eu.illegible.prosper.program-reader-clock")
+
+    private func answer(_ late: ProgramFacts, _ read: @escaping @Sendable (DispatchTime) -> ProgramFacts) async -> ProgramFacts {
+        let end = DispatchTime.now() + limit
+        return await withCheckedContinuation { waiting in
+            let once = Once(waiting)
+            Self.work.async { once.give(read(end)) }
+            Self.clock.asyncAfter(deadline: end) { once.give(late) }
+        }
+    }
+
+    /// The first answer counts; a later one is dropped.
+    private final class Once: @unchecked Sendable {   // `waiting` only under the lock
+        private let lock = NSLock()
+        private var waiting: CheckedContinuation<ProgramFacts, Never>?
+        init(_ waiting: CheckedContinuation<ProgramFacts, Never>) { self.waiting = waiting }
+        func give(_ facts: ProgramFacts) {
+            lock.withLock { defer { waiting = nil }; return waiting }?.resume(returning: facts)
+        }
+    }
+
+    // MARK: reading
+
+    private func read(running token: Data, _ empty: ProgramFacts, until end: DispatchTime) -> ProgramFacts {
+        var facts = empty
+        var found: SecCode?
+        guard token.count == MemoryLayout<audit_token_t>.size,
+              SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: token as NSData] as CFDictionary, [], &found) == errSecSuccess,
+              let code = found else { return facts }
+        // SecCodeCopySigningInformation takes running code too; only then it gives the kernel's status.
+        let view = unsafeBitCast(code, to: SecStaticCode.self)
+        guard let info = Self.information(view, more: kSecCSDynamicInformation),
+              let status = (info[kSecCodeInfoStatus as String] as? NSNumber)?.uint32Value else { return facts }
+        facts.isPlatform = status & 0x0400_0000 != 0   // kSecCodeStatusPlatform
+        let check = SecCodeCheckValidity(code, [], nil)
+        guard check == errSecCSStaticCodeChanged else {
+            Self.take(info, view, into: &facts)
+            facts.signature = Self.signature(check, team: facts.team) { SecCodeCheckValidity(code, [], $0) }
+            return further(facts, main: Self.mainProgram(info), until: end)
+        }
+        // `info` tells of the new file. Of the running program the kernel still knows its identifier, but Security does not
+        // say who signed it, nor that nobody did (the status comes without CS_ADHOC): unreadable until it is started again.
+        facts.isReplaced = true
+        facts.path = Self.path(view)
+        facts.identifier = Self.kernelIdentifier(token)
+        return facts
+    }
+
+    private static func read(file: URL, _ empty: ProgramFacts) -> (ProgramFacts, main: String?) {
+        var facts = empty
+        var found: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(file.resolvingSymlinksInPath() as CFURL, [], &found) == errSecSuccess, let code = found,
+              let info = information(code) else { return (facts, nil) }
+        take(info, code, into: &facts)
+        facts.isPlatform = (info[kSecCodeInfoPlatformIdentifier as String] as? NSNumber)?.intValue ?? 0 != 0
+        // Without the resources, as macOS checks a running program: a mod in a game's folder does not take its maker away.
+        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSCheckAllArchitectures)
+        facts.signature = signature(SecStaticCodeCheckValidity(code, flags, nil), team: facts.team) {
+            SecStaticCodeCheckValidity(code, flags, $0)
+        }
+        return (facts, mainProgram(info))
+    }
+
+    /// What only a program without a maker is asked for: its parts, and whether the maker's own copy is installed.
+    private func further(_ known: ProgramFacts, main: String?, until end: DispatchTime) -> ProgramFacts {
+        guard known.maker == nil, !known.isPlatform, known.signature != .unreadable, let path = known.path else { return known }
+        var facts = known
+        facts.parts = Self.parts(in: path, except: main, until: end)
+        if let id = known.bundleID ?? known.identifier, !id.isEmpty {
+            let copies = installed(id).map { Self.read(file: $0, ProgramFacts(ourTeam: nil, person: person, session: .none)).0 }
+            facts.makersCopyInstalled = copies.contains { $0.maker != nil || $0.isPlatform } ? true
+                : copies.contains { $0.signature == .unreadable } ? nil : false
+        }
+        return facts
+    }
+
+    private static func take(_ info: [String: Any], _ code: SecStaticCode, into facts: inout ProgramFacts) {
+        facts.path = path(code)
+        facts.identifier = info[kSecCodeInfoIdentifier as String] as? String
+        facts.team = info[kSecCodeInfoTeamIdentifier as String] as? String
+        facts.codeHash = info[kSecCodeInfoUnique as String] as? Data
+        facts.entitlements = entitlements(info[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:])
+        facts.bundleID = (info[kSecCodeInfoPList as String] as? [String: Any])?["CFBundleIdentifier"] as? String
+            ?? facts.path.flatMap(bundleID(at:))
+    }
+
+    // MARK: the pieces
+
+    static func signature(_ check: OSStatus, team: String?, fits: (SecRequirement) -> OSStatus) -> ProgramFacts.Signature {
+        switch check {
+        case errSecSuccess:
+            guard let team, !team.isEmpty else { return .valid }
+            guard let requirement = makersRequirement(team) else { return .invalid }
+            return switch fits(requirement) {
+            case errSecSuccess: .valid
+            case errSecCSReqFailed: .invalid   // it names a team that did not sign it
+            default: .unreadable
+            }
+        case errSecCSUnsigned: return .unsigned
+        case errSecCSGuestInvalid, errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadResource,
+             errSecCSResourcesNotSealed, errSecCSInfoPlistFailed, errSecCSBadNestedCode: return .invalid
+        default: return .unreadable
+        }
+    }
+
+    /// Signed by `team` with a certificate from Apple (the rule of PortKeeper.systemSignedLikeApp), or by the Mac App Store:
+    /// Apple signs those again, its certificate names no team, and the team in the signature is then Apple's word.
+    static func makersRequirement(_ team: String) -> SecRequirement? {
+        guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        var requirement: SecRequirement?
+        let text = "anchor apple generic and (certificate leaf[subject.OU] = \"\(team)\""
+            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists)"
+        return SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess ? requirement : nil
+    }
+
+    static func entitlements(_ all: [String: Any]) -> Set<ProgramFacts.Entitlement> {
+        var found: Set<ProgramFacts.Entitlement> = []
+        if all["com.apple.developer.endpoint-security.client"] as? Bool == true { found.insert(.endpointSecurity) }
+        let network = all["com.apple.developer.networking.networkextension"] as? [String] ?? []
+        if network.contains(where: { $0.hasPrefix("content-filter-provider") }) { found.insert(.networkFilter) }
+        return found
+    }
+
+    /// The user in an audit token (effective: its second value, real: its fourth); of two, the one who is not `person`.
+    static func user(of token: Data, person: uid_t) -> uid_t? {
+        guard token.count == MemoryLayout<audit_token_t>.size else { return nil }
+        let (effective, real) = token.withUnsafeBytes {
+            ($0.loadUnaligned(fromByteOffset: 4, as: uid_t.self), $0.loadUnaligned(fromByteOffset: 12, as: uid_t.self))
+        }
+        return effective == person ? real : effective
+    }
+
+    private static func kernelIdentifier(_ token: Data) -> String? {
+        var value = audit_token_t()
+        withUnsafeMutableBytes(of: &value) { _ = token.copyBytes(to: $0) }
+        guard let task = SecTaskCreateWithAuditToken(nil, value) else { return nil }
+        return SecTaskCopySigningIdentifier(task, nil) as String?
+    }
+
+    private static func information(_ code: SecStaticCode, more: UInt32 = 0) -> [String: Any]? {
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSRequirementInformation | more)
+        guard SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess else { return nil }
+        return info as? [String: Any]
+    }
+
+    private static func path(_ code: SecStaticCode) -> String? {
+        var url: CFURL?
+        guard SecCodeCopyPath(code, [], &url) == errSecSuccess, let url else { return nil }
+        return realPath((url as URL).path)
+    }
+
+    private static func mainProgram(_ info: [String: Any]) -> String? {
+        (info[kSecCodeInfoMainExecutable as String] as? URL).flatMap { realPath($0.path) }
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
+    }
+
+    /// For a bundle without a signature, whose Info.plist Security does not give.
+    private static func bundleID(at path: String) -> String? {
+        for place in ["Contents/Info.plist", "Info.plist"] {
+            guard let data = FileManager.default.contents(atPath: path + "/" + place) else { continue }
+            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            return plist?["CFBundleIdentifier"] as? String
+        }
+        return nil
+    }
+
+    /// Every signed program and library in the bundle but its main program; nil when one cannot be read, or in time. Links are
+    /// not followed.
+    private static func parts(in root: String, except main: String?, until end: DispatchTime) -> [ProgramFacts.Part]? {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root, isDirectory: &isFolder) else { return nil }
+        guard isFolder.boolValue else { return [] }
+        var failed = false
+        guard let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.isRegularFileKey],
+                                                         errorHandler: { _, _ in failed = true; return false }) else { return nil }
+        var parts: [ProgramFacts.Part] = []
+        for case let file as URL in files {
+            guard DispatchTime.now() < end, let isFile = try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile else { return nil }
+            guard isFile else { continue }
+            guard let isCode = isCode(file.path) else { return nil }
+            guard isCode, main == nil || realPath(file.path) != main else { continue }
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(file as CFURL, [], &code) == errSecSuccess, let code, let info = information(code) else { return nil }
+            guard let identifier = info[kSecCodeInfoIdentifier as String] as? String else { continue }   // unsigned
+            parts.append(.init(identifier: identifier, team: info[kSecCodeInfoTeamIdentifier as String] as? String))
+        }
+        return failed ? nil : parts
+    }
+
+    /// Whether the file begins as a Mach-O file does; nil when it cannot be read.
+    private static func isCode(_ path: String) -> Bool? {
+        let file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard file >= 0 else { return nil }
+        defer { close(file) }
+        var head = [UInt8](repeating: 0, count: 8)
+        let count = Foundation.read(file, &head, 8)
+        guard count >= 0 else { return nil }
+        guard count == 8 else { return false }
+        let magic = head.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        switch magic {
+        case 0xfeed_face, 0xfeed_facf, 0xcefa_edfe, 0xcffa_edfe: return true
+        // Several architectures; then their number. A Java class begins the same, with its version (45 or more) there.
+        case 0xcafe_babe, 0xcafe_babf: return head.suffix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) } < 45
+        default: return false
+        }
+    }
+}
