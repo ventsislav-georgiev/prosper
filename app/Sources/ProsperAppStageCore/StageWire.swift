@@ -234,9 +234,11 @@ package enum StagePipe {
         return (ends[0], ends[1])
     }
 
-    /// Not passed on to a child, and a write to a closed other end is an error, never a signal.
+    /// Not passed on to a child, a write to a closed other end is an error, never a signal, and nobody waits in it: macOS
+    /// waits in a send into a full pipe even with MSG_DONTWAIT.
     package static func prepare(_ fd: Int32) {
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
         var one: Int32 = 1, room = StageWire.room
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &room, socklen_t(MemoryLayout<Int32>.size))
@@ -246,7 +248,7 @@ package enum StagePipe {
     /// Never waits: a frame that does not fit at once counts as a broken pipe (at most eight requests are open, and StageWire.room holds their answers).
     package static func send(_ message: StageMessage, to fd: Int32) -> Bool {
         let bytes = StageWire.frame(message)
-        return Darwin.send(fd, bytes, bytes.count, MSG_DONTWAIT) == bytes.count
+        return Darwin.send(fd, bytes, bytes.count, 0) == bytes.count
     }
 
     /// Something lies in the pipe; it stays there. A pipe that cannot be read counts as one that holds something.

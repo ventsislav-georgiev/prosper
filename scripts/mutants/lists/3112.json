@@ -19,6 +19,9 @@
      "expect": "killed", "filter": "StagePeerTests/testAFloodIsNoLastWord", "note": "the writer ends after 8 MB, so it keeps no more than that"},
     {"name": "m6_an_open_without_answer_is_not_told", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
      "old": "        late.forEach { onLate($0.value.bundle) }\n", "new": "",
-     "expect": "killed", "filter": "StageAppsClientTests/testAStopWithAnOpenThatHasNoAnswerIsToldOnce", "note": "a stand-in helper"}
+     "expect": "killed", "filter": "StageAppsClientTests/testAStopWithAnOpenThatHasNoAnswerIsToldOnce", "note": "a stand-in helper"},
+    {"name": "m7_a_send_into_a_full_pipe_waits", "file": "app/Sources/ProsperAppStageCore/StageWire.swift",
+     "old": "        _ = fcntl(fd, F_SETFL, O_NONBLOCK)\n", "new": "",
+     "expect": "killed", "filter": "StagePeerTests/testASendIntoAFullPipeComesBack", "note": "only the program's own pipe"}
   ]
 }

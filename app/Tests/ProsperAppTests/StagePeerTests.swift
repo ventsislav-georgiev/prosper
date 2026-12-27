@@ -194,6 +194,7 @@ final class StagePeerTests: XCTestCase {
         }
         let ends = try XCTUnwrap(StagePipe.pair()), room = Int(StageWire.room), written = Count(), ended = expectation(description: "the writer")
         let chunk = [UInt8](repeating: 0, count: 16_384), helper = ends.helper
+        XCTAssertEqual(fcntl(helper, F_SETFL, 0), 0, "this one waits for room")
         DispatchQueue.global().async {
             while written.now < 128 * room {   // 8 MB, then it closes its end, which alone would make them last words
                 let n = Darwin.send(helper, chunk, chunk.count, 0)
@@ -216,11 +217,24 @@ final class StagePeerTests: XCTestCase {
         defer { close(ends.prosper) }
         let chunk = [UInt8](repeating: 0, count: StageWire.longest)
         var sent = 0, n = 0
-        XCTAssertEqual(fcntl(ends.helper, F_SETFL, O_NONBLOCK), 0)   // macOS waits in a send with MSG_DONTWAIT when the pipe is full
         repeat { n = Darwin.send(ends.helper, chunk, chunk.count, 0); sent += max(0, n) } while n > 0
         close(ends.helper)
         XCTAssertGreaterThan(sent, 8 * StageWire.longest)
         XCTAssertEqual(StagePipe.rest(ends.prosper)?.count, sent)
+    }
+
+    /// The other end does not read any more.
+    func testASendIntoAFullPipeComesBack() throws {
+        for isHelper in [false, true] {
+            let ends = try XCTUnwrap(StagePipe.pair()), fd = isHelper ? ends.helper : ends.prosper, done = expectation(description: "a send that failed")
+            DispatchQueue.global().async {
+                let long = StageMessage.failed(String(repeating: "x", count: 500))
+                for _ in 0..<1000 where !StagePipe.send(long, to: fd) { return done.fulfill() }
+            }
+            wait(for: [done], timeout: 10)
+            close(isHelper ? ends.prosper : ends.helper)   // frees one that waits
+            close(fd)
+        }
     }
 
     func testAByteLateInTheWaitDoesNotMakeItLonger() throws {

@@ -11,7 +11,7 @@ package enum StageProgram: Equatable, Sendable {
     /// A REAL display for some seconds, without Prosper.
     case tryDisplay(seconds: Int)
     /// #3062: the same with a REAL app, which is opened, kept for some seconds and asked to quit.
-    /// #3107: `types`: it also gets a click, three characters and some scrolling.
+    /// #3107: `types`: it also gets a click, three characters, three keys and some scrolling.
     case tryApp(bundle: String, seconds: Int, types: Bool)
     #endif
 
@@ -71,7 +71,7 @@ package enum StageTry {
                 case .answer(1, .opened(let app, _)):
                     box.app = app
                     say(.request(2, .windows))
-                case .answer(let number, let answer) where (2...6).contains(number) && number != 3:
+                case .answer(let number, let answer) where (2...9).contains(number) && number != 3:
                     if number > 2 { print("after \(Int((now() - box.asked) * 1000)) ms") }
                     if number == 2, types, case .windows(let windows, _, _) = answer { box.hand = windows.first(where: \.isInside).map { StageHand(app: $0.app, window: $0.id, rect: $0.rect) } }
                     if let next = next(number, box.hand) {
@@ -93,14 +93,17 @@ package enum StageTry {
 
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    /// #3107: after the list of windows a click in the middle, "abc" and three lines, one after the other.
+    /// #3107: after the list of windows a click in the middle, "abc", Return, the left arrow, Delete and three lines, one after the other.
     static func next(_ answered: UInt32, _ hand: StageHand?) -> StageMessage? {
         guard let hand else { return nil }
         let middle = StagePoint(x: hand.rect.width / 2, y: hand.rect.height / 2)
         return switch answered {
         case 2: .request(4, .input(hand, .click(middle, clicks: 1)))
         case 4: .request(5, .input(hand, .text(StageText("abc"))))
-        case 5: .request(6, .input(hand, .scroll(middle, down: 3, right: 0)))
+        case 5: .request(6, .input(hand, .key(36, [])))
+        case 6: .request(7, .input(hand, .key(123, [])))
+        case 7: .request(8, .input(hand, .key(51, [])))
+        case 8: .request(9, .input(hand, .scroll(middle, down: 3, right: 0)))
         default: nil
         }
     }

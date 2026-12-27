@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "StageInputTests/testNoRecordForAWindowOfAnotherProcess", "note": "made-up runner"},
     {"name": "m8_control_characters_are_typed", "file": "app/Sources/ProsperAppStageCore/StageInput.swift",
      "old": "$0.properties.generalCategory != .control && ", "new": "",
-     "expect": "killed", "filter": "StageInputTests/testTextThatCannotBeTypedIsRefusedBeforeAnythingIsSent", "note": "made-up runner"}
+     "expect": "killed", "filter": "StageInputTests/testTextThatCannotBeTypedIsRefusedBeforeAnythingIsSent", "note": "made-up runner"},
+    {"name": "m9_an_input_of_an_ended_program_is_not_answered", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "            stop(app, .notOurs)\n            if app.number == nil", "new": "            if app.number == nil",
+     "expect": "killed", "filter": "StageInputTests/testAProgramThatEndsBetweenTwoEvents", "note": "made-up runner"}
   ]
 }

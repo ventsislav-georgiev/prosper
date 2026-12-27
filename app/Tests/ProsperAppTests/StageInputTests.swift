@@ -281,13 +281,26 @@ final class StageInputTests: XCTestCase {
         }
     }
 
+    /// #3107, a row of QA: the program ends in the long pause after the records, so the look sees it before the next event does.
+    func testAProgramThatEndsBetweenTwoEvents() throws {
+        for time in [nil, 1001] as [UInt64?] {
+            let rig = try StageAppsRig { $0.apps.settle = 0; $0.apps.pace = 1 }, app = rig.open()
+            rig.runner.afterEvent { [weak rig] in if $0 == 2 { rig?.runner.change { $0.processes[100] = time } } }
+            let hand = StageHand(app: app, window: 1000, rect: StageAppsRig.inside)
+            XCTAssertEqual(rig.ask(2, .input(hand, .click(StagePoint(x: 1, y: 1), clicks: 1))), .partly(0, .notOurs))
+            rig.heard("its end") { $0 == .ended(app) }
+            XCTAssertEqual(rig.runner.events, [.active, .focus])
+        }
+    }
+
     // MARK: The try by hand
 
     func testTheTryClicksTypesAndScrolls() {
         XCTAssertEqual(StageTry.next(2, hand), .request(4, .input(hand, .click(StagePoint(x: 400, y: 300), clicks: 1))))
         XCTAssertEqual(StageTry.next(4, hand), .request(5, .input(hand, text("abc"))))
-        XCTAssertEqual(StageTry.next(5, hand), .request(6, .input(hand, .scroll(StagePoint(x: 400, y: 300), down: 3, right: 0))))
-        XCTAssertTrue(StageTry.next(6, hand) == nil)
+        for (n, code) in [36, 123, 51].enumerated() { XCTAssertEqual(StageTry.next(UInt32(n) + 5, hand), .request(UInt32(n) + 6, .input(hand, .key(UInt8(code), [])))) }
+        XCTAssertEqual(StageTry.next(8, hand), .request(9, .input(hand, .scroll(StagePoint(x: 400, y: 300), down: 3, right: 0))))
+        XCTAssertTrue(StageTry.next(9, hand) == nil)
         XCTAssertTrue(StageTry.next(2, nil) == nil, "without the last word")
     }
 }
