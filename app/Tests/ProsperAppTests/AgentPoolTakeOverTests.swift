@@ -580,7 +580,7 @@ final class AgentPoolTakeOverTests: XCTestCase {
         addTeardownBlock {
             reader.readabilityHandler = nil
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-            p.waitUntilExit()
+            while p.isRunning { try await Task.sleep(for: .milliseconds(5)) }   // waitUntilExit after an await can stand still for good
         }
         guard let first = lines.next(timeout: 10), let port = UInt16(first), port != 0 else {
             throw XCTSkip("the fake holder did not report its port")

@@ -521,7 +521,10 @@ final class ProcessEndTests: XCTestCase {
         child.executableURL = URL(fileURLWithPath: "/bin/sleep")
         child.arguments = ["60"]
         try child.run()
-        addTeardownBlock { if child.isRunning { child.terminate() }; child.waitUntilExit() }
+        addTeardownBlock {
+            if child.isRunning { child.terminate() }
+            while child.isRunning { try await Task.sleep(for: .milliseconds(5)) }   // waitUntilExit after an await can stand still for good
+        }
         return child
     }
 
