@@ -92,7 +92,7 @@ final class ProcessInspectorModel: ObservableObject {
     @Published private(set) var refresh: ProcessRefreshState
     private(set) var rows: [FlatRow] = []
     private(set) var tree = FlatTree()
-    /// #3087: the shown columns, left to right; the name is always one of them.
+    /// #3087: the shown columns, left to right in the person's order (#3090); the name is always the first.
     private(set) var columns: [ProcessColumn]
     /// The table's refresh, called after each change of `rows`; and after each change of `columns`.
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
@@ -107,6 +107,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     /// #3024: End, Force End and the details of the selected rows.
     let actions: ProcessActions
+    /// #3090: the panels in which the columns are chosen, and the sets.
+    let choice: ProcessColumnChoice
+    /// A panel or a question has the keys now.
+    var isAsking: Bool { actions.question != nil || choice.panel != nil }
 
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
@@ -136,7 +140,7 @@ final class ProcessInspectorModel: ObservableObject {
     private let keep: (ProcessInterval) -> Void, keepColumns: ([ProcessColumn]) -> Void
     private let now: () -> SuspendingClock.Instant
 
-    /// `interval` and `columns` as they were kept, and `keep` and `keepColumns` for new ones.
+    /// `interval`, `columns` and `sets` as they were kept, and `keep`, `keepColumns` and `keepSets` for new ones.
     init(source: ProcessReader.Source? = nil,
          facts: (any ProcessFactReader)? = nil,
          coalitions: (any CoalitionReader)? = nil,
@@ -145,12 +149,15 @@ final class ProcessInspectorModel: ObservableObject {
          keep: @escaping (ProcessInterval) -> Void = { _ in },
          columns: [ProcessColumn] = ProcessColumn.usual,
          keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
+         sets: [ProcessColumnSet] = [],
+         keepSets: @escaping ([ProcessColumnSet]) -> Void = { _ in },
          now: @escaping () -> SuspendingClock.Instant = { SuspendingClock.now },
          pause: @escaping Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          resting: @escaping Pause = { try await Task.sleep(for: $0) },
          ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
+        choice = ProcessColumnChoice(sets: sets, keep: keepSets)
         reader = ProcessReader(source: source, facts: facts, coalitions: coalitions)
         self.keep = keep
         self.columns = columns
@@ -158,6 +165,7 @@ final class ProcessInspectorModel: ObservableObject {
         self.now = now
         self.pause = pause
         self.resting = resting
+        choice.model = self
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
     }
@@ -182,6 +190,7 @@ final class ProcessInspectorModel: ObservableObject {
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
         actions.stop()
+        choice.stop()
         search = RowSearch()
         status = RowSearchStatus()
         found = RowsFound()
@@ -295,18 +304,40 @@ final class ProcessInspectorModel: ObservableObject {
     /// What the next reading has to take: for the shown columns and for the one the rows are sorted by.
     private var reads: ProcessReads { ProcessColumn.reads(columns, sort: tree.sort) }
 
-    /// A column that needs what the last reading did not take is read at once. Paused it is not: the rows stay as they
-    /// are, and the dash says that the value comes with the next reading.
+    /// A column shown anew goes to the end.
     func setShown(_ column: ProcessColumn, _ isShown: Bool) {
-        guard column != .name, isShown != columns.contains(column), !isStopped else { return }
-        columns = ProcessColumn.allCases.filter { $0 == column ? isShown : columns.contains($0) }
-        keepColumns(columns)
+        guard isShown != columns.contains(column) else { return }
+        show(isShown ? columns + [column] : columns.filter { $0 != column })
+    }
+
+    /// #3090: these columns in this order, with the name first: one save and at most one reading, however many are new.
+    /// One that needs what the last reading did not take is read at once. Paused it is not: the rows stay as they are, and
+    /// the dash says that the value comes with the next reading. A mere move reads nothing.
+    func show(_ wanted: [ProcessColumn]) {
+        let new = ProcessColumn.arranged(wanted), old = columns
+        guard new != old, !isStopped else { return }
+        columns = new
+        keepColumns(new)
         onColumns?()
-        if !isShown, tree.sort?.column == column {
+        choice.columnsChanged()
+        if let sorted = tree.sort?.column, old.contains(sorted), !new.contains(sorted) {
             tree.sort = nil
             reorder()
         }
-        if !refresh.isPaused, !lastReads.isSuperset(of: reads) { refreshNow() }
+        let came = ProcessColumn.reads(new.filter { !old.contains($0) }, sort: nil)
+        if !refresh.isPaused, !lastReads.isSuperset(of: came) { refreshNow() }
+    }
+
+    /// `place` is the one it has afterwards. false: nothing moved; the name stays where it is, and nothing goes before it.
+    @discardableResult
+    func move(_ column: ProcessColumn, to place: Int) -> Bool {
+        guard column != .name, place > 0, let from = columns.firstIndex(of: column), columns.indices.contains(place),
+              place != from, !isStopped else { return false }
+        var new = columns
+        new.remove(at: from)
+        new.insert(column, at: place)
+        show(new)
+        return true
     }
 
     // MARK: the person's clicks and keys

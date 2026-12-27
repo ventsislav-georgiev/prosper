@@ -24,7 +24,8 @@ final class ProcessInspectorWindow {
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     var makeModel: () -> ProcessInspectorModel = {
         ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
-                              columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 })
+                              columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
+                              sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -107,18 +108,20 @@ struct ProcessInspectorView: View {
     @ObservedObject private var theme = ThemeStore.shared
 
     init(model: ProcessInspectorModel) { self.model = model }
+    private var behind: ProcessBehindPanel { ProcessBehindPanel(choice: model.choice) }
 
     var body: some View {
         VStack(spacing: 0) {
-            ProcessSearchBar(model: model)
+            ProcessSearchBar(model: model).modifier(behind)
             ProcessTableView(model: model, generation: theme.generation)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { ProcessSearchEmpty(model: model) }
-            ProcessCard(actions: model.actions)
-            ProcessEndResults(actions: model.actions)
-            ProcessActionBar(actions: model.actions, model: model)
+            ProcessCard(actions: model.actions).modifier(behind)
+            ProcessEndResults(actions: model.actions).modifier(behind)
+            ProcessActionBar(actions: model.actions, model: model).modifier(behind)
         }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
+        .overlay { ProcessColumnLayer(choice: model.choice) }
         .background(SettingsBackground())
     }
 }

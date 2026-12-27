@@ -1,7 +1,7 @@
 import Foundation
 import StatsCore
 
-/// #3087: every column the Process Inspector's table can show, left to right. The raw value is what is stored.
+/// #3087: every column the Process Inspector's table can show; the person has the order. The raw value is what is stored.
 /// What a column is stands in `made` below and nowhere else; the table view, the sort, the header's menu and the
 /// reader all ask there.
 enum ProcessColumn: String, CaseIterable, Sendable {
@@ -23,10 +23,11 @@ enum ProcessColumn: String, CaseIterable, Sendable {
     /// Shown until the person chooses.
     static let usual = allCases.filter(\.spec.isUsual)
 
-    /// The stored choice. A name this version does not know is passed over; with nothing usable it is the usual one.
+    /// The stored choice, in its own order (#3090). A name this version does not know is passed over; with nothing usable it
+    /// is the usual one.
     static func shown(stored: Any?) -> [ProcessColumn] {
-        let known = (stored as? [Any])?.compactMap { ($0 as? String).flatMap(Self.init(rawValue:)) } ?? []
-        return known.isEmpty ? usual : allCases.filter { $0 == .name || known.contains($0) }
+        let known = Self.known(stored as? [Any] ?? [])
+        return known.isEmpty ? usual : arranged(known)
     }
 
     /// What a reading has to take for these columns and for the order.

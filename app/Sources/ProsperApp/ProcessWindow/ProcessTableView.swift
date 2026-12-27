@@ -87,19 +87,20 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private var away: Set<ProcessIdentity> = []
     private var isRefreshing = false
     private var look = ProcessTableLook(generation: -1)
-    /// As `table.tableColumns`, left to right.
-    private var columns: [ProcessColumn] = []
+    /// As the table has them now, left to right; during a drag it is ahead of the model.
+    private var columns: [ProcessColumn] { table.tableColumns.compactMap { ProcessColumn(rawValue: $0.identifier.rawValue) } }
+    private var isArranging = false
 
     init(model: ProcessInspectorModel, icons: ProcessIcons = ProcessIcons()) {
         self.model = model
         self.icons = icons
         super.init()
         let header = ProcessHeaderView(frame: table.headerView?.frame ?? .zero)
-        header.onMenu = { [weak self] in self?.columnMenu() }
+        header.onMenu = { [weak self] in self?.columnMenu(at: $0) }
         table.headerView = header
         arrangeColumns()
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        table.allowsColumnReordering = false
+        table.allowsColumnReordering = true
         table.allowsColumnResizing = false
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
@@ -112,8 +113,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.dataSource = self
         table.delegate = self
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
-        table.onFind = { [weak model] in if model?.actions.question == nil { model?.focusField?() } }
-        table.onRefresh = { [weak model] in if model?.actions.question == nil { model?.refreshNow() } }
+        table.isQuiet = { [weak model] in model?.isAsking ?? false }
+        table.onFind = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
+        table.onRefresh = { [weak model] in if model?.isAsking == false { model?.refreshNow() } }
         table.onPause = { [weak model] in model?.togglePause() }
         table.onEndKey = { [weak model] force in
             guard let actions = model?.actions, !actions.selected.isEmpty else { return false }
@@ -133,43 +135,101 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.onScreen = { [weak self] in self?.onScreen() ?? [] }
         model.onChange = { [weak self] in self?.refresh() }
         model.onColumns = { [weak self] in
-            self?.arrangeColumns()
-            self?.sizeColumns()
+            if self?.arrangeColumns() == true { self?.sizeColumns() }
         }
         refresh()
     }
 
     // MARK: columns (#3087)
 
-    /// Takes away and adds what differs from the model; the other columns, the rows and their cells stay.
-    private func arrangeColumns() {
-        columns = model.columns
-        for c in table.tableColumns where !columns.contains(where: { $0.rawValue == c.identifier.rawValue }) { table.removeTableColumn(c) }
-        for (place, column) in columns.enumerated() {
+    /// Takes away, adds and moves what differs from the model; the other columns, the rows and their cells stay.
+    /// true: a column came or went.
+    @discardableResult
+    private func arrangeColumns() -> Bool {
+        isArranging = true
+        defer { isArranging = false }
+        let wanted = model.columns, before = Set(columns)
+        for c in table.tableColumns where !wanted.contains(where: { $0.rawValue == c.identifier.rawValue }) { table.removeTableColumn(c) }
+        for (place, column) in wanted.enumerated() {
             let id = NSUserInterfaceItemIdentifier(column.rawValue), spec = column.spec
-            guard table.tableColumn(withIdentifier: id) == nil else { continue }
+            let now = table.column(withIdentifier: id)
+            guard now < 0 else {
+                if now != place { table.moveColumn(now, toColumn: place) }
+                continue
+            }
             let c = NSTableColumn(identifier: id)
             c.headerCell = ProcessHeaderCell(textCell: spec.title)
             c.headerCell.alignment = spec.isText ? .left : .right
             c.headerToolTip = spec.name == spec.title ? nil : spec.name
             c.resizingMask = column == .name ? .autoresizingMask : []
             table.addTableColumn(c)
-            table.moveColumn(table.numberOfColumns - 1, toColumn: place)
+            if table.numberOfColumns - 1 != place { table.moveColumn(table.numberOfColumns - 1, toColumn: place) }
         }
+        return before != Set(wanted)
     }
 
-    /// The right click on the header: every column with a tick when it is shown.
-    func columnMenu() -> NSMenu? {
-        guard model.actions.question == nil else { return nil }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for column in ProcessColumn.allCases {
-            let isShown = columns.contains(column)
-            let item = ProcessMenuItem(title: column.spec.name) { [weak model] in model?.setShown(column, !isShown) }
-            item.state = isShown ? .on : .off
-            item.isEnabled = column != .name
+    /// #3090: AppKit asks with -1 whether the drag may begin. The name stays the first.
+    func tableView(_ tableView: NSTableView, shouldReorderColumn columnIndex: Int, toColumn newColumnIndex: Int) -> Bool {
+        columnIndex > 0 && newColumnIndex != 0
+    }
+
+    /// The person dragged a header. Where the model has other columns by now, or the name would not be the first, the model wins.
+    func tableViewColumnDidMove(_ notification: Notification) {
+        guard !isArranging else { return }
+        let dragged = columns
+        if dragged.first == .name, Set(dragged) == Set(model.columns) { model.show(dragged) }
+        if columns != model.columns, arrangeColumns() { sizeColumns() }
+    }
+
+    /// The right click on the header; `place`: the column under the pointer, none past the last one. #3090: every column
+    /// stands once, under its group.
+    func columnMenu(at place: Int) -> NSMenu? {
+        guard !model.isAsking else { return nil }
+        let menu = Self.menu(), shown = columns
+        func add(_ title: String, to menu: NSMenu, isOn: Bool = false, isEnabled: Bool = true,
+                 run: @escaping (ProcessInspectorModel) -> Void) {
+            let item = ProcessMenuItem(title: title) { [weak model] in
+                if let model { run(model) }
+            }
+            item.state = isOn ? .on : .off
+            item.isEnabled = isEnabled
             menu.addItem(item)
         }
+        func addMenu(_ title: String, to menu: NSMenu) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: ""), below = Self.menu()
+            item.submenu = below
+            menu.addItem(item)
+            return below
+        }
+        if shown.indices.contains(place) {
+            let column = shown[place]
+            add("Hide \(column.spec.name)", to: menu, isEnabled: column != .name) { $0.setShown(column, false) }
+            menu.addItem(.separator())
+        }
+        for group in ProcessColumnGroup.allCases {
+            let below = addMenu(group.rawValue, to: menu)
+            for column in group.columns {
+                let isShown = shown.contains(column)
+                add(column.spec.name, to: below, isOn: isShown, isEnabled: column != .name) { $0.setShown(column, !isShown) }
+            }
+        }
+        menu.addItem(.separator())
+        add("Choose Columns\u{2026}", to: menu) { $0.choice.openChooser() }
+        let sets = model.choice.sets, below = addMenu("Column Sets", to: menu)
+        for set in sets { add(set.name, to: below, isOn: set.columns == shown) { $0.show(set.columns) } }
+        if !sets.isEmpty { below.addItem(.separator()) }
+        add("Save as Set\u{2026}", to: below) { $0.choice.askName() }
+        if !sets.isEmpty {
+            let gone = addMenu("Remove Set", to: below)
+            for set in sets { add(set.name, to: gone) { $0.choice.remove(set) } }
+        }
+        add("Usual Columns", to: menu, isEnabled: shown != ProcessColumn.usual) { $0.show(ProcessColumn.usual) }
+        return menu
+    }
+
+    private static func menu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
         return menu
     }
 
@@ -284,7 +344,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// A row that is not selected is selected first, as Finder does. The menu keeps its programs: a refresh while it is
     /// open moves rows, not what it is about.
     func menu(at place: Int) -> NSMenu? {
-        guard shown.indices.contains(place), model.actions.question == nil else { return nil }
+        guard shown.indices.contains(place), !model.isAsking else { return nil }
         if !table.selectedRowIndexes.contains(place) { table.selectRowIndexes([place], byExtendingSelection: false) }
         let ids = selectedIDs, refusal = model.actions.refusal(ids), menu = NSMenu()
         menu.autoenablesItems = false
@@ -332,11 +392,12 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     }
 
     private func fillCells() {
+        let columns = columns
         table.enumerateAvailableRowViews { view, place in
             guard self.shown.indices.contains(place) else { return }
             let item = self.shown[place]
             (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item), self.look)
-            for (n, column) in self.columns.enumerated() {
+            for (n, column) in columns.enumerated() {
                 guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
                 if cell.show(self.content(item, column), self.look) { self.changedCells += 1 }
             }
@@ -431,6 +492,10 @@ final class ProcessNSTableView: NSTableView {
     var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
     var onEndKey: ((_ force: Bool) -> Bool)?
     var onMenu: ((_ row: Int) -> NSMenu?)?
+    /// #3090: a panel or a question is open: the table does nothing and Tab passes it by.
+    var isQuiet: () -> Bool = { false }
+
+    override var acceptsFirstResponder: Bool { !isQuiet() && super.acceptsFirstResponder }
 
     override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
 
@@ -447,14 +512,14 @@ final class ProcessNSTableView: NSTableView {
             if !event.isARepeat { onRefresh() }
             return true
         }
-        if Self.isCommand("p", event), window?.firstResponder === self, let onPause {
+        if Self.isCommand("p", event), window?.firstResponder === self, !isQuiet(), let onPause {
             if !event.isARepeat { onPause() }
             return true
         }
         // Only while the table has the keys: in the search field Command-Delete deletes the text before the cursor.
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.type == .keyDown, event.keyCode == 51, !event.isARepeat, held == .command || held == [.command, .option],
-           window?.firstResponder === self, onEndKey?(held.contains(.option)) == true { return true }
+           window?.firstResponder === self, !isQuiet(), onEndKey?(held.contains(.option)) == true { return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -464,6 +529,7 @@ final class ProcessNSTableView: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard !isQuiet() else { return }
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
            onBranchKey?(event.specialKey == .rightArrow) == true { return }
@@ -492,9 +558,9 @@ final class ProcessMenuItem: NSMenuItem {
 }
 
 final class ProcessHeaderView: NSTableHeaderView {
-    var onMenu: (() -> NSMenu?)?
+    var onMenu: ((_ column: Int) -> NSMenu?)?
 
-    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?(column(at: convert(event.locationInWindow, from: nil))) }
 }
 
 /// No stored properties: AppKit copies header cells bit by bit.

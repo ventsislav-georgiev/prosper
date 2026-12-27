@@ -1,0 +1,403 @@
+import AppKit
+import SwiftUI
+
+/// #3090: the columns' panels over the whole window, as the question for ending a program is.
+struct ProcessColumnLayer: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var choice: ProcessColumnChoice
+
+    var body: some View {
+        switch choice.panel {
+        case .chooser: ProcessColumnChooser(choice: choice)
+        case .naming: ProcessSetNameCard(choice: choice)
+        case nil: EmptyView()
+        }
+    }
+}
+
+/// The buttons and fields behind an open panel are off. The table is not here: it keeps its look and refuses the keys itself.
+struct ProcessBehindPanel: ViewModifier {
+    @ObservedObject var choice: ProcessColumnChoice
+    func body(content: Content) -> some View { content.disabled(choice.panel != nil) }
+}
+
+private struct ProcessPanel<Content: View>: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let title: String
+    let size: CGSize
+    let close: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack {
+            QuestionKeys(spoken: title, cancel: close, turn: {}, press: {})
+            VStack(alignment: .leading, spacing: sz(10)) {
+                Text(title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary).accessibilityAddTraits(.isHeader)
+                content
+            }
+            .padding(sz(16))
+            .frame(maxWidth: size.width, maxHeight: size.height > 0 ? size.height : nil)
+            .background(RoundedRectangle(cornerRadius: sz(10)).fill(Neon.card))
+            .overlay(RoundedRectangle(cornerRadius: sz(10)).stroke(Neon.stroke, lineWidth: 1))
+            .padding(sz(12))
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+        }
+    }
+}
+
+private extension View {
+    func processField() -> some View {
+        padding(.horizontal, sz(8)).padding(.vertical, sz(4))
+            .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))
+            .overlay(RoundedRectangle(cornerRadius: sz(7)).stroke(Neon.stroke, lineWidth: 1))
+    }
+}
+
+/// "Save as Set…"
+struct ProcessSetNameCard: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var choice: ProcessColumnChoice
+
+    var body: some View {
+        ProcessPanel(title: "Save the Columns as a Set", size: CGSize(width: sz(400), height: 0), close: { choice.close() }) {
+            ScaledTextField(placeholder: "Name of the set", text: Binding(get: { choice.name }, set: { choice.type($0) }),
+                            onSubmit: { choice.save() }, fontSize: 12.5, plain: true, focusOnAppear: true, onCancel: { choice.close() },
+                            onMake: { $0.setAccessibilityLabel("Name of the set") })
+                .processField()
+            if let note = choice.note {
+                Text(note).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: sz(8)) {
+                Spacer(minLength: 0)
+                ProcessButton(title: "Cancel") { choice.close() }
+                ProcessButton(title: choice.isReplacing ? "Replace" : "Save") { choice.save() }
+            }
+        }
+    }
+}
+
+/// "Choose Columns…": all columns by group on the left, the shown ones in their order on the right.
+struct ProcessColumnChooser: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var choice: ProcessColumnChoice
+    @State private var keys = ProcessChooserKeys()
+
+    var body: some View {
+        ProcessPanel(title: "Choose Columns", size: CGSize(width: sz(620), height: sz(480)), close: { choice.close() }) {
+            HStack(alignment: .top, spacing: sz(12)) {
+                VStack(spacing: sz(8)) {
+                    ScaledTextField(placeholder: "Find a column", text: $choice.filter, fontSize: 12.5, plain: true, focusOnAppear: true,
+                                    onCancel: { choice.close() }, onDown: { [keys] in keys.go(to: keys.all) },
+                                    onMake: { [keys] in
+                                        $0.setAccessibilityLabel("Find a column")
+                                        keys.field = $0
+                                        keys.join()
+                                    })
+                        .processField()
+                    ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
+                                    generation: liveTheme.generation, onToggle: { choice.tick($0) }, onCancel: { choice.close() },
+                                    onMake: { [keys] in keys.all = $0; keys.join() })
+                }
+                VStack(alignment: .leading, spacing: sz(8)) {
+                    Text("Shown, in this order").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                        .padding(.vertical, sz(4))
+                    ProcessPickList(label: "Shown columns in their order", rows: ProcessPickRow.order(choice), picked: choice.picked,
+                                    generation: liveTheme.generation, onPick: { choice.pick($0) }, onMove: { choice.move($0, to: $1) },
+                                    onStep: { choice.move(by: $0) }, onCancel: { choice.close() },
+                                    onMake: { [keys] in keys.order = $0; keys.join() })
+                    HStack(spacing: sz(8)) {
+                        ProcessButton(title: "Up", isOn: choice.step(-1) != nil) { choice.move(by: -1) }
+                            .help("Move the column to the left (\u{2318}\u{2191})")
+                        ProcessButton(title: "Down", isOn: choice.step(1) != nil) { choice.move(by: 1) }
+                            .help("Move the column to the right (\u{2318}\u{2193})")
+                    }
+                }
+            }
+            HStack(spacing: sz(8)) {
+                ProcessButton(title: "Undo", isOn: choice.canUndo) { choice.undo() }
+                    .help("Show the columns that were there when this was opened")
+                ProcessButton(title: "Usual Columns", isOn: choice.columns != ProcessColumn.usual) { choice.model?.show(ProcessColumn.usual) }
+                Spacer(minLength: 0)
+                ProcessButton(title: "Done") { choice.close() }
+            }
+        }
+    }
+}
+
+/// Tab goes round in the chooser: the filter, all columns, the shown ones.
+@MainActor
+final class ProcessChooserKeys {
+    weak var field: NSView?, all: NSView?, order: NSView?
+
+    func join() {
+        guard let field, let all, let order else { return }
+        (field.nextKeyView, all.nextKeyView, order.nextKeyView) = (all, order, field)
+    }
+
+    func go(to view: NSView?) { view.map { _ = $0.window?.makeFirstResponder($0) } }
+}
+
+// MARK: - The two lists
+
+struct ProcessPickRow: Equatable {
+    /// nil: a heading.
+    var column: ProcessColumn?
+    var text: String
+    /// nil: no tick.
+    var isShown: Bool?
+    var spoken: String
+
+    /// By group; the filter looks at the full name, the header's title and the group. A group without a hit has no heading.
+    @MainActor static func all(_ shown: [ProcessColumn], filter: String) -> [ProcessPickRow] {
+        let wanted = ProcessFormat.folded(filter.trimmingCharacters(in: .whitespaces))
+        let rows = ProcessColumnGroup.allCases.flatMap { group -> [ProcessPickRow] in
+            let fitting = group.columns.filter { column in
+                wanted.isEmpty || [column.spec.name, column.spec.title, group.rawValue].contains { ProcessFormat.folded($0).contains(wanted) }
+            }
+            guard !fitting.isEmpty else { return [] }
+            return [ProcessPickRow(text: group.rawValue, spoken: group.rawValue)] + fitting.map {
+                let isShown = shown.contains($0)
+                return ProcessPickRow(column: $0, text: $0.spec.name, isShown: isShown,
+                                      spoken: "\($0.spec.name), \(isShown ? "shown" : "hidden")")
+            }
+        }
+        return rows.isEmpty ? [ProcessPickRow(text: "No column fits", spoken: "No column fits")] : rows
+    }
+
+    @MainActor static func order(_ choice: ProcessColumnChoice) -> [ProcessPickRow] {
+        choice.columns.map { ProcessPickRow(column: $0, text: $0.spec.name, spoken: choice.spoken($0)) }
+    }
+}
+
+struct ProcessPickList: NSViewRepresentable {
+    let label: String
+    let rows: [ProcessPickRow]
+    var picked: ProcessColumn?
+    let generation: Int
+    var onPick: ((ProcessColumn?) -> Void)?
+    var onToggle: ((ProcessColumn) -> Void)?
+    /// With it rows can be dragged; the place is the one after the move.
+    var onMove: ((ProcessColumn, _ place: Int) -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onCancel: () -> Void = {}
+    var onMake: (NSView) -> Void = { _ in }
+
+    func makeCoordinator() -> ProcessPickController { ProcessPickController(self) }
+    func makeNSView(context: Context) -> NSScrollView {
+        onMake(context.coordinator.table)
+        return context.coordinator.scroll
+    }
+    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.show(self) }
+}
+
+@MainActor
+final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    static let dragged = NSPasteboard.PasteboardType("com.prosper.processinspector.column")
+    let scroll = NSScrollView()
+    let table = ProcessPickTable()
+    private var list: ProcessPickList
+    private var rows: [ProcessPickRow] = []
+    private var look = ProcessTableLook(generation: -1)
+    private var isShowing = false
+
+    init(_ list: ProcessPickList) {
+        self.list = list
+        super.init()
+        let column = NSTableColumn(identifier: .init("column"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .plain
+        table.intercellSpacing = .zero
+        table.usesAutomaticRowHeights = false
+        table.allowsMultipleSelection = false
+        table.setAccessibilityLabel(list.label)
+        table.dataSource = self
+        table.delegate = self
+        if list.onMove != nil {
+            table.registerForDraggedTypes([Self.dragged])
+            table.setDraggingSourceOperationMask(.move, forLocal: true)
+            table.setDraggingSourceOperationMask([], forLocal: false)
+        }
+        table.onKey = { [weak self] in self?.key($0) ?? false }
+        table.onStep = list.onStep == nil ? nil : { [weak self] in self?.list.onStep?($0) }
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        show(list)
+    }
+
+    /// Rows that only have another tick are changed in place: the one under VoiceOver's cursor stays.
+    func show(_ new: ProcessPickList) {
+        let old = rows, restyled = look.generation != new.generation
+        (list, rows) = (new, new.rows)
+        isShowing = true
+        defer { isShowing = false }
+        if restyled {
+            look = ProcessTableLook(generation: new.generation)
+            table.rowHeight = look.rowHeight
+            table.backgroundColor = look.background
+            scroll.backgroundColor = look.background
+        }
+        let chosen = new.onPick == nil ? column(at: table.selectedRow, in: old) : new.picked
+        if restyled || old.map(\.text) != rows.map(\.text) {
+            table.reloadData()
+        } else {
+            for (n, row) in rows.enumerated() where old[n] != row {
+                (table.view(atColumn: 0, row: n, makeIfNecessary: false) as? ProcessPickCell)?.show(row, look)
+                (table.rowView(atRow: n, makeIfNecessary: false) as? ProcessRowView)?.show(row.spoken, look)
+            }
+        }
+        let place = chosen.flatMap { chosen in rows.firstIndex { $0.column == chosen } }
+        guard table.selectedRow != place ?? -1 else { return }
+        table.selectRowIndexes(place.map { [$0] } ?? [], byExtendingSelection: false)
+        if let place { table.scrollRowToVisible(place) }
+    }
+
+    private func column(at place: Int, in rows: [ProcessPickRow]) -> ProcessColumn? {
+        rows.indices.contains(place) ? rows[place].column : nil
+    }
+
+    /// Up and Down pass over the headings. false: the key is the system's.
+    private func key(_ code: UInt16) -> Bool {
+        switch code {
+        case 53: list.onCancel()
+        case 49:
+            guard let column = column(at: table.selectedRow, in: rows) else { return false }
+            list.onToggle?(column)
+        case 125, 126:
+            let now = table.selectedRow
+            let next = code == 125 ? rows.indices.first { $0 > now && rows[$0].column != nil }
+                : rows.indices.last { $0 < now && rows[$0].column != nil }
+            guard let next else { return true }
+            table.selectRowIndexes([next], byExtendingSelection: false)
+            table.scrollRowToVisible(next)
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: NSTableView
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row) else { return nil }
+        let cell = ProcessPickCell { [weak self] in self?.list.onToggle?($0) }
+        cell.show(rows[row], look)
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        guard rows.indices.contains(row) else { return nil }
+        let view = ProcessRowView()
+        view.show(rows[row].spoken, look)
+        return view
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { column(at: row, in: rows) != nil }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !isShowing { list.onPick?(column(at: table.selectedRow, in: rows)) }
+    }
+
+    // MARK: dragging
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard list.onMove != nil, let column = column(at: row, in: rows), column != .name else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(column.rawValue, forType: Self.dragged)
+        return item
+    }
+
+    /// Between two rows, below the name.
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        info.draggingSource as? NSTableView === table && operation == .above && row > 0 ? .move : []
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let column = info.draggingPasteboard.string(forType: Self.dragged).flatMap(ProcessColumn.init(rawValue:)),
+              let from = rows.firstIndex(where: { $0.column == column }) else { return false }
+        list.onMove?(column, row > from ? row - 1 : row)
+        return true
+    }
+}
+
+final class ProcessPickTable: NSTableView {
+    var onKey: ((_ code: UInt16) -> Bool)?
+    /// Command-Up and Command-Down from anywhere in the panel.
+    var onStep: ((Int) -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.keyCode == 126 || event.keyCode == 125, let onStep,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+            onStep(event.keyCode == 126 ? -1 : 1)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 48, held.isEmpty || held == .shift {
+            if held.isEmpty { window?.selectKeyView(following: self) } else { window?.selectKeyView(preceding: self) }
+            return
+        }
+        if held.isEmpty, onKey?(event.keyCode) == true { return }
+        super.keyDown(with: event)
+    }
+}
+
+final class ProcessPickCell: NSView {
+    let tick = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let label = NSTextField(labelWithString: "")
+    private let onToggle: (ProcessColumn) -> Void
+    private var row: ProcessPickRow?
+    private var gap: CGFloat = 0
+
+    init(onToggle: @escaping (ProcessColumn) -> Void) {
+        self.onToggle = onToggle
+        super.init(frame: .zero)
+        tick.target = self
+        tick.action = #selector(press)
+        tick.refusesFirstResponder = true           // Space in the list ticks the row
+        tick.lineBreakMode = .byTruncatingTail
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(tick)
+        addSubview(label)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    func show(_ new: ProcessPickRow, _ look: ProcessTableLook) {
+        row = new
+        gap = look.gap
+        tick.isHidden = new.isShown == nil
+        label.isHidden = new.isShown != nil
+        tick.state = new.isShown == true ? .on : .off
+        tick.isEnabled = new.column != .name
+        tick.attributedTitle = NSAttributedString(string: new.text, attributes: [.font: look.font, .foregroundColor: look.text])
+        label.stringValue = new.text
+        label.font = new.column == nil ? .systemFont(ofSize: look.font.pointSize, weight: .semibold) : look.font
+        label.textColor = look.text
+        toolTip = new.text
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        for view in [tick, label] as [NSView] {
+            let height = view.intrinsicContentSize.height
+            view.frame = NSRect(x: gap, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - 2 * gap, 0), height: height)
+        }
+    }
+
+    /// The tick is the model's: refused, it stands as it was.
+    @objc private func press() {
+        tick.state = row?.isShown == true ? .on : .off
+        if let column = row?.column { onToggle(column) }
+    }
+}

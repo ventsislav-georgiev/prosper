@@ -66,6 +66,8 @@ tag from the now-released section and put it on the new top draft.
   names that program. (#3115)
 - Process Inspector: CPU and disk use now also stand for most programs of the system and of other users, and there are
   new columns for power, energy and an app together with its helpers. (#3089)
+- Process Inspector: choose the columns in one place, drag them into your own order, and keep sets of columns under a
+  name. Right click the table header to find them all by group. (#3090)
 
 ## v2.212.0
 

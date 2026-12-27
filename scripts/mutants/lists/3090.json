@@ -1,0 +1,70 @@
+{
+ "entry": 3090,
+ "filter": "ProcessColumnSetTests",
+ "mutants": [
+  {
+   "name": "a-dropped-header-is-not-kept",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "if dragged.first == .name, Set(dragged) == Set(model.columns) { model.show(dragged) }",
+   "new": "",
+   "filter": "ProcessTableColumnChoiceTests/testADraggedHeaderChangesTheOrderAndNothingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "a-late-drag-wins-over-the-model",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "if dragged.first == .name, Set(dragged) == Set(model.columns) {",
+   "new": "if dragged.first == .name {",
+   "filter": "ProcessTableColumnChoiceTests/testADragThatEndsAfterTheColumnsChangedGivesWay",
+   "expect": "killed"
+  },
+  {
+   "name": "a-header-goes-before-the-name",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "columnIndex > 0 && newColumnIndex != 0",
+   "new": "columnIndex > 0",
+   "filter": "ProcessTableColumnChoiceTests/testNothingGoesBeforeTheName",
+   "expect": "killed"
+  },
+  {
+   "name": "unknown-columns-leave-the-store",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnSets.swift",
+   "old": "[\"name\": name, \"columns\": stored]",
+   "new": "[\"name\": name, \"columns\": columns.map(\\.rawValue)]",
+   "filter": "ProcessColumnSetTests/testAColumnOfANewerVersionStaysInTheStore",
+   "expect": "killed"
+  },
+  {
+   "name": "replaced-without-a-question",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnChoice.swift",
+   "old": "if let same, !isReplacing {",
+   "new": "if let same, false {",
+   "filter": "ProcessColumnSetTests/testTheSameNameReplacesAfterASecondPress",
+   "expect": "killed"
+  },
+  {
+   "name": "the-table-works-under-a-panel",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "actions.question != nil || choice.panel != nil",
+   "new": "actions.question != nil",
+   "filter": "ProcessTableColumnChoiceTests/testTheTableIsQuietUnderAPanel",
+   "expect": "killed"
+  },
+  {
+   "name": "a-row-dragged-down-lands-one-too-far",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumnChooser.swift",
+   "old": "row > from ? row - 1 : row",
+   "new": "row",
+   "filter": "ProcessColumnChooserTests/testTheOrderByKeysButtonsAndDragging",
+   "expect": "killed"
+  },
+  {
+   "name": "the-panel-outlives-the-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        choice.stop()\n",
+   "new": "",
+   "filter": "ProcessColumnChooserTests/testTheWindowClosesWithTheChooserOpen",
+   "expect": "killed"
+  }
+ ]
+}

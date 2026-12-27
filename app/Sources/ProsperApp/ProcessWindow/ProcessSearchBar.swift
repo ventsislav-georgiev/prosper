@@ -28,6 +28,7 @@ struct ProcessSearchBar: View {
                             fontSize: 12.5, plain: true, onCancel: { model.escape() }, onDown: { model.focusTable?(true) },
                             onMake: { [weak model = model] field in
                                 field.setAccessibilityLabel("Search processes")
+                                model?.choice.quietField = { [weak field] in field?.refusesFirstResponder = $0 }
                                 model?.focusField = { [weak field] in field.map { _ = $0.window?.makeFirstResponder($0) } }
                             })
                 .frame(minWidth: sz(110), maxWidth: .infinity)

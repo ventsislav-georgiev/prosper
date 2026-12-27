@@ -21,32 +21,32 @@
   {
    "name": "sorted-by-a-hidden-column",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "        if !isShown, tree.sort?.column == column {",
-   "new": "        if isShown, tree.sort?.column == column {",
+   "old": "if let sorted = tree.sort?.column, old.contains(sorted), !new.contains(sorted) {",
+   "new": "if let sorted = tree.sort?.column, old.contains(sorted), new.contains(sorted) {",
    "filter": "ProcessTableColumnChoiceTests/testAColumnIsReadOnlyWhileItIsShown",
    "expect": "killed"
   },
   {
    "name": "a-paused-window-reads-for-a-new-column",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "if !refresh.isPaused, !lastReads.isSuperset(of: reads)",
-   "new": "if !lastReads.isSuperset(of: reads)",
+   "old": "if !refresh.isPaused, !lastReads.isSuperset(of: came)",
+   "new": "if !lastReads.isSuperset(of: came)",
    "filter": "ProcessTableColumnChoiceTests/testShownDuringAReadingItIsReadAfterItAndPausedNotAtAll",
    "expect": "killed"
   },
   {
    "name": "the-name-can-be-hidden",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
-   "old": "guard column != .name, isShown != columns.contains(column)",
-   "new": "guard isShown != columns.contains(column)",
+   "old": "let new = ProcessColumn.arranged(wanted), old = columns",
+   "new": "let new = wanted, old = columns",
    "filter": "ProcessTableColumnChoiceTests/testAColumnComesAndGoesAndTheRestStays",
    "expect": "killed"
   },
   {
    "name": "a-stored-choice-without-the-name",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
-   "old": "allCases.filter { $0 == .name || known.contains($0) }",
-   "new": "allCases.filter { known.contains($0) }",
+   "old": "return known.isEmpty ? usual : arranged(known)",
+   "new": "return known.isEmpty ? usual : known",
    "filter": "ProcessTableColumnsTests/testAnUnknownOrDamagedStoredChoice",
    "expect": "killed"
   },

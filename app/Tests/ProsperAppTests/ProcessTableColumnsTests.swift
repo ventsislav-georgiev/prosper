@@ -301,7 +301,8 @@ final class ProcessTableColumnsTests: XCTestCase {
 
     @MainActor
     func testAnUnknownOrDamagedStoredChoice() {
-        XCTAssertEqual(ProcessColumn.shown(stored: ["path", "from-the-future", "cpu"]), [.name, .cpu, .path], "in the table's order, with the name")
+        XCTAssertEqual(ProcessColumn.shown(stored: ["path", "from-the-future", "cpu", "name", "path"]), [.name, .path, .cpu], "in the person's order, the name first, each once")
+        XCTAssertEqual(ProcessColumn.shown(stored: ["name", "pid", "cpu", "user", "path"]), [.name, .pid, .cpu, .user, .path], "as the version before kept it")
         XCTAssertEqual(ProcessColumn.shown(stored: ["cpu", 7, "cpu"] as [Any]), [.name, .cpu])
         for damaged in [nil, "cpu", 5, [], ["from-the-future"], [1, 2], ["cpu": true], Data()] as [Any?] {
             XCTAssertEqual(ProcessColumn.shown(stored: damaged), ProcessColumn.usual, "\(String(describing: damaged))")
@@ -312,7 +313,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         let model = ProcessInspectorWindow().makeModel()        // never started: it reads no real process
         XCTAssertEqual(model.columns, [.name, .threads])
         model.setShown(.cpu, true)
-        XCTAssertEqual(Preferences.defaults.object(forKey: key) as? [String], ["name", "cpu", "threads"])
+        XCTAssertEqual(Preferences.defaults.object(forKey: key) as? [String], ["name", "threads", "cpu"], "at the end")
         model.setShown(.cpu, false)
         model.setShown(.threads, false)
         XCTAssertEqual(Preferences.processInspectorColumns, [.name], "only the name is a choice too")
@@ -422,11 +423,11 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         model.setShown(.parentPID, true)
         model.setShown(.path, true)
         window.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(ids(controller), ["name", "pid", "parentPID", "cpu", "memory", "disk", "user", "path"])
+        XCTAssertEqual(ids(controller), ["name", "pid", "cpu", "memory", "disk", "user", "parentPID", "path"])
         XCTAssertEqual(text(controller, .path, row: 60), "/opt/p61")
         XCTAssertEqual(text(controller, .cpu, row: 60), "0%")
         let path = table.view(atColumn: table.column(withIdentifier: .init("path")), row: 60, makeIfNecessary: false) as? ProcessCell
-        let parent = table.view(atColumn: 2, row: 60, makeIfNecessary: false) as? ProcessCell
+        let parent = table.view(atColumn: 6, row: 60, makeIfNecessary: false) as? ProcessCell
         XCTAssertEqual(path?.label.alignment, .left)
         XCTAssertEqual(parent?.label.alignment, .right)
         XCTAssertEqual(parent?.label.font, ProcessTableLook(generation: 1).digits)
@@ -461,17 +462,197 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
     func testTheHeadersMenuHasATickForEachColumn() async throws {
         let feed = ProcessFeed([fakeProcess(1)]), model = feed.model(), (controller, _) = await started(feed, model)
         let header = try XCTUnwrap(controller.table.headerView as? ProcessHeaderView)
-        let menu = try XCTUnwrap(header.onMenu?())
-        XCTAssertEqual(menu.items.map(\.title), ProcessColumn.allCases.map(\.spec.name))
-        XCTAssertEqual(menu.items.filter { $0.state == .on }.map(\.title), ["Name", "PID", "CPU", "Memory", "Disk", "User"])
-        XCTAssertEqual(menu.items.filter { !$0.isEnabled }.map(\.title), ["Name"])
-        (menu.items.first { $0.title == "Nice value" } as? ProcessMenuItem)?.press()
-        (menu.items.first { $0.title == "CPU" } as? ProcessMenuItem)?.press()
+        func items(_ menu: NSMenu?) -> [NSMenuItem] {
+            menu?.items.filter { item in ProcessColumnGroup.allCases.contains { $0.rawValue == item.title } }.flatMap { $0.submenu?.items ?? [] } ?? []
+        }
+        let menu = try XCTUnwrap(header.onMenu?(2))
+        XCTAssertEqual(menu.items.map(\.title), ["Hide CPU", ""] + ProcessColumnGroup.allCases.map(\.rawValue)
+            + ["", "Choose Columns\u{2026}", "Column Sets", "Usual Columns"])
+        XCTAssertEqual(items(menu).count, ProcessColumn.allCases.count)
+        XCTAssertEqual(Set(items(menu).map(\.title)), Set(ProcessColumn.allCases.map(\.spec.name)), "every column once")
+        XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "Memory", "Disk", "User"])
+        XCTAssertEqual(items(menu).filter { !$0.isEnabled }.map(\.title), ["Name"])
+        XCTAssertEqual(menu.items.last?.isEnabled, false, "they are shown")
+        press(items(menu).first { $0.title == "Nice value" })
+        press(menu.items.first)
         XCTAssertEqual(ids(controller), ["name", "pid", "memory", "disk", "user", "nice"])
-        let next = header.onMenu?()?.items.filter { $0.state == .on }.map(\.title)
-        XCTAssertEqual(next, ["Name", "PID", "Memory", "Disk", "User", "Nice value"])
+        let next = try XCTUnwrap(header.onMenu?(0))
+        XCTAssertEqual(Set(items(next).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "Memory", "Disk", "User", "Nice value"])
+        XCTAssertEqual(next.items.first?.title, "Hide Name")
+        XCTAssertEqual(next.items.first?.isEnabled, false)
+        XCTAssertEqual(header.onMenu?(-1)?.items.first?.title, "Process", "past the last column there is nothing to hide")
+        press(next.items.last)
+        XCTAssertEqual(model.columns, ProcessColumn.usual)
+        let rect = header.headerRect(ofColumn: 3), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        XCTAssertEqual(header.menu(for: click)?.items.first?.title, "Hide Memory", "the one under the pointer")
+        for column in ProcessColumn.usual where column != .name { press(header.onMenu?(controller.table.column(withIdentifier: .init(column.rawValue)))?.items.first) }
+        XCTAssertEqual(ids(controller), ["name"], "the last one beside the name can go too")
         model.actions.ask(force: false, model.rows.map(\.id))
-        XCTAssertTrue(header.onMenu?() == nil, "not under a question")
+        XCTAssertTrue(header.onMenu?(0) == nil, "not under a question")
+        model.actions.answer(false)
+    }
+
+    private func press(_ item: NSMenuItem?) {
+        guard let item = item as? ProcessMenuItem else { return XCTFail("no such entry") }
+        item.press()
+    }
+
+    // MARK: the order (#3090)
+
+    /// AppKit moves the column and tells the delegate; the drag itself needs a mouse.
+    func testADraggedHeaderChangesTheOrderAndNothingElse() async throws {
+        let feed = ProcessFeed((1...300).map { fakeProcess($0, cpu: Double($0)) })
+        var kept: [[ProcessColumn]] = []
+        let model = feed.model(keepColumns: { kept.append($0) }), (controller, window) = await started(feed, model)
+        let table = controller.table, clip = controller.scroll.contentView
+        XCTAssertTrue(table.allowsColumnReordering)
+        model.click(.cpu)
+        table.selectRowIndexes([60], byExtendingSelection: false)
+        clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: 55).minY + 5))
+        controller.scroll.reflectScrolledClipView(clip)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let top = clip.bounds.minY, made = controller.changedCells, widths = table.tableColumns.map(\.width).sorted()
+        let cell = table.view(atColumn: 2, row: 60, makeIfNecessary: false)
+        XCTAssertTrue(cell != nil)
+        table.moveColumn(2, toColumn: 4)
+        XCTAssertEqual(kept, [[.name, .pid, .memory, .disk, .cpu, .user]], "one save")
+        XCTAssertEqual(model.columns, [.name, .pid, .memory, .disk, .cpu, .user])
+        XCTAssertTrue(model.move(.user, to: 1))
+        XCTAssertEqual(ids(controller), ["name", "user", "pid", "memory", "disk", "cpu"], "and the model moves the table")
+        XCTAssertEqual(kept.count, 2)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(table.view(atColumn: 5, row: 60, makeIfNecessary: false) === cell, "the cells move along")
+        XCTAssertEqual(controller.changedCells, made)
+        XCTAssertEqual(table.selectedRowIndexes, [60])
+        XCTAssertEqual(clip.bounds.minY, top, accuracy: 0.5)
+        XCTAssertEqual(table.tableColumns.map(\.width).sorted(), widths)
+        XCTAssertEqual(model.tree.sort?.column, .cpu)
+        XCTAssertEqual(table.tableColumns.last?.headerCell.accessibilityLabel(), "CPU, sorted descending")
+        feed.rows = (1...300).map { fakeProcess($0, cpu: Double($0), memory: 9 << 20) }
+        XCTAssertEqual(feed.reads, 1, "a move reads nothing")
+        feed.go()
+        await eventually("refreshed") { feed.waits.count == 2 }
+        XCTAssertEqual(text(controller, .memory, row: 60), "9 MB", "each cell is filled by its own column")
+    }
+
+    func testNothingGoesBeforeTheName() async {
+        let feed = ProcessFeed([fakeProcess(1)])
+        var kept: [[ProcessColumn]] = []
+        let model = feed.model(keepColumns: { kept.append($0) }), (controller, _) = await started(feed, model), table = controller.table
+        func may(_ from: Int, _ to: Int) -> Bool? { table.delegate?.tableView?(table, shouldReorderColumn: from, toColumn: to) }
+        XCTAssertEqual([may(0, -1), may(0, 2), may(2, 0)], [false, false, false])
+        XCTAssertEqual([may(2, -1), may(2, 1), may(1, 5)], [true, true, true])
+        table.moveColumn(2, toColumn: 0)
+        XCTAssertEqual(ids(controller), ProcessColumn.usual.map(\.rawValue), "put back")
+        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 6), (.cpu, 2), (.threads, 1)] {
+            XCTAssertFalse(model.move(column, to: place), "\(column) \(place)")
+        }
+        XCTAssertEqual(kept, [])
+        model.stop()
+        XCTAssertFalse(model.move(.cpu, to: 1))
+        XCTAssertEqual(kept, [], "a closed window keeps nothing")
+    }
+
+    /// The drag began over other columns than the model has at its end.
+    func testADragThatEndsAfterTheColumnsChangedGivesWay() async {
+        let feed = ProcessFeed([fakeProcess(1)]), model = feed.model(), (controller, _) = await started(feed, model)
+        let tell = model.onColumns
+        model.onColumns = nil
+        model.show([.name, .cpu, .path])
+        model.onColumns = tell
+        controller.table.moveColumn(1, toColumn: 3)
+        XCTAssertEqual(model.columns, [.name, .cpu, .path])
+        XCTAssertEqual(ids(controller), ["name", "cpu", "path"])
+    }
+
+    // MARK: sets (#3090)
+
+    func testASetIsOneSaveAndOneReading() async throws {
+        let kernel = CountingKernel()
+        kernel.records = [CountingKernel.record(1), CountingKernel.record(2)]
+        kernel.task = [1: CountingKernel.task(threads: 3), 2: CountingKernel.task(threads: 4)]
+        let feed = ProcessFeed(), table = ReaderBox(kernel.source)
+        feed.answer = { table.read($0) }
+        let many: [ProcessColumn] = [.threads, .openFiles, .children, .state, .faults, .virtualSize, .nice, .path, .age, .parentPID]
+        let sets = [ProcessColumnSet(name: "All", stored: many.map(\.rawValue)),
+                    ProcessColumnSet(name: "Later", stored: ["from-the-future"])]
+        var kept: [[ProcessColumn]] = []
+        let model = feed.model(keepColumns: { kept.append($0) }, sets: sets), (controller, window) = await started(feed, model)
+        func choose(_ name: String) {
+            let menu = (controller.table.headerView as? ProcessHeaderView)?.onMenu?(-1)
+            press(menu?.items.first { $0.title == "Column Sets" }?.submenu?.items.first { $0.title == name })
+        }
+        feed.held = true
+        feed.go()
+        await eventually("reading") { feed.running == 1 }
+        model.click(.cpu)
+        choose("All")
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ids(controller), ["name"] + many.map(\.rawValue), "in the set's order")
+        XCTAssertEqual(kept, [[.name] + many])
+        XCTAssertTrue(model.tree.sort == nil, "CPU is not there any more")
+        let n = controller.table.column(withIdentifier: .init("threads"))
+        let cell = controller.table.view(atColumn: n, row: 0, makeIfNecessary: false) as? ProcessCell
+        XCTAssertEqual(cell?.label.stringValue, "\u{2013}")
+        XCTAssertEqual(cell?.label.toolTip, ProcessColumnSpec.tooEarly)
+        feed.held = false
+        await eventually("one more") { feed.waits.count == 2 }
+        XCTAssertEqual(feed.reads, 3, "one reading for all ten")
+        XCTAssertEqual(feed.asked.last, [.task, .files, .children])
+        XCTAssertEqual(Set([text(controller, .threads), text(controller, .threads, row: 1)]), ["3", "4"])
+        choose("Later")
+        XCTAssertEqual(ids(controller), ["name"], "nothing this version knows")
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertEqual(controller.shown.count, 2)
+        choose("All")
+        choose("All")
+        XCTAssertEqual(kept.count, 3, "the same again is no change")
+        XCTAssertEqual(feed.reads, 3, "all of it was in the last reading")
+        model.togglePause()
+        model.show([.name, .signer])
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(feed.reads, 3, "paused")
+        model.togglePause()
+        await eventually("on") { feed.reads == 4 }
+        XCTAssertEqual(feed.asked.last, .signing)
+    }
+
+    /// Without a view over it: also a table that still has the keys does nothing under a panel.
+    func testTheTableIsQuietUnderAPanel() async throws {
+        let feed = ProcessFeed([fakeProcess(1), fakeProcess(2, parent: 1)]), model = feed.model(), (controller, window) = await started(feed, model)
+        let table = controller.table
+        var found = 0
+        model.focusField = { found += 1 }
+        func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                           characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        let left = String(Character(NSEvent.SpecialKey.leftArrow.unicodeScalar))
+        XCTAssertTrue(window.makeFirstResponder(table))
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        for open in [model.choice.openChooser, model.choice.askName] {
+            open()
+            XCTAssertFalse(table.acceptsFirstResponder)
+            for event in [try key(3, "f", .command), try key(15, "r", .command), try key(35, "p", .command), try key(51, "\u{7F}", .command)] {
+                _ = table.performKeyEquivalent(with: event)
+            }
+            table.keyDown(with: try key(123, left))
+            XCTAssertEqual(found, 0)
+            XCTAssertEqual(feed.reads, 1)
+            XCTAssertFalse(model.refresh.isPaused)
+            XCTAssertTrue(model.actions.question == nil)
+            XCTAssertEqual(controller.shown.count, 2, "the branch stays open")
+            XCTAssertTrue(controller.menu(at: 0) == nil && controller.columnMenu(at: 1) == nil)
+            model.choice.close()
+            XCTAssertTrue(window.firstResponder === table)
+        }
+        table.keyDown(with: try key(123, left))
+        XCTAssertEqual(controller.shown.count, 1, "and works again")
+        model.actions.ask(force: false, model.rows.map(\.id))
+        model.choice.openChooser()
+        XCTAssertTrue(model.choice.panel == nil, "one at a time")
         model.actions.answer(false)
     }
 }

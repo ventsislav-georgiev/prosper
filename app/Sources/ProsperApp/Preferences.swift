@@ -239,6 +239,7 @@ enum Preferences {
         static let fanTripHeld = "fanTripHeld"
         static let processInspectorInterval = "processInspectorInterval"
         static let processInspectorColumns = "processInspectorColumns"
+        static let processInspectorColumnSets = "processInspectorColumnSets"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1909,10 +1910,16 @@ enum Preferences {
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorInterval) }
     }
 
-    /// #3087: the columns of the Process Inspector's table, chosen by a right click on its header. No Settings pane has it.
+    /// #3087: the columns of the Process Inspector's table in their order, chosen in its window. No Settings pane has it.
     static var processInspectorColumns: [ProcessColumn] {
         get { ProcessColumn.shown(stored: defaults.object(forKey: Keys.processInspectorColumns)) }
         set { defaults.set(newValue.map(\.rawValue), forKey: Keys.processInspectorColumns) }
+    }
+
+    /// #3090: the sets of columns the person has kept under a name, in the order they were made. No Settings pane has it.
+    static var processInspectorColumnSets: [ProcessColumnSet] {
+        get { ProcessColumnSet.sets(stored: defaults.object(forKey: Keys.processInspectorColumnSets)) }
+        set { defaults.set(newValue.map(\.kept), forKey: Keys.processInspectorColumnSets) }
     }
 
     /// Base sampling period (seconds) for every System Stats module. Higher = less
