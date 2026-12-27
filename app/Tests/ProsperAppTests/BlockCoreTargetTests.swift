@@ -17,6 +17,10 @@ final class BlockCoreTargetTests: XCTestCase {
             let text = try String(contentsOf: file, encoding: .utf8).replacing(#/(?m)(^|\s)\/\/[^\n]*/#, with: "")
             XCTAssertEqual(Set(ImportScan.modules(in: text)).subtracting(["ProsperControl", "ProsperEngineKernel"]), [], file.lastPathComponent)
             XCTAssertFalse(text.contains(/\b(?:public|open)\s/), "\(file.lastPathComponent) has a public name")
+            // The page's text goes through here too: nothing of it may reach a log (WebBlockTargetTests has the same words).
+            for word in ["logger", "Logger", "OSLog", "os_log", "NSLog", "print(", ".log.", "signpost"] {
+                XCTAssertFalse(text.contains(word), "\(file.lastPathComponent) contains \(word)")
+            }
         }
     }
 
