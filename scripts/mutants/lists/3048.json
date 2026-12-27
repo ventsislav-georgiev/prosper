@@ -1,0 +1,24 @@
+{
+  "entry": 3048,
+  "filter": "ProcessMemoryCompareTests|ProcessMemoryTypedValueTests|ProcessMemoryTargetTests",
+  "mutants": [
+    {"name": "m1_exact_takes_the_upper_border", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "{ $0 >= low && $0 < high }", "new": "{ $0 >= low && $0 <= high }",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testDecimals", "note": "12.5 finds 12.55 too"},
+    {"name": "m2_more_is_not_strict", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "{ $0 > a }", "new": "{ $0 >= a }",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testEachWholeTypeAtItsLimits", "note": "more than 5 finds 5"},
+    {"name": "m3_the_last_slot_is_left_out", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "min(starts - 1, bytes - size) / step + 1", "new": "min(starts - 1, bytes - size) / step",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testTheFirstAndTheLastSlotOfAPiece", "note": "a piece ends one slot early"},
+    {"name": "m4_int32_without_its_sign", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "whole(rule, area, Int32.self, UInt32.self, &hits)", "new": "whole(rule, area, UInt32.self, UInt32.self, &hits)",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testEachWholeTypeAtItsLimits", "note": "-1 counts as more than 5"},
+    {"name": "m5_same_decimals_by_number_not_bits", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "minus zero is not zero.\n        case .same: pairs(area, &hits, Bits.self)", "new": "minus zero is not zero.\n        case .same: pairs(area, &hits, T.self)",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testDecimals", "note": "an unmoved NaN is lost and -0 is the same as 0"},
+    {"name": "m6_up_by_goes_round", "file": "app/Sources/ProcessMemoryCore/PieceCompare.swift",
+     "old": "return !over && now == sum", "new": "return now == sum",
+     "expect": "killed", "filter": "ProcessMemoryCompareTests/testEachWholeTypeAtItsLimits", "note": "250 to 4 counts as up by 10 for a byte"}
+  ]
+}
