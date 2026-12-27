@@ -1,0 +1,30 @@
+{
+ "entry": 3083,
+ "filter": "ProcessTableTests",
+ "mutants": [
+  {
+   "name": "the-base-moves-each-time",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "                now.usage = before.usage\n                now.time = before.time\n",
+   "new": "                now.usage = usage\n                now.time = time\n",
+   "filter": "ProcessTableTests/testTheThirdOfThreeQuickReadingsComparesWithTheFirst",
+   "expect": "killed"
+  },
+  {
+   "name": "no-shortest-span",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "private static let shortestSpan = 0.4",
+   "new": "private static let shortestSpan = 0.0",
+   "filter": "ProcessTableTests/testAReadingTooSoonKeepsTheRatesAndTakesTheRest",
+   "expect": "killed"
+  },
+  {
+   "name": "a-clock-that-went-back-is-too-soon",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "(0..<Self.shortestSpan).contains(time - before.time)",
+   "new": "time - before.time < Self.shortestSpan",
+   "filter": "ProcessTableTests/testAClockThatWentBackIsRateZeroAndANewBase",
+   "expect": "killed"
+  }
+ ]
+}

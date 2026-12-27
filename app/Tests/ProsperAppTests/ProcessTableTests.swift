@@ -102,14 +102,168 @@ final class ProcessTableTests: XCTestCase {
         XCTAssertEqual(table.read()?.first?.rates, ProcessRates(cpu: 0, diskRead: 0, diskWritten: 100))
     }
 
-    func testNoElapsedTimeIsRateZero() {
+    func testAClockThatWentBackIsRateZeroAndANewBase() {
         let kernel = FakeKernel()
         kernel.records = [record(7)]
         kernel.usages[7] = usage()
         var table = ProcessTable(source: kernel.source)
         _ = table.read()
+        kernel.time -= 1
         kernel.usages[7] = usage(cpuSeconds: 1, read: 10, written: 10)
         XCTAssertEqual(table.read()?.first?.rates, ProcessRates(cpu: 0, diskRead: 0, diskWritten: 0))
+        kernel.time += 0.5
+        kernel.usages[7] = usage(cpuSeconds: 1.25, read: 20, written: 10)
+        let next = table.read()?.first?.rates
+        XCTAssertEqual(next?.cpu ?? -1, 0.5, accuracy: 0.001, "compared with the reading after the jump")
+        XCTAssertEqual(next?.diskRead ?? -1, 20, accuracy: 0.001)
+    }
+
+    // MARK: readings close together (#3083)
+
+    /// Process 7 after readings at 100 s and 101 s that showed 50% and 100 B/s; the base is the one at 101 s.
+    private func shown(_ kernel: FakeKernel) -> ProcessTable {
+        kernel.records = [record(7)]
+        kernel.usages[7] = usage(cpuSeconds: 1, read: 1_000)
+        var table = ProcessTable(source: kernel.source)
+        _ = table.read()
+        kernel.time = 101
+        kernel.usages[7] = usage(cpuSeconds: 1.5, read: 1_100)
+        let rates = table.read()?.first?.rates
+        XCTAssertEqual(rates?.cpu ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertEqual(rates?.diskRead ?? -1, 100, accuracy: 0.001)
+        return table
+    }
+
+    func testAReadingTooSoonKeepsTheRatesAndTakesTheRest() {
+        for after in [0, 0.03, 0.39] {
+            let kernel = FakeKernel()
+            var table = shown(kernel)
+            kernel.time = 101 + after
+            kernel.records?[0].state = .stopped
+            kernel.usages[7] = usage(cpuSeconds: 2.5, memory: 77, read: 9_000, written: 5)
+            let row = table.read()?.first
+            XCTAssertEqual(row?.rates?.cpu ?? -1, 0.5, accuracy: 0.001, "after \(after) s")
+            XCTAssertEqual(row?.rates?.diskRead ?? -1, 100, accuracy: 0.001, "after \(after) s")
+            XCTAssertEqual(row?.rates?.diskWritten, 0, "after \(after) s")
+            XCTAssertEqual(row?.numbers?.memory, 77)
+            XCTAssertEqual(row?.numbers?.cpuSeconds ?? -1, 2.5, accuracy: 0.001)
+            XCTAssertEqual(row?.numbers?.diskRead, 9_000)
+            XCTAssertEqual(row?.numbers?.diskWritten, 5)
+            XCTAssertEqual(row?.state, .stopped)
+        }
+    }
+
+    func testFromTheLimitOnTheRatesAreNew() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.4
+        kernel.usages[7] = usage(cpuSeconds: 1.9, read: 1_500, written: 200)
+        let rates = table.read()?.first?.rates
+        XCTAssertEqual(rates?.cpu ?? -1, 1, accuracy: 0.001)
+        XCTAssertEqual(rates?.diskRead ?? -1, 1_000, accuracy: 0.001)
+        XCTAssertEqual(rates?.diskWritten ?? -1, 500, accuracy: 0.001)
+    }
+
+    func testTheThirdOfThreeQuickReadingsComparesWithTheFirst() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.2
+        kernel.usages[7] = usage(cpuSeconds: 1.7, read: 1_100)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 0.5, accuracy: 0.001)
+        kernel.time = 101.4
+        kernel.usages[7] = usage(cpuSeconds: 1.7, read: 1_500)
+        let third = table.read()?.first?.rates
+        XCTAssertEqual(third?.cpu ?? -1, 0.5, accuracy: 0.001, "0.2 s of CPU in the 0.4 s since the first")
+        XCTAssertEqual(third?.diskRead ?? -1, 1_000, accuracy: 0.001)
+    }
+
+    func testANewProcessHasNoRatesUntilTheLimit() {
+        let kernel = FakeKernel()
+        kernel.records = [record(7)]
+        kernel.usages[7] = usage(cpuSeconds: 1)
+        var table = ProcessTable(source: kernel.source)
+        _ = table.read()
+        kernel.time = 100.1
+        kernel.usages[7] = usage(cpuSeconds: 1.1)
+        let soon = table.read()?.first
+        XCTAssertTrue(soon?.numbers != nil && soon?.rates == nil, "too soon to say, which is not 0")
+        kernel.time = 100.5
+        kernel.usages[7] = usage(cpuSeconds: 1.25)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 0.5, accuracy: 0.001, "0.25 s in the 0.5 s since the first")
+    }
+
+    func testARefusalSoonAfterForgetsTheBaseAndTheRates() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.1
+        kernel.usages[7] = nil
+        let refused = table.read()?.first
+        XCTAssertTrue(refused != nil && refused?.numbers == nil && refused?.rates == nil)
+        kernel.time = 101.2
+        kernel.usages[7] = usage(cpuSeconds: 2)
+        let back = table.read()?.first
+        XCTAssertTrue(back?.numbers != nil && back?.rates == nil, "the rates of before the refusal do not come back")
+        kernel.time = 101.5
+        XCTAssertTrue(table.read()?.first?.rates == nil, "0.3 s after the new base")
+        kernel.time = 101.7
+        kernel.usages[7] = usage(cpuSeconds: 2.25)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 0.5, accuracy: 0.001, "0.25 s in the 0.5 s since it came back")
+    }
+
+    func testAnotherProgramSoonAfterKeepsTheRatesAndTheBase() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.1
+        kernel.records = [record(7, name: "git")]
+        kernel.paths[7] = "/usr/bin/git"
+        kernel.usages[7] = usage(cpuSeconds: 1.6, read: 1_100)
+        let after = table.read()?.first
+        XCTAssertEqual(after?.name, "git")
+        XCTAssertEqual(after?.path, "/usr/bin/git")
+        XCTAssertEqual(after?.rates?.cpu ?? -1, 0.5, accuracy: 0.001)
+        kernel.time = 101.5
+        kernel.usages[7] = usage(cpuSeconds: 2, read: 1_100)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 1, accuracy: 0.001, "0.5 s in the 0.5 s since before the exec")
+    }
+
+    func testAPidGivenOutAgainSoonAfterHasNoRates() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.1
+        kernel.records = [record(7, start: 11)]
+        kernel.usages[7] = usage(cpuSeconds: 0.01)
+        let other = table.read()?.first
+        XCTAssertTrue(other?.numbers != nil && other?.rates == nil, "the rates shown were another process's")
+    }
+
+    func testAFailedListSoonAfterChangesNothing() {
+        let kernel = FakeKernel()
+        var table = shown(kernel)
+        kernel.time = 101.1
+        kernel.records = nil
+        XCTAssertTrue(table.read() == nil)
+        kernel.records = [record(7)]
+        kernel.time = 101.2
+        kernel.usages[7] = usage(cpuSeconds: 1.7, read: 1_100)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 0.5, accuracy: 0.001, "the rates shown last")
+        kernel.time = 101.5
+        kernel.usages[7] = usage(cpuSeconds: 2, read: 1_100)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 1, accuracy: 0.001, "the base of before the failure")
+    }
+
+    func testTheShortestIntervalGivesNewRatesEachTime() {
+        let kernel = FakeKernel()
+        kernel.records = [record(7)]
+        kernel.usages[7] = usage()
+        var table = ProcessTable(source: kernel.source)
+        _ = table.read()
+        var used = 0.0
+        for share in [0.2, 0.8, 0.4, 1.0] {
+            kernel.time += 0.5
+            used += share / 2
+            kernel.usages[7] = usage(cpuSeconds: used)
+            XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, share, accuracy: 0.001)
+        }
     }
 
     // MARK: refused
@@ -283,6 +437,7 @@ final class ProcessTableTests: XCTestCase {
         XCTAssertLessThan(own.id.started, Date())
         XCTAssertEqual(ProcessTable.treeOrder(rows).count, rows.count)
 
+        Thread.sleep(forTimeInterval: 0.5)      // a reading sooner than that has no rates yet
         let again = try XCTUnwrap(table.read()?.first { $0.id == own.id }, "the same identity in the next reading")
         XCTAssertGreaterThanOrEqual(again.rates?.cpu ?? -1, 0)
     }

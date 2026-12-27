@@ -62,7 +62,8 @@ public struct ProcessNumbers: Sendable, Equatable {
     public let diskWritten: UInt64      // bytes
 }
 
-/// The change since the previous reading of the same process.
+/// The change per second since the last reading of the same process that was compared, which is at least
+/// 0.4 s old. A reading that comes sooner shows the rates of the reading before it again.
 public struct ProcessRates: Sendable, Equatable {
     public let cpu: Double              // 1.0 = one core
     public let diskRead: Double         // bytes per second
@@ -79,7 +80,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public let name: String
     public let path: String?
     public let numbers: ProcessNumbers? // nil: the kernel refuses them, which is not 0
-    public let rates: ProcessRates?     // nil: no earlier reading to compare with
+    public let rates: ProcessRates?     // nil: nothing to compare with, or not for long enough
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.
@@ -195,15 +196,24 @@ struct ProcessSource: Sendable {
 
 // MARK: - The table
 
-/// Reads all processes and remembers the previous reading for the rates. A value for one owner at a time:
+/// Reads all processes and remembers an earlier reading of each for the rates. A value for one owner at a time:
 /// keep it in an actor or on one queue.
 public struct ProcessTable: Sendable {
+    /// Seconds that must lie between two readings before they are compared. The numbers of a reading are not all
+    /// taken at one moment, and over a very short time that error is most of the rate: a program at 100% showed
+    /// 77 to 110% at 0.03 s. Below 0.5 s, the shortest interval of the Process Inspector (ProcessInterval), so
+    /// that there every reading gives new rates, also one that comes a little early.
+    private static let shortestSpan = 0.4
+
     private struct Known {
         var shortName: String
         var name: String
         var path: String?
+        /// The base: what the next rates are compared with, and when it was read.
         var usage: ProcessUsage?
         var time: Double
+        /// The rates shown last.
+        var rates: ProcessRates?
     }
 
     private let source: ProcessSource
@@ -217,8 +227,12 @@ public struct ProcessTable: Sendable {
     /// How many processes are remembered, for the test that ended ones are dropped.
     var knownCount: Int { known.count }
 
-    /// All processes, in the kernel's order. nil when the list itself could not be read; the next reading
-    /// then compares with the last one that worked.
+    /// All processes, in the kernel's order. nil when the list itself could not be read; nothing is forgotten then.
+    ///
+    /// The rates compare this reading with the process's base, an earlier reading, and this one is the next base.
+    /// While the base is less than `shortestSpan` old, it stays and the rates shown last are shown again (none
+    /// after a first reading). A process that is new, or that refused its numbers last time, gets a base and no
+    /// rates. Everything else in a row is always from this reading.
     public mutating func read() -> [ProcessRow]? {
         guard let records = source.list() else { return nil }
         let time = source.now()
@@ -240,15 +254,23 @@ public struct ProcessTable: Sendable {
                 now = Known(shortName: record.shortName, name: Self.name(short: record.shortName, path: path),
                             path: path, usage: nil, time: time)
             }
-            now.usage = usage
-            now.time = time
+            // A clock that went back gives a negative time: not "too soon", or the base would stay for good.
+            if let before, before.usage != nil, usage != nil, (0..<Self.shortestSpan).contains(time - before.time) {
+                now.usage = before.usage
+                now.time = before.time
+                now.rates = before.rates
+            } else {
+                now.rates = Self.rates(from: before?.usage, to: usage, seconds: time - (before?.time ?? time))
+                now.usage = usage
+                now.time = time
+            }
             next[record.id] = now
 
             rows.append(ProcessRow(
                 id: record.id, parentPID: record.parentPID, userID: record.userID, user: userName(record.userID),
                 state: record.state, nice: record.nice, name: now.name, path: now.path,
                 numbers: usage.map(Self.numbers),
-                rates: Self.rates(from: before?.usage, to: usage, seconds: time - (before?.time ?? time))))
+                rates: now.rates))
         }
         known = next
         return rows
