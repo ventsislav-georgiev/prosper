@@ -332,15 +332,21 @@ final class WebTestSite: @unchecked Sendable {
     private var missed = false
 
     /// Waits for the title: WebKit reports it apart from the end of the load, at times just after it. In CI a page stood still
-    /// for over 5 s twice on one day (#2990): that is no red, but a LATE PAGE line in the log. At 5 s only the view is looked at:
-    /// its address and history entry tell how far the move got (the block reads its title from the view, so the two never differ).
-    /// At 7 s the page itself is asked, once and not awaited: it may not answer, and a title that always comes right after the
-    /// question points to the question waking it. After the first miss of a test 5 s.
+    /// for over 5 s (#2990): that is no red, but a LATE PAGE line in the log. Two of these titles came 0.03 s after the first
+    /// look at the view, then at 5 s. Now it is at 6 s: a title just after 5 s means a limit of WebKit's own, one just after 6 s
+    /// means that the look woke it. The view's address and history entry tell how far the move got (the block reads its title
+    /// from the view, so the two never differ). At 8 s the page itself is asked, once and not awaited: it may not answer, and a
+    /// title that always comes right after the question points to the question waking it. After the first miss of a test 5 s.
     func titled(_ blocks: WebBlocks, _ id: String, _ title: String, line: UInt = #line) async -> Bool {
         let start = ContinuousClock.now
         func isThere() -> Bool { blocks.state(of: id)?.title == title }
         func seconds() -> String { String(format: "%.2f s", (ContinuousClock.now - start) / .seconds(1)) }
         if await until(.seconds(5), isThere) { return true }
+        if !missed, await until(.seconds(1), isThere) {
+            late = "LATE PAGE '\(title)' at \(seconds()), line \(line): the view was not looked at"
+            print("\(late) \(name)")
+            return true
+        }
         let view = blocks.view(for: id) as? WKWebView, entry = view?.backForwardList.currentItem?.url.absoluteString ?? "none"
         let had = "the view had '\(view?.title ?? "none")', loading \(view?.isLoading == true), \(view?.url?.absoluteString ?? "none"), entry \(entry) at \(seconds())"
         var said = missed ? "not asked after an earlier miss" : "not asked"
