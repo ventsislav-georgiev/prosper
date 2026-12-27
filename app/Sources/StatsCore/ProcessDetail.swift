@@ -49,8 +49,10 @@ public struct ProcessArguments: Sendable, Equatable {
     public init(_ list: [String], isCut: Bool = false) { (self.list, self.isCut) = (list, isCut) }
 
     /// KERN_PROCARGS2: their count (4 bytes), the program's path and its 0, zeros up to a multiple of 8 counted from the
-    /// path's start, the arguments with a 0 after each, then the environment. The environment is never looked at: a first
+    /// path's start, the arguments with a 0 after each, then the environment. The environment is not wanted: a first
     /// argument may be empty, so the zeros are not simply skipped, or one variable would be taken for the last argument.
+    /// shortcut: a program that wrote one long title over all its arguments leaves fewer than `count`, and variables follow
+    /// as arguments, as in `ps`; the kernel does not say where the arguments end.
     /// nil: this is not such an answer.
     static func parse(_ bytes: UnsafeRawBufferPointer) -> ProcessArguments? {
         let head = MemoryLayout<Int32>.size
@@ -111,7 +113,7 @@ public enum ProcessSignature: Sendable, Equatable {
         guard opened == errSecSuccess, let code = found else {
             return judge(opened == errSecSuccess ? errSecCSInternalError : opened, isAdHoc: false, name: nil, team: nil) { _ in false }
         }
-        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources)
+        let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources).union(.noNetworkAccess)
         let check = SecStaticCodeCheckValidity(code, flags, nil)
         var answer: CFDictionary?
         SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &answer)

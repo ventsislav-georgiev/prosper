@@ -506,6 +506,21 @@ final class ProcessDetailWindowTests: XCTestCase {
         await eventually("the new text comes after it") { started.stringValue.hasPrefix("6 minutes ago") }
     }
 
+    /// macOS gives the keyboard to the first value when it shows a new window; `present` stands in for that here.
+    func testNothingIsSelectedInANewWindowSoTheNameComes() async throws {
+        let r = rig()
+        r.fake.held = true
+        r.windows.present = { [unowned self] window in
+            XCTAssertTrue(window.makeFirstResponder(field("Name", in: window)))
+        }
+        let (model, window) = try opened(r)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(window.firstResponder === window)
+        r.fake.held = false
+        await eventually("read") { model.general.name == "Example Tool" }
+        await eventually("on screen") { self.field("Name", in: window)?.stringValue == "Example Tool" }
+    }
+
     func testEscapeAndCommandWClose() async throws {
         let r = rig()
         for (event, isInField) in [(try key(53, "\u{1B}"), false), (try key(53, "\u{1B}"), true), (try key(13, "w", .command), false)] {

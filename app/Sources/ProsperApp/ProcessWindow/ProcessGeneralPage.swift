@@ -357,8 +357,9 @@ final class ProcessValueField: NSTextField {
     /// macOS gives the keyboard only to a field that can be edited; `super` says no to both of these.
     override var acceptsFirstResponder: Bool { true }
 
-    /// Reached by the keyboard, all of it is selected, as in a field for typing. A click selects by itself before this runs.
+    /// Reached by the keyboard, all of it is selected, as in a field for typing. A click selects by itself.
     override func becomeFirstResponder() -> Bool {
+        if NSApp.currentEvent?.type == .leftMouseDown { return true }
         DispatchQueue.main.async { [weak self] in
             guard let self, window?.firstResponder === self else { return }
             selectText(nil)

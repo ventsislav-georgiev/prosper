@@ -389,6 +389,8 @@ final class ProcessDetailWindows {
             watch(NSWindow.willCloseNotification) { [weak self] in self?.closed(id, $0) },
         ])
         present(window)
+        // macOS selects the first value of a window it shows for the first time, and a selected value takes no new text.
+        window.makeFirstResponder(nil)
         model.start()
         return nil
     }
