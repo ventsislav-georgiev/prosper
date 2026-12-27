@@ -29,6 +29,10 @@ tag from the now-released section and put it on the new top draft.
   ended and macOS gave its process number to another program, Prosper says so and leaves the other one alone. (#3019)
 - Kill Process: ending a program from the list now ends only the program you saw there. If it ended in the meantime and
   macOS gave its number to another program, Prosper says "it has ended" and leaves the other one alone. (#3030)
+- Process Inspector: a new extension, off by default, with a window that lists every running program as a tree with its
+  CPU, memory, disk use and user. Click a column to sort by it; your selection and place in the list stay put while the
+  numbers change. Turn it on in Settings › Extensions, then open it from the command runner or with a shortcut you
+  record. (#3021, #3022)
 
 ## v2.212.0
 

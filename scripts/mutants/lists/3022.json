@@ -1,0 +1,70 @@
+{
+ "entry": 3022,
+ "filter": "FlatTreeTests",
+ "mutants": [
+  {
+   "name": "nil-sorted-as-0",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "case .cpu: return order { $0.rates.flatMap { $0.cpu.isFinite ? $0.cpu : nil } }",
+   "new": "case .cpu: return order { $0.rates?.cpu ?? 0 }",
+   "filter": "FlatTreeTests/testRowsWithoutANumberGoLastBothWaysAndTiesStandByPIDThenStart",
+   "expect": "killed"
+  },
+  {
+   "name": "third-click-stays-sorted",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "ProcessSort(column: column, ascending: !column.isText) : nil",
+   "new": "ProcessSort(column: column, ascending: !column.isText) : now",
+   "filter": "FlatTreeTests/testTheThreeStepsForATextAndANumber",
+   "expect": "killed"
+  },
+  {
+   "name": "selection-by-row-number",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "let still = IndexSet(selected.compactMap { places[$0] })",
+   "new": "let still = selected.isEmpty ? IndexSet() : table.selectedRowIndexes",
+   "filter": "ProcessTableViewTests/testTheSelectionStaysOnItsProcesses",
+   "expect": "killed"
+  },
+  {
+   "name": "second-reading-while-one-runs",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "task != nil, !isReading else { return }",
+   "new": "task != nil else { return }",
+   "filter": "ProcessInspectorModelTests/testOneReadingAtATime",
+   "expect": "killed"
+  },
+  {
+   "name": "late-reading-shown-after-stop",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "                if Task.isCancelled { return }              // closed meanwhile: the reading is dropped\n",
+   "new": "",
+   "filter": "ProcessInspectorModelTests/testAStoppedModelDropsItsReadingAndItsRows",
+   "expect": "killed"
+  },
+  {
+   "name": "reader-runs-on-after-close",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "                self.model?.stop()\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testTurnedOffDuringAReading",
+   "expect": "killed"
+  },
+  {
+   "name": "every-cell-touched",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "        guard new != old || restyled else { return false }\n",
+   "new": "",
+   "filter": "ProcessTableViewTests/testOnlyTheCellsWithAnotherTextAreTouched",
+   "expect": "killed"
+  },
+  {
+   "name": "reused-pid-is-the-same-row",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "public struct ProcessIdentity: Hashable, Sendable {",
+   "new": "public struct ProcessIdentity: Hashable, Sendable {\n    public static func == (a: Self, b: Self) -> Bool { a.pid == b.pid }\n    public func hash(into hasher: inout Hasher) { hasher.combine(pid) }",
+   "filter": "ProcessTableViewTests/testTheSelectionStaysOnItsProcesses",
+   "expect": "killed"
+  }
+ ]
+}

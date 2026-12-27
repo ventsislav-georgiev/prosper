@@ -16,9 +16,14 @@ final class ProcessInspectorWindow {
     var extLive = false { didSet { if !extLive { window?.close() } } }
 
     private(set) var window: NSWindow?
+    /// The open window's reader; none while no window is open.
+    private(set) var model: ProcessInspectorModel?
     private var closeObserver: NSObjectProtocol?
+    private var coverObserver: NSObjectProtocol?
 
-    // Seams: a row orders no window front and touches no saved frame.
+    // Seams: a row orders no window front, touches no saved frame and reads no real process.
+    var makeModel: () -> ProcessInspectorModel = { ProcessInspectorModel() }
+    var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
     var rememberFrame: (NSWindow) -> Void = { win in
         win.setFrameAutosaveName("ProsperProcessInspectorWindow")
@@ -34,10 +39,20 @@ final class ProcessInspectorWindow {
             present(window)
             return true
         }
-        let win = Self.build()
+        let model = makeModel()
+        let win = Self.build(model)
         rememberFrame(win)
         win.clampToContentMinSize()
         window = win
+        self.model = model
+        coverObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
+        ) { [weak self, weak win] _ in
+            MainActor.assumeIsolated {
+                guard let self, let win else { return }
+                self.model?.isCovered = self.isCovered(win)
+            }
+        }
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: win, queue: .main
         ) { [weak self, weak win] _ in
@@ -45,6 +60,10 @@ final class ProcessInspectorWindow {
                 guard let self, let win else { return }
                 if let obs = self.closeObserver { NotificationCenter.default.removeObserver(obs) }
                 self.closeObserver = nil
+                if let obs = self.coverObserver { NotificationCenter.default.removeObserver(obs) }
+                self.coverObserver = nil
+                self.model?.stop()
+                self.model = nil
                 self.window = nil
                 DockPolicy.windowDidHide(win)
                 win.setFrameAutosaveName("")   // frees the name for a window opened before this one is gone
@@ -52,6 +71,7 @@ final class ProcessInspectorWindow {
             }
         }
         present(win)
+        self.model?.start()
         return true
     }
 
@@ -60,8 +80,9 @@ final class ProcessInspectorWindow {
         WindowToggle.apply(window, open: { show() }, focus: { show() }, close: { window?.close() })
     }
 
-    private static func build() -> NSWindow {
-        let hosting = NSHostingController(rootView: Themed { ProcessInspectorView() })
+    private static func build(_ model: ProcessInspectorModel) -> NSWindow {
+        // keepsViews: a new theme or size leaves the table, its selection and its scroll place alone.
+        let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessInspectorView(model: model) })
         hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI
         let win = MarketplaceClosableWindow(contentViewController: hosting)   // closes on Command-W
         win.title = "Process Inspector"
@@ -77,16 +98,15 @@ final class ProcessInspectorWindow {
     }
 }
 
-/// #3021: a placeholder; the list of processes comes with a later step.
+/// #3022: the table of processes.
 struct ProcessInspectorView: View {
-    static let placeholder = "The list of running programs will appear here."
+    let model: ProcessInspectorModel
+    @ObservedObject private var theme = ThemeStore.shared
+
+    init(model: ProcessInspectorModel) { self.model = model }
 
     var body: some View {
-        Text(Self.placeholder)
-            .font(Neon.font(13))
-            .foregroundStyle(Neon.textSecondary)
-            .multilineTextAlignment(.center)
-            .padding(sz(24))
+        ProcessTableView(model: model, generation: theme.generation)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SettingsBackground())
     }

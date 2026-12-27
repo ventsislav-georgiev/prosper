@@ -33,10 +33,13 @@ final class ProcessInspectorWindowTests: XCTestCase {
 
     @MainActor private final class Rig {
         let w = ProcessInspectorWindow()
-        var presented: [NSWindow] = [], frames = 0
+        let feed = ProcessFeed([fakeProcess(1)])
+        var presented: [NSWindow] = [], frames = 0, covered = false
         init(on: Bool = true) {
             w.present = { [unowned self] in presented.append($0) }
             w.rememberFrame = { [unowned self] _ in frames += 1 }
+            w.makeModel = { [unowned self] in feed.model() }
+            w.isCovered = { [unowned self] _ in covered }
             w.extLive = on
         }
     }
@@ -195,6 +198,72 @@ final class ProcessInspectorWindowTests: XCTestCase {
         XCTAssertEqual(r.frames, 2, "a new window")
     }
 
+    // MARK: the reader (#3022)
+
+    func testClosedWhileTheFirstReadingRuns() async {
+        let r = rig()
+        r.feed.held = true
+        XCTAssertTrue(r.w.show())
+        weak var model = r.w.model
+        await eventually("reading") { r.feed.running == 1 }
+        r.w.window?.close()
+        XCTAssertTrue(r.w.model == nil)
+        r.feed.held = false
+        await eventually("no model is left") { r.feed.running == 0 && model == nil }
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(r.feed.reads, 1)
+        XCTAssertEqual(r.feed.waits.count, 0, "no timer after the close")
+    }
+
+    func testClosedAndOpenedAgainAtOnce() async {
+        let r = rig()
+        r.feed.held = true
+        r.w.show()
+        weak var first = r.w.model
+        await eventually("reading") { r.feed.running == 1 }
+        r.w.window?.close()
+        r.w.show()
+        XCTAssertTrue(r.w.model != nil && r.w.model !== first, "a new window has its own reader")
+        r.feed.held = false
+        await eventually("the new window reads") { r.w.model?.rows.count == 1 && r.feed.waits.count == 1 }
+        await eventually("the old one is gone") { first == nil }
+        XCTAssertEqual(r.feed.reads, 2)
+        XCTAssertEqual(r.feed.waits.count, 1, "one timer")
+    }
+
+    func testTurnedOffDuringAReading() async {
+        let r = rig()
+        r.w.show()
+        weak var model = r.w.model
+        await eventually("first") { r.feed.waits.count == 1 }
+        r.feed.held = true
+        r.feed.go()
+        await eventually("reading") { r.feed.running == 1 }
+        r.w.extLive = false
+        XCTAssertTrue(r.w.model == nil)
+        XCTAssertTrue(model == nil || model?.rows.isEmpty == true, "no rows left")
+        r.feed.held = false
+        await eventually("no model is left") { r.feed.running == 0 && model == nil }
+        XCTAssertEqual(r.feed.waits.count, 1, "no timer after it")
+    }
+
+    func testACoveredWindowReadsLessOften() async throws {
+        let r = rig()
+        r.w.show()
+        await eventually("first") { r.feed.waits.count == 1 }
+        let win = try XCTUnwrap(r.w.window)
+        r.covered = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: win)
+        XCTAssertEqual(r.w.model?.isCovered, true)
+        r.feed.go()
+        await eventually("second") { r.feed.waits.count == 2 }
+        XCTAssertEqual(r.feed.waits, [.seconds(2), .seconds(5)])
+        r.covered = false
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: win)
+        await eventually("at once") { r.feed.waits.count == 3 }
+        XCTAssertEqual(r.feed.waits.last, .seconds(2))
+    }
+
     func testCommandWCloses() throws {
         let r = rig()
         XCTAssertTrue(r.w.show())
@@ -212,6 +281,7 @@ final class ProcessInspectorWindowTests: XCTestCase {
         defer { dock.done() }
         let w = ProcessInspectorWindow()
         w.rememberFrame = { _ in }
+        w.makeModel = { ProcessFeed().model() }
         w.extLive = true
         w.show()
         let win = try XCTUnwrap(w.window)

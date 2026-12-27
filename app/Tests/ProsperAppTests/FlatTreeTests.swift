@@ -1,0 +1,118 @@
+import XCTest
+@testable import ProsperApp
+@testable import StatsCore
+
+/// #3022: made-up processes for the table's rows. nil `cpu`: the kernel gave no numbers.
+func fakeProcess(_ pid: Int32, parent: Int32 = 0, start: Int = 10, name: String? = nil, user: String? = "example",
+                 cpu: Double? = 0, memory: UInt64 = 1 << 20, disk: Double = 0) -> ProcessRow {
+    ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: parent, userID: 501,
+               user: user, state: .running, nice: 0, name: name ?? "p\(pid)", path: nil,
+               numbers: cpu.map { _ in ProcessNumbers(cpuSeconds: 1, memory: memory, diskRead: 0, diskWritten: 0) },
+               rates: cpu.map { ProcessRates(cpu: $0, diskRead: disk, diskWritten: 0) })
+}
+
+/// #3022: the visible rows of the Process Inspector's table: tree, branches and the three-step sort.
+final class FlatTreeTests: XCTestCase {
+    private func pids(_ rows: [FlatRow]) -> [Int32] { rows.map(\.id.pid) }
+
+    /// 1 > (2 > 3, 4), 5
+    private let family = [fakeProcess(5), fakeProcess(4, parent: 1), fakeProcess(3, parent: 2), fakeProcess(2, parent: 1), fakeProcess(1)]
+
+    func testChildrenFollowTheirParentAndSiblingsStandByPID() {
+        var tree = FlatTree()
+        let rows = tree.rows(of: family)
+        XCTAssertEqual(pids(rows), [1, 2, 3, 4, 5])
+        XCTAssertEqual(rows.map(\.depth), [0, 1, 2, 1, 0])
+        XCTAssertEqual(rows.map(\.hasChildren), [true, true, false, false, false])
+        XCTAssertEqual(rows.map(\.isOpen), [true, true, false, false, false])
+        XCTAssertEqual(pids(tree.rows(of: family.reversed())), [1, 2, 3, 4, 5], "the kernel's order does not matter")
+    }
+
+    func testAClosedBranchHidesAllBelowItAndOpensAgain() {
+        var tree = FlatTree()
+        tree.setOpen(family[4].id, false)
+        let rows = tree.rows(of: family)
+        XCTAssertEqual(pids(rows), [1, 5])
+        XCTAssertEqual(rows.first?.hasChildren, true)
+        XCTAssertEqual(rows.first?.isOpen, false)
+        tree.setOpen(family[4].id, true)
+        tree.setOpen(family[3].id, false)
+        XCTAssertEqual(pids(tree.rows(of: family)), [1, 2, 4, 5], "a branch inside a branch")
+    }
+
+    func testTheThreeStepsForATextAndANumber() {
+        for column in ProcessColumn.allCases {
+            let first = ProcessSort.after(nil, click: column)
+            XCTAssertEqual(first, ProcessSort(column: column, ascending: column == .name || column == .user), "\(column)")
+            let second = ProcessSort.after(first, click: column)
+            XCTAssertEqual(second, ProcessSort(column: column, ascending: column != .name && column != .user), "\(column)")
+            XCTAssertTrue(ProcessSort.after(second, click: column) == nil, "\(column): back to the tree")
+        }
+        let cpu = ProcessSort.after(nil, click: .cpu)
+        XCTAssertEqual(ProcessSort.after(cpu, click: .name), ProcessSort(column: .name, ascending: true), "another column starts anew")
+    }
+
+    func testSortedRowsAreFlatAndShowClosedBranchesToo() {
+        var tree = FlatTree()
+        tree.setOpen(family[4].id, false)
+        tree.sort = ProcessSort(column: .pid, ascending: false)
+        let rows = tree.rows(of: family)
+        XCTAssertEqual(pids(rows), [5, 4, 3, 2, 1])
+        XCTAssertTrue(rows.allSatisfy { $0.depth == 0 && !$0.hasChildren })
+        tree.sort = nil
+        XCTAssertEqual(pids(tree.rows(of: family)), [1, 5], "back in the tree the branch is still closed")
+    }
+
+    func testRowsWithoutANumberGoLastBothWaysAndTiesStandByPIDThenStart() {
+        let rows = [fakeProcess(9, cpu: nil), fakeProcess(8, cpu: 0), fakeProcess(7, cpu: 0.5), fakeProcess(6, cpu: nil),
+                    fakeProcess(3, cpu: 0), fakeProcess(4, cpu: .nan)]
+        var tree = FlatTree()
+        for column in [ProcessColumn.cpu, .disk, .memory] {
+            for ascending in [true, false] {
+                tree.sort = ProcessSort(column: column, ascending: ascending)
+                XCTAssertEqual(Array(pids(tree.rows(of: rows)).suffix(2)), [6, 9], "\(column) \(ascending)")
+            }
+        }
+        tree.sort = ProcessSort(column: .cpu, ascending: true)
+        XCTAssertEqual(pids(tree.rows(of: rows)), [3, 8, 7, 4, 6, 9])
+        tree.sort = ProcessSort(column: .cpu, ascending: false)
+        XCTAssertEqual(pids(tree.rows(of: rows)), [7, 3, 8, 4, 6, 9])
+        tree.sort = ProcessSort(column: .user, ascending: false)
+        let users = [fakeProcess(2, user: nil), fakeProcess(3, user: "a"), fakeProcess(4, user: "b")]
+        XCTAssertEqual(pids(tree.rows(of: users)), [4, 3, 2])
+        tree.sort = ProcessSort(column: .cpu, ascending: false)
+        XCTAssertEqual(tree.rows(of: [fakeProcess(5, start: 20), fakeProcess(5, start: 10)]).map(\.id.startSeconds), [10, 20])
+    }
+
+    func testNamesSortWithoutCaseOrAccents() {
+        var tree = FlatTree()
+        tree.sort = ProcessSort(column: .name, ascending: true)
+        let rows = [fakeProcess(1, name: "zsh"), fakeProcess(2, name: "Éclair"), fakeProcess(3, name: "dock"), fakeProcess(4, name: "Finder")]
+        XCTAssertEqual(pids(tree.rows(of: rows)), [3, 2, 4, 1])
+    }
+
+    func testAnEndedProcessesClosedBranchIsForgottenAlsoWhenItsPIDComesBack() {
+        var tree = FlatTree()
+        tree.setOpen(family[4].id, false)
+        XCTAssertEqual(pids(tree.rows(of: family)), [1, 5])
+        let again = [fakeProcess(1, start: 11), fakeProcess(2, parent: 1, start: 12)]
+        XCTAssertEqual(pids(tree.rows(of: again)), [1, 2], "the same pid, another process: open")
+        XCTAssertTrue(tree.closed.isEmpty)
+    }
+
+    func testAProcessListedTwiceIsOneRow() {
+        var tree = FlatTree()
+        XCTAssertEqual(pids(tree.rows(of: family + [fakeProcess(5)])), [1, 2, 3, 4, 5])
+    }
+
+    func testThirteenHundredRowsPrintTheirTime() {
+        let rows = (1...1_300).map { fakeProcess(Int32($0), parent: Int32($0 / 8), name: "process \($0 % 97)", cpu: Double($0 % 50)) }
+        for sort in [nil, ProcessSort(column: .cpu, ascending: false), ProcessSort(column: .name, ascending: true)] {
+            var tree = FlatTree()
+            tree.sort = sort
+            let start = DispatchTime.now().uptimeNanoseconds
+            XCTAssertEqual(tree.rows(of: rows).count, 1_300)
+            print("FlatTree 1300 rows, \(sort?.column.rawValue ?? "tree"): \(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6) ms")
+        }
+    }
+}

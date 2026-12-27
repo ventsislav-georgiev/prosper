@@ -1,0 +1,427 @@
+import AppKit
+import StatsCore
+import SwiftUI
+
+/// #3022: the Process Inspector's table. AppKit's, because a SwiftUI Table takes 23 to 381 ms for a refresh (#2996).
+struct ProcessTableView: NSViewRepresentable {
+    let model: ProcessInspectorModel
+    /// ThemeStore.generation: a new theme, size or contrast changes the look in place, so selection and scroll stay.
+    let generation: Int
+
+    func makeCoordinator() -> ProcessTableController { ProcessTableController(model: model) }
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.scroll }
+    func updateNSView(_ view: NSScrollView, context: Context) { context.coordinator.look(at: generation) }
+}
+
+/// Colours, fonts and sizes, resolved once per theme and not per cell. All text stands on the solid card colours,
+/// where every theme's text is readable (ThemeContrastTests) and Increase Contrast checks its own.
+@MainActor
+struct ProcessTableLook {
+    let generation: Int
+    let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary)
+    let background = NSColor(Neon.card), raised = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
+    let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
+    let font = NSFont.systemFont(ofSize: sz(12)), digits = NSFont.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular)
+    let rowHeight = sz(22), headerHeight = sz(24), gap = sz(6), indent = sz(14)
+}
+
+/// What one cell shows; a cell is touched only when this differs.
+struct ProcessCellContent: Equatable {
+    enum Branch { case none, open, closed }
+    var text: String
+    var hint: String?                       // why there is no number
+    var depth = 0
+    var branch = Branch.none
+
+    static let refused = "macOS does not give this number for this program."
+    static let tooEarly = "Known after the next reading."
+    static let dash = "\u{2013}"
+
+    init(_ item: FlatRow, _ column: ProcessColumn) {
+        let row = item.row
+        func number(_ value: String?) -> (String, String?) {
+            value.map { ($0, nil) } ?? (Self.dash, row.numbers == nil ? Self.refused : Self.tooEarly)
+        }
+        switch column {
+        case .name:
+            text = row.name
+            depth = item.depth
+            branch = item.hasChildren ? (item.isOpen ? .open : .closed) : .none
+        case .pid: text = String(row.id.pid)
+        case .cpu: (text, hint) = number(row.rates.map { StatsFormat.percent($0.cpu) })
+        case .memory: (text, hint) = number(row.numbers.map { StatsFormat.bytes(Double($0.memory)) })
+        case .disk: (text, hint) = number(row.diskRate.map(StatsFormat.rateLong))
+        case .user: text = row.user ?? String(row.userID)
+        }
+    }
+
+    /// What VoiceOver says for the whole row.
+    static func spoken(_ row: ProcessRow) -> String {
+        "\(row.name), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
+    }
+}
+
+extension ProcessColumn {
+    var title: String {
+        switch self {
+        case .name: "Name"
+        case .pid: "PID"
+        case .cpu: "CPU"
+        case .memory: "Memory"
+        case .disk: "Disk"
+        case .user: "User"
+        }
+    }
+    var width: CGFloat {
+        switch self {
+        case .name: 300
+        case .pid: 70
+        case .cpu: 70
+        case .memory: 90
+        case .disk: 100
+        case .user: 130
+        }
+    }
+}
+
+// MARK: - The controller
+
+@MainActor
+final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    let scroll = NSScrollView()
+    let table = ProcessNSTableView()
+    private(set) var shown: [FlatRow] = []
+    /// Cells given another content by a refresh, for the test that no other cell is touched.
+    private(set) var changedCells = 0
+
+    private let model: ProcessInspectorModel
+    private var look = ProcessTableLook(generation: -1)
+    private let columns = ProcessColumn.allCases
+
+    init(model: ProcessInspectorModel) {
+        self.model = model
+        super.init()
+        for column in columns {
+            let c = NSTableColumn(identifier: .init(column.rawValue))
+            c.headerCell = ProcessHeaderCell(textCell: column.title)
+            c.headerCell.alignment = column.isText ? .left : .right
+            c.resizingMask = column == .name ? .autoresizingMask : []
+            table.addTableColumn(c)
+        }
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.allowsColumnReordering = false
+        table.allowsColumnResizing = false
+        table.allowsMultipleSelection = true
+        table.allowsEmptySelection = true
+        table.usesAutomaticRowHeights = false
+        table.style = .plain
+        table.intercellSpacing = .zero
+        table.focusRingType = .none
+        table.cornerView = nil
+        table.setAccessibilityLabel("Processes")
+        table.dataSource = self
+        table.delegate = self
+        table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        applyLook()
+        model.onChange = { [weak self] in self?.refresh() }
+        refresh()
+    }
+
+    // MARK: look
+
+    func look(at generation: Int) {
+        guard generation != look.generation else { return }
+        look = ProcessTableLook(generation: generation)
+        applyLook()
+        fillCells()
+    }
+
+    private func applyLook() {
+        table.rowHeight = look.rowHeight
+        table.backgroundColor = look.background
+        scroll.backgroundColor = look.background
+        for (c, column) in zip(table.tableColumns, columns) {
+            c.minWidth = sz(column == .name ? 160 : column.width)
+            c.width = sz(column.width)
+        }
+        if let header = table.headerView { header.frame.size.height = look.headerHeight }
+        table.sizeToFit()
+        scroll.tile()
+        markSort()
+    }
+
+    /// The header shows and says how the rows are sorted.
+    private func markSort() {
+        for (c, column) in zip(table.tableColumns, columns) {
+            let sort = model.tree.sort.flatMap { $0.column == column ? $0 : nil }
+            c.headerCell.state = sort == nil ? .off : .on
+            c.headerCell.stringValue = column.title + (sort.map { $0.ascending ? " \u{2191}" : " \u{2193}" } ?? "")
+            let state = sort.map { $0.ascending ? "sorted ascending" : "sorted descending" } ?? "not sorted"
+            c.headerCell.setAccessibilityLabel("\(column.title), \(state)")
+        }
+        table.headerView?.needsDisplay = true
+    }
+
+    // MARK: refresh
+
+    /// Rows that ended are removed and new ones inserted; then the cells on screen whose content differs are changed
+    /// in place, which also covers rows that only moved. Selection and scroll place follow the processes.
+    private func refresh() {
+        markSort()
+        let old = shown, new = model.rows
+        guard !old.isEmpty else {
+            shown = new
+            table.reloadData()
+            return
+        }
+        var places = [ProcessIdentity: Int](minimumCapacity: new.count)
+        for (place, item) in new.enumerated() { places[item.id] = place }
+        let selected = table.selectedRowIndexes.compactMap { old.indices.contains($0) ? old[$0].id : nil }
+        let anchor = scrollAnchor(old, places)
+
+        let before = Set(old.map(\.id))
+        let gone = IndexSet(old.indices.filter { places[old[$0].id] == nil })
+        let came = IndexSet(new.indices.filter { !before.contains(new[$0].id) })
+        shown = new
+        if !gone.isEmpty || !came.isEmpty {
+            table.beginUpdates()
+            table.removeRows(at: gone, withAnimation: [])
+            table.insertRows(at: came, withAnimation: [])
+            table.endUpdates()
+        }
+        let still = IndexSet(selected.compactMap { places[$0] })
+        if still != table.selectedRowIndexes { table.selectRowIndexes(still, byExtendingSelection: false) }
+        if let anchor, let place = places[anchor.id] { scrollBack(place, to: anchor.offset) }
+        fillCells()
+    }
+
+    /// The first process on screen that is still there, and how far below the top edge it stands. nil at the very
+    /// top: there the list stays at its top.
+    private func scrollAnchor(_ old: [FlatRow], _ places: [ProcessIdentity: Int]) -> (id: ProcessIdentity, offset: CGFloat)? {
+        let clip = scroll.contentView, top = clip.bounds.minY + clip.contentInsets.top
+        guard top > 0 else { return nil }
+        let first = max(table.row(at: NSPoint(x: 1, y: top)), 0)
+        guard let place = old.indices.dropFirst(first).first(where: { places[old[$0].id] != nil }) else { return nil }
+        return (old[place].id, table.rect(ofRow: place).minY - clip.bounds.minY)
+    }
+
+    private func scrollBack(_ place: Int, to offset: CGFloat) {
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y = table.rect(ofRow: place).minY - offset
+        let origin = clip.constrainBoundsRect(bounds).origin
+        guard origin != clip.bounds.origin else { return }
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private func fillCells() {
+        table.enumerateAvailableRowViews { view, place in
+            guard self.shown.indices.contains(place) else { return }
+            let item = self.shown[place]
+            (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item.row), self.look)
+            for (n, column) in self.columns.enumerated() {
+                guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
+                if cell.show(ProcessCellContent(item, column), self.look) { self.changedCells += 1 }
+            }
+        }
+    }
+
+    // MARK: NSTableView
+
+    func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let id = tableColumn?.identifier, let column = ProcessColumn(rawValue: id.rawValue),
+              shown.indices.contains(row) else { return nil }
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessCell ?? ProcessCell(column) { [weak self] cell in
+            self?.triangle(cell)
+        }
+        _ = cell.show(ProcessCellContent(shown[row], column), look)
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        guard shown.indices.contains(row) else { return nil }
+        let id = NSUserInterfaceItemIdentifier("row")
+        let view = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessRowView ?? ProcessRowView()
+        view.identifier = id
+        view.show(ProcessCellContent.spoken(shown[row].row), look)
+        return view
+    }
+
+    func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
+        if let column = ProcessColumn(rawValue: tableColumn.identifier.rawValue) { model.click(column) }
+    }
+
+    /// Letters typed find a row by its name; the system collects them, for every script.
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        guard tableColumn?.identifier.rawValue == ProcessColumn.name.rawValue, shown.indices.contains(row) else { return nil }
+        return shown[row].row.name
+    }
+
+    // MARK: branches
+
+    private func triangle(_ cell: NSView) {
+        let place = table.row(for: cell)
+        guard shown.indices.contains(place), shown[place].hasChildren else { return }
+        model.setOpen(shown[place].id, !shown[place].isOpen)
+    }
+
+    /// Right opens the branch. Left closes it, or goes to the parent when there is nothing to close. false: neither
+    /// applies, and the key is the system's.
+    private func branchKey(open: Bool) -> Bool {
+        let place = table.selectedRow
+        guard shown.indices.contains(place) else { return false }
+        let item = shown[place]
+        if open {
+            guard item.hasChildren, !item.isOpen else { return false }
+            model.setOpen(item.id, true)
+        } else if item.isOpen {
+            model.setOpen(item.id, false)
+        } else {
+            guard let parent = shown[..<place].lastIndex(where: { $0.depth < item.depth }) else { return false }
+            table.selectRowIndexes([parent], byExtendingSelection: false)
+            table.scrollRowToVisible(parent)
+        }
+        return true
+    }
+}
+
+// MARK: - Views
+
+final class ProcessNSTableView: NSTableView {
+    var onBranchKey: ((_ open: Bool) -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
+           onBranchKey?(event.specialKey == .rightArrow) == true { return }
+        super.keyDown(with: event)
+    }
+
+    /// The keys work from the moment the window opens.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window, window.firstResponder === window { window.makeFirstResponder(self) }
+    }
+}
+
+/// No stored properties: AppKit copies header cells bit by bit.
+final class ProcessHeaderCell: NSTableHeaderCell {
+    override func draw(withFrame frame: NSRect, in view: NSView) {
+        NSColor(Neon.cardHi).setFill()
+        frame.fill()
+        NSColor(Neon.stroke).setFill()
+        NSRect(x: frame.minX, y: view.isFlipped ? frame.maxY - 1 : frame.minY, width: frame.width, height: 1).fill()
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: stringValue, attributes: [
+            .font: NSFont.systemFont(ofSize: sz(11), weight: .semibold), .paragraphStyle: style,
+            .foregroundColor: NSColor(state == .on ? Neon.textPrimary : Neon.textSecondary),
+        ])
+        let height = text.size().height
+        text.draw(in: NSRect(x: frame.minX + sz(6), y: frame.midY - height / 2, width: max(frame.width - sz(12), 0), height: height))
+    }
+}
+
+final class ProcessRowView: NSTableRowView {
+    private var raised = NSColor.clear, mark = NSColor.clear
+    private var generation: Int?
+    private var spoken = ""
+
+    func show(_ spoken: String, _ look: ProcessTableLook) {
+        if generation != look.generation {
+            generation = look.generation
+            (raised, mark) = (look.raised, look.mark)
+            needsDisplay = true
+        }
+        if self.spoken != spoken {
+            self.spoken = spoken
+            setAccessibilityLabel(spoken)
+        }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        raised.setFill()
+        bounds.fill()
+        mark.setFill()
+        NSRect(x: 0, y: 0, width: sz(3), height: bounds.height).fill()
+    }
+
+    /// The texts keep the theme's colours on a selected row.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+final class ProcessCell: NSView {
+    let label = NSTextField(labelWithString: "")
+    private(set) var triangle: NSButton?
+    private(set) var content: ProcessCellContent?
+    private let column: ProcessColumn
+    private let onTriangle: (NSView) -> Void
+    private var look: ProcessTableLook?
+
+    init(_ column: ProcessColumn, onTriangle: @escaping (NSView) -> Void) {
+        self.column = column
+        self.onTriangle = onTriangle
+        super.init(frame: .zero)
+        identifier = .init(column.rawValue)
+        label.alignment = column.isText ? .left : .right
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(label)
+        guard column == .name else { return }
+        let button = NSButton(title: "", target: self, action: #selector(pressTriangle))
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.refusesFirstResponder = true
+        button.sendAction(on: .leftMouseDown)       // before a refresh can put another process under the pointer
+        addSubview(button)
+        triangle = button
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+    /// true: the cell was touched; false: it already showed this.
+    func show(_ new: ProcessCellContent, _ look: ProcessTableLook) -> Bool {
+        let old = content, restyled = self.look?.generation != look.generation
+        guard new != old || restyled else { return false }
+        content = new
+        self.look = look
+        if restyled {
+            label.font = column.isText ? look.font : look.digits
+            triangle?.contentTintColor = look.dim
+        }
+        if label.stringValue != new.text { label.stringValue = new.text }
+        if restyled || (old?.hint == nil) != (new.hint == nil) { label.textColor = new.hint == nil ? look.text : look.dim }
+        if old?.hint != new.hint { label.toolTip = new.hint }
+        if let triangle, new.branch != old?.branch || new.text != old?.text || restyled {
+            let open = new.branch == .open
+            triangle.isHidden = new.branch == .none
+            triangle.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: sz(9), weight: .semibold))
+            triangle.setAccessibilityLabel(open ? "Close the branch of \(new.text)" : "Open the branch of \(new.text)")
+        }
+        if restyled || old?.depth != new.depth { needsLayout = true }
+        return true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let look else { return }
+        var left = look.gap
+        if let triangle {
+            left += CGFloat(content?.depth ?? 0) * look.indent
+            triangle.frame = NSRect(x: left, y: 0, width: look.indent, height: bounds.height)
+            left += look.indent + look.gap / 2
+        }
+        let height = label.intrinsicContentSize.height
+        label.frame = NSRect(x: left, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - left - look.gap, 0), height: height)
+    }
+
+    @objc private func pressTriangle() { onTriangle(self) }
+}
