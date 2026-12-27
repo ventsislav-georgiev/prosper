@@ -1,0 +1,20 @@
+{
+ "entry": 3015,
+ "filter": "ProcDiskIOTests/testCPURate",
+ "mutants": [
+  {
+   "name": "backwards-guard",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "guard dt > 0, now >= prev else { return 0 }\n        return (Double(now - prev) * machToNS",
+   "new": "guard dt > 0 else { return 0 }\n        return (Double(now &- prev) * machToNS",
+   "expect": "killed"
+  },
+  {
+   "name": "time-guard",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "guard dt > 0, now >= prev else { return 0 }\n        return (Double(now - prev) * machToNS",
+   "new": "guard now >= prev else { return 0 }\n        return (Double(now - prev) * machToNS",
+   "expect": "killed"
+  }
+ ]
+}

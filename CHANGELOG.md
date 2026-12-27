@@ -23,6 +23,8 @@ tag from the now-released section and put it on the new top draft.
 - The list of programs using the network in System Stats now fills about four seconds sooner. (#3011)
 - Kill Process and the lists in System Stats now say "belongs to root" or "belongs to another user" about a program you
   cannot stop, instead of "no such process". (#3011)
+- System Stats no longer shows a huge CPU value for a moment when macOS gives a new program the process number of one that
+  just ended. (#3015)
 
 ## v2.212.0
 

@@ -34,6 +34,26 @@ final class ProcDiskIOTests: XCTestCase {
         XCTAssertEqual(ProcSampler.byteRate(from: 777, to: 777, seconds: 1), 0)
     }
 
+    // MARK: cpuRate
+
+    func testCPURateOfOneBusyCoreIsAboutOne() {
+        // One second of CPU time, in this machine's mach ticks.
+        let second = UInt64((1_000_000_000 / ProcSampler.machToNS).rounded())
+        XCTAssertEqual(ProcSampler.cpuRate(from: 5_000, to: 5_000 + second, seconds: 1), 1, accuracy: 0.001)
+    }
+
+    func testCPURateIsZeroWhenCounterGoesBackwards() {
+        XCTAssertEqual(ProcSampler.cpuRate(from: 9_000, to: 10, seconds: 1), 0)
+    }
+
+    func testCPURateIsZeroForIdleProcess() {
+        XCTAssertEqual(ProcSampler.cpuRate(from: 777, to: 777, seconds: 1), 0)
+    }
+
+    func testCPURateIsZeroWithoutElapsedTime() {
+        XCTAssertEqual(ProcSampler.cpuRate(from: 0, to: 4_096, seconds: 0), 0)
+    }
+
     // MARK: topByDisk
 
     func testTopByDiskRanksOnCombinedReadPlusWrite() {

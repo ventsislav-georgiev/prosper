@@ -38,11 +38,12 @@ public struct ProcSampler {
         return tb.denom == 0 ? 1 : Double(tb.numer) / Double(tb.denom)
     }()
 
-    /// CPU-time delta (mach ticks) over a wall interval → core-seconds per wall-second.
+    /// Cumulative CPU time (mach ticks) → core-seconds per wall-second.
     /// Pure so a test can pin the timebase conversion (one busy core for `dt` ⇒ ~1.0).
-    static func cpuRate(deltaTicks: UInt64, seconds dt: Double) -> Double {
-        guard dt > 0 else { return 0 }
-        return (Double(deltaTicks) * machToNS / 1_000_000_000) / dt
+    /// `now < prev` is a recycled pid, as in `byteRate`: 0.
+    static func cpuRate(from prev: UInt64, to now: UInt64, seconds dt: Double) -> Double {
+        guard dt > 0, now >= prev else { return 0 }
+        return (Double(now - prev) * machToNS / 1_000_000_000) / dt
     }
 
     /// Cumulative byte counter → bytes/sec. `now < prev` means the counter went
@@ -81,7 +82,7 @@ public struct ProcSampler {
             var cpu = 0.0, dRead = 0.0, dWrite = 0.0
             if let prev = prevCPU[pid], t > prev.t {
                 let dt = t - prev.t
-                cpu = Self.cpuRate(deltaTicks: cpuNS &- prev.ns, seconds: dt)
+                cpu = Self.cpuRate(from: prev.ns, to: cpuNS, seconds: dt)
                 dRead = Self.byteRate(from: prev.read, to: ru.ri_diskio_bytesread, seconds: dt)
                 dWrite = Self.byteRate(from: prev.written, to: ru.ri_diskio_byteswritten, seconds: dt)
             }
