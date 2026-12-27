@@ -46,9 +46,29 @@ package actor AppReader<Tree: AppTree> {
     package static var mostWindows: Int { 20 }
 
     package func windows() throws(AppReadFailure) -> AppWindows {
+        let (found, more, focused) = try listed()
+        return AppWindows(windows: found.map { window, facts in
+            let size = facts.box.flatMap { AppBox($0) }
+            return AppWindow(window: number(of: window), role: facts.role == "AXSheet" ? "sheet" : facts.subrole?.hasSuffix("Dialog") == true ? "dialog" : "window",
+                             title: AppText.field(facts.title) ?? "", width: size?.width, height: size?.height, focused: window == focused ? true : nil)
+        }, more: more)
+    }
+
+    /// #3125: the numbers of `windows` by those of the window list of macOS. Two for one: nobody knows which is right. One of
+    /// macOS that is missing here is a menu, a tooltip or the like, or a window that did not answer or is over `mostWindows`.
+    package func numbersByID() throws(AppReadFailure) -> [UInt32: [Int]] {
+        var numbers: [UInt32: [Int]] = [:]
+        for (window, _) in try listed().found {
+            guard let id = try ask({ () throws(AppAskFailure) in try tree.id(of: window) }) else { continue }
+            numbers[id, default: []].append(number(of: window))
+        }
+        return numbers
+    }
+
+    private func listed() throws(AppReadFailure) -> (found: [(Element, AppFacts)], more: Int, focused: Element?) {
         try check()
         let end = now() + limits.time
-        guard let all = try ask({ () throws(AppAskFailure) in try tree.list(.windows, of: tree.program, from: 0, limit: 200) }) else { return AppWindows(windows: [], more: 0) }
+        guard let all = try ask({ () throws(AppAskFailure) in try tree.list(.windows, of: tree.program, from: 0, limit: 200) }) else { return ([], 0, nil) }
         let focused = try ask { () throws(AppAskFailure) in try tree.link(.focusedWindow, of: tree.program) }
         var found: [(Element, AppFacts)] = [], more = all.total - all.elements.count
         for window in all.elements {
@@ -65,11 +85,7 @@ package actor AppReader<Tree: AppTree> {
         let present = Set(found.map(\.0)).union(all.elements)
         numbers = numbers.filter { present.contains($0.key) || $0.key == last?.window }
         try dropGoneWindows(but: present)
-        return AppWindows(windows: found.map { window, facts in
-            let size = facts.box.flatMap { AppBox($0) }
-            return AppWindow(window: number(of: window), role: facts.role == "AXSheet" ? "sheet" : facts.subrole?.hasSuffix("Dialog") == true ? "dialog" : "window",
-                             title: AppText.field(facts.title) ?? "", width: size?.width, height: size?.height, focused: window == focused ? true : nil)
-        }, more: more)
+        return (found, more, focused)
     }
 
     /// Their remembered fields go with them. One that is only not listed, as on another Space, still answers and keeps them.

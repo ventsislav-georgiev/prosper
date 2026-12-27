@@ -87,7 +87,7 @@ package struct AppWindows: Codable, Equatable, Sendable {
 }
 
 /// The places that a picture of the window must cover. When one is unknown or not all of the window was read, there is no picture.
-/// Two looks for covers agree when these are equal (#3111): the window, its size, the places and the completeness, nothing else.
+/// Two looks for covers agree when these are equal (#3111): the window, its size, the places, the completeness and whether a sheet is open, nothing else.
 package struct AppSecrets: Equatable, Sendable {
     package enum Place: Equatable, Sendable { case at(CGRect), unknown }
     /// The number of the window in `windows`.
@@ -98,6 +98,8 @@ package struct AppSecrets: Equatable, Sendable {
     /// bottom, so that the order in which the program lists them does not count.
     package var places: [Place] = []
     package var isComplete = true
+    /// Another window of the program is attached to this one (AXSheet). Seen on the way, so it is only sure in a complete look.
+    package var hasSheet = false
     package var isEnough: Bool { isComplete && !places.contains(.unknown) }
 
     mutating func sort() {

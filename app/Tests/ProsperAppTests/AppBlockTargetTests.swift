@@ -21,8 +21,9 @@ final class AppBlockTargetTests: XCTestCase {
         let allowed: [String: Set<String>] = [
             "ProsperAppStageCore": ["CCPoolKeeperCore", "CoreGraphics", "Darwin", "Foundation", "ImageIO", "ObjectiveC"],
             "ProsperAppStage": ["AppKit", "ApplicationServices", "Carbon.HIToolbox", "CoreGraphics", "Darwin", "Foundation", "ProsperAppStageCore", "ScreenCaptureKit"],
+            // #3125: AppPictures puts the pictures of the windows together (ImageIO).
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
-            "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
+            "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ImageIO", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) {

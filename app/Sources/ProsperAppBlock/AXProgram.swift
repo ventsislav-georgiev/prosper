@@ -126,6 +126,16 @@ package struct AXProgram: AppTree {
         return Element(raw: found as! AXUIElement)
     }
 
+    /// The same private call as in the helper (StageRealRunner); without it no window is known by its number.
+    private static let getWindow = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError).self) }
+
+    package func id(of window: Element) throws(AppAskFailure) -> UInt32? {
+        guard let getWindow = Self.getWindow else { return nil }
+        var id: UInt32 = 0
+        return try ask(window) { getWindow($0, &id) } && id != 0 ? id : nil
+    }
+
     package func setManualAccessibility(_ isOn: Bool) throws(AppAskFailure) -> Bool {
         try ask(program) { AXUIElementSetAttributeValue($0, "AXManualAccessibility" as CFString, isOn ? kCFBooleanTrue : kCFBooleanFalse) }
     }

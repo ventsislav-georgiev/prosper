@@ -13,6 +13,8 @@ final class MadeUpElement: @unchecked Sendable {
     /// Every question about it fails so.
     var failure: AppAskFailure?
     var valueFailure: AppAskFailure?
+    /// Of a window, in the made-up window list.
+    var id: UInt32?
 
     init(_ role: String, _ title: String? = nil, subrole: String? = nil, value: String? = nil, box: CGRect? = CGRect(x: 110, y: 220, width: 30, height: 10),
          _ children: [MadeUpElement] = []) {
@@ -93,6 +95,7 @@ final class MadeUpTree: AppTree, @unchecked Sendable {
         return AppElements(all.dropFirst(from).prefix(limit).map(Element.init), total: all.count)
     }
     func link(_ link: AppLink, of element: Element) throws(AppAskFailure) -> Element? { try ask(element).links[link].map(Element.init) }
+    func id(of window: Element) throws(AppAskFailure) -> UInt32? { try ask(window).id }
     func setManualAccessibility(_ isOn: Bool) throws(AppAskFailure) -> Bool {
         manual.append(isOn)
         return try onManual(isOn)

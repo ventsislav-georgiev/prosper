@@ -60,6 +60,8 @@ package protocol AppTree: Sendable {
     /// nil: it has no such list.
     func list(_ list: AppList, of element: Element, from: Int, limit: Int) throws(AppAskFailure) -> AppElements<Element>?
     func link(_ link: AppLink, of element: Element) throws(AppAskFailure) -> Element?
+    /// The number of a window or a sheet in the window list of macOS; nil: it says none.
+    func id(of window: Element) throws(AppAskFailure) -> UInt32?
     /// AXManualAccessibility of the program. False: it did not say that it took it, which some versions of Electron do though they did.
     func setManualAccessibility(_ isOn: Bool) throws(AppAskFailure) -> Bool
 }

@@ -122,6 +122,7 @@ struct AppWalk<Tree: AppTree> {
         let isHome = facts.role.map(AppRole.homes.contains) == true, home = isHome ? element : step.home
         if isHome || element == step.home { whole.insert(home) }
         if isHome { open(home, facts.box) }
+        if facts.role == "AXSheet", step.above != nil { secrets.hasSheet = true }   // not the one the look began at
         // Before anything else is asked of it: its value may be a password.
         let isSecret = try judge(element, facts, home)
         if isSecret { secrets.places.append(place(facts.box).map { .at($0) } ?? .unknown) }
