@@ -60,16 +60,21 @@ package enum StageProcess {
 
         func watch() {
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .userInitiated))
-            source.setEventHandler { self.reap() }   // held until the child has ended
+            // Held until the child has ended. macOS can tell of the end a moment before waitpid may take it (1 of 1,300
+            // measured), and tells it once only, so here it waits for it.
+            source.setEventHandler { self.reap(0) }
             lock.withLock { self.source = source }
             source.resume()
-            reap()   // it may have ended before the source was there
+            reap(WNOHANG)   // it may have ended before the source was there
         }
 
-        private func reap() {
+        private func reap(_ how: Int32) {
             var status: Int32 = 0
             let isMine = lock.withLock {
-                guard !isOver, waitpid(pid, &status, WNOHANG) == pid else { return false }
+                guard !isOver else { return false }
+                var got = waitpid(pid, &status, how)
+                while got == -1, errno == EINTR { got = waitpid(pid, &status, how) }
+                guard got == pid else { return false }
                 isOver = true
                 source?.cancel()
                 source = nil

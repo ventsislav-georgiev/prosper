@@ -516,6 +516,20 @@ final class AppBlockMemoryTests: XCTestCase {
         XCTAssertTrue(shown.contains("ada"))
     }
 
+    /// Its name tells nothing about the plain one.
+    func testAPasswordFieldWithoutANameComesOverAKnownPlainOne() async throws {
+        let twin = plain(), nameless = MadeUpElement("AXTextField", nil, subrole: "AXSecureTextField", value: Self.word, box: Self.spot)
+        let tree = MadeUpTree([twin]), reader = tree.reader()
+        twin.value = .text("")
+        _ = try await reader.snapshot()
+        tree.window.lists[.children] = [nameless]
+        _ = try await reader.snapshot()
+        twin.value = .text(Self.word)
+        tree.window.lists[.children] = [twin]
+        let shown = try json(try await reader.snapshot())
+        XCTAssertFalse(shown.contains(Self.word))
+    }
+
     func testTheElementOfTheStepBeforeShowsThePassword() async throws {
         let one = plain("User"), tree = MadeUpTree([one]), reader = tree.reader()
         one.value = .text("ada")
@@ -758,6 +772,26 @@ final class AppBlockMemoryTests: XCTestCase {
         XCTAssertFalse(covers.isEnough)
         _ = try await plain.reader().snapshot()
         XCTAssertLessThan(plain.questions, 60, "four lists however long it is")
+    }
+
+    /// The look stops before it reaches the field, whose text stands in the name of the group around it.
+    func testTheWordsAroundAFieldThatWasNotReachedAreNotTold() async throws {
+        let field = secure(), group = MadeUpElement("AXGroup", "Login", [field]), tree = MadeUpTree([group])
+        let reader = tree.reader { $0.elements = 3 }
+        _ = try await reader.snapshot()
+        reveal(field)
+        group.facts.title = "Password \(Self.word)"
+        tree.window.lists[.children] = [MadeUpElement("AXButton", "Save"), group]
+        let shown = try await reader.snapshot()
+        XCTAssertEqual(shown.left.stopped, "elements")
+        XCTAssertFalse(try json(shown).contains(Self.word))
+    }
+
+    func testAWindowOfAnotherSizeAfterALookForCoversIsNotComplete() async throws {
+        let tree = MadeUpTree([MadeUpElement("AXButton", "a"), MadeUpElement("AXButton", "b")]), reader = tree.reader()
+        tree.beforeFacts = { [unowned tree] in if $0 == 3 { tree.window.facts.box?.size.width += 50 } }
+        let covers = try await reader.secrets()
+        XCTAssertFalse(covers.isEnough)
     }
 
     func testRowsBelowAGroupAreNotAllRead() async throws {

@@ -211,6 +211,9 @@ final class StageAppsTests: XCTestCase {
         let twice = try link("Twice.app", to: straight), one = StageBundle.resolved(real)
         XCTAssertTrue(one.hasSuffix("/Real/Example.app"), one)
         for path in [straight, folder, twice, real + "/"] { XCTAssertEqual(StageBundle.resolved(path), one, path) }
+        let other = "/System/Volumes/Data" + one
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other), "the same folder, and no link")
+        XCTAssertEqual(StageBundle.resolved(other), one)
 
         var state = StageFakeRunner.State()
         state.answers = false   // the first is still starting

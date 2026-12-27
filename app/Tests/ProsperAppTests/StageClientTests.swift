@@ -595,6 +595,27 @@ final class StageClientTests: XCTestCase {
         XCTAssertEqual(gone.now, [])
     }
 
+    /// Children that end at once: macOS tells of an end before the child can be taken, about once in 1,300.
+    func testEveryEndOfAChildIsTold() throws {
+        final class Count: @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            var now: Int { lock.withLock { n } }
+            func add() { lock.withLock { n += 1 } }
+        }
+        let ends = try XCTUnwrap(StagePipe.pair()), told = Count(), room = DispatchSemaphore(value: 8)
+        defer { close(ends.prosper); close(ends.helper) }
+        let spawn = StageProcess.spawner(executable: "/usr/bin/true", arguments: ["--fake-display"])
+        var started = 0
+        for _ in 0..<3_000 {
+            guard room.wait(timeout: .now() + 10) == .success else { return XCTFail("8 ends of \(started) were not told") }
+            if spawn(ends.helper, { _ in told.add(); room.signal() }) != nil { started += 1 } else { room.signal() }
+        }
+        for _ in 0..<1_000 where told.now < started { usleep(10_000) }
+        XCTAssertGreaterThan(started, 0)
+        XCTAssertEqual(told.now, started)
+    }
+
     /// This test program is not signed as Prosper, so the shipped proof turns it away.
     func testTheRealProgramRefusesAForeignParent() throws {
         let ends = try XCTUnwrap(StagePipe.pair())

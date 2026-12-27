@@ -213,7 +213,7 @@ final class StageAppsClientTests: XCTestCase {
             helper.say(.answer(other ? number : number + 1, other ? .alreadyOpen : .ended))
             guard case .failure(.failed(let reason)) = await waiting.value else { XCTFail("no failure"); continue }
             XCTAssertTrue(reason.contains("does not understand"))
-            XCTAssertEqual(gone.now.count, before + 1)
+            await until("its end") { self.gone.now.count == before + 1 }   // told a moment after the answer
             XCTAssertEqual(helper.hardEnds, 0, "it has time to bring its windows home")
             helper.exit()
             await c.stop()
@@ -224,7 +224,7 @@ final class StageAppsClientTests: XCTestCase {
         let helper = Helper(serves: false), c = try await ready(helper) { $0.answer = 0.1 }
         let got = await c.windows()
         XCTAssertEqual(got, .failure(.failed("The helper for app blocks does not answer.")))
-        XCTAssertEqual(gone.now, ["The helper for app blocks does not answer."])
+        await until("its end") { self.gone.now == ["The helper for app blocks does not answer."] }   // told a moment after the answer
         helper.exit()
         await c.stop()
     }

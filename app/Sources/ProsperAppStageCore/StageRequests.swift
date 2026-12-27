@@ -143,7 +143,8 @@ package enum StageBundle {
     package static func resolved(_ path: String) -> String {
         guard let real = realpath(path, nil) else { return URL(fileURLWithPath: path).standardizedFileURL.path }
         defer { free(real) }
-        return String(cString: real)
+        let path = String(cString: real)   // a folder has a second path through /System/Volumes/Data, which is no link
+        return (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath ?? path
     }
 }
 

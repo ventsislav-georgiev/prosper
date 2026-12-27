@@ -123,7 +123,7 @@ package final class StageClient: @unchecked Sendable {
     ///
     /// `onLate`, there too: the app at this path opened after all, or may still; it is on the main display and Prosper does
     /// not hold it. Once for each open: when the helper saw it after its "macOS did not start the app", or at the end of a
-    /// helper that never answered.
+    /// helper that never answered. Not told: an app that opens after its refusal and after the helper has gone.
     package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
                  team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
                  proof: @escaping @Sendable (pid_t) -> StagePeer = { StagePeer.child($0) },
