@@ -98,12 +98,12 @@ extension ProcessInspectorModel {
 /// #3094: the Process Inspector's window. Control-Tab is taken before AppKit moves the keys to another view with it.
 final class ProcessNSWindow: MarketplaceClosableWindow {
     var onTurnTab: ((_ back: Bool) -> Void)?
-    /// #3100: Command-I.
+    /// #3100: Command-I. By its letter, not its key: on Dvorak that key is C.
     var onSystem: (() -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-           event.keyCode == 34 || event.charactersIgnoringModifiers?.lowercased() == "i", let onSystem {
+           event.characters?.lowercased() == "i" || event.charactersIgnoringModifiers?.lowercased() == "i", let onSystem {
             if !event.isARepeat { onSystem() }
             return true
         }

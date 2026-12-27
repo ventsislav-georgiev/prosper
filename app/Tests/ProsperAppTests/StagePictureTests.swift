@@ -179,7 +179,8 @@ final class StagePictureTests: XCTestCase {
             one.runner.change { $0.front = 100 }
             one.heard("in front") { $0 == .tookFront(app, isPaused: isPaused) }
             one.runner.change { $0.front = 90 }
-            usleep(50_000)
+            let before = one.runner.frontQuestions
+            if !isPaused { one.until("two looks") { one.runner.frontQuestions >= before + 2 } }   // nobody looks during the pause
         }
         XCTAssertEqual(one.ask(1, ask), .refused(.paused))
         XCTAssertEqual(one.ask(2, .resume(app)), .done(0))
