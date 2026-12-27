@@ -55,9 +55,11 @@ final class ProcessRowColourTests: XCTestCase {
         for path in ["/usr/local/bin/x", "/System/Volumes/Data/Users/example/x", "/Library/x", "/opt/bin/x", "/Users/example/usr/bin/x", "/binary/x"] {
             XCTAssertFalse(ProcessRowTraits.isOfMacOS(path), path)
         }
-        XCTAssertTrue(ProcessRowTraits.isApp("/Applications/A.app/Contents/MacOS/A"))
+        for path in ["/Applications/A.app/Contents/MacOS/A", "/Applications/A.app/Wrapper/B.app/B", "/private/var/containers/Bundle/Application/1/B.app/B"] {
+            XCTAssertTrue(ProcessRowTraits.isApp(path), path)
+        }
         for path in ["/Applications/A.app/Contents/Library/LoginItems/B.app/Contents/MacOS/B", "/Applications/A.app/Contents/Helpers/b", "/opt/x",
-                     "/Applications/A.app/Contents/MacOS/sub/b"] { XCTAssertFalse(ProcessRowTraits.isApp(path), path) }
+                     "/Applications/A.app/Contents/MacOS/sub/b", "/Applications/A.app/Wrapper/B.app/PlugIns/c.appex/c"] { XCTAssertFalse(ProcessRowTraits.isApp(path), path) }
     }
 
     func testTheKernelsFlagAndRole() {

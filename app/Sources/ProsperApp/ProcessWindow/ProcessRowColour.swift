@@ -127,8 +127,12 @@ struct ProcessRowTraits: OptionSet, Sendable {
 
     /// The main program of an app that stands in no other app: launchd starts those too, when the person opens them.
     static func isApp(_ path: String) -> Bool {
-        guard let main = path.range(of: ".app/Contents/MacOS/"), path.range(of: ".app/")?.lowerBound == main.lowerBound else { return false }
-        return !path[main.upperBound...].contains("/")
+        guard let app = path.range(of: ".app/") else { return false }
+        var rest = path[app.upperBound...]
+        // An iPad or iPhone app has its program right in its folder, and from the App Store that folder in a "Wrapper".
+        if rest.hasPrefix("Wrapper/"), let inner = rest.range(of: ".app/") { rest = rest[inner.upperBound...] }
+        if rest.hasPrefix("Contents/MacOS/") { rest = rest.dropFirst("Contents/MacOS/".count) }
+        return !rest.isEmpty && !rest.contains("/")
     }
 }
 

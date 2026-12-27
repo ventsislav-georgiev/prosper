@@ -19,11 +19,11 @@
       "expect": "killed"
     },
     {
-      "name": "all-rows-after-a-pause-are-green",
-      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessRowColour.swift",
-      "old": "        guard !isGap else { return ProcessRowMarks() }\n",
-      "new": "",
-      "filter": "ProcessRowColourTableTests/testASearchABranchAndAPauseMakeNothingGreen",
+      "name": "a-pause-during-a-reading-marks",
+      "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+      "old": "        marks = isGap ? ProcessRowMarks() : reading.marks\n",
+      "new": "        marks = reading.marks\n",
+      "filter": "ProcessRowColourTableTests/testAPauseDuringAReadingMarksNothing",
       "expect": "killed"
     },
     {
