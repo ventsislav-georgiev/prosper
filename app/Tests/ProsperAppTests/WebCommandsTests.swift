@@ -1299,16 +1299,150 @@ private extension ControlReply {
         XCTAssertEqual(last["changes"], .object(["newPage": .bool(true)]), "\(last)")
     }
 
-    func testAPageInMotionDoesNotStopTheStepsAndOneThatHangsDoes() async throws {
+    /// #3084: the page asks for `/held` and does nothing at all until the site is told to let it go on, so no row rests on how long
+    /// this Mac takes. `T`: when it did, for a row that is red.
+    private static let hold = "const x=new XMLHttpRequest;x.open('GET','/held?k=x',false);T.push('hangs '+Date.now());x.send();T.push('goes on '+Date.now());"
+
+    /// What web.steps [click, click] did and when.
+    @MainActor private final class StepsWatch {
+        let rig: CommandRig
+        private(set) var times: [String] = [], begun = 0, looks = 0
+        private let reader: WebReader?
+        private var located: Int?, clicks = 0, watch: Task<Void, Never>?
+
+        /// `asked`: gets the number of each question to the page after click 1, once it is out.
+        init(_ rig: CommandRig, _ view: WebBlockView, asked: @escaping @MainActor (Int) -> Void = { _ in }) {
+            self.rig = rig
+            reader = rig.commands.owners[rig.id()]?.reader(of: view)
+            // The first wait of a click: its element was found, so the next question to the page is a look.
+            rig.during = { [weak self] in
+                guard let self, clicks <= begun else { return }
+                if clicks == 0 { located = reader?.calls }
+                clicks += 1
+                note("click \(clicks)")
+            }
+            // The clock is read right before a step is begun, and during one. After a look it is the second step.
+            rig.commands.clock = { [weak self] in
+                if let self, begun == 0, looksNow > 0 {
+                    begun = 1
+                    note("step 2 is begun")
+                    letGo()
+                }
+                return ContinuousClock.now
+            }
+            watch = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    while begun == 0, looks < looksNow {
+                        looks += 1
+                        note("look \(looks)")
+                        asked(looks)
+                    }
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+        }
+
+        private var looksNow: Int { located.map { (reader?.calls ?? 0) - $0 } ?? 0 }
+        private func note(_ what: String) { times.append("\(what) \(Int(Date().timeIntervalSince1970 * 1000))") }
+        /// The page goes on from `hold`, and does not stop there again.
+        func letGo() { rig.site.answer(.init(target: "/hold?k=x")) { _ in } }
+        func end() {
+            watch?.cancel()
+            letGo()
+        }
+    }
+
+    /// The page answers the first look after click 1 and hangs before the second one is asked. `asked`: 2 is that look, 3 the last question.
+    private func hungAfterALook(_ asked: @escaping @MainActor (StepsWatch, CommandRig, WebBlockView, Int) -> Void = { _, _, _, _ in }, line: UInt = #line) async throws
+        -> (reply: ControlReply, watch: StepsWatch, view: WebBlockView) {
+        for _ in 0..<3 {
+            let (r, view, seen) = try await opened(Self.live("p.textContent='Other'", "<script>var T=[]</script>")), go: [String: Any] = try ["click": seen.ref("Go")]
+            var hangs = false
+            weak var its: StepsWatch?
+            let watch = StepsWatch(r, view) { number in if let its { asked(its, r, view, number) } }
+            its = watch
+            r.commands.pause = { wait in
+                if !hangs {
+                    hangs = true
+                    _ = await self.js(view, "(setTimeout(()=>{\(Self.hold)}),1)")
+                    let came = await self.until { r.server.saw("/held") > 0 }
+                    XCTAssertTrue(came, "the page does not hang", line: line)
+                }
+                try? await Task.sleep(for: wait)
+            }
+            let reply = try await r.steps([go, go])
+            watch.end()
+            if hangs { return (reply, watch, view) }
+            // On a very slow Mac the first look can take the whole second. Then there is no second one, and this row has nothing to see.
+        }
+        throw ControlError("the first look took the whole second three times")
+    }
+
+    func testAPageInMotionDoesNotStopTheSteps() async throws {
         let (r, _, seen) = try await opened(Self.live("const c=new MessageChannel;c.port1.onmessage=()=>{p.textContent=++N;c.port2.postMessage(0)};c.port2.postMessage(0)"))
         let reply = try await r.steps([["click": seen.ref("Go")], ["click": seen.ref("Idle")]])
         assertDone(reply)
         XCTAssertEqual(reply["steps"], .number(2))
         XCTAssertEqual(reply.news?["settled"], .bool(false), "\(reply)")
+    }
 
-        let (s, view, told) = try await opened(Self.live("const e=Date.now()+2500;while(Date.now()<e);")), go: [String: Any] = try ["click": told.ref("Go")]
-        assertStopped(try await s.steps([go, go]), after: 1, "unresponsive")
+    /// #3084: it hangs until the answer is there or step 2 is begun. That the first look gets no answer rests on this: the page
+    /// tells of the mouse-up before its own code runs, and the look is asked after that.
+    func testAPageThatHangsInItsClickStopsTheSteps() async throws {
+        let (r, view, seen) = try await opened(Self.live("if(CLICKS==1){\(Self.hold)}", "<script>var T=[]</script>")), go: [String: Any] = try ["click": seen.ref("Go")]
+        let watch = StepsWatch(r, view), reply = try await r.steps([go, go])
+        watch.end()
         await has(view, "CLICKS", "1")
+        let page = await js(view, "T"), note = "\(watch.times), the page: \(page)"
+        XCTAssertEqual(watch.begun, 0, note)
+        XCTAssertTrue(page.contains("hangs"), note)
+        XCTAssertEqual(reply["reason"], .string("the page did not answer in time"), "\(note) \(reply)")
+        assertStopped(reply, after: 1, "unresponsive", "did not answer in time")
+    }
+
+    /// #3084.
+    func testAPageThatHangsAfterItAnsweredALookStopsTheSteps() async throws {
+        let (reply, watch, view) = try await hungAfterALook()
+        await has(view, "CLICKS", "1")
+        let page = await js(view, "T"), note = "\(watch.times), the page: \(page)"
+        XCTAssertEqual(watch.begun, 0, note)
+        assertStopped(reply, after: 1, "unresponsive", "did not answer in time")
+    }
+
+    /// #3084: the second is over during its second look, but it does answer.
+    func testASlowPageDoesNotStopTheSteps() async throws {
+        let (reply, watch, view) = try await hungAfterALook { watch, _, _, number in if number == 3 { watch.letGo() } }
+        assertDone(reply, "\(watch.times)")
+        XCTAssertEqual(reply["steps"], .number(2), "\(watch.times) \(reply)")
+        XCTAssertTrue(watch.looks >= 3, "it was asked once more: \(watch.times)")
+        await has(view, "CLICKS", "2")
+    }
+
+    /// #3084.
+    func testWhatEndsTheStepsDuringTheLastQuestion() async throws {
+        for way in ["closed", "crashed", "taken"] {
+            let (reply, watch, view) = try await hungAfterALook { watch, r, view, number in
+                guard number == 3 else { return }
+                switch way {
+                case "closed": r.blocks.close(r.id())
+                case "crashed": view.guardian.webViewWebContentProcessDidTerminate(view)
+                default:
+                    XCTAssertTrue(r.commands.owners[r.id()]?.taking.take() == true)
+                    watch.letGo()   // it answers, and that does not count any more
+                }
+            }
+            XCTAssertEqual(watch.begun, 0, "\(way) \(watch.times)")
+            XCTAssertTrue(watch.looks >= 3, "\(way) \(watch.times)")
+            switch way {
+            case "closed": assertRefused(reply, "gone", "closed")
+            case "crashed": assertStopped(reply, after: 1, "gone", "crashed")
+            default:
+                assertStopped(reply, after: 1, "busy", "the person has the page")
+                XCTAssertEqual(reply["taken"], .bool(true), "\(reply)")
+                await has(view, "CLICKS", "1")
+            }
+        }
     }
 
     func testWhatEndsTheStepsBetweenTwoOfThem() async throws {

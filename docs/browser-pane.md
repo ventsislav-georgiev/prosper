@@ -153,7 +153,7 @@ ProsperApp ctl web.close --json '{"block":"w-k3f9zq"}'
   ProsperApp ctl web.steps --json '{"block":"w-k3f9zq","steps":[{"type":{"ref":"s1:e2","text":"Ada"}},{"type":{"ref":"s1:e3","text":"ada@example.com"}},{"click":"s1:e4"}]}'
   ```
 
-  - All steps are checked for their form first: when one is not valid, nothing is sent. Then each is checked against the page right before it is sent, as a single command is. Between two steps it waits until the page is quiet, 1 second at most.
+  - All steps are checked for their form first: when one is not valid, nothing is sent. Then each is checked against the page right before it is sent, as a single command is. Between two steps it waits until the page is quiet, 1 second at most. A page that stops answering in that second gets 1 second more; when it still does not answer, the rest is not sent and `stopped` says `unresponsive`.
   - The answer is `{"done": true, "steps": 3, ...}` with one `changes` for the whole call. Use only refs you have before the call.
   - It stops at the first surprise: a step is refused, another page came or is loading, the person used or took the page, the page hangs or crashed, or 60 seconds are nearly over. Then `done` is false, `steps` says how many were done, and `stopped` has the `step` that was not, its `code` and `message`. `sent` in it says that this step was sent in part: how many letters and keys, 0 after a click or a choice. The code `not_kept` says that the page got the choice of this step but did not keep it, as in `web.choose`. No later step was sent, so go on from there and do not send the first steps again.
   - An error means that nothing was sent, except `gone`, which can also come when the page is closed or no longer shared during the call.

@@ -202,7 +202,7 @@ extension WebBlockCommands {
         case .newPage:
             page.reader.tellsNew()
             out["changes"] = .object(["newPage": .bool(true)])
-        case .changes(let changes, let isSettled):
+        case .changes(let changes, let isSettled, _):
             guard let json = Self.json(changes, isSettled) else { none("the page could not be read"); break }
             page.reader.tells(changes)
             out["changes"] = json
@@ -215,7 +215,8 @@ extension WebBlockCommands {
         /// Nothing to compare with, or nobody to tell.
         case untold
         case newPage
-        case changes(WebChanges, isSettled: Bool)
+        /// `isCut`: the look after this one got no answer before the second was over, so the page is slow or hangs (#3084).
+        case changes(WebChanges, isSettled: Bool, isCut: Bool = false)
         case failed(WebReadFailure)
     }
 
@@ -232,7 +233,7 @@ extension WebBlockCommands {
                 if now.isNew || blocks.state(of: page.owner.id)?.isLoading == true { return .newPage }
                 if now.isSame == true { return .changes(now, isSettled: true) }
                 seen = now
-            case .failure(.unresponsive): return seen.map { News.changes($0, isSettled: false) } ?? .failed(.unresponsive)
+            case .failure(.unresponsive): return seen.map { News.changes($0, isSettled: false, isCut: true) } ?? .failed(.unresponsive)
             case .failure(.stale): return .newPage   // the document went away during the look; done() tells a crash from it
             case .failure(.failed): return .failed(.failed)
             }

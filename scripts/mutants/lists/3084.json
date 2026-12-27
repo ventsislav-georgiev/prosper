@@ -1,0 +1,18 @@
+{
+  "entry": 3084,
+  "filter": "WebCommandsTests",
+  "mutants": [
+    {"name": "m1_a_cut_look_counts_as_a_page_in_motion", "file": "app/Sources/ProsperWebBlock/WebPageCommands.swift",
+     "old": "News.changes($0, isSettled: false, isCut: true)", "new": "News.changes($0, isSettled: false)",
+     "expect": "killed", "filter": "WebCommandsTests/testAPageThatHangsAfterItAnsweredALookStopsTheSteps", "note": "the next step would be sent to a page that hangs"},
+    {"name": "m2_a_cut_look_counts_as_a_page_that_hangs", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "let answer = await page.reader.isOnToldPage(until: .now + Self.answerLimit)", "new": "let answer = Result<Bool, WebReadFailure>.failure(.unresponsive)",
+     "expect": "killed", "filter": "WebCommandsTests/testASlowPageDoesNotStopTheSteps", "note": "a slow page would stop the steps"},
+    {"name": "m3_nothing_is_checked_after_the_last_question", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "            try checkSame()\n            switch answer {", "new": "            switch answer {",
+     "expect": "killed", "filter": "WebCommandsTests/testWhatEndsTheStepsDuringTheLastQuestion", "note": "a crashed page would be told as one that hangs, and step 2 begun on a page the person took"},
+    {"name": "m4_no_answer_to_the_last_question_goes_on", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
+     "old": "case .failure(let failure): throw Self.failed(failure, stale: other)", "new": "case .failure: break",
+     "expect": "killed", "filter": "WebCommandsTests/testAPageThatHangsAfterItAnsweredALookStopsTheSteps", "note": "the question would decide nothing"}
+  ]
+}

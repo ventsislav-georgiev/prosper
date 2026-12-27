@@ -33,6 +33,9 @@ extension WebBlockCommands {
     /// The command line gives up after 70 s (ControlCLI.replyTimeout). A step that still runs after this is ended, which takes 5 s
     /// at most (WebReader.limit), and the last look 1 s.
     static let stepsLimit: Duration = .seconds(60)
+    /// #3084: for a page that answered a look and not the next. A living one still works on that look: it takes about as long as the
+    /// one that was answered, under 1 s, and part of it is over.
+    static let answerLimit: Duration = .seconds(1)
 
     func steps(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let actions = try Self.actions(args), end = clock() + Self.stepsLimit
@@ -98,13 +101,24 @@ extension WebBlockCommands {
         // With nothing told there is nothing to compare and so no wait, but a click needs a moment to open a page.
         if !page.reader.hasTold { await pause(.milliseconds(100)) }
         let news = await settled(page)
-        try check(page)
-        try checkTaken(page)
         let other = Self.gone("another page came or is loading, so this step was not sent")
-        if page.input.documents != document || blocks.state(of: page.owner.id)?.isLoading == true { throw other }
+        func checkSame() throws {
+            try check(page)
+            try checkTaken(page)
+            if page.input.documents != document || blocks.state(of: page.owner.id)?.isLoading == true { throw other }
+        }
+        try checkSame()
         switch news {
-        case .untold, .changes: break
+        case .untold, .changes(_, _, isCut: false): break
         case .newPage: throw other
+        case .changes(_, _, isCut: true):
+            // Whether it answers at all; what it says does not matter.
+            let answer = await page.reader.isOnToldPage(until: .now + Self.answerLimit)
+            try checkSame()
+            switch answer {
+            case .success: break
+            case .failure(let failure): throw Self.failed(failure, stale: other)
+            }
         case .failed(let failure): throw Self.failed(failure)
         }
     }

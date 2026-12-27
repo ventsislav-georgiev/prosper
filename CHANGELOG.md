@@ -49,6 +49,8 @@ tag from the now-released section and put it on the new top draft.
   terminal any more, by the X-ray's filter and search fields neither. (#3078, #3080)
 - Process Inspector: pause the list (Command-P), choose how often it refreshes (0.5 to 10 seconds) and refresh it at once
   with Command-R. A dash says why a number is missing, and End also counts the programs a search hides. (#3025)
+- `web.steps` stops when a page freezes right after a click it had begun to react to, and no longer sends it the next step. A
+  page that is only slow still gets all of them. (#3084)
 
 ## v2.212.0
 
