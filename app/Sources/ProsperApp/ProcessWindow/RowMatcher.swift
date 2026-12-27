@@ -1,0 +1,220 @@
+import Foundation
+import ProsperCore
+import StatsCore
+
+/// #3023: what the Process Inspector's search field holds. It lives in the window's model only: never saved, never logged.
+struct RowSearch: Equatable, Sendable {
+    enum Mode: String, CaseIterable, Sendable {
+        case matchCase = "Match Case", regex = "Regular Expression", fuzzy = "Fuzzy Match", exclude = "Exclude Matches"
+    }
+
+    var text = ""
+    private(set) var modes: Set<Mode> = []
+
+    /// Regular Expression and Fuzzy Match are two ways to read the text: one turns the other off.
+    mutating func toggle(_ mode: Mode) {
+        guard modes.remove(mode) == nil else { return }
+        modes.insert(mode)
+        if mode == .regex { modes.remove(.fuzzy) }
+        if mode == .fuzzy { modes.remove(.regex) }
+    }
+
+    /// Only blanks are no search.
+    var isOn: Bool { !text.allSatisfy(\.isWhitespace) }
+}
+
+/// Why a search hides nothing although a text is typed.
+enum RowSearchProblem: String, Equatable, Sendable {
+    case broken = "This pattern is not valid. Nothing is hidden."
+    case slow = "This pattern takes too long. Nothing is hidden."
+    case noNumber = "Type a number after pid:. Nothing is hidden."
+}
+
+/// #3023: one search, compiled once: does a process fit? Pure.
+struct RowMatcher: Sendable {
+    /// How a text is made comparable; accents, width and case count only with Match Case.
+    enum Form: Equatable, Sendable {
+        case folded, exact
+        /// Without accents but with its case: a pattern's own case has a meaning (\d and \D), so its option ignores case.
+        case unaccented
+
+        func of(_ text: String) -> String {
+            let options: String.CompareOptions? = switch self {
+            case .folded: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+            case .unaccented: [.diacriticInsensitive, .widthInsensitive]
+            case .exact: nil
+            }
+            // Composed: a file's name can hold an accent as a character of its own.
+            return (options.map { text.folding(options: $0, locale: nil) } ?? text).precomposedStringWithCanonicalMapping
+        }
+    }
+
+    /// A process's texts in one form.
+    struct Texts: Sendable {
+        let name: String, path: String?, user: String
+        init(_ row: ProcessRow, _ form: Form) {
+            name = form.of(row.name)
+            path = row.path.map(form.of)
+            user = form.of(row.user ?? String(row.userID))      // as the table shows it
+        }
+    }
+
+    private enum Rule: Sendable {
+        case all                            // no search, or a problem: everything fits
+        case pid(Int32?)                    // nil: a number no process can have
+        case text(String)
+        case fuzzy(String)
+        case regex(NSRegularExpression)
+    }
+
+    let search: RowSearch
+    let form: Form
+    let problem: RowSearchProblem?
+    private let rule: Rule
+    private let number: Int32?              // a plain number also fits a pid
+    private let excludes: Bool
+
+    init(_ search: RowSearch) {
+        self.search = search
+        let exact = search.modes.contains(.matchCase), isRegex = search.modes.contains(.regex)
+        let form: Form = exact ? .exact : isRegex ? .unaccented : .folded
+        let typed = search.text.trimmingCharacters(in: .whitespacesAndNewlines), needle = form.of(typed)
+        let plain = Form.folded.of(typed)
+        var problem: RowSearchProblem?
+        let rule: Rule
+        if plain.isEmpty || needle.isEmpty {
+            rule = .all
+        } else if plain.hasPrefix("pid:") {
+            let digits = plain.dropFirst(4).trimmingCharacters(in: .whitespaces)
+            if digits.isEmpty || !digits.allSatisfy(\.isNumberDigit) {
+                (rule, problem) = (.all, .noNumber)
+            } else {
+                rule = .pid(Int32(digits))
+            }
+        } else if isRegex {
+            if let regex = try? NSRegularExpression(pattern: form.of(search.text), options: exact ? [] : .caseInsensitive) {
+                rule = .regex(regex)
+            } else {
+                (rule, problem) = (.all, .broken)
+            }
+        } else if search.modes.contains(.fuzzy) {
+            rule = .fuzzy(needle.filter { !$0.isWhitespace })
+        } else {
+            rule = .text(needle)
+        }
+        self.form = form
+        self.rule = rule
+        self.problem = problem
+        number = plain.allSatisfy(\.isNumberDigit) ? Int32(plain) : nil
+        excludes = search.modes.contains(.exclude)
+    }
+
+    /// false: every process is shown, there is nothing to look for.
+    var hides: Bool { if case .all = rule { false } else { true } }
+
+    /// nil: a regular expression was still not done when `isLate` said true.
+    func fits(_ pid: Int32, _ texts: Texts, isLate: () -> Bool = { false }) -> Bool? {
+        let found: Bool?
+        switch rule {
+        case .all: return true
+        case .pid(let wanted): found = pid == wanted
+        case _ where pid == number: found = true
+        case .text(let needle):
+            found = [texts.name, texts.path, texts.user].contains { $0?.range(of: needle, options: .literal) != nil }
+        case .fuzzy(let needle):
+            // Each folder of a path by itself: over a whole path nearly every short text would fit.
+            found = ([texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? []))
+                .contains { SearchScore.isSubsequence(needle, of: $0) }
+        case .regex(let regex):
+            found = Self.first(regex, in: [texts.name, texts.path, texts.user], isLate)
+        }
+        return found.map { $0 != excludes }
+    }
+
+    /// The system calls the block now and then while it is still looking, so that a pattern such as (a+)+$ can be ended.
+    private static func first(_ regex: NSRegularExpression, in texts: [String?], _ isLate: () -> Bool) -> Bool? {
+        for case let text? in texts {
+            var found = false, late = false
+            regex.enumerateMatches(in: text, options: .reportProgress, range: NSRange(text.startIndex..., in: text)) { match, flags, stop in
+                if match != nil { found = true } else if flags.contains(.internalError) || isLate() { late = true }
+                if found || late { stop.pointee = true }
+            }
+            if found { return true }
+            if late || isLate() { return nil }
+        }
+        return false
+    }
+}
+
+private extension Character {
+    var isNumberDigit: Bool { ("0"..."9").contains(self) }
+}
+
+/// The processes that fit.
+struct RowsFound: Equatable, Sendable {
+    /// nil: nothing is hidden.
+    var fitting: Set<ProcessIdentity>?
+    var problem: RowSearchProblem?
+}
+
+/// #3023: a search over reading after reading. A pattern is compiled once per search, a process's texts are folded
+/// once, and its answer is kept until its texts or the search change.
+struct RowFinder: Sendable {
+    /// Processor time for one pass of a regular expression, not time on the clock: a busy Mac does not make it late.
+    static let limit: UInt64 = 250_000_000
+
+    private struct Known: Sendable {
+        let row: (name: String, path: String?, user: String?)
+        let texts: RowMatcher.Texts
+        var fits: Bool?
+    }
+
+    private(set) var matcher = RowMatcher(RowSearch())
+    private var known: [ProcessIdentity: Known] = [:]
+    private var isTooSlow = false
+    /// For the tests: how many processes' texts were folded, how many answers were worked out.
+    private(set) var folded = 0, asked = 0
+
+    mutating func find(_ search: RowSearch, in rows: [ProcessRow], limit: UInt64 = RowFinder.limit) -> RowsFound {
+        if search != matcher.search {
+            let next = RowMatcher(search)
+            if next.form != matcher.form { known = [:] }
+            for id in known.keys { known[id]?.fits = nil }
+            matcher = next
+            isTooSlow = false
+        }
+        guard matcher.hides else {
+            known = [:]
+            return RowsFound(problem: matcher.problem)
+        }
+        // Not tried again at each refresh.
+        guard !isTooSlow else { return RowsFound(problem: .slow) }
+
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        var now: [ProcessIdentity: Known] = [:], fitting = Set<ProcessIdentity>()
+        now.reserveCapacity(rows.count)
+        for row in rows {
+            var item: Known
+            // A program that starts another one in its place keeps its identity and gets a new name.
+            if let old = known[row.id], old.row == (row.name, row.path, row.user) {
+                item = old
+            } else {
+                folded += 1
+                item = Known(row: (row.name, row.path, row.user), texts: .init(row, matcher.form))
+            }
+            if item.fits == nil {
+                asked += 1
+                item.fits = matcher.fits(row.id.pid, item.texts) { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start > limit }
+                if item.fits == nil {
+                    isTooSlow = true
+                    known = [:]
+                    return RowsFound(problem: .slow)
+                }
+            }
+            if item.fits == true { fitting.insert(row.id) }
+            now[row.id] = item
+        }
+        known = now
+        return RowsFound(fitting: fitting)
+    }
+}

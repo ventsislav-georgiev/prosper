@@ -98,7 +98,7 @@ final class ProcessInspectorWindow {
     }
 }
 
-/// #3022: the table of processes.
+/// #3022: the table of processes, #3023: under its search field.
 struct ProcessInspectorView: View {
     let model: ProcessInspectorModel
     @ObservedObject private var theme = ThemeStore.shared
@@ -106,9 +106,13 @@ struct ProcessInspectorView: View {
     init(model: ProcessInspectorModel) { self.model = model }
 
     var body: some View {
-        ProcessTableView(model: model, generation: theme.generation)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(SettingsBackground())
+        VStack(spacing: 0) {
+            ProcessSearchBar(model: model)
+            ProcessTableView(model: model, generation: theme.generation)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { ProcessSearchEmpty(model: model) }
+        }
+        .background(SettingsBackground())
     }
 }
 

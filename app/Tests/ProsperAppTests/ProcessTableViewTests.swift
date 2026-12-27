@@ -21,8 +21,14 @@ final class ProcessFeed: @unchecked Sendable {
     var cancelled: Int { lock.withLock { _cancelled } }
     func go() { lock.withLock { _going += 1 } }
 
+    /// What VoiceOver would have been told.
+    @MainActor var said: [String] = []
+
     @MainActor func model() -> ProcessInspectorModel {
-        ProcessInspectorModel(source: { await self.read() }, pause: { try await self.wait($0) })
+        let model = ProcessInspectorModel(source: { await self.read() }, pause: { try await self.wait($0) },
+                                          resting: { _ in try await Task.sleep(for: .milliseconds(20)) })
+        model.announce = { [weak self] in self?.said.append($0) }
+        return model
     }
 
     private func read() async -> [ProcessRow]? {
@@ -281,7 +287,7 @@ final class ProcessTableViewTests: XCTestCase {
             XCTAssertEqual(cell?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(cell?.label.alignment, .right, "\(column)")
         }
-        XCTAssertEqual(ProcessColumn.allCases.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0MB/s", "example"])
+        XCTAssertEqual(ProcessColumn.allCases.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0 MB/s", "example"])
         XCTAssertEqual(s.cell(2, .cpu)?.label.textColor, NSColor(Neon.textPrimary))
         XCTAssertTrue(s.cell(2, .cpu)?.label.toolTip == nil)
         XCTAssertEqual(s.cell(3, .cpu)?.label.toolTip, "Known after the next reading.")
@@ -396,6 +402,81 @@ final class ProcessTableViewTests: XCTestCase {
         XCTAssertTrue(s.table.allowsTypeSelect)
         let found = s.table.tableColumns.map { s.controller.tableView(s.table, typeSelectStringFor: $0, row: 0) }
         XCTAssertEqual(found.compactMap { $0 }, ["Наблюдател"], "by name only")
+    }
+
+    // MARK: a search (#3023)
+
+    private func search(_ s: Stage, _ text: String, fits pids: [Int32]) async {
+        s.model.type(text)
+        await eventually("\(text) finds \(pids)") { s.pids() == pids }
+        s.window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func testAParentIsDimAndSaysThatItDoesNotFit() async {
+        let s = await stage([fakeProcess(1, name: "launcher"), fakeProcess(2, parent: 1, name: "worker"), fakeProcess(3)])
+        await search(s, "worker", fits: [1, 2])
+        for column in ProcessColumn.allCases {
+            XCTAssertEqual(s.cell(1, column)?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
+            XCTAssertEqual(s.cell(2, column)?.label.textColor, NSColor(Neon.textPrimary), "\(column)")
+        }
+        XCTAssertEqual(s.table.rowView(atRow: 0, makeIfNecessary: false)?.accessibilityLabel(), "launcher, PID 1, CPU 0%, does not fit the search")
+        XCTAssertEqual(s.table.rowView(atRow: 1, makeIfNecessary: false)?.accessibilityLabel(), "worker, PID 2, CPU 0%")
+        await search(s, "", fits: [1, 2, 3])
+        XCTAssertEqual(s.cell(1, .name)?.label.textColor, NSColor(Neon.textPrimary))
+    }
+
+    func testTheSelectionComesBackAfterTheSearch() async {
+        let s = await stage(many(10...300))
+        s.select([12, 14, 16])
+        await search(s, "p16", fits: [16, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169])
+        XCTAssertEqual(s.selected(), [16], "a hidden row is not selected: nothing can act on it")
+        await s.next(many(10...300).filter { $0.id.pid != 14 })
+        XCTAssertEqual(s.selected(), [16])
+        await search(s, "nothing", fits: [])
+        XCTAssertEqual(s.selected(), [])
+        s.model.type("")
+        XCTAssertEqual(s.selected(), [12, 16], "14 ended meanwhile")
+    }
+
+    func testAChoiceDuringTheSearchStays() async {
+        let s = await stage(many(10...300))
+        s.select([12])
+        await search(s, "p30", fits: [30, 300])
+        s.select([300])
+        s.model.type("")
+        XCTAssertEqual(s.selected(), [300], "the one before the search is given up")
+        XCTAssertEqual(s.pids().count, 291)
+    }
+
+    func testARefreshDuringASearchKeepsTextSelectionAndPlace() async {
+        let s = await stage(many(1...300))
+        s.model.type("p")
+        await eventually("searched") { s.model.isSearching }
+        s.scroll(toRow: 100, plus: 5)
+        s.select([110])
+        XCTAssertEqual(s.top()?.pid, 101)
+        await s.next(many(1...300).filter { $0.id.pid != 50 } + [fakeProcess(400, name: "other", user: "guest")])
+        XCTAssertEqual(s.top()?.pid, 101)
+        XCTAssertEqual(s.top()?.offset ?? 0, -5, accuracy: 0.5)
+        XCTAssertEqual(s.selected(), [110])
+        XCTAssertEqual(s.model.search.text, "p")
+        XCTAssertEqual(s.model.status.count, "299 of 300 shown")
+    }
+
+    func testFromTheFieldIntoTheTable() async {
+        let s = await stage([fakeProcess(1, name: "launcher"), fakeProcess(2, parent: 1, name: "worker"), fakeProcess(3)])
+        s.window.makeFirstResponder(nil)
+        s.model.focusTable?(false)
+        XCTAssertTrue(s.window.firstResponder === s.table)
+        XCTAssertEqual(s.selected(), [], "Escape selects nothing")
+        await search(s, "worker", fits: [1, 2])
+        s.window.makeFirstResponder(nil)
+        s.model.focusTable?(true)
+        XCTAssertTrue(s.window.firstResponder === s.table)
+        XCTAssertEqual(s.selected(), [2], "down arrow: the first row that fits, not its parent")
+        s.select([1])
+        s.model.focusTable?(true)
+        XCTAssertEqual(s.selected(), [1], "a selection stays")
     }
 
     // MARK: look

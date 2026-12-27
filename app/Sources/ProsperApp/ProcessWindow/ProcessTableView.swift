@@ -32,6 +32,7 @@ struct ProcessCellContent: Equatable {
     var hint: String?                       // why there is no number
     var depth = 0
     var branch = Branch.none
+    var isDim = false                       // a parent that does not fit the search itself
 
     static let refused = "macOS does not give this number for this program."
     static let tooEarly = "Known after the next reading."
@@ -39,6 +40,7 @@ struct ProcessCellContent: Equatable {
 
     init(_ item: FlatRow, _ column: ProcessColumn) {
         let row = item.row
+        isDim = !item.fits
         func number(_ value: String?) -> (String, String?) {
             value.map { ($0, nil) } ?? (Self.dash, row.numbers == nil ? Self.refused : Self.tooEarly)
         }
@@ -50,14 +52,16 @@ struct ProcessCellContent: Equatable {
         case .pid: text = String(row.id.pid)
         case .cpu: (text, hint) = number(row.rates.map { StatsFormat.percent($0.cpu) })
         case .memory: (text, hint) = number(row.numbers.map { StatsFormat.bytes(Double($0.memory)) })
-        case .disk: (text, hint) = number(row.diskRate.map(StatsFormat.rateLong))
+        case .disk: (text, hint) = number(row.diskRate.map(StatsFormat.rateMenu))
         case .user: text = row.user ?? String(row.userID)
         }
     }
 
     /// What VoiceOver says for the whole row.
-    static func spoken(_ row: ProcessRow) -> String {
-        "\(row.name), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
+    static func spoken(_ item: FlatRow) -> String {
+        let row = item.row
+        return "\(row.name), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
+            + (item.fits ? "" : ", does not fit the search")
     }
 }
 
@@ -95,6 +99,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private(set) var changedCells = 0
 
     private let model: ProcessInspectorModel
+    /// Selected processes that a search hides now; the selection has them again when they are shown.
+    private var away: Set<ProcessIdentity> = []
+    private var isRefreshing = false
     private var look = ProcessTableLook(generation: -1)
     private let columns = ProcessColumn.allCases
 
@@ -122,6 +129,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.dataSource = self
         table.delegate = self
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
+        table.onFind = { [weak model] in model?.focusField?() }
+        model.focusTable = { [weak self] in self?.takeKeys(pick: $0) }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -170,16 +179,20 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// Rows that ended are removed and new ones inserted; then the cells on screen whose content differs are changed
     /// in place, which also covers rows that only moved. Selection and scroll place follow the processes.
+    /// Those a search hides are selected again after it.
     private func refresh() {
+        isRefreshing = true
+        defer { isRefreshing = false }
         markSort()
         let old = shown, new = model.rows
+        var places = [ProcessIdentity: Int](minimumCapacity: new.count)
+        for (place, item) in new.enumerated() { places[item.id] = place }
         guard !old.isEmpty else {
             shown = new
             table.reloadData()
+            select(Array(away), places)
             return
         }
-        var places = [ProcessIdentity: Int](minimumCapacity: new.count)
-        for (place, item) in new.enumerated() { places[item.id] = place }
         let selected = table.selectedRowIndexes.compactMap { old.indices.contains($0) ? old[$0].id : nil }
         let anchor = scrollAnchor(old, places)
 
@@ -193,10 +206,28 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             table.insertRows(at: came, withAnimation: [])
             table.endUpdates()
         }
-        let still = IndexSet(selected.compactMap { places[$0] })
-        if still != table.selectedRowIndexes { table.selectRowIndexes(still, byExtendingSelection: false) }
+        select(selected + away, places)
         if let anchor, let place = places[anchor.id] { scrollBack(place, to: anchor.offset) }
         fillCells()
+    }
+
+    private func select(_ ids: [ProcessIdentity], _ places: [ProcessIdentity: Int]) {
+        away = model.isSearching ? Set(ids.filter { places[$0] == nil }) : []
+        let still = IndexSet(ids.compactMap { places[$0] })
+        if still != table.selectedRowIndexes { table.selectRowIndexes(still, byExtendingSelection: false) }
+    }
+
+    /// The person chose other rows during a search: that choice stays, the one before it is given up.
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !isRefreshing { away = [] }
+    }
+
+    /// From the search field into the table; `pick`: with nothing selected, select the first row that fits.
+    private func takeKeys(pick: Bool) {
+        table.window?.makeFirstResponder(table)
+        guard pick, table.selectedRow < 0, let first = shown.firstIndex(where: \.fits) else { return }
+        table.selectRowIndexes([first], byExtendingSelection: false)
+        table.scrollRowToVisible(first)
     }
 
     /// The first process on screen that is still there, and how far below the top edge it stands. nil at the very
@@ -223,7 +254,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.enumerateAvailableRowViews { view, place in
             guard self.shown.indices.contains(place) else { return }
             let item = self.shown[place]
-            (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item.row), self.look)
+            (view as? ProcessRowView)?.show(ProcessCellContent.spoken(item), self.look)
             for (n, column) in self.columns.enumerated() {
                 guard let cell = view.view(atColumn: n) as? ProcessCell else { continue }
                 if cell.show(ProcessCellContent(item, column), self.look) { self.changedCells += 1 }
@@ -250,7 +281,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let id = NSUserInterfaceItemIdentifier("row")
         let view = tableView.makeView(withIdentifier: id, owner: nil) as? ProcessRowView ?? ProcessRowView()
         view.identifier = id
-        view.show(ProcessCellContent.spoken(shown[row].row), look)
+        view.show(ProcessCellContent.spoken(shown[row]), look)
         return view
     }
 
@@ -296,6 +327,18 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
 final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
+    var onFind: (() -> Void)?
+
+    /// Command-F from anywhere in the window: the window asks each of its views. With Command held a Cyrillic layout
+    /// gives the Latin letter in `characters`.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.characters?.lowercased() == "f" || event.charactersIgnoringModifiers?.lowercased() == "f", let onFind {
+            onFind()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -397,7 +440,8 @@ final class ProcessCell: NSView {
             triangle?.contentTintColor = look.dim
         }
         if label.stringValue != new.text { label.stringValue = new.text }
-        if restyled || (old?.hint == nil) != (new.hint == nil) { label.textColor = new.hint == nil ? look.text : look.dim }
+        let isDim = new.isDim || new.hint != nil
+        if restyled || isDim != old.map({ $0.isDim || $0.hint != nil }) { label.textColor = isDim ? look.dim : look.text }
         if old?.hint != new.hint { label.toolTip = new.hint }
         if let triangle, new.branch != old?.branch || new.text != old?.text || restyled {
             let open = new.branch == .open

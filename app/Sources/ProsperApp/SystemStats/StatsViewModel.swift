@@ -30,9 +30,6 @@ enum StatsFormat {
         return String(format: "%.0fB", v)
     }
 
-    /// Bytes/sec for the popover, with the per-second suffix.
-    static func rateLong(_ bytesPerSec: Double) -> String { rate(bytesPerSec) + "B/s" }
-
     /// Menu-bar rate with a spaced unit, exelban-style: "98 KB/s", "1.2 MB/s".
     static func rateMenu(_ bytesPerSec: Double) -> String {
         let v = max(0, bytesPerSec)

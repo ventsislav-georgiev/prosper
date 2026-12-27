@@ -26,6 +26,8 @@ struct FlatRow: Equatable, Sendable {
     let depth: Int
     let hasChildren: Bool
     let isOpen: Bool
+    /// false: a parent that a search shows only because a process below it fits.
+    var fits = true
 
     var id: ProcessIdentity { row.id }
 }
@@ -35,20 +37,36 @@ struct FlatTree: Equatable, Sendable {
     var sort: ProcessSort?
     private(set) var closed: Set<ProcessIdentity> = []
 
-    mutating func setOpen(_ id: ProcessIdentity, _ open: Bool) {
-        if open { closed.remove(id) } else { closed.insert(id) }
+    /// Closed by the person during this search. A search starts with every branch open and leaves `closed` alone.
+    private(set) var closedInSearch: Set<ProcessIdentity> = []
+
+    mutating func setOpen(_ id: ProcessIdentity, _ open: Bool, inSearch: Bool = false) {
+        switch (inSearch, open) {
+        case (false, true): closed.remove(id)
+        case (false, false): closed.insert(id)
+        case (true, true): closedInSearch.remove(id)
+        case (true, false): closedInSearch.insert(id)
+        }
     }
 
-    /// Also forgets the closed branches of processes that are not in this reading.
-    mutating func rows(of reading: [ProcessRow]) -> [FlatRow] {
+    /// Another text, other modes, or no search any more.
+    mutating func searchChanged() { closedInSearch = [] }
+
+    /// Also forgets the closed branches of processes that are not in this reading. `fitting`: the processes a search
+    /// found, nil without one. In the tree the rows above them are shown too; sorted by a column they are not.
+    mutating func rows(of reading: [ProcessRow], fitting: Set<ProcessIdentity>? = nil) -> [FlatRow] {
         // A process that ends while the kernel lists them can be listed twice; a row's identity must be unique.
         var ids = Set<ProcessIdentity>(minimumCapacity: reading.count)
         let rows = reading.filter { ids.insert($0.id).inserted }
         closed.formIntersection(ids)
+        closedInSearch.formIntersection(ids)
         if let sort {
-            return Self.sorted(rows, by: sort).map { FlatRow(row: $0, depth: 0, hasChildren: false, isOpen: false) }
+            let hits = fitting.map { fitting in rows.filter { fitting.contains($0.id) } } ?? rows
+            return Self.sorted(hits, by: sort).map { FlatRow(row: $0, depth: 0, hasChildren: false, isOpen: false) }
         }
-        let tree = ProcessTable.treeOrder(rows.sorted(by: Self.older))
+        var tree = ProcessTable.treeOrder(rows.sorted(by: Self.older))
+        if let fitting { tree = Self.withParents(tree, fitting) }
+        let closed = fitting == nil ? closed : closedInSearch
         var result: [FlatRow] = []
         result.reserveCapacity(tree.count)
         var closedDepth = Int.max           // of the closed branch being skipped
@@ -57,9 +75,20 @@ struct FlatTree: Equatable, Sendable {
             let hasChildren = next < tree.count && tree[next].depth > item.depth
             let isOpen = hasChildren && !closed.contains(item.row.id)
             closedDepth = hasChildren && !isOpen ? item.depth : .max
-            result.append(FlatRow(row: item.row, depth: item.depth, hasChildren: hasChildren, isOpen: isOpen))
+            result.append(FlatRow(row: item.row, depth: item.depth, hasChildren: hasChildren, isOpen: isOpen,
+                                  fits: fitting?.contains(item.row.id) ?? true))
         }
         return result
+    }
+
+    /// The rows that fit and every row above them. Read from the end, a row's parent is the next one less deep.
+    private static func withParents(_ tree: [ProcessTreeRow], _ fitting: Set<ProcessIdentity>) -> [ProcessTreeRow] {
+        var kept: [ProcessTreeRow] = [], below = 0      // the depth of the kept row whose parent is still to come
+        for item in tree.reversed() where item.depth < below || fitting.contains(item.row.id) {
+            kept.append(item)
+            below = item.depth
+        }
+        return kept.reversed()
     }
 
     /// The order of rows that are otherwise equal: pid, then start time.

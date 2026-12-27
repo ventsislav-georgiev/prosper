@@ -23,6 +23,9 @@ struct ScaledTextField: NSViewRepresentable {
     var onEndEditing: (() -> Void)?
     /// #2062 r3: focusOnAppear took the keys; given who had them before (the caller hands them back on its close).
     var onFocus: ((NSResponder?) -> Void)?
+    /// #3023: the down arrow in the field, and the field itself once it is made (Command-F gives it the focus).
+    var onDown: (() -> Void)?
+    var onMake: ((NSTextField) -> Void)?
 
     /// Neon.font(.body, design: .monospaced) as an NSFont: the 13 pt body times the UI scale.
     static var monospacedBody: NSFont { .monospacedSystemFont(ofSize: 13 * ThemeRuntime.scale, weight: .regular) }
@@ -54,6 +57,7 @@ struct ScaledTextField: NSViewRepresentable {
             }
         }
         update(field)
+        onMake?(field)
         return field
     }
 
@@ -101,6 +105,10 @@ struct ScaledTextField: NSViewRepresentable {
 
         /// Escape, where the field has an onCancel (SwiftUI's onExitCommand).
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.moveDown(_:)), let down = parent.onDown {
+                down()
+                return true
+            }
             guard selector == #selector(NSResponder.cancelOperation(_:)), let cancel = parent.onCancel else { return false }
             cancel()
             return true

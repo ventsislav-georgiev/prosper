@@ -1,0 +1,70 @@
+{
+ "entry": 3023,
+ "filter": "RowMatcherTests",
+ "mutants": [
+  {
+   "name": "broken-pattern-hides-all",
+   "file": "app/Sources/ProsperApp/ProcessWindow/RowMatcher.swift",
+   "old": "return RowsFound(problem: matcher.problem)",
+   "new": "return RowsFound(fitting: matcher.problem == .broken ? [] : nil, problem: matcher.problem)",
+   "filter": "RowMatcherTests/testABrokenPatternHidesNothingAndSaysSo",
+   "expect": "killed"
+  },
+  {
+   "name": "parents-not-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "where item.depth < below || fitting.contains(item.row.id) {",
+   "new": "where fitting.contains(item.row.id) {",
+   "filter": "FlatTreeTests/testTheParentsOfAHitStayAndDoNotFit",
+   "expect": "killed"
+  },
+  {
+   "name": "branch-stays-open-after-the-search",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "let closed = fitting == nil ? closed : closedInSearch",
+   "new": "let closed = closedInSearch",
+   "filter": "ProcessSearchTests/testAClosedBranchIsClosedAgainAfterTheSearch",
+   "expect": "killed"
+  },
+  {
+   "name": "pid-as-a-text",
+   "file": "app/Sources/ProsperApp/ProcessWindow/RowMatcher.swift",
+   "old": "                rule = .pid(Int32(digits))\n",
+   "new": "                rule = .text(digits)\n",
+   "filter": "RowMatcherTests/testPIDLooksAtTheNumberOnlyAndAPlainNumberAlsoFitsOne",
+   "expect": "killed"
+  },
+  {
+   "name": "exclude-ignored",
+   "file": "app/Sources/ProsperApp/ProcessWindow/RowMatcher.swift",
+   "old": "return found.map { $0 != excludes }",
+   "new": "return found",
+   "filter": "RowMatcherTests/testFuzzyAndExclude",
+   "expect": "killed"
+  },
+  {
+   "name": "count-without-the-hidden-rows",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "let total = Set(last.map(\\.id)).count",
+   "new": "let total = new.count",
+   "filter": "ProcessSearchTests/testTheCountSaysHowManyAreHidden",
+   "expect": "killed"
+  },
+  {
+   "name": "selection-lost-after-the-search",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "away = model.isSearching ? Set(ids.filter { places[$0] == nil }) : []",
+   "new": "away = []",
+   "filter": "ProcessTableViewTests/testTheSelectionComesBackAfterTheSearch",
+   "expect": "killed"
+  },
+  {
+   "name": "slow-pattern-tried-at-each-refresh",
+   "file": "app/Sources/ProsperApp/ProcessWindow/RowMatcher.swift",
+   "old": "        guard !isTooSlow else { return RowsFound(problem: .slow) }\n",
+   "new": "",
+   "filter": "RowMatcherTests/testAPatternThatTakesForEverIsEndedAndNotTriedAgain",
+   "expect": "killed"
+  }
+ ]
+}

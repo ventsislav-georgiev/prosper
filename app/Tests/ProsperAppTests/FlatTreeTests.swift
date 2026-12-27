@@ -3,10 +3,10 @@ import XCTest
 @testable import StatsCore
 
 /// #3022: made-up processes for the table's rows. nil `cpu`: the kernel gave no numbers.
-func fakeProcess(_ pid: Int32, parent: Int32 = 0, start: Int = 10, name: String? = nil, user: String? = "example",
+func fakeProcess(_ pid: Int32, parent: Int32 = 0, start: Int = 10, name: String? = nil, path: String? = nil, user: String? = "example",
                  cpu: Double? = 0, memory: UInt64 = 1 << 20, disk: Double = 0) -> ProcessRow {
     ProcessRow(id: ProcessIdentity(pid: pid, startSeconds: start, startMicroseconds: 0), parentPID: parent, userID: 501,
-               user: user, state: .running, nice: 0, name: name ?? "p\(pid)", path: nil,
+               user: user, state: .running, nice: 0, name: name ?? "p\(pid)", path: path,
                numbers: cpu.map { _ in ProcessNumbers(cpuSeconds: 1, memory: memory, diskRead: 0, diskWritten: 0) },
                rates: cpu.map { ProcessRates(cpu: $0, diskRead: disk, diskWritten: 0) })
 }
@@ -103,6 +103,47 @@ final class FlatTreeTests: XCTestCase {
     func testAProcessListedTwiceIsOneRow() {
         var tree = FlatTree()
         XCTAssertEqual(pids(tree.rows(of: family + [fakeProcess(5)])), [1, 2, 3, 4, 5])
+    }
+
+    // MARK: a search (#3023)
+
+    func testTheParentsOfAHitStayAndDoNotFit() {
+        var tree = FlatTree()
+        let rows = tree.rows(of: family, fitting: [family[2].id])
+        XCTAssertEqual(pids(rows), [1, 2, 3], "3 and the way to it; 4 and 5 are hidden")
+        XCTAssertEqual(rows.map(\.fits), [false, false, true])
+        XCTAssertEqual(rows.map(\.depth), [0, 1, 2])
+        XCTAssertEqual(rows.map(\.hasChildren), [true, true, false])
+        let parent = tree.rows(of: family, fitting: [family[3].id, family[0].id])
+        XCTAssertEqual(pids(parent), [1, 2, 5], "a hit does not bring its children")
+        XCTAssertEqual(parent.map(\.hasChildren), [true, false, false], "no triangle over nothing")
+        XCTAssertEqual(pids(tree.rows(of: family, fitting: [family[2].id, family[1].id])), [1, 2, 3, 4], "one parent for two hits")
+        XCTAssertEqual(tree.rows(of: family, fitting: []).count, 0)
+        XCTAssertTrue(tree.rows(of: family).allSatisfy(\.fits))
+    }
+
+    func testAClosedBranchOpensForTheSearchOnly() {
+        var tree = FlatTree()
+        tree.setOpen(family[4].id, false)
+        XCTAssertEqual(pids(tree.rows(of: family, fitting: [family[2].id])), [1, 2, 3])
+        tree.setOpen(family[3].id, false, inSearch: true)
+        XCTAssertEqual(pids(tree.rows(of: family, fitting: [family[2].id])), [1, 2], "the person can close one in the search")
+        tree.searchChanged()
+        XCTAssertEqual(pids(tree.rows(of: family, fitting: [family[2].id])), [1, 2, 3], "another text: open again")
+        tree.setOpen(family[3].id, false, inSearch: true)
+        tree.setOpen(family[3].id, true, inSearch: true)
+        XCTAssertEqual(pids(tree.rows(of: family, fitting: [family[2].id])), [1, 2, 3])
+        XCTAssertEqual(pids(tree.rows(of: family)), [1, 5], "after the search it is closed as before")
+        tree.setOpen(family[4].id, true)
+        XCTAssertEqual(pids(tree.rows(of: family)), [1, 2, 3, 4, 5], "and what was closed in the search is not")
+    }
+
+    func testSortedOnlyTheHitsAreShown() {
+        var tree = FlatTree()
+        tree.sort = ProcessSort(column: .pid, ascending: false)
+        let rows = tree.rows(of: family, fitting: [family[2].id, family[0].id])
+        XCTAssertEqual(pids(rows), [5, 3])
+        XCTAssertTrue(rows.allSatisfy { $0.fits && $0.depth == 0 })
     }
 
     func testThirteenHundredRowsPrintTheirTime() {
