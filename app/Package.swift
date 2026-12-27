@@ -256,6 +256,18 @@ let package = Package(
                 .linkedFramework("Network"),   // the proxy endpoint
             ]
         ),
+        // #3061: the helper that owns the invisible display of app blocks, and what it shares with Prosper (the messages
+        // of their pipe). The parent's proof is CCPoolKeeperCore's. Never AppKit (AppBlockTargetTests pins that).
+        .target(
+            name: "ProsperAppStageCore",
+            dependencies: ["CCPoolKeeperCore"],
+            linkerSettings: [.linkedFramework("CoreGraphics")]
+        ),
+        // #3061: Prosper's side of app blocks, no product yet; nothing in ProsperApp uses it so far.
+        .target(
+            name: "ProsperAppBlock",
+            dependencies: ["ProsperEngineKernel", "ProsperAppStageCore", "CCPoolKeeperCore"]
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
@@ -373,6 +385,11 @@ let package = Package(
             name: "CCPoolKeeper",
             dependencies: ["CCPoolKeeperCore"]
         ),
+        // #3061: started by Prosper only (ProsperAppBlock); copied and signed by scripts/bundle.sh like CCPoolKeeper.
+        .executableTarget(
+            name: "ProsperAppStage",
+            dependencies: ["ProsperAppStageCore"]
+        ),
         // Dummy GUI app driven by the e2e suites. A real external process so it
         // can be the frontmost app (xctest can't on macOS 14+); shows one
         // input-field kind from argv[1], focuses it, and logs a value transcript.
@@ -421,7 +438,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "ProsperControl", "ProsperExtensions", "ProsperExtensionsMac", "ProsperWebBlock", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore", "ProcessMemoryCore", "ProsperAppStageCore", "ProsperAppBlock",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

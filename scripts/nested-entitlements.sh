@@ -22,6 +22,8 @@ table() {
 Contents/MacOS/ProsperHelper|Contents/MacOS/ProsperHelper|
 # Holds a socket and checks a signature (Darwin, Security); runs nothing. Answers: Prosper.
 Contents/MacOS/CCPoolKeeper|Contents/MacOS/CCPoolKeeper|
+# Owns the invisible display of app blocks and checks a signature (CoreGraphics, Security); runs nothing. Answers: Prosper.
+Contents/MacOS/ProsperAppStage|Contents/MacOS/ProsperAppStage|
 # XPC broker, Foundation only; runs nothing. Answers: itself (launchd agent).
 Contents/MacOS/ProsperExtensionBroker|Contents/MacOS/ProsperExtensionBroker|
 # C, libSystem and libutil only. It never had any: --deep does not sign what lies in Resources, bundle.sh signs dch on

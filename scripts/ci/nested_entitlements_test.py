@@ -32,6 +32,7 @@ XPC = SPARKLE + "/Versions/B/XPCServices"
 WANT = {
     HELPER: set(),
     "Contents/MacOS/CCPoolKeeper": set(),
+    "Contents/MacOS/ProsperAppStage": set(),
     BROKER: set(),
     "Contents/Resources/dch": set(),
     "Contents/Helpers/bun": {JIT},

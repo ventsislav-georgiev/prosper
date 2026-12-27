@@ -330,8 +330,8 @@
   {
    "name": "S37-engine-folders-skip-snippets",
    "file": "app/Tests/ProsperAppTests/EngineHostTests.swift",
-   "old": "\"../ProsperClipboard\", \"../ProsperSnippets\", \"../ProsperControl\", \"../ProsperExtensions\"]",
-   "new": "\"../ProsperClipboard\", \"../ProsperControl\", \"../ProsperExtensions\"]",
+   "old": "\"../ProsperClipboard\", \"../ProsperSnippets\", \"../ProsperControl\", \"../ProsperExtensions\", \"../ProsperAppBlock\"]",
+   "new": "\"../ProsperClipboard\", \"../ProsperControl\", \"../ProsperExtensions\", \"../ProsperAppBlock\"]",
    "expect": "killed",
    "filter": "EngineHostTests/testEveryEngineLoggerNamesTodaysCategory",
    "note": "the engine guards no longer read ProsperSnippets (the logger table row goes unmatched)"

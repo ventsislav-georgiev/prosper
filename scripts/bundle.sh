@@ -326,6 +326,17 @@ else
   echo "warn: $KEEPER_BIN not found — the ccpool port is not kept across a relaunch. Run scripts/build.sh $PROFILE first." >&2
 fi
 
+# #3061: the helper that owns the invisible display of app blocks (Contents/MacOS/ProsperAppStage). Prosper starts it over
+# a pipe, and it serves only a parent signed as Prosper with this same team, so it carries the app's identity.
+STAGE_BIN="$ROOT/app/.build/$PROFILE/ProsperAppStage"
+if [[ -x "$STAGE_BIN" ]]; then
+  cp "$STAGE_BIN" "$APP/Contents/MacOS/ProsperAppStage"
+  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ProsperAppStage" >/dev/null 2>&1 || \
+    echo "warn: codesign ProsperAppStage failed." >&2
+else
+  echo "warn: $STAGE_BIN not found — app blocks cannot start. Run scripts/build.sh $PROFILE first." >&2
+fi
+
 # #2625: the extension API v2 mode (b) broker (docs/extension-api-v2.md section 3). A launch agent Prosper registers
 # with SMAppService.agent at launch; launchd starts it on the first lookup of its Mach names. It takes Prosper's checkIn
 # only from a peer meeting `identifier "eu.illegible.prosper" and certificate leaf = H"<sha1>"`, where the sha1 is

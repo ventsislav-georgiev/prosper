@@ -191,6 +191,18 @@ let package = Package(
                 .linkedFramework("Network"),   // the proxy endpoint
             ]
         ),
+        // #3061: app blocks, the same declarations as app/Package.swift's; no product yet.
+        .target(
+            name: "ProsperAppStageCore",
+            dependencies: ["CCPoolKeeperCore"],
+            path: "app/Sources/ProsperAppStageCore",
+            linkerSettings: [.linkedFramework("CoreGraphics")]
+        ),
+        .target(
+            name: "ProsperAppBlock",
+            dependencies: ["ProsperEngineKernel", "ProsperAppStageCore", "CCPoolKeeperCore"],
+            path: "app/Sources/ProsperAppBlock"
+        ),
         // #2688: the ProsperStats product's targets; the same declarations as app/Package.swift's. SMCKit reads the SMC
         // over IOKit (its guarded write side is the root helper's); StatsCore is the AppKit-free readers and poller.
         .target(

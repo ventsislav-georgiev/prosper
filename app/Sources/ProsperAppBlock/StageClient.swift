@@ -1,0 +1,293 @@
+import CCPoolKeeperCore
+import Darwin
+import Foundation
+import ProsperAppStageCore
+import ProsperEngineKernel
+
+/// Who wants the display. Only a person gets past the pause after a failure.
+package enum StageAsker: Sendable { case agent, person }
+
+package enum StageTrouble: Error, Equatable, Sendable {
+    /// This Prosper carries no team signature, so the helper would trust nobody.
+    case notSigned
+    case notStarted
+    /// Less than 10 s after a failure.
+    case tooSoon
+    /// Three failures in a row: off until a person asks.
+    case off
+    case noDisplay
+    /// The helper ended before it was ready.
+    case ended
+    case failed(String)
+    case stopped
+    /// The helper before this one does not end.
+    case stuck
+
+    package var words: String {
+        switch self {
+        case .notSigned: "App blocks need a signed Prosper. This one was built without a team signature."
+        case .notStarted: "Prosper could not start its helper for app blocks."
+        case .tooSoon: "App blocks failed a moment ago. Try again in 10 seconds."
+        case .off: "App blocks failed three times in a row, so they are off until you open one yourself."
+        case .noDisplay: "The invisible display for app blocks did not appear within 5 seconds."
+        case .ended: "The helper for app blocks ended before it was ready."
+        case .failed(let reason): reason
+        case .stopped: "App blocks were stopped."
+        case .stuck: "The last helper for app blocks does not end. Restart the Mac if this stays."
+        }
+    }
+}
+
+package struct StageClientLimits: Sendable {
+    /// From the start of the helper to its display.
+    package var start = 5.0
+    /// From stop to the helper's end by itself; after that it is ended hard.
+    package var leave = 4.0
+    /// From there to giving up on it.
+    package var hard = 2.0
+    /// No own second try this long after a failure.
+    package var pause = 10.0
+    /// So many failures in a row switch the thing off.
+    package var tries = 3
+    /// A display that was there this long makes the next failure the first one again.
+    package var steady = 60.0
+    package init() {}
+}
+
+/// #3061: Prosper's side of ProsperAppStage: starts it, waits for its display, watches it and ends it. One helper at a
+/// time, and a new one only after the last has ended. Nothing in Prosper uses it yet (AppBlockTargetTests).
+/// Everything runs on `queue`. Dropping the client closes the pipe, and the helper ends by itself.
+package final class StageClient: @unchecked Sendable {
+    private enum Phase: Equatable { case off, starting, ready(StageReady), leaving }
+    private typealias Answer = @Sendable (Result<StageReady, StageTrouble>) -> Void
+    private static let log = EngineHost.current.log.logger(category: "app-block")
+
+    private let queue = DispatchQueue(label: "eu.illegible.prosper.app-block")
+    private let serial: UInt32
+    private let team: @Sendable () -> String?
+    private let spawner: StageSpawner
+    private let limits: StageClientLimits
+    private let now: @Sendable () -> Double
+    private let onGone: @Sendable (String) -> Void
+
+    private var phase = Phase.off
+    /// The number of the helper; what an older one still says or a limit set for it counts no more.
+    private var run = 0
+    private var child: StageChild?
+    private var pipe: Int32 = -1
+    private var source: DispatchSourceRead?
+    private var decoder = StageDecoder()
+    private var waiting: [Answer] = []
+    private var afterLeaving: [(asker: StageAsker, answer: Answer)] = []
+    private var stopping: [@Sendable () -> Void] = []
+    private var isStuck = false
+    private var failures = 0
+    private var lastFailure: Double?
+    private var readySince = 0.0
+
+    /// `onGone`: the display was there and went without a stop; the reason in words, on the client's queue.
+    package init(serial: UInt32, spawner: @escaping StageSpawner, limits: StageClientLimits = StageClientLimits(),
+                 team: @escaping @Sendable () -> String? = { PortKeeper.systemOwnTeam },
+                 now: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
+                 onGone: @escaping @Sendable (String) -> Void) {
+        (self.serial, self.spawner, self.limits, self.team, self.now, self.onGone) = (serial, spawner, limits, team, now, onGone)
+    }
+
+    deinit { source?.cancel() }
+
+    /// The display, made now or there already. A second start during the first waits for the same helper.
+    package func start(by asker: StageAsker) async throws -> StageReady {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<StageReady, any Error>) in
+            queue.async { self.begin(asker) { c.resume(with: $0.mapError { $0 as any Error }) } }
+        }
+    }
+
+    /// Returns once the helper has ended (at the latest after `leave` and `hard`).
+    package func stop() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            queue.async { self.halt { c.resume() } }
+        }
+    }
+
+    // MARK: On the queue
+
+    private func after(_ seconds: Double, _ body: @escaping @Sendable (StageClient) -> Void) {
+        let mine = run
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, run == mine else { return }
+            body(self)
+        }
+    }
+
+    private func begin(_ asker: StageAsker, _ answer: @escaping Answer) {
+        switch phase {
+        case .ready(let ready): answer(.success(ready))
+        case .starting: waiting.append(answer)
+        case .leaving: if isStuck { answer(.failure(.stuck)) } else { afterLeaving.append((asker, answer)) }
+        case .off:
+            if let no = refusal(asker) { answer(.failure(no)) } else { launch(answer) }
+        }
+    }
+
+    private func refusal(_ asker: StageAsker) -> StageTrouble? {
+        if team() == nil { return .notSigned }
+        if asker == .person { return nil }
+        if failures >= limits.tries { return .off }
+        if let lastFailure, now() - lastFailure < limits.pause { return .tooSoon }
+        return nil
+    }
+
+    private func launch(_ answer: @escaping Answer) {
+        run += 1
+        let mine = run
+        phase = .starting
+        waiting = [answer]
+        decoder = StageDecoder()
+        guard let ends = StagePipe.pair() else { phase = .off; return fail(.notStarted) }
+        child = spawner(ends.helper) { [weak self] code in
+            guard let self else { return }
+            queue.async { self.ended(mine, code) }
+        }
+        close(ends.helper)
+        guard child != nil else {
+            close(ends.prosper)
+            phase = .off
+            return fail(.notStarted)
+        }
+        let fd = ends.prosper
+        pipe = fd
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self, run == mine else { return }
+            _ = read()
+        }
+        source.setCancelHandler { close(fd) }
+        self.source = source
+        source.resume()
+        _ = StagePipe.send(.hello(serial: serial), to: fd)   // a helper that is gone already shows as the pipe's end
+        after(limits.start) {
+            guard $0.phase == .starting else { return }
+            $0.fail(.noDisplay)
+            $0.leave(hardAfter: 0)
+        }
+    }
+
+    /// Whether more may come.
+    private func read() -> Bool {
+        switch StagePipe.receive(pipe) {
+        case .nothing: return false
+        case .end:
+            closePipe()
+            lost("The helper for app blocks ended.")
+            return false
+        case .bytes(let bytes): decoder.push(bytes)
+        }
+        do {
+            while let message = try decoder.next() { take(message) }
+            return true
+        } catch {
+            closePipe()
+            lost("The helper for app blocks said something Prosper does not understand.", hardAfter: 0)
+            return false
+        }
+    }
+
+    private func take(_ message: StageMessage) {
+        switch message {
+        case .ready(let ready):
+            guard phase == .starting else { return }   // a late one, after a stop
+            phase = .ready(ready)
+            readySince = now()
+            let answers = waiting
+            waiting = []
+            answers.forEach { $0(.success(ready)) }
+        case .failed(let reason): lost(reason, as: .failed(reason))
+        case .stopped: break   // its end follows
+        case .hello, .stop: lost("The helper for app blocks said something Prosper does not understand.", hardAfter: 0)
+        }
+    }
+
+    /// The helper is of no more use: one error to who waits for it, or one word that the display is gone.
+    private func lost(_ reason: String, as trouble: StageTrouble = .ended, hardAfter: Double? = nil) {
+        switch phase {
+        case .off, .leaving: return
+        case .starting: fail(trouble)
+        case .ready:
+            if now() - readySince >= limits.steady { failures = 0 }
+            countFailure(reason)
+            onGone(reason)
+        }
+        leave(hardAfter: hardAfter ?? limits.leave)
+    }
+
+    private func fail(_ trouble: StageTrouble) {
+        countFailure(trouble.words)
+        let answers = waiting
+        waiting = []
+        answers.forEach { $0(.failure(trouble)) }
+    }
+
+    private func countFailure(_ reason: String) {
+        failures += 1
+        lastFailure = now()
+        Self.log.error("failure \(self.failures) in a row: \(reason, privacy: .public)")
+    }
+
+    private func halt(_ done: @escaping @Sendable () -> Void) {
+        let answers = waiting + afterLeaving.map(\.answer)
+        waiting = []
+        afterLeaving = []
+        switch phase {
+        case .off: return done()
+        case .leaving: if isStuck { done() } else { stopping.append(done) }
+        case .starting, .ready:
+            if phase != .starting { failures = 0 }
+            stopping.append(done)
+            leave(hardAfter: StagePipe.send(.stop, to: pipe) ? limits.leave : 0)
+        }
+        answers.forEach { $0(.failure(.stopped)) }
+    }
+
+    /// Wait for the helper's end, then end it hard, then give up waiting. No new one starts before it has ended.
+    private func leave(hardAfter: Double) {
+        phase = .leaving
+        after(hardAfter) {
+            guard $0.phase == .leaving else { return }
+            $0.child?.end()
+            $0.after($0.limits.hard) { $0.giveUp() }
+        }
+    }
+
+    private func giveUp() {
+        guard phase == .leaving else { return }
+        Self.log.error("the helper does not end")
+        isStuck = true
+        let answers = afterLeaving.map(\.answer), stops = stopping
+        afterLeaving = []
+        stopping = []
+        answers.forEach { $0(.failure(.stuck)) }
+        stops.forEach { $0() }
+    }
+
+    private func ended(_ mine: Int, _ code: Int32) {
+        guard run == mine, phase != .off else { return }
+        Self.log.notice("helper ended with \(code)")
+        while source != nil, read() {}   // its last words may still lie in the pipe
+        closePipe()
+        lost("The helper for app blocks ended.")
+        phase = .off
+        child = nil
+        isStuck = false
+        let stops = stopping, starts = afterLeaving
+        stopping = []
+        afterLeaving = []
+        stops.forEach { $0() }
+        starts.forEach { begin($0.asker, $0.answer) }
+    }
+
+    private func closePipe() {
+        source?.cancel()   // closes the file
+        source = nil
+        pipe = -1
+    }
+}

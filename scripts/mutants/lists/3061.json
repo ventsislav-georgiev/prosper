@@ -1,0 +1,30 @@
+{
+  "entry": 3061,
+  "filter": "StageWireTests|StageServerTests|StageClientTests",
+  "mutants": [
+    {"name": "m1_a_foreign_parent_is_served", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "guard isProven(pipe) else { return finish(.foreign) }", "new": "_ = isProven(pipe)",
+     "expect": "killed", "filter": "StageServerTests/testAForeignParentGetsNothingAtAll", "note": "with the made-up display only"},
+    {"name": "m2_made_before_hello", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "        state = .waiting\n", "new": "        state = .waiting\n        _ = maker.make(StageOrder(serial: 1))\n",
+     "expect": "killed", "filter": "StageServerTests/testNothingIsMadeBeforeHello", "note": "with the made-up display only"},
+    {"name": "m3_the_main_display_is_taken", "file": "app/Sources/ProsperAppStageCore/StageDisplay.swift",
+     "old": "        if isMain { return \"macOS made", "new": "        if isMain, isMirrored { return \"macOS made",
+     "expect": "killed", "filter": "StageServerTests/testTheMainDisplayOrAMirrorIsLetGoAtOnce", "note": "ready although it is the main one"},
+    {"name": "m4_the_pipes_end_is_ignored", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "        case .end: return prosperIsGone()", "new": "        case .end: source?.cancel(); return",
+     "expect": "killed", "filter": "StageServerTests/testProsperGoneEndsTheHelperWithinTwoSeconds", "note": "the helper outlives Prosper"},
+    {"name": "m5_no_limit_on_tries", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "if failures >= limits.tries { return .off }", "new": "if failures > 99 { return .off }",
+     "expect": "killed", "filter": "StageClientTests/testAfterThreeInARowOnlyAPersonGetsAnotherTry", "note": "the fourth try starts, the row's wait for an answer ends as noDisplay after 5 s"},
+    {"name": "m6_a_late_ready_counts", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
+     "old": "guard phase == .starting else { return }   // a late one", "new": "guard phase != .off else { return }   // a late one",
+     "expect": "killed", "filter": "StageClientTests/testALateReadyAfterAStopIsIgnored", "note": "the next start gets the old display"},
+    {"name": "m7_frame_length_unchecked", "file": "app/Sources/ProsperAppStageCore/StageWire.swift",
+     "old": "guard said >= 2, said <= UInt32(StageWire.longest) else", "new": "guard said >= 2 else",
+     "expect": "killed", "filter": "StageWireTests/testALengthOutsideTheLimitIsRefusedAtOnce", "note": "a length of 4 GB is waited for"},
+    {"name": "m8_a_second_helper_beside_the_old", "file": "app/Sources/ProsperAppStageCore/StageServer.swift",
+     "old": "} else if !list.contains(where: order.names) {", "new": "} else {",
+     "expect": "killed", "filter": "StageServerTests/testTheOldDisplayOfTheSameProsperIsWaitedForAndAnotherOnesIsNot", "note": "two displays with one serial"}
+  ]
+}

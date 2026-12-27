@@ -971,9 +971,10 @@ final class EngineHostTests: XCTestCase {
         }
         // #2733: the registry core logs under two categories, so its file holds two.
         var expected = before.mapValues { Set([$0]) }
+        expected["../ProsperAppBlock/StageClient.swift"] = ["app-block eu.illegible.prosper"]   // #3061
         expected["../ProsperExtensions/ExtensionRegistry.swift"] = ["extensions com.prosper.app", "async-runtime com.prosper.extensions"]
         XCTAssertEqual(found, expected)
-        XCTAssertEqual(count, 21, "DchOwnerCheck builds three, the registry two")
+        XCTAssertEqual(count, 22, "DchOwnerCheck builds three, the registry two")
     }
 
     // MARK: Guards
@@ -984,7 +985,7 @@ final class EngineHostTests: XCTestCase {
     }
     // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
     static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
-                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher", "../ProsperClipboard", "../ProsperSnippets", "../ProsperControl", "../ProsperExtensions"]   // #2687: the Extensions component; #2646: the ctl framework; #2686: the Launcher too; #2701: the Clipboard; #2702: the Snippets; #2698: the terminal controller's core logs as it did
+                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher", "../ProsperClipboard", "../ProsperSnippets", "../ProsperControl", "../ProsperExtensions", "../ProsperAppBlock"]   // #2687: the Extensions component; #2646: the ctl framework; #2686: the Launcher too; #2701: the Clipboard; #2702: the Snippets; #2698: the terminal controller's core logs as it did
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []

@@ -1,0 +1,188 @@
+import Darwin
+import Foundation
+
+/// How the helper ends.
+package enum StageExit: Int32, Sendable {
+    /// Stopped, or Prosper is gone.
+    case done = 0
+    case usage = 2
+    /// The other end of the pipe is not proven to be Prosper.
+    case foreign = 3
+    /// Something other than the agreed messages came, or nothing at all.
+    case broken = 4
+    /// No display, or one that cannot be used.
+    case failed = 5
+    /// macOS still lists the display after it was let go; it goes with this process.
+    case held = 6
+}
+
+package struct StageServerLimits: Sendable {
+    /// From the start to hello.
+    package var hello = 5.0
+    /// From hello to the display. Below Prosper's own 5 s, so that the helper's reason arrives first.
+    package var display = 4.0
+    /// How long the display must be right without a break before it counts.
+    package var settle = 0.5
+    /// From letting go to the display being off the list.
+    package var leave = 3.0
+    /// The same once Prosper is gone.
+    package var leaveAlone = 1.0
+    package var look = 0.02
+    package init() {}
+}
+
+/// #3061: the helper's side. It holds one display for one Prosper, and makes none before the other end is proven and has
+/// said hello. Everything runs on `queue`; `onEnd` comes once, on it, after the display was let go.
+package final class StageServer: @unchecked Sendable {
+    private enum State: Equatable { case new, waiting, coming, ready, leaving, ended }
+
+    private let pipe: Int32
+    private let queue: DispatchQueue
+    private let maker: any StageDisplayMaking
+    private let isProven: @Sendable (Int32) -> Bool
+    private let limits: StageServerLimits
+    private let onEnd: @Sendable (StageExit) -> Void
+
+    private var state = State.new
+    private var decoder = StageDecoder()
+    private var source: DispatchSourceRead?
+    private var order: StageOrder?
+    private var display: UInt32?
+    private var goodSince: Double?
+    private var deadline = 0.0
+    private var end = StageExit.done
+    private var last: StageMessage?
+
+    /// Takes ownership of `pipe`.
+    package init(pipe: Int32, queue: DispatchQueue, maker: any StageDisplayMaking, limits: StageServerLimits = StageServerLimits(),
+                 isProven: @escaping @Sendable (Int32) -> Bool, onEnd: @escaping @Sendable (StageExit) -> Void) {
+        (self.pipe, self.queue, self.maker, self.limits, self.isProven, self.onEnd) = (pipe, queue, maker, limits, isProven, onEnd)
+    }
+
+    package func start() { queue.async { self.begin() } }
+
+    /// Time that stands still while the Mac sleeps, so that no limit runs out in sleep.
+    private func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    private func after(_ seconds: Double, _ body: @escaping @Sendable (StageServer) -> Void) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in if let self { body(self) } }
+    }
+
+    private func begin() {
+        guard state == .new else { return }
+        guard isProven(pipe) else { return finish(.foreign) }
+        StagePipe.prepare(pipe)
+        state = .waiting
+        let source = DispatchSource.makeReadSource(fileDescriptor: pipe, queue: queue)
+        source.setEventHandler { [weak self] in self?.read() }
+        self.source = source
+        source.resume()
+        after(limits.hello) { if $0.state == .waiting { $0.leave(.broken) } }
+    }
+
+    private func read() {
+        switch StagePipe.receive(pipe) {
+        case .nothing: return
+        case .end: return prosperIsGone()
+        case .bytes(let bytes): decoder.push(bytes)
+        }
+        do {
+            while state != .ended, let message = try decoder.next() { take(message) }
+        } catch {
+            leave(.broken, first: .failed("Prosper and its helper for app blocks do not understand each other. Quit Prosper and open it again."))
+        }
+    }
+
+    private func take(_ message: StageMessage) {
+        switch message {
+        case .hello(let serial):
+            guard state == .waiting else { return leave(.broken) }
+            if let part = maker.missing() {
+                return leave(.failed, first: .failed("This version of macOS cannot make the invisible display app blocks need (\(part))."))
+            }
+            order = StageOrder(serial: serial)
+            state = .coming
+            deadline = now() + limits.display
+            maker.watch { [weak self] in
+                guard let self else { return }
+                queue.async { self.changed() }
+            }
+            look()
+        case .stop: leave(.done, last: .stopped)
+        case .ready, .stopped, .failed: leave(.broken)
+        }
+    }
+
+    /// Before `ready`: make the display, then wait until macOS lists it as it must be.
+    private func look() {
+        guard state == .coming, let order else { return }
+        let list = maker.displays()
+        if let display {
+            if let d = list.first(where: { $0.id == display }), d.width > 0, d.height > 0 {
+                if let wrong = d.wrong { return leave(.failed, first: .failed(wrong)) }
+                let since = goodSince ?? now()
+                goodSince = since
+                if now() - since >= limits.settle { return isReady(d) }
+            } else {
+                goodSince = nil
+            }
+        } else if !list.contains(where: order.names) {   // the display of a helper that has just ended may still be listed
+            guard let made = maker.make(order) else {
+                return leave(.failed, first: .failed("macOS did not make the invisible display."))
+            }
+            display = made
+        }
+        guard now() < deadline else { return leave(.failed, first: .failed("The invisible display did not appear.")) }
+        after(limits.look) { $0.look() }
+    }
+
+    private func isReady(_ d: StageDisplay) {
+        state = .ready
+        let ready = StageReady(display: d.id, width: UInt32(clamping: d.width), height: UInt32(clamping: d.height))
+        if !StagePipe.send(.ready(ready), to: pipe) { leave(.done) }
+    }
+
+    /// macOS changed the display list while the display was in use.
+    private func changed() {
+        guard state == .ready else { return }
+        guard let d = maker.displays().first(where: { $0.id == display }) else {
+            return leave(.failed, first: .failed("macOS took the invisible display away."))
+        }
+        if let wrong = d.wrong { leave(.failed, first: .failed(wrong)) }
+    }
+
+    private func prosperIsGone() {
+        source?.cancel()   // the end of the pipe would be reported again and again
+        source = nil
+        if state == .leaving { deadline = min(deadline, now() + limits.leaveAlone) } else { leave(.done, within: limits.leaveAlone) }
+    }
+
+    /// Say `first`, let go of the display, wait until it is gone, say `last`, end.
+    private func leave(_ end: StageExit, first: StageMessage? = nil, last: StageMessage? = nil, within: Double? = nil) {
+        guard state != .leaving, state != .ended else { return }
+        state = .leaving
+        if let first { _ = StagePipe.send(first, to: pipe) }
+        (self.end, self.last) = (end, last)
+        deadline = now() + (within ?? limits.leave)
+        maker.letGo()
+        waitUntilGone()
+    }
+
+    private func waitUntilGone() {
+        guard state == .leaving else { return }
+        guard let display, maker.displays().contains(where: { $0.id == display }) else {
+            if let last { _ = StagePipe.send(last, to: pipe) }
+            return finish(end)
+        }
+        guard now() < deadline else { return finish(.held) }
+        after(limits.look) { $0.waitUntilGone() }
+    }
+
+    private func finish(_ end: StageExit) {
+        guard state != .ended else { return }
+        state = .ended
+        source?.cancel()
+        source = nil
+        close(pipe)
+        onEnd(end)
+    }
+}
