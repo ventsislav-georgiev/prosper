@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a search field above the table finds processes by name, path, user or `pid:123`, in every script.
   Match case, regular expression, fuzzy and exclude are in its menu, and the number of hidden processes is always
   shown. (#3023)
+- Process Inspector: end or force end the selected programs from the right-click menu, the buttons under the table or
+  the keyboard (Command-Delete, Option-Command-Delete). It asks first, and says which programs did not end and why. A
+  details card shows a program's path, user, parent and start time, with Show in Finder and Copy.
 - `ProsperApp ctl`: the browser pane's commands, `remote.wait` and `remote.reply` now find out themselves which agent session
   they run in, so one session can no longer use the pages of another by its name. A command that was cut loose from its
   session (`nohup`, a tmux server) is refused now. (#3046)

@@ -1,0 +1,179 @@
+import AppKit
+import SwiftUI
+
+/// #3024: a button in the theme's solid colours. `isMarked`: Space presses it, in a question.
+struct ProcessButton: View {
+    let title: String
+    var isOn = true
+    var isMarked = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(Neon.font(12, weight: .semibold)).lineLimit(1).fixedSize()
+                .foregroundStyle(Neon.textPrimary)              // `disabled` dims it
+                .padding(.horizontal, sz(10)).padding(.vertical, sz(4))
+                .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))
+                .overlay(RoundedRectangle(cornerRadius: sz(7)).stroke(isMarked ? Neon.textPrimary : Neon.stroke, lineWidth: isMarked ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!isOn)
+    }
+}
+
+/// Under the table: what is selected and what can be done with it. Always there, so nothing moves at a selection.
+struct ProcessActionBar: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var actions: ProcessActions
+
+    var body: some View {
+        let selection = actions.selection
+        HStack(spacing: sz(8)) {
+            Text(selection.text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ProcessButton(title: "End\u{2026}", isOn: selection.canEnd) { actions.ask(force: false, actions.selected) }
+                .help(selection.refusal ?? "Ask the selected programs to quit (\u{2318}\u{232B})")
+            ProcessButton(title: "Force End\u{2026}", isOn: selection.canEnd) { actions.ask(force: true, actions.selected) }
+                .help(selection.refusal ?? "End the selected programs at once (\u{2325}\u{2318}\u{232B})")
+            ProcessButton(title: actions.isCardOpen ? "Hide Details" : "Show Details") { actions.toggleCard() }
+        }
+        .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
+        .background(Neon.card)
+        .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+    }
+}
+
+/// The programs that were not ended, one line each. Nothing while all ended.
+struct ProcessEndResults: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var actions: ProcessActions
+
+    var body: some View {
+        if !actions.notes.isEmpty {
+            HStack(alignment: .top, spacing: sz(8)) {
+                if actions.notes.count <= 3 { lines } else { ScrollView { lines }.frame(height: sz(96)) }
+                ProcessButton(title: "Clear") { actions.clearNotes() }
+            }
+            .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
+            .background(Neon.cardHi)
+            .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+        }
+    }
+
+    private var lines: some View {
+        LazyVStack(alignment: .leading, spacing: sz(4)) {
+            ForEach(actions.notes) { note in
+                HStack(spacing: sz(8)) {
+                    Text(note.text).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(2)
+                    if note.offersForce { ProcessButton(title: "Force End\u{2026}") { actions.ask(force: true, [note.id]) } }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The question over the whole window, while there is one.
+struct ProcessQuestionLayer: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var actions: ProcessActions
+
+    var body: some View {
+        if let question = actions.question { ProcessQuestionCard(question: question) { actions.answer($0) } }
+    }
+}
+
+struct ProcessQuestionCard: View {
+    let question: EndQuestion
+    let answer: (Bool) -> Void
+    /// Tab moves the mark to the other button, Space presses the marked one. It starts on Cancel.
+    @State private var marksEnd = false
+
+    var body: some View {
+        ZStack {
+            QuestionKeys(spoken: question.spoken, cancel: { answer(false) }, turn: { marksEnd.toggle() }, press: { answer(marksEnd) })
+            VStack(alignment: .leading, spacing: sz(10)) {
+                Text(question.title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                    .lineLimit(2).truncationMode(.middle).accessibilityAddTraits(.isHeader)
+                ViewThatFits(in: .vertical) {
+                    text
+                    ScrollView { text }
+                }
+                HStack(spacing: sz(8)) {
+                    Spacer(minLength: 0)
+                    ProcessButton(title: "Cancel", isMarked: !marksEnd) { answer(false) }.keyboardShortcut(.defaultAction)
+                    ProcessButton(title: question.verb, isMarked: marksEnd) { answer(true) }
+                }
+            }
+            .padding(sz(16))
+            .frame(width: sz(400))
+            .background(RoundedRectangle(cornerRadius: sz(10)).fill(Neon.card))
+            .overlay(RoundedRectangle(cornerRadius: sz(10)).stroke(Neon.stroke, lineWidth: 1))
+            .padding(sz(12))
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+        }
+    }
+
+    private var text: some View {
+        VStack(alignment: .leading, spacing: sz(8)) {
+            if !question.names.isEmpty { list(question.names) }
+            Text(question.warning).fixedSize(horizontal: false, vertical: true)
+            if let hidden = question.hidden { Text(hidden).fixedSize(horizontal: false, vertical: true) }
+            if !question.leftOut.isEmpty { list(question.leftOut) }
+        }
+        .font(Neon.font(12)).foregroundStyle(Neon.textPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func list(_ lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: sz(2)) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { Text($0.element).lineLimit(1).truncationMode(.middle) }
+        }
+    }
+}
+
+/// The shade under the question. It takes the keys and the clicks, so none reaches the table or the search field.
+struct QuestionKeys: NSViewRepresentable {
+    let spoken: String
+    let cancel: () -> Void, turn: () -> Void, press: () -> Void
+
+    func makeNSView(context: Context) -> QuestionKeysView { QuestionKeysView() }
+    func updateNSView(_ view: QuestionKeysView, context: Context) {
+        (view.cancel, view.turn, view.press) = (cancel, turn, press)
+        view.setAccessibilityLabel(spoken)
+    }
+}
+
+final class QuestionKeysView: NSView {
+    var cancel: (() -> Void)?, turn: (() -> Void)?, press: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        window?.makeFirstResponder(self)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.35).setFill()
+        bounds.fill()
+    }
+
+    /// Return and Escape are the safe answer, whichever button has the mark. Every other key ends here.
+    override func keyDown(with event: NSEvent) {
+        guard !event.isARepeat else { return }          // held since before the question
+        switch event.keyCode {
+        case 36, 76, 53: cancel?()
+        case 48, 123, 124: turn?()
+        case 49: press?()
+        default: break
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func rightMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+}

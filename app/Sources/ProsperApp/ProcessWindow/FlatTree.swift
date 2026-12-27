@@ -91,6 +91,16 @@ struct FlatTree: Equatable, Sendable {
         return kept.reversed()
     }
 
+    /// #3024: how many processes stand below each of `ids`, all levels, closed branches and hidden rows too.
+    static func below(_ ids: Set<ProcessIdentity>, in reading: [ProcessRow]) -> [ProcessIdentity: Int] {
+        var once = Set<ProcessIdentity>(minimumCapacity: reading.count), counts: [ProcessIdentity: Int] = [:]
+        let tree = ProcessTable.treeOrder(reading.filter { once.insert($0.id).inserted })
+        for (place, item) in tree.enumerated() where ids.contains(item.row.id) {
+            counts[item.row.id] = tree.dropFirst(place + 1).prefix { $0.depth > item.depth }.count
+        }
+        return counts
+    }
+
     /// The order of rows that are otherwise equal: pid, then start time.
     private static func older(_ a: ProcessRow, _ b: ProcessRow) -> Bool {
         (a.id.pid, a.id.startSeconds, a.id.startMicroseconds) < (b.id.pid, b.id.startSeconds, b.id.startMicroseconds)

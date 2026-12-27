@@ -1,0 +1,78 @@
+{
+ "entry": 3024,
+ "filter": "ProcessEndTests",
+ "mutants": [
+  {
+   "name": "identity-taken-at-the-answer",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "signals.kill(target.id.pid, force, target.id.startedMicroseconds ?? 0)",
+   "new": "signals.kill(target.id.pid, force, signals.start(target.id.pid) ?? 0)",
+   "filter": "ProcessEndTests/testItsNumberIsTakenWhileTheQuestionIsOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "start-time-not-handed-on",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "KillProcessSupport.kill(pid: $0, force: $1, expectedStart: $2)",
+   "new": "KillProcessSupport.kill(pid: $0, force: $1, expectedStart: $2 == 0 ? 0 : nil)",
+   "filter": "ProcessEndTests/testTheLiveRoutePassesTheStartTimeOn",
+   "expect": "killed"
+  },
+  {
+   "name": "hidden-children-not-said",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "hidden: hidden[id] ?? 0)",
+   "new": "hidden: 0)",
+   "filter": "ProcessEndTests/testAClosedBranchSaysHowManyAreNotEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "return-presses-the-marked-button",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEndViews.swift",
+   "old": "        case 36, 76, 53: cancel?()\n",
+   "new": "        case 53: cancel?()\n        case 36, 76: press?()\n",
+   "filter": "ProcessEndTests/testReturnAndEscapeEndNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-refused-one-counts-as-ended",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        say(refused)\n        guard !sent.isEmpty",
+   "new": "        guard !sent.isEmpty",
+   "filter": "ProcessEndTests/testARefusedProgramIsNamedAndNeverCountedAsEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "line-breaks-kept",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "            text = row.shownName\n",
+   "new": "            text = row.name\n",
+   "filter": "ProcessEndTests/testANameWithLineBreaksIsOneLineEverywhere",
+   "expect": "killed"
+  },
+  {
+   "name": "question-survives-the-close",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        actions.stop()\n",
+   "new": "",
+   "filter": "ProcessEndTests/testTheWindowClosesOrTheExtensionGoesOffWithAQuestionOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "an-older-wait-speaks",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "sent.filter { newest[$0.id] == round }",
+   "new": "sent",
+   "filter": "ProcessEndTests/testAnOlderWaitSaysNothingAfterForceEnd",
+   "expect": "killed"
+  },
+  {
+   "name": "dim-parents-stand-upright",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "            case (true, true): look.slanted\n",
+   "new": "            case (true, true): look.font\n",
+   "filter": "ProcessEndTests/testAParentThatDoesNotFitIsSlantedToo",
+   "expect": "killed"
+  }
+ ]
+}

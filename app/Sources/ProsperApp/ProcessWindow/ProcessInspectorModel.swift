@@ -72,6 +72,9 @@ final class ProcessInspectorModel: ObservableObject {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.low.rawValue])
     }
 
+    /// #3024: End, Force End and the details of the selected rows.
+    let actions: ProcessActions
+
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
         didSet {
@@ -93,11 +96,15 @@ final class ProcessInspectorModel: ObservableObject {
     private let pause: Pause, resting: Pause
 
     init(source: ProcessReader.Source? = nil,
+         signals: ProcessSignals = ProcessSignals(),
          pause: @escaping Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
-         resting: @escaping Pause = { try await Task.sleep(for: $0) }) {
+         resting: @escaping Pause = { try await Task.sleep(for: $0) },
+         ending: @escaping Pause = { try await Task.sleep(for: $0) }) {
+        actions = ProcessActions(signals: signals, pause: ending)
         reader = ProcessReader(source: source)
         self.pause = pause
         self.resting = resting
+        actions.announce = { [weak self] in self?.announce($0) }
     }
 
     deinit {
@@ -116,6 +123,7 @@ final class ProcessInspectorModel: ObservableObject {
         for running in [task, matching, saying] { running?.cancel() }
         (task, matching, saying) = (nil, nil, nil)
         (onChange, focusField, focusTable) = (nil, nil, nil)
+        actions.stop()
         search = RowSearch()
         status = RowSearchStatus()
         found = RowsFound()
@@ -237,6 +245,8 @@ final class ProcessInspectorModel: ObservableObject {
                                   isEmpty: new.isEmpty && total > 0, problem: found.problem)
         }
         if status != now { status = now }
+        actions.take(last, new)
         onChange?()
+        actions.fillCard()
     }
 }

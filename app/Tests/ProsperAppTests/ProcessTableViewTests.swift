@@ -24,9 +24,12 @@ final class ProcessFeed: @unchecked Sendable {
     /// What VoiceOver would have been told.
     @MainActor var said: [String] = []
 
-    @MainActor func model() -> ProcessInspectorModel {
-        let model = ProcessInspectorModel(source: { await self.read() }, pause: { try await self.wait($0) },
-                                          resting: { _ in try await Task.sleep(for: .milliseconds(20)) })
+    /// Without `signals` nothing may be ended, and no real process is asked about.
+    @MainActor func model(signals: ProcessSignals? = nil,
+                          ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
+        let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
+        let model = ProcessInspectorModel(source: { await self.read() }, signals: signals ?? none, pause: { try await self.wait($0) },
+                                          resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)
         model.announce = { [weak self] in self?.said.append($0) }
         return model
     }

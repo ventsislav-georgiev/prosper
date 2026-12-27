@@ -22,7 +22,14 @@ struct ProcessTableLook {
     let background = NSColor(Neon.card), raised = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
     let mark = NSColor(ThemeRuntime.increaseContrast ? Neon.stroke : Neon.blue)
     let font = NSFont.systemFont(ofSize: sz(12)), digits = NSFont.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular)
+    /// #3024: the second sign of a parent that does not fit a search: under Increase Contrast `dim` is `text`.
+    let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
+    let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
     let rowHeight = sz(22), headerHeight = sz(24), gap = sz(6), indent = sz(14)
+
+    private static func slanted(_ font: NSFont) -> NSFont {
+        NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: font.pointSize) ?? font
+    }
 }
 
 /// What one cell shows; a cell is touched only when this differs.
@@ -46,21 +53,21 @@ struct ProcessCellContent: Equatable {
         }
         switch column {
         case .name:
-            text = row.name
+            text = row.shownName
             depth = item.depth
             branch = item.hasChildren ? (item.isOpen ? .open : .closed) : .none
         case .pid: text = String(row.id.pid)
         case .cpu: (text, hint) = number(row.rates.map { StatsFormat.percent($0.cpu) })
         case .memory: (text, hint) = number(row.numbers.map { StatsFormat.bytes(Double($0.memory)) })
         case .disk: (text, hint) = number(row.diskRate.map(StatsFormat.rateMenu))
-        case .user: text = row.user ?? String(row.userID)
+        case .user: text = row.user.map(ProcessText.shown) ?? String(row.userID)
         }
     }
 
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow) -> String {
         let row = item.row
-        return "\(row.name), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
+        return "\(row.shownName), PID \(row.id.pid), CPU \(row.rates.map { StatsFormat.percent($0.cpu) } ?? "not known")"
             + (item.fits ? "" : ", does not fit the search")
     }
 }
@@ -129,7 +136,15 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.dataSource = self
         table.delegate = self
         table.onBranchKey = { [weak self] open in self?.branchKey(open: open) ?? false }
-        table.onFind = { [weak model] in model?.focusField?() }
+        table.onFind = { [weak model] in if model?.actions.question == nil { model?.focusField?() } }
+        table.onEndKey = { [weak model] force in
+            guard let actions = model?.actions, !actions.selected.isEmpty else { return false }
+            actions.ask(force: force, actions.selected)
+            return true
+        }
+        table.onMenu = { [weak self] in self?.menu(at: $0) }
+        model.actions.giveKeys = { [weak self] in self?.takeKeys(pick: false) }
+        model.actions.pick = { [weak self] in self?.pick($0) }
         model.focusTable = { [weak self] in self?.takeKeys(pick: $0) }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -191,6 +206,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             shown = new
             table.reloadData()
             select(Array(away), places)
+            tellSelection()
             return
         }
         let selected = table.selectedRowIndexes.compactMap { old.indices.contains($0) ? old[$0].id : nil }
@@ -209,6 +225,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         select(selected + away, places)
         if let anchor, let place = places[anchor.id] { scrollBack(place, to: anchor.offset) }
         fillCells()
+        tellSelection()
     }
 
     private func select(_ ids: [ProcessIdentity], _ places: [ProcessIdentity: Int]) {
@@ -219,7 +236,46 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// The person chose other rows during a search: that choice stays, the one before it is given up.
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if !isRefreshing { away = [] }
+        guard !isRefreshing else { return }
+        away = []
+        tellSelection()
+    }
+
+    private func tellSelection() { model.actions.select(selectedIDs) }
+    private var selectedIDs: [ProcessIdentity] {
+        table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0].id : nil }
+    }
+
+    /// The parent named on the card.
+    private func pick(_ id: ProcessIdentity) {
+        guard let place = shown.firstIndex(where: { $0.id == id }) else { return }
+        takeKeys(pick: false)
+        table.selectRowIndexes([place], byExtendingSelection: false)
+        table.scrollRowToVisible(place)
+    }
+
+    // MARK: the right-click menu (#3024)
+
+    /// A row that is not selected is selected first, as Finder does. The menu keeps its programs: a refresh while it is
+    /// open moves rows, not what it is about.
+    func menu(at place: Int) -> NSMenu? {
+        guard shown.indices.contains(place), model.actions.question == nil else { return nil }
+        if !table.selectedRowIndexes.contains(place) { table.selectRowIndexes([place], byExtendingSelection: false) }
+        let ids = selectedIDs, refusal = model.actions.refusal(ids), menu = NSMenu()
+        menu.autoenablesItems = false
+        for force in [false, true] {
+            let title = force ? "Force End" : "End"
+            let item = ProcessMenuItem(title: refusal.map { "\(title) (\($0))" } ?? title + "\u{2026}") { [weak model] in
+                model?.actions.ask(force: force, ids)
+            }
+            item.isEnabled = refusal == nil
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(ProcessMenuItem(title: model.actions.isCardOpen ? "Hide Details" : "Show Details") { [weak model] in
+            model?.actions.toggleCard()
+        })
+        return menu
     }
 
     /// From the search field into the table; `pick`: with nothing selected, select the first row that fits.
@@ -292,7 +348,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     /// Letters typed find a row by its name; the system collects them, for every script.
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
         guard tableColumn?.identifier.rawValue == ProcessColumn.name.rawValue, shown.indices.contains(row) else { return nil }
-        return shown[row].row.name
+        return shown[row].row.shownName
     }
 
     // MARK: branches
@@ -328,6 +384,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
     var onFind: (() -> Void)?
+    var onEndKey: ((_ force: Bool) -> Bool)?
+    var onMenu: ((_ row: Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?(row(at: convert(event.locationInWindow, from: nil))) }
 
     /// Command-F from anywhere in the window: the window asks each of its views. With Command held a Cyrillic layout
     /// gives the Latin letter in `characters`.
@@ -337,6 +397,10 @@ final class ProcessNSTableView: NSTableView {
             onFind()
             return true
         }
+        // Only while the table has the keys: in the search field Command-Delete deletes the text before the cursor.
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.type == .keyDown, event.keyCode == 51, !event.isARepeat, held == .command || held == [.command, .option],
+           window?.firstResponder === self, onEndKey?(held.contains(.option)) == true { return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -352,6 +416,20 @@ final class ProcessNSTableView: NSTableView {
         super.viewDidMoveToWindow()
         if let window, window.firstResponder === window { window.makeFirstResponder(self) }
     }
+}
+
+final class ProcessMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(press), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable) required init(coder: NSCoder) { fatalError() }
+
+    @objc func press() { run() }
 }
 
 /// No stored properties: AppKit copies header cells bit by bit.
@@ -435,9 +513,15 @@ final class ProcessCell: NSView {
         guard new != old || restyled else { return false }
         content = new
         self.look = look
-        if restyled {
-            label.font = column.isText ? look.font : look.digits
-            triangle?.contentTintColor = look.dim
+        if restyled { triangle?.contentTintColor = look.dim }
+        if restyled || new.isDim != old?.isDim {
+            label.font = switch (column.isText, new.isDim) {
+            case (true, false): look.font
+            case (true, true): look.slanted
+            case (false, false): look.digits
+            case (false, true): look.slantedDigits
+            }
+            needsLayout = true
         }
         if label.stringValue != new.text { label.stringValue = new.text }
         let isDim = new.isDim || new.hint != nil

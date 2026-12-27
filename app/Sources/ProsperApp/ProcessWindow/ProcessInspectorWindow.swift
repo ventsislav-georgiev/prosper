@@ -111,7 +111,11 @@ struct ProcessInspectorView: View {
             ProcessTableView(model: model, generation: theme.generation)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay { ProcessSearchEmpty(model: model) }
+            ProcessCard(actions: model.actions)
+            ProcessEndResults(actions: model.actions)
+            ProcessActionBar(actions: model.actions)
         }
+        .overlay { ProcessQuestionLayer(actions: model.actions) }
         .background(SettingsBackground())
     }
 }
