@@ -192,6 +192,8 @@ final class ProcessTotalsTests: XCTestCase {
         XCTAssertEqual(mac.asked[0], 2, "the others go on")
         mac.gate = nil
         gate.signal()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(mac.asked[2], 1, "and no question waited behind the first")
         var last = ProcessTotals()
         for _ in 0..<200 where last.diskRead == nil {
             mac.pass()

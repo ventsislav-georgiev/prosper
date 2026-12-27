@@ -181,7 +181,7 @@ final class StageFocusTests: XCTestCase {
     /// The page moves the cursor a while after the Tab; the times of the product.
     func testAPasswordFieldThatComesLate() throws {
         for key in ["\t", "\n"] {
-            let rig = try rig { self.real(&$0) }
+            let rig = try rig { self.real(&$0); ($0.apps.stays, $0.apps.silence) = (10, 10) }   // a stalled Mac must not use the time up; StageWaitTests has the real ones
             rig.runner.afterEvent { [weak rig] in
                 guard $0 == 6 else { return }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { [weak rig] in rig?.runner.change { ($0.focus, $0.element) = (.password, 2) } }
