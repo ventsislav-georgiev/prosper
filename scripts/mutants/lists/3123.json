@@ -1,0 +1,70 @@
+{
+ "entry": 3123,
+ "filter": "ProcessGraphPlotTests|ProcessGraphViewTests|MacHistoryTests",
+ "mutants": [
+  {
+   "name": "a-gap-is-joined",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "                if !run.isEmpty { runs.append(run) }\n                run = []\n                continue\n",
+   "new": "                continue\n",
+   "filter": "ProcessGraphPlotTests/testAGapSplitsTheLine",
+   "expect": "killed"
+  },
+  {
+   "name": "half-a-sum-is-drawn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "guard let second = sample.second, second.isFinite, second >= 0, (first + second).isFinite else { return nil }",
+   "new": "let second = sample.second ?? 0",
+   "filter": "ProcessGraphPlotTests/testWhatIsNoNumberIsAGap",
+   "expect": "killed"
+  },
+  {
+   "name": "the-scale-follows-each-peak",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphPlot.swift",
+   "old": "            guard times.isFinite else { return peak }\n",
+   "new": "            if times > 1 { return peak }\n",
+   "filter": "ProcessGraphPlotTests/testTheScaleGoesInSteps",
+   "expect": "killed"
+  },
+  {
+   "name": "the-same-data-draws-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+   "old": "        guard data != self.data else { return }\n",
+   "new": "",
+   "filter": "ProcessGraphViewTests/testItDrawsOncePerSampleSizeAndTheme",
+   "expect": "killed"
+  },
+  {
+   "name": "a-reading-after-the-release-is-kept",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "            guard run == self.run else { return [] }   // released during the reading: not kept\n",
+   "new": "",
+   "filter": "MacHistoryTests/testReleasedDuringAReadingKeepsNothingOfIt",
+   "expect": "killed"
+  },
+  {
+   "name": "the-first-holder-that-goes-stops-it",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "guard holders.isEmpty else { return gone }\n",
+   "new": "",
+   "filter": "MacHistoryTests/testTwoHoldersAreOneTimerAndOneMayGo",
+   "expect": "killed"
+  },
+  {
+   "name": "a-restart-has-no-gap",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "let follows = lastRun == run && steady > 0",
+   "new": "let follows = lastRun > 0 && steady > 0",
+   "filter": "MacHistoryTests/testStartedAgainThereIsAGap",
+   "expect": "killed"
+  },
+  {
+   "name": "a-counter-that-went-back-is-zero",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "disk.isWriteKnown ? disk.writeBytesPerSec : nil",
+   "new": "disk.writeBytesPerSec",
+   "filter": "MacHistoryTests/testACounterThatWentBackIsAGap",
+   "expect": "killed"
+  }
+ ]
+}

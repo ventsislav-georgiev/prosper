@@ -76,6 +76,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: double click a program (or press Return) to open a window of its own: who signed the file, its version
   and path, its arguments (hidden until you press Show), working folder, start time, parent, user and more. Every value
   can be selected and copied, and the window keeps the last values when the program ends. (#3122)
+- Process Inspector: groundwork for its graphs: a graph with a filled line, one or two values, a moving grid and the
+  value under the pointer or the arrow keys, and a history of the whole Mac that is read only while a graph is on screen
+  (#3123)
 
 ## v2.212.0
 

@@ -1,0 +1,435 @@
+import AppKit
+import SwiftUI
+
+/// #3123: what a line stands for; the theme gives the colour.
+enum ProcessGraphColor: CaseIterable, Sendable {
+    case cpuSystem, cpuUser, memory, swap, read, write, gpu
+
+    /// Of the theme. One that reads under 3:1 on a card is mixed with the text colour until it does not.
+    @MainActor var color: NSColor {
+        let wanted: Color = switch self {
+        case .cpuSystem, .swap: Neon.magenta
+        case .cpuUser, .gpu: Neon.blue
+        case .memory, .write: Neon.indigo
+        case .read: Neon.terminal
+        }
+        let base = NSColor(wanted), text = NSColor(Neon.textPrimary)
+        for part in [0, 0.25, 0.5, 0.75] {
+            guard let mixed = base.blended(withFraction: part, of: text) else { break }
+            let color = Color(nsColor: mixed)
+            if [Neon.card, Neon.cardHi].allSatisfy({ ThemeRuntime.contrastRatio(color, $0) >= 3 }) { return mixed }
+        }
+        return text
+    }
+}
+
+enum ProcessGraphUnit: Sendable {
+    /// Of 0...1.
+    case percent
+    case bytes, bytesPerSecond
+
+    func text(_ value: Double) -> String {
+        switch self {
+        case .percent: String(format: "%.1f%%", value * 100)
+        case .bytes: StatsFormat.bytes(value)
+        case .bytesPerSecond: StatsFormat.rateMenu(value)
+        }
+    }
+}
+
+/// #3123: everything a graph shows. The same data twice draws once.
+struct ProcessGraphData: Equatable {
+    struct Series: Equatable {
+        let name: String, color: ProcessGraphColor
+    }
+    /// "CPU": the name for VoiceOver, and for the sum of two series.
+    var title: String
+    var first: Series
+    /// Stacked on the first.
+    var second: Series?
+    var unit = ProcessGraphUnit.percent, scale = ProcessGraphScale.fixed(1)
+    /// Oldest first.
+    var samples: [ProcessGraphSample] = []
+    /// The number of the last sample, counted from the first ever taken: the grid and the keyboard's mark move by it.
+    var newest = 0
+    /// At the upper left of a large graph.
+    var corner = ""
+
+    struct Line: Equatable {
+        let text: String
+        var color: ProcessGraphColor?
+    }
+
+    /// The hover text of a sample: the sum, the series from the top of the stack down, the time, the caller's line.
+    @MainActor func lines(_ index: Int) -> [Line] {
+        guard samples.indices.contains(index) else { return [] }
+        let sample = samples[index]
+        var lines: [Line] = []
+        if let value = ProcessGraphPlot.value(sample, isStacked: second != nil) {
+            if let second {
+                lines = [Line(text: "\(title) \(unit.text(value.total))"),
+                         Line(text: "\(second.name) \(unit.text(value.total - value.first))", color: second.color),
+                         Line(text: "\(first.name) \(unit.text(value.first))", color: first.color)]
+            } else {
+                lines = [Line(text: "\(first.name) \(unit.text(value.first))", color: first.color)]
+            }
+        } else {
+            lines = [Line(text: "No reading")]
+        }
+        lines.append(Line(text: Self.clock.string(from: sample.time)))
+        if let note = sample.note, !note.isEmpty { lines.append(Line(text: note)) }
+        return lines
+    }
+
+    @MainActor static let clock: DateFormatter = {
+        let format = DateFormatter()
+        format.dateStyle = .none
+        format.timeStyle = .medium
+        return format
+    }()
+}
+
+/// The colours and fonts of one theme generation.
+@MainActor struct ProcessGraphLook {
+    let generation: Int
+    let background = NSColor(Neon.card), plate = NSColor(Neon.cardHi), line = NSColor(Neon.stroke)
+    let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary)
+    let font = NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .regular)
+    let strong = NSFont.monospacedDigitSystemFont(ofSize: sz(11), weight: .semibold)
+    let series = Dictionary(uniqueKeysWithValues: ProcessGraphColor.allCases.map { ($0, $0.color) })
+
+    func color(_ of: ProcessGraphColor) -> NSColor { series[of] ?? text }
+}
+
+/// #3123: a filled line with the newest value at the right edge, one series or two stacked. It draws again on a new
+/// sample, a new size or a new theme; the mark under the pointer is a view of its own, so moving it draws no graph.
+class ProcessGraphView: NSView, NSViewToolTipOwner {
+    enum Style {
+        /// For a cell or the toolbar: no grid, no labels, no keyboard focus; its hover text is a normal tooltip.
+        case small
+        case large
+    }
+    enum Mark: Equatable {
+        /// Stays where the pointer is while the samples move.
+        case pointer(CGFloat)
+        /// Set by the keyboard: moves with its sample.
+        case sample(Int)
+    }
+
+    let style: Style
+    private(set) var data: ProcessGraphData
+    private(set) var look = ProcessGraphLook(generation: 0)
+    private(set) var mark: Mark?
+    let markView = ProcessGraphMarkView()
+    private var kept: ProcessGraphPlot?
+
+    var plot: ProcessGraphPlot {
+        if let kept { return kept }
+        let plot = ProcessGraphPlot(samples: data.samples, isStacked: data.second != nil, scale: data.scale, newest: data.newest,
+                                    size: bounds.size, hasGrid: style == .large)
+        kept = plot
+        return plot
+    }
+
+    init(_ data: ProcessGraphData, style: Style) {
+        self.data = data
+        self.style = style
+        super.init(frame: .zero)
+        focusRingType = .exterior
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        markView.autoresizingMask = [.width, .height]
+        addSubview(markView)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        setAccessibilityElement(true)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: what is shown
+
+    func show(_ data: ProcessGraphData) {
+        guard data != self.data else { return }
+        self.data = data
+        renew()
+    }
+
+    func look(at generation: Int) {
+        guard generation != look.generation else { return }
+        look = ProcessGraphLook(generation: generation)
+        renew()
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let old = frame.size
+        super.setFrameSize(size)
+        guard size != old else { return }
+        if style == .small {
+            removeAllToolTips()
+            addToolTip(bounds, owner: self, userData: nil)
+        }
+        renew()
+    }
+
+    private func renew() {
+        kept = nil
+        needsDisplay = true
+        showMark()
+    }
+
+    // MARK: the mark
+
+    /// The marked sample; nil without a mark, or when it left the graph.
+    var marked: Int? {
+        switch mark {
+        case .pointer(let x): plot.index(at: x)
+        case .sample(let number):
+            // `newest` and `number` both count samples taken, so the difference is small.
+            plot.visible.contains(data.samples.count - 1 - (data.newest - number)) ? data.samples.count - 1 - (data.newest - number) : nil
+        case nil: nil
+        }
+    }
+
+    func set(_ mark: Mark?) {
+        guard mark != self.mark else { return }
+        self.mark = mark
+        showMark()
+    }
+
+    private func showMark() {
+        guard mark != nil, let index = marked, let x = plot.x(of: index) else { return markView.show(nil) }
+        markView.show(.init(x: x, point: plot.point(index), isStacked: data.second != nil, first: look.color(data.first.color),
+                            second: look.color(data.second?.color ?? data.first.color), look: look,
+                            lines: style == .large ? data.lines(index) : []))
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) { set(.pointer(convert(event.locationInWindow, from: nil).x)) }
+    override func mouseExited(with event: NSEvent) {
+        if case .pointer = mark { set(nil) }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        plot.index(at: point.x).map { data.lines($0).map(\.text).joined(separator: "\n") } ?? ""
+    }
+
+    // MARK: keyboard
+
+    override var acceptsFirstResponder: Bool { style == .large }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
+    override func resignFirstResponder() -> Bool {
+        if case .sample = mark { set(nil) }
+        return super.resignFirstResponder()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return super.keyDown(with: event) }
+        switch event.specialKey {
+        case .leftArrow: move(by: -1)
+        case .rightArrow: move(by: 1)
+        case .home: go(to: plot.visible.lowerBound)
+        case .end: go(to: plot.visible.upperBound - 1)
+        default:
+            guard event.keyCode == 53, mark != nil else { return super.keyDown(with: event) }   // Escape
+            set(nil)
+        }
+    }
+
+    /// From the mark, or first to the newest sample.
+    private func move(by step: Int) { go(to: marked.map { $0 + step } ?? plot.visible.upperBound - 1) }
+
+    private func go(to index: Int) {
+        let visible = plot.visible
+        guard !visible.isEmpty else { return }
+        let index = min(max(index, visible.lowerBound), visible.upperBound - 1)
+        set(.sample(data.newest - (data.samples.count - 1 - index)))
+        NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+
+    // MARK: VoiceOver
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
+    override func accessibilityRoleDescription() -> String? { "graph" }
+    override func accessibilityLabel() -> String? { data.title }
+    override func accessibilityHelp() -> String? { style == .large ? "Left and right arrow read single samples." : nil }
+    /// The marked sample, else the last one and the range of what is visible.
+    override func accessibilityValue() -> Any? {
+        if let marked { return data.lines(marked).map(\.text).joined(separator: ", ") }
+        let plot = self.plot
+        guard let last = plot.visible.last else { return "No reading yet" }
+        var parts = data.lines(last).map(\.text)
+        if let low = plot.lowest, let high = plot.highest, let first = plot.visible.first {
+            parts.append("lowest \(data.unit.text(low.value)), highest \(data.unit.text(high.value)) since \(ProcessGraphData.clock.string(from: data.samples[first].time))")
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: drawing
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let plot = self.plot, isLarge = style == .large
+        if isLarge {
+            look.background.setFill()
+            bounds.fill()
+            look.line.setFill()
+            for x in plot.columns { CGRect(x: x.rounded(.down), y: 0, width: 1, height: bounds.height).fill(using: .sourceOver) }
+            for y in plot.rows { CGRect(x: 0, y: y.rounded(.down), width: bounds.width, height: 1).fill(using: .sourceOver) }
+        }
+        let first = look.color(data.first.color)
+        fill(plot, first, upper: \.first, lower: nil, in: context)
+        if let second = data.second {
+            let color = look.color(second.color)
+            fill(plot, color, upper: \.total, lower: \.first, in: context)
+            stroke(plot, color, \.total, in: context)
+        }
+        stroke(plot, first, \.first, in: context)
+        guard isLarge else { return }
+        look.line.setFill()
+        bounds.frame(withWidth: 1, using: .sourceOver)
+        let corner = drawCorner()
+        drawPeak(plot, under: corner)
+    }
+
+    /// Each sample is as wide as its two points, so a single one is seen too and the newest reaches the edge.
+    private func trace(_ run: [ProcessGraphPlot.Point], _ y: KeyPath<ProcessGraphPlot.Point, CGFloat>) -> [CGPoint] {
+        guard let first = run.first, let last = run.last else { return [] }
+        return [CGPoint(x: first.x - 1, y: first[keyPath: y])] + run.map { CGPoint(x: $0.x, y: $0[keyPath: y]) }
+            + [CGPoint(x: last.x + 1, y: last[keyPath: y])]
+    }
+
+    private func fill(_ plot: ProcessGraphPlot, _ color: NSColor, upper: KeyPath<ProcessGraphPlot.Point, CGFloat>,
+                      lower: KeyPath<ProcessGraphPlot.Point, CGFloat>?, in context: CGContext) {
+        guard !plot.runs.isEmpty,
+              let fade = CGGradient(colorsSpace: nil, colors: [color.withAlphaComponent(0.6).cgColor, color.withAlphaComponent(0.25).cgColor] as CFArray,
+                                    locations: nil) else { return }
+        let path = CGMutablePath()
+        for run in plot.runs {
+            let above = trace(run, upper)
+            guard let start = above.first, let end = above.last else { continue }
+            path.addLines(between: above)
+            if let lower {
+                for point in trace(run, lower).reversed() { path.addLine(to: point) }
+            } else {
+                path.addLine(to: CGPoint(x: end.x, y: plot.size.height))
+                path.addLine(to: CGPoint(x: start.x, y: plot.size.height))
+            }
+            path.closeSubpath()
+        }
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        context.drawLinearGradient(fade, start: .zero, end: CGPoint(x: 0, y: plot.size.height), options: [])
+        context.restoreGState()
+    }
+
+    private func stroke(_ plot: ProcessGraphPlot, _ color: NSColor, _ y: KeyPath<ProcessGraphPlot.Point, CGFloat>, in context: CGContext) {
+        let path = CGMutablePath()
+        for run in plot.runs { path.addLines(between: trace(run, y)) }
+        context.addPath(path)
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(style == .large ? 1.5 : 1)
+        context.setLineJoin(.round)
+        context.strokePath()
+    }
+
+    private func drawCorner() -> CGRect {
+        guard !data.corner.isEmpty else { return .null }
+        let text = NSAttributedString(string: data.corner, attributes: [.font: look.strong, .foregroundColor: look.text])
+        let size = text.size(), frame = CGRect(x: 5, y: 5, width: size.width.rounded(.up) + 10, height: size.height.rounded(.up) + 4)
+        look.background.withAlphaComponent(0.88).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
+        text.draw(at: CGPoint(x: frame.minX + 5, y: frame.minY + 2))
+        return frame
+    }
+
+    private func drawPeak(_ plot: ProcessGraphPlot, under corner: CGRect) {
+        guard let peak = plot.highest, peak.value > 0 else { return }
+        let at = CGPoint(x: peak.x, y: peak.total)
+        let text = NSAttributedString(string: data.unit.text(peak.value), attributes: [.font: look.font, .foregroundColor: look.text])
+        let size = text.size()
+        let frame = ProcessGraphPlot.label(CGSize(width: size.width.rounded(.up) + 10, height: size.height.rounded(.up) + 2), at: at,
+                                           in: bounds.size, under: corner)
+        look.plate.withAlphaComponent(0.88).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: frame.height / 2, yRadius: frame.height / 2).fill()
+        text.draw(at: CGPoint(x: frame.minX + 5, y: frame.minY + 1))
+        ProcessGraphMarkView.dot(at, look.color((data.second ?? data.first).color), look)
+    }
+}
+
+/// The marked sample over the graph: a line, a dot on each series and, on a large graph, its text. It takes no click.
+final class ProcessGraphMarkView: NSView {
+    struct Shown {
+        let x: CGFloat, point: ProcessGraphPlot.Point?, isStacked: Bool, first: NSColor, second: NSColor, look: ProcessGraphLook
+        let lines: [ProcessGraphData.Line]
+    }
+    private(set) var shown: Shown?
+
+    func show(_ shown: Shown?) {
+        guard shown != nil || self.shown != nil else { return }
+        self.shown = shown
+        needsDisplay = true
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    static func dot(_ at: CGPoint, _ color: NSColor, _ look: ProcessGraphLook) {
+        let dot = NSBezierPath(ovalIn: CGRect(x: at.x - 2.5, y: at.y - 2.5, width: 5, height: 5))
+        look.background.setFill()
+        dot.fill()
+        color.setStroke()
+        dot.lineWidth = 1.5
+        dot.stroke()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let shown else { return }
+        let look = shown.look
+        look.dim.setFill()
+        CGRect(x: shown.x.rounded(.down), y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
+        if let point = shown.point {
+            if shown.isStacked { Self.dot(CGPoint(x: point.x, y: point.total), shown.second, look) }
+            Self.dot(CGPoint(x: point.x, y: point.first), shown.first, look)
+        }
+        guard !shown.lines.isEmpty else { return }
+        let texts = shown.lines.enumerated().map { place, line in
+            NSAttributedString(string: line.text, attributes: [.font: place == 0 ? look.strong : look.font, .foregroundColor: look.text])
+        }
+        let height = texts.map { $0.size().height.rounded(.up) }.max() ?? 0, swatch: CGFloat = 12
+        let size = CGSize(width: (texts.map { $0.size().width }.max() ?? 0).rounded(.up) + swatch + 14, height: height * CGFloat(texts.count) + 8)
+        let frame = ProcessGraphPlot.plate(size, at: CGPoint(x: shown.x, y: shown.point?.total ?? bounds.midY), in: bounds.size)
+        let plate = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
+        look.plate.setFill()
+        plate.fill()
+        look.line.setStroke()
+        plate.stroke()
+        for (place, line) in shown.lines.enumerated() {
+            let y = frame.minY + 4 + height * CGFloat(place)
+            if let color = line.color {
+                look.color(color).setFill()
+                NSBezierPath(roundedRect: CGRect(x: frame.minX + 7, y: y + height / 2 - 4, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
+            }
+            texts[place].draw(at: CGPoint(x: frame.minX + 7 + swatch, y: y))
+        }
+    }
+}
+
+/// #3123: the same graph in SwiftUI. It takes the size it is given.
+struct ProcessGraph: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let data: ProcessGraphData
+    var style = ProcessGraphView.Style.large
+
+    var body: some View { Host(data: data, style: style, generation: liveTheme.generation) }
+
+    private struct Host: NSViewRepresentable {
+        let data: ProcessGraphData, style: ProcessGraphView.Style, generation: Int
+        func makeNSView(context: Context) -> ProcessGraphView { ProcessGraphView(data, style: style) }
+        func updateNSView(_ view: ProcessGraphView, context: Context) {
+            view.look(at: generation)
+            view.show(data)
+        }
+    }
+}
