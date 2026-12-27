@@ -142,6 +142,9 @@ public struct ControlCommand: Sendable {
     /// #3046: true: the command acts as the session it is called from. Before it runs the reply path finds that session itself
     /// (CallerSession) and puts it into the registry's `from`, whatever the request says; with none it is refused.
     package var provesSession = false
+    /// #3070: true: the same, and stricter: also refused are a call that comes without a socket, whose session is only what it
+    /// says, and a caller below a Codex that several sessions share. Needs no `provesSession` beside it.
+    package var provesUnsharedSession = false
 
     public init(name: String, summary: String, args: [String: ControlArg], mutates: Bool,
                 run: @escaping @MainActor @Sendable (_ registry: ControlRegistry, _ args: [String: ControlJSON]) throws -> ControlJSON,
@@ -212,6 +215,8 @@ public struct ControlRegistry: Sendable {
     public package(set) var from: String?
     /// #3046: the session folder the caller was found in; nil when nobody looked.
     package var fromFolder: String?
+    /// #3070: who that session is, for what must not pass to a later one of the same name; nil when nobody looked.
+    package var fromMaster: CallerSession.Master?
     /// #3046: the folders in which the host's sessions have their sockets: a command with `provesSession` serves no session
     /// of another folder. Read off the main thread, once per such command. None by default, so all of them are refused.
     public var sessionFolders: @Sendable () -> [String] = { [] }
@@ -287,12 +292,15 @@ public struct ControlRegistry: Sendable {
             registry.from = req.from
             // #3046: once, before the command starts: it holds until the command ends.
             var refusal: ControlError?
-            if cmd.provesSession, let caller {
+            if cmd.provesSession || cmd.provesUnsharedSession, let caller {
                 registry.from = nil
-                switch callerSession.session(of: caller, in: sessionFolders()) {
-                case .success(let found): (registry.from, registry.fromFolder) = (found.name, found.folder)
+                switch callerSession.session(of: caller, in: sessionFolders(), unshared: cmd.provesUnsharedSession) {
+                case .success(let found): (registry.from, registry.fromFolder, registry.fromMaster) = (found.name, found.folder, found.master)
                 case .failure(let why): refusal = why.error
                 }
+            } else if cmd.provesUnsharedSession {
+                registry.from = nil
+                refusal = CallerSession.Refusal.noSocket.error
             }
             let asked = registry, refused = refusal
             let result = if cmd.endsWithCaller, let caller {

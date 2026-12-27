@@ -45,7 +45,8 @@ private final class Tree: @unchecked Sendable {
                           before("entry", pid)
                           return rows[pid].map { .init(seconds: 1_800_000_000, microseconds: Int32($0.start), parent: $0.parent, isOurs: $0.isOurs) }
                       },
-                      arguments: { [self] pid in before("arguments", pid); return rows[pid]?.arguments },
+                      arguments: { [self] pid in before("arguments", pid); return rows[pid]?.arguments.map { Array($0.prefix(5)) } },
+                      allArguments: { [self] pid in before("arguments", pid); return rows[pid]?.arguments },
                       owner: { [self] path in before("owner", 0); asked.append(path); return owners[path] },
                       plain: { $0.replacingOccurrences(of: "/private/", with: "/") })
     }
@@ -55,7 +56,26 @@ private final class Tree: @unchecked Sendable {
 
 private typealias Found = Result<CallerSession.Session, CallerSession.Refusal>
 
-private func found(_ name: String, in folder: String = Tree.folder) -> Found { .success(.init(name: name, folder: folder)) }
+/// The master is number 20 of `Tree`.
+private func found(_ name: String, in folder: String = Tree.folder) -> Found {
+    .success(.init(name: name, folder: folder, master: .init(pid: 20, start: 1_800_000_000_000_002)))
+}
+
+/// A made-up master in perl, which writes the arguments of a master over its own, listens on the socket `$ARGV[0]` and starts a
+/// shell with the rest. It ends with that shell.
+private let madeUpMaster = """
+    use Socket; my ($path, @child) = @ARGV; alarm 20;
+    $0 = join("\\0", "dch", "--master-of", $path, "--", "agent");
+    socket(my $l, PF_UNIX, SOCK_STREAM, 0) or die; bind($l, pack_sockaddr_un($path)) or die; listen($l, 128) or die;
+    $SIG{CHLD} = sub { exit }; if (!fork()) { exec "/bin/sh", "-c", @child }
+    my %open;   # as dch: wait for any of them, take one, close it once its caller has
+    while (1) {
+      my $r = ""; vec($r, fileno($_), 1) = 1 for $l, values %open;
+      select($r, undef, undef, undef) > 0 or next;
+      for (keys %open) { if (vec($r, $_, 1)) { close(delete $open{$_}) } }
+      if (vec($r, fileno($l), 1) && accept(my $c, $l)) { $open{fileno($c)} = $c }
+    }
+    """
 
 final class CallerSessionTests: XCTestCase {
     // MARK: Processes that end meanwhile
@@ -272,10 +292,11 @@ final class CallerSessionTests: XCTestCase {
                 if CallerSession.masterPath(live.arguments(pid) ?? []) != nil { break }
                 pid = live.entry(pid)?.parent ?? 0
             }
+            let master = live.entry(pid).flatMap { CallerSession.Master(pid: pid, entry: $0) } ?? .init(pid: 0, start: 0)
             for _ in 0..<100 {   // macOS refuses connection 129 while the listener has not taken the first
                 let start = ContinuousClock.now, answer = live.session(of: fd, in: [link])
                 times.all.append(ContinuousClock.now - start)
-                if answer != .success(.init(name: "api", folder: link)) { times.misses.append("\(answer)") }
+                if answer != .success(.init(name: "api", folder: link, master: master)) { times.misses.append("\(answer)") }
             }
             return live.caller(fd)
         }
@@ -288,19 +309,6 @@ final class CallerSessionTests: XCTestCase {
         print $s qq({"cmd":"who","from":"api-qa"}\\n); $s->flush; print <$s>;
         """
         let shell = #"if [ "$1" -gt 1 ]; then n=$1; shift; /bin/sh -c "$0" "$0" $((n-1)) "$@"; else shift; /usr/bin/perl -e "$1" "$2"; fi; :"#
-        let master = """
-        use Socket; my ($path, @child) = @ARGV; alarm 20;
-        $0 = join("\\0", "dch", "--master-of", $path, "--", "agent");
-        socket(my $l, PF_UNIX, SOCK_STREAM, 0) or die; bind($l, pack_sockaddr_un($path)) or die; listen($l, 128) or die;
-        $SIG{CHLD} = sub { exit }; if (!fork()) { exec "/bin/sh", "-c", @child }
-        my %open;   # as dch: wait for any of them, take one, close it once its caller has
-        while (1) {
-          my $r = ""; vec($r, fileno($_), 1) = 1 for $l, values %open;
-          select($r, undef, undef, undef) > 0 or next;
-          for (keys %open) { if (vec($r, $_, 1)) { close(delete $open{$_}) } }
-          if (vec($r, fileno($l), 1) && accept(my $c, $l)) { $open{fileno($c)} = $c }
-        }
-        """
         func run(_ arguments: [String]) async throws -> ControlReply? {
             let p = Process(), out = Pipe(), end = out.fileHandleForReading
             p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -312,7 +320,7 @@ final class CallerSessionTests: XCTestCase {
             return try? JSONDecoder().decode(ControlReply.self, from: data)
         }
 
-        let inside = try await run(["-e", master, socket, shell, shell, "4", client, server.path])
+        let inside = try await run(["-e", madeUpMaster, socket, shell, shell, "4", client, server.path])
         XCTAssertEqual(inside?.result, .string("api \(link)"), inside?.error ?? "no reply")
         XCTAssertEqual(times.chain.count, 6, "caller, four shells, master: \(times.chain)")
         XCTAssertEqual(times.misses, [])
@@ -354,6 +362,286 @@ final class CallerSessionTests: XCTestCase {
         XCTAssertFalse(live.isRunning(.init(pid: caller.pid, token: other)))
         XCTAssertFalse(live.isRunning(.init(pid: caller.pid, token: Data())))
         XCTAssertTrue(live.owner("/nonexistent/api.sock") == nil)
+    }
+}
+
+/// #3070: who the session is, the end of its master, and the commands that need more proof.
+final class CallerMasterTests: XCTestCase {
+    /// Stands for the kernel. A row says itself when the registration is done and when the process ends.
+    private final class Kernel: @unchecked Sendable {
+        struct Ask { let registered: @Sendable () -> Void, ended: @Sendable () -> Void }
+        let queue = DispatchQueue(label: "caller-master-rows")
+        var asks: [Ask] = [], pids: [pid_t] = [], withdrawn = 0, told = 0, endsAtOnce = false
+
+        func watch(_ t: Tree, _ tell: (@Sendable () -> Void)? = nil) -> CallerSession.MasterWatch {
+            .init(.init(pid: 20, start: 1_800_000_000_000_002), on: queue, entry: t.unit.entry, kernel: { [self] pid, _, registered, ended in
+                pids.append(pid)
+                asks.append(Ask(registered: registered, ended: ended))
+                if endsAtOnce { ended() }
+                return { [self] in withdrawn += 1 }
+            }, tell: tell ?? { [self] in told += 1 })
+        }
+        func registered() { queue.sync { asks.forEach { $0.registered() } } }
+        func ended() { queue.sync { asks.forEach { $0.ended() } } }
+    }
+
+    // MARK: The end of a master
+
+    func testAMasterThatEndedBeforeTheWatch() {
+        let t = Tree(), k = Kernel()
+        t.rows[20] = nil
+        let watch = k.watch(t)
+        XCTAssertEqual(k.told, 0, "never from inside the call that starts it")
+        k.registered()
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        k.ended()   // the kernel says it as well
+        k.registered()
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        withExtendedLifetime(watch) {}
+    }
+
+    func testAMasterThatEndsBetweenTheLookAndTheRegistration() {
+        let t = Tree(), k = Kernel(), watch = k.watch(t)
+        XCTAssertEqual(k.pids, [20])
+        t.rows[20] = nil
+        k.registered()
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        withExtendedLifetime(watch) {}
+    }
+
+    /// The event comes before the watch has what it needs to withdraw its question.
+    func testAMasterThatEndsDuringTheRegistration() {
+        let t = Tree(), k = Kernel()
+        k.endsAtOnce = true
+        let watch = k.watch(t)
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        k.registered()
+        k.ended()
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        withExtendedLifetime(watch) {}
+    }
+
+    /// The same name, folder and number, and another start: a new session.
+    func testAnotherProcessHasTheNumberAtTheSecondRead() {
+        let t = Tree(), k = Kernel()
+        XCTAssertEqual(t.find(), found("api"))
+        t.rows[20]?.start += 1
+        let watch = k.watch(t)
+        k.registered()
+        XCTAssertEqual(k.told, 1)
+        k.ended()   // the end of that other process
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        withExtendedLifetime(watch) {}
+    }
+
+    func testAMasterThatEndsLater() {
+        let t = Tree(), k = Kernel(), watch = k.watch(t)
+        k.registered()
+        XCTAssertEqual([k.told, k.withdrawn], [0, 0], "it still runs")
+        k.ended()
+        k.ended()
+        XCTAssertEqual([k.told, k.withdrawn], [1, 1])
+        withExtendedLifetime(watch) {}
+    }
+
+    func testAWatchStoppedBeforeTheEnd() {
+        let t = Tree(), k = Kernel(), watch = k.watch(t)
+        watch.stop()
+        watch.stop()
+        t.rows[20] = nil
+        k.registered()
+        k.ended()
+        XCTAssertEqual([k.told, k.withdrawn], [0, 1])
+    }
+
+    func testAWatchStoppedFromInsideItsAnswer() {
+        final class Held: @unchecked Sendable { var watch: CallerSession.MasterWatch?, told = 0 }
+        let t = Tree(), k = Kernel(), held = Held()
+        held.watch = k.watch(t) {
+            held.told += 1
+            held.watch?.stop()
+            held.watch = nil
+        }
+        k.ended()
+        k.ended()
+        XCTAssertEqual([held.told, k.withdrawn], [1, 1])
+        XCTAssertTrue(held.watch == nil)
+    }
+
+    func testTwoWatchesOnOneMaster() {
+        let t = Tree(), k = Kernel(), one = k.watch(t), two = k.watch(t), three = k.watch(t)
+        k.registered()
+        two.stop()
+        k.ended()
+        XCTAssertEqual([k.told, k.withdrawn], [2, 3])
+        withExtendedLifetime((one, three)) {}
+    }
+
+    /// What the answer holds is let go at the end, at a stop, and with the watch itself, which then says nothing any more.
+    func testAWatchHoldsNothingAfterItsEnd() {
+        final class Thing: Sendable {}
+        for way in ["end", "stop", "let go"] {
+            let t = Tree(), k = Kernel()
+            weak var thing: Thing?
+            var watch: CallerSession.MasterWatch?
+            do {
+                let made = Thing()
+                thing = made
+                watch = k.watch(t) { k.told += 1; withExtendedLifetime(made) {} }
+            }
+            XCTAssertTrue(thing != nil, way)
+            switch way {
+            case "end": k.ended()
+            case "stop": watch?.stop()
+            default: watch = nil
+            }
+            XCTAssertTrue(thing == nil, way)
+            k.ended()
+            XCTAssertEqual([k.told, k.withdrawn], [way == "end" ? 1 : 0, 1], way)
+            withExtendedLifetime(watch) {}
+        }
+    }
+
+    /// The one row with real processes: a made-up master, its real start and the kernel's own event.
+    func testTheEndOfARealMaster() async throws {
+        let live = CallerSession.live, socket = tempDir("master").appendingPathComponent("api.sock").path
+        let p = Process(), input = Pipe(), output = Pipe(), end = output.fileHandleForReading
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        p.arguments = ["-e", madeUpMaster, socket, "echo $$; read x", "sh", "a", "b", "c", "app-server"]
+        (p.standardInput, p.standardOutput) = (input, output)
+        try p.run()
+        let line = await Task.detached { String(decoding: end.availableData, as: UTF8.self) }.value
+        let shell = try XCTUnwrap(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)), "the shell runs")
+        XCTAssertEqual(live.arguments(shell)?.count, 5)
+        XCTAssertEqual(live.allArguments?(shell)?.last, "app-server")
+        let pid = p.processIdentifier
+        XCTAssertEqual(CallerSession.masterPath(live.arguments(pid) ?? []), socket)
+        let master = try XCTUnwrap(live.entry(pid).flatMap { CallerSession.Master(pid: pid, entry: $0) })
+
+        let queue = DispatchQueue(label: "caller-master-real")
+        let early = expectation(description: "told while it runs")
+        early.isInverted = true
+        let first = CallerSession.MasterWatch(master, on: queue) { early.fulfill() }
+        await fulfillment(of: [early], timeout: 0.3)
+        first.stop()
+
+        let told = expectation(description: "told within a second")   // a second answer fails the row
+        let watch = CallerSession.MasterWatch(master, on: queue) {
+            XCTAssertEqual(String(cString: __dispatch_queue_get_label(nil)), "caller-master-real", "on the queue it was given")
+            told.fulfill()
+        }
+        try input.fileHandleForWriting.close()   // the shell reads its end, and the master ends with it
+        await fulfillment(of: [told], timeout: 1)
+        p.waitUntilExit()
+        let late = expectation(description: "told of a master that is gone")
+        let after = CallerSession.MasterWatch(master, on: queue) { late.fulfill() }
+        await fulfillment(of: [late], timeout: 1)
+        withExtendedLifetime((watch, after)) {}
+    }
+
+    // MARK: Who the session is
+
+    func testTheSessionIsItsMaster() throws {
+        let t = Tree(), first = try t.find().get()
+        XCTAssertEqual([first.name, first.folder], ["api", Tree.folder])
+        XCTAssertEqual(first.master, .init(pid: 20, start: 1_800_000_000_000_002))
+        t.rows[20]?.start = 7   // a new session with the same name, folder and number
+        let second = try t.find().get()
+        t.rows[21] = t.rows[20]
+        t.rows[30]?.parent = 21
+        t.owners = ["\(Tree.folder)/api.sock": 21]
+        let third = try t.find().get()
+        XCTAssertEqual(Set([first, second, third].map(\.name)), ["api"])
+        XCTAssertEqual(Set([first, second, third].map(\.folder)), [Tree.folder])
+        XCTAssertFalse(first == second || second == third)
+        XCTAssertEqual(Set([first, second, third, first].map(\.master)).count, 3)
+    }
+
+    func testAStartThatIsNoTime() {
+        func master(_ seconds: Int, _ microseconds: Int32) -> CallerSession.Master? {
+            .init(pid: 20, entry: .init(seconds: seconds, microseconds: microseconds, parent: 1, isOurs: true))
+        }
+        XCTAssertEqual(master(1, 2)?.start, 1_000_002)
+        for (seconds, microseconds) in [(Int.max, Int32(0)), (Int(UInt64.max / 1_000_000), 999_999), (-1, 0), (1, -1)] {
+            XCTAssertTrue(master(seconds, microseconds) == nil, "\(seconds) \(microseconds)")
+        }
+    }
+
+    // MARK: The commands
+
+    /// "any" proves nothing, "mine" is as web.*, "own" is the stricter kind.
+    private func registry(_ t: Tree) -> ControlRegistry {
+        var r = ControlRegistry()
+        for name in ["any", "mine", "own"] {
+            var c = ControlCommand(name: name, summary: "", args: [:], mutates: false) { reg, _ in
+                .string("\(reg.from ?? "-") \(reg.fromFolder ?? "-") \(reg.fromMaster.map { "\($0.pid) \($0.start)" } ?? "-")")
+            }
+            c.provesSession = name == "mine"
+            c.provesUnsharedSession = name == "own"
+            r.register(c)
+        }
+        r.sessionFolders = { [Tree.folder] }
+        r.callerSession = t.unit
+        return r
+    }
+
+    private func ask(_ t: Tree, _ name: String, socket: Int32? = 3) async -> ControlReply {
+        await registry(t).reply(to: Data(#"{"cmd":"\#(name)","from":"api-qa"}"#.utf8), caller: socket)
+    }
+
+    func testTheCommandGetsTheIdentity() async {
+        for name in ["mine", "own"] {
+            let reply = await ask(Tree(), name)
+            XCTAssertEqual(reply.result, .string("api \(Tree.folder) 20 1800000000000002"), name)
+        }
+        let any = await ask(Tree(), "any")
+        XCTAssertEqual(any.result, .string("api-qa - -"))
+    }
+
+    func testTheStricterKindNeedsASocket() async {
+        let own = await ask(Tree(), "own", socket: nil)
+        XCTAssertEqual(own, .failure(CallerSession.Refusal.noSocket.error.message, code: "invalid"))
+        for name in ["any", "mine"] {
+            let reply = await ask(Tree(), name, socket: nil)
+            XCTAssertEqual(reply.result, .string("api-qa - -"), "\(name): as before")
+        }
+    }
+
+    func testTheStricterKindRefusesASharedCodex() async {
+        let words = "this Codex is shared by several agent sessions, so nobody can tell which one runs the command: start Codex with --no-daemon"
+        for arguments in [["codex", "app-server"], ["/opt/codex/bin/codex", "-c", "a=b", "-c", "c=d", "--listen", "app-server"]] {
+            let t = Tree()
+            t.rows[30]?.arguments = arguments
+            let own = await ask(t, "own"), mine = await ask(t, "mine")
+            XCTAssertEqual(own, .failure(words, code: "invalid"), "\(arguments)")
+            XCTAssertEqual(mine.result, .string("api \(Tree.folder) 20 1800000000000002"), "\(arguments): as before")
+            t.rows[30]?.parent = 1   // left behind by the session that started it
+            let left = await ask(t, "own"), before = await ask(t, "mine")
+            XCTAssertEqual(left, .failure(words, code: "invalid"))
+            XCTAssertEqual(before, .failure(CallerSession.Refusal.outside.error.message, code: "invalid"))
+        }
+    }
+
+    func testACodexOfOneSessionIsServed() async {
+        for arguments in [["codex"], ["codex", "exec", "x"], ["codex", "app-server-x"], ["node", "app-server"], []] {
+            let t = Tree()
+            t.rows[30]?.arguments = arguments
+            let own = await ask(t, "own")
+            XCTAssertEqual(own.result, .string("api \(Tree.folder) 20 1800000000000002"), "\(arguments)")
+        }
+        let above = Tree()   // the session itself was started from one
+        above.rows[10]?.arguments = ["codex", "app-server"]
+        let own = await ask(above, "own")
+        XCTAssertEqual(own.result, .string("api \(Tree.folder) 20 1800000000000002"))
+    }
+
+    /// The stricter kind refuses what the usual one does, and no command of the app asks for it yet.
+    func testTheStricterKindRefusesTheRestToo() async {
+        let t = Tree()
+        t.rows[20]?.arguments = ["zsh"]
+        let own = await ask(t, "own")
+        XCTAssertEqual(own, .failure(CallerSession.Refusal.outside.error.message, code: "invalid"))
+        XCTAssertEqual(ControlRegistry.standard().commands.values.filter(\.provesUnsharedSession).map(\.name), [])
     }
 }
 

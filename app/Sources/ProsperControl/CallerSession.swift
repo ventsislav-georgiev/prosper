@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// #3046: which dch session the caller of a command runs in, found by Prosper itself: from the connected socket to the
 /// caller's process, up its parents to the nearest dch master, and from the master's arguments to its socket, which that
@@ -11,12 +12,32 @@ import Foundation
 package struct CallerSession: Sendable {
     /// The socket's file name without ".sock", and the one of the given folders it lies in, spelled as it was given.
     package struct Session: Equatable, Sendable {
-        package let name: String, folder: String
-        package init(name: String, folder: String) { (self.name, self.folder) = (name, folder) }
+        package let name: String, folder: String, master: Master
+        package init(name: String, folder: String, master: Master) { (self.name, self.folder, self.master) = (name, folder, master) }
+    }
+
+    /// #3070: who a session is: its dch master, never its name. A new session of the same name is another one. The same two
+    /// values in the same units as `SessionToken` of ProcessMemoryCore, which this target does not link.
+    package struct Master: Hashable, Sendable {
+        package let pid: pid_t
+        /// Microseconds since 1970, as the kernel gives the start of a process.
+        package let start: UInt64
+        package init(pid: pid_t, start: UInt64) { (self.pid, self.start) = (pid, start) }
+
+        /// nil: a start that is no time.
+        init?(pid: pid_t, entry: Entry) {
+            guard let seconds = UInt64(exactly: entry.seconds), let rest = UInt64(exactly: entry.microseconds) else { return nil }
+            let (whole, tooLarge) = seconds.multipliedReportingOverflow(by: 1_000_000)
+            let (start, tooLate) = whole.addingReportingOverflow(rest)
+            guard !tooLarge, !tooLate else { return nil }
+            self.init(pid: pid, start: start)
+        }
     }
 
     package enum Refusal: Error, Equatable, CaseIterable {
         case outside, otherFolder, noAnswer, changed
+        /// #3070: only for a command with `provesUnsharedSession`.
+        case shared, noSocket
 
         package var error: ControlError {
             switch self {
@@ -24,6 +45,8 @@ package struct CallerSession: Sendable {
             case .otherFolder: ControlError("the agent session above this command keeps its socket in a folder that is not listed here", code: "invalid")
             case .noAnswer: ControlError("the agent session above this command does not answer on its socket, or another process has taken its place", code: "invalid")
             case .changed: ControlError("the processes above this command changed while its session was looked for: run it again", code: "invalid")
+            case .shared: ControlError("this Codex is shared by several agent sessions, so nobody can tell which one runs the command: start Codex with --no-daemon", code: "invalid")
+            case .noSocket: ControlError("run this over the control socket from inside a live agent session: this call came without one, so nobody can tell whose it is", code: "invalid")
             }
         }
     }
@@ -51,6 +74,8 @@ package struct CallerSession: Sendable {
     package var entry: @Sendable (pid_t) -> Entry?
     /// The first arguments of a process, the program's own name included; nil: they cannot be read.
     package var arguments: @Sendable (pid_t) -> [String]?
+    /// #3070: all of them, since "app-server" may come after any number of Codex' options; nil: `arguments` gives all.
+    package var allArguments: (@Sendable (pid_t) -> [String]?)?
     /// The process that listens on the socket at a path; nil: nobody answers.
     package var owner: @Sendable (String) -> pid_t?
     /// A folder without links in its path.
@@ -58,40 +83,44 @@ package struct CallerSession: Sendable {
 
     package init(caller: @escaping @Sendable (Int32) -> Caller?, isRunning: @escaping @Sendable (Caller) -> Bool,
                  entry: @escaping @Sendable (pid_t) -> Entry?, arguments: @escaping @Sendable (pid_t) -> [String]?,
+                 allArguments: (@Sendable (pid_t) -> [String]?)? = nil,
                  owner: @escaping @Sendable (String) -> pid_t?, plain: @escaping @Sendable (String) -> String) {
         (self.caller, self.isRunning, self.entry, self.arguments, self.owner, self.plain) = (caller, isRunning, entry, arguments, owner, plain)
+        self.allArguments = allArguments
     }
 
-    /// The session of the process at the other end of `socket`, whose own socket is in one of `folders`.
-    package func session(of socket: Int32, in folders: [String]) -> Result<Session, Refusal> {
+    /// The session of the process at the other end of `socket`, whose own socket is in one of `folders`. `unshared`: refuse
+    /// a caller below a Codex that several sessions share.
+    package func session(of socket: Int32, in folders: [String], unshared: Bool = false) -> Result<Session, Refusal> {
         guard let caller = caller(socket) else { return .failure(.changed) }
         for _ in 0..<2 {
-            switch walk(from: caller) {
+            switch walk(from: caller, unshared: unshared) {
             case .changed: continue
             case .none: return .failure(.outside)
+            case .shared: return .failure(.shared)
             case .master(let pid, let entry, let path): return confirmed(pid, entry, path, folders)
             }
         }
         return .failure(.changed)
     }
 
-    private enum Walk { case master(pid_t, Entry, path: String), none, changed }
+    private enum Walk { case master(pid_t, Entry, path: String), none, shared, changed }
 
     /// Up to the nearest master. After each step the process below is read again: while it still has its start and its
     /// parent, what was read of that parent is of no other process.
-    private func walk(from caller: Caller) -> Walk {
+    private func walk(from caller: Caller, unshared: Bool = false) -> Walk {
         guard var entry = entry(caller.pid), isRunning(caller) else { return .changed }
         var pid = caller.pid, seen: Set<pid_t> = []
         while true {
             guard seen.insert(pid).inserted else { return .changed }
-            let arguments = arguments(pid), above = entry.parent > 1 ? self.entry(entry.parent) : nil
+            let arguments = unshared ? (allArguments ?? arguments)(pid) : arguments(pid), above = entry.parent > 1 ? self.entry(entry.parent) : nil
             guard let now = self.entry(pid), now.isSame(as: entry), now.parent == entry.parent else { return .changed }
             if let arguments {
                 if let path = Self.masterPath(arguments) { return .master(pid, entry, path: path) }
                 // shortcut: #3046: a codex process with the argument "app-server" is shared by several sessions, so the master
-                // above it is only that of the session which started it. Refuse here, once it is tried on a real Codex:
-                // if arguments.contains("app-server"), arguments.first.map({ ($0 as NSString).lastPathComponent }) == "codex" { return .shared }
-                // "this Codex is shared by several agent sessions, so nobody can tell which one runs the command: start Codex with --no-daemon"
+                // above it is only that of the session which started it. #3070: refused for the commands that ask for it; the
+                // others (web.*) go on to that master, until this is tried on a real Codex.
+                if unshared, arguments.contains("app-server"), arguments.first.map({ ($0 as NSString).lastPathComponent }) == "codex" { return .shared }
             } else if entry.isOurs {
                 return .changed   // it may be the master, so not on to one further up
             }
@@ -111,8 +140,68 @@ package struct CallerSession: Sendable {
     private func confirmed(_ pid: pid_t, _ entry: Entry, _ path: String, _ folders: [String]) -> Result<Session, Refusal> {
         let own = plain((path as NSString).deletingLastPathComponent)
         guard let folder = folders.first(where: { plain($0) == own }) else { return .failure(.otherFolder) }
-        guard owner(path) == pid, self.entry(pid)?.isSame(as: entry) == true else { return .failure(.noAnswer) }
-        return .success(Session(name: String((path as NSString).lastPathComponent.dropLast(5)), folder: folder))
+        guard owner(path) == pid, self.entry(pid)?.isSame(as: entry) == true, let master = Master(pid: pid, entry: entry) else { return .failure(.noAnswer) }
+        return .success(Session(name: String((path as NSString).lastPathComponent.dropLast(5)), folder: folder, master: master))
+    }
+}
+
+// MARK: - The end of a session
+
+extension CallerSession {
+    /// #3070: tells once, on the queue it is given, that a master has ended: by the kernel's event, or because right after
+    /// the registration for that event its number has no process or one with another start.
+    ///
+    /// It has to be kept: letting go of it stops it. After the end or `stop` it holds nothing. A `stop` on that queue, if it
+    /// is a serial one, is final; from elsewhere an answer that has already begun still runs.
+    package final class MasterWatch: Sendable {
+        /// Asks the kernel for the end of a process. Both closures run on the queue: `registered` once the kernel has the
+        /// question, `ended` at the end, also when there was no such process to begin with. The result withdraws it.
+        package typealias Kernel = @Sendable (_ pid: pid_t, _ queue: DispatchQueue, _ registered: @escaping @Sendable () -> Void,
+                                              _ ended: @escaping @Sendable () -> Void) -> @Sendable () -> Void
+
+        private struct Parts: Sendable {
+            var tell: (@Sendable () -> Void)?, withdraw: (@Sendable () -> Void)?
+        }
+        private let parts: OSAllocatedUnfairLock<Parts>
+
+        package init(_ master: Master, on queue: DispatchQueue, entry: @escaping @Sendable (pid_t) -> Entry? = CallerSession.live.entry,
+                     kernel: Kernel = MasterWatch.kernel, tell: @escaping @Sendable () -> Void) {
+            parts = OSAllocatedUnfairLock(initialState: Parts(tell: tell))
+            let withdraw = kernel(master.pid, queue, { [weak self] in
+                let now = entry(master.pid).flatMap { Master(pid: master.pid, entry: $0) }
+                if now != master { self?.end(telling: true) }
+            }, { [weak self] in self?.end(telling: true) })
+            // The answer may have come before there was anything to withdraw.
+            let isOver = parts.withLock { parts in
+                if parts.tell != nil { parts.withdraw = withdraw }
+                return parts.tell == nil
+            }
+            if isOver { withdraw() }
+        }
+
+        deinit { end(telling: false) }
+
+        /// No answer from here on. Any number of times, also from inside the answer.
+        package func stop() { end(telling: false) }
+
+        /// Whoever takes the parts out is the only one to use them.
+        private func end(telling: Bool) {
+            let taken = parts.withLock { parts in
+                defer { parts = Parts() }
+                return parts
+            }
+            taken.withdraw?()
+            if telling { taken.tell?() }
+        }
+
+        package static let kernel: Kernel = { pid, queue, registered, ended in
+            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+            // The registration itself is not done when `resume` returns.
+            source.setRegistrationHandler { registered() }
+            source.setEventHandler { ended() }
+            source.resume()
+            return { source.cancel() }
+        }
     }
 }
 
@@ -141,6 +230,7 @@ extension CallerSession {
             return Entry(seconds: start.tv_sec, microseconds: start.tv_usec, parent: info.kp_eproc.e_ppid, isOurs: info.kp_eproc.e_ucred.cr_uid == getuid())
         },
         arguments: { firstArguments($0, 5) },
+        allArguments: { firstArguments($0, .max) },
         owner: { path in
             for _ in 0..<2 {   // a second connection: the first may meet a full queue or be closed before it was asked
                 guard let fd = ControlServer.connect(path) else { continue }
