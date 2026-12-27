@@ -129,11 +129,42 @@ public enum ProcessSignature: Sendable, Equatable {
     }
 }
 
+/// #3128: two calls for one program; for all of them they would take 16 ms.
+public struct ProcessCounts: Sendable, Equatable {
+    public var task: ProcessAnswer<ProcessTaskNumbers>, files: ProcessAnswer<Int>
+    public init(task: ProcessAnswer<ProcessTaskNumbers> = .notAsked, files: ProcessAnswer<Int> = .notAsked) { (self.task, self.files) = (task, files) }
+}
+
+/// #3128: the reading of one program before this one, so that there are rates. One for each window.
+final class ProcessLookKeeper: @unchecked Sendable {
+    /// Seconds. Rates over a longer time would say little of now.
+    static let longest = 30.0
+    private final class Records: @unchecked Sendable { var all: [ProcessRecord] = [] }  // touched only under `lock`
+    private let lock = NSLock(), kept = Records()
+    private var table: ProcessTable?, last = 0.0
+
+    func read(_ records: [ProcessRecord], _ source: ProcessSource) -> [ProcessRow]? {
+        lock.withLock {
+            let now = source.now()
+            if table == nil || !(0...Self.longest).contains(now - last) {
+                var own = source
+                own.list = { [kept] in kept.all }
+                table = ProcessTable(source: own)
+            }
+            last = now
+            kept.all = records
+            return table?.read([.task, .files])
+        }
+    }
+}
+
 // MARK: - The calls
 
 /// One program's answers. A test gives its own; `live` is this Mac.
 public struct ProcessDetailSource: Sendable {
     public var look: @Sendable (ProcessIdentity) -> ProcessLook
+    /// #3128: what the main window does not read for all programs. nil: it has ended.
+    public var counts: @Sendable (ProcessIdentity) -> ProcessCounts? = { _ in ProcessCounts() }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -153,9 +184,9 @@ public struct ProcessDetailSource: Sendable {
 
     /// `file` reads a regular file of at most so many bytes, or nil.
     public static func live(file: @escaping @Sendable (_ path: String, _ limit: Int) -> Data?) -> ProcessDetailSource {
-        let calls = LiveProcessFacts(file: file)
-        return ProcessDetailSource(
-            look: { look($0, record: record) },
+        let calls = LiveProcessFacts(file: file), keeper = ProcessLookKeeper()
+        var source = ProcessDetailSource(
+            look: { look($0, record: record, keeper: keeper) },
             facts: { id in
                 let facts = ProcessDetailFacts(
                     signing: calls.signing(id.pid), isSandboxed: calls.isSandboxed(id.pid),
@@ -167,6 +198,12 @@ public struct ProcessDetailSource: Sendable {
             folder: { id in ask(id, record) { liveFolder(id.pid) } },
             arguments: { id in ask(id, record) { liveArguments(id.pid) } },
             signature: ProcessSignature.read, bundle: { calls.bundle(around: $0) })
+        source.counts = { id in
+            let counts = ProcessCounts(task: ProcessSource.liveTask(id.pid).map { .given($0) } ?? .refused,
+                                       files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused)
+            return isThere(id, record) ? counts : nil
+        }
+        return source
     }
 
     // MARK: whose answer it is
@@ -174,19 +211,16 @@ public struct ProcessDetailSource: Sendable {
     typealias Record = @Sendable (Int32) -> Result<ProcessRecord, POSIXError>
 
     /// ESRCH alone says that there is no such process.
-    static func look(_ id: ProcessIdentity, record: Record, source: ProcessSource = .live) -> ProcessLook {
+    static func look(_ id: ProcessIdentity, record: Record, source: ProcessSource = .live, keeper: ProcessLookKeeper = ProcessLookKeeper()) -> ProcessLook {
         let own: ProcessRecord
         switch record(id.pid) {
         case .success(let found): own = found
         case .failure(let error): return error.code == .ESRCH ? .ended : .failed
         }
         guard own.id == id, own.state != .zombie else { return .ended }
-        var records = [own], both = source
+        var records = [own]
         if own.parentPID != id.pid, let parent = try? record(own.parentPID).get() { records.append(parent) }
-        let found = records
-        both.list = { found }
-        var table = ProcessTable(source: both)
-        guard let rows = table.read(), let row = rows.first else { return .failed }
+        guard let rows = keeper.read(records, source), let row = rows.first else { return .failed }
         return .there(row, parent: parent(of: row, in: rows))
     }
 

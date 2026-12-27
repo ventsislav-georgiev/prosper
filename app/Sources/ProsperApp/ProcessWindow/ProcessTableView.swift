@@ -650,7 +650,7 @@ final class ProcessNSTableView: NSTableView {
         return super.performKeyEquivalent(with: event)
     }
 
-    private static func isCommand(_ letter: String, _ event: NSEvent) -> Bool {
+    static func isCommand(_ letter: String, _ event: NSEvent) -> Bool {
         event.type == .keyDown && event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
             && (event.characters?.lowercased() == letter || event.charactersIgnoringModifiers?.lowercased() == letter)
     }

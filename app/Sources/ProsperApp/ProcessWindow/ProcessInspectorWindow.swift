@@ -38,6 +38,7 @@ final class ProcessInspectorWindow {
     }
 
     init() {
+        details.hasMain = { [weak self] in self?.model != nil }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
 
@@ -73,7 +74,9 @@ final class ProcessInspectorWindow {
             return true
         }
         let model = makeModel()
-        model.onReading = { [weak self] in self?.details.take($0) }
+        model.onReading = { [weak self, weak model] in
+            if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
+        }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         let win = Self.build(model)
         rememberFrame(win)
@@ -109,6 +112,7 @@ final class ProcessInspectorWindow {
                 self.model?.stop()
                 self.model = nil
                 self.window = nil
+                self.details.history.freeAllNotHeld()
                 DockPolicy.windowDidHide(win)
                 win.setFrameAutosaveName("")   // frees the name for a window opened before this one is gone
                 DispatchQueue.main.async { win.contentViewController = nil }

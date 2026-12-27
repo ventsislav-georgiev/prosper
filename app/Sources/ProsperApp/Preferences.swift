@@ -241,6 +241,7 @@ enum Preferences {
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorPage = "processInspectorPage"
+        static let processInspectorStatistics = "processInspectorStatistics"
         static let processInspectorToolbar = "processInspectorToolbar"
         static let processInspectorStatusBar = "processInspectorStatusBar"
         static let processInspectorOnTop = "processInspectorOnTop"
@@ -1939,6 +1940,12 @@ enum Preferences {
     static var processInspectorSystemPage: String {
         get { defaults.object(forKey: Keys.processInspectorSystemPage) as? String ?? "" }
         set { defaults.set(newValue, forKey: Keys.processInspectorSystemPage) }
+    }
+
+    /// #3128: sort, folded groups and column widths of the Statistics page. No Settings pane has it.
+    static var processInspectorStatistics: ProcessStatisticsLayout {
+        get { ProcessStatisticsLayout(stored: defaults.object(forKey: Keys.processInspectorStatistics)) }
+        set { defaults.set(newValue.kept, forKey: Keys.processInspectorStatistics) }
     }
 
     /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.

@@ -26,6 +26,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a new window, System Information, with live graphs of the processor, the memory and the disks, and a
   page with the numbers for each. The graphs go back several minutes and show their highest point; point at one to read a
   single moment. Open it with Command-I, from the View menu, the toolbar, the status bar or the runner. (#3100)
+- Process Inspector: the window of one program has two new pages. Performance shows its CPU, memory and disk as live
+  graphs that start with what the list has already seen. Statistics lists its counters with the smallest, largest,
+  average and median value, and marks what is well above or below its average. (#3128)
 
 ## v2.213.0
 

@@ -239,6 +239,8 @@ struct ProcessGeneralPage: View {
 struct ProcessFramedGroup<Content: View>: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let title: String
+    /// #3128: in the line at the top right: the scale of a graph.
+    var trailing: String?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -249,11 +251,23 @@ struct ProcessFramedGroup<Content: View>: View {
                 RoundedRectangle(cornerRadius: sz(4)).strokeBorder(Neon.stroke, lineWidth: 1).padding(.top, sz(6))
                     .mask {
                         Rectangle().overlay(alignment: .topLeading) { label(Color.black).blendMode(.destinationOut) }
+                            .overlay(alignment: .topTrailing) { end(Color.black).blendMode(.destinationOut) }
                             .compositingGroup()
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
             .overlay(alignment: .topLeading) { label(Color.clear).foregroundStyle(Neon.textPrimary).accessibilityAddTraits(.isHeader) }
+            .overlay(alignment: .topTrailing) {
+                end(Color.clear).foregroundStyle(Neon.textSecondary).help("The value at the upper edge")
+                    .accessibilityLabel("Scale up to \(trailing ?? "")")
+            }
+    }
+
+    @ViewBuilder private func end(_ fill: Color) -> some View {
+        if let trailing {
+            Text(trailing).font(Neon.font(11)).monospacedDigit().padding(.horizontal, sz(4)).frame(height: sz(13)).background(fill)
+                .padding(.trailing, sz(8))
+        }
     }
 
     private func label(_ fill: Color) -> some View {

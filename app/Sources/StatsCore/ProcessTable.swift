@@ -142,6 +142,7 @@ public struct ProcessTaskNumbers: Sendable, Equatable {
     public let switches: UInt64?        // context switches since the start; nil: the counter is at its end
     public let faults: UInt64?          // page faults since the start; nil: the counter is at its end
     public let virtualSize: UInt64      // bytes
+    public internal(set) var priority: Int? = nil   // #3128: the base priority
 }
 
 public struct ProcessRow: Sendable, Equatable, Identifiable {
@@ -326,7 +327,7 @@ struct ProcessSource: Sendable {
         guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
         return ProcessTaskNumbers(threads: Int(info.pti_threadnum), running: Int(info.pti_numrunning),
                                   switches: counter(info.pti_csw), faults: counter(info.pti_faults),
-                                  virtualSize: info.pti_virtual_size)
+                                  virtualSize: info.pti_virtual_size, priority: Int(info.pti_priority))
     }
 
     /// These counters have 31 bits. One at its end, or past it, says nothing any more.

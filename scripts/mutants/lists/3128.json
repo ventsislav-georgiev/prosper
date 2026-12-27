@@ -1,0 +1,70 @@
+{
+ "entry": 3128,
+ "filter": "ProcessHistoryTests|ProcessPagesTests",
+ "mutants": [
+  {
+   "name": "covered-readings-are-kept",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if isCovered { history.drop(allBut: reading) }",
+   "new": "if false { history.drop(allBut: reading) }",
+   "filter": "ProcessPagesTests/testACoveredMainWindowKeepsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-held-process-is-freed",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "holders[$0.key] == nil && isDone($0.value)",
+   "new": "isDone($0.value)",
+   "filter": "ProcessHistoryTests/testAnEndedOneIsFreedUnlessAWindowHoldsIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-long-wait-is-no-gap",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "if !follows, track.taken > 0 {",
+   "new": "if false {",
+   "filter": "ProcessHistoryTests/testALongWaitIsAGapInTime",
+   "expect": "killed"
+  },
+  {
+   "name": "more-than-512",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "public nonisolated static let length = 512",
+   "new": "public nonisolated static let length = 513",
+   "filter": "ProcessHistoryTests/testFiveHundredAndTwelveAndNoMore",
+   "expect": "killed"
+  },
+  {
+   "name": "a-late-look-counts-beside-the-main-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "guard !isFed() else { return }      // asked for by hand: the main window counts, and has the better rates",
+   "new": "",
+   "filter": "ProcessPagesTests/testALookFinishedAfterTheMainWindowCameBackIsNotCounted",
+   "expect": "killed"
+  },
+  {
+   "name": "the-groups-open-folded",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStatisticsPage.swift",
+   "old": "order(isFirst: true)",
+   "new": "order()",
+   "filter": "ProcessPagesTests/testTheListFoldsSortsAndCopies",
+   "expect": "killed"
+  },
+  {
+   "name": "it-opens-empty",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        count(state.row)\n        refreshPage()\n",
+   "new": "        count(state.row)\n",
+   "filter": "ProcessPagesTests/testItOpensWithItsPastAndGoesOnByItself",
+   "expect": "killed"
+  },
+  {
+   "name": "closing-the-main-window-keeps-all",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "                self.details.history.freeAllNotHeld()\n",
+   "new": "",
+   "filter": "ProcessPagesTests/testItOpensWithItsPastAndGoesOnByItself",
+   "expect": "killed"
+  }
+ ]
+}

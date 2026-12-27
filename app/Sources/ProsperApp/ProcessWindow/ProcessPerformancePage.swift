@@ -1,0 +1,78 @@
+import StatsCore
+import SwiftUI
+
+/// #3128: what the pages with numbers show. Apart from the model, so that a reading draws only the page it is for.
+@MainActor
+final class ProcessDetailLive: ObservableObject {
+    @Published var performance = ProcessPerformance()
+    @Published var lines: [ProcessStatisticLine] = []
+}
+
+/// The three graphs of the Performance page.
+struct ProcessPerformance: Equatable {
+    var cpu = ProcessGraphData(title: "CPU", first: .init(name: "System", color: .cpuSystem), second: .init(name: "User", color: .cpuUser),
+                               unit: .percent, scale: .peak(floor: 1))
+    var memory = ProcessGraphData(title: "Memory", first: .init(name: "Memory", color: .memory), unit: .bytes, scale: .peak(floor: 1_048_576))
+    var disk = ProcessGraphData(title: "Disk", first: .init(name: "Read", color: .read), second: .init(name: "Write", color: .write),
+                                unit: .bytesPerSecond, scale: .peak(floor: 1_000_000))
+
+    var all: [ProcessGraphData] { [cpu, memory, disk] }
+
+    init() {}
+    /// `newest`: the number of the last sample.
+    init(_ samples: [ProcessSample], newest: Int, row: ProcessRow, ownUser: uid_t = ProcessCellContent.ownUser) {
+        cpu.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.cpuSystem, second: $0.cpuUser) }
+        memory.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.memory) }
+        disk.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.diskRead, second: $0.diskWrite) }
+        (cpu.newest, memory.newest, disk.newest) = (newest, newest, newest)
+        let peak = samples.reduce(Double(row.numbers?.peakMemory ?? 0)) { max($0, $1.memory ?? 0) }
+        if peak > 0 { memory.scale = .fixed(peak) }
+
+        guard let numbers = row.numbers else {
+            let who = row.user.map(ProcessText.shown) ?? "user \(row.userID)"
+            let why = row.userID == ownUser ? "Not told: macOS refuses" : "Not told: it belongs to \(who)"
+            (cpu.corner, memory.corner, disk.corner) = (why, why, why)
+            return
+        }
+        memory.corner = StatsFormat.bytes(Double(numbers.memory))
+        guard let rates = row.rates else {
+            (cpu.corner, disk.corner) = (ProcessColumnSpec.tooEarly, ProcessColumnSpec.tooEarly)
+            return
+        }
+        let percent = ProcessGraphUnit.percent, rate = ProcessGraphUnit.bytesPerSecond
+        cpu.corner = percent.text(rates.cpu)
+            + (rates.cpuSystem.map { "  (system \(percent.text($0)), user \(percent.text(max(rates.cpu - $0, 0))))" } ?? "")
+        disk.corner = "Read \(rate.text(rates.diskRead)),  write \(rate.text(rates.diskWritten))"
+    }
+}
+
+extension ProcessGraphData {
+    /// The value at the upper edge of a graph this wide.
+    func edge(width: CGFloat) -> String {
+        let most = min(max((width / ProcessGraphPlot.step).rounded(.up), 0), CGFloat(samples.count))
+        let peak = samples.suffix(Int(most)).reduce(0) { max($0, ProcessGraphPlot.value($1, isStacked: second != nil)?.total ?? 0) }
+        let top = ProcessGraphPlot.top(scale, peak: peak)
+        if case .percent = unit { return StatsFormat.percent(top) }
+        return unit.text(top)
+    }
+}
+
+/// Three boxes of one height that fill the page.
+struct ProcessPerformancePage: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var live: ProcessDetailLive
+
+    var body: some View {
+        let outside = sz(10), inside = sz(10)
+        GeometryReader { space in
+            VStack(spacing: sz(3)) {
+                ForEach(live.performance.all, id: \.title) { data in
+                    ProcessFramedGroup(title: data.title, trailing: data.edge(width: space.size.width - 2 * (outside + inside))) {
+                        ProcessGraph(data: data).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .padding(outside)
+        }
+    }
+}

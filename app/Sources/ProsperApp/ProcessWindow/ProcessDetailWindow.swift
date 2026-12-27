@@ -6,7 +6,7 @@ import SwiftUI
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general
+    case general, statistics, performance
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -14,6 +14,8 @@ enum ProcessPage: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .general: "General"
+        case .statistics: "Statistics"
+        case .performance: "Performance"
         }
     }
 
@@ -55,6 +57,12 @@ enum ProcessArgumentsState: Equatable {
 final class ProcessDetailModel: ObservableObject {
     let id: ProcessIdentity
     let actions: ProcessActions
+    /// #3128: for the pages with numbers.
+    let live = ProcessDetailLive()
+    /// #3128: how the list of the Statistics page looks; kept by whoever makes the model.
+    private(set) var layout: ProcessStatisticsLayout
+    private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
+    private(set) var statistics = ProcessStatistics()
     /// Published on a change of a text only, not at each reading.
     @Published private(set) var general: ProcessGeneralContent
     @Published private(set) var arguments = ProcessArgumentsState.hidden
@@ -85,7 +93,9 @@ final class ProcessDetailModel: ObservableObject {
     init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource,
          icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(),
          interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
-         page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in }, now: @escaping () -> Date = Date.init,
+         page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in },
+         history: ProcessHistory = ProcessHistory(), layout: ProcessStatisticsLayout = ProcessStatisticsLayout(),
+         keepLayout: @escaping (ProcessStatisticsLayout) -> Void = { _ in }, now: @escaping () -> Date = Date.init,
          pause: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
         id = row.id
@@ -93,6 +103,7 @@ final class ProcessDetailModel: ObservableObject {
         state = first
         general = ProcessGeneralContent(first, now: now())
         self.page = page
+        (self.history, self.layout, self.keepLayout) = (history, layout, keepLayout)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
@@ -116,6 +127,9 @@ final class ProcessDetailModel: ObservableObject {
         guard !isStarted else { return }
         isStarted = true
         askOnce()
+        // The reading it was opened from. It is in the history already.
+        count(state.row)
+        refreshPage()
         run()
     }
 
@@ -168,15 +182,64 @@ final class ProcessDetailModel: ObservableObject {
         guard isLive, !isCovered else { return }
         guard let row = reading.first(where: { $0.id == id }), row.state != .zombie else { return end() }
         show(row, parent: ProcessDetailSource.parent(of: row, in: reading), reading)
+        count(row)
+        refreshNumbers()
     }
 
     private func take(_ found: ProcessLook) {
         guard isLive else { return }
         switch found {
-        case .there(let row, let parent): show(row, parent: parent, [row] + [parent].compactMap { $0 })
+        case .there(let row, let parent):
+            show(row, parent: parent, [row] + [parent].compactMap { $0 })
+            guard !isFed() else { return }      // asked for by hand: the main window counts, and has the better rates
+            history.add(row, at: now(), longest: longest)
+            count(row)                          // the page is drawn after it, by the loop
         case .ended: end()
         case .failed: break             // the next one may tell
         }
+    }
+
+    // MARK: numbers (#3128)
+
+    private var longest: Double { ProcessHistory.longest(interval: interval()) }
+
+    /// A reading for the Statistics page, also while another page is on screen. What the main window does not read for all
+    /// programs is asked for this one alone.
+    private func count(_ row: ProcessRow) {
+        statistics.take(row)
+        guard case .notAsked = row.task else {
+            return statistics.take(ProcessCounts(task: row.task, files: row.openFiles), at: now(), longest: longest)
+        }
+        askCounts()
+    }
+
+    private func askCounts() {
+        let id = id, read = source.counts
+        Task { [weak self] in
+            let counts = await ProcessDetailWork.kernel { read(id) }
+            // Ended, closed or covered meanwhile: nothing more is counted.
+            guard let self, isLive, !isCovered, let counts else { return }
+            statistics.take(counts, at: now(), longest: longest)
+            refreshNumbers()
+        }
+    }
+
+    /// Only for the page on screen.
+    private func refreshNumbers() {
+        switch page {
+        case .general: break
+        case .statistics:
+            let lines = statistics.lines(history.newest(id))
+            if lines != live.lines { live.lines = lines }
+        case .performance:
+            let new = ProcessPerformance(history.newest(id), newest: history.taken(id), row: state.row)
+            if new != live.performance { live.performance = new }
+        }
+    }
+
+    func keep(_ new: ProcessStatisticsLayout) {
+        layout = new
+        keepLayout(new)
     }
 
     private func show(_ row: ProcessRow, parent: ProcessRow?, _ reading: [ProcessRow]) {
@@ -213,6 +276,7 @@ final class ProcessDetailModel: ObservableObject {
         guard new != page, !isStopped else { return }
         page = new
         keepPage(new)
+        if ended != nil { refreshNumbers() }        // the last values
         refreshPage()
     }
 
@@ -223,6 +287,7 @@ final class ProcessDetailModel: ObservableObject {
         case .general:
             draw()
             askFolder()
+        case .statistics, .performance: refreshNumbers()
         }
     }
 
@@ -327,7 +392,8 @@ final class ProcessDetailWindows {
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processDetailWindow")
     static let most = 20
     static let full = "\(most) windows are open for single programs. Close one first."
-    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 420 * scale, height: 420 * scale) }
+    /// The seven columns of the Statistics page, beside a permanent scroll bar.
+    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 664 * scale, height: 420 * scale) }
 
     private struct Entry {
         let window: ProcessDetailNSWindow, model: ProcessDetailModel
@@ -342,14 +408,20 @@ final class ProcessDetailWindows {
     func window(_ id: ProcessIdentity) -> NSWindow? { entries[id]?.window }
     func model(_ id: ProcessIdentity) -> ProcessDetailModel? { entries[id]?.model }
 
+    /// #3128: the past of all processes. The main window fills it; the windows here keep theirs in it when that one is closed.
+    let history = ProcessHistory()
     /// The main window reads all processes now.
     var isFed: () -> Bool = { false }
+    /// The main window is open, so the histories of all processes are kept.
+    var hasMain: () -> Bool = { false }
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
         ProcessDetailModel(row: row, reading: reading,
                            source: .live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) },
                            interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
-                           page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 })
+                           page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 },
+                           history: history, layout: Preferences.processInspectorStatistics,
+                           keepLayout: { Preferences.processInspectorStatistics = $0 })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -373,6 +445,7 @@ final class ProcessDetailWindows {
         }
         guard entries.count < Self.most else { return Self.full }
         let id = row.id, model = makeModel(row, reading), window = Self.build(model)
+        history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
@@ -400,11 +473,20 @@ final class ProcessDetailWindows {
         for observer in entry.observers { NotificationCenter.default.removeObserver(observer) }
         keepFrame(window)
         entry.model.stop()
+        history.release(id, isLast: !hasMain())
         DockPolicy.windowDidHide(window)
         DispatchQueue.main.async { window.contentViewController = nil }
     }
 
     private func closeAll() { for entry in Array(entries.values) { entry.window.close() } }
+
+    /// #3128: the past first, so that the windows show this reading too. Covered, the main window reads seldom and for
+    /// nobody; the single windows read for themselves then.
+    func take(_ reading: [ProcessRow], isCovered: Bool, interval: Duration) {
+        if isCovered { history.drop(allBut: reading) } else { history.take(reading, at: now(), longest: ProcessHistory.longest(interval: interval)) }
+        take(reading)
+    }
+    var now: () -> Date = Date.init
 
     /// A reading of the main window.
     func take(_ reading: [ProcessRow]) { for entry in entries.values { entry.model.take(reading) } }
@@ -421,7 +503,7 @@ final class ProcessDetailWindows {
         window.titlebarAppearsTransparent = true
         window.identifier = themedIdentifier
         let s = ThemeRuntime.scale
-        window.setContentSize(NSSize(width: 480 * s, height: 560 * s))
+        window.setContentSize(NSSize(width: 700 * s, height: 560 * s))
         window.contentMinSize = contentMinSize(scale: s)
         SettingsWindow.applyWindowOpacity(window)
         window.isReleasedWhenClosed = false
@@ -480,6 +562,8 @@ struct ProcessDetailPage: View {
     var body: some View {
         switch model.page {
         case .general: ProcessGeneralPage(model: model)
+        case .statistics: ProcessStatisticsPage(live: model.live, layout: model.layout, keep: model.keep)
+        case .performance: ProcessPerformancePage(live: model.live)
         }
     }
 }
