@@ -1,0 +1,169 @@
+import Foundation
+
+/// One start of one program. The system uses process numbers again, but never the same number with the same version.
+public struct TargetIdentity: Equatable, Sendable {
+    public let pid: pid_t
+    public let version: UInt32
+
+    public init(pid: pid_t, version: UInt32) {
+        self.pid = pid
+        self.version = version
+    }
+
+    public init(_ token: audit_token_t) {
+        self.init(pid: pid_t(bitPattern: token.val.5), version: token.val.7)
+    }
+}
+
+/// Why a port was not taken. It has been given back.
+public enum TargetRefusal: Error, Equatable, Sendable {
+    case gone
+    /// The port belongs to another program than the one the person picked.
+    case anotherProgram
+}
+
+/// The port of one program and what both kinds need of it. Owns one right to the port and gives it back when dropped;
+/// a call that runs keeps it until it returns.
+final class MachTask: Sendable {
+    let port: mach_port_t
+    let calls: MachCalls
+    private let identity: TargetIdentity
+
+    static func take(_ port: mach_port_t, expecting identity: TargetIdentity,
+                     calls: MachCalls) throws(TargetRefusal) -> MachTask {
+        // Asked of the port in hand, so the number cannot have gone to another program in between.
+        let found = calls.identity(port)
+        guard found == identity else {
+            MachCalls.giveBack(port)
+            throw found == nil ? .gone : .anotherProgram
+        }
+        return MachTask(port, identity, calls)
+    }
+
+    private init(_ port: mach_port_t, _ identity: TargetIdentity, _ calls: MachCalls) {
+        (self.port, self.identity, self.calls) = (port, identity, calls)
+    }
+
+    deinit { MachCalls.giveBack(port) }
+
+    /// Asked after a call failed: the kernel answers a call on an ended program as it answers a wrong address.
+    var isGone: Bool { calls.identity(port) != identity }
+
+    func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {
+        guard !buffer.isEmpty else { return 0 }
+        let (rc, count) = calls.read(port, address, buffer)
+        guard rc == KERN_SUCCESS else { throw isGone ? .targetGone : .unreadable }
+        return Int(min(count, UInt64(buffer.count)))
+    }
+
+    /// The entry at the address, or the next one above it, inside the shared libraries too.
+    func entry(at address: UInt64) -> (kern_return_t, MapEntry) {
+        var answer = calls.region(port, address, 0)
+        while answer.0 == KERN_SUCCESS, answer.1.isSubmap, answer.1.depth < Self.deepest {
+            answer = calls.region(port, address, answer.1.depth + 1)
+        }
+        return answer
+    }
+
+    /// Maps inside maps. The system uses one or two.
+    static let deepest: UInt32 = 8
+}
+
+/// Which regions a scan looks through. The default leaves out what a program does not change by itself.
+public struct RegionFilter: Equatable, Sendable {
+    public var writableOnly = true
+    /// Without memory shared with other programs.
+    public var privateOnly = true
+    /// The system's libraries, one copy for all programs: some gigabytes.
+    public var sharedCache = false
+
+    public init() {}
+
+    func takes(_ entry: MapEntry) -> Bool {
+        guard entry.protection & VM_PROT_READ != 0 else { return false }
+        if writableOnly, entry.protection & VM_PROT_WRITE == 0 { return false }
+        if privateOnly, [SM_SHARED, SM_TRUESHARED, SM_SHARED_ALIASED].contains(entry.share) { return false }
+        // Parts of the shared libraries that lie in the program's own map.
+        return sharedCache || ![VM_MEMORY_SHARED_PMAP, VM_MEMORY_UNSHARED_PMAP].contains(Int32(bitPattern: entry.tag))
+    }
+}
+
+public struct MachRegion: Equatable, Sendable {
+    public let memory: MemoryRegion
+    /// VM_PROT_READ, VM_PROT_WRITE and VM_PROT_EXECUTE.
+    public let protection: vm_prot_t
+    /// What the memory is for: a VM_MEMORY_ number, or the program's own.
+    public let tag: UInt32
+}
+
+public struct MachMap: Equatable, Sendable {
+    /// In order of address; none overlap.
+    public let regions: [MachRegion]
+    /// False when the walk ended early, at its limit or at an answer that led nowhere.
+    public let isWhole: Bool
+}
+
+/// #3052: a program that can only be read. It has no call that writes; a port that can only read is enough for it.
+///
+/// Safe from any thread. No call has a time limit, since Mach offers none: a read may wait for the disk when the memory
+/// is swapped out or backed by a file, and for the network when that file lies there.
+public final class MachReader: TargetMemory {
+    public let pageSize: Int
+    public let filter: RegionFilter
+    private let task: MachTask
+
+    /// Takes over one right to `port` and gives it back when refused or dropped. The caller opened the program.
+    public convenience init(port: mach_port_t, expecting identity: TargetIdentity,
+                            filter: RegionFilter = RegionFilter()) throws(TargetRefusal) {
+        try self.init(port: port, expecting: identity, filter: filter, calls: MachCalls())
+    }
+
+    init(port: mach_port_t, expecting identity: TargetIdentity, filter: RegionFilter = RegionFilter(),
+         calls: MachCalls) throws(TargetRefusal) {
+        let task = try MachTask.take(port, expecting: identity, calls: calls)
+        self.task = task
+        self.filter = filter
+        pageSize = calls.pageSize(port) ?? Int(getpagesize())
+    }
+
+    public func read(_ address: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws(ReadFault) -> Int {
+        try task.read(address, into: buffer)
+    }
+
+    public func regions() throws(ReadFault) -> [MemoryRegion] { try map().regions.map(\.memory) }
+
+    /// The regions the filter takes.
+    public func map() throws(ReadFault) -> MachMap { try map(steps: 1_000_000) }
+
+    /// Each step but those into an inner map goes on above the last one, so the walk ends and gives no address twice,
+    /// also while the program changes its map.
+    func map(steps: Int) throws(ReadFault) -> MachMap {
+        var found: [MachRegion] = []
+        var at: UInt64 = 0, depth: UInt32 = 0
+        for _ in 0..<steps {
+            let (rc, entry) = task.calls.region(task.port, at, depth)
+            guard rc == KERN_SUCCESS else {
+                if task.isGone { throw .targetGone }
+                // Nothing at this address or above it.
+                guard rc == KERN_INVALID_ADDRESS else { throw .unreadable }
+                return MachMap(regions: found, isWhole: true)
+            }
+            if entry.isSubmap, filter.sharedCache, entry.depth < MachTask.deepest {
+                depth = entry.depth + 1
+                continue
+            }
+            // The entry may have grown downwards since the last step.
+            let start = max(entry.start, at)
+            let (sum, over) = entry.start.addingReportingOverflow(entry.size)
+            let end = over ? .max : sum
+            guard end > start else { return MachMap(regions: found, isWhole: false) }
+            if !entry.isSubmap, filter.takes(entry) {
+                found.append(MachRegion(memory: MemoryRegion(start: start, size: end - start),
+                                        protection: entry.protection, tag: entry.tag))
+            }
+            if end == .max { return MachMap(regions: found, isWhole: true) }
+            at = end
+        }
+        return MachMap(regions: found, isWhole: false)
+    }
+}

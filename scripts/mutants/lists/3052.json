@@ -1,0 +1,31 @@
+{
+  "entry": 3052,
+  "filter": "ProcessMemoryMachTests|ProcessMemoryMachAnswerTests",
+  "mutants": [
+    {"name": "m1_the_token_is_not_compared", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "guard found == identity else {", "new": "guard found != nil else {",
+     "expect": "killed", "filter": "ProcessMemoryMachTests/testAPortOfAnotherProgramIsRefusedAndGivenBack", "note": "the port of any living program is taken; the row only opens, so no program is held"},
+    {"name": "m2_changed_meanwhile_does_not_let_go", "file": "app/Sources/ProcessMemoryCore/MachWriter.swift",
+     "old": "            defer { task.calls.letGo(hold) }\n            return writeHeld(bytes, address..<end, old)\n",
+     "new": "            let answer = writeHeld(bytes, address..<end, old)\n            if case .changed = answer { return answer }\n            task.calls.letGo(hold)\n            return answer\n",
+     "expect": "killed", "filter": "ProcessMemoryMachTests/testAValueChangedMeanwhileIsLeftAloneAndTheProgramRunsOn", "note": "the practice program stays held; PracticeRig.end lets go of every open hold and then ends it by its pid, and the hold ends with the test process in any case"},
+    {"name": "m3_a_short_read_counts_as_whole", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "return Int(min(count, UInt64(buffer.count)))", "new": "return buffer.count",
+     "expect": "killed", "filter": "ProcessMemoryMachAnswerTests/testAShortReadSaysHowMuchCame", "note": "no process"},
+    {"name": "m4_the_bytes_are_not_read_back", "file": "app/Sources/ProcessMemoryCore/MachWriter.swift",
+     "old": "guard let after = read(range) else {", "new": "guard let after = Optional(bytes) else {",
+     "expect": "killed", "filter": "ProcessMemoryMachAnswerTests/testWhatLiesThereAfterTheWriteIsWhatIsAnswered", "note": "no process"},
+    {"name": "m5_the_port_is_not_given_back", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "    deinit { MachCalls.giveBack(port) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryMachTests/testTwoHundredRoundsLeaveNoPortBehind", "note": "rights to the port of the practice program stay in the test process and end with it; nothing is held"},
+    {"name": "m6_gone_is_answered_as_unreadable", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "else { throw isGone ? .targetGone : .unreadable }", "new": "else { throw .unreadable }",
+     "expect": "killed", "filter": "ProcessMemoryMachAnswerTests/testAFailedCallIsGoneOnlyWhenTheProgramIs", "note": "no process"},
+    {"name": "m7_the_walk_goes_back", "file": "app/Sources/ProcessMemoryCore/MachTarget.swift",
+     "old": "let start = max(entry.start, at)", "new": "let start = entry.start",
+     "expect": "killed", "filter": "ProcessMemoryMachAnswerTests/testARegionThatGrowsDuringTheWalkIsNotGivenTwice", "note": "a region that grew downwards is given twice; no process"},
+    {"name": "m8_writes_do_not_wait_for_each_other", "file": "app/Sources/ProcessMemoryCore/MachWriter.swift",
+     "old": "        return lock.withLock {\n", "new": "        return NSLock().withLock {\n",
+     "expect": "killed", "filter": "ProcessMemoryMachTests/testASecondWriteWaitsForTheFirstAndSeesItsValue", "note": "the second write goes between the look and the write of the first; both let go, and PracticeRig.end ends the program by its pid"}
+  ]
+}

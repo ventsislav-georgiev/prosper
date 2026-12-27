@@ -9,10 +9,10 @@ final class MemoryPracticeTests: XCTestCase {
 
     // MARK: the child
 
-    private struct Trouble: Error, CustomStringConvertible { let description: String }
+    struct Trouble: Error, CustomStringConvertible { let description: String }
 
     /// One running practice program. Its pipes are its own: Foundation's Process passes no other file on to a child.
-    private final class Practice: @unchecked Sendable {   // used by one test, on its own thread
+    final class Practice: @unchecked Sendable {   // used by one test, on its own thread; ProcessMemoryMachTests too
         let process = Process()
         private let input = Pipe(), output = Pipe(), ended = DispatchSemaphore(value: 0)
         private var kept = Data()
@@ -342,19 +342,24 @@ final class MemoryPracticeTests: XCTestCase {
             throw Trouble(description: "no send right")
         }
         defer { mach_port_deallocate(mach_task_self_, gift) }
+        return try withThirdSlot(gift) { try body(gift) }
+    }
+
+    /// This port, or none, in the third registered slot of the test process while `body` runs; the slots are put back.
+    private func withThirdSlot<T>(_ port: mach_port_t, _ body: () throws -> T) throws -> T {
         var list: mach_port_array_t?
         var count: mach_msg_type_number_t = 0
         guard mach_ports_lookup(mach_task_self_, &list, &count) == KERN_SUCCESS, let found = list, count == 3 else { throw Trouble(description: "no slots") }
         var slots = [found[0], found[1], found[2]]
         vm_deallocate(mach_task_self_, vm_address_t(bitPattern: found), vm_size_t(3 * MemoryLayout<mach_port_t>.stride))
         let before = slots
-        slots[2] = gift
+        slots[2] = port
         guard mach_ports_register(mach_task_self_, &slots, 3) == KERN_SUCCESS else { throw Trouble(description: "not registered") }
         defer {
             var old = before
             mach_ports_register(mach_task_self_, &old, 3)
         }
-        return try body(gift)
+        return try body()
     }
 
     /// The task port a child sent to `gift`; nil when no message lies there after `milliseconds`.
@@ -398,8 +403,11 @@ final class MemoryPracticeTests: XCTestCase {
             XCTAssertTrue(child.ready.hasSuffix(" port kept"), child.ready)
             XCTAssertTrue(taken(from: gift, milliseconds: 200) == nil)
         }
-        let child = try start("--hand-port")   // no parent port in the third slot: never sent to launchd's in the first
-        XCTAssertTrue(child.ready.hasSuffix(" port not-taken"), child.ready)
-        XCTAssertEqual(try child.ask("say i8"), "ok i8 11")
+        // Emptied first: another test may have left a port in the third slot. Never sent to launchd's in the first.
+        try withThirdSlot(mach_port_t(MACH_PORT_NULL)) {
+            let child = try start("--hand-port")
+            XCTAssertTrue(child.ready.hasSuffix(" port not-taken"), child.ready)
+            XCTAssertEqual(try child.ask("say i8"), "ok i8 11")
+        }
     }
 }

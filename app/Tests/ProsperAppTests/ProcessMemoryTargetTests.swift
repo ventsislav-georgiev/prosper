@@ -1,7 +1,8 @@
 import Foundation
 import XCTest
 
-/// #3048: ProcessMemoryCore is pure (Foundation, no target of ours, no Mach call) and app-only.
+/// #3048: ProcessMemoryCore is app-only, needs Foundation alone and opens no program. Its Mach calls (#3052) lie in one
+/// file and work on a port that is handed in.
 final class ProcessMemoryTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -23,9 +24,19 @@ final class ProcessMemoryTargetTests: XCTestCase {
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)
-            for word in ["task_for_pid", "task_read_for_pid", "mach_vm_", "ptrace", "Process("] {
+            // #3052: nothing opens a program (each such call has "_for_pid" in its name, or walks the processor sets),
+            // starts one, changes a protection, or holds one in the way that outlives a crash of ours.
+            for word in ["_for_pid", "processor_set", "ptrace", "Process(", "posix_spawn", "mach_vm_protect", "task_suspend("] {
                 XCTAssertFalse(text.contains(word), "\(file.lastPathComponent): \(word)")
             }
+            if file.lastPathComponent != "MachCalls.swift" {
+                for word in ["mach_vm_", "task_suspend", "task_resume", "task_info(", "mach_port_deallocate"] {
+                    XCTAssertFalse(text.contains(word), "\(file.lastPathComponent): \(word)")
+                }
+            }
         }
+        let reader = try String(contentsOf: dir.appendingPathComponent("MachTarget.swift"), encoding: .utf8)
+        XCTAssertTrue(reader.contains("class MachReader"))
+        for word in ["func write", "calls.write", "calls.hold"] { XCTAssertFalse(reader.contains(word), "a reader: \(word)") }
     }
 }
