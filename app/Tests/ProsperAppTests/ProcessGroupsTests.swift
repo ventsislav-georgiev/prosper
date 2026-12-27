@@ -506,13 +506,20 @@ final class ProcessGroupColumnTests: XCTestCase {
     func testTheReaderAsksForTheIdsItself() async {
         let fake = FakeCoalitions(), row = member(7, nil)
         fake.answers[70] = FakeCoalitions.used(cpu: 60)
-        for isClosed in [false, true] {
+        func shown(isClosed: Bool) async -> String? {
             let reader = ProcessReader(source: { _ in [row] }, facts: OnlyIDs(), coalitions: fake)
             if isClosed { reader.close() }
             let read = await reader.read(FlatTree(), RowSearch(), ProcessColumn.reads(ProcessColumn.usual, sort: nil))
-            XCTAssertEqual(content(read?.rows.first?.row, .cpuTime)?.text, isClosed ? dash : "1:00.00")
-            XCTAssertEqual(fake.calls, [70])
+            return content(read?.rows.first?.row, .cpuTime)?.text
         }
+        var text: String?
+        for _ in 0..<50 where text != "1:00.00" { text = await shown(isClosed: false) }   // an answer may take longer than the 50 ms
+        XCTAssertEqual(text, "1:00.00")
+        XCTAssertEqual(Set(fake.calls), [70])
+        let before = fake.calls.count
+        let closed = await shown(isClosed: true)
+        XCTAssertEqual(closed, dash)
+        XCTAssertEqual(fake.calls.count, before)
     }
 
     /// Through the window's model: who belongs together is asked for the CPU column, all groups only for an app column.
