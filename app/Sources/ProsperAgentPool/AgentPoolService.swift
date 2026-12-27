@@ -579,11 +579,19 @@ package final class AgentPoolService: @unchecked Sendable {
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > head, size <= 16 << 20 else { return [] }
         var buf = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > head, size <= buf.count else { return [] }
+        return parseProcArgs(Array(buf.prefix(size)))
+    }
+
+    /// processArgv's parsing, on the bytes alone.
+    package static func parseProcArgs(_ buf: [UInt8]) -> [String] {
+        let head = MemoryLayout<Int32>.size, size = buf.count
+        guard size > head else { return [] }
         let argc = buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
         guard argc > 0, argc <= 4096 else { return [] }
         var i = head
         while i < size, buf[i] != 0 { i += 1 }   // the exec path
-        while i < size, buf[i] == 0 { i += 1 }   // its padding
+        // #3126: not past all zeros (a first argument may be empty); the aligned start, as ProcessArguments.parse.
+        i = head + (i - head + 8) / 8 * 8
         var args: [String] = []
         while args.count < Int(argc), i < size {
             let from = i

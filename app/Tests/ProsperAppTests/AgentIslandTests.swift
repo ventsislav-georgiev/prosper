@@ -243,7 +243,7 @@ final class AgentIslandTests: XCTestCase {
 
     func testProcArgsParsingAndOwnProcessInfo() {
         var buf: [UInt8] = withUnsafeBytes(of: Int32(3)) { Array($0) }
-        for (word, pad) in [("/opt/homebrew/bin/dch", 4), ("dch", 1), ("-E", 1), ("-n", 1), ("HOME=/Users/x", 1)] {
+        for (word, pad) in [("/opt/homebrew/bin/dch", 3), ("dch", 1), ("-E", 1), ("-n", 1), ("HOME=/Users/x", 1)] {
             buf += Array(word.utf8)
             buf += [UInt8](repeating: 0, count: pad)
         }
@@ -1817,11 +1817,22 @@ final class AgentIslandTests: XCTestCase {
         XCTAssertEqual(AgentIsland.parseProcArgs([3, 0, 0]), [], "shorter than the argc word")
         XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "")), [], "argc alone")
         XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "/opt/bin/dch")), [], "exec path with no terminator")
-        XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "/opt/bin/dch\0\0\0")), [], "padding, then nothing")
-        XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "/opt/bin/dch\0\0dch\0-n")), ["dch", "-n"],
+        XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "/opt/bin/dch\0\0\0\0")), [], "padding, then nothing")
+        XCTAssertEqual(AgentIsland.parseProcArgs(words(3, "/opt/bin/dch\0\0\0\0dch\0-n")), ["dch", "-n"],
                        "fewer args than argc, the last one unterminated")
-        XCTAssertEqual(AgentIsland.parseProcArgs(words(.max, "/x\0a\0")), ["a"], "a huge argc stops at the end")
-        XCTAssertEqual(AgentIsland.parseProcArgs(words(-1, "/x\0a\0")), [], "a negative argc is no argv")
+        XCTAssertEqual(AgentIsland.parseProcArgs(words(.max, "/x\0\0\0\0\0\0a\0")), ["a"], "a huge argc stops at the end")
+        XCTAssertEqual(AgentIsland.parseProcArgs(words(-1, "/x\0\0\0\0\0\0a\0")), [], "a negative argc is no argv")
+    }
+
+    /// #3126: the paths are 7, 8 and 9 bytes, on both sides of the multiple of 8 the arguments begin at.
+    func testParseProcArgsWithAnEmptyFirstArgumentTakesNoVariable() {
+        for path in ["/bin/ab", "/bin/abc", "/bin/abcd"] {
+            var buf: [UInt8] = withUnsafeBytes(of: Int32(2)) { Array($0) }
+            var padded = Array(path.utf8) + [0]
+            while padded.count % 8 != 0 { padded.append(0) }
+            buf += padded + Array("\0five\0SECRET=1\0".utf8)
+            XCTAssertEqual(AgentIsland.parseProcArgs(buf), ["", "five"], path)
+        }
     }
 
     func testShowSessionsPaneObservesTheIsolationPreferenceKey() {

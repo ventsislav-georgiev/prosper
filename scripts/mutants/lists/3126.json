@@ -1,0 +1,30 @@
+{
+ "entry": 3126,
+ "filter": "AgentIslandTests|AgentPoolTakeOverTests|CallerSessionTests",
+ "mutants": [
+  {
+   "name": "the-island-skips-all-zeros",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        i = 4 + (i - 4 + 8) / 8 * 8\n",
+   "new": "        while i < buf.count, buf[i] == 0 { i += 1 }\n",
+   "filter": "AgentIslandTests/testParseProcArgsWithAnEmptyFirstArgumentTakesNoVariable",
+   "expect": "killed"
+  },
+  {
+   "name": "the-pool-skips-all-zeros",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "        i = head + (i - head + 8) / 8 * 8\n",
+   "new": "        while i < size, buf[i] == 0 { i += 1 }\n",
+   "filter": "AgentPoolTakeOverTests/testProcArgsWithAnEmptyFirstArgumentTakeNoVariable",
+   "expect": "killed"
+  },
+  {
+   "name": "the-caller-skips-all-zeros",
+   "file": "app/Sources/ProsperControl/CallerSession.swift",
+   "old": "bytes[min(head + (path + 8) / 8 * 8, size)...]",
+   "new": "bytes[min(head + path, size)...].drop { $0 == 0 }",
+   "filter": "CallerSessionTests/testAnEmptyFirstArgumentTakesNoVariable",
+   "expect": "killed"
+  }
+ ]
+}

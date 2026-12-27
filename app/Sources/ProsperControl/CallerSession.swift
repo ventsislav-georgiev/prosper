@@ -254,8 +254,16 @@ extension CallerSession {
         guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > head, size <= 16 << 20 else { return nil }
         var bytes = [UInt8](repeating: 0, count: size)
         guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > head, size <= bytes.count else { return nil }
+        return firstArguments(in: Array(bytes.prefix(size)), most)
+    }
+
+    static func firstArguments(in bytes: [UInt8], _ most: Int) -> [String]? {
+        let head = MemoryLayout<Int32>.size, size = bytes.count
+        guard size > head else { return nil }
         let count = min(most, Int(bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }))
-        var rest = bytes[head..<size].drop { $0 != 0 }.drop { $0 == 0 }, all: [String] = []
+        // #3126: not past all zeros (a first argument may be empty); the aligned start, as ProcessArguments.parse.
+        let path = bytes[head...].prefix { $0 != 0 }.count
+        var rest = bytes[min(head + (path + 8) / 8 * 8, size)...], all: [String] = []
         while all.count < count, !rest.isEmpty {
             let one = rest.prefix { $0 != 0 }
             all.append(String(decoding: one, as: UTF8.self))

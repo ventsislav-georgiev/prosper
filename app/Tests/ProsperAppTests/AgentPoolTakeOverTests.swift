@@ -121,6 +121,30 @@ final class AgentPoolTakeOverTests: XCTestCase {
         XCTAssertEqual(AgentPoolService.processArgv(getpid()), CommandLine.arguments)
     }
 
+    /// #3126: the paths are 7, 8 and 9 bytes, on both sides of the multiple of 8 the arguments begin at.
+    func testProcArgsWithAnEmptyFirstArgumentTakeNoVariable() {
+        for path in ["/bin/ab", "/bin/abc", "/bin/abcd"] {
+            var buf: [UInt8] = withUnsafeBytes(of: Int32(2)) { Array($0) }
+            var padded = Array(path.utf8) + [0]
+            while padded.count % 8 != 0 { padded.append(0) }
+            buf += padded + Array("\0five\0SECRET=1\0".utf8)
+            XCTAssertEqual(AgentPoolService.parseProcArgs(buf), ["", "five"], path)
+        }
+    }
+
+    func testProcArgsOfShortBytesNeverTrap() {
+        func words(_ argc: Int32, _ rest: String) -> [UInt8] {
+            withUnsafeBytes(of: argc) { Array($0) } + Array(rest.utf8)
+        }
+        XCTAssertEqual(AgentPoolService.parseProcArgs([]), [], "zero length")
+        XCTAssertEqual(AgentPoolService.parseProcArgs([3, 0, 0]), [], "shorter than the argc word")
+        XCTAssertEqual(AgentPoolService.parseProcArgs(words(3, "")), [], "argc alone")
+        XCTAssertEqual(AgentPoolService.parseProcArgs(words(3, "/opt/bin/dch")), [], "path with no terminator")
+        XCTAssertEqual(AgentPoolService.parseProcArgs(words(3, "/x\0\0\0\0\0\0a\0b")), ["a", "b"], "the last one unterminated")
+        XCTAssertEqual(AgentPoolService.parseProcArgs(words(0, "/x\0\0\0\0\0\0a\0")), [], "no arguments")
+        XCTAssertEqual(AgentPoolService.parseProcArgs(words(4097, "/x\0\0\0\0\0\0a\0")), [], "past the cap")
+    }
+
     func testTakeOverNeverSignalsAHolderTheReprobeDidNotName() {
         let port = freePort()
         let rows: [(String, AgentPoolPortProbe.Result, AgentPoolService.TakeOver)] = [

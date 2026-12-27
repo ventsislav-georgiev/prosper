@@ -78,6 +78,22 @@ private let madeUpMaster = """
     """
 
 final class CallerSessionTests: XCTestCase {
+    /// #3126: the paths are 7, 8 and 9 bytes, on both sides of the multiple of 8 the arguments begin at.
+    func testAnEmptyFirstArgumentTakesNoVariable() {
+        func answer(_ path: String, _ rest: String, _ most: Int = .max) -> [String]? {
+            var padded = Array(path.utf8) + [0]
+            while padded.count % 8 != 0 { padded.append(0) }
+            return CallerSession.firstArguments(in: withUnsafeBytes(of: Int32(2)) { Array($0) } + padded + Array(rest.utf8), most)
+        }
+        for path in ["/bin/ab", "/bin/abc", "/bin/abcd"] {
+            XCTAssertEqual(answer(path, "\0five\0SECRET=1\0"), ["", "five"], path)
+            XCTAssertEqual(answer(path, "\0five\0SECRET=1\0", 1), [""], path)
+        }
+        XCTAssertEqual(answer("/x", ""), [], "cut after the path")
+        XCTAssertEqual(CallerSession.firstArguments(in: [2, 0, 0, 0, 47, 120], 5), [], "a path without its end")
+        XCTAssertNil(CallerSession.firstArguments(in: [2, 0, 0, 0], 5))
+    }
+
     // MARK: Processes that end meanwhile
 
     func testTheCallerEndsDuringTheWalk() {

@@ -1114,7 +1114,8 @@ extension AgentIsland {
         let argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
         var i = 4
         while i < buf.count, buf[i] != 0 { i += 1 }   // exec path
-        while i < buf.count, buf[i] == 0 { i += 1 }   // padding
+        // #3126: not past all zeros (a first argument may be empty); the aligned start, as ProcessArguments.parse.
+        i = 4 + (i - 4 + 8) / 8 * 8
         var out: [String] = []
         while out.count < argc, i < buf.count {
             let start = i
