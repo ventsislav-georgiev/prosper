@@ -16,7 +16,7 @@
      "old": "{ seconds == other.seconds && microseconds == other.microseconds }", "new": "{ seconds == other.seconds }",
      "expect": "killed", "filter": "CallerSessionTests/testAnotherProcessHasThePidOnTheNextRead", "note": "a reused pid leads into another session"},
     {"name": "m5_no_second_try", "file": "app/Sources/ProsperControl/CallerSession.swift",
-     "old": "for _ in 0..<2 {", "new": "for _ in 0..<1 {",
+     "old": "for _ in 0..<2 {\n            switch walk", "new": "for _ in 0..<1 {\n            switch walk",
      "expect": "killed", "filter": "CallerSessionTests/testAParentEndsDuringTheWalk", "note": "a shell that ends at the wrong moment has the command refused"},
     {"name": "m6_unreadable_is_passed_over", "file": "app/Sources/ProsperControl/CallerSession.swift",
      "old": "} else if entry.isOurs {", "new": "} else if entry.isOurs, false {",
