@@ -94,7 +94,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Carbon"),              // RegisterEventHotKey
                 .linkedFramework("ApplicationServices"), // Accessibility (window actions)
-                .linkedFramework("IOKit"),               // SecureInput's holder (IOHIDSystem)
+                .linkedFramework("IOKit"),               // IOHIDCheckAccess (ShortcutsAPI)
             ]
         ),
         .target(

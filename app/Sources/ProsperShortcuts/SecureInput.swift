@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import IOKit
 
 /// macOS Secure Event Input: engaged by password fields and password managers to
 /// block event taps and keylogging. While it is on, Prosper cannot observe
@@ -16,24 +15,19 @@ package enum SecureInput {
     }
 
     /// Localized name of the app holding Secure Input, when identifiable.
-    /// The owning pid is published by the WindowServer in the IOHIDSystem
-    /// registry entry (`HIDParameters.kCGSSessionSecureInputPID`).
+    /// macOS names the first holder only, however many there are, and goes on
+    /// naming it after it has quit; a pid that is no running app gives no name.
     package static func culpritName() -> String? {
-        guard let pid = culpritPID() else { return nil }
+        guard let pid = culpritPID(session: CGSessionCopyCurrentDictionary() as? [String: Any]) else { return nil }
         return NSRunningApplication(processIdentifier: pid)?.localizedName
     }
 
-    private static func culpritPID() -> pid_t? {
-        let service = IOServiceGetMatchingService(
-            kIOMainPortDefault, IOServiceMatching("IOHIDSystem")
-        )
-        guard service != 0 else { return nil }
-        defer { IOObjectRelease(service) }
-        guard let params = IORegistryEntryCreateCFProperty(
-            service, "HIDParameters" as CFString, kCFAllocatorDefault, 0
-        )?.takeRetainedValue() as? [String: Any],
-            let pid = params["kCGSSessionSecureInputPID"] as? Int
+    /// The holder's pid in the window server's session dictionary, which has the
+    /// key only while Secure Input is on. Nil for anything that cannot be a pid.
+    package static func culpritPID(session: [String: Any]?) -> pid_t? {
+        guard let raw = session?["kCGSSessionSecureInputPID"] as? Int,
+              let pid = pid_t(exactly: raw), pid > 0
         else { return nil }
-        return pid_t(pid)
+        return pid
     }
 }

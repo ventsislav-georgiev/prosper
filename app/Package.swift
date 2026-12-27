@@ -138,7 +138,7 @@ let package = Package(
         ),
         // #2683 (docs/prosper-as-library.md section 3 step 7): the Shortcuts component, an internal target (no product;
         // `package` access): GlobalHotKey, the KeyCombo model, the ShortcutRegistry, EventTap, the hyper key's pure
-        // layers and WindowManager. #2702: and SecureInput (the keyboard's secure-input state; IOKit names its holder).
+        // layers and WindowManager. #2702: and SecureInput (the keyboard's secure-input state and its holder).
         // The kernel and ProsperCore only: never SwiftUI or ProsperApp (ShortcutsTargetTests pins that).
         .target(
             name: "ProsperShortcuts",
@@ -146,7 +146,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("Carbon"),              // RegisterEventHotKey
                 .linkedFramework("ApplicationServices"), // Accessibility (window actions)
-                .linkedFramework("IOKit"),               // SecureInput's holder (IOHIDSystem)
+                .linkedFramework("IOKit"),               // IOHIDCheckAccess (ShortcutsAPI)
             ]
         ),
         // #2684 (docs/prosper-as-library.md section 3 step 10): the Ledger component, an internal target (no product;

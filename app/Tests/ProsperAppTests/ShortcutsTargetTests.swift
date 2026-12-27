@@ -247,4 +247,26 @@ final class ShortcutsTargetTests: XCTestCase {
         XCTAssertEqual(fired, ["translate", "runner"])
         XCTAssertEqual(registry.bindings.map(\.isDefaultRunner), [true, false])
     }
+
+    // MARK: Secure input's holder
+
+    /// #3115: the pid comes from the session dictionary. Made-up dictionaries only: no row turns secure input on or
+    /// reads the real one.
+    func testTheSecureInputHolderIsReadFromTheSessionDictionary() {
+        let key = "kCGSSessionSecureInputPID"
+        XCTAssertEqual(SecureInput.culpritPID(session: [key: NSNumber(value: 4321), "other": 7]), 4321)
+        XCTAssertEqual(SecureInput.culpritPID(session: [key: Int(pid_t.max)]), pid_t.max)
+    }
+
+    /// No dictionary, no key, or a value that cannot be a pid gives none (and never traps).
+    func testAnUnusableSecureInputHolderGivesNoPid() {
+        let key = "kCGSSessionSecureInputPID"
+        XCTAssertNil(SecureInput.culpritPID(session: nil), "no session")
+        XCTAssertNil(SecureInput.culpritPID(session: ["other": 4321]), "missing")
+        XCTAssertNil(SecureInput.culpritPID(session: [key: 0]), "zero")
+        XCTAssertNil(SecureInput.culpritPID(session: [key: -5]), "negative")
+        XCTAssertNil(SecureInput.culpritPID(session: [key: Int(pid_t.max) + 1]), "over pid_t")
+        XCTAssertNil(SecureInput.culpritPID(session: [key: NSNumber(value: UInt64.max)]), "over Int")
+        XCTAssertNil(SecureInput.culpritPID(session: [key: "4321"]), "a text")
+    }
 }

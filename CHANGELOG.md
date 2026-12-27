@@ -62,6 +62,8 @@ tag from the now-released section and put it on the new top draft.
   (right-click the header to add them). (#3088)
 - ccpool: the small helper that keeps the proxy port open during an update now checks at every request that it still
   talks to the same Prosper process, not only when Prosper connects. (#3069)
+- While another program has secure input on (for example a password field) and completions are paused, the menu bar now
+  names that program. (#3115)
 
 ## v2.212.0
 
