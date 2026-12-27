@@ -1,0 +1,30 @@
+{
+  "entry": 3085,
+  "filter": "ProgramVerdictTests|ProgramReaderTests",
+  "mutants": [
+    {"name": "m1_any_apple_certificate_is_a_maker", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "\"(\\($0) and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)\"", "new": "\"\\($0)\"",
+     "expect": "killed", "filter": "ProgramReaderTests/testAMakerIsATeamsCertificateOrTheAppStoresBothUnderApple", "note": "a changed copy signed for development has a maker"},
+    {"name": "m2_command_line_names_help_any_team", "file": "app/Sources/ProtectedPrograms/ProtectedTable.swift",
+     "old": "group == .agentMaker && agentCommandParts", "new": "agentCommandParts",
+     "expect": "killed", "filter": "ProgramVerdictTests/testTheCommandLinePartsOfTheAgentMakersAreAllowed", "note": "a password manager's part named codex is let through"},
+    {"name": "m3_a_setuid_file_runs_as_the_person", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "mode & S_ISUID != 0 ? owner : person", "new": "person",
+     "expect": "killed", "filter": "ProgramReaderTests/testTheUserAFileWouldRunAs", "note": "a file that would run as root is asked for"},
+    {"name": "m4_the_own_id_without_the_dot", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "if names.contains(where: { ProtectedTable.covers($0.lowercased(), part.identifier) }) {", "new": "if names.contains(where: { part.identifier.lowercased().hasPrefix($0.lowercased()) }) {",
+     "expect": "killed", "filter": "ProgramVerdictTests/testAPartWhoseIdOnlyBeginsLikeTheProgramsIsForeign", "note": "com.me.app refuses a foreign com.me.apple"},
+    {"name": "m5_the_clock_does_not_know_what_was_missing", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "        note(late)\n", "new": "",
+     "expect": "killed", "filter": "ProgramReaderTests/testAStepThatHangsBeforeTheSignatureAndDuringTheParts", "note": "a slow look is called unreadable"},
+    {"name": "m6_the_scans_own_end_is_unreadable", "file": "app/Sources/ProtectedPrograms/ProgramReader.swift",
+     "old": "        if DispatchTime.now() >= end { return late }\n", "new": "",
+     "expect": "killed", "filter": "ProgramReaderTests/testTheScansOwnEndSaysWhatTheClockSays", "note": "scan and clock give two reasons"},
+    {"name": "m7_a_development_builds_own_helper_counts", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "            if facts.signature == .development, team == facts.team { continue }\n", "new": "",
+     "expect": "killed", "filter": "ProgramVerdictTests/testADevelopmentSignatureIsNoMakerAndItsPartsCount", "note": "every development build with a helper is refused"},
+    {"name": "m8_the_bundle_id_alone_counts", "file": "app/Sources/ProtectedPrograms/ProgramVerdict.swift",
+     "old": "var names = [bundleID, identifier].compactMap { $0 }", "new": "var names = [bundleID ?? identifier].compactMap { $0 }",
+     "expect": "killed", "filter": "ProgramVerdictTests/testPartsUnderEitherNameGiveAChangedCopyAway", "note": "a changed copy under a new bundle id is asked for"}
+  ]
+}

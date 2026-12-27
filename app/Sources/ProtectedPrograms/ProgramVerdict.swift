@@ -3,10 +3,13 @@ import Foundation
 /// #3072: what is known of one program. ProgramReader collects it; a session's part comes from the caller.
 package struct ProgramFacts: Sendable, Equatable {
     package enum Signature: Sendable, Equatable {
-        /// Valid; with a `team` it is a maker's, chained to Apple. Without one: ad hoc or self-made.
+        /// Valid; with a `team` it is a maker's, by Developer ID or the App Store. Without one: ad hoc or self-made.
         case valid
+        /// Holds, by another certificate Apple gave to `team` (#3085: Apple Development, which any Apple account gets): the
+        /// person's own build most often, and no maker's.
+        case development
         case unsigned
-        /// There is a signature and it does not hold.
+        /// There is a signature and it does not hold, or it names a team that did not sign it.
         case invalid
         case unreadable
     }
@@ -47,7 +50,9 @@ package struct ProgramFacts: Sendable, Equatable {
     package var codeHash: Data?
     /// nil: could not be read, or not looked at because there is a maker.
     package var parts: [Part]?
-    /// Whether an installed program with the same bundle id has a maker's signature; nil: could not be found out.
+    /// The signature was read, but the time was up during the look at the parts (or at the installed copies).
+    package var tookTooLong = false
+    /// Whether an installed program under one of its `names` has a maker's signature; nil: could not be found out.
     package var makersCopyInstalled: Bool?
     /// The file was replaced while the program runs. Its signature is unreadable until it is started again, and the
     /// caller can say so.
@@ -55,6 +60,14 @@ package struct ProgramFacts: Sendable, Equatable {
 
     package init(ourTeam: String?, person: uid_t, session: Session) {
         (self.ourTeam, self.person, self.session) = (ourTeam, person, session)
+    }
+
+    /// What it calls itself: the bundle id, then the identifier in its signature when that is another. A changed copy may
+    /// have a new one and still the old other.
+    var names: [String] {
+        var names = [bundleID, identifier].compactMap { $0 }.filter { !$0.isEmpty }
+        if names.count == 2, names.first?.lowercased() == names.last?.lowercased() { names.removeLast() }
+        return names
     }
 
     /// The team that vouches for this program, for the question's text.
@@ -70,6 +83,8 @@ package enum ProgramVerdict: Sendable, Equatable {
         /// Changed from a maker's program.
         case changedCopy
         case unreadable
+        /// It has no maker, and its parts could not all be looked at in time.
+        case tookTooLong
     }
 
     package enum Line: Sendable, Equatable {
@@ -91,7 +106,7 @@ package enum ProgramVerdict: Sendable, Equatable {
         }
         // A team counts here even when the signature does not hold: it only says no.
         if let team = facts.team, let group = protectedGroup(team, facts) { return .never(.listed(group)) }
-        let names = [facts.bundleID, facts.identifier].compactMap { $0 }.filter { !$0.isEmpty }
+        let names = facts.names
         if let group = names.lazy.compactMap(ProtectedTable.group(id:)).first { return .never(.listed(group)) }
         if facts.isPlatform { return .never(.listed(.system)) }
         if !facts.entitlements.isEmpty { return .never(.listed(.security)) }
@@ -103,15 +118,16 @@ package enum ProgramVerdict: Sendable, Equatable {
         let commands: [Line] = names.contains(where: ProtectedTable.runsCommands(id:)) ? [.runsCommands] : []
         if facts.maker != nil { return .ask(lines: commands, ownBuildBox: false) }
 
-        guard let parts = facts.parts else { return .never(.unreadable) }
-        let own = names.first?.lowercased()
+        guard let parts = facts.parts else { return .never(facts.tookTooLong ? .tookTooLong : .unreadable) }
         for part in parts {
             guard let team = part.team, !team.isEmpty else { continue }
             // Parts of other makers are normal in an own build (engines, updaters).
-            if protectedGroup(team, facts) != nil { return .never(.changedCopy) }
-            if let own, part.identifier.lowercased().hasPrefix(own) { return .never(.changedCopy) }
+            if let group = protectedGroup(team, facts), !ProtectedTable.isCommandPart(part.identifier, of: group) { return .never(.changedCopy) }
+            // Parts by the program's own signer, as in every development build with a helper, are no sign of a change.
+            if facts.signature == .development, team == facts.team { continue }
+            if names.contains(where: { ProtectedTable.covers($0.lowercased(), part.identifier) }) { return .never(.changedCopy) }
         }
-        return .ask(lines: [.noMaker] + commands, ownBuildBox: own != nil && facts.makersCopyInstalled != false)
+        return .ask(lines: [.noMaker] + commands, ownBuildBox: !names.isEmpty && facts.makersCopyInstalled != false)
     }
 
     private static func protectedGroup(_ team: String, _ facts: ProgramFacts) -> ProtectedTable.Group? {

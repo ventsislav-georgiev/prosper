@@ -1,16 +1,22 @@
 import Foundation
 import Security
 
-/// #3072: collects ProgramFacts, read-only, on a queue of its own and within `limit`. What cannot be read in time or at
-/// all stays `.unreadable`, which ProgramVerdict never lets through.
+/// #3072: collects ProgramFacts, read-only, on a queue of its own and within `limit`. What cannot be read stays
+/// `.unreadable`, also a signature that takes longer; a longer look at the parts is `tookTooLong`. ProgramVerdict lets
+/// neither through.
 package struct ProgramReader: Sendable {
+    /// What the reader is about to open: the program's own signature, or one more file of its bundle.
+    enum Step { case signature, part }
     package var ourTeam: String?
     package var person: uid_t
     package var limit: TimeInterval
-    /// Where programs with this bundle id are installed (the app asks NSWorkspace). Called on the reader's queue.
+    /// Where programs with this bundle id are installed (the app asks NSWorkspace). Called on the reader's queue, for each
+    /// of the program's names.
     package var installed: @Sendable (_ bundleID: String) -> [URL]
+    /// For tests: called before each step, on the reader's queue.
+    var before: @Sendable (Step) -> Void = { _ in }
 
-    package init(ourTeam: String?, person: uid_t, limit: TimeInterval = 5, installed: @escaping @Sendable (String) -> [URL]) {
+    package init(ourTeam: String?, person: uid_t, limit: TimeInterval = 15, installed: @escaping @Sendable (String) -> [URL]) {
         (self.ourTeam, self.person, self.limit, self.installed) = (ourTeam, person, limit, installed)
     }
 
@@ -18,16 +24,17 @@ package struct ProgramReader: Sendable {
     package func facts(running token: Data, session: ProgramFacts.Session) async -> ProgramFacts {
         var empty = ProgramFacts(ourTeam: ourTeam, person: person, session: session)
         empty.user = Self.user(of: token, person: person)
-        return await answer(empty) { [empty] end in read(running: token, empty, until: end) }
+        return await answer(empty) { [empty] end, note in read(running: token, empty, until: end, note) }
     }
 
     /// A program on disk that `person` would start.
     package func facts(file: URL, session: ProgramFacts.Session) async -> ProgramFacts {
-        var empty = ProgramFacts(ourTeam: ourTeam, person: person, session: session)
-        empty.user = person
-        return await answer(empty) { [empty] end in
-            let (facts, main) = Self.read(file: file, empty)
-            return further(facts, main: main, until: end)
+        let empty = ProgramFacts(ourTeam: ourTeam, person: person, session: session)
+        return await answer(empty) { end, note in
+            let (known, main) = Self.read(file: file, empty)
+            var facts = known
+            facts.user = Self.user(ofFile: main, person: person)
+            return further(facts, main: main, until: end, note)
         }
     }
 
@@ -36,28 +43,37 @@ package struct ProgramReader: Sendable {
     private static let work = DispatchQueue(label: "eu.illegible.prosper.program-reader", attributes: .concurrent)
     private static let clock = DispatchQueue(label: "eu.illegible.prosper.program-reader-clock")
 
-    private func answer(_ late: ProgramFacts, _ read: @escaping @Sendable (DispatchTime) -> ProgramFacts) async -> ProgramFacts {
+    /// `read` notes what the clock shall answer with from then on, whatever hangs afterwards.
+    private func answer(_ late: ProgramFacts,
+                        _ read: @escaping @Sendable (DispatchTime, (ProgramFacts) -> Void) -> ProgramFacts) async -> ProgramFacts {
         let end = DispatchTime.now() + limit
         return await withCheckedContinuation { waiting in
-            let once = Once(waiting)
-            Self.work.async { once.give(read(end)) }
-            Self.clock.asyncAfter(deadline: end) { once.give(late) }
+            let once = Once(waiting, late: late)
+            Self.work.async {
+                before(.signature)
+                once.give(read(end, once.note))
+            }
+            Self.clock.asyncAfter(deadline: end) { once.give(nil) }
         }
     }
 
     /// The first answer counts; a later one is dropped.
-    private final class Once: @unchecked Sendable {   // `waiting` only under the lock
+    private final class Once: @unchecked Sendable {   // `waiting` and `late` only under the lock
         private let lock = NSLock()
         private var waiting: CheckedContinuation<ProgramFacts, Never>?
-        init(_ waiting: CheckedContinuation<ProgramFacts, Never>) { self.waiting = waiting }
-        func give(_ facts: ProgramFacts) {
-            lock.withLock { defer { waiting = nil }; return waiting }?.resume(returning: facts)
+        private var late: ProgramFacts
+        init(_ waiting: CheckedContinuation<ProgramFacts, Never>, late: ProgramFacts) { (self.waiting, self.late) = (waiting, late) }
+        func note(_ facts: ProgramFacts) { lock.withLock { late = facts } }
+        /// nil: the time is up.
+        func give(_ facts: ProgramFacts?) {
+            let (first, answer) = lock.withLock { defer { waiting = nil }; return (waiting, facts ?? late) }
+            first?.resume(returning: answer)
         }
     }
 
     // MARK: reading
 
-    private func read(running token: Data, _ empty: ProgramFacts, until end: DispatchTime) -> ProgramFacts {
+    private func read(running token: Data, _ empty: ProgramFacts, until end: DispatchTime, _ note: (ProgramFacts) -> Void) -> ProgramFacts {
         var facts = empty
         var found: SecCode?
         guard token.count == MemoryLayout<audit_token_t>.size,
@@ -72,10 +88,11 @@ package struct ProgramReader: Sendable {
         guard check == errSecCSStaticCodeChanged else {
             Self.take(info, view, into: &facts)
             facts.signature = Self.signature(check, team: facts.team) { SecCodeCheckValidity(code, [], $0) }
-            return further(facts, main: Self.mainProgram(info), until: end)
+            return further(facts, main: Self.mainProgram(info), until: end, note)
         }
-        // `info` tells of the new file. Of the running program the kernel still knows its identifier, but Security does not
-        // say who signed it, nor that nobody did (the status comes without CS_ADHOC): unreadable until it is started again.
+        // `info` tells of the new file, and Security does not say who signed the running one. The kernel does know (#3085):
+        // csops_audittoken, op 14 its team and op 17 the kind of its signature, not in the public SDK. We do not ask it:
+        // unreadable until it is started again. Should this have to become a question, that call is the way.
         facts.isReplaced = true
         facts.path = Self.path(view)
         facts.identifier = Self.kernelIdentifier(token)
@@ -97,13 +114,17 @@ package struct ProgramReader: Sendable {
         return (facts, mainProgram(info))
     }
 
-    /// What only a program without a maker is asked for: its parts, and whether the maker's own copy is installed.
-    private func further(_ known: ProgramFacts, main: String?, until end: DispatchTime) -> ProgramFacts {
+    /// What only a program without a maker is asked for: its parts, and whether the maker's own copy is installed. From `end`
+    /// on the clock answers with what is noted here, and so does this.
+    func further(_ known: ProgramFacts, main: String?, until end: DispatchTime, _ note: (ProgramFacts) -> Void) -> ProgramFacts {
         guard known.maker == nil, !known.isPlatform, known.signature != .unreadable, let path = known.path else { return known }
-        var facts = known
-        facts.parts = Self.parts(in: path, except: main, until: end)
-        if let id = known.bundleID ?? known.identifier, !id.isEmpty {
-            let copies = installed(id).map { Self.read(file: $0, ProgramFacts(ourTeam: nil, person: person, session: .none)).0 }
+        var facts = known, late = known
+        late.tookTooLong = true
+        note(late)
+        facts.parts = parts(in: path, except: main, until: end)
+        if DispatchTime.now() >= end { return late }
+        if !known.names.isEmpty {
+            let copies = known.names.flatMap(installed).map { Self.read(file: $0, ProgramFacts(ourTeam: nil, person: person, session: .none)).0 }
             facts.makersCopyInstalled = copies.contains { $0.maker != nil || $0.isPlatform } ? true
                 : copies.contains { $0.signature == .unreadable } ? nil : false
         }
@@ -126,9 +147,14 @@ package struct ProgramReader: Sendable {
         switch check {
         case errSecSuccess:
             guard let team, !team.isEmpty else { return .valid }
-            guard let requirement = makersRequirement(team) else { return .invalid }
-            return switch fits(requirement) {
-            case errSecSuccess: .valid
+            guard let maker = makersRequirement(team), let account = accountsRequirement(team) else { return .invalid }
+            switch fits(maker) {
+            case errSecSuccess: return .valid
+            case errSecCSReqFailed: break
+            default: return .unreadable
+            }
+            return switch fits(account) {
+            case errSecSuccess: .development
             case errSecCSReqFailed: .invalid   // it names a team that did not sign it
             default: .unreadable
             }
@@ -139,14 +165,21 @@ package struct ProgramReader: Sendable {
         }
     }
 
-    /// Signed by `team` with a certificate from Apple (the rule of PortKeeper.systemSignedLikeApp), or by the App Store,
-    /// for the Mac (6.1.9) or for iPhone and iPad (6.1.3): Apple signs those again, its certificate names no team, and the
-    /// team in the signature is then Apple's word.
+    /// Signed by `team` with its Developer ID (6.1.13), or by the App Store, for the Mac (6.1.9) or for iPhone and iPad
+    /// (6.1.3): Apple signs those again, its certificate names no team, and the team in the signature is then Apple's word.
+    /// Apple's other certificates do not count: any Apple account gets one for development.
     static func makersRequirement(_ team: String) -> SecRequirement? {
+        requirement(team) { "(\($0) and certificate leaf[field.1.2.840.113635.100.6.1.13] exists)"
+            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.3] exists" }
+    }
+
+    /// Signed by `team` with any certificate from Apple.
+    static func accountsRequirement(_ team: String) -> SecRequirement? { requirement(team) { $0 } }
+
+    private static func requirement(_ team: String, _ rule: (_ byTeam: String) -> String) -> SecRequirement? {
         guard !team.isEmpty, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
         var requirement: SecRequirement?
-        let text = "anchor apple generic and (certificate leaf[subject.OU] = \"\(team)\""
-            + " or certificate leaf[field.1.2.840.113635.100.6.1.9] exists or certificate leaf[field.1.2.840.113635.100.6.1.3] exists)"
+        let text = "anchor apple generic and (\(rule("certificate leaf[subject.OU] = \"\(team)\"")))"
         return SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess ? requirement : nil
     }
 
@@ -166,6 +199,16 @@ package struct ProgramReader: Sendable {
         }
         return effective == person ? real : effective
     }
+
+    /// The user a program on disk would run as; nil when its file cannot be asked.
+    static func user(ofFile path: String?, person: uid_t) -> uid_t? {
+        var file = stat()
+        guard let path, stat(path, &file) == 0 else { return nil }
+        return user(mode: file.st_mode, owner: file.st_uid, person: person)
+    }
+
+    /// With the setuid bit the owner, whoever starts it.
+    static func user(mode: mode_t, owner: uid_t, person: uid_t) -> uid_t { mode & S_ISUID != 0 ? owner : person }
 
     private static func kernelIdentifier(_ token: Data) -> String? {
         var value = audit_token_t()
@@ -209,7 +252,7 @@ package struct ProgramReader: Sendable {
 
     /// Every signed program and library in the bundle but its main program; nil when one cannot be read, or in time. Links are
     /// not followed.
-    private static func parts(in root: String, except main: String?, until end: DispatchTime) -> [ProgramFacts.Part]? {
+    private func parts(in root: String, except main: String?, until end: DispatchTime) -> [ProgramFacts.Part]? {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root, isDirectory: &isFolder) else { return nil }
         guard isFolder.boolValue else { return [] }
@@ -218,12 +261,14 @@ package struct ProgramReader: Sendable {
                                                          errorHandler: { _, _ in failed = true; return false }) else { return nil }
         var parts: [ProgramFacts.Part] = []
         for case let file as URL in files {
-            guard DispatchTime.now() < end, let isFile = try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile else { return nil }
+            guard DispatchTime.now() < end else { return nil }
+            before(.part)
+            guard let isFile = try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile else { return nil }
             guard isFile else { continue }
-            guard let isCode = isCode(file.path) else { return nil }
-            guard isCode, main == nil || realPath(file.path) != main else { continue }
+            guard let isCode = Self.isCode(file.path) else { return nil }
+            guard isCode, main == nil || Self.realPath(file.path) != main else { continue }
             var code: SecStaticCode?
-            guard SecStaticCodeCreateWithPath(file as CFURL, [], &code) == errSecSuccess, let code, let info = information(code) else { return nil }
+            guard SecStaticCodeCreateWithPath(file as CFURL, [], &code) == errSecSuccess, let code, let info = Self.information(code) else { return nil }
             guard let identifier = info[kSecCodeInfoIdentifier as String] as? String else { continue }   // unsigned
             parts.append(.init(identifier: identifier, team: info[kSecCodeInfoTeamIdentifier as String] as? String))
         }

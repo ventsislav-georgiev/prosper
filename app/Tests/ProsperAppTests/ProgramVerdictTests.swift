@@ -159,6 +159,80 @@ final class ProgramVerdictTests: XCTestCase {
         XCTAssertEqual(verdict(own { $0.bundleID = nil; $0.identifier = ""; $0.parts = [.init(identifier: "x", team: self.stranger)] }), noMaker)
     }
 
+    /// #3085: signed with an Apple Development certificate, which any Apple account gets.
+    func testADevelopmentSignatureIsNoMakerAndItsPartsCount() {
+        func build(_ parts: [ProgramFacts.Part]? = [], _ change: (inout ProgramFacts) -> Void = { _ in }) -> ProgramFacts {
+            own { $0.signature = .development; $0.team = "PERSON0001"; $0.parts = parts; change(&$0) }
+        }
+        XCTAssertTrue(build().maker == nil)
+        XCTAssertEqual(verdict(build()), noMaker)
+        XCTAssertEqual(verdict(build { $0.makersCopyInstalled = true }), boxed)
+        XCTAssertEqual(verdict(build(nil)), .never(.unreadable))
+        XCTAssertEqual(verdict(build([.init(identifier: "com.example.practice.helper", team: stranger)])), .never(.changedCopy))
+        XCTAssertEqual(verdict(build([.init(identifier: "org.example.other", team: passwordTeam)])), .never(.changedCopy))
+        // Its own helper, by the same certificate; a signature that does not hold has no such say.
+        let helper = ProgramFacts.Part(identifier: "com.example.practice.helper", team: "PERSON0001")
+        XCTAssertEqual(verdict(build([helper])), noMaker)
+        XCTAssertEqual(verdict(build([helper]) { $0.signature = .invalid }), .never(.changedCopy))
+        XCTAssertEqual(verdict(build { $0.team = passwordTeam }), .never(.listed(.passwords)))
+        XCTAssertEqual(verdict(build { $0.team = ours }), .never(.listed(.prosper)))
+    }
+
+    /// #3085: an own build may ship the claude and codex commands.
+    func testTheCommandLinePartsOfTheAgentMakersAreAllowed() {
+        let openAI = "2DC432GLL2"
+        func with(_ identifier: String, _ team: String, id: String = "com.example.practice") -> ProgramVerdict {
+            verdict(own { $0.bundleID = id; $0.parts = [.init(identifier: identifier, team: team)] })
+        }
+        XCTAssertEqual(ProtectedTable.agentCommandParts, ["codex", "codex-code-mode-host", "codex-exec-server", "com.anthropic.claude-code",
+                                                          "com.openai.codex.voice-host"])
+        XCTAssertEqual(ProtectedTable.agentCommandParts, ProtectedTable.agentCommandParts.sorted())
+        for name in ProtectedTable.agentCommandParts {
+            for team in [agentTeam, openAI] {
+                XCTAssertEqual(with(name, team), noMaker, name)
+                XCTAssertEqual(with(name, team, id: name), .never(.changedCopy), "covered by the program's own id: \(name)")
+                XCTAssertEqual(with(name + ".helper", team), .never(.changedCopy), "exactly these: \(name)")
+            }
+            XCTAssertEqual(with(name, passwordTeam), .never(.changedCopy), name)
+            XCTAssertEqual(with(name, ours), .never(.changedCopy), name)
+        }
+        XCTAssertEqual(with("com.anthropic.claudefordesktop.helper", agentTeam), .never(.changedCopy))
+        XCTAssertEqual(with("com.openai.codex", openAI), .never(.changedCopy))
+        // One allowed part does not excuse the next.
+        let both = own { $0.parts = [.init(identifier: "codex", team: openAI), .init(identifier: "com.openai.codex.framework", team: openAI)] }
+        XCTAssertEqual(verdict(both), .never(.changedCopy))
+    }
+
+    /// #3085: the program's own id, or that id and a dot.
+    func testAPartWhoseIdOnlyBeginsLikeTheProgramsIsForeign() {
+        func with(_ identifier: String) -> ProgramVerdict {
+            verdict(own { $0.bundleID = "com.me.App"; $0.parts = [.init(identifier: identifier, team: self.stranger)] })
+        }
+        XCTAssertEqual(with("com.me.apple"), noMaker)
+        XCTAssertEqual(with("com.me.app.helper"), .never(.changedCopy))
+        XCTAssertEqual(with("com.me.app"), .never(.changedCopy))
+    }
+
+    /// #3085: a changed copy with a new bundle id that kept its old signed identifier, and the other way round.
+    func testPartsUnderEitherNameGiveAChangedCopyAway() {
+        for (bundle, signed) in [("com.example.new", "com.example.old"), ("com.example.old", "com.example.new")] {
+            func with(_ identifier: String) -> ProgramVerdict {
+                verdict(own { $0.bundleID = bundle; $0.identifier = signed; $0.parts = [.init(identifier: identifier, team: self.stranger)] })
+            }
+            XCTAssertEqual(with("com.example.old.helper"), .never(.changedCopy))
+            XCTAssertEqual(with("com.example.new.helper"), .never(.changedCopy))
+            XCTAssertEqual(with("com.example.older"), noMaker)
+        }
+    }
+
+    /// #3085: only the parts were missing. What refuses without them does so with its own reason.
+    func testALookThatTookTooLongIsNeverWithItsOwnReason() {
+        let slow = own { $0.parts = nil; $0.tookTooLong = true }
+        XCTAssertEqual(verdict(slow), .never(.tookTooLong))
+        XCTAssertEqual(verdict(slow, [Data([1, 2, 3])]), .never(.changedCopy))
+        XCTAssertEqual(verdict(own { $0.parts = nil; $0.tookTooLong = true; $0.bundleID = "com.bitwarden.desktop" }), .never(.listed(.passwords)))
+    }
+
     /// Its own parts carry its team and begin with its id, as in every signed app.
     func testAProgramWithAMakerIsNeverAskedForItsParts() {
         XCTAssertEqual(verdict(signed { $0.parts = nil }), plain)

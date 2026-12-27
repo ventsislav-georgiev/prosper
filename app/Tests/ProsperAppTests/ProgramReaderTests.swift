@@ -188,6 +188,7 @@ final class ProgramReaderTests: XCTestCase {
         let unsigned = await reader().facts(file: bare, session: .none)
         XCTAssertEqual(unsigned.signature, .unsigned)
         XCTAssertEqual(unsigned.parts, [])
+        XCTAssertEqual(unsigned.user, getuid())
     }
 
     func testAPartThatCannotBeReadMakesThePartsUnreadable() async throws {
@@ -200,7 +201,76 @@ final class ProgramReaderTests: XCTestCase {
         XCTAssertEqual(ProgramVerdict.of(facts), .never(.unreadable))
     }
 
-    /// The host's lookup hangs: the answer still comes, unreadable, and the late one is dropped.
+    /// #3085: a step hangs: the answer still comes at the limit, and names what was missing by then.
+    func testAStepThatHangsBeforeTheSignatureAndDuringTheParts() async throws {
+        let folder = tempDir()
+        let plain = try makeApp(folder, id: "com.example.practice"), listed = try makeApp(folder, name: "Listed", id: "com.lastpass.lastpassmacdesktop")
+        for (app, step, expected) in [(plain, ProgramReader.Step.signature, ProgramVerdict.Reason.unreadable), (plain, .part, .tookTooLong),
+                                      (listed, .part, .listed(.passwords))] {
+            let go = DispatchSemaphore(value: 0), hangs = expectation(description: "the step was reached")
+            hangs.assertForOverFulfill = false
+            var slow = reader(limit: 3)
+            slow.before = {
+                guard $0 == step else { return }
+                hangs.fulfill()
+                _ = go.wait(timeout: .now() + 20)
+                go.signal()   // for the next file
+            }
+            let began = Date()
+            let facts = await slow.facts(file: app, session: .none)
+            XCTAssertLessThan(Date().timeIntervalSince(began), 15)
+            go.signal()
+            await fulfillment(of: [hangs], timeout: 5)
+            XCTAssertEqual(facts.signature, step == .signature ? .unreadable : .valid)
+            XCTAssertEqual(facts.tookTooLong, step == .part)
+            XCTAssertTrue(facts.parts == nil)
+            XCTAssertEqual(ProgramVerdict.of(facts), .never(expected), "\(facts)")
+        }
+    }
+
+    /// #3085: the scan that stops itself at the end says what the clock says, and opens nothing more; one that ends in time
+    /// or meets a file it cannot read does not blame the time.
+    func testTheScansOwnEndSaysWhatTheClockSays() throws {
+        let folder = tempDir()
+        let file = folder.appendingPathComponent("notes.txt")
+        try Data("a line of text\n".utf8).write(to: file)
+        var known = ProgramFacts(ourTeam: nil, person: getuid(), session: .none)
+        (known.signature, known.user, known.path) = (.unsigned, getuid(), folder.path)
+        let opened = Counter(), looked = Counter()
+        var scan = reader { _ in looked.add(); return [] }
+        scan.before = { _ in opened.add() }
+        known.identifier = "com.example.practice"
+
+        var noted: [ProgramFacts] = []
+        let stopped = scan.further(known, main: nil, until: .now()) { noted.append($0) }
+        XCTAssertEqual(noted, [stopped])
+        XCTAssertEqual(ProgramVerdict.of(stopped), .never(.tookTooLong))
+        XCTAssertEqual(opened.value, 0)
+        XCTAssertEqual(looked.value, 0)
+
+        let whole = scan.further(known, main: nil, until: .now() + 20) { _ in }
+        XCTAssertEqual(whole.parts, [])
+        XCTAssertFalse(whole.tookTooLong)
+        XCTAssertEqual(opened.value, 1)
+        XCTAssertEqual(looked.value, 1)
+
+        XCTAssertEqual(chmod(file.path, 0), 0)
+        defer { chmod(file.path, 0o644) }
+        XCTAssertEqual(ProgramVerdict.of(scan.further(known, main: nil, until: .now() + 20) { _ in }), .never(.unreadable))
+    }
+
+    private final class Counter: @unchecked Sendable {   // `count` only under the lock
+        private let lock = NSLock()
+        private var count = 0
+        func add() { lock.withLock { count += 1 } }
+        var value: Int { lock.withLock { count } }
+    }
+
+    func testTheTimeALookMayTake() {
+        XCTAssertEqual(ProgramReader(ourTeam: nil, person: 501) { _ in [] }.limit, 15)
+    }
+
+    /// The host's lookup hangs: the answer still comes, as one that took too long, and the late one is dropped.
     func testTheTimeLimit() async throws {
         let app = try makeApp(tempDir(), id: "com.example.practice")
         let go = DispatchSemaphore(value: 0), late = expectation(description: "the lookup went on")
@@ -213,7 +283,7 @@ final class ProgramReaderTests: XCTestCase {
         let began = Date()
         let facts = await slow.facts(file: app, session: .none)
         XCTAssertLessThan(Date().timeIntervalSince(began), 15)
-        XCTAssertEqual(ProgramVerdict.of(facts), .never(.unreadable))
+        XCTAssertEqual(ProgramVerdict.of(facts), .never(.tookTooLong))
         go.signal()
         await fulfillment(of: [late], timeout: 20)
     }
@@ -228,6 +298,37 @@ final class ProgramReaderTests: XCTestCase {
         let unknown = await reader { _ in [other, gone] }.facts(file: app, session: .none)
         XCTAssertTrue(unknown.makersCopyInstalled == nil)
         XCTAssertEqual(ProgramVerdict.of(unknown), .ask(lines: [.noMaker], ownBuildBox: true))
+    }
+
+    /// #3085: a new bundle id over the old signed identifier: `installed` is asked for both, and for one name once.
+    func testTheInstalledCopiesUnderBothNames() async throws {
+        let folder = tempDir()
+        let app = try makeApp(folder, id: "com.example.new")
+        let gone = folder.appendingPathComponent("Gone.app")   // cannot be read: the box, as a maker's copy would give it
+        for (identifier, asked, box) in [("com.example.old", 2, true), ("COM.example.New", 1, false)] {
+            try sign(app, as: identifier)
+            let calls = Counter()
+            let facts = await reader { id in
+                calls.add()
+                return id == "com.example.old" ? [gone] : []
+            }.facts(file: app, session: .none)
+            XCTAssertEqual(facts.bundleID, "com.example.new")
+            XCTAssertEqual(facts.identifier, identifier)
+            XCTAssertEqual(calls.value, asked, identifier)
+            XCTAssertEqual(ProgramVerdict.of(facts), .ask(lines: [.noMaker], ownBuildBox: box), identifier)
+        }
+    }
+
+    /// #3085: a file with the setuid bit runs as its owner.
+    func testTheUserAFileWouldRunAs() throws {
+        XCTAssertEqual(ProgramReader.user(mode: 0o100755, owner: 0, person: 501), 501)
+        XCTAssertEqual(ProgramReader.user(mode: 0o104755, owner: 0, person: 501), 0)
+        XCTAssertEqual(ProgramReader.user(mode: 0o104755, owner: 501, person: 501), 501)
+        XCTAssertEqual(ProgramReader.user(mode: 0o102755, owner: 0, person: 501), 501, "setgid gives no other user")
+        let folder = tempDir()
+        XCTAssertEqual(ProgramReader.user(ofFile: folder.path, person: 501), 501)
+        XCTAssertTrue(ProgramReader.user(ofFile: folder.path + "/none", person: 501) == nil)
+        XCTAssertTrue(ProgramReader.user(ofFile: nil, person: 501) == nil)
     }
 
     // MARK: the pieces a real maker's signature would be needed for
@@ -249,13 +350,35 @@ final class ProgramReaderTests: XCTestCase {
         XCTAssertEqual(meaning(errSecCSNoSuchCode, nil), .unreadable)
     }
 
+    /// #3085: a certificate from Apple with the team, without the Developer ID mark. The verdict by the parts stands in
+    /// ProgramVerdictTests.
+    func testADevelopmentCertificateIsNoMaker() throws {
+        func meaning(maker: OSStatus, account: OSStatus) -> ProgramFacts.Signature {
+            ProgramReader.signature(errSecSuccess, team: "ABCDE12345") { requirement in
+                var text: CFString?
+                SecRequirementCopyString(requirement, [], &text)
+                return (text as String? ?? "").contains("100.6.1.13]") ? maker : account
+            }
+        }
+        XCTAssertEqual(meaning(maker: errSecCSReqFailed, account: errSecSuccess), .development)
+        XCTAssertEqual(meaning(maker: errSecCSReqFailed, account: errSecCSReqFailed), .invalid)
+        XCTAssertEqual(meaning(maker: errSecCSReqFailed, account: errSecCSSignatureNotVerifiable), .unreadable)
+        XCTAssertEqual(meaning(maker: errSecCSSignatureNotVerifiable, account: errSecSuccess), .unreadable)
+        XCTAssertEqual(meaning(maker: errSecSuccess, account: errSecCSReqFailed), .valid, "the App Store's")
+        let account = try XCTUnwrap(ProgramReader.accountsRequirement("ABCDE12345"))
+        var text: CFString?
+        XCTAssertEqual(SecRequirementCopyString(account, [], &text), errSecSuccess)
+        XCTAssertEqual(text as String?, "anchor apple generic and certificate leaf[subject.OU] = ABCDE12345")
+    }
+
     /// By the text macOS gives back: it writes the brackets only where "or" stands under "and", so Apple's anchor holds for
-    /// both halves.
+    /// all three, and the Developer ID mark ("and" binds first) for the team's.
     func testAMakerIsATeamsCertificateOrTheAppStoresBothUnderApple() throws {
         let requirement = try XCTUnwrap(ProgramReader.makersRequirement("ABCDE12345"))
         var text: CFString?
         XCTAssertEqual(SecRequirementCopyString(requirement, [], &text), errSecSuccess)
         XCTAssertEqual(text as String?, "anchor apple generic and (certificate leaf[subject.OU] = ABCDE12345"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */"
             + " or certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */"
             + " or certificate leaf[field.1.2.840.113635.100.6.1.3] /* exists */)")
         for bad in ["", "A\" or anchor apple", "ABCDE 2345"] { XCTAssertTrue(ProgramReader.makersRequirement(bad) == nil, bad) }

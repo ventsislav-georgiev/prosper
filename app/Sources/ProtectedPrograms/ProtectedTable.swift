@@ -97,6 +97,7 @@ package enum ProtectedTable {
         Entry("io.ente.auth", .notKnown, .authenticator),   // the team makes Photos too
         Entry("io.trezor.trezorsuite", .notKnown, .wallet),
         Entry("maccatalyst.de.cooperrs.authenticator", .notKnown, .authenticator),   // OTP Auth
+        Entry("me.proton.authenticator", .notKnown, .authenticator),
         Entry("me.proton.pass", .notKnown, .passwords),   // the team makes Mail and Drive too
         Entry("org.bitcoin.bitcoin-qt", .notKnown, .wallet),
         Entry("org.bitcoinfoundation.bitcoin-qt", .notKnown, .wallet),
@@ -140,6 +141,21 @@ package enum ProtectedTable {
         "org.tabby",
     ]
 
+    /// #3085: the programs of the Claude and Codex command-line packages, exactly as their signatures name them. Own builds
+    /// ship them, so as a part they do not make a changed copy; a running one is protected by its own team. The Claude and
+    /// Codex apps have many other parts by these teams, and those still count.
+    static let agentCommandParts: [String] = [
+        "codex",
+        "codex-code-mode-host",
+        "codex-exec-server",
+        "com.anthropic.claude-code",
+        "com.openai.codex.voice-host",
+    ]
+
+    static func isCommandPart(_ identifier: String, of group: Group) -> Bool {
+        group == .agentMaker && agentCommandParts.contains(identifier)
+    }
+
     /// The ids AppProfile never completes in.
     package static let noCompletionIDs: Set<String> = Set(entries.filter(\.noCompletion).compactMap(\.id))
 
@@ -151,8 +167,8 @@ package enum ProtectedTable {
 
     static func runsCommands(id: String) -> Bool { commandPrograms.contains { covers($0, id) } }
 
-    /// The id itself and its helpers ("com.example.app.helper"), in any case of letters.
-    private static func covers(_ listed: String, _ id: String) -> Bool {
+    /// The id itself and its helpers ("com.example.app.helper"), in any case of letters; `listed` is in small ones.
+    static func covers(_ listed: String, _ id: String) -> Bool {
         let id = id.lowercased()
         return id == listed || id.hasPrefix(listed + ".")
     }
