@@ -169,7 +169,10 @@ final class ProcessMemoryMachTests: XCTestCase {
             XCTAssertEqual(writer.write([1], at: address), .gone)
         }
         // One right for the rig, one for the writer, and one more to hand in.
-        mach_port_mod_refs(mach_task_self_, rig.task, MACH_PORT_RIGHT_DEAD_NAME, 1)
+        // The program can be gone a moment before its port is a dead name.
+        let end = Date() + 10
+        while !PracticeRig.isDeadName(rig.task), Date() < end { usleep(1000) }
+        XCTAssertEqual(mach_port_mod_refs(mach_task_self_, rig.task, MACH_PORT_RIGHT_DEAD_NAME, 1), KERN_SUCCESS)
         XCTAssertEqual(PracticeRig.rights(rig.task), 3)
         XCTAssertThrowsError(try MachReader(port: rig.task, expecting: rig.identity)) {
             XCTAssertEqual($0 as? TargetRefusal, .gone)
