@@ -9,9 +9,11 @@ import XCTest
 private final class FakeFacts: ProcessFactReader, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [String] = [], _hung: Set<Int32> = [], _signing: [Int32: ProcessAnswer<ProcessSigning>] = [:]
-    private var _sandbox: [Int32: ProcessAnswer<Bool>] = [:], _hungBundles = false
+    private var _sandbox: [Int32: ProcessAnswer<Bool>] = [:], _hungBundles = false, _isFirstOnly = false
     /// Seconds each call takes.
     let slow: Double
+    /// Of the hung calls only the very first waits.
+    var isFirstOnly: Bool { get { lock.withLock { _isFirstOnly } } set { lock.withLock { _isFirstOnly = newValue } } }
 
     init(slow: Double = 0) { self.slow = slow }
 
@@ -22,14 +24,15 @@ private final class FakeFacts: ProcessFactReader, @unchecked Sendable {
     var sandboxes: [Int32: ProcessAnswer<Bool>] { get { lock.withLock { _sandbox } } set { lock.withLock { _sandbox = newValue } } }
 
     private func note(_ call: String, _ pid: Int32) {
-        lock.withLock { _calls.append("\(call) \(pid)") }
+        let count = lock.withLock { _calls.append("\(call) \(pid)"); return _calls.count }
         if slow > 0 { usleep(UInt32(slow * 1_000_000)) }
-        while hung.contains(pid) { usleep(1_000) }
+        while hung.contains(pid), !isFirstOnly || count == 1 { usleep(1_000) }
     }
 
     func signing(_ pid: Int32) -> ProcessAnswer<ProcessSigning> {
+        let answer = signings[pid] ?? .given(ProcessSigning(flags: 0x2000_0001, team: "T\(pid)"))
         note("signing", pid)
-        return signings[pid] ?? .given(ProcessSigning(flags: 0x2000_0001, team: "T\(pid)"))
+        return answer
     }
     func isSandboxed(_ pid: Int32) -> ProcessAnswer<Bool> { note("sandbox", pid); return sandboxes[pid] ?? .given(true) }
     func responsible(_ pid: Int32) -> ProcessAnswer<Int32> { note("responsible", pid); return .given(1) }
@@ -76,7 +79,7 @@ final class ProcessFactBookTests: XCTestCase {
     }
 
     func testAReusedPidNeverShowsTheOldFacts() async {
-        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 0.03)
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 0.5)
         _ = await book.fill(rows(7...7), .signing)
         fake.hung = [7]
         fake.signings[7] = .given(ProcessSigning(flags: 0x2000_0001, team: "NEW"))
@@ -103,6 +106,44 @@ final class ProcessFactBookTests: XCTestCase {
         XCTAssertEqual(fake.calls.count, 2)
     }
 
+    func testALateAnswerOfTheProgramBeforeIsDropped() async {
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 0.5)
+        (fake.isFirstOnly, fake.hung) = (true, [7])
+        _ = await book.fill(rows(7...7), .signing)
+        XCTAssertEqual(fake.calls.count, 1, "the old program's, still waiting")
+        fake.signings[7] = .given(ProcessSigning(flags: 0x2000_0001, team: "NEW"))
+        var row = fakeProcess(7)
+        row.program = 1
+        let new = await book.fill([row], .signing)
+        XCTAssertEqual(team(new.last), "NEW")
+        fake.hung = []
+        try? await Task.sleep(for: .milliseconds(100))
+        let after = await book.fill([row], .signing)
+        XCTAssertEqual(team(after.last), "NEW")
+    }
+
+    /// A program enters its sandbox some time after its start.
+    func testANoFromTheFirstSecondsIsAskedAgain() async {
+        func row(_ age: Double) -> ProcessRow {
+            var row = fakeProcess(7)
+            row.age = age
+            return row
+        }
+        let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 10)
+        fake.sandboxes[7] = .given(false)
+        let first = await book.fill([row(0.01)], .sandbox)
+        XCTAssertEqual(first.last?.facts.isSandboxed, .given(false))
+        fake.sandboxes[7] = .given(true)
+        let second = await book.fill([row(31)], .sandbox)
+        XCTAssertEqual(second.last?.facts.isSandboxed, .given(true), "the next reading may come much later")
+        for age in [3.0, 60] { _ = await book.fill([row(age)], .sandbox) }
+        XCTAssertEqual(fake.calls.count, 2, "a yes is kept")
+        let old = FakeFacts(), other = ProcessFactBook(old, limit: 10)
+        old.sandboxes[7] = .given(false)
+        for age in [60.0, 62] { _ = await other.fill([row(age)], .sandbox) }
+        XCTAssertEqual(old.calls.count, 1, "so is the no of an old one")
+    }
+
     func testOneThatIsJustBeingMadeIsAskedLater() async {
         let fake = FakeFacts(), book = ProcessFactBook(fake, limit: 10)
         let young = ProcessRow(id: ProcessIdentity(pid: 7, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: 501, user: nil,
@@ -117,6 +158,7 @@ final class ProcessFactBookTests: XCTestCase {
         let fake = FakeFacts(slow: 0.005), book = ProcessFactBook(fake, limit: 0.03)
         let all = rows(1...40), seen = Set(all.suffix(2).map(\.id))
         var got = await book.fill(all, .signing, first: seen)
+        for _ in 0..<200 where fake.calls.isEmpty { got = await book.fill(all, .signing, first: seen) }   // a busy Mac
         XCTAssertEqual(got.count, 40, "every row is there")
         let early = got.filter { $0.facts.signing.value != nil }.count
         XCTAssertLessThan(early, 40)

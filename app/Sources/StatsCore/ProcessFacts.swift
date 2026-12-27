@@ -238,6 +238,9 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
     private struct Entry {
         let program: Int
         var asked = ProcessReads()
+        /// Its sandbox was asked for in its first 10 s. A program enters it a moment after its start (a web page's after 20 ms),
+        /// so a No from then is asked again.
+        var isYoungNo = false
         var box = ProcessFactBox(ProcessFacts())
     }
     private struct Job {
@@ -296,7 +299,9 @@ public final class ProcessFactBook: @unchecked Sendable {       // everything mu
         for row in rows {
             let old = entries[row.id].flatMap { $0.program == row.program ? $0 : nil }
             guard old != nil || !wanted.isEmpty else { continue }
-            let entry = old ?? Entry(program: row.program)
+            var entry = old ?? Entry(program: row.program)
+            if entry.isYoungNo, entry.box.facts.isSandboxed == .given(false) { entry.asked.remove(.sandbox) }
+            if wanted.contains(.sandbox), !entry.asked.contains(.sandbox) { entry.isYoungNo = row.age.map { $0 < 10 } ?? false }
             next[row.id] = entry
             // One that is just being made still is its parent's copy.
             guard row.state != .starting, !entry.asked.isSuperset(of: wanted) else { continue }

@@ -65,6 +65,14 @@
    "new": "case 1: .given(true)",
    "filter": "ProcessFactBookTests/testOwnProcessAndAChildOnTheRealMac",
    "expect": "killed"
+  },
+  {
+   "name": "an-early-no-is-kept",
+   "file": "app/Sources/StatsCore/ProcessFacts.swift",
+   "old": "row.age.map { $0 < 10 }",
+   "new": "row.age.map { $0 < 0 }",
+   "filter": "ProcessFactBookTests/testANoFromTheFirstSecondsIsAskedAgain",
+   "expect": "killed"
   }
  ]
 }
