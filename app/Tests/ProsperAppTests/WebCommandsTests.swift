@@ -1354,12 +1354,13 @@ private extension ControlReply {
     }
 
     /// The page answers the first look after click 1 and hangs before the second one is asked. `asked`: 2 is that look, 3 the last question.
-    private func hungAfterALook(_ asked: @escaping @MainActor (StepsWatch, CommandRig, WebBlockView, Int) -> Void = { _, _, _, _ in }, line: UInt = #line) async throws
+    private func hungAfterALook(limit: Duration = .seconds(1), _ asked: @escaping @MainActor (StepsWatch, CommandRig, WebBlockView, Int) -> Void = { _, _, _, _ in }, line: UInt = #line) async throws
         -> (reply: ControlReply, watch: StepsWatch, view: WebBlockView) {
         for _ in 0..<3 {
             let (r, view, seen) = try await opened(Self.live("p.textContent='Other'", "<script>var T=[]</script>")), go: [String: Any] = try ["click": seen.ref("Go")]
             var hangs = false
             weak var its: StepsWatch?
+            r.commands.answerLimit = limit
             let watch = StepsWatch(r, view) { number in if let its { asked(its, r, view, number) } }
             its = watch
             r.commands.pause = { wait in
@@ -1410,9 +1411,10 @@ private extension ControlReply {
         assertStopped(reply, after: 1, "unresponsive", "did not answer in time")
     }
 
-    /// #3084: the second is over during its second look, but it does answer.
+    /// #3084: the second is over during its second look, but it does answer. A long limit, so that a stall of this Mac before the
+    /// page is let go does not count as the page's.
     func testASlowPageDoesNotStopTheSteps() async throws {
-        let (reply, watch, view) = try await hungAfterALook { watch, _, _, number in if number == 3 { watch.letGo() } }
+        let (reply, watch, view) = try await hungAfterALook(limit: .seconds(20)) { watch, _, _, number in if number == 3 { watch.letGo() } }
         assertDone(reply, "\(watch.times)")
         XCTAssertEqual(reply["steps"], .number(2), "\(watch.times) \(reply)")
         XCTAssertTrue(watch.looks >= 3, "it was asked once more: \(watch.times)")

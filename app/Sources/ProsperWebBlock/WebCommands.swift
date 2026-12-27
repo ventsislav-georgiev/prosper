@@ -54,6 +54,9 @@ extension WebBlockHost {
     var pause: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// The clock of web.steps' time limit.
     var clock: @MainActor () -> ContinuousClock.Instant = { .now }
+    /// #3084, web.steps: for a page that answered a look and not the next. A living one still works on that look: it takes about
+    /// as long as the one that was answered, under 1 s, and part of it is over.
+    var answerLimit: Duration = .seconds(1)
     /// #2957: the files of web.screenshot, and how it takes a picture.
     let pictures = WebPictures()
     var shoots: @MainActor (WebBlockView, ContinuousClock.Instant) async -> Result<WebRawPicture, WebReadFailure> = { await WebRawPicture.taken(of: $0, until: $1) }

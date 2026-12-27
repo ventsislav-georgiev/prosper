@@ -33,9 +33,6 @@ extension WebBlockCommands {
     /// The command line gives up after 70 s (ControlCLI.replyTimeout). A step that still runs after this is ended, which takes 5 s
     /// at most (WebReader.limit), and the last look 1 s.
     static let stepsLimit: Duration = .seconds(60)
-    /// #3084: for a page that answered a look and not the next. A living one still works on that look: it takes about as long as the
-    /// one that was answered, under 1 s, and part of it is over.
-    static let answerLimit: Duration = .seconds(1)
 
     func steps(_ registry: ControlRegistry, _ args: [String: ControlJSON]) async throws -> ControlJSON {
         let actions = try Self.actions(args), end = clock() + Self.stepsLimit
@@ -113,7 +110,7 @@ extension WebBlockCommands {
         case .newPage: throw other
         case .changes(_, _, isCut: true):
             // Whether it answers at all; what it says does not matter.
-            let answer = await page.reader.isOnToldPage(until: .now + Self.answerLimit)
+            let answer = await page.reader.isOnToldPage(until: .now + answerLimit)
             try checkSame()
             switch answer {
             case .success: break

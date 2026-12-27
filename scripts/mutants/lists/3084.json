@@ -6,7 +6,7 @@
      "old": "News.changes($0, isSettled: false, isCut: true)", "new": "News.changes($0, isSettled: false)",
      "expect": "killed", "filter": "WebCommandsTests/testAPageThatHangsAfterItAnsweredALookStopsTheSteps", "note": "the next step would be sent to a page that hangs"},
     {"name": "m2_a_cut_look_counts_as_a_page_that_hangs", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
-     "old": "let answer = await page.reader.isOnToldPage(until: .now + Self.answerLimit)", "new": "let answer = Result<Bool, WebReadFailure>.failure(.unresponsive)",
+     "old": "let answer = await page.reader.isOnToldPage(until: .now + answerLimit)", "new": "let answer = Result<Bool, WebReadFailure>.failure(.unresponsive)",
      "expect": "killed", "filter": "WebCommandsTests/testASlowPageDoesNotStopTheSteps", "note": "a slow page would stop the steps"},
     {"name": "m3_nothing_is_checked_after_the_last_question", "file": "app/Sources/ProsperWebBlock/WebSteps.swift",
      "old": "            try checkSame()\n            switch answer {", "new": "            switch answer {",
