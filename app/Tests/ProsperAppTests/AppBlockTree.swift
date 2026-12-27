@@ -59,7 +59,11 @@ final class MadeUpTree: AppTree, @unchecked Sendable {
     var now: ContinuousClock.Instant { lock.withLock { start + time } }
     func waits(_ duration: Duration) { lock.withLock { time += duration } }
 
+    /// All questions of every kind.
+    private(set) var questions = 0
+
     private func ask(_ element: Element) throws(AppAskFailure) -> MadeUpElement {
+        questions += 1
         queues.insert(String(cString: __dispatch_queue_get_label(nil)))
         wasOnMain = wasOnMain || Thread.isMainThread
         waits(element.made.failure == .unresponsive ? .seconds(1) : cost)
@@ -78,6 +82,7 @@ final class MadeUpTree: AppTree, @unchecked Sendable {
     }
     func value(of element: Element) throws(AppAskFailure) -> AppValue? {
         valuesOf.append(ObjectIdentifier(element.made))
+        kept.append(element.made)
         if let failure = element.made.valueFailure { throw failure }
         return try ask(element).value
     }
@@ -98,5 +103,7 @@ final class MadeUpTree: AppTree, @unchecked Sendable {
         change(&limits)
         return AppReader(self, isElectron: isElectron, limits: limits, now: { self.now }, pause: { self.waits($0) })
     }
+    /// Or a new element could get the address of one that was asked.
+    private var kept: [MadeUpElement] = []
     func wasValueAsked(_ element: MadeUpElement) -> Bool { valuesOf.contains(ObjectIdentifier(element)) }
 }

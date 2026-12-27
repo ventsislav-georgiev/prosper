@@ -26,6 +26,8 @@ package struct AppFacts: Equatable, Sendable {
 
     /// Its value is never asked for. What may be a password field counts as one.
     package var isSecret: Bool { !isKindKnown || role == Self.secret || subrole == Self.secret }
+    /// The program itself says that it is one.
+    var isSecure: Bool { role == Self.secret || subrole == Self.secret }
     package static let secret = "AXSecureTextField"
 }
 

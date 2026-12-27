@@ -87,12 +87,26 @@ package struct AppWindows: Codable, Equatable, Sendable {
 }
 
 /// The places that a picture of the window must cover. When one is unknown or not all of the window was read, there is no picture.
+/// Two looks for covers agree when these are equal (#3111): the window, its size, the places and the completeness, nothing else.
 package struct AppSecrets: Equatable, Sendable {
     package enum Place: Equatable, Sendable { case at(CGRect), unknown }
-    /// In points, from the upper left corner of the window; not rounded, so that no edge of a field is lost.
+    /// The number of the window in `windows`.
+    package var window = 0
+    /// nil when it cannot be told.
+    package var size: CGSize?
+    /// In points, from the upper left corner of the window; not rounded, so that no edge of a field is lost. From the top to the
+    /// bottom, so that the order in which the program lists them does not count.
     package var places: [Place] = []
     package var isComplete = true
     package var isEnough: Bool { isComplete && !places.contains(.unknown) }
+
+    mutating func sort() {
+        func key(_ place: Place) -> [CGFloat] {
+            guard case .at(let rect) = place else { return [.infinity] }
+            return [rect.minY, rect.minX, rect.height, rect.width]
+        }
+        places.sort { key($0).lexicographicallyPrecedes(key($1)) }
+    }
 }
 
 package enum AppReadFailure: Error, Equatable, Sendable {
@@ -175,6 +189,8 @@ enum AppRole {
 
     static let valued: Set = ["AXTextField", "AXTextArea", "AXComboBox", "AXPopUpButton", "AXSlider", "AXIncrementor", "AXCheckBox", "AXRadioButton",
                               "AXStaticText", "AXDateField", "AXTimeField", "AXProgressIndicator", "AXLevelIndicator", "AXDisclosureTriangle"]
+    /// What a person types free text into; a search field is an AXTextField. One of these can take the place of a password field.
+    static let typed: Set = ["AXTextField", "AXTextArea", "AXComboBox"]
     /// Only containers and pictures: told when they have a name or can be pressed.
     static let quiet: Set = ["AXGroup", "AXCell", "AXColumn", "AXImage", "AXWebArea"]
     /// Parts of a control or of the layout: never told, but looked into.

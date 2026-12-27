@@ -24,7 +24,7 @@
      "old": "guard room >= 0 else { break }", "new": "guard room >= Int.min else { break }",
      "expect": "killed", "filter": "AppBlockReaderTests/testTheAnswerIsValidJSONOfAtMost64KB", "note": "all 1,501 nodes"},
     {"name": "m8_any_program_is_woken", "file": "app/Sources/ProsperAppBlock/AppReader.swift",
-     "old": "if under == nil, isElectron, waking", "new": "if under == nil, waking",
+     "old": "if root == window, isElectron, waking", "new": "if root == window, waking",
      "expect": "killed", "filter": "AppBlockReaderTests/testOnlyANearlyEmptyElectronProgramIsWoken", "note": "made-up program only"}
   ]
 }

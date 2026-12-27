@@ -54,6 +54,9 @@ final class AppBlockReaderTests: XCTestCase {
         XCTAssertEqual(shown.left.stopped, "elements")
         XCTAssertTrue(shown.truncated)
         XCTAssertEqual(tree.asked, 5_001, "5,000 elements and once more the window for its place")
+        let covers = try await tree.reader().secrets()
+        XCTAssertTrue(covers.isEnough, "a look for covers goes further")
+        tree.window.lists[.children]? += (0..<15_000).map { _ in MadeUpElement("AXButton") }
         let secrets = try await tree.reader().secrets()
         XCTAssertFalse(secrets.isEnough, "the one left out may be a password field")
     }
@@ -202,7 +205,7 @@ final class AppBlockReaderTests: XCTestCase {
         bySubrole.letters = 7
         var deep = bySubrole
         for _ in 0..<50 { deep = MadeUpElement("AXGroup", nil, [deep]) }
-        let tree = MadeUpTree([deep, byRole, unsure, MadeUpElement("AXTextField", "Name", value: "Ada")]), reader = tree.reader()
+        let name = MadeUpElement("AXTextField", "Name", value: "Ada", box: CGRect(x: 110, y: 300, width: 30, height: 10)), tree = MadeUpTree([deep, byRole, unsure, name]), reader = tree.reader()
         let shown = try await reader.snapshot()
         _ = try await reader.snapshot(find: "hunter2")
         let last = try await reader.snapshot()
@@ -224,7 +227,7 @@ final class AppBlockReaderTests: XCTestCase {
         let known = MadeUpElement("AXTextField", subrole: "AXSecureTextField", box: CGRect(x: 110.5, y: 220, width: 80, height: 20))
         let tree = MadeUpTree([MadeUpElement("AXGroup", nil, [known])])
         let one = try await tree.reader().secrets()
-        XCTAssertEqual(one, AppSecrets(places: [.at(CGRect(x: 10.5, y: 20, width: 80, height: 20))], isComplete: true))
+        XCTAssertEqual(one, AppSecrets(window: 1, size: CGSize(width: 400, height: 300), places: [.at(CGRect(x: 10.5, y: 20, width: 80, height: 20))], isComplete: true))
         XCTAssertTrue(one.isEnough)
         tree.window.lists[.children]?.append(MadeUpElement("AXTextField", subrole: "AXSecureTextField", box: nil))
         let two = try await tree.reader().secrets()
@@ -273,12 +276,17 @@ final class AppBlockReaderTests: XCTestCase {
         button.facts.role = "AXLink"
         let changed = await failure { try await reader.locate(ref) }
         XCTAssertEqual(changed, .replaced)
-        button.facts = AppFacts(role: "AXButton", subrole: "AXSecureTextField")
-        let secret = await failure { try await reader.locate(ref) }
-        XCTAssertEqual(secret, .secret)
         button.failure = .gone
         let gone = await failure { try await reader.locate(ref) }
         XCTAssertEqual(gone?.code, "conflict")
+        button.failure = nil
+        button.facts = AppFacts(role: "AXButton", subrole: "AXSecureTextField")
+        let secret = await failure { try await reader.locate(ref) }
+        XCTAssertEqual(secret, .secret)
+        button.facts.subrole = nil
+        let asked = tree.questions, still = await failure { try await reader.locate(ref) }
+        XCTAssertEqual(still, .secret, "#3111: once it was one")
+        XCTAssertEqual(tree.questions, asked)
     }
 
     func testAnElementInASheetMayNameEither() async throws {

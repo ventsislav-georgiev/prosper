@@ -29,6 +29,10 @@ package actor AppReader<Tree: AppTree> {
     private var numbers: [Element: Int] = [:], lastNumber = 0
     /// Goes up when the refs are over: a snapshot from before gives none.
     private var life = 0
+    /// #3111: what was a password field in this block. Only `close` empties it.
+    private let memory = AppMemory<Element>()
+    /// Only how many, for the tests.
+    var remembered: Int { memory.count }
     /// The last snapshot, whose refs are good.
     package private(set) var last: AppRead<Element>?
 
@@ -60,11 +64,25 @@ package actor AppReader<Tree: AppTree> {
         try check()
         let present = Set(found.map(\.0)).union(all.elements)
         numbers = numbers.filter { present.contains($0.key) || $0.key == last?.window }
+        try dropGoneWindows(but: present)
         return AppWindows(windows: found.map { window, facts in
             let size = facts.box.flatMap { AppBox($0) }
             return AppWindow(window: number(of: window), role: facts.role == "AXSheet" ? "sheet" : facts.subrole?.hasSuffix("Dialog") == true ? "dialog" : "window",
                              title: AppText.field(facts.title) ?? "", width: size?.width, height: size?.height, focused: window == focused ? true : nil)
         }, more: more)
+    }
+
+    /// Their remembered fields go with them. One that is only not listed, as on another Space, still answers and keeps them.
+    private func dropGoneWindows(but present: Set<Element> = []) throws(AppReadFailure) {
+        let end = now() + limits.time
+        for home in memory.homes where !present.contains(home) && now() < end {
+            _ = try ask { () throws(AppAskFailure) -> AppFacts? in
+                do throws(AppAskFailure) { return try tree.facts(of: home) } catch {
+                    if error == .gone, tree.isRunning() { memory.drop(home) }
+                    throw error
+                }
+            }
+        }
     }
 
     private func number(of window: Element) -> Int {
@@ -102,21 +120,41 @@ package actor AppReader<Tree: AppTree> {
             (root, home) = (window, window)
         }
         let most = Swift.min(Swift.max(max, 1), 2_000), aim = AppWalk<Tree>.Aim.nodes(max: most, find: find)
-        var title = "", walk = try look(aim, root, home, window, &title)
-        if under == nil, isElectron, waking == .untried, walk.walked <= limits.few, walk.left.stopped == nil {
-            walk = try await wake(walk) { () throws(AppReadFailure) in try self.look(aim, root, home, window, &title) }
-        }
-        try check()
+        let walk = try await read(aim, root, home, window)
         guard life == self.life else { throw .ended }
-        return tell(walk, window, title, under: under == nil ? nil : root, find: find)
+        return tell(walk, window, walk.title, under: under == nil ? nil : root, find: find)
     }
 
-    private func look(_ aim: AppWalk<Tree>.Aim, _ root: Element, _ home: Element, _ window: Element, _ title: inout String) throws(AppReadFailure) -> AppWalk<Tree> {
-        guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { throw .noWindow }
-        title = AppText.field(facts.title) ?? ""
-        var walk = AppWalk(tree, limits, aim, frame: facts.box, now: now)
-        try walk.run(from: root, home: home)
+    /// The one way of every look: a nearly empty Electron program is woken first, by whichever look comes first.
+    private func read(_ aim: AppWalk<Tree>.Aim, _ root: Element, _ home: Element, _ window: Element) async throws(AppReadFailure) -> AppWalk<Tree> {
+        if memory.isFull { try dropGoneWindows() }
+        var walk = try look(aim, root, home, window)
+        if root == window, isElectron, waking == .untried, walk.walked <= limits.few, walk.left.stopped == nil {
+            walk = try await wake(walk) { () throws(AppReadFailure) in try self.look(aim, root, home, window) }
+        }
+        try check()
         return walk
+    }
+
+    /// Twice when only the end of the first told that a field from its beginning is or may be a password field (AppWalk.settle).
+    private func look(_ aim: AppWalk<Tree>.Aim, _ root: Element, _ home: Element, _ window: Element) throws(AppReadFailure) -> AppWalk<Tree> {
+        for _ in 0..<2 {
+            guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { throw .noWindow }
+            var walk = AppWalk(tree, limits, aim, window: window, frame: facts.box, memory: memory, now: now)
+            walk.title = AppText.field(facts.title) ?? ""
+            try walk.run(from: root, home: home)
+            // An Electron program that sleeps shows no field, which says nothing.
+            if isElectron, root == window, walk.walked <= limits.few { walk.secrets.isComplete = false }
+            var isCover = false
+            if case .secrets = aim { isCover = true }
+            // Places are counted from the windows, so these must stand where they stood. Nothing is asked when no place counts.
+            var moved: Set<Element> = []
+            for (home, box) in walk.frames where (isCover && home == window) || memory.guards(home) {
+                guard let now = try ask({ () throws(AppAskFailure) in try tree.facts(of: home) }), now.box == box else { moved.insert(home); continue }
+            }
+            if !walk.settle(moved: moved) { return walk }
+        }
+        throw .replaced
     }
 
     /// Cuts the nodes at the end so that the whole is at most `limits.bytes` as JSON, and gives the rest their refs.
@@ -150,9 +188,12 @@ package actor AppReader<Tree: AppTree> {
         guard let last, let parts = ref.wholeMatch(of: /s([0-9]{1,9}):e([0-9]{1,9})/), Int(parts.1) == last.number,
               let i = Int(parts.2), i > 0, i <= last.entries.count else { throw .stale }
         let entry = last.entries[i - 1]
-        if entry.isSecret { throw .secret }
+        if entry.isSecret || memory.holds(entry.element) { throw .secret }
         guard let facts = try ask({ () throws(AppAskFailure) in try tree.facts(of: entry.element) }) else { throw .replaced }
-        if facts.isSecret { throw .secret }
+        if facts.isSecret {
+            memory.found(entry.element, facts, in: entry.home, rect: nil, size: nil)   // the next look asks where it is
+            throw .secret
+        }
         guard facts.role == entry.role, try isIn(entry, last.window),
               let frame = try ask({ () throws(AppAskFailure) in try tree.facts(of: last.window) }) else { throw .replaced }
         var box: CGRect?
@@ -174,7 +215,8 @@ package actor AppReader<Tree: AppTree> {
         return false
     }
 
-    /// The refs so far are over, as when the person takes the block.
+    /// The refs so far are over, as when the person takes the block. What was a password field stays one: the person may be
+    /// the one who shows it.
     package func forget() {
         last = nil
         life += 1
@@ -184,16 +226,14 @@ package actor AppReader<Tree: AppTree> {
 
     /// All places in the window that a picture must cover, from a look of its own that asks no value of anything. The window's own
     /// place is read before and after: when it moved meanwhile, no place is certain.
-    package func secrets(window number: Int? = nil) throws(AppReadFailure) -> AppSecrets {
+    package func secrets(window number: Int? = nil) async throws(AppReadFailure) -> AppSecrets {
         try check()
         let window = try self.window(number)
-        guard let before = try ask({ () throws(AppAskFailure) in try tree.facts(of: window) }) else { throw .noWindow }
-        var walk = AppWalk(tree, limits, .secrets, frame: before.box, now: now)
-        try walk.run(from: window, home: window)
-        let after = try ask { () throws(AppAskFailure) in try tree.facts(of: window) }
-        try check()
+        let walk = try await read(.secrets, window, window, window)
         var out = walk.secrets
-        if after == nil || after?.box != before.box { out.isComplete = false }
+        out.window = self.number(of: window)
+        out.size = (walk.frames[window] ?? nil).flatMap { AppBox.isPlace($0) ? $0.size : nil }
+        out.sort()
         return out
     }
 
@@ -229,6 +269,7 @@ package actor AppReader<Tree: AppTree> {
         forget()
         isClosed = true
         numbers = [:]
+        memory.clear()
         guard waking == .set, tree.isRunning() else { return true }
         waking = .no
         return (try? tree.setManualAccessibility(false)) == true
