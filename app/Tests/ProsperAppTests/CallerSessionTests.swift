@@ -316,7 +316,7 @@ final class CallerSessionTests: XCTestCase {
             p.standardOutput = out
             try p.run()
             let data = await Task.detached { end.readDataToEndOfFile() }.value
-            p.waitUntilExit()
+            while p.isRunning { try await Task.sleep(for: .milliseconds(5)) }   // waitUntilExit after an await can stand still for good
             return try? JSONDecoder().decode(ControlReply.self, from: data)
         }
 
@@ -532,7 +532,7 @@ final class CallerMasterTests: XCTestCase {
         }
         try input.fileHandleForWriting.close()   // the shell reads its end, and the master ends with it
         await fulfillment(of: [told], timeout: 1)
-        p.waitUntilExit()
+        while p.isRunning { try await Task.sleep(for: .milliseconds(5)) }   // waitUntilExit after an await can stand still for good
         let late = expectation(description: "told of a master that is gone")
         let after = CallerSession.MasterWatch(master, on: queue) { late.fulfill() }
         await fulfillment(of: [late], timeout: 1)
