@@ -59,8 +59,7 @@ final class StageGuardTests: XCTestCase {
     func testTakenInTheMiddleOfAText() throws {
         let rig = try rig { $0.apps.pace = 1 }
         rig.runner.afterEvent { [weak rig] in if $0 == 5 { rig?.runner.change { $0.front = 100 } } }
-        guard case .partly(let count, .tookFront)? = rig.ask(2, .input(hand, text("abcdef"))) else { return XCTFail("not ended") }
-        XCTAssertTrue((2...3).contains(count), "found while the third key was down, or right after")
+        XCTAssertEqual(rig.ask(2, .input(hand, text("abcdef"))), .partly(3, .tookFront), "found while the third key was down, or right after")
         XCTAssertFalse(rig.news.contains(.tookFront(app, isPaused: false)), "the answer comes first")
         hearsTaken(rig, isPaused: false)
         XCTAssertEqual(rig.runner.events, strikes("abc"), "the key that was down came up")
@@ -77,6 +76,28 @@ final class StageGuardTests: XCTestCase {
         XCTAssertEqual(given(rig), ["front 90"])
         XCTAssertEqual(rig.ask(3, .input(hand, .click(a, clicks: 1))), .done(1))
         XCTAssertEqual(rig.runner.events.count { $0 == .active }, 2, "it is not the active one any more")
+    }
+
+    /// The watch ends the request while a key or the button is down: that one goes out whole, so it counts, and whoever sends
+    /// the rest does not send it twice.
+    func testAKeyOrAClickThatWasDownCounts() throws {
+        for (input, count) in [(text("abc"), 1), (.click(a, clicks: 1), 1), (.drag(from: a, to: b), 0)] as [(StageInput, UInt32)] {
+            let rig = try rig { $0.apps.pace = 1 }
+            rig.runner.afterEvent { [weak rig] _ in
+                if rig?.runner.events.last?.release != nil { rig?.runner.change { $0.front = 100 } }   // it is down
+            }
+            XCTAssertEqual(rig.ask(2, .input(hand, input)), .partly(count, .tookFront), "\(input)")
+            XCTAssertEqual(rig.runner.events.last?.isRelease, true)
+        }
+    }
+
+    /// The person went to another program since the start.
+    func testTheFrontGoesBackToWhereThePersonIsNow() throws {
+        let rig = try rig { $0.apps.guarding = 60 }
+        rig.runner.change { $0.processes[95] = 950; $0.front = 95 }
+        rig.runner.afterEvent { [weak rig] in if $0 == 1 { rig?.runner.change { $0.front = 100 } } }
+        guard case .partly(_, .tookFront)? = rig.ask(2, .input(hand, text("abc"))) else { return XCTFail("not ended") }
+        XCTAssertEqual(given(rig), ["front 95"])
     }
 
     /// The next event would come 5 s later.
@@ -284,6 +305,19 @@ final class StageGuardTests: XCTestCase {
         rig.runner.change { $0.front = 100 }
         hearsTaken(rig, isPaused: false)
         XCTAssertEqual(given(rig), ["front 90"], "not to the one the front was just taken from")
+    }
+
+    func testAPausedProgramThatThePersonUsesGetsTheFrontBack() throws {
+        let rig = try worked(), other = rig.open("Other", pid: 101)
+        XCTAssertEqual(rig.ask(2, .input(StageHand(app: other, window: 1010, rect: Rig.inside), text("b"))), .done(1))
+        for isPaused in [false, true] {
+            rig.runner.change { $0.front = 100 }
+            hearsTaken(rig, isPaused: isPaused)
+            looked(rig)
+        }
+        rig.runner.change { $0.front = 101 }
+        rig.heard("the other one") { $0 == .tookFront(other, isPaused: false) }
+        XCTAssertEqual(given(rig), ["front 90", "front 100"])
     }
 
     func testNobodyLooksWhenNothingIsGuarded() throws {

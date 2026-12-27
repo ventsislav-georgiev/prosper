@@ -283,7 +283,9 @@ final class StageApps: @unchecked Sendable {
     /// Ends what is being sent, if anything, and answers. `why` nil: all of it went out.
     private func stop(_ app: App, _ why: StageRefusal?) {
         guard case .working(let work) = app.job else { return }
-        _ = release(app, work)
+        // The key or click that was down has now gone out whole; a drag has not.
+        let up = work.held
+        if release(app, work) == nil, let up, !up.isDrag { work.count += 1 }
         app.job = .none
         if work.isSent { app.guardedUntil = now() + limits.after }
         if why == .inFront { app.active = nil }   // the person made another window or program the active one

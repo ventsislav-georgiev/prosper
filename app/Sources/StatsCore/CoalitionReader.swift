@@ -32,7 +32,7 @@ public struct LiveCoalitions: CoalitionReader {
         .map { unsafeBitCast($0, to: Call.self) }
 
     var call = live
-    var isAppleSilicon = ProcessSource.liveIsAppleSilicon
+    var countsEnergy = ProcessSource.liveCountsEnergy
 
     public init() {}
 
@@ -47,9 +47,9 @@ public struct LiveCoalitions: CoalitionReader {
             record.initialize(repeating: .max)
             guard let start = record.baseAddress, call(coalition, start, Self.room * MemoryLayout<UInt64>.stride) == 0 else { return .refused }
             func field(_ place: Int) -> UInt64? { record[place] == .max ? nil : record[place] }
-            // The energy is checked against rusage on Apple silicon only.
+            // The energy is checked against rusage on Apple silicon only; a virtual Mac writes 0.
             return .given(CoalitionUsage(cpuTicks: field(Field.cpu), diskRead: field(Field.read), diskWritten: field(Field.written),
-                                         energy: isAppleSilicon ? field(Field.energy) : nil, lived: field(Field.lived)))
+                                         energy: countsEnergy ? field(Field.energy) : nil, lived: field(Field.lived)))
         }
     }
 }
@@ -98,7 +98,8 @@ public final class ProcessGroup: Sendable, Equatable {
     public var cpuSeconds: Double? { usage.value?.cpuTicks.map { Double($0) * ProcSampler.machToNS / 1_000_000_000 } }
     /// Joules.
     public var energy: Double? { usage.value?.energy.map { Double($0) / 1_000_000_000 } }
-    /// Over the time the group has lived, which is longer than its member has when that one was started again.
+    /// Over the time the group has lived, which is longer than its member has when that one was started again. The time in
+    /// which the Mac slept is not in it, unlike in the age of a process with numbers of its own.
     public var cpuAverage: Double? {
         guard let cpuSeconds, let lived = usage.value?.lived, lived > 0 else { return nil }
         return cpuSeconds / (Double(lived) / 1_000_000_000)

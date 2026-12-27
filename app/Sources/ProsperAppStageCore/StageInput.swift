@@ -148,6 +148,7 @@ package enum StageEvent: Equatable, Sendable {
     var isRelease: Bool { switch self { case .mouse(.up, _, _, _), .lift: true; default: false } }
     /// The last event of a click, a drag, a key or a character, or the one of a scroll.
     var isWhole: Bool { if case .wheel = self { true } else { isRelease } }
+    var isDrag: Bool { if case .mouse(_, _, _, let isDrag) = self { isDrag } else { false } }
     var isRecord: Bool { self == .active || self == .focus }
     package var isPress: Bool { if case .press = self { true } else { false } }
 }

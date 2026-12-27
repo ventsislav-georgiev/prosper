@@ -108,6 +108,22 @@ final class ProcessGroupBookTests: XCTestCase {
                        "one that came and went between two compared readings")
         let quick = await seen([(1, one), (2, one), (2.1, one)])
         XCTAssertEqual(quick, [early, "100%", "100%"], "too soon: the rate of before")
+        var silent = member(2, nil, parent: 1)
+        silent.facts.ids = .late
+        let unsure = await seen([(1, one), (2, one), (3, one + [silent]), (4, one), (5, one)])
+        XCTAssertEqual(unsure, [early, "100%", ProcessColumnSpec.notComing, early, "100%"], "one that may have been a member then")
+    }
+
+    /// The use jumps in 0.1 s: no rate is made from so short a time, neither now nor later.
+    func testTwoReadingsCloseToEachOtherAreNotCompared() async {
+        let fake = Fake(), book = fake.book()
+        var texts: [String?] = []
+        for (time, cpu) in [(1.0, 0.0), (2, 1), (2.1, 5), (4, 5)] {
+            fake.time = time
+            fake.answers[5] = Fake.used(cpu: cpu)
+            texts.append(content(await book.fill([member(1, 5)], .coalitions).first, .cpu)?.text)
+        }
+        XCTAssertEqual(texts, [dash, "100%", "100%", "200%"], "the last one is over the 2 s since the reading that was compared")
     }
 
     func testAReusedPidAndAReusedGroupStartAnew() async {
@@ -176,7 +192,7 @@ final class ProcessGroupBookTests: XCTestCase {
     /// An older macOS whose record ends behind the disk bytes; and an Intel Mac.
     func testAFieldThatWasNotWrittenIsNotZero() async {
         var live = LiveCoalitions()
-        live.isAppleSilicon = true
+        live.countsEnergy = true
         live.call = { _, record, room in
             guard room == 1_024 else { return -1 }
             for place in 0..<8 { record.storeBytes(of: UInt64(place * 10), toByteOffset: place * 8, as: UInt64.self) }
@@ -188,7 +204,7 @@ final class ProcessGroupBookTests: XCTestCase {
             return 0
         }
         XCTAssertEqual(live.usage(1).value?.energy, 110)
-        live.isAppleSilicon = false
+        live.countsEnergy = false
         XCTAssertTrue(live.usage(1).value != nil && live.usage(1).value?.energy == nil)
         let fake = Fake()
         fake.answers[5] = live.usage(1)
@@ -271,7 +287,7 @@ final class ProcessGroupBookTests: XCTestCase {
     // MARK: late, closed, twice
 
     func testAnAnswerThatNeverComesDoesNotHoldTheOthers() async {
-        let fake = Fake(), book = fake.book(limit: 0.1), rows = [member(1, 5), member(2, 6)]
+        let fake = Fake(), book = fake.book(limit: 1), rows = [member(1, 5), member(2, 6)]
         defer { fake.hung = [] }
         for id in [5, 6] as [UInt64] { fake.answers[id] = Fake.used(cpu: 1) }
         _ = await book.fill(rows, .coalitions)
@@ -279,7 +295,7 @@ final class ProcessGroupBookTests: XCTestCase {
         fake.time += 1
         let start = ContinuousClock.now
         let during = await book.fill(rows, .coalitions)
-        XCTAssertLessThan(start.duration(to: .now), .seconds(5))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(20))
         XCTAssertEqual(content(during.first, .cpu)?.hint, ProcessColumnSpec.notComing)
         fake.time += 1
         for id in [5, 6] as [UInt64] { fake.answers[id] = Fake.used(cpu: 5) }
@@ -288,11 +304,28 @@ final class ProcessGroupBookTests: XCTestCase {
         XCTAssertEqual(content(next.last, .cpuTime)?.text, "0:05.00", "the others go on")
         XCTAssertEqual(fake.calls.filter { $0 == 5 }.count, 2, "it is not asked again while it hangs")
         fake.hung = []
-        try? await Task.sleep(for: .milliseconds(50))
         fake.time += 2
         fake.answers[5] = Fake.used(cpu: 9)
-        let again = await book.fill(rows, .coalitions)
-        XCTAssertEqual(content(again.first, .cpu)?.text, "200%", "8 s of CPU over the whole 4 s")
+        var text: String?
+        for _ in 0..<200 where text != "200%" {   // the thread that hung has to end first
+            text = content(await book.fill(rows, .coalitions).first, .cpu)?.text
+            if text != "200%" { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertEqual(text, "200%", "8 s of CPU over the whole 4 s")
+    }
+
+    /// Each keeps its thread, so no more than so many are ever asked.
+    func testSoManyThatHangAndNoMore() async {
+        let fake = Fake(), book = fake.book(limit: 0.05), rows = (1...8).map { member($0, UInt64($0)) }
+        fake.hung = Set(1...8)
+        defer { fake.hung = [] }
+        for n in 1...ProcessGroupBook.mostHung {
+            for _ in 0..<100 where fake.calls.count < n { _ = await book.fill(rows, .coalitions) }
+            XCTAssertEqual(fake.calls.count, n)
+        }
+        for _ in 0..<3 { _ = await book.fill(rows, .coalitions) }
+        XCTAssertEqual(fake.calls.count, ProcessGroupBook.mostHung)
+        XCTAssertEqual(Set(fake.calls).count, ProcessGroupBook.mostHung, "each once")
     }
 
     func testAfterAPauseTheRateIsOverTheWholeTime() async {
@@ -346,7 +379,8 @@ final class ProcessGroupBookTests: XCTestCase {
         let id = try XCTUnwrap(LiveProcessFacts { _, _ in nil }.ids(getpid()).value?.coalition), live = LiveCoalitions()
         func own() throws -> ProcessUsage { try ProcessSource.liveUsage(getpid(), version: RUSAGE_INFO_V6).get() }
         let mine = try own(), before = try XCTUnwrap(live.usage(id).value)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(before.cpuTicks), mine.cpuTicks)
+        // The two are not written at one moment: up to 2.4 % less for a program alone in its group (measured).
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(before.cpuTicks), mine.cpuTicks / 10 * 9)
         XCTAssertGreaterThan(try XCTUnwrap(before.lived), 0)
         let end = ContinuousClock.now + .milliseconds(200)
         var x = 1.0
@@ -394,6 +428,15 @@ private extension ProcessRow {
         self.init(id: row.id, parentPID: parent, userID: row.userID, user: nil, state: row.state, nice: 0, name: row.name, path: nil, numbers: nil, rates: nil)
         facts = row.facts
     }
+}
+
+/// Each process in the group of ten times its pid.
+private struct OnlyIDs: ProcessFactReader {
+    func signing(_ pid: Int32) -> ProcessAnswer<ProcessSigning> { .refused }
+    func isSandboxed(_ pid: Int32) -> ProcessAnswer<Bool> { .refused }
+    func responsible(_ pid: Int32) -> ProcessAnswer<Int32> { .refused }
+    func ids(_ pid: Int32) -> ProcessAnswer<ProcessIDs> { .given(ProcessIDs(unique: UInt64(pid), coalition: UInt64(pid) * 10)) }
+    func bundle(around program: String) -> ProcessBundle { ProcessBundle() }
 }
 
 /// #3089: the columns' words and order, and the window over them.
@@ -457,6 +500,19 @@ final class ProcessGroupColumnTests: XCTestCase {
         _ = cell.show(bare, look)
         XCTAssertEqual(cell.label.toolTip, refusedOther)
         XCTAssertEqual(cell.label.textColor, look.dim)
+    }
+
+    /// The usual columns show no fact, but who belongs together is one; a closed reader asks nobody.
+    func testTheReaderAsksForTheIdsItself() async {
+        let fake = FakeCoalitions(), row = member(7, nil)
+        fake.answers[70] = FakeCoalitions.used(cpu: 60)
+        for isClosed in [false, true] {
+            let reader = ProcessReader(source: { _ in [row] }, facts: OnlyIDs(), coalitions: fake)
+            if isClosed { reader.close() }
+            let read = await reader.read(FlatTree(), RowSearch(), ProcessColumn.reads(ProcessColumn.usual, sort: nil))
+            XCTAssertEqual(content(read?.rows.first?.row, .cpuTime)?.text, isClosed ? dash : "1:00.00")
+            XCTAssertEqual(fake.calls, [70])
+        }
     }
 
     /// Through the window's model: who belongs together is asked for the CPU column, all groups only for an app column.

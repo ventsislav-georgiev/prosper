@@ -18,10 +18,13 @@
      "old": "                if $0.isPaused { return say(.answer(number, .refused(.paused))) }\n", "new": "",
      "expect": "killed", "filter": "StageGuardTests/testTwiceInTenSecondsPauses", "note": "made-up runner"},
     {"name": "m6_the_button_stays_down", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
-     "old": "        _ = release(app, work)\n        app.job = .none\n", "new": "        app.job = .none\n",
+     "old": "if release(app, work) == nil, let up, !up.isDrag { work.count += 1 }", "new": "if let up, !up.isDrag { work.count += 1 }",
      "expect": "killed", "filter": "StageGuardTests/testTakenInTheMiddleOfADragLetsTheButtonGo", "note": "the made-up runner writes the events down, none is sent"},
     {"name": "m7_guarded_after_bring_home", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
      "old": "        guard case .stage = app.goal else { return false }\n", "new": "",
-     "expect": "killed", "filter": "StageGuardTests/testBringHomeEndsTheWatch", "note": "made-up runner"}
+     "expect": "killed", "filter": "StageGuardTests/testBringHomeEndsTheWatch", "note": "made-up runner"},
+    {"name": "m8_what_was_down_does_not_count", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if release(app, work) == nil, let up, !up.isDrag { work.count += 1 }", "new": "_ = (up, release(app, work))",
+     "expect": "killed", "filter": "StageGuardTests/testAKeyOrAClickThatWasDownCounts", "note": "made-up runner"}
   ]
 }

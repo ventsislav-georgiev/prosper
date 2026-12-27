@@ -65,6 +65,14 @@
    "new": "!isClosed && (asked.insert(id).inserted || true)",
    "filter": "ProcessGroupBookTests/testAnAnswerThatNeverComesDoesNotHoldTheOthers",
    "expect": "killed"
+  },
+  {
+   "name": "the-reader-does-not-ask-for-the-ids",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "isGrouped ? reads.union(.ids) : reads",
+   "new": "isGrouped ? reads : reads",
+   "filter": "ProcessGroupColumnTests/testTheReaderAsksForTheIdsItself",
+   "expect": "killed"
   }
  ]
 }

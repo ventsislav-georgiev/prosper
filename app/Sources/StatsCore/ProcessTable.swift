@@ -268,6 +268,12 @@ struct ProcessSource: Sendable {
         return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
     }()
 
+    /// Whether macOS counts energy. On a virtual Mac the kernel is built without it and writes 0.
+    static let liveCountsEnergy: Bool = {
+        var value: Int32 = 0, size = MemoryLayout<Int32>.size
+        return liveIsAppleSilicon && sysctlbyname("kern.hv_vmm_present", &value, &size, nil, 0) == 0 && value == 0
+    }()
+
     /// Whether there are fast cores and others.
     static let liveHasFastCores: Bool = {
         var value: Int32 = 0, size = MemoryLayout<Int32>.size
@@ -290,7 +296,7 @@ struct ProcessSource: Sendable {
                                      systemTicks: info.ri_system_time, peakMemory: info.ri_lifetime_max_phys_footprint,
                                      residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups,
                                      program: UUID(uuid: info.ri_uuid),
-                                     energy: isNewest && liveIsAppleSilicon ? info.ri_energy_nj : nil,
+                                     energy: isNewest && liveCountsEnergy ? info.ri_energy_nj : nil,
                                      fastTicks: isNewest && liveHasFastCores ? info.ri_user_ptime &+ info.ri_system_ptime : nil))
     }
 
