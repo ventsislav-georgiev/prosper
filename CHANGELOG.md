@@ -44,6 +44,9 @@ tag from the now-released section and put it on the new top draft.
   session (`nohup`, a tmux server) is refused now. (#3046)
 - The background helper that keeps your Mac awake with the lid closed now turns other apps away before they connect, and
   the helper programs inside Prosper no longer carry permissions they do not use. (#3047)
+- X-ray: answering a question in a short drawer, as in the Quake drop-down, keeps the field, Cancel and Send in view. The
+  question takes only the height it needs and scrolls when the drawer is short, and no blue ring is drawn over the
+  terminal any more. (#3078)
 
 ## v2.212.0
 

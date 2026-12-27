@@ -5519,6 +5519,7 @@ struct XrayPanelView: View {
     /// #2332: the top half folded (XrayBottomPane.topCollapsed): the strip alone, at the pane's topStrip height.
     var folded = false
     @FocusState private var filterFocus: XrayTab?   // #2090: the shown tab's field (kept tabs each have one)
+    @State private var answerSpace = XrayAnswerSpace()   // #3078: what the open answer box takes of the Questions list
     @FocusState private var drawerFocus: Bool   // #2156: the drawer itself took focus (findPane: the top)
     /// #2486: the band its drawer leaves out (XrayDrawer.alone; nil: both bands there): the header's X hides the top alone.
     @Environment(\.xrayAlone) private var drawerAlone
@@ -5675,12 +5676,14 @@ struct XrayPanelView: View {
     func taskList(_ lines: [XrayTaskLine], cols: XrayTaskCols, filterLabel: String, title: XrayListTitle?, footer: [String],
                   info: [XrayFooterItem] = [], questions: Bool = false) -> some View {
         let answers = questions && panel.answerShown, tab: XrayTab = questions ? .questions : .tasks
+        let space = questions && XrayAnswerSheet.shown(panel) ? answerSpace : XrayAnswerSpace()   // #3078
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel[filter: XrayPane(tab)])   // #2231: the drawing pane's own filter
                 .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: tab)
                 .accessibilityLabel(filterLabel)
+                .disabled(space.covers).accessibilityHidden(space.covers)   // #3078: under the box in a short drawer: takes no key
             if let t = title { listTitle(t) }   // #2227
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -5715,11 +5718,26 @@ struct XrayPanelView: View {
                 .scrollTargetLayout()
             }
             // #2024: an inset, so opening the editor or a new status line moves no row (the list's bottom edge only)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if questions { XrayAnswerEditor(panel: panel) } }
+            // #3078: the box itself is drawn over the pane (XrayAnswerSheet), so it can give way in a short drawer; the list
+            // keeps the room it covers free under its last row
+            .contentMargins(.bottom, space.inset, for: .scrollContent)
             .modifier(XrayAnchoredScroll(panel: panel, tab: tab, shown: .init(gen: panel.paneGen(tab), ids: lines.map(\.id))))   // #1972, #1979; #2231
+            // #3078: a scroll view is never shorter than its margins, which would hold the list as tall as the box was while
+            // the drawer is dragged shorter: the list takes the room there is
+            .frame(minHeight: questions ? 0 : nil, maxHeight: questions ? .infinity : nil, alignment: .top)
+            .anchorPreference(key: XrayAnswerListKey.self, value: .bounds) { questions ? $0 : nil }
             footerBar(tab, footer, info: info)   // #2396
         }
         .padding(sz(10))
+        // #3078: the Questions pane is exactly the drawer's room, however short, so the box over it never hangs below
+        .frame(minHeight: questions ? 0 : nil, maxHeight: questions ? .infinity : nil, alignment: .top)
+        .overlayPreferenceValue(XrayAnswerListKey.self) { list in
+            if questions, let list, XrayAnswerSheet.shown(panel) {
+                GeometryReader { g in XrayAnswerSheet(panel: panel, pane: g.size, list: g[list], space: $answerSpace) }
+            }
+        }
+        // #3078: Command-F while the box covers the filter: the ask ends, so the next one is a change again
+        .onChange(of: panel.bottomFilterFocused) { _, v in if v, space.covers { panel.bottomFilterFocused = false } }
     }
 
     /// #1354: Prompts, newest first; the footer's counts and toggles (design 1.3, 3.10).

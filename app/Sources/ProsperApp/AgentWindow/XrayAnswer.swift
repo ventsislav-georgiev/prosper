@@ -272,51 +272,156 @@ final class XrayAnswerRoutes {
     }
 }
 
+/// #3078: what the open answer box takes of the Questions pane: the height over the list's bottom edge, and whether it
+/// lies over the filter too (a drawer too short for both).
+struct XrayAnswerSpace: Equatable {
+    var inset: CGFloat = 0
+    var covers = false
+}
+
+/// #3078: the Questions list's own bounds, which the box is placed by.
+struct XrayAnswerListKey: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// #3078 (operator 2026-12-27: in a quake drawer the box hung below the edge, its field cut off): the answer box over the
+/// Questions pane, never taller than it. At the list's foot while it fits there; in a shorter pane over the footer and the
+/// filter as well. A pane too short even for the box at its smallest scrolls it, from its foot: the field, Send and Cancel first.
+struct XrayAnswerSheet: View {
+    @ObservedObject var panel: XrayPanelModel
+    let pane: CGSize
+    let list: CGRect
+    @Binding var space: XrayAnswerSpace
+    @State private var position = ScrollPosition(edge: .bottom)
+
+    static func shown(_ p: XrayPanelModel) -> Bool { p.answerQuestion != nil || p.answerLine != nil }
+
+    var body: some View {
+        XrayAnswerPlace(list: list) {
+            ScrollView(.vertical) {
+                XrayAnswerEditor(panel: panel, look: .of(pane.height), rooms: [list.height, pane.height])
+                    .padding(.horizontal, sz(10))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.bottom)
+            .scrollPosition($position)
+            // dragged shorter: the field stays in view (read after the layout, with the new heights)
+            .onScrollGeometryChange(for: CGSize.self, of: { CGSize(width: $0.containerSize.height, height: $0.contentSize.height) }) { _, _ in position.scrollTo(edge: .bottom) }
+            .background(XrayAnswerEditor.backdrop)   // #2350 S0: opaque, the rows scrolled under the box never show through
+            .contentShape(Rectangle())   // nor take a click through it
+            .onGeometryChange(for: XrayAnswerSpace.self, of: { [pane, list] in
+                let r = XrayAnswerPlace.frame($0.size.height, in: pane, list: list)
+                return XrayAnswerSpace(inset: max(0, min(list.maxY - r.minY, list.height)), covers: r.minY < list.minY - 0.5)
+            }) { space = $0 }
+        }
+    }
+}
+
+/// #3078: where the box lies in the pane (XrayAnswerSheet).
+struct XrayAnswerPlace: Layout {
+    let list: CGRect
+
+    /// A box `height` tall: on the list's foot; too tall for the list, on the pane's; then the pane whole (never past it).
+    static func frame(_ height: CGFloat, in pane: CGSize, list: CGRect) -> CGRect {
+        let h = max(0, height)
+        if h <= list.height + 0.5 { return CGRect(x: 0, y: list.maxY - h, width: pane.width, height: h) }
+        if h <= pane.height - list.minY { return CGRect(x: 0, y: pane.height - h, width: pane.width, height: h) }
+        return CGRect(origin: .zero, size: pane)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for v in subviews {
+            let r = Self.frame(v.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height, in: bounds.size, list: list)
+            v.place(at: CGPoint(x: bounds.minX, y: bounds.minY + r.minY), proposal: ProposedViewSize(r.size))
+        }
+    }
+}
+
 /// The editor under the Questions rows: the chips, the field, Send and Cancel, and the one status line in its own slot.
 /// With the editor closed, a status line (the 6 s "Told") keeps the same slot alone.
 struct XrayAnswerEditor: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var panel: XrayPanelModel
+    var look = Look.full
+    /// The heights the box may have, the one it should fit first (XrayAnswerStack).
+    var rooms: [CGFloat] = [.infinity]
     @FocusState private var focused: Bool   // #2156: synced with panel.answerFocused, as the filters' fields
+
+    /// #3078: by the pane's height alone, so neither a question's length nor typing changes it: `short`: a field of one
+    /// line and closer gaps; `slim`: the field, the status and the buttons on one row, for a pane of a line or two.
+    enum Look: Equatable {
+        case full, short, slim
+        static func of(_ height: CGFloat) -> Look { height < sz(60) + 16 ? .slim : height < sz(300) ? .short : .full }
+    }
+    var gap: CGFloat { look == .full ? sz(6) : sz(4) }
+    var pad: CGFloat { look == .full ? sz(8) : look == .short ? sz(6) : 0 }
+    var margin: CGFloat { look == .slim ? 0 : sz(4) }
 
     var body: some View {
         if let q = panel.answerQuestion {
-            VStack(alignment: .leading, spacing: sz(6)) {
+            XrayAnswerStack(rooms: rooms.map { $0 - 2 * (pad + margin) }, gap: gap, slim: look == .slim,
+                            least: [.title: sz(17), .body: sz(42), .chips: sz(24)], bodyCap: sz(Self.bodyCap)) {
                 header(q)
                 let chips = XrayAnswerChip.of(q)
                 if !chips.isEmpty {
-                    XrayChipFlow(spacing: sz(4)) {
+                    let flow = XrayChipFlow(spacing: sz(4)) {
                         ForEach(chips) { c in XrayAnswerChipView(chip: c) { panel.pick(c) } }
                     }
+                    giving(flow).layoutValue(key: XrayAnswerStack.Part.self, value: .chips)
                 }
-                Rectangle().fill(XrayInk.stroke).frame(height: 1).accessibilityHidden(true)   // #2350 S3: the question above, the ruling below
-                TextField("Your ruling", text: $panel.answerText, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Neon.font(XrayText.row))
-                    .lineLimit(3, reservesSpace: true)   // a fixed height: typing never moves the line under it
-                    .accessibilityLabel("Answer to question \(q.id)")
-                    .focused($focused)
-                    // #2314: an open (and a chip) gives the field the keys in AppKit terms; the field reports when it has them
-                    .background(XrayAnswerKeys(want: panel.answerFocused))
-                    .onChange(of: focused) { _, v in panel.answerFocused = v }
-                    .onKeyPress(keys: [.return, .escape]) { k in key(k) }   // #2296
+                if look == .full {
+                    Rectangle().fill(XrayInk.stroke).frame(height: 1).accessibilityHidden(true)   // #2350 S3: the question above, the ruling below
+                        .layoutValue(key: XrayAnswerStack.Part.self, value: .rule)
+                }
+                field(q).layoutValue(key: XrayAnswerStack.Part.self, value: .field)
                 HStack(spacing: sz(6)) {
-                    status
-                    Spacer(minLength: sz(4))
-                    Button("Cancel") { panel.cancelAnswer() }
-                    Button("Send") { panel.sendAnswer() }.disabled(!panel.canSend)
+                    if look != .slim || panel.answerStatus != nil { status }
+                    if look == .slim {
+                        Button("Cancel") { panel.cancelAnswer() }.buttonStyle(XrayAnswerSlimButton())
+                        Button("Send") { panel.sendAnswer() }.disabled(!panel.canSend).buttonStyle(XrayAnswerSlimButton())
+                    } else {
+                        Spacer(minLength: sz(4))
+                        Button("Cancel") { panel.cancelAnswer() }
+                        Button("Send") { panel.sendAnswer() }.disabled(!panel.canSend)
+                    }
                 }
                 .font(Neon.font(XrayText.small, weight: .medium))
+                .layoutValue(key: XrayAnswerStack.Part.self, value: .buttons)
             }
-            .padding(sz(8))
+            .padding(pad)
             .background(RoundedRectangle(cornerRadius: sz(6)).fill(XrayInk.follows ? XrayInk.stroke.opacity(0.35) : XrayInk.card))   // #2041: off, the island's inner card
-            .overlay(RoundedRectangle(cornerRadius: sz(6)).stroke(XrayInk.stroke, lineWidth: 1))   // #2350 S3: its outline
-            .padding(.top, sz(4))
-            .background(Self.backdrop)   // #2350 S0: opaque, the rows scrolled under the inset never show through
-            .contentShape(Rectangle())   // nor take a click through it
+            .overlay { if look != .slim { RoundedRectangle(cornerRadius: sz(6)).stroke(XrayInk.stroke, lineWidth: 1) } }   // #2350 S3: its outline
+            .padding(.vertical, margin)
         } else if panel.answerLine != nil {
-            status.padding(.top, sz(4)).frame(maxWidth: .infinity, alignment: .leading).background(Self.backdrop).contentShape(Rectangle())
+            status.padding(.top, sz(4)).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// #3078: the ruling field with an outline of its own inside its bounds. macOS draws a bordered field's focus ring over
+    /// the window, not cut by the drawer (operator 2026-12-27: a blue ring over the terminal); a plain field has none.
+    func field(_ q: XrayTasks.Task) -> some View {
+        let shape = RoundedRectangle(cornerRadius: sz(5))
+        return TextField("Your ruling", text: $panel.answerText, axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)
+            .lineLimit(look == .full ? 3 : 1, reservesSpace: true)   // a fixed height: typing never moves the line under it
+            .accessibilityLabel("Answer to question \(q.id)")
+            .focused($focused)
+            // #2314: an open (and a chip) gives the field the keys in AppKit terms; the field reports when it has them
+            .background(XrayAnswerKeys(want: panel.answerFocused))
+            .onChange(of: focused) { _, v in panel.answerFocused = v }
+            .onKeyPress(keys: [.return, .escape]) { k in key(k) }   // #2296
+            .padding(.horizontal, sz(6)).padding(.vertical, look == .slim ? sz(1) : sz(3))
+            .background { shape.fill(Self.backdrop).onTapGesture { panel.answerFocused = true } }   // the field's edge is the field too
+            .overlay { shape.strokeBorder(focused ? Self.ring : XrayInk.stroke, lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+    }
+
+    /// #3078: the focused field's outline: the accent where it reads 3:1 on the field, else the text's ink, else white or black.
+    static var ring: Color {
+        [XrayInk.accentRing, XrayInk.textPrimary, .white].first { ThemeRuntime.contrastRatio($0, backdrop) >= 3 } ?? .black
     }
 
     /// #2350 S0 (operator 2026-12-03: the rows showed through the box): the inset sits over the list's ScrollView, whose
@@ -328,36 +433,41 @@ struct XrayAnswerEditor: View {
     /// #2296: the whole question; #2350 S3: the title as a heading, the status and age as badges, then the structured body
     /// (XrayQuestionBodyView) in its own region; past the cap it scrolls with its scroller shown and a fade at the
     /// bottom edge (operator: a cut line gave no sign it continues), so the chips, field and buttons stay in view.
-    func header(_ q: XrayTasks.Task) -> some View {
+    /// #3078: parts of XrayAnswerStack, which gives each its height: a short text only its lines' own.
+    @ViewBuilder func header(_ q: XrayTasks.Task) -> some View {
         let h = XrayPanelModel.answerHeader(q)
-        return VStack(alignment: .leading, spacing: sz(4)) {
-            Text(verbatim: h.title).font(Neon.font(XrayText.row, weight: .semibold)).foregroundStyle(XrayInk.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-            HStack(spacing: sz(4)) {
-                ForEach(XrayPanelModel.answerBadges(q, now: panel.now()), id: \.self) { b in
-                    Text(verbatim: b).font(Neon.font(XrayText.small - 1.5, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                        .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
-                        .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
-                }
+        giving(Text(verbatim: h.title).font(Neon.font(XrayText.row, weight: .semibold)).foregroundStyle(XrayInk.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader))
+            .layoutValue(key: XrayAnswerStack.Part.self, value: .title)
+        HStack(spacing: sz(4)) {
+            ForEach(XrayPanelModel.answerBadges(q, now: panel.now()), id: \.self) { b in
+                Text(verbatim: b).font(Neon.font(XrayText.small - 1.5, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                    .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
+                    .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
             }
-            .accessibilityElement(children: .combine)
-            if let b = h.body {
-                let text = XrayQuestionBodyView(text: b).padding(sz(6))
-                ViewThatFits(in: .vertical) {
-                    text
-                    ScrollView(.vertical) { text }
-                        .scrollIndicators(.visible)
-                        .frame(height: sz(Self.bodyCap))
-                        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86),
-                                                     .init(color: .black.opacity(0.15), location: 1)], startPoint: .top, endPoint: .bottom))
-                }
-                .frame(maxHeight: sz(Self.bodyCap))
+        }
+        .accessibilityElement(children: .combine)
+        .layoutValue(key: XrayAnswerStack.Part.self, value: .badges)
+        if let b = h.body {
+            giving(XrayQuestionBodyView(text: b).padding(sz(6)))
                 .background(RoundedRectangle(cornerRadius: sz(5)).fill(Self.backdrop.opacity(0.55)))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Question")
-            }
+                .layoutValue(key: XrayAnswerStack.Part.self, value: .body)
+        }
+    }
+
+    /// #3078: `part` as it is where the height it is given holds it, else scrolled in that height, with its scroller and a
+    /// fade at the bottom edge.
+    func giving(_ part: some View) -> some View {
+        ViewThatFits(in: .vertical) {
+            part
+            ScrollView(.vertical) { part }
+                .scrollIndicators(.visible)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86),
+                                             .init(color: .black.opacity(0.15), location: 1)], startPoint: .top, endPoint: .bottom))
         }
     }
 
@@ -382,11 +492,98 @@ struct XrayAnswerEditor: View {
         return Text(verbatim: s ?? " ")
             .font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
             .lineLimit(1).truncationMode(.tail)
-            .frame(height: sz(XrayText.rowHeight))   // the fixed slot: a new line never moves a neighbour
+            .frame(height: look == .slim ? nil : sz(XrayText.rowHeight))   // the fixed slot: a new line never moves a neighbour
             .help(s ?? "")
             .accessibilityLabel(s ?? "")
             .accessibilityHidden(s == nil)
             .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// #3078: the box's parts from top to bottom. The first of `rooms` that holds them is taken: the question's text gives
+/// way first, then the choices, then the title, each down to its `least` (there it scrolls). No room holds them: every
+/// part at its whole height, and XrayAnswerSheet scrolls the box.
+struct XrayAnswerStack: Layout {
+    enum Kind { case title, badges, body, chips, rule, field, buttons }
+    struct Part: LayoutValueKey { static let defaultValue = Kind.rule }
+
+    let rooms: [CGFloat]
+    let gap: CGFloat
+    let slim: Bool
+    let least: [Kind: CGFloat]
+    let bodyCap: CGFloat
+    static let order: [Kind] = [.body, .chips, .title]
+
+    /// The heights of the parts that give way, `whole` being what each wants, in `room`; nil: not even the least fit.
+    static func allot(_ whole: [Kind: CGFloat], least: [Kind: CGFloat], room: CGFloat) -> [Kind: CGFloat]? {
+        var out = whole, over = whole.values.reduce(0, +) - room
+        for k in order where over > 0 {
+            guard let h = out[k] else { continue }
+            let cut = min(over, max(0, h - (least[k] ?? h)))
+            out[k] = h - cut
+            over -= cut
+        }
+        return over > 0 ? nil : out
+    }
+
+    private func frames(_ width: CGFloat, _ subviews: Subviews) -> (rects: [CGRect], height: CGFloat) {
+        func whole(_ v: LayoutSubview, _ w: CGFloat) -> CGFloat { v.sizeThatFits(ProposedViewSize(width: w, height: nil)).height.rounded(.up) }
+        // slim: the buttons at the end of the field's row, at most half of it
+        let row = slim ? subviews.first { $0[Part.self] == .buttons } : nil
+        let end = row.map { min($0.sizeThatFits(.unspecified).width.rounded(.up), max(0, (width - gap) / 2)) } ?? 0
+        let fieldWidth = row == nil ? width : max(0, width - gap - end)
+        var heights = subviews.map { v -> CGFloat in
+            switch v[Part.self] {
+            case .field: whole(v, fieldWidth)
+            case .buttons: whole(v, row == nil ? width : end)
+            default: whole(v, width)
+            }
+        }
+        var want: [Kind: CGFloat] = [:], fixed: CGFloat = -gap
+        for (v, h) in zip(subviews, heights) {
+            let k = v[Part.self]
+            if Self.order.contains(k) { want[k] = k == .body ? min(h, bodyCap) : h; fixed += gap }
+            else if !(slim && k == .buttons) { fixed += h + gap }
+        }
+        if let fit = rooms.lazy.compactMap({ Self.allot(want, least: least, room: $0 - fixed) }).first {
+            heights = zip(subviews, heights).map { v, h in fit[v[Part.self]] ?? h }
+        }
+        var rects: [CGRect] = [], y: CGFloat = 0, field = CGRect.zero
+        for (v, h) in zip(subviews, heights) {
+            if slim, v[Part.self] == .buttons {
+                rects.append(CGRect(x: width - end, y: field.midY - h / 2, width: end, height: h))
+                continue
+            }
+            let r = CGRect(x: 0, y: y, width: v[Part.self] == .field ? fieldWidth : width, height: h)
+            if v[Part.self] == .field { field = r }
+            rects.append(r)
+            y += h + gap
+        }
+        return (rects, max(0, y - gap))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 300, height: 0)).width
+        return CGSize(width: w, height: frames(w, subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, r) in zip(subviews, frames(bounds.width, subviews).rects) {
+            v.place(at: CGPoint(x: bounds.minX + r.minX, y: bounds.minY + r.minY), proposal: ProposedViewSize(r.size))
+        }
+    }
+}
+
+/// #3078: Cancel and Send in the one-row look: as low as their text, at every text size.
+struct XrayAnswerSlimButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.lineLimit(1).fixedSize()
+            .foregroundStyle(enabled ? XrayInk.textPrimary : XrayInk.textSecondary)
+            .padding(.horizontal, sz(6))
+            .overlay(RoundedRectangle(cornerRadius: sz(4)).strokeBorder(XrayInk.stroke, lineWidth: 1))
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed || !enabled ? 0.6 : 1)
     }
 }
 

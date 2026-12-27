@@ -1,0 +1,23 @@
+{
+ "entry": 3078,
+ "filter": "XrayAnswerBoxTests",
+ "note": "#3078: the answer box in a short drawer.",
+ "mutants": [
+  {"name": "3078-cap-fixed-again", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheTextTakesItsLinesUpToTheCap",
+   "old": "want[k] = k == .body ? min(h, bodyCap) : h", "new": "want[k] = k == .body ? bodyCap : h", "expect": "killed"},
+  {"name": "3078-field-first-left-out", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheFieldAndTheButtonsAreAlwaysInTheDrawer",
+   "old": "            .defaultScrollAnchor(.bottom)\n            .scrollPosition($position)\n            // dragged shorter: the field stays in view (read after the layout, with the new heights)\n            .onScrollGeometryChange(for: CGSize.self, of: { CGSize(width: $0.containerSize.height, height: $0.contentSize.height) }) { _, _ in position.scrollTo(edge: .bottom) }\n", "new": "", "expect": "killed"},
+  {"name": "3078-system-ring-back", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testNothingOfTheFocusIsDrawnOutsideTheDrawer",
+   "old": "            .textFieldStyle(.plain)\n            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)", "new": "            .textFieldStyle(.roundedBorder)\n            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)", "expect": "killed"},
+  {"name": "3078-choices-never-give-way", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheOrderOfGivingWay",
+   "old": "static let order: [Kind] = [.body, .chips, .title]", "new": "static let order: [Kind] = [.body, .title]", "expect": "killed"},
+  {"name": "3078-list-held-as-tall-as-the-box", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayAnswerBoxTests/testTheFieldKeepsTheKeysWhileTheDrawerIsDragged",
+   "old": "            .frame(minHeight: questions ? 0 : nil, maxHeight: questions ? .infinity : nil, alignment: .top)\n            .anchorPreference", "new": "            .anchorPreference", "expect": "killed"},
+  {"name": "3078-ring-any-contrast", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheOutlineReadsInEveryTheme",
+   "old": "ThemeRuntime.contrastRatio($0, backdrop) >= 3", "new": "ThemeRuntime.contrastRatio($0, backdrop) >= 1", "expect": "killed"},
+  {"name": "3078-one-row-look-left-out", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheFieldAndTheButtonsAreAlwaysInTheDrawer",
+   "old": "height < sz(60) + 16 ? .slim : height < sz(300)", "new": "height < sz(300)", "expect": "killed"},
+  {"name": "3078-command-f-under-the-box", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayAnswerBoxTests/testTheCoveredFilterTakesNoKeys",
+   "old": "if v, space.covers { panel.bottomFilterFocused = false }", "new": "if v, false { panel.bottomFilterFocused = false }", "expect": "killed"}
+ ]
+}
