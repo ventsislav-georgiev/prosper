@@ -6,6 +6,8 @@ enum ProcessCommand: Hashable {
     case settings, close
     case columns, colours, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
     case options, end, forceEnd, details, pause
+    /// #3100: at this page; nil: where it was left.
+    case systemInfo(String?)
 
     struct Look: Equatable {
         var title: String
@@ -29,6 +31,8 @@ enum ProcessCommand: Hashable {
         case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
         case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
+        case .systemInfo:
+            return Look(title: "System Information", tip: "Graphs of the processor, the memory and the disks (\u{2318}I)", symbol: "chart.xyaxis.line", key: "i")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
         case .refresh:
@@ -64,6 +68,7 @@ enum ProcessCommand: Hashable {
         switch self {
         case .settings, .options: frame.openSettings()
         case .close: frame.close()
+        case .systemInfo(let page): frame.openSystem(page)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
         case .refresh: model.refreshNow()
@@ -83,7 +88,7 @@ enum ProcessCommand: Hashable {
 
     /// The toolbar, left to right. `line`: a separator stands before it.
     static let tools: [(command: ProcessCommand, showsText: Bool, line: Bool)] = [
-        (.refresh, true, false), (.options, true, false),
+        (.refresh, true, false), (.options, true, false), (.systemInfo(nil), true, false),
         (.end, false, true), (.forceEnd, false, false), (.details, false, false),
         (.pause, false, true),
     ]
@@ -100,6 +105,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
+            .command(.systemInfo(nil)), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
             .command(.toolbar), .command(.statusBar), .command(.onTop),

@@ -21,8 +21,8 @@
   {
    "name": "keep-on-top-is-not-taken-back",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
-   "old": "win?.level = $0 ? .floating : .normal }",
-   "new": "if $0 { win?.level = .floating } }",
+   "old": "win?.level = $0 ? .floating : .normal\n",
+   "new": "if $0 { win?.level = .floating }\n",
    "filter": "ProcessFrameTests/testKeepOnTopIsSetAndTakenBack",
    "expect": "killed"
   },

@@ -409,6 +409,9 @@ public struct ProcessTable: Sendable {
 
     init(source: ProcessSource) { self.source = source }
 
+    /// #3100: how many processes there are now, from the same list. nil when it could not be read.
+    public static func count() -> Int? { ProcessSource.liveList()?.count }
+
     /// How many processes are remembered, for the test that ended ones are dropped.
     var knownCount: Int { known.count }
 

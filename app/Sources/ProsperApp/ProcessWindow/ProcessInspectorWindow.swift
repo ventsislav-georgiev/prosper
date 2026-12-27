@@ -1,5 +1,6 @@
 import AppKit
 import ProsperShortcuts
+import StatsCore
 import SwiftUI
 
 /// #3021: the Process Inspector's own window, one at a time, built on open and torn down on close as
@@ -7,7 +8,11 @@ import SwiftUI
 /// while its extension is on (`extLive`); turning the extension off closes it.
 @MainActor
 final class ProcessInspectorWindow {
-    static let shared = ProcessInspectorWindow()
+    static let shared: ProcessInspectorWindow = {
+        let shared = ProcessInspectorWindow()
+        shared.history = .shared
+        return shared
+    }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.processInspectorWindow")
     static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 560 * scale, height: 360 * scale) }
@@ -16,11 +21,21 @@ final class ProcessInspectorWindow {
     var extLive = false {
         didSet {
             details.extLive = extLive
+            system.extLive = extLive
             if !extLive { window?.close() }
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
     let details = ProcessDetailWindows()
+    /// #3100: the window System Information. It stays when this one closes.
+    let system = SystemInfoWindow()
+    /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
+    var history: MacHistory?
+    private var token: MacHistory.Token?
+    private func holdHistory(_ isSeen: Bool) {
+        if !isSeen { token?.release() }
+        token = isSeen ? token ?? history?.hold() : nil
+    }
 
     init() {
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
@@ -66,13 +81,19 @@ final class ProcessInspectorWindow {
         window = win
         self.model = model
         model.frame.close = { [weak win] in win?.close() }
-        model.frame.setOnTop = { [weak win] in win?.level = $0 ? .floating : .normal }
+        model.frame.setOnTop = { [weak self, weak win] in
+            win?.level = $0 ? .floating : .normal
+            self?.system.follow(onTop: $0)
+        }
+        model.frame.openSystem = { [weak self] in self?.system.open($0) }
+        win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         coverObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
         ) { [weak self, weak win] _ in
             MainActor.assumeIsolated {
                 guard let self, let win else { return }
                 self.model?.isCovered = self.isCovered(win)
+                self.holdHistory(!self.isCovered(win))
             }
         }
         closeObserver = NotificationCenter.default.addObserver(
@@ -84,6 +105,7 @@ final class ProcessInspectorWindow {
                 self.closeObserver = nil
                 if let obs = self.coverObserver { NotificationCenter.default.removeObserver(obs) }
                 self.coverObserver = nil
+                self.holdHistory(false)
                 self.model?.stop()
                 self.model = nil
                 self.window = nil
@@ -94,6 +116,7 @@ final class ProcessInspectorWindow {
         }
         present(win)
         self.model?.start()
+        holdHistory(true)
         return true
     }
 
@@ -102,7 +125,7 @@ final class ProcessInspectorWindow {
         WindowToggle.apply(window, open: { show() }, focus: { show() }, close: { window?.close() })
     }
 
-    private static func build(_ model: ProcessInspectorModel) -> NSWindow {
+    private static func build(_ model: ProcessInspectorModel) -> ProcessNSWindow {
         // keepsViews: a new theme or size leaves the table, its selection and its scroll place alone.
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessInspectorView(model: model) })
         hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI

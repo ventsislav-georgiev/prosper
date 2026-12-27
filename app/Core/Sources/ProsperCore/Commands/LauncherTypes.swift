@@ -27,6 +27,8 @@ public enum MetaCommand: String, Sendable {
     case openAgentIsland
     /// #3021: open the Process Inspector window. Listed only while its extension is on.
     case openProcessInspector
+    /// #3100: open the window System Information, with the same extension.
+    case openSystemInformation
 
     public static func parse(_ input: String) -> MetaCommand? {
         let s = input.trimmingCharacters(in: .whitespaces).lowercased()
@@ -55,6 +57,7 @@ public enum MetaCommand: String, Sendable {
         case .pickColor: return "Pick Color from Screen"
         case .openAgentIsland: return "Open Agent Island"
         case .openProcessInspector: return "Open Process Inspector"
+        case .openSystemInformation: return "Open System Information"
         }
     }
 }

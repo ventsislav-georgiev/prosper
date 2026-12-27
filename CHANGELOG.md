@@ -79,6 +79,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: rows have colours. You see at once what is yours, part of macOS, started by launchd or run as root,
   and what is suspended, debugged or in the background. A program that starts is green for a second, one that ends stays
   red for a second. View > Row Colours says what each colour means and switches it off. (#3091)
+- Process Inspector: a new window, System Information, with live graphs of the processor, the memory and the disks, and a
+  page with the numbers for each. The graphs go back several minutes and show their highest point; point at one to read a
+  single moment. Open it with Command-I, from the View menu, the toolbar, the status bar or the runner. (#3100)
 
 ## v2.212.0
 

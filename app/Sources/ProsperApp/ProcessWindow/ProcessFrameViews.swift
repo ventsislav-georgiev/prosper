@@ -136,7 +136,7 @@ struct ProcessStatusBar: View {
                 ForEach(0..<3) { less in
                     HStack(spacing: 0) {
                         ForEach(Self.fields(numbers, selected: actions.selection.count, less: less)) { field in
-                            text(field.text).help(field.tip)
+                            SystemField(field: field, model: model) { text(field.text) }
                             line
                         }
                     }

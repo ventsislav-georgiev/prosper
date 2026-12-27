@@ -126,6 +126,11 @@ struct ProcessGraphPlot: Equatable {
         return nil
     }
 
+    /// #3100: the newest of the highest points that are not left of `x`.
+    func highest(from x: CGFloat) -> Point? {
+        runs.joined().reduce(nil) { best, point in point.x >= x && point.value >= best?.value ?? 0 ? point : best }
+    }
+
     /// Left of and above the peak; right of it at the left edge, under the corner text where they meet.
     static func label(_ size: CGSize, at point: CGPoint, in bounds: CGSize, under corner: CGRect) -> CGRect {
         var frame = CGRect(origin: CGPoint(x: point.x - size.width - 5, y: point.y - size.height - 3), size: size)

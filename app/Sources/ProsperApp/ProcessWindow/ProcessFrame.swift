@@ -30,6 +30,8 @@ final class ProcessFrame: ObservableObject {
 
     var keep: (Settings) -> Void = { _ in }
     var openSettings: () -> Void = {}
+    /// #3100: System Information at this page; nil: where it was left. The window sets it.
+    var openSystem: (String?) -> Void = { _ in }
     /// Under this view.
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
@@ -54,6 +56,7 @@ final class ProcessFrame: ObservableObject {
     func stop() {
         keep = { _ in }
         openSettings = {}
+        openSystem = { _ in }
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
@@ -95,6 +98,17 @@ extension ProcessInspectorModel {
 /// #3094: the Process Inspector's window. Control-Tab is taken before AppKit moves the keys to another view with it.
 final class ProcessNSWindow: MarketplaceClosableWindow {
     var onTurnTab: ((_ back: Bool) -> Void)?
+    /// #3100: Command-I.
+    var onSystem: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.keyCode == 34 || event.charactersIgnoringModifiers?.lowercased() == "i", let onSystem {
+            if !event.isARepeat { onSystem() }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 48, let onTurnTab {

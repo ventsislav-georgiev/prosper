@@ -54,6 +54,8 @@ struct ProcessGraphData: Equatable {
     var newest = 0
     /// At the upper left of a large graph.
     var corner = ""
+    /// #3100: how far from its left edge a large graph fades into the background, for a text of the caller. 0: not at all.
+    var fade: CGFloat = 0
 
     struct Line: Equatable {
         let text: String
@@ -270,6 +272,10 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let plot = self.plot, isLarge = style == .large
+        context.saveGState()
+        defer { context.restoreGState() }
+        // A line that begins left of the graph stays out of what is beside it; the peak's ring may stand over the right edge.
+        context.clip(to: CGRect(x: 0, y: 0, width: bounds.width + 8, height: bounds.height))
         if isLarge {
             look.background.setFill()
             bounds.fill()
@@ -286,6 +292,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         }
         stroke(plot, first, \.first, in: context)
         guard isLarge else { return }
+        drawFade(in: context)
         look.line.setFill()
         bounds.frame(withWidth: 1, using: .sourceOver)
         let corner = drawCorner()
@@ -334,6 +341,18 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         context.strokePath()
     }
 
+    /// All of the background at the edge, none of it at the end; at the part p of the way 1 - p * p.
+    private func drawFade(in context: CGContext) {
+        guard data.fade > 0 else { return }
+        let parts = (0...10).map { CGFloat($0) / 10 }
+        guard let cover = CGGradient(colorsSpace: nil, colors: parts.map { look.background.withAlphaComponent(1 - $0 * $0).cgColor } as CFArray,
+                                     locations: parts) else { return }
+        context.saveGState()
+        context.clip(to: bounds)
+        context.drawLinearGradient(cover, start: .zero, end: CGPoint(x: data.fade, y: 0), options: [])
+        context.restoreGState()
+    }
+
     private func drawCorner() -> CGRect {
         guard !data.corner.isEmpty else { return .null }
         let text = NSAttributedString(string: data.corner, attributes: [.font: look.strong, .foregroundColor: look.text])
@@ -345,12 +364,13 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     }
 
     private func drawPeak(_ plot: ProcessGraphPlot, under corner: CGRect) {
-        guard let peak = plot.highest, peak.value > 0 else { return }
+        guard let peak = data.fade > 0 ? plot.highest(from: data.fade) : plot.highest, peak.value > 0 else { return }
         let at = CGPoint(x: peak.x, y: peak.total)
         let text = NSAttributedString(string: data.unit.text(peak.value), attributes: [.font: look.font, .foregroundColor: look.text])
         let size = text.size()
-        let frame = ProcessGraphPlot.label(CGSize(width: size.width.rounded(.up) + 10, height: size.height.rounded(.up) + 2), at: at,
+        var frame = ProcessGraphPlot.label(CGSize(width: size.width.rounded(.up) + 10, height: size.height.rounded(.up) + 2), at: at,
                                            in: bounds.size, under: corner)
+        if frame.minX < data.fade { frame.origin.x = at.x + 5 }     // off the caller's text
         look.plate.withAlphaComponent(0.88).setFill()
         NSBezierPath(roundedRect: frame, xRadius: frame.height / 2, yRadius: frame.height / 2).fill()
         text.draw(at: CGPoint(x: frame.minX + 5, y: frame.minY + 1))

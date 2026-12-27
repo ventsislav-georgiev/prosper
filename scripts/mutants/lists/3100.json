@@ -1,0 +1,70 @@
+{
+ "entry": 3100,
+ "filter": "ProcessSystemInfoTests|ProcessInspectorWindowTests",
+ "mutants": [
+  {
+   "name": "a-hidden-window-holds-the-history",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "if isCovered { rest() } else { wake() }",
+   "new": "wake()",
+   "filter": "ProcessSystemInfoTests/testItHoldsTheHistoryOnlyWhileItCanBeSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-other-pages-answer-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "            guard mine == turn else { return ask() }",
+   "new": "            defer { if mine != turn { ask() } }",
+   "filter": "ProcessSystemInfoTests/testClosedDuringAReading",
+   "expect": "killed"
+  },
+  {
+   "name": "two-readings-at-once",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "let needs = section?.needs, !isReading, ",
+   "new": "let needs = section?.needs, ",
+   "filter": "ProcessSystemInfoTests/testOnlyTheOpenPageIsReadAndOncePerSample",
+   "expect": "killed"
+  },
+  {
+   "name": "a-pause-counts-as-reading",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "span > 0, span <= Self.longest else",
+   "new": "span > 0 else",
+   "filter": "ProcessSystemInfoTests/testTheBytesSinceTheGraphsBegin",
+   "expect": "killed"
+  },
+  {
+   "name": "a-guess-is-the-pressure",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "$0.pressureLevel > 0 ? $0.pressureState : nil",
+   "new": "$0.pressureState",
+   "filter": "ProcessSystemInfoTests/testWhatIsNotKnownIsADashOrLeftOut",
+   "expect": "killed"
+  },
+  {
+   "name": "it-stays-open-without-the-extension",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "            system.extLive = extLive\n",
+   "new": "            if extLive { system.extLive = true }\n",
+   "filter": "ProcessSystemInfoTests/testOffItOpensNothingAndTurnedOffItCloses",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-on-top-is-not-followed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "            self?.system.follow(onTop: $0)\n",
+   "new": "",
+   "filter": "ProcessSystemInfoTests/testItFollowsKeepOnTop",
+   "expect": "killed"
+  },
+  {
+   "name": "in-the-runner-without-the-extension",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "            if e.meta == .openSystemInformation, !snap.processInspector { continue }   // #3100: the same extension's\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testSystemInformationIsInTheRunnerOnlyWhileTheExtensionIsOn",
+   "expect": "killed"
+  }
+ ]
+}

@@ -143,6 +143,23 @@ final class ProcessInspectorWindowTests: XCTestCase {
         XCTAssertEqual(MetaCommand.openProcessInspector.label, "Open Process Inspector")
     }
 
+    /// #3100: the same for System Information.
+    func testSystemInformationIsInTheRunnerOnlyWhileTheExtensionIsOn() async throws {
+        let previous = CommandRouter.registry
+        addTeardownBlock { @MainActor in CommandRouter.registry = previous }
+        func titles() async -> [String] {
+            guard case .search(let hits) = await CommandRouter.run("system information") else { return [] }
+            return hits.filter { $0.metaCommand == .openSystemInformation }.map(\.title)
+        }
+        CommandRouter.registry = try registry(enabled: [Self.id])
+        let on = await titles()
+        XCTAssertEqual(on, ["System Information"])
+        CommandRouter.registry = try registry(enabled: nil)
+        let off = await titles()
+        XCTAssertEqual(off, [])
+        XCTAssertEqual(MetaCommand.openSystemInformation.label, "Open System Information")
+    }
+
     // MARK: the window
 
     func testOffOpensNothing() {

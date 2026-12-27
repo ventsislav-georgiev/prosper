@@ -246,6 +246,7 @@ enum Preferences {
         static let processInspectorOnTop = "processInspectorOnTop"
         static let processInspectorTab = "processInspectorTab"
         static let processInspectorColoursOff = "processInspectorColoursOff"
+        static let processInspectorSystemPage = "processInspectorSystemPage"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1932,6 +1933,12 @@ enum Preferences {
     static var processInspectorPage: ProcessPage {
         get { ProcessPage(stored: defaults.object(forKey: Keys.processInspectorPage)) }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorPage) }
+    }
+
+    /// #3100: the name of the section shown last in System Information; "": the summary. No Settings pane has it.
+    static var processInspectorSystemPage: String {
+        get { defaults.object(forKey: Keys.processInspectorSystemPage) as? String ?? "" }
+        set { defaults.set(newValue, forKey: Keys.processInspectorSystemPage) }
     }
 
     /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.

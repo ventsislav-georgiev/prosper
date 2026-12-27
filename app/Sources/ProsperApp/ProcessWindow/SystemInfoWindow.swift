@@ -1,0 +1,179 @@
+import AppKit
+import StatsCore
+import SwiftUI
+
+/// #3100: the window "System Information", one at a time. It exists only while the Process Inspector's extension is on.
+@MainActor
+final class SystemInfoWindow {
+    static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.systemInformationWindow")
+    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 645 * scale, height: 464 * scale) }
+    private static let frameName = "ProsperSystemInformationWindow"
+
+    var extLive = false { didSet { if !extLive { window?.close() } } }
+    private(set) var window: SystemInfoNSWindow?
+    private(set) var model: SystemInfoModel?
+    private var observers: [NSObjectProtocol] = []
+
+    // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
+    var makeModel: () -> SystemInfoModel = {
+        SystemInfoModel(history: .shared, machine: SystemMachine(.current), page: Preferences.processInspectorSystemPage,
+                        keep: { Preferences.processInspectorSystemPage = $0 })
+    }
+    var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) || $0.isMiniaturized }
+    var present: (NSWindow) -> Void = { DockPolicy.present($0) }
+    var rememberFrame: (NSWindow) -> Void = { window in
+        window.setFrameAutosaveName(SystemInfoWindow.frameName)
+        if !window.setFrameUsingName(SystemInfoWindow.frameName) { window.centerOnScreen() }
+    }
+    var isOnTop: () -> Bool = { Preferences.processInspectorFrame.isOnTop }
+
+    /// Opens the window or brings the open one to the front, at `page` or, without one, where it was left. false: the
+    /// extension is off, nothing is built.
+    @discardableResult
+    func open(_ page: String? = nil) -> Bool {
+        guard extLive else { return false }
+        if let window {
+            if let page { model?.turn(to: page) }
+            present(window)
+            return true
+        }
+        let model = makeModel(), window = Self.build(model)
+        if let page { model.turn(to: page) }
+        rememberFrame(window)
+        window.clampToContentMinSize()
+        follow(onTop: isOnTop(), window)
+        (self.window, self.model) = (window, model)
+        func watch(_ name: Notification.Name, _ run: @escaping @MainActor (NSWindow) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated { if let window { run(window) } }
+            })
+        }
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
+            watch(name) { [weak self] in self?.model?.isCovered = self?.isCovered($0) ?? true }
+        }
+        watch(NSWindow.willCloseNotification) { [weak self] in self?.closed($0) }
+        present(window)
+        model.start()
+        return true
+    }
+
+    /// Keep on Top was turned on or off in the main window.
+    func follow(onTop: Bool) { if let window { follow(onTop: onTop, window) } }
+    private func follow(onTop: Bool, _ window: NSWindow) { window.level = onTop ? .floating : .normal }
+
+    private func closed(_ window: NSWindow) {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
+        model?.stop()
+        (self.window, model) = (nil, nil)
+        DockPolicy.windowDidHide(window)
+        window.setFrameAutosaveName("")         // frees the name for a window opened before this one is gone
+        DispatchQueue.main.async { window.contentViewController = nil }
+    }
+
+    private static func build(_ model: SystemInfoModel) -> SystemInfoNSWindow {
+        // keepsViews: a new theme or size leaves the keyboard's place alone.
+        let hosting = NSHostingController(rootView: Themed(keepsViews: true) { SystemInfoView(model: model) })
+        hosting.sizingOptions = []
+        let window = SystemInfoNSWindow(contentViewController: hosting)
+        window.model = model
+        window.title = "System Information"
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.titlebarAppearsTransparent = true
+        window.identifier = themedIdentifier
+        let s = ThemeRuntime.scale
+        window.setContentSize(NSSize(width: 900 * s, height: 590 * s))
+        window.contentMinSize = contentMinSize(scale: s)
+        SettingsWindow.applyWindowOpacity(window)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+}
+
+/// #3100: a graph of the summary or a row of the left column: up and down go from one to the next.
+@MainActor
+protocol SystemStop: NSView {
+    var name: String { get }
+}
+
+/// #3100: the window's keys. Escape and Command-W close it, 1 to 9 open a section, Command-[ and Backspace go back, up and
+/// down go through the sections, Tab through every graph.
+final class SystemInfoNSWindow: MarketplaceClosableWindow {
+    weak var model: SystemInfoModel?
+    /// The keys 1 to 9 of the upper row, also on a keyboard whose digits need Shift.
+    private static let digits: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, take(event) { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.keyCode == 33 || event.charactersIgnoringModifiers == "[" { return back() }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func take(_ event: NSEvent) -> Bool {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 48, held.isEmpty || held == .shift { return goOn(in: stops, by: held == .shift ? -1 : 1, isRound: true) }
+        guard held.isEmpty else { return false }
+        switch event.keyCode {
+        case 126: return goOn(in: stops.filter { $0 is any SystemStop }, by: -1, isRound: false)
+        case 125: return goOn(in: stops.filter { $0 is any SystemStop }, by: 1, isRound: false)
+        case 53:
+            if !event.isARepeat { performClose(nil) }
+            return true
+        case 51:
+            if !event.isARepeat { _ = back() }
+            return true
+        default:
+            let place = event.charactersIgnoringModifiers.flatMap { Int($0) } ?? Self.digits.firstIndex(of: event.keyCode).map { $0 + 1 }
+            guard let model, let place, (1...9).contains(place) else { return false }
+            if place <= model.sections.count { turn(to: model.sections[place - 1].name) }
+            return true
+        }
+    }
+
+    private func back() -> Bool {
+        guard let model, model.page != nil else { return false }
+        turn(to: nil)
+        return true
+    }
+
+    /// From the keyboard: the keys go on where the page is, and back in the summary to the graph it came from.
+    func turn(to name: String?) {
+        model?.turn(to: name)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let model = self.model else { return }
+            contentView?.layoutSubtreeIfNeeded()
+            focus(model.page ?? model.previous)
+        }
+    }
+
+    private func focus(_ name: String?) {
+        let marks = stops.compactMap { $0 as? any SystemStop }
+        if let stop = marks.first(where: { $0.name == name }) ?? marks.first { makeFirstResponder(stop) }
+    }
+
+    /// Everything the keys can stand on: the left column from top to bottom, then the page.
+    private var stops: [NSView] {
+        func all(_ view: NSView) -> [NSView] {
+            if view is any SystemStop || view is ProcessGraphView { return view.acceptsFirstResponder ? [view] : [] }
+            return view.subviews.flatMap(all)
+        }
+        guard let contentView else { return [] }
+        return all(contentView).map { ($0, $0.convert($0.bounds, to: nil)) }
+            .sorted { $0.1.minX != $1.1.minX ? $0.1.minX < $1.1.minX : $0.1.maxY > $1.1.maxY }.map(\.0)
+    }
+
+    private func goOn(in stops: [NSView], by step: Int, isRound: Bool) -> Bool {
+        guard !stops.isEmpty else { return false }
+        guard let at = stops.firstIndex(where: { $0 === firstResponder }) else {
+            focus(model?.page)
+            return true
+        }
+        let next = isRound ? (at + step + stops.count) % stops.count : min(max(at + step, 0), stops.count - 1)
+        return makeFirstResponder(stops[next])
+    }
+}

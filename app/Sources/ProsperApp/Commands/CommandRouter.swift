@@ -530,6 +530,7 @@ enum CommandRouter {
         // Settings first (it's an AppIndex alias, score 1000) with Prosper Settings
         // just below it.
         for e in nativeEntries where e.meta != .openProcessInspector || snap.processInspector {
+            if e.meta == .openSystemInformation, !snap.processInspector { continue }   // #3100: the same extension's
             if let s = SearchScore.score(q: q, tokens: tokens, matchText: e.haystack,
                                          tieLen: e.title.count) {
                 hits.append(SearchHit(kind: .command, title: e.title, subtitle: "Prosper",
@@ -601,6 +602,7 @@ enum CommandRouter {
         // #3021: found by the names people know from other systems; those words are never shown.
         ("Process Inspector", "process inspector processes process hacker system informer task manager activity monitor",
          "waveform.path.ecg.rectangle", .openProcessInspector),
+        ("System Information", "system information performance graphs cpu memory disk", "chart.xyaxis.line", .openSystemInformation),
     ]
 
     /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
