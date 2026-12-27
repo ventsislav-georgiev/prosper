@@ -238,6 +238,7 @@ enum Preferences {
         // Entry 981: the helper's overheat latch refused this Mac's speed; per Mac, not in SyncedKeys.
         static let fanTripHeld = "fanTripHeld"
         static let processInspectorInterval = "processInspectorInterval"
+        static let processInspectorColumns = "processInspectorColumns"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1906,6 +1907,12 @@ enum Preferences {
     static var processInspectorInterval: ProcessInterval {
         get { ProcessInterval(stored: defaults.object(forKey: Keys.processInspectorInterval)) }
         set { defaults.set(newValue.rawValue, forKey: Keys.processInspectorInterval) }
+    }
+
+    /// #3087: the columns of the Process Inspector's table, chosen by a right click on its header. No Settings pane has it.
+    static var processInspectorColumns: [ProcessColumn] {
+        get { ProcessColumn.shown(stored: defaults.object(forKey: Keys.processInspectorColumns)) }
+        set { defaults.set(newValue.map(\.rawValue), forKey: Keys.processInspectorColumns) }
     }
 
     /// Base sampling period (seconds) for every System Stats module. Higher = less

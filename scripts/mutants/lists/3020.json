@@ -34,7 +34,7 @@
    "name": "first-reading-as-rate-zero",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
    "old": "guard let before, let now else { return nil }",
-   "new": "guard let now else { return nil }\n        let before = before ?? now",
+   "new": "guard let before, let now else { return ProcessRates(cpu: 0, diskRead: 0, diskWritten: 0) }",
    "expect": "killed"
   },
   {
@@ -53,9 +53,9 @@
   },
   {
    "name": "counter-back",
-   "file": "app/Sources/StatsCore/ProcSampler.swift",
-   "old": "guard dt > 0, now >= prev else { return 0 }\n        return Double(now - prev) / dt",
-   "new": "guard dt > 0 else { return 0 }\n        return Double(now &- prev) / dt",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "now.cpuTicks >= before.cpuTicks, now.diskRead >= before.diskRead,",
+   "new": "now.cpuTicks >= before.cpuTicks,",
    "expect": "killed"
   }
  ]

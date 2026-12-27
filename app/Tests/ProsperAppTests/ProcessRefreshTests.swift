@@ -397,7 +397,7 @@ final class ProcessRefreshTests: XCTestCase {
             (row(user: 777, numbers: true, cpu: 0.5), [nil, nil, nil]),
         ]
         for (item, hints) in causes {
-            for column in ProcessColumn.allCases {
+            for column in ProcessColumn.usual {
                 let content = ProcessCellContent(item, column, ownUser: 777)
                 let hint = [ProcessColumn.cpu, .memory, .disk].firstIndex(of: column).flatMap { hints[$0] }
                 XCTAssertEqual(content.hint, hint, "\(column)")

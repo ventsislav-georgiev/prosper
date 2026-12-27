@@ -1,0 +1,244 @@
+import Foundation
+import StatsCore
+
+/// #3087: every column the Process Inspector's table can show, left to right. The raw value is what is stored.
+/// What a column is stands in `made` below and nowhere else; the table view, the sort, the header's menu and the
+/// reader all ask there.
+enum ProcessColumn: String, CaseIterable, Sendable {
+    case name, pid, parentPID, children
+    case cpu, cpuOfMac, cpuAverage, cpuSystem, cpuProgram, cpuTime
+    case memory, peakMemory, memoryChange, residentMemory, virtualSize
+    case disk, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
+    case user, root, nice, state
+    case threads, switches, faults, wakeups, openFiles
+    case started, age, path
+
+    private static let specs = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made) })
+    var spec: ProcessColumnSpec { Self.specs[self] ?? made }
+
+    /// Shown until the person chooses.
+    static let usual = allCases.filter(\.spec.isUsual)
+
+    /// The stored choice. A name this version does not know is passed over; with nothing usable it is the usual one.
+    static func shown(stored: Any?) -> [ProcessColumn] {
+        let known = (stored as? [Any])?.compactMap { ($0 as? String).flatMap(Self.init(rawValue:)) } ?? []
+        return known.isEmpty ? usual : allCases.filter { $0 == .name || known.contains($0) }
+    }
+
+    /// What a reading has to take for these columns and for the order.
+    static func reads(_ shown: [ProcessColumn], sort: ProcessSort?) -> ProcessReads {
+        (shown + (sort.map { [$0.column] } ?? [])).reduce(into: []) { $0.formUnion($1.spec.reads) }
+    }
+
+    private var made: ProcessColumnSpec {
+        typealias F = ProcessFormat
+        switch self {
+        case .name: return .words("Name", width: 300, isUsual: true, text: { $0.shownName }, key: { F.folded($0.name) })
+        case .pid: return .number("PID", width: 70, isUsual: true, text: F.whole) { Double($0.id.pid) }
+        case .parentPID: return .number("Parent", "Parent PID", width: 70, text: F.whole) { Double($0.parentPID) }
+        case .children:
+            return .number("Children", "Number of children", width: 80, reads: .children, text: F.whole) { $0.children.map { Double($0) } }
+
+        case .cpu: return .number("CPU", width: 70, isUsual: true, isRate: true, text: StatsFormat.percent) { $0.rates?.cpu }
+        case .cpuOfMac:
+            return .number("Mac CPU", "CPU, share of the whole Mac", width: 80, isRate: true, text: F.percent) {
+                ($0.rates?.cpu).map { $0 / F.cores }
+            }
+        case .cpuAverage:
+            return .number("CPU avg", "CPU, average since the start", width: 80, text: F.percent) { row in
+                row.age.flatMap { age in age > 0 ? row.numbers.map { $0.cpuSeconds / age } : nil }
+            }
+        case .cpuSystem:
+            return .number("CPU sys", "CPU used by the system for the program", width: 80, isRate: true, text: F.percent) { $0.rates?.cpuSystem }
+        case .cpuProgram:
+            return .number("CPU own", "CPU used by the program itself", width: 80, isRate: true, text: F.percent) {
+                $0.rates.flatMap { rates in rates.cpuSystem.map { max(rates.cpu - $0, 0) } }
+            }
+        case .cpuTime: return .number("CPU time", "CPU time in all", width: 100, text: F.cpuTime) { $0.numbers?.cpuSeconds }
+
+        case .memory: return .number("Memory", width: 90, isUsual: true, text: StatsFormat.bytes) { ($0.numbers?.memory).map { Double($0) } }
+        case .peakMemory: return .number("Peak", "Peak memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.peakMemory).map { Double($0) } }
+        case .memoryChange:
+            return .number("Change", "Memory change since the last reading", width: 90, isRate: true, text: F.change) { $0.rates?.memoryChange }
+        case .residentMemory:
+            return .number("Resident", "Resident memory", width: 90, text: StatsFormat.bytes) { ($0.numbers?.residentMemory).map { Double($0) } }
+        case .virtualSize:
+            return .number("Virtual", "Virtual size", width: 90, reads: .task, text: StatsFormat.bytes) { ($0.task.value?.virtualSize).map { Double($0) } }
+
+        case .disk: return .number("Disk", width: 100, isUsual: true, isRate: true, text: StatsFormat.rateMenu) { $0.diskRate }
+        case .diskRead: return .number("Read/s", "Disk read rate", width: 100, isRate: true, text: StatsFormat.rateMenu) { $0.rates?.diskRead }
+        case .diskWrite: return .number("Write/s", "Disk write rate", width: 100, isRate: true, text: StatsFormat.rateMenu) { $0.rates?.diskWritten }
+        case .diskReadTotal:
+            return .number("Read", "Disk read since the start", width: 90, text: StatsFormat.bytes) { ($0.numbers?.diskRead).map { Double($0) } }
+        case .diskWrittenTotal:
+            return .number("Written", "Disk written since the start", width: 90, text: StatsFormat.bytes) { ($0.numbers?.diskWritten).map { Double($0) } }
+
+        case .user:
+            return .words("User", width: 130, isUsual: true, text: { $0.user.map(ProcessText.shown) ?? String($0.userID) },
+                          key: { $0.user.map(F.folded) })
+        case .root:         // the first click puts the ones that do at the top
+            return .words("Root", "Runs as root", width: 60, text: { $0.userID == 0 ? "Yes" : "No" }, key: { $0.userID == 0 ? 0 : 1 })
+        case .nice: return .number("Nice", "Nice value", width: 60, text: F.whole) { Double($0.nice) }
+        case .state: return .words("State", width: 80, reads: .task, text: { $0.state.flatMap(F.state) }, key: { $0.state.flatMap(F.state) })
+
+        case .threads: return .number("Threads", width: 80, reads: .task, text: F.whole) { ($0.task.value?.threads).map { Double($0) } }
+        case .switches:
+            return .number("Switches/s", "Context switches per second", width: 100, isRate: true, reads: .task,
+                           lacking: { $0.task.value.flatMap { $0.switches == nil ? ProcessColumnSpec.full : nil } },
+                           text: F.whole) { $0.switchRate }
+        case .faults:
+            return .number("Faults", "Page faults since the start", width: 100, reads: .task,
+                           lacking: { $0.task.value == nil ? nil : ProcessColumnSpec.full },
+                           text: F.whole) { ($0.task.value?.faults).map { Double($0) } }
+        case .wakeups: return .number("Wakeups/s", "Wakeups per second", width: 100, isRate: true, text: F.whole) { $0.rates?.wakeups }
+        case .openFiles: return .number("Files", "Open files", width: 70, reads: .files, text: F.whole) { $0.openFiles.value.map { Double($0) } }
+
+        case .started:
+            return .number("Started", "Start time", width: 170, lacking: { _ in ProcessColumnSpec.noStart }, text: F.date) {
+                $0.id.startSeconds > 0 ? $0.id.started.timeIntervalSince1970 : nil
+            }
+        case .age:
+            return .number("Running", "Running for", width: 100, lacking: { _ in ProcessColumnSpec.noStart }, text: F.span) { row in
+                row.id.startSeconds > 0 ? row.age : nil
+            }
+        case .path:
+            return .words("Path", "Path of the program", width: 320, lacking: { _ in ProcessColumnSpec.noPath },
+                          text: { $0.path.map(ProcessText.shown) }, key: { $0.path.map(F.folded) })
+        }
+    }
+}
+
+/// What a column is.
+struct ProcessColumnSpec: Sendable {
+    typealias Text = @Sendable (ProcessRow) -> String?
+    static let refused = "macOS does not give this number for this program."
+    static let refusedOther = "This program belongs to another user or to the system. macOS does not give its numbers."
+    static let tooEarly = "Known after the next reading."
+    static let full = "macOS has stopped counting for this program: its counter is full."
+    static let noPath = "macOS does not give the path of this program."
+    static let noStart = "The start time of this program is not known, or your Mac's clock stands before it."
+
+    /// In the header.
+    let title: String
+    /// In full, for the menu, the header's tooltip and VoiceOver.
+    let name: String
+    let width: CGFloat
+    /// Left and sorted from A; a number stands right and is sorted from the largest.
+    let isText: Bool
+    let isUsual: Bool
+    /// Needs two readings.
+    let isRate: Bool
+    /// What must be read for it, beyond the list and the numbers.
+    let reads: ProcessReads
+    /// Why there is no value, where the reasons above do not say it.
+    let lacking: Text?
+    /// nil: a dash.
+    let text: Text
+    let sorted: @Sendable (_ rows: [ProcessRow], _ ascending: Bool) -> [ProcessRow]
+
+    static func words<Key: Comparable & Sendable>(
+        _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, reads: ProcessReads = [], lacking: Text? = nil,
+        text: @escaping Text, key: @escaping @Sendable (ProcessRow) -> Key?
+    ) -> Self {
+        Self(title: title, name: name ?? title, width: width, isText: true, isUsual: isUsual, isRate: false, reads: reads,
+             lacking: lacking, text: text, sorted: { sort($0, $1, by: key) })
+    }
+
+    /// A value that is not finite is none.
+    static func number(
+        _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, reads: ProcessReads = [],
+        lacking: Text? = nil, text: @escaping @Sendable (Double) -> String?, value: @escaping @Sendable (ProcessRow) -> Double?
+    ) -> Self {
+        let known: @Sendable (ProcessRow) -> Double? = { value($0).flatMap { $0.isFinite ? $0 : nil } }
+        return Self(title: title, name: name ?? title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads,
+                    lacking: lacking, text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) })
+    }
+
+    /// Why `text` is nil for this row.
+    func missing(_ row: ProcessRow, isOwn: Bool) -> String {
+        if let reason = lacking?(row) { return reason }
+        let isGiven: Bool? = if reads.contains(.files) { row.openFiles.isGiven }
+            else if reads.contains(.task) { row.task.isGiven }
+            else if reads.contains(.children) { row.children.map { _ in true } }
+            else { row.numbers != nil }
+        return switch isGiven {
+        case nil: Self.tooEarly
+        case false?: isOwn ? Self.refused : Self.refusedOther
+        case true?: isRate ? Self.tooEarly : Self.refused
+        }
+    }
+
+    /// Rows without a value go last both ways. The key is made once per row: folding a name is slow.
+    private static func sort<Key: Comparable>(_ rows: [ProcessRow], _ ascending: Bool, by key: (ProcessRow) -> Key?) -> [ProcessRow] {
+        rows.map { (row: $0, key: key($0)) }.sorted { a, b in
+            switch (a.key, b.key) {
+            case let (x?, y?) where x != y: return ascending ? x < y : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return FlatTree.older(a.row, b.row)
+            }
+        }.map(\.row)
+    }
+}
+
+private extension ProcessAnswer {
+    /// nil: not asked.
+    var isGiven: Bool? {
+        switch self {
+        case .notAsked: nil
+        case .refused: false
+        case .given: true
+        }
+    }
+}
+
+/// The texts of the columns that StatsFormat has none for.
+enum ProcessFormat {
+    static let cores = Double(max(ProcessInfo.processInfo.processorCount, 1))
+
+    /// A locale's own comparison for each pair costs many times more than folding once.
+    @Sendable static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    @Sendable static func whole(_ value: Double) -> String? { Int(exactly: value.rounded()).map { String($0) } }
+    /// With a tenth: a share of the whole Mac is often below one percent.
+    @Sendable static func percent(_ share: Double) -> String? { String(format: "%.1f%%", share * 100) }
+
+    @Sendable static func change(_ bytes: Double) -> String? {
+        let text = StatsFormat.bytes(abs(bytes))
+        return text == StatsFormat.bytes(0) ? text : (bytes < 0 ? "\u{2212}" : "+") + text
+    }
+
+    @Sendable static func date(_ seconds: Double) -> String? {
+        Date(timeIntervalSince1970: seconds).formatted(date: .numeric, time: .standard)
+    }
+
+    /// The two largest units.
+    @Sendable static func span(_ seconds: Double) -> String? {
+        guard let all = Int(exactly: seconds.rounded(.down)), all >= 0 else { return nil }
+        let (days, hours, minutes) = (all / 86_400, all / 3_600 % 24, all / 60 % 60)
+        if days > 0 { return "\(days) d \(hours) h" }
+        if hours > 0 { return "\(hours) h \(minutes) min" }
+        return minutes > 0 ? "\(minutes) min \(all % 60) s" : "\(all) s"
+    }
+
+    /// Minutes, seconds and hundredths; from an hour on hours, minutes and seconds.
+    @Sendable static func cpuTime(_ seconds: Double) -> String? {
+        guard let all = Int(exactly: (seconds * 100).rounded(.down)), all >= 0 else { return nil }
+        let (hours, minutes, rest) = (all / 360_000, all / 6_000 % 60, all / 100 % 60)
+        return hours > 0 ? String(format: "%ld:%02ld:%02ld", hours, minutes, rest)
+            : String(format: "%ld:%02ld.%02ld", minutes, rest, all % 100)
+    }
+
+    @Sendable static func state(_ state: ProcessState) -> String? {
+        switch state {
+        case .starting: "Starting"
+        case .running: "Running"
+        case .sleeping: "Sleeping"
+        case .stopped: "Stopped"
+        case .zombie: "Ended"
+        case .unknown: nil
+        }
+    }
+}

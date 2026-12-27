@@ -23,7 +23,8 @@ final class ProcessInspectorWindow {
 
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     var makeModel: () -> ProcessInspectorModel = {
-        ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 })
+        ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
+                              columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }

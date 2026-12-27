@@ -1,0 +1,70 @@
+{
+ "entry": 3087,
+ "filter": "ProcessTableColumnChoiceTests",
+ "mutants": [
+  {
+   "name": "read-though-not-asked-for",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "        guard isAsked else { return .notAsked }\n",
+   "new": "",
+   "filter": "ProcessTableReadsTests/testWhatIsNotAskedForIsNotCalled",
+   "expect": "killed"
+  },
+  {
+   "name": "a-hidden-column-is-read",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "ProcessColumn.reads(columns, sort: tree.sort)",
+   "new": "ProcessColumn.reads(ProcessColumn.allCases, sort: tree.sort)",
+   "filter": "ProcessTableColumnChoiceTests/testAColumnIsReadOnlyWhileItIsShown",
+   "expect": "killed"
+  },
+  {
+   "name": "sorted-by-a-hidden-column",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "        if !isShown, tree.sort?.column == column {",
+   "new": "        if isShown, tree.sort?.column == column {",
+   "filter": "ProcessTableColumnChoiceTests/testAColumnIsReadOnlyWhileItIsShown",
+   "expect": "killed"
+  },
+  {
+   "name": "a-paused-window-reads-for-a-new-column",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "if !refresh.isPaused, !lastReads.isSuperset(of: reads)",
+   "new": "if !lastReads.isSuperset(of: reads)",
+   "filter": "ProcessTableColumnChoiceTests/testShownDuringAReadingItIsReadAfterItAndPausedNotAtAll",
+   "expect": "killed"
+  },
+  {
+   "name": "the-name-can-be-hidden",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "guard column != .name, isShown != columns.contains(column)",
+   "new": "guard isShown != columns.contains(column)",
+   "filter": "ProcessTableColumnChoiceTests/testAColumnComesAndGoesAndTheRestStays",
+   "expect": "killed"
+  },
+  {
+   "name": "a-stored-choice-without-the-name",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+   "old": "allCases.filter { $0 == .name || known.contains($0) }",
+   "new": "allCases.filter { known.contains($0) }",
+   "filter": "ProcessTableColumnsTests/testAnUnknownOrDamagedStoredChoice",
+   "expect": "killed"
+  },
+  {
+   "name": "the-list-is-believed-about-running",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "return task.map { $0.running > 0 ? .running : .sleeping }",
+   "new": "return listed",
+   "filter": "ProcessTableReadsTests/testChildrenAgeAndState",
+   "expect": "killed"
+  },
+  {
+   "name": "a-full-buffer-is-the-count",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "if filled < bytes { return filled",
+   "new": "if filled <= bytes { return filled",
+   "filter": "ProcessTableReadsTests/testThreadsAndOpenFilesOfAChildOnTheRealMac",
+   "expect": "killed"
+  }
+ ]
+}

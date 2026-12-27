@@ -1,13 +1,6 @@
 import Foundation
 import StatsCore
 
-/// #3022: the columns of the Process Inspector's table, left to right.
-enum ProcessColumn: String, CaseIterable, Sendable {
-    case name, pid, cpu, memory, disk, user
-
-    var isText: Bool { self == .name || self == .user }
-}
-
 struct ProcessSort: Equatable, Sendable {
     let column: ProcessColumn
     let ascending: Bool
@@ -15,8 +8,9 @@ struct ProcessSort: Equatable, Sendable {
     /// A header click: first way, other way, back to the tree (nil). Another column starts at its first way:
     /// texts from A, numbers from the largest.
     static func after(_ now: ProcessSort?, click column: ProcessColumn) -> ProcessSort? {
-        guard let now, now.column == column else { return ProcessSort(column: column, ascending: column.isText) }
-        return now.ascending == column.isText ? ProcessSort(column: column, ascending: !column.isText) : nil
+        let isText = column.spec.isText
+        guard let now, now.column == column else { return ProcessSort(column: column, ascending: isText) }
+        return now.ascending == isText ? ProcessSort(column: column, ascending: !isText) : nil
     }
 }
 
@@ -62,7 +56,7 @@ struct FlatTree: Equatable, Sendable {
         closedInSearch.formIntersection(ids)
         if let sort {
             let hits = fitting.map { fitting in rows.filter { fitting.contains($0.id) } } ?? rows
-            return Self.sorted(hits, by: sort).map { FlatRow(row: $0, depth: 0, hasChildren: false, isOpen: false) }
+            return sort.column.spec.sorted(hits, sort.ascending).map { FlatRow(row: $0, depth: 0, hasChildren: false, isOpen: false) }
         }
         var tree = ProcessTable.treeOrder(rows.sorted(by: Self.older))
         if let fitting { tree = Self.withParents(tree, fitting) }
@@ -112,34 +106,8 @@ struct FlatTree: Equatable, Sendable {
     }
 
     /// The order of rows that are otherwise equal: pid, then start time.
-    private static func older(_ a: ProcessRow, _ b: ProcessRow) -> Bool {
+    static func older(_ a: ProcessRow, _ b: ProcessRow) -> Bool {
         (a.id.pid, a.id.startSeconds, a.id.startMicroseconds) < (b.id.pid, b.id.startSeconds, b.id.startMicroseconds)
-    }
-
-    /// Rows without a value go last both ways.
-    private static func sorted(_ rows: [ProcessRow], by sort: ProcessSort) -> [ProcessRow] {
-        func order<Key: Comparable>(_ key: (ProcessRow) -> Key?) -> [ProcessRow] {
-            rows.map { (row: $0, key: key($0)) }.sorted { a, b in
-                switch (a.key, b.key) {
-                case let (x?, y?) where x != y: return sort.ascending ? x < y : x > y
-                case (_?, nil): return true
-                case (nil, _?): return false
-                default: return older(a.row, b.row)
-                }
-            }.map(\.row)
-        }
-        // Folded once per row: a locale's own comparison for each pair costs many times more.
-        func folded(_ text: String) -> String {
-            text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-        }
-        switch sort.column {
-        case .name: return order { folded($0.name) }
-        case .user: return order { $0.user.map(folded) }
-        case .pid: return order { $0.id.pid }
-        case .memory: return order { $0.numbers?.memory }
-        case .cpu: return order { $0.rates.flatMap { $0.cpu.isFinite ? $0.cpu : nil } }
-        case .disk: return order { $0.diskRate.flatMap { $0.isFinite ? $0 : nil } }
-        }
     }
 }
 

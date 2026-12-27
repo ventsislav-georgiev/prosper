@@ -41,7 +41,7 @@ final class FlatTreeTests: XCTestCase {
     }
 
     func testTheThreeStepsForATextAndANumber() {
-        for column in ProcessColumn.allCases {
+        for column in ProcessColumn.usual {
             let first = ProcessSort.after(nil, click: column)
             XCTAssertEqual(first, ProcessSort(column: column, ascending: column == .name || column == .user), "\(column)")
             let second = ProcessSort.after(first, click: column)

@@ -281,7 +281,7 @@ final class ProcessSearchTests: XCTestCase {
     func testTheTextIsNeverSavedOrLogged() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp/ProcessWindow")
-        for name in ["RowMatcher", "FlatTree", "ProcessInspectorModel", "ProcessSearchBar", "ProcessTableView"] {
+        for name in ["RowMatcher", "FlatTree", "ProcessInspectorModel", "ProcessSearchBar", "ProcessTableView", "ProcessColumns"] {
             let text = try String(contentsOf: dir.appendingPathComponent(name + ".swift"), encoding: .utf8)
             for word in ["UserDefaults", "Preferences", "AppStorage", "SceneStorage", "Logger", "Log.", "print(", "autosave", "Pasteboard"] {
                 XCTAssertFalse(text.contains(word), "\(name): \(word)")

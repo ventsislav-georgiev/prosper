@@ -2,6 +2,7 @@
 // per second and the tree order. One reading is one sysctl for the list (everybody's processes) plus one
 // proc_pid_rusage for each process; the kernel answers the second only for the user's own processes, the
 // others keep their row with nil numbers. About 8 ms for 1,300 processes, so it belongs off the main thread.
+// What needs a call of its own is read only when `ProcessReads` asks for it (#3087).
 //
 // The system calls sit behind `ProcessSource`; the rest of the file is pure and tested with fakes.
 
@@ -54,12 +55,35 @@ public enum ProcessState: Sendable, Equatable {
     }
 }
 
+/// #3087: what a reading takes beyond the list and the numbers, each only when it is asked for.
+public struct ProcessReads: OptionSet, Sendable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// One call for each process: threads, context switches, faults, virtual size, whether it runs or sleeps.
+    public static let task = ProcessReads(rawValue: 1)
+    /// One call for each process: how many files it has open.
+    public static let files = ProcessReads(rawValue: 2)
+    /// No call, but a walk over the list: how many children each process has.
+    public static let children = ProcessReads(rawValue: 4)
+}
+
+/// What came of a call that is made only when asked for.
+public enum ProcessAnswer<Value: Sendable & Equatable>: Sendable, Equatable {
+    case notAsked, refused, given(Value)
+
+    public var value: Value? { if case .given(let value) = self { value } else { nil } }
+}
+
 /// What a process has used since it started, and its memory now.
 public struct ProcessNumbers: Sendable, Equatable {
     public let cpuSeconds: Double
     public let memory: UInt64           // physical footprint, bytes
     public let diskRead: UInt64         // bytes
     public let diskWritten: UInt64      // bytes
+    public internal(set) var systemSeconds = 0.0            // the part of cpuSeconds spent in the kernel
+    public internal(set) var peakMemory: UInt64 = 0         // the largest physical footprint so far, bytes
+    public internal(set) var residentMemory: UInt64 = 0     // bytes
 }
 
 /// The change per second since the last reading of the same process that was compared, which is at least
@@ -68,6 +92,17 @@ public struct ProcessRates: Sendable, Equatable {
     public let cpu: Double              // 1.0 = one core
     public let diskRead: Double         // bytes per second
     public let diskWritten: Double      // bytes per second
+    public internal(set) var cpuSystem: Double?     // the part of cpu spent in the kernel; nil: its counter went back
+    public internal(set) var wakeups: Double?       // nil: its counter went back
+    public internal(set) var memoryChange = 0.0     // bytes, not per second
+}
+
+public struct ProcessTaskNumbers: Sendable, Equatable {
+    public let threads: Int
+    public let running: Int             // threads that run now
+    public let switches: UInt64?        // context switches since the start; nil: the counter is at its end
+    public let faults: UInt64?          // page faults since the start; nil: the counter is at its end
+    public let virtualSize: UInt64      // bytes
 }
 
 public struct ProcessRow: Sendable, Equatable, Identifiable {
@@ -75,12 +110,21 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public let parentPID: Int32
     public let userID: UInt32
     public let user: String?            // nil: this user id has no name
-    public let state: ProcessState
+    /// nil: not known. The list says "running" for sleeping processes too, so running and sleeping come only from
+    /// the threads (`ProcessReads.task`).
+    public let state: ProcessState?
     public let nice: Int32
     public let name: String
     public let path: String?
     public let numbers: ProcessNumbers? // nil: the kernel refuses them, which is not 0
     public let rates: ProcessRates?     // nil: nothing to compare with, or not for long enough
+    /// Seconds since the start, by the clock on the wall; nil when that clock stands before the start.
+    public internal(set) var age: Double?
+    public internal(set) var children: Int?         // nil: not asked for
+    public internal(set) var task = ProcessAnswer<ProcessTaskNumbers>.notAsked
+    /// Context switches per second; nil as `rates`.
+    public internal(set) var switchRate: Double?
+    public internal(set) var openFiles = ProcessAnswer<Int>.notAsked
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.
@@ -107,6 +151,10 @@ struct ProcessUsage: Sendable {
     var memory: UInt64
     var diskRead: UInt64
     var diskWritten: UInt64
+    var systemTicks: UInt64 = 0         // counted in cpuTicks too
+    var peakMemory: UInt64 = 0
+    var residentMemory: UInt64 = 0
+    var wakeups: UInt64 = 0
 }
 
 struct ProcessSource: Sendable {
@@ -115,11 +163,17 @@ struct ProcessSource: Sendable {
     var usage: @Sendable (Int32) -> ProcessUsage?
     var path: @Sendable (Int32) -> String?
     var userName: @Sendable (UInt32) -> String?
+    /// Seconds since 1970, as the start times are.
+    var date: @Sendable () -> Double = { Date().timeIntervalSince1970 }
+    // Both nil: refused.
+    var task: @Sendable (Int32) -> ProcessTaskNumbers? = { _ in nil }
+    var files: @Sendable (Int32) -> Int? = { _ in nil }
 
     static let live = ProcessSource(
         now: NetworkReader.monotonicSeconds, list: liveList,
         usage: { pid in newestUsage { liveUsage(pid, version: $0) } },
-        path: livePath, userName: liveUserName)
+        path: livePath, userName: liveUserName,
+        task: liveTask, files: { countFiles($0) })
 
     /// Version 6 of the numbers, or version 4 from a kernel that does not know 6 (EINVAL). A process that
     /// refuses (EPERM) or is gone (ESRCH) is not asked twice.
@@ -172,8 +226,41 @@ struct ProcessSource: Sendable {
             p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, version, $0) }
         }
         guard rc == 0 else { return .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPERM)) }
+        // Wakeups: 100 timed sleeps add 100 to the interrupt counter and nothing to ri_pkg_idle_wkups (measured).
         return .success(ProcessUsage(cpuTicks: info.ri_user_time &+ info.ri_system_time, memory: info.ri_phys_footprint,
-                                     diskRead: info.ri_diskio_bytesread, diskWritten: info.ri_diskio_byteswritten))
+                                     diskRead: info.ri_diskio_bytesread, diskWritten: info.ri_diskio_byteswritten,
+                                     systemTicks: info.ri_system_time, peakMemory: info.ri_lifetime_max_phys_footprint,
+                                     residentMemory: info.ri_resident_size, wakeups: info.ri_interrupt_wkups))
+    }
+
+    @Sendable static func liveTask(_ pid: Int32) -> ProcessTaskNumbers? {
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return ProcessTaskNumbers(threads: Int(info.pti_threadnum), running: Int(info.pti_numrunning),
+                                  switches: counter(info.pti_csw), faults: counter(info.pti_faults),
+                                  virtualSize: info.pti_virtual_size)
+    }
+
+    /// These counters have 31 bits. One at its end, or past it, says nothing any more.
+    static func counter(_ value: Int32) -> UInt64? { value == .max ? nil : UInt64(exactly: value) }
+
+    /// How many files are open; what they are is not looked at. The kernel fills as much as there is room for, so a
+    /// full buffer is asked again with a larger one. (Without a buffer it answers with a guess that is too large.)
+    static func countFiles(_ pid: Int32, room: Int = 1_024) -> Int? {
+        var room = room
+        while room <= 1 << 20 {
+            let bytes = room * MemoryLayout<proc_fdinfo>.stride
+            let buffer = UnsafeMutablePointer<proc_fdinfo>.allocate(capacity: room)
+            defer { buffer.deallocate() }
+            errno = 0
+            let filled = Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, Int32(bytes)))
+            // 0 is also the answer for a refusal, which sets errno.
+            guard filled > 0 else { return filled == 0 && errno == 0 ? 0 : nil }
+            if filled < bytes { return filled / MemoryLayout<proc_fdinfo>.stride }
+            room *= 4
+        }
+        return nil
     }
 
     @Sendable static func livePath(_ pid: Int32) -> String? {
@@ -214,6 +301,14 @@ public struct ProcessTable: Sendable {
         var time: Double
         /// The rates shown last.
         var rates: ProcessRates?
+        /// nil: not asked for, or refused, in the last reading.
+        var switches: Switches?
+    }
+
+    /// The base of the context switches. They are read only while asked for, so they have one of their own.
+    private struct Switches {
+        var count: UInt64, time: Double
+        var rate: Double?
     }
 
     private let source: ProcessSource
@@ -233,9 +328,14 @@ public struct ProcessTable: Sendable {
     /// While the base is less than `shortestSpan` old, it stays and the rates shown last are shown again (none
     /// after a first reading). A process that is new, or that refused its numbers last time, gets a base and no
     /// rates. Everything else in a row is always from this reading.
-    public mutating func read() -> [ProcessRow]? {
+    ///
+    /// `reads`: what else is taken. What is not in it causes no call and is `notAsked` in every row. What is in it is
+    /// read for all processes and not only for those on screen: which ones are on screen depends on the order, and
+    /// that on this reading. For 1,333 processes `task` takes about 6 ms and `files` 10 ms.
+    public mutating func read(_ reads: ProcessReads = []) -> [ProcessRow]? {
         guard let records = source.list() else { return nil }
-        let time = source.now()
+        let time = source.now(), date = source.date()
+        let children = reads.contains(.children) ? Self.children(records) : nil
         // Built new each time, so whatever is no longer listed is forgotten.
         var next: [ProcessIdentity: Known] = [:]
         next.reserveCapacity(records.count)
@@ -264,16 +364,55 @@ public struct ProcessTable: Sendable {
                 now.usage = usage
                 now.time = time
             }
+            let task = Self.answer(reads.contains(.task), record.id.pid, source.task)
+            now.switches = Self.switches(after: before?.switches, task.value?.switches, time)
             next[record.id] = now
 
+            let age = date - record.id.started.timeIntervalSince1970
             rows.append(ProcessRow(
                 id: record.id, parentPID: record.parentPID, userID: record.userID, user: userName(record.userID),
-                state: record.state, nice: record.nice, name: now.name, path: now.path,
+                state: Self.state(record.state, task.value), nice: record.nice, name: now.name, path: now.path,
                 numbers: usage.map(Self.numbers),
-                rates: now.rates))
+                rates: now.rates, age: age >= 0 ? age : nil,
+                children: children.map { $0[record.id.pid] ?? 0 }, task: task, switchRate: now.switches?.rate,
+                openFiles: Self.answer(reads.contains(.files), record.id.pid, source.files)))
         }
         known = next
         return rows
+    }
+
+    private static func answer<Value>(_ isAsked: Bool, _ pid: Int32, _ ask: (Int32) -> Value?) -> ProcessAnswer<Value> {
+        guard isAsked else { return .notAsked }
+        return ask(pid).map { .given($0) } ?? .refused
+    }
+
+    /// The next base and the rate to show, by the rule of `read`. No rate from a counter or a clock that went back.
+    private static func switches(after before: Switches?, _ count: UInt64?, _ time: Double) -> Switches? {
+        guard let count else { return nil }
+        guard let before else { return Switches(count: count, time: time) }
+        let seconds = time - before.time
+        if (0..<shortestSpan).contains(seconds) { return before }
+        let isRate = seconds > 0 && count >= before.count
+        return Switches(count: count, time: time, rate: isRate ? Double(count - before.count) / seconds : nil)
+    }
+
+    /// What the list says is true of a stopped or an ended process; of all others it says "running".
+    static func state(_ listed: ProcessState, _ task: ProcessTaskNumbers?) -> ProcessState? {
+        switch listed {
+        case .starting, .stopped, .zombie: return listed
+        case .running, .sleeping, .unknown: return task.map { $0.running > 0 ? .running : .sleeping }
+        }
+    }
+
+    /// How many children stand directly below each pid. As in `treeOrder`, a parent is never younger than its child.
+    private static func children(_ records: [ProcessRecord]) -> [Int32: Int] {
+        let all = Dictionary(records.map { ($0.id.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        var count: [Int32: Int] = [:]
+        for child in all.values where child.parentPID != child.id.pid {
+            guard let parent = all[child.parentPID], !parent.id.isYounger(than: child.id) else { continue }
+            count[parent.id.pid, default: 0] += 1
+        }
+        return count
     }
 
     private mutating func userName(_ id: UInt32) -> String? {
@@ -297,17 +436,26 @@ public struct ProcessTable: Sendable {
     }
 
     static func numbers(_ usage: ProcessUsage) -> ProcessNumbers {
-        ProcessNumbers(cpuSeconds: Double(usage.cpuTicks) * ProcSampler.machToNS / 1_000_000_000,
-                       memory: usage.memory, diskRead: usage.diskRead, diskWritten: usage.diskWritten)
+        func seconds(_ ticks: UInt64) -> Double { Double(ticks) * ProcSampler.machToNS / 1_000_000_000 }
+        return ProcessNumbers(cpuSeconds: seconds(usage.cpuTicks),
+                              memory: usage.memory, diskRead: usage.diskRead, diskWritten: usage.diskWritten,
+                              systemSeconds: seconds(usage.systemTicks), peakMemory: usage.peakMemory,
+                              residentMemory: usage.residentMemory)
     }
 
-    /// nil without two readings; 0 for a counter that went back or no time between them (ProcSampler's rule).
+    /// nil without two readings, without time between them, and for a counter that went back (#3087: it was 0).
     static func rates(from before: ProcessUsage?, to now: ProcessUsage?, seconds: Double) -> ProcessRates? {
         guard let before, let now else { return nil }
+        guard seconds > 0, now.cpuTicks >= before.cpuTicks, now.diskRead >= before.diskRead,
+              now.diskWritten >= before.diskWritten else { return nil }
         return ProcessRates(
             cpu: ProcSampler.cpuRate(from: before.cpuTicks, to: now.cpuTicks, seconds: seconds),
             diskRead: ProcSampler.byteRate(from: before.diskRead, to: now.diskRead, seconds: seconds),
-            diskWritten: ProcSampler.byteRate(from: before.diskWritten, to: now.diskWritten, seconds: seconds))
+            diskWritten: ProcSampler.byteRate(from: before.diskWritten, to: now.diskWritten, seconds: seconds),
+            cpuSystem: now.systemTicks < before.systemTicks
+                ? nil : ProcSampler.cpuRate(from: before.systemTicks, to: now.systemTicks, seconds: seconds),
+            wakeups: now.wakeups < before.wakeups ? nil : Double(now.wakeups - before.wakeups) / seconds,
+            memoryChange: Double(now.memory) - Double(before.memory))
     }
 
     /// Each row under its parent, every row exactly once. Roots and siblings keep the order they came in, so

@@ -42,60 +42,29 @@ struct ProcessCellContent: Equatable {
     var branch = Branch.none
     var isDim = false                       // a parent that does not fit the search itself
 
-    static let refused = "macOS does not give this number for this program."
-    static let refusedOther = "This program belongs to another user or to the system. macOS does not give its numbers."
-    static let tooEarly = "Known after the next reading."
     static let dash = "\u{2013}"
     static let ownUser = geteuid()
 
     init(_ item: FlatRow, _ column: ProcessColumn, ownUser: uid_t = Self.ownUser) {
-        let row = item.row
+        let row = item.row, spec = column.spec
         isDim = !item.fits
-        func number(_ value: String?) -> (String, String?) {
-            value.map { ($0, nil) }
-                ?? (Self.dash, row.numbers != nil ? Self.tooEarly : row.userID == ownUser ? Self.refused : Self.refusedOther)
+        if let value = spec.text(row) {
+            text = value
+        } else {
+            text = Self.dash
+            hint = spec.missing(row, isOwn: row.userID == ownUser)
         }
-        switch column {
-        case .name:
-            text = row.shownName
+        if column == .name {
             depth = item.depth
             branch = item.hasChildren ? (item.isOpen ? .open : .closed) : .none
-        case .pid: text = String(row.id.pid)
-        case .cpu: (text, hint) = number(row.rates.flatMap { $0.cpu.isFinite ? StatsFormat.percent($0.cpu) : nil })
-        case .memory: (text, hint) = number(row.numbers.map { StatsFormat.bytes(Double($0.memory)) })
-        case .disk: (text, hint) = number(row.diskRate.flatMap { $0.isFinite ? StatsFormat.rateMenu($0) : nil })
-        case .user: text = row.user.map(ProcessText.shown) ?? String(row.userID)
         }
     }
 
     /// What VoiceOver says for the whole row.
     static func spoken(_ item: FlatRow) -> String {
         let row = item.row
-        return "\(row.shownName), PID \(row.id.pid), CPU \(row.rates.flatMap { $0.cpu.isFinite ? StatsFormat.percent($0.cpu) : nil } ?? "not known")"
+        return "\(row.shownName), PID \(row.id.pid), CPU \(ProcessColumn.cpu.spec.text(row) ?? "not known")"
             + (item.fits ? "" : ", does not fit the search")
-    }
-}
-
-extension ProcessColumn {
-    var title: String {
-        switch self {
-        case .name: "Name"
-        case .pid: "PID"
-        case .cpu: "CPU"
-        case .memory: "Memory"
-        case .disk: "Disk"
-        case .user: "User"
-        }
-    }
-    var width: CGFloat {
-        switch self {
-        case .name: 300
-        case .pid: 70
-        case .cpu: 70
-        case .memory: 90
-        case .disk: 100
-        case .user: 130
-        }
     }
 }
 
@@ -114,18 +83,16 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private var away: Set<ProcessIdentity> = []
     private var isRefreshing = false
     private var look = ProcessTableLook(generation: -1)
-    private let columns = ProcessColumn.allCases
+    /// As `table.tableColumns`, left to right.
+    private var columns: [ProcessColumn] = []
 
     init(model: ProcessInspectorModel) {
         self.model = model
         super.init()
-        for column in columns {
-            let c = NSTableColumn(identifier: .init(column.rawValue))
-            c.headerCell = ProcessHeaderCell(textCell: column.title)
-            c.headerCell.alignment = column.isText ? .left : .right
-            c.resizingMask = column == .name ? .autoresizingMask : []
-            table.addTableColumn(c)
-        }
+        let header = ProcessHeaderView(frame: table.headerView?.frame ?? .zero)
+        header.onMenu = { [weak self] in self?.columnMenu() }
+        table.headerView = header
+        arrangeColumns()
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.allowsColumnReordering = false
         table.allowsColumnResizing = false
@@ -158,7 +125,45 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         scroll.autohidesScrollers = true
         applyLook()
         model.onChange = { [weak self] in self?.refresh() }
+        model.onColumns = { [weak self] in
+            self?.arrangeColumns()
+            self?.sizeColumns()
+        }
         refresh()
+    }
+
+    // MARK: columns (#3087)
+
+    /// Takes away and adds what differs from the model; the other columns, the rows and their cells stay.
+    private func arrangeColumns() {
+        columns = model.columns
+        for c in table.tableColumns where !columns.contains(where: { $0.rawValue == c.identifier.rawValue }) { table.removeTableColumn(c) }
+        for (place, column) in columns.enumerated() {
+            let id = NSUserInterfaceItemIdentifier(column.rawValue), spec = column.spec
+            guard table.tableColumn(withIdentifier: id) == nil else { continue }
+            let c = NSTableColumn(identifier: id)
+            c.headerCell = ProcessHeaderCell(textCell: spec.title)
+            c.headerCell.alignment = spec.isText ? .left : .right
+            c.headerToolTip = spec.name == spec.title ? nil : spec.name
+            c.resizingMask = column == .name ? .autoresizingMask : []
+            table.addTableColumn(c)
+            table.moveColumn(table.numberOfColumns - 1, toColumn: place)
+        }
+    }
+
+    /// The right click on the header: every column with a tick when it is shown.
+    func columnMenu() -> NSMenu? {
+        guard model.actions.question == nil else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for column in ProcessColumn.allCases {
+            let isShown = columns.contains(column)
+            let item = ProcessMenuItem(title: column.spec.name) { [weak model] in model?.setShown(column, !isShown) }
+            item.state = isShown ? .on : .off
+            item.isEnabled = column != .name
+            menu.addItem(item)
+        }
+        return menu
     }
 
     // MARK: look
@@ -174,11 +179,15 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.rowHeight = look.rowHeight
         table.backgroundColor = look.background
         scroll.backgroundColor = look.background
-        for (c, column) in zip(table.tableColumns, columns) {
-            c.minWidth = sz(column == .name ? 160 : column.width)
-            c.width = sz(column.width)
-        }
         if let header = table.headerView { header.frame.size.height = look.headerHeight }
+        sizeColumns()
+    }
+
+    private func sizeColumns() {
+        for (c, column) in zip(table.tableColumns, columns) {
+            c.minWidth = sz(column == .name ? 160 : column.spec.width)
+            c.width = sz(column.spec.width)
+        }
         table.sizeToFit()
         scroll.tile()
         markSort()
@@ -189,9 +198,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         for (c, column) in zip(table.tableColumns, columns) {
             let sort = model.tree.sort.flatMap { $0.column == column ? $0 : nil }
             c.headerCell.state = sort == nil ? .off : .on
-            c.headerCell.stringValue = column.title + (sort.map { $0.ascending ? " \u{2191}" : " \u{2193}" } ?? "")
+            c.headerCell.stringValue = column.spec.title + (sort.map { $0.ascending ? " \u{2191}" : " \u{2193}" } ?? "")
             let state = sort.map { $0.ascending ? "sorted ascending" : "sorted descending" } ?? "not sorted"
-            c.headerCell.setAccessibilityLabel("\(column.title), \(state)")
+            c.headerCell.setAccessibilityLabel("\(column.spec.name), \(state)")
         }
         table.headerView?.needsDisplay = true
     }
@@ -454,6 +463,12 @@ final class ProcessMenuItem: NSMenuItem {
     @objc func press() { run() }
 }
 
+final class ProcessHeaderView: NSTableHeaderView {
+    var onMenu: (() -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+}
+
 /// No stored properties: AppKit copies header cells bit by bit.
 final class ProcessHeaderCell: NSTableHeaderCell {
     override func draw(withFrame frame: NSRect, in view: NSView) {
@@ -514,8 +529,9 @@ final class ProcessCell: NSView {
         self.onTriangle = onTriangle
         super.init(frame: .zero)
         identifier = .init(column.rawValue)
-        label.alignment = column.isText ? .left : .right
-        label.lineBreakMode = .byTruncatingTail
+        label.alignment = column.spec.isText ? .left : .right
+        label.lineBreakMode = column == .path ? .byTruncatingMiddle : .byTruncatingTail
+        label.allowsExpansionToolTips = column == .path     // the whole path when it does not fit
         addSubview(label)
         guard column == .name else { return }
         let button = NSButton(title: "", target: self, action: #selector(pressTriangle))
@@ -537,7 +553,7 @@ final class ProcessCell: NSView {
         self.look = look
         if restyled { triangle?.contentTintColor = look.dim }
         if restyled || new.isDim != old?.isDim {
-            label.font = switch (column.isText, new.isDim) {
+            label.font = switch (column.spec.isText, new.isDim) {
             case (true, false): look.font
             case (true, true): look.slanted
             case (false, false): look.digits

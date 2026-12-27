@@ -4,17 +4,17 @@
  "mutants": [
   {
    "name": "nil-sorted-as-0",
-   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
-   "old": "case .cpu: return order { $0.rates.flatMap { $0.cpu.isFinite ? $0.cpu : nil } }",
-   "new": "case .cpu: return order { $0.rates?.cpu ?? 0 }",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessColumns.swift",
+   "old": "let known: @Sendable (ProcessRow) -> Double? = { value($0).flatMap { $0.isFinite ? $0 : nil } }",
+   "new": "let known: @Sendable (ProcessRow) -> Double? = { value($0) ?? 0 }",
    "filter": "FlatTreeTests/testRowsWithoutANumberGoLastBothWaysAndTiesStandByPIDThenStart",
    "expect": "killed"
   },
   {
    "name": "third-click-stays-sorted",
    "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
-   "old": "ProcessSort(column: column, ascending: !column.isText) : nil",
-   "new": "ProcessSort(column: column, ascending: !column.isText) : now",
+   "old": "ProcessSort(column: column, ascending: !isText) : nil",
+   "new": "ProcessSort(column: column, ascending: !isText) : now",
    "filter": "FlatTreeTests/testTheThreeStepsForATextAndANumber",
    "expect": "killed"
   },

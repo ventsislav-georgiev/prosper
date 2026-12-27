@@ -23,7 +23,7 @@
    "file": "app/Sources/StatsCore/ProcessTable.swift",
    "old": "(0..<Self.shortestSpan).contains(time - before.time)",
    "new": "time - before.time < Self.shortestSpan",
-   "filter": "ProcessTableTests/testAClockThatWentBackIsRateZeroAndANewBase",
+   "filter": "ProcessTableTests/testAClockThatWentBackGivesNoRateAndANewBase",
    "expect": "killed"
   }
  ]

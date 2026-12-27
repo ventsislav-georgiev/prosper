@@ -97,7 +97,7 @@ final class ProcessEndTests: XCTestCase {
         func select(_ pids: [Int32]) { table?.selectRowIndexes(IndexSet(pids.map(place).filter { $0 >= 0 }), byExtendingSelection: false) }
         var selected: [Int32] { actions.selected.map(\.pid) }
         func cell(_ pid: Int32, _ column: ProcessColumn) -> ProcessCell? {
-            guard let n = ProcessColumn.allCases.firstIndex(of: column), place(pid) >= 0 else { return nil }
+            guard let n = table?.column(withIdentifier: .init(column.rawValue)), n >= 0, place(pid) >= 0 else { return nil }
             return table?.view(atColumn: n, row: place(pid), makeIfNecessary: false) as? ProcessCell
         }
     }
@@ -447,7 +447,7 @@ final class ProcessEndTests: XCTestCase {
             func isSlanted(_ pid: Int32, _ column: ProcessColumn) -> Bool? {
                 s.cell(pid, column)?.label.font?.fontDescriptor.symbolicTraits.contains(.italic)
             }
-            for column in ProcessColumn.allCases {
+            for column in ProcessColumn.usual {
                 XCTAssertEqual(isSlanted(11, column), true, "\(column), contrast \(high)")
                 XCTAssertEqual(isSlanted(13, column), false, "\(column), contrast \(high)")
             }

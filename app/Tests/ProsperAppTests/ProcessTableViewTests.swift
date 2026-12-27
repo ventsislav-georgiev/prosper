@@ -7,6 +7,7 @@ import XCTest
 final class ProcessFeed: @unchecked Sendable {
     private let lock = NSLock()
     private var _rows: [ProcessRow]?, _held = false
+    private var _asked: [ProcessReads] = [], _answer: (@Sendable (ProcessReads) -> [ProcessRow]?)?
     private var _reads = 0, _running = 0, _most = 0, _waits: [Duration] = [], _going = 0, _cancelled = 0
 
     init(_ rows: [ProcessRow]? = []) { _rows = rows }
@@ -15,6 +16,9 @@ final class ProcessFeed: @unchecked Sendable {
     /// A reading does not end while this is true.
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
     var reads: Int { lock.withLock { _reads } }
+    /// #3087: what each reading was told to take, and who answers it in place of `rows`.
+    var asked: [ProcessReads] { lock.withLock { _asked } }
+    var answer: (@Sendable (ProcessReads) -> [ProcessRow]?)? { get { lock.withLock { _answer } } set { lock.withLock { _answer = newValue } } }
     var running: Int { lock.withLock { _running } }
     var most: Int { lock.withLock { _most } }
     var waits: [Duration] { lock.withLock { _waits } }
@@ -29,20 +33,23 @@ final class ProcessFeed: @unchecked Sendable {
     static let still = SuspendingClock.now
     @MainActor func model(signals: ProcessSignals? = nil, interval: ProcessInterval = .usual,
                           keep: @escaping (ProcessInterval) -> Void = { _ in },
+                          keepColumns: @escaping ([ProcessColumn]) -> Void = { _ in },
                           now: @escaping () -> SuspendingClock.Instant = { ProcessFeed.still },
                           ending: @escaping ProcessInspectorModel.Pause = { _ in try await Task.sleep(for: .seconds(3_600)) }) -> ProcessInspectorModel {
         let none = ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil })
-        let model = ProcessInspectorModel(source: { await self.read() }, signals: signals ?? none, interval: interval, keep: keep, now: now,
+        let model = ProcessInspectorModel(source: { await self.read($0) }, signals: signals ?? none, interval: interval, keep: keep,
+                                          keepColumns: keepColumns, now: now,
                                           pause: { try await self.wait($0) },
                                           resting: { _ in try await Task.sleep(for: .milliseconds(20)) }, ending: ending)
         model.announce = { [weak self] in self?.said.append($0) }
         return model
     }
 
-    private func read() async -> [ProcessRow]? {
-        lock.withLock { _reads += 1; _running += 1; _most = max(_most, _running) }
+    private func read(_ reads: ProcessReads) async -> [ProcessRow]? {
+        lock.withLock { _asked.append(reads); _reads += 1; _running += 1; _most = max(_most, _running) }
         while held { await Task.detached { try? await Task.sleep(for: .milliseconds(2)) }.value }   // also when cancelled
-        return lock.withLock { _running -= 1; return _rows }
+        let rows = answer.map { $0(reads) } ?? self.rows
+        return lock.withLock { _running -= 1; return rows }
     }
 
     private func wait(_ time: Duration) async throws {
@@ -215,8 +222,8 @@ final class ProcessTableViewTests: XCTestCase {
         }
         func selected() -> [Int32] { table.selectedRowIndexes.compactMap { controller.shown.indices.contains($0) ? controller.shown[$0].id.pid : nil } }
         func cell(_ pid: Int32, _ column: ProcessColumn) -> ProcessCell? {
-            guard let row = controller.shown.firstIndex(where: { $0.id.pid == pid }),
-                  let n = ProcessColumn.allCases.firstIndex(of: column) else { return nil }
+            let n = table.column(withIdentifier: .init(column.rawValue))
+            guard n >= 0, let row = controller.shown.firstIndex(where: { $0.id.pid == pid }) else { return nil }
             return table.view(atColumn: n, row: row, makeIfNecessary: false) as? ProcessCell
         }
         func click(_ column: ProcessColumn) {
@@ -291,11 +298,11 @@ final class ProcessTableViewTests: XCTestCase {
         for column in [ProcessColumn.cpu, .memory, .disk] {
             let cell = s.cell(1, column)
             XCTAssertEqual(cell?.label.stringValue, "\u{2013}", "\(column)")
-            XCTAssertEqual(cell?.label.toolTip, ProcessCellContent.ownUser == 501 ? ProcessCellContent.refused : ProcessCellContent.refusedOther, "\(column)")
+            XCTAssertEqual(cell?.label.toolTip, ProcessCellContent.ownUser == 501 ? ProcessColumnSpec.refused : ProcessColumnSpec.refusedOther, "\(column)")
             XCTAssertEqual(cell?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(cell?.label.alignment, .right, "\(column)")
         }
-        XCTAssertEqual(ProcessColumn.allCases.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0 MB/s", "example"])
+        XCTAssertEqual(ProcessColumn.usual.map { s.cell(2, $0)?.label.stringValue }, ["p2", "2", "150%", "5 MB", "2.0 MB/s", "example"])
         XCTAssertEqual(s.cell(2, .cpu)?.label.textColor, NSColor(Neon.textPrimary))
         XCTAssertTrue(s.cell(2, .cpu)?.label.toolTip == nil)
         XCTAssertEqual(s.cell(3, .cpu)?.label.toolTip, "Known after the next reading.")
@@ -423,7 +430,7 @@ final class ProcessTableViewTests: XCTestCase {
     func testAParentIsDimAndSaysThatItDoesNotFit() async {
         let s = await stage([fakeProcess(1, name: "launcher"), fakeProcess(2, parent: 1, name: "worker"), fakeProcess(3)])
         await search(s, "worker", fits: [1, 2])
-        for column in ProcessColumn.allCases {
+        for column in ProcessColumn.usual {
             XCTAssertEqual(s.cell(1, column)?.label.textColor, NSColor(Neon.textSecondary), "\(column)")
             XCTAssertEqual(s.cell(2, column)?.label.textColor, NSColor(Neon.textPrimary), "\(column)")
         }

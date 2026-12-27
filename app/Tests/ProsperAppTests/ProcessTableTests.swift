@@ -91,7 +91,7 @@ final class ProcessTableTests: XCTestCase {
         XCTAssertEqual(table.knownCount, 1)
     }
 
-    func testCounterGoingBackIsRateZero() {
+    func testACounterGoingBackGivesNoRate() {
         let kernel = FakeKernel()
         kernel.records = [record(7)]
         kernel.usages[7] = usage(cpuSeconds: 5, read: 900, written: 900)
@@ -99,10 +99,19 @@ final class ProcessTableTests: XCTestCase {
         _ = table.read()
         kernel.time += 1
         kernel.usages[7] = usage(cpuSeconds: 1, read: 10, written: 1_000)
-        XCTAssertEqual(table.read()?.first?.rates, ProcessRates(cpu: 0, diskRead: 0, diskWritten: 100))
+        let back = table.read()?.first
+        XCTAssertTrue(back?.numbers != nil && back?.rates == nil, "not 0 (#3087)")
+        for next in [usage(cpuSeconds: 2, read: 5, written: 1_000), usage(cpuSeconds: 3, read: 5, written: 1)] {
+            kernel.time += 1
+            kernel.usages[7] = next
+            XCTAssertTrue(table.read()?.first?.rates == nil, "one of them is enough")
+        }
+        kernel.time += 1
+        kernel.usages[7] = usage(cpuSeconds: 3.5, read: 5, written: 1)
+        XCTAssertEqual(table.read()?.first?.rates?.cpu ?? -1, 0.5, accuracy: 0.001)
     }
 
-    func testAClockThatWentBackIsRateZeroAndANewBase() {
+    func testAClockThatWentBackGivesNoRateAndANewBase() {
         let kernel = FakeKernel()
         kernel.records = [record(7)]
         kernel.usages[7] = usage()
@@ -110,7 +119,7 @@ final class ProcessTableTests: XCTestCase {
         _ = table.read()
         kernel.time -= 1
         kernel.usages[7] = usage(cpuSeconds: 1, read: 10, written: 10)
-        XCTAssertEqual(table.read()?.first?.rates, ProcessRates(cpu: 0, diskRead: 0, diskWritten: 0))
+        XCTAssertTrue(table.read()?.first?.rates == nil)
         kernel.time += 0.5
         kernel.usages[7] = usage(cpuSeconds: 1.25, read: 20, written: 10)
         let next = table.read()?.first?.rates
