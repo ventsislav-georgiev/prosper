@@ -404,6 +404,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
     case agentSessions
     case agentIsland
     case sessionsMode
+    case processInspector
 
     package var title: String {
         switch self {
@@ -430,6 +431,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentSessions: return "Open Agent Sessions"
         case .agentIsland: return "Open Agent Island"
         case .sessionsMode: return "Open Sessions Mode"
+        case .processInspector: return "Open Process Inspector"
         }
     }
 
@@ -459,6 +461,7 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         case .agentSessions: return 21
         case .agentIsland: return 22
         case .sessionsMode: return 23
+        case .processInspector: return 24
         }
     }
 
@@ -476,6 +479,8 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
         // #1536: the island it opens is the extension's own.
         // #2886: the launcher's Sessions mode reads that store too, and only says so while it is off.
         case .agentSessions, .agentIsland, .sessionsMode: return "com.prosper.agentisland"
+        // #3021: its window belongs to the extension.
+        case .processInspector: return "com.prosper.processinspector"
         default: return nil
         }
     }
@@ -552,6 +557,9 @@ package enum ShortcutAction: String, CaseIterable, Sendable {
             return unsetKeyCombo
         case .agentIsland:
             // #1536 (OQ-95): opt-in; the launcher's Open Agent Island command is the always-available trigger.
+            return unsetKeyCombo
+        case .processInspector:
+            // #3021: opt-in; the launcher's Process Inspector entry is there without a key.
             return unsetKeyCombo
         }
     }

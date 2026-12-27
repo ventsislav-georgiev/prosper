@@ -54,8 +54,8 @@
   {
    "name": "save-no-rerun",
    "file": "app/Sources/ProsperApp/SettingsWindow.swift",
-   "old": "        ShortcutStore.setCombo(c, for: .agentIsland)\n        SettingsHooks.shared.onShortcutsChanged?()\n",
-   "new": "        ShortcutStore.setCombo(c, for: .agentIsland)\n",
+   "old": "        ShortcutStore.setCombo(c, for: action)\n        SettingsHooks.shared.onShortcutsChanged?()\n",
+   "new": "        ShortcutStore.setCombo(c, for: action)\n",
    "expect": "killed"
   },
   {

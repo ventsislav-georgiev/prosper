@@ -1,0 +1,231 @@
+import AppKit
+import Carbon
+import ProsperCore
+import ProsperShortcuts
+import XCTest
+@testable import ProsperApp
+@testable import ProsperEngineKernel
+@testable import ProsperExtensions
+
+/// #3021: the Process Inspector's shell: its extension and gate, its shortcut, its runner entry and its window. No window is
+/// shown (`present` and `rememberFrame` are recorders), no hot key is registered (the rows read what would be), and the
+/// stores are the scratch ones. Of the life cycle rows, "failed rollback" and "foreign signer" do not apply: opening writes
+/// nothing and loads no code.
+@MainActor
+final class ProcessInspectorWindowTests: XCTestCase {
+    private static let id = "com.prosper.processinspector"
+
+    private var app: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+    private var shipped: URL { app.appendingPathComponent("Sources/ProsperApp/Resources/extensions/processinspector", isDirectory: true) }
+
+    /// A registry over the shipped extension alone; `enabled` nil: a fresh install.
+    private func registry(enabled: [String]?, disabled: [String]? = nil) throws -> ExtensionRegistry {
+        let root = tempDir("processinspector-ext"), system = root.appendingPathComponent("system", isDirectory: true)
+        try FileManager.default.createDirectory(at: system, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: shipped, to: system.appendingPathComponent("processinspector", isDirectory: true))
+        let d = scratchDefaults("processinspector")
+        if let enabled { d.set(enabled, forKey: "enabledExtensionIDs") }
+        if let disabled { d.set(disabled, forKey: "disabledExtensionIDs") }
+        return GateFixture(systemDir: system, userDir: root.appendingPathComponent("user"), defaults: d).registry()
+    }
+
+    @MainActor private final class Rig {
+        let w = ProcessInspectorWindow()
+        var presented: [NSWindow] = [], frames = 0
+        init(on: Bool = true) {
+            w.present = { [unowned self] in presented.append($0) }
+            w.rememberFrame = { [unowned self] _ in frames += 1 }
+            w.extLive = on
+        }
+    }
+
+    private func rig(on: Bool = true) -> Rig {
+        let r = Rig(on: on)
+        addTeardownBlock { @MainActor in r.w.window?.close() }
+        return r
+    }
+
+    // MARK: the extension
+
+    func testTheExtensionIsOffOnAFreshInstallAndInAnOlderVersionsList() throws {
+        let m = try ExtensionLoader.load(directory: shipped, isSystem: true, hostVersion: "0.0.0").manifest
+        XCTAssertEqual(m.extension.id, Self.id)
+        XCTAssertEqual(m.extension.title, "Process Inspector")
+        XCTAssertEqual(m.extension.isSystem, true)
+        XCTAssertEqual(m.extension.defaultDisabled, true)
+        XCTAssertEqual(m.contributes?.allSettingsSections.map(\.id), ["processinspector"])
+        XCTAssertTrue(NSImage(systemSymbolName: "waveform.path.ecg.rectangle", accessibilityDescription: nil) != nil, "the symbol exists")
+
+        func isLive(_ enabled: [String]?, _ disabled: [String]? = nil) throws -> Bool {
+            try XCTUnwrap(registry(enabled: enabled, disabled: disabled).record(id: Self.id)).isLive
+        }
+        XCTAssertFalse(try isLive(nil), "a fresh install")
+        XCTAssertFalse(try isLive(["com.prosper.agentisland"], ["com.prosper.calc"]), "a list from before it")
+        XCTAssertTrue(try isLive([Self.id], []), "turned on")
+    }
+
+    func testTheAppPushesTheGateAtLaunchAndAtEachChange() throws {
+        let text = try String(contentsOf: app.appendingPathComponent("Sources/ProsperApp/AppDelegate.swift"), encoding: .utf8)
+        XCTAssertTrue(text.contains(#"record(id: "com.prosper.processinspector")?.isLive ?? false"#), "live = enabled and trusted")
+        let parts = text.components(separatedBy: "extensions.onEnabledChanged = {")
+        XCTAssertEqual(parts.count, 2)
+        XCTAssertEqual(parts.first?.components(separatedBy: "ProcessInspectorWindow.shared.extLive = processInspectorExtLive").count, 2, "at launch")
+        XCTAssertEqual(parts.last?.components(separatedBy: "ProcessInspectorWindow.shared.extLive = self.processInspectorExtLive").count, 2, "at a change")
+        XCTAssertEqual(text.components(separatedBy: "addWindow(.processInspector)").count, 2, "its key is offered for registration")
+        let settings = try String(contentsOf: app.appendingPathComponent("Sources/ProsperApp/SettingsWindow.swift"), encoding: .utf8)
+        XCTAssertTrue(settings.contains(#"case "com.prosper.processinspector": footer = AnyView(ProcessInspectorPane())"#), "its Settings page has the shortcut row")
+    }
+
+    // MARK: the shortcut
+
+    func testTheShortcutHasNoDefaultKeyAndItsOwnId() {
+        let a = ShortcutAction.processInspector
+        XCTAssertEqual(a.title, "Open Process Inspector")
+        XCTAssertEqual(a.defaultCombo, unsetKeyCombo)
+        XCTAssertEqual(a.owningExtensionID, Self.id)
+        XCTAssertEqual(a.hotKeyId, 24)
+        let ids = ShortcutAction.allCases.map(\.hotKeyId)
+        XCTAssertEqual(Set(ids).count, ids.count, "each fixed action has its own id")
+        XCTAssertTrue(ids.allSatisfy { $0 >= 1 && $0 < GlobalHotKey.customIdBase }, "below the custom shortcuts' range")
+    }
+
+    /// Recorded in Settings, the key is registered while the extension is on, and only then.
+    func testARecordedKeyIsRegisteredOnlyWhileTheExtensionIsOn() throws {
+        XCTAssertTrue(Preferences.defaults is XCTestDefaults, "never the app's or the operator's defaults")
+        guard Preferences.defaults is XCTestDefaults else { return }
+        let hooks = SettingsHooks.shared, kept = hooks.onShortcutsChanged
+        var reran = 0
+        hooks.onShortcutsChanged = { reran += 1 }
+        defer { hooks.onShortcutsChanged = kept; ShortcutStore.reset(.processInspector) }
+        let on = try registry(enabled: [Self.id]), off = try registry(enabled: nil)
+        func registered(_ r: ExtensionRegistry?) -> [KeyCombo] {
+            ShortcutStore.builtInRegistrations([(action: ShortcutAction.processInspector, payload: 1)],
+                                               isAvailable: { $0.isAvailable(registry: r) }, held: []).map(\.combo)
+        }
+        ShortcutStore.reset(.processInspector)
+        XCTAssertEqual(registered(on), [], "nothing recorded: no key")
+        let mine = KeyCombo(keyCode: UInt32(kVK_ANSI_P), carbonModifiers: UInt32(controlKey | optionKey), display: "⌃⌥P")
+        ActionShortcutSection.save(mine, for: .processInspector)
+        XCTAssertEqual(reran, 1, "a recorded key applies at once")
+        XCTAssertEqual(registered(on), [mine])
+        XCTAssertEqual(registered(off), [], "off: the recorded key is not taken")
+        XCTAssertEqual(registered(nil), [])
+        XCTAssertFalse(ShortcutAction.processInspector.isAvailable(registry: off), "nor listed in Settings")
+    }
+
+    // MARK: the command runner
+
+    private func entries(_ query: String) async -> [SearchHit] {
+        guard case .search(let hits) = await CommandRouter.run(query) else { return [] }
+        return hits.filter { $0.metaCommand == .openProcessInspector }
+    }
+
+    func testTheRunnerEntryIsFoundByItsSearchWordsOnlyWhileTheExtensionIsOn() async throws {
+        let previous = CommandRouter.registry
+        addTeardownBlock { @MainActor in CommandRouter.registry = previous }
+        let words = ["process inspector", "process hacker", "system informer", "task manager", "activity monitor"]
+        CommandRouter.registry = try registry(enabled: [Self.id])
+        for q in words {
+            let hits = await entries(q)
+            XCTAssertEqual(hits.map(\.title), ["Process Inspector"], q)
+            XCTAssertEqual(hits.map(\.subtitle), ["Prosper"], "\(q): the search words are never shown")
+        }
+        CommandRouter.registry = try registry(enabled: nil)
+        for q in words {
+            let hits = await entries(q)
+            XCTAssertEqual(hits.count, 0, "off: \(q)")
+        }
+        XCTAssertEqual(MetaCommand.openProcessInspector.label, "Open Process Inspector")
+    }
+
+    // MARK: the window
+
+    func testOffOpensNothing() {
+        XCTAssertFalse(ProcessInspectorWindow().extLive, "off until told")
+        let r = rig(on: false)
+        XCTAssertFalse(r.w.show())
+        r.w.toggleFromShortcut()   // a press that was already on its way
+        XCTAssertTrue(r.w.window == nil)
+        XCTAssertEqual(r.presented.count, 0)
+        XCTAssertEqual(r.frames, 0)
+    }
+
+    func testOneWindowAndASecondOpeningBringsItToTheFront() throws {
+        let r = rig()
+        XCTAssertTrue(r.w.show())
+        let win = try XCTUnwrap(r.w.window)
+        XCTAssertEqual(win.title, "Process Inspector")
+        XCTAssertTrue(win.styleMask.contains([.titled, .closable, .miniaturizable, .resizable]))
+        XCTAssertTrue(r.w.show())
+        XCTAssertTrue(r.w.window === win, "the same window")
+        XCTAssertEqual(r.presented.count, 2)
+        XCTAssertTrue(r.presented.allSatisfy { $0 === win })
+        XCTAssertEqual(r.frames, 1, "its saved frame is read once, at opening")
+    }
+
+    func testTheShortcutClosesAFocusedWindowAndOtherwiseBringsItToTheFront() {
+        let kept = WindowToggle.state
+        addTeardownBlock { @MainActor in WindowToggle.state = kept }
+        let r = rig()
+        WindowToggle.state = { _ in (true, false) }
+        r.w.toggleFromShortcut()
+        r.w.toggleFromShortcut()
+        XCTAssertEqual(r.presented.count, 2, "opened, then brought to the front")
+        WindowToggle.state = { _ in (true, true) }
+        r.w.toggleFromShortcut()
+        XCTAssertTrue(r.w.window == nil, "focused: closed")
+    }
+
+    func testTurningTheExtensionOffClosesTheWindowAndLeavesNothing() async throws {
+        let r = rig()
+        XCTAssertTrue(r.w.show())
+        weak var view = r.w.window?.contentViewController
+        XCTAssertTrue(view != nil)
+        r.w.extLive = false
+        XCTAssertTrue(r.w.window == nil)
+        r.presented = []
+        for _ in 0..<200 where view != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(view == nil, "the closed window's view is gone")
+        XCTAssertFalse(r.w.show(), "and it stays closed")
+        r.w.extLive = true
+        XCTAssertTrue(r.w.window == nil, "turning it on again opens nothing by itself")
+        XCTAssertTrue(r.w.show())
+        XCTAssertEqual(r.frames, 2, "a new window")
+    }
+
+    func testCommandWCloses() throws {
+        let r = rig()
+        XCTAssertTrue(r.w.show())
+        let win = try XCTUnwrap(r.w.window)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                                 windowNumber: win.windowNumber, context: nil, characters: "w",
+                                                 charactersIgnoringModifiers: "w", isARepeat: false, keyCode: UInt16(kVK_ANSI_W)))
+        XCTAssertTrue(win.performKeyEquivalent(with: key))
+        XCTAssertTrue(r.w.window == nil)
+    }
+
+    /// The Dock icon: counted while open, no longer once closed. DockPolicy's own effects are fakes.
+    func testTheDockIconFollowsTheWindow() throws {
+        let dock = DockPolicyTests.Rig()
+        defer { dock.done() }
+        let w = ProcessInspectorWindow()
+        w.rememberFrame = { _ in }
+        w.extLive = true
+        w.show()
+        let win = try XCTUnwrap(w.window)
+        XCTAssertTrue(DockPolicy.isShown(win))
+        XCTAssertEqual(dock.orders.count, 1)
+        w.extLive = false
+        XCTAssertFalse(DockPolicy.isShown(win))
+    }
+
+    func testTheOpenWindowFollowsTheInterfaceSize() throws {
+        let r = rig()
+        XCTAssertTrue(r.w.show())
+        let win = try XCTUnwrap(r.w.window)
+        AppDelegate.applyThemedWindowSizing([win], scale: 1.5)
+        XCTAssertEqual(win.contentMinSize, ProcessInspectorWindow.contentMinSize(scale: 1.5))
+    }
+}

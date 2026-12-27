@@ -1,0 +1,62 @@
+{
+ "entry": 3021,
+ "filter": "ProcessInspectorWindowTests",
+ "mutants": [
+  {
+   "name": "key-kept-while-off",
+   "file": "app/Sources/ProsperShortcuts/KeyCombo.swift",
+   "old": "        case .processInspector: return \"com.prosper.processinspector\"\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testARecordedKeyIsRegisteredOnlyWhileTheExtensionIsOn",
+   "expect": "killed"
+  },
+  {
+   "name": "runner-entry-kept-while-off",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": " where e.meta != .openProcessInspector || snap.processInspector {",
+   "new": " {",
+   "filter": "ProcessInspectorWindowTests/testTheRunnerEntryIsFoundByItsSearchWordsOnlyWhileTheExtensionIsOn",
+   "expect": "killed"
+  },
+  {
+   "name": "window-opens-while-off",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "        guard extLive else { return false }\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testOffOpensNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "off-leaves-the-window-open",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "var extLive = false { didSet { if !extLive { window?.close() } } }",
+   "new": "var extLive = false",
+   "filter": "ProcessInspectorWindowTests/testTurningTheExtensionOffClosesTheWindowAndLeavesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "closed-window-still-held",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "                self.window = nil\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testTurningTheExtensionOffClosesTheWindowAndLeavesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "dock-icon-stays",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "                DockPolicy.windowDidHide(win)\n",
+   "new": "",
+   "filter": "ProcessInspectorWindowTests/testTheDockIconFollowsTheWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "agents-may-open-it",
+   "file": "app/Sources/ProsperApp/Control/ControlActions.swift",
+   "old": "        .processInspector,\n",
+   "new": "",
+   "filter": "ControlActionsTests/testScreenReadersAreHumanOnly|ControlActionsTests/testAgentRunnableBuiltInsArePinned",
+   "expect": "killed"
+  }
+ ]
+}

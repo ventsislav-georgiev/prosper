@@ -233,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentPoolRuntime.setExtensionLive(ccpoolExtLive)
         AgentsWindow.shared.mapOn = agentsMapExtLive   // #2905: opt-in; off, nothing of the map exists
         AgentsWindow.shared.cleanupOn = agentsCleanupExtLive   // #2965: opt-in too
+        ProcessInspectorWindow.shared.extLive = processInspectorExtLive   // #3021: opt-in too
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps
         // until the preference is on (the controller re-checks it on reload).
@@ -460,6 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AgentPoolRuntime.setExtensionLive(self.ccpoolExtLive)
             AgentsWindow.shared.mapOn = self.agentsMapExtLive
             AgentsWindow.shared.cleanupOn = self.agentsCleanupExtLive
+            ProcessInspectorWindow.shared.extLive = self.processInspectorExtLive   // off closes the window
             self.reconcileMouse()
         }
 
@@ -873,6 +875,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case TextViewerWindows.themedIdentifier:   // #1106
                 SettingsWindow.applyWindowOpacity(win)
                 win.contentMinSize = TextViewerWindows.contentMinSize(scale: scale)
+            case ProcessInspectorWindow.themedIdentifier:   // #3021
+                SettingsWindow.applyWindowOpacity(win)
+                win.contentMinSize = ProcessInspectorWindow.contentMinSize(scale: scale)
             default:
                 continue
             }
@@ -901,6 +906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // #1536: opens the island expanded on its first card needing input; #1581: pressed again, closes it.
         case .agentIsland: return { AgentIslandController.shared.toggleFocused() }
         case .sessionsMode: return { runner().toggleSessions() }   // #2886
+        case .processInspector: return { ProcessInspectorWindow.shared.toggleFromShortcut() }   // #3021
         case .calendarTogglePopup: return { CalendarBarController.shared.toggleFromShortcut() }
         default: return nil
         }
@@ -973,6 +979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         addWindow(.agentSessions)
         addWindow(.agentIsland)   // #1536: off by default (no combo), so nothing registers until one is recorded
         addWindow(.sessionsMode)  // #2886: off by default too
+        addWindow(.processInspector)  // #3021: off by default too
 
         // Built-in window management: snap the frontmost window to a screen edge,
         // maximize, or centre it. Applied via Accessibility to whatever app is
@@ -1439,6 +1446,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the Cleanup after agents extension is enabled + trusted (#2965).
     private var agentsCleanupExtLive: Bool {
         extensions.record(id: "com.prosper.agentscleanup")?.isLive ?? false
+    }
+
+    /// Whether the Process Inspector extension is enabled + trusted (#3021).
+    private var processInspectorExtLive: Bool {
+        extensions.record(id: "com.prosper.processinspector")?.isLive ?? false
     }
 
     /// Whether the Mouse extension is enabled + trusted. Every mouse service (scroll

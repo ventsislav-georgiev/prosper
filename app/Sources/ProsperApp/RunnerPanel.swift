@@ -433,6 +433,11 @@ final class RunnerPanel {
             if !AgentIslandController.shared.openFocused() {
                 LiveExtensionHostServices.shared.settingsOpener?("extensions")
             }
+        case .openProcessInspector:
+            // Turned off after the row was listed: the same pane, where it is turned on.
+            if !ProcessInspectorWindow.shared.show() {
+                LiveExtensionHostServices.shared.settingsOpener?("extensions")
+            }
         }
     }
 

@@ -483,7 +483,8 @@ enum CommandRouter {
                             registry: reg, bookmarksEnabled: bmOn,
                             commands: reg?.commandSearchEntries() ?? [],
                             menus: extensionLive(menusID) ? menus.cached() : [],
-                            menuApp: menus.appName)
+                            menuApp: menus.appName,
+                            processInspector: extensionLive(processInspectorID))
         }
         // Overlap the bookmark Lua call (off-main lane + JSON decode) with the CPU
         // scoring of apps/quicklinks below, instead of serializing after them.
@@ -528,7 +529,7 @@ enum CommandRouter {
         // so a real app never loses a tie to one — "settings" still puts System
         // Settings first (it's an AppIndex alias, score 1000) with Prosper Settings
         // just below it.
-        for e in nativeEntries {
+        for e in nativeEntries where e.meta != .openProcessInspector || snap.processInspector {
             if let s = SearchScore.score(q: q, tokens: tokens, matchText: e.haystack,
                                          tieLen: e.title.count) {
                 hits.append(SearchHit(kind: .command, title: e.title, subtitle: "Prosper",
@@ -597,11 +598,17 @@ enum CommandRouter {
          "eyedropper", .pickColor),
         ("Agent Island", "agent island sessions needs input dch claude notch",
          "sparkles", .openAgentIsland),
+        // #3021: found by the names people know from other systems; those words are never shown.
+        ("Process Inspector", "process inspector processes process hacker system informer task manager activity monitor",
+         "waveform.path.ecg.rectangle", .openProcessInspector),
     ]
 
     /// #2886: what finds the Sessions mode; the scored text, lowercased. Only words for the mode itself: a word-start hit
     /// scores above an app with a long name, so a common word here would take Return from it.
     private static let sessionsHaystack = "sessions agents claude"
+
+    /// #3021: the extension the Process Inspector entry comes and goes with.
+    private static let processInspectorID = "com.prosper.processinspector"
 
     /// Bookmark extension id, shared by the snapshot + fetch.
     private static let bookmarksID = "com.prosper.bookmarks"
@@ -618,6 +625,7 @@ enum CommandRouter {
         let commands: [ExtensionRegistry.CommandSearchEntry]
         let menus: [MenuCommand]
         let menuApp: String
+        let processInspector: Bool
     }
 
     /// Ranked bookmark rows (off-main Lua lane + decode), or [] when bookmarks are

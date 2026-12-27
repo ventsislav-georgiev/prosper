@@ -64,7 +64,7 @@ final class MarketplaceWindow {
     }
 }
 
-private final class MarketplaceClosableWindow: MinimumKeepingWindow {
+final class MarketplaceClosableWindow: MinimumKeepingWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command),
            event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {

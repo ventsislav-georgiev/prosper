@@ -340,6 +340,7 @@ extension ShortcutAction {
         case .agentSessions: return "sidebar.left"
         case .agentIsland: return "sparkles"
         case .sessionsMode: return "bubble.left.and.bubble.right"
+        case .processInspector: return "waveform.path.ecg.rectangle"
         }
     }
 }

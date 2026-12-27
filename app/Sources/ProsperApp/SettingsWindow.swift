@@ -931,6 +931,7 @@ private struct SettingsRootView: View {
         // Agents map (#2905): nothing to set; one line while Agent Island is off.
         case "com.prosper.agentsmap":
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true)
+        case "com.prosper.processinspector": footer = AnyView(ProcessInspectorPane())   // #3021
         case "com.prosper.agentscleanup":   // #2965: the same
             footer = AgentsMapPane.footer(islandLive: registry.record(id: AgentWindowControls.islandExtensionID)?.isLive == true,
                                           CleanupPageWords.needsIsland)
@@ -1097,26 +1098,45 @@ struct XrayLookSection: View {
 /// #1536 (OQ-95): Agent Island › Shortcut: the global key for Open Agent Island, off by default (no combo).
 /// The same store and recorder as the Shortcuts pane's row; a change re-registers the hotkeys at once.
 struct AgentIslandShortcutSection: View {
-    static let label = ShortcutAction.agentIsland.title
     static let subtitle = "Opens the island on the first session that needs input, or closes it. Off until you record one."
-    @State private var combo = ShortcutStore.combo(for: .agentIsland)
 
     /// Saves `c` (unsetKeyCombo turns the shortcut off) and re-registers, as the Shortcuts pane's rows do.
     @MainActor static func save(_ c: KeyCombo) {
-        ShortcutStore.setCombo(c, for: .agentIsland)
+        ActionShortcutSection.save(c, for: .agentIsland)
+    }
+
+    var body: some View { ActionShortcutSection(action: .agentIsland, subtitle: Self.subtitle) }
+}
+
+/// A Shortcut section with the one global key of `action`, for a page whose extension owns it (Agent Island,
+/// #3021 Process Inspector).
+struct ActionShortcutSection: View {
+    let action: ShortcutAction
+    let subtitle: String
+    @State private var combo: KeyCombo
+
+    init(action: ShortcutAction, subtitle: String) {
+        self.action = action
+        self.subtitle = subtitle
+        _combo = State(initialValue: ShortcutStore.combo(for: action))
+    }
+
+    /// Saves `c` (unsetKeyCombo turns the shortcut off) and re-registers, as the Shortcuts pane's rows do.
+    @MainActor static func save(_ c: KeyCombo, for action: ShortcutAction) {
+        ShortcutStore.setCombo(c, for: action)
         SettingsHooks.shared.onShortcutsChanged?()
     }
 
     var body: some View {
         NeonSection("Shortcut") {
-            NeonRow(Self.label, subtitle: Self.subtitle) {
+            NeonRow(action.title, subtitle: subtitle) {
                 HStack(spacing: sz(6)) {
-                    ShortcutRecorder(combo: combo, actionName: Self.label) { combo = $0; Self.save($0) }
+                    ShortcutRecorder(combo: combo, actionName: action.title) { combo = $0; Self.save($0, for: action) }
                         .frame(width: sz(142), height: sz(24))
-                    Button { combo = unsetKeyCombo; Self.save(unsetKeyCombo) } label: { Image(systemName: "xmark.circle") }
+                    Button { combo = unsetKeyCombo; Self.save(unsetKeyCombo, for: action) } label: { Image(systemName: "xmark.circle") }
                         .buttonStyle(.borderless)
                         .help("Turn this shortcut off")
-                        .accessibilityLabel("Turn off \(Self.label) shortcut")
+                        .accessibilityLabel("Turn off \(action.title) shortcut")
                         .disabled(combo.carbonModifiers == 0)
                 }
             }

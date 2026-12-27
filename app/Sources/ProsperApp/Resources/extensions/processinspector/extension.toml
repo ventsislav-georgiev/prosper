@@ -1,0 +1,31 @@
+# Process Inspector: every process of this Mac in a window of its own.
+# Implemented natively (ProcessWindow/ProcessInspectorWindow.swift); this extension
+# is the enable/disable gate and the declarative Settings header.
+[extension]
+id          = "com.prosper.processinspector"
+name        = "processinspector"
+title       = "Process Inspector"
+description = "See every program running on your Mac in one window."
+version     = "1.0.0"
+author      = "Prosper"
+license     = "MIT"
+icon        = "waveform.path.ecg.rectangle"
+system      = true
+# Opt-in: it ships OFF. The user turns it on in Settings › Extensions.
+default_disabled = true
+
+[extension.host]
+min_version = "2.0.0"
+api_level   = 1
+
+[extension.entry]
+main = "init.lua"
+
+# Declarative (Tier-A) settings header only; the shortcut row renders natively as
+# the footer (ProcessInspectorPane).
+[[contributes.settings_sections]]
+id        = "processinspector"
+title     = "Process Inspector"
+icon      = "waveform.path.ecg.rectangle"
+accent    = "Inspector"
+subtitle  = "every program running on your Mac; open it from the command runner"

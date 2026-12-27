@@ -55,6 +55,7 @@ enum ControlActions {
         .agentIsland,
         .sessionsMode,
         .calendarTogglePopup,
+        .processInspector,
     ]
 
     /// #1848: an extension command that opens a Prosper panel that takes the keyboard: its own window
