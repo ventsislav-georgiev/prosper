@@ -1,0 +1,62 @@
+{
+ "entry": 3020,
+ "filter": "ProcessTableTests",
+ "mutants": [
+  {
+   "name": "identity-without-start-time",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "public struct ProcessIdentity: Hashable, Sendable {",
+   "new": "public struct ProcessIdentity: Hashable, Sendable {\n    public static func == (a: Self, b: Self) -> Bool { a.pid == b.pid }\n    public func hash(into hasher: inout Hasher) { hasher.combine(pid) }",
+   "expect": "killed"
+  },
+  {
+   "name": "loop-guard",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "guard var place = at, walkOf[place] == start else { continue }",
+   "new": "guard var place = at, walkOf[place] == -2 else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "younger-parent-guard",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "guard let place = places[row.parentPID], !rows[place].id.isYounger(than: row.id) else { return nil }",
+   "new": "guard let place = places[row.parentPID] else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "refused-becomes-zero",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "let usage = source.usage(record.id.pid)",
+   "new": "let usage: ProcessUsage? = source.usage(record.id.pid) ?? ProcessUsage(cpuTicks: 0, memory: 0, diskRead: 0, diskWritten: 0)",
+   "expect": "killed"
+  },
+  {
+   "name": "first-reading-as-rate-zero",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "guard let before, let now else { return nil }",
+   "new": "guard let now else { return nil }\n        let before = before ?? now",
+   "expect": "killed"
+  },
+  {
+   "name": "ended-kept",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "var next: [ProcessIdentity: Known] = [:]",
+   "new": "var next: [ProcessIdentity: Known] = known",
+   "expect": "killed"
+  },
+  {
+   "name": "name-cache",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": "if let before, before.shortName == record.shortName {",
+   "new": "if let before, before.shortName != record.shortName {",
+   "expect": "killed"
+  },
+  {
+   "name": "counter-back",
+   "file": "app/Sources/StatsCore/ProcSampler.swift",
+   "old": "guard dt > 0, now >= prev else { return 0 }\n        return Double(now - prev) / dt",
+   "new": "guard dt > 0 else { return 0 }\n        return Double(now &- prev) / dt",
+   "expect": "killed"
+  }
+ ]
+}
