@@ -5679,11 +5679,11 @@ struct XrayPanelView: View {
         let space = questions && XrayAnswerSheet.shown(panel) ? answerSpace : XrayAnswerSpace()   // #3078
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel[filter: XrayPane(tab)])   // #2231: the drawing pane's own filter
-                .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: tab)
                 .accessibilityLabel(filterLabel)
-                .disabled(space.covers).accessibilityHidden(space.covers)   // #3078: under the box in a short drawer: takes no key
+                .modifier(XrayFieldBox())   // #3080
+                .underAnswerBox(space.covers)   // #3078: in a short drawer
             if let t = title { listTitle(t) }   // #2227
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -5726,7 +5726,9 @@ struct XrayPanelView: View {
             // the drawer is dragged shorter: the list takes the room there is
             .frame(minHeight: questions ? 0 : nil, maxHeight: questions ? .infinity : nil, alignment: .top)
             .anchorPreference(key: XrayAnswerListKey.self, value: .bounds) { questions ? $0 : nil }
+            .underAnswerBox(space.covers)   // #3080
             footerBar(tab, footer, info: info)   // #2396
+                .underAnswerBox(space.footer)   // #3080
         }
         .padding(sz(10))
         // #3078: the Questions pane is exactly the drawer's room, however short, so the box over it never hangs below
@@ -5745,10 +5747,10 @@ struct XrayPanelView: View {
         let m = panel.prompts, lines = m.lines   // #1972: stable ids; #2090: memoised on the model
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel.filter)
-                .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: .prompts)
                 .accessibilityLabel("Filter prompts")
+                .modifier(XrayFieldBox())   // #3080
             if m.rows.isEmpty { faint("No prompts shown") }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: sz(2)) {
@@ -5783,11 +5785,11 @@ struct XrayPanelView: View {
     var searchTab: some View {
         VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Search", text: $panel.query)
-                .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: .search)
                 .onSubmit { panel.runSearch() }
                 .accessibilityLabel(panel.searchFieldLabel)
+                .modifier(XrayFieldBox())   // #3080
             if panel.searchReading { XrayLoadingLine(text: XrayPanelModel.reading) }   // #2259: a new query, no hits yet
             if let s = panel.search {
                 if s.hits.isEmpty && s.others.isEmpty { faint("No hits") }
@@ -5833,10 +5835,10 @@ struct XrayPanelView: View {
         let lines = panel.refLines   // #1972: keyed by the ref's text, not its place
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel.filter)
-                .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: .refs)
                 .accessibilityLabel("Filter refs")
+                .modifier(XrayFieldBox())   // #3080
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines, id: \.id) { l in
@@ -5859,10 +5861,10 @@ struct XrayPanelView: View {
         let lines = panel.memoryLines   // #1972: one flat list of stable ids (#1823: unique in the lazy stack)
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel.filter)
-                .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: .memory)
                 .accessibilityLabel("Filter memory")
+                .modifier(XrayFieldBox())   // #3080
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines, id: \.id) { l in

@@ -184,7 +184,11 @@ final class XrayAnswerBoxTests: XCTestCase {
             let before = try XCTUnwrap(d.row, "\(h): the row is there")
             try open(p)
             d.pump()
-            XCTAssertEqual(try XCTUnwrap(d.row).minY, before.minY, accuracy: 0.5, "\(h): open")
+            if h == 600 {
+                XCTAssertEqual(try XCTUnwrap(d.row).minY, before.minY, accuracy: 0.5, "\(h): open")
+            } else {
+                XCTAssertTrue(d.row == nil, "\(h): the box lies over the whole pane, the row is not read (#3080)")
+            }
             p.cancelAnswer()
             d.pump()
             XCTAssertEqual(try XCTUnwrap(d.row).minY, before.minY, accuracy: 0.5, "\(h): closed")

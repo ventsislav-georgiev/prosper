@@ -46,7 +46,7 @@ tag from the now-released section and put it on the new top draft.
   the helper programs inside Prosper no longer carry permissions they do not use. (#3047)
 - X-ray: answering a question in a short drawer, as in the Quake drop-down, keeps the field, Cancel and Send in view. The
   question takes only the height it needs and scrolls when the drawer is short, and no blue ring is drawn over the
-  terminal any more. (#3078)
+  terminal any more, by the X-ray's filter and search fields neither. (#3078, #3080)
 - Process Inspector: pause the list (Command-P), choose how often it refreshes (0.5 to 10 seconds) and refresh it at once
   with Command-R. A dash says why a number is missing, and End also counts the programs a search hides. (#3025)
 

@@ -8,7 +8,7 @@
   {"name": "3078-field-first-left-out", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheFieldAndTheButtonsAreAlwaysInTheDrawer",
    "old": "            .defaultScrollAnchor(.bottom)\n            .scrollPosition($position)\n            // dragged shorter: the field stays in view (read after the layout, with the new heights)\n            .onScrollGeometryChange(for: CGSize.self, of: { CGSize(width: $0.containerSize.height, height: $0.contentSize.height) }) { _, _ in position.scrollTo(edge: .bottom) }\n", "new": "", "expect": "killed"},
   {"name": "3078-system-ring-back", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testNothingOfTheFocusIsDrawnOutsideTheDrawer",
-   "old": "            .textFieldStyle(.plain)\n            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)", "new": "            .textFieldStyle(.roundedBorder)\n            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)", "expect": "killed"},
+   "old": "            .textFieldStyle(.plain)\n            .foregroundStyle(XrayInk.textPrimary)", "new": "            .textFieldStyle(.roundedBorder)\n            .foregroundStyle(XrayInk.textPrimary)", "expect": "killed"},
   {"name": "3078-choices-never-give-way", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayAnswerBoxTests/testTheOrderOfGivingWay",
    "old": "static let order: [Kind] = [.body, .chips, .title]", "new": "static let order: [Kind] = [.body, .title]", "expect": "killed"},
   {"name": "3078-list-held-as-tall-as-the-box", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayAnswerBoxTests/testTheFieldKeepsTheKeysWhileTheDrawerIsDragged",

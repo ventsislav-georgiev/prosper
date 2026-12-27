@@ -272,11 +272,60 @@ final class XrayAnswerRoutes {
     }
 }
 
-/// #3078: what the open answer box takes of the Questions pane: the height over the list's bottom edge, and whether it
-/// lies over the filter too (a drawer too short for both).
+/// #3078: what the open answer box takes of the Questions pane: the height over the list's bottom edge, whether it lies over
+/// the whole pane, the filter and the rows too (a drawer too short for both), and #3080: whether over the footer.
 struct XrayAnswerSpace: Equatable {
     var inset: CGFloat = 0
     var covers = false
+    var footer = false
+}
+
+/// #3080: the look of a one-line or a ruling field in the X-ray: an outline of its own inside its bounds. macOS draws a
+/// bordered field's focus ring over the window, not cut by the drawer (operator 2026-12-27: a blue ring over the terminal);
+/// a plain field has none. `across`, `down`: the room around the text; as they are, macOS's bordered field's own at every text
+/// size (4 points over and under the line, the text 4 in). `keys`: how a click on the edge gives the field the keys, where
+/// SwiftUI's focus alone does not (#2314, the answer field).
+struct XrayFieldBox: ViewModifier {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    var across: CGFloat = 6
+    var down: CGFloat = 4
+    var keys: (() -> Void)?
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: sz(5))
+        content
+            .textFieldStyle(.plain)
+            .foregroundStyle(XrayInk.textPrimary)
+            .focused($focused)
+            .padding(.horizontal, across).padding(.vertical, down)
+            .background {   // the field's edge is the field too
+                if let keys { shape.fill(XrayAnswerEditor.backdrop).onTapGesture(perform: keys) }
+                else { XrayFieldEdge { focused = true }.background(shape.fill(XrayAnswerEditor.backdrop)) }
+            }
+            .overlay { shape.strokeBorder(focused ? XrayAnswerEditor.ring : XrayInk.stroke, lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+    }
+}
+
+/// #3080: the room around a field's text (XrayFieldBox): a click there is the field's. A view of AppKit's, as the field's
+/// own is, so a test can click it in a window that is never shown.
+struct XrayFieldEdge: NSViewRepresentable {
+    let keys: () -> Void
+
+    func makeNSView(context: Context) -> Edge { Edge() }
+    func updateNSView(_ v: Edge, context: Context) { (v.keys, v.on) = (keys, context.environment.isEnabled) }
+
+    final class Edge: NSView {
+        var keys: () -> Void = {}
+        var on = true   // the field takes keys at all (not under the answer box)
+        override func hitTest(_ point: NSPoint) -> NSView? { on ? super.hitTest(point) : nil }
+        override func mouseDown(with event: NSEvent) { keys() }
+    }
+}
+
+extension View {
+    /// #3080: a part of the Questions pane under the open answer box: no key, no Tab stop, not read by VoiceOver.
+    func underAnswerBox(_ covered: Bool) -> some View { disabled(covered).accessibilityHidden(covered) }
 }
 
 /// #3078: the Questions list's own bounds, which the box is placed by.
@@ -312,7 +361,8 @@ struct XrayAnswerSheet: View {
             .contentShape(Rectangle())   // nor take a click through it
             .onGeometryChange(for: XrayAnswerSpace.self, of: { [pane, list] in
                 let r = XrayAnswerPlace.frame($0.size.height, in: pane, list: list)
-                return XrayAnswerSpace(inset: max(0, min(list.maxY - r.minY, list.height)), covers: r.minY < list.minY - 0.5)
+                let whole = r.minY < list.minY - 0.5
+                return XrayAnswerSpace(inset: max(0, min(list.maxY - r.minY, list.height)), covers: whole, footer: whole || r.maxY > list.maxY + 0.5)
             }) { space = $0 }
         }
     }
@@ -400,13 +450,10 @@ struct XrayAnswerEditor: View {
         }
     }
 
-    /// #3078: the ruling field with an outline of its own inside its bounds. macOS draws a bordered field's focus ring over
-    /// the window, not cut by the drawer (operator 2026-12-27: a blue ring over the terminal); a plain field has none.
+    /// #3078: the ruling field; #3080: in the outline the X-ray's fields share (XrayFieldBox).
     func field(_ q: XrayTasks.Task) -> some View {
-        let shape = RoundedRectangle(cornerRadius: sz(5))
-        return TextField("Your ruling", text: $panel.answerText, axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textPrimary)
+        TextField("Your ruling", text: $panel.answerText, axis: .vertical)
+            .font(Neon.font(XrayText.row))
             .lineLimit(look == .full ? 3 : 1, reservesSpace: true)   // a fixed height: typing never moves the line under it
             .accessibilityLabel("Answer to question \(q.id)")
             .focused($focused)
@@ -414,9 +461,7 @@ struct XrayAnswerEditor: View {
             .background(XrayAnswerKeys(want: panel.answerFocused))
             .onChange(of: focused) { _, v in panel.answerFocused = v }
             .onKeyPress(keys: [.return, .escape]) { k in key(k) }   // #2296
-            .padding(.horizontal, sz(6)).padding(.vertical, look == .slim ? sz(1) : sz(3))
-            .background { shape.fill(Self.backdrop).onTapGesture { panel.answerFocused = true } }   // the field's edge is the field too
-            .overlay { shape.strokeBorder(focused ? Self.ring : XrayInk.stroke, lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+            .modifier(XrayFieldBox(across: sz(6), down: look == .slim ? sz(1) : sz(3), keys: { panel.answerFocused = true }))
     }
 
     /// #3078: the focused field's outline: the accent where it reads 3:1 on the field, else the text's ink, else white or black.

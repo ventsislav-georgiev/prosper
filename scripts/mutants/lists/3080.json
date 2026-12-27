@@ -1,0 +1,17 @@
+{
+ "entry": 3080,
+ "filter": "XrayFieldBoxTests",
+ "note": "#3080: the X-ray's fields without macOS's focus ring; what the answer box lies over is not read.",
+ "mutants": [
+  {"name": "3080-system-ring-back", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayFieldBoxTests/testNothingOfTheFocusIsDrawnOutsideTheDrawer",
+   "old": "            .textFieldStyle(.plain)\n", "new": "            .textFieldStyle(.roundedBorder)\n", "expect": "killed"},
+  {"name": "3080-a-point-taller", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayFieldBoxTests/testTheFieldsKeepTheirHeightAndPlace",
+   "old": "    var down: CGFloat = 4\n", "new": "    var down: CGFloat = 4.5\n", "expect": "killed"},
+  {"name": "3080-edge-takes-no-click", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayFieldBoxTests/testAClickAtTheEdgeGivesTheKeys",
+   "old": "XrayFieldEdge { focused = true }", "new": "XrayFieldEdge {}", "expect": "killed"},
+  {"name": "3080-covered-footer-still-read", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "filter": "XrayFieldBoxTests/testWhatTheBoxLiesOverIsNotRead",
+   "old": "footer: whole || r.maxY > list.maxY + 0.5", "new": "footer: false", "expect": "killed"},
+  {"name": "3080-covered-rows-still-read", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "filter": "XrayFieldBoxTests/testWhatTheBoxLiesOverIsNotRead",
+   "old": "            .underAnswerBox(space.covers)   // #3080\n", "new": "", "expect": "killed"}
+ ]
+}
