@@ -1,0 +1,70 @@
+{
+ "entry": 3094,
+ "filter": "ProcessFrameTests",
+ "mutants": [
+  {
+   "name": "a-covered-window-reads-the-numbers",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "isCovered || !frame.settings.showsStatusBar ? [] :",
+   "new": "!frame.settings.showsStatusBar ? [] :",
+   "filter": "ProcessFrameTests/testPausedCoveredOrHiddenTheNumbersAreNotRead",
+   "expect": "killed"
+  },
+  {
+   "name": "the-first-load-is-zero-in-the-status-bar",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTotals.swift",
+   "old": "cpu: cpu.flatMap { $0.isLoadKnown ? $0.total : nil }",
+   "new": "cpu: cpu?.total",
+   "filter": "ProcessFrameTests/testADashFirstThenTheNumbersAndADashForAFailedOne",
+   "expect": "killed"
+  },
+  {
+   "name": "keep-on-top-is-not-taken-back",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "win?.level = $0 ? .floating : .normal }",
+   "new": "if $0 { win?.level = .floating } }",
+   "filter": "ProcessFrameTests/testKeepOnTopIsSetAndTakenBack",
+   "expect": "killed"
+  },
+  {
+   "name": "a-command-runs-under-a-panel",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+   "old": "guard !model.isAsking, look(in: model).isEnabled else { return }",
+   "new": "guard look(in: model).isEnabled else { return }",
+   "filter": "ProcessFrameTests/testTheMenusOpenAndEachItemDoesItsWorkOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "what-does-not-fit-is-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStrip.swift",
+   "old": "hiddenItems = Array(items.dropFirst(count))",
+   "new": "hiddenItems = Array(items.dropFirst(count + 1))",
+   "filter": "ProcessFrameTests/testTheMoreMenuHoldsWhatIsMissing",
+   "expect": "killed"
+  },
+  {
+   "name": "the-buttons-give-way-before-the-field",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrameViews.swift",
+   "old": "let field = min(Self.field, max(leastField, room - strip - status))",
+   "new": "let field = Self.field",
+   "filter": "ProcessFrameTests/testTheRoomOfTheRow",
+   "expect": "killed"
+  },
+  {
+   "name": "the-tabs-end-at-the-last-one",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrame.swift",
+   "old": "tabs[(place + (back ? tabs.count - 1 : 1)) % tabs.count].name",
+   "new": "tabs[min(max(place + (back ? -1 : 1), 0), tabs.count - 1)].name",
+   "filter": "ProcessFrameTests/testTheTabs",
+   "expect": "killed"
+  },
+  {
+   "name": "the-keys-go-with-the-old-search-field",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+   "old": "            model.focusTable?(false)            // the search field moves to another row, and would drop the keys\n",
+   "new": "",
+   "filter": "ProcessFrameTests/testWithoutTheToolbarTheSearchStandsBesideTheMenus",
+   "expect": "killed"
+  }
+ ]
+}

@@ -327,50 +327,6 @@ final class ProcessRefreshTests: XCTestCase {
         XCTAssertEqual(feed.reads, 3, "not under a question")
     }
 
-    /// At the smallest window and at the largest interface size, with the longest texts; the selection's text keeps some room.
-    func testTheBarFits() async {
-        let refusing = ProcessSignals(refusal: { _ in "it belongs to the system and cannot be ended" }, kill: { _, _, _ in "a test" }, start: { _ in nil })
-        let feed = ProcessFeed(family), model = feed.model(signals: refusing, interval: .ten)
-        await started(feed, model)
-        model.actions.select([family[0].id])
-        let saved = ThemeRuntime.scale
-        defer { ThemeRuntime.scale = saved }
-        for scale in [1, CGFloat(Preferences.uiScaleRange.upperBound)] {
-            ThemeRuntime.scale = scale
-            let smallest = ProcessInspectorWindow.contentMinSize(scale: scale).width
-            for _ in 0..<2 {
-                let bar = NSHostingController(rootView: ProcessActionBar(actions: model.actions, model: model))
-                let room = smallest - 60 * scale, needs = bar.sizeThatFits(in: NSSize(width: room, height: 200))
-                XCTAssertLessThanOrEqual(needs.width, room + 1, "\(scale) \(model.refresh.text)")
-                XCTAssertLessThan(needs.height, 45 * scale, "one line")
-                model.togglePause()
-            }
-        }
-    }
-
-    func testARefreshDoesNotDrawTheBarAndAPauseDoes() async {
-        for still in [false, true] {
-            let feed = ProcessFeed(family), model = feed.model()
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
-            win.isReleasedWhenClosed = false
-            win.contentView = NSHostingView(rootView: ProcessInspectorView(model: model).environment(\._accessibilityReduceMotion, still))
-            defer { win.contentView = nil }
-            await started(feed, model)
-            func settle() async { for _ in 0..<8 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(5)) } }
-            await settle()
-            let drawn = StableMenuProbe.bodies[ProcessRefreshControls.menuID, default: 0]
-            XCTAssertGreaterThan(drawn, 0)
-            feed.rows = Array(family.dropLast())
-            feed.go()
-            await eventually("refreshed") { feed.waits.count == 2 }
-            await settle()
-            XCTAssertEqual(StableMenuProbe.bodies[ProcessRefreshControls.menuID], drawn)
-            model.togglePause()
-            await settle()
-            XCTAssertGreaterThan(StableMenuProbe.bodies[ProcessRefreshControls.menuID, default: 0], drawn)
-        }
-    }
-
     func testTheWordsOfTheBar() {
         XCTAssertEqual(ProcessInterval.allCases.map(\.short), ["Every 0.5 s", "Every 1 s", "Every 2 s", "Every 5 s", "Every 10 s"])
         XCTAssertEqual(ProcessInterval.allCases.map(\.time), [.milliseconds(500), .seconds(1), .seconds(2), .seconds(5), .seconds(10)])

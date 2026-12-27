@@ -1,0 +1,106 @@
+import AppKit
+import SwiftUI
+
+/// #3094: one tab of the Process Inspector: a name, which is kept, and its view. A new tab is a new line in `all`.
+@MainActor
+struct ProcessTab {
+    let name: String
+    let view: @MainActor (ProcessInspectorModel) -> AnyView
+
+    static let processes = ProcessTab(name: "Processes") { AnyView(ProcessListTab(model: $0)) }
+    static let all = [processes]
+}
+
+/// #3094: what stands around the table: which rows are shown, the open tab, keep on top, and who gets the keys next.
+/// One per model. Without `goLive` it saves nothing and opens nothing.
+@MainActor
+final class ProcessFrame: ObservableObject {
+    struct Settings: Equatable {
+        var showsToolbar = true, showsStatusBar = true, isOnTop = false
+        /// A name that is no tab (yet, or any more) is the first tab; it stays kept until another one is chosen.
+        var tab = ""
+    }
+    /// Where Tab stops: the toolbar, or the menu row while the toolbar is hidden; the search field; the table.
+    enum Stop: CaseIterable { case bar, search, table }
+
+    @Published private(set) var settings = Settings()
+    let numbers = ProcessStatusNumbers()
+    var tabs = ProcessTab.all
+    var tab: ProcessTab { tabs.first { $0.name == settings.tab } ?? tabs.first ?? .processes }
+
+    var keep: (Settings) -> Void = { _ in }
+    var openSettings: () -> Void = {}
+    /// Under this view.
+    var popUp: (NSMenu, NSView) -> Void = { _, _ in }
+    /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
+    var systemHasTab: () -> Bool = { false }
+    /// The window sets both. `setOnTop` hears the kept value at once.
+    var close: () -> Void = {}
+    var setOnTop: ((Bool) -> Void)? { didSet { setOnTop?(settings.isOnTop) } }
+    /// Give the keys to the row of menus, or to the toolbar; the rows set them.
+    var focusMenus: (() -> Void)?, focusTools: (() -> Void)?
+
+    /// The app's window: the kept settings, the Settings pane, menus on screen.
+    func goLive() {
+        settings = Preferences.processInspectorFrame
+        keep = { Preferences.processInspectorFrame = $0 }
+        openSettings = {
+            LiveExtensionHostServices.shared.openSettings(extensionID: "com.prosper.processinspector", sectionID: "processinspector", anchor: nil)
+        }
+        popUp = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
+        systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
+    }
+
+    func stop() {
+        keep = { _ in }
+        openSettings = {}
+        popUp = { _, _ in }
+        close = {}
+        (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
+        numbers.take(ProcessTotals())
+        numbers.take(processes: nil)
+    }
+
+    func change(_ edit: (inout Settings) -> Void) {
+        var new = settings
+        edit(&new)
+        guard new != settings else { return }
+        let wasOnTop = settings.isOnTop
+        settings = new
+        keep(new)
+        if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
+    }
+
+    /// Control-Tab and Shift-Control-Tab, round and round.
+    func turnTab(back: Bool) {
+        guard tabs.count > 1, let place = tabs.firstIndex(where: { $0.name == tab.name }) else { return }
+        let next = tabs[(place + (back ? tabs.count - 1 : 1)) % tabs.count].name
+        change { $0.tab = next }
+    }
+}
+
+extension ProcessInspectorModel {
+    /// Tab in one of the stops. false: the system has the order.
+    func tab(from stop: ProcessFrame.Stop, back: Bool) -> Bool {
+        guard !frame.systemHasTab(), !isAsking else { return false }
+        switch (stop, back) {
+        case (.bar, false), (.table, true): focusField?()
+        case (.search, false), (.bar, true): focusTable?(false)
+        case (.table, false), (.search, true): if frame.settings.showsToolbar { frame.focusTools?() } else { frame.focusMenus?() }
+        }
+        return true
+    }
+}
+
+/// #3094: the Process Inspector's window. Control-Tab is taken before AppKit moves the keys to another view with it.
+final class ProcessNSWindow: MarketplaceClosableWindow {
+    var onTurnTab: ((_ back: Bool) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 48, let onTurnTab {
+            let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if held == .control || held == [.control, .shift] { return onTurnTab(held.contains(.shift)) }
+        }
+        super.sendEvent(event)
+    }
+}

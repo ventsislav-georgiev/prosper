@@ -51,7 +51,7 @@ final class FakeTotals: @unchecked Sendable {
         }, memory: {
             return {
                 try self.ask(1)
-                return MemorySample(total: 16 << 30, used: self.used, app: 0, wired: 0, compressed: 0, free: 0, pressure: 0, swapUsed: 0)
+                return MemorySample(total: 16 << 30, used: self.used, app: 0, wired: 0, compressed: 0, free: (16 << 30) - self.used, pressure: 0, swapUsed: 0)
             }
         }, disk: {
             var reader = DiskReader(now: { self.time }, source: Disks(self))
@@ -75,18 +75,18 @@ final class ProcessTotalsTests: XCTestCase {
     func testTheFirstReadingHasNoRateAndTheNextHasOne() async {
         let mac = FakeTotals(), book = mac.book()
         let first = await book.read(.totals)
-        XCTAssertEqual(first, ProcessTotals(memory: Double(8 << 30)), "a rate needs two readings: a dash, not 0")
+        XCTAssertEqual(first, ProcessTotals(memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30)), "a rate needs two readings: a dash, not 0")
         mac.pass()
         let second = await book.read(.totals)
-        XCTAssertEqual(second, ProcessTotals(cpu: 0.5, memory: Double(8 << 30), diskRead: 2_000_000, diskWritten: 1_000_000))
+        XCTAssertEqual(second, ProcessTotals(cpu: 0.5, memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30), diskRead: 2_000_000, diskWritten: 1_000_000))
         mac.load = 0
         mac.time += 2
         let quiet = await book.read(.totals)
-        XCTAssertEqual(quiet, ProcessTotals(cpu: 0, memory: Double(8 << 30), diskRead: 0, diskWritten: 0), "a quiet Mac is a real 0")
+        XCTAssertEqual(quiet, ProcessTotals(cpu: 0, memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30), diskRead: 0, diskWritten: 0), "a quiet Mac is a real 0")
     }
 
     func testEachTotalIsInTheUnitOfItsColumn() {
-        let all = ProcessTotals(cpu: 0.5, memory: Double(8 << 30), diskRead: 2_000_000, diskWritten: 1_000_000)
+        let all = ProcessTotals(cpu: 0.5, memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30), diskRead: 2_000_000, diskWritten: 1_000_000)
         func texts(_ totals: ProcessTotals) -> [ProcessColumn: String] {
             Dictionary(uniqueKeysWithValues: ProcessColumn.allCases.compactMap { c in c.spec.total.map { (c, $0(totals) ?? "none") } })
         }
@@ -123,7 +123,7 @@ final class ProcessTotalsTests: XCTestCase {
             _ = await book.read(.totals)
             mac.pass(jump)
             let jumped = await book.read(.totals)
-            XCTAssertEqual(jumped, ProcessTotals(memory: Double(8 << 30)), what)
+            XCTAssertEqual(jumped, ProcessTotals(memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30)), what)
             mac.pass()
             let after = await book.read(.totals)
             XCTAssertEqual(after.cpu, 0.5, what)
@@ -173,7 +173,7 @@ final class ProcessTotalsTests: XCTestCase {
         mac.fails = false
         mac.pass()
         let first = await book.read(.totals)
-        XCTAssertEqual(first, ProcessTotals(memory: Double(8 << 30)), "it starts anew")
+        XCTAssertEqual(first, ProcessTotals(memory: Double(8 << 30), memoryFree: Double(8 << 30), memorySize: Double(16 << 30)), "it starts anew")
         mac.pass()
         let second = await book.read(.totals)
         XCTAssertEqual(second.diskRead, 2_000_000)
@@ -217,6 +217,8 @@ final class ProcessTotalsTests: XCTestCase {
         let cpu = try XCTUnwrap(all.cpu), memory = try XCTUnwrap(all.memory)
         XCTAssertTrue((0...1).contains(cpu), "\(cpu)")
         XCTAssertTrue(memory > 0 && memory <= Double(ProcessInfo.processInfo.physicalMemory) * 2, "\(memory)")
+        let free = try XCTUnwrap(all.memoryFree), size = try XCTUnwrap(all.memorySize)
+        XCTAssertTrue(size > 0 && (0...size).contains(free), "\(free) of \(size)")
         if let read = all.diskRead { XCTAssertTrue((0...25_000_000_000).contains(read), "\(read)") }   // a virtual Mac may have no such counter
     }
 }
@@ -232,6 +234,7 @@ private final class TotalsStage {
     init(_ rows: [ProcessRow], columns: [ProcessColumn] = ProcessColumn.usual, width: CGFloat = 800, style: NSScroller.Style? = nil) async {
         feed = ProcessFeed(rows)
         model = feed.model(columns: columns, totals: mac.book())
+        model.frame.change { $0.showsStatusBar = false }     // it asks for two of them too
         controller = ProcessTableController(model: model)
         if let style { controller.scroll.scrollerStyle = style }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 404), styleMask: [.borderless], backing: .buffered, defer: true)

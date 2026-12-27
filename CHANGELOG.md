@@ -70,6 +70,9 @@ tag from the now-released section and put it on the new top draft.
   name. Right click the table header to find them all by group. (#3090)
 - Process Inspector: the table's header shows CPU, memory and disk use of the whole Mac under the column titles, and the
   name column stays in place while you scroll sideways. (#3117)
+- Process Inspector: a new window layout with menus, a compact toolbar with the search at its right, tabs, denser rows and
+  a status bar with CPU, memory and the number of processes. Toolbar and status bar can be hidden, and the window can be
+  kept on top. (#3094)
 
 ## v2.212.0
 

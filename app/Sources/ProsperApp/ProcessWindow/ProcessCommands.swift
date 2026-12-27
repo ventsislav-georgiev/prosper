@@ -1,0 +1,133 @@
+import AppKit
+
+/// #3094: everything the Process Inspector's menus and buttons do. Each one says how it looks now, and does its work, in
+/// one place; `ProcessMenu` and `tools` say where it stands.
+enum ProcessCommand: Hashable {
+    case settings, close
+    case columns, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
+    case options, end, forceEnd, details, pause
+
+    struct Look: Equatable {
+        var title: String
+        var tip: String
+        var symbol: String?
+        var isEnabled = true
+        /// nil: not a thing that is on or off.
+        var isOn: Bool?
+        /// With Command, shown in a menu. Command-P works only while the table has the keys, so no menu shows it.
+        var key = ""
+    }
+
+    @MainActor
+    func look(in model: ProcessInspectorModel) -> Look {
+        let frame = model.frame.settings, actions = model.actions, selection = actions.selection
+        func ending(_ title: String, _ tip: String, _ symbol: String) -> Look {
+            let why = selection.count == 0 ? "\(title): select a program first" : selection.refusal.map { "\(title) is not possible: \($0)" }
+            return Look(title: title + "\u{2026}", tip: why ?? "\(title): \(tip)", symbol: symbol, isEnabled: selection.canEnd)
+        }
+        switch self {
+        case .settings: return Look(title: "Settings\u{2026}", tip: "Open the settings of the Process Inspector")
+        case .options: return Look(title: "Options", tip: "Open the settings of the Process Inspector", symbol: "gearshape")
+        case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
+        case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
+        case .refresh:
+            return Look(title: "Refresh", tip: "Read the list now (\u{2318}R)", symbol: "arrow.clockwise", key: "r")
+        case .every(let interval):
+            return Look(title: "Every \(interval.title)", tip: "How often the list is read", isOn: model.refresh.interval == interval)
+        case .automatic:
+            return Look(title: "Refresh Automatically", tip: "Off: the list stands still (\u{2318}P in the table)", isOn: !model.refresh.isPaused)
+        case .pause:
+            return Look(title: "Pause", tip: model.refresh.isPaused ? "Paused. Press to read the list again (\u{2318}P in the table)"
+                            : "Pause: stop reading the list (\u{2318}P in the table)",
+                        symbol: "pause.fill", isOn: model.refresh.isPaused)
+        case .mode(let mode):
+            return Look(title: mode.rawValue, tip: "How the search text is read", isOn: model.search.modes.contains(mode))
+        case .toolbar: return Look(title: "Show Toolbar", tip: "Without it the search field stands beside the menus", isOn: frame.showsToolbar)
+        case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
+        case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", isOn: frame.isOnTop)
+        case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
+        case .forceEnd: return ending("Force End", "end the selected programs at once (\u{2325}\u{2318}\u{232B})", "exclamationmark.octagon")
+        case .details:
+            let isOpen = actions.isCardOpen, title = isOpen ? "Hide Details" : "Show Details"
+            // Open with nothing selected any more, it can still be closed.
+            return Look(title: title, tip: selection.count == 0 && !isOpen ? "\(title): select a program first" : title,
+                        symbol: "info.circle", isEnabled: isOpen || selection.count > 0, isOn: isOpen)
+        }
+    }
+
+    /// Nothing while it is grey, and nothing under a question or a panel.
+    @MainActor
+    func run(in model: ProcessInspectorModel) {
+        guard !model.isAsking, look(in: model).isEnabled else { return }
+        let frame = model.frame, actions = model.actions
+        switch self {
+        case .settings, .options: frame.openSettings()
+        case .close: frame.close()
+        case .columns: model.choice.openChooser()
+        case .refresh: model.refreshNow()
+        case .every(let interval): model.choose(interval)
+        case .automatic, .pause: model.togglePause()
+        case .mode(let mode): model.toggle(mode)
+        case .toolbar:
+            model.focusTable?(false)            // the search field moves to another row, and would drop the keys
+            frame.change { $0.showsToolbar.toggle() }
+        case .statusBar: frame.change { $0.showsStatusBar.toggle() }
+        case .onTop: frame.change { $0.isOnTop.toggle() }
+        case .end: actions.ask(force: false, actions.selected)
+        case .forceEnd: actions.ask(force: true, actions.selected)
+        case .details: actions.toggleCard()
+        }
+    }
+
+    /// The toolbar, left to right. `line`: a separator stands before it.
+    static let tools: [(command: ProcessCommand, showsText: Bool, line: Bool)] = [
+        (.refresh, true, false), (.options, true, false),
+        (.end, false, true), (.forceEnd, false, false), (.details, false, false),
+        (.pause, false, true),
+    ]
+}
+
+/// The row of menus, as data.
+struct ProcessMenu {
+    indirect enum Entry {
+        case command(ProcessCommand), line, below(String, [Entry])
+    }
+    let name: String
+    let entries: [Entry]
+
+    static let all = [
+        ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
+        ProcessMenu(name: "View", entries: [
+            .command(.columns), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
+            .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
+            .command(.toolbar), .command(.statusBar), .command(.onTop),
+        ]),
+    ]
+
+    /// Made anew each time it opens, so it shows what is true then.
+    @MainActor
+    static func menu(_ entries: [Entry], in model: ProcessInspectorModel) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in entries {
+            switch entry {
+            case .line: menu.addItem(.separator())
+            case .below(let title, let entries):
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = Self.menu(entries, in: model)
+                menu.addItem(item)
+            case .command(let command):
+                let look = command.look(in: model)
+                let item = ProcessMenuItem(title: command == .refresh ? "Refresh Now" : look.title) { [weak model] in
+                    if let model { command.run(in: model) }
+                }
+                item.isEnabled = look.isEnabled
+                item.state = look.isOn == true ? .on : .off
+                item.toolTip = look.tip
+                item.keyEquivalent = look.key
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+}

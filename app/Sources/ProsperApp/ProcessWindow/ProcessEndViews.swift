@@ -21,31 +21,6 @@ struct ProcessButton: View {
     }
 }
 
-/// Under the table: what is selected and what can be done with it. Always there, so nothing moves at a selection.
-struct ProcessActionBar: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    @ObservedObject var actions: ProcessActions
-    let model: ProcessInspectorModel
-
-    var body: some View {
-        let selection = actions.selection
-        HStack(spacing: sz(8)) {
-            ProcessRefreshControls(model: model)
-            Text(selection.text).font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(selection.refusal ?? "")          // beside the refresh controls it may be cut
-            ProcessButton(title: "End\u{2026}", isOn: selection.canEnd) { actions.ask(force: false, actions.selected) }
-                .help(selection.refusal ?? "Ask the selected programs to quit (\u{2318}\u{232B})")
-            ProcessButton(title: "Force End\u{2026}", isOn: selection.canEnd) { actions.ask(force: true, actions.selected) }
-                .help(selection.refusal ?? "End the selected programs at once (\u{2325}\u{2318}\u{232B})")
-            ProcessButton(title: actions.isCardOpen ? "Hide Details" : "Show Details") { actions.toggleCard() }
-        }
-        .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
-        .background(Neon.card)
-        .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-    }
-}
-
 /// The programs that were not ended, one line each. Nothing while all ended.
 struct ProcessEndResults: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)

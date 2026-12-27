@@ -25,6 +25,8 @@ struct ScaledTextField: NSViewRepresentable {
     var onFocus: ((NSResponder?) -> Void)?
     /// #3023: the down arrow in the field, and the field itself once it is made (Command-F gives it the focus).
     var onDown: (() -> Void)?
+    /// #3094: Tab or Shift-Tab in the field; false: AppKit goes on to its own next view.
+    var onTab: ((_ back: Bool) -> Bool)?
     var onMake: ((NSTextField) -> Void)?
 
     /// Neon.font(.body, design: .monospaced) as an NSFont: the 13 pt body times the UI scale.
@@ -108,6 +110,10 @@ struct ScaledTextField: NSViewRepresentable {
             if selector == #selector(NSResponder.moveDown(_:)), let down = parent.onDown {
                 down()
                 return true
+            }
+            if let tab = parent.onTab {
+                if selector == #selector(NSResponder.insertTab(_:)) { return tab(false) }
+                if selector == #selector(NSResponder.insertBacktab(_:)) { return tab(true) }
             }
             guard selector == #selector(NSResponder.cancelOperation(_:)), let cancel = parent.onCancel else { return false }
             cancel()

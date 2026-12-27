@@ -1,40 +1,34 @@
 import AppKit
 import SwiftUI
 
-/// #3023: the search field above the Process Inspector's table, its modes, and how many rows are hidden. It draws again
+/// #3023: the search field of the Process Inspector and its modes; #3094: at the right end of the toolbar. It draws again
 /// when the search or its count changes, not at each refresh. Texts stand on the solid card colours, as the table's do.
-struct ProcessSearchBar: View {
+struct ProcessSearchField: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessInspectorModel
     static let placeholder = "Search name, path, user or pid:"
     static let menuID = "process.search"
 
-    var body: some View {
-        HStack(spacing: sz(10)) {
-            field
-            status
-        }
-        .padding(.horizontal, sz(10)).padding(.vertical, sz(7))
-        .background(Neon.card)
-        .overlay(alignment: .bottom) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-    }
+    /// Room for the names of the modes. Without it the menu's filled symbol says that one is on.
+    @State private var isWide = true
 
-    private var field: some View {
-        HStack(spacing: sz(6)) {
+    var body: some View {
+        HStack(spacing: sz(5)) {
             Image(systemName: "magnifyingglass").font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
                 .accessibilityHidden(true)
             ScaledTextField(placeholder: Self.placeholder,
                             text: Binding(get: { model.search.text }, set: { model.type($0) }),
-                            fontSize: 12.5, plain: true, onCancel: { model.escape() }, onDown: { model.focusTable?(true) },
+                            fontSize: 12, plain: true, onCancel: { model.escape() }, onDown: { model.focusTable?(true) },
+                            onTab: { model.tab(from: .search, back: $0) },
                             onMake: { [weak model = model] field in
                                 field.setAccessibilityLabel("Search processes")
                                 model?.choice.quietField = { [weak field] in field?.refusesFirstResponder = $0 }
                                 model?.focusField = { [weak field] in field.map { _ = $0.window?.makeFirstResponder($0) } }
                             })
-                .frame(minWidth: sz(110), maxWidth: .infinity)
-            if !model.search.modes.isEmpty {
+                .frame(minWidth: sz(40), maxWidth: .infinity)
+            if isWide, !model.search.modes.isEmpty {
                 Text(Self.names(model.search.modes)).font(Neon.font(10.5, weight: .semibold)).foregroundStyle(Neon.textPrimary).lineLimit(1)
-                    .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
+                    .fixedSize().padding(.horizontal, sz(4))
                     .background(RoundedRectangle(cornerRadius: sz(4)).fill(Neon.card))
                     .overlay(RoundedRectangle(cornerRadius: sz(4)).stroke(Neon.stroke, lineWidth: 1))
                     .accessibilityHidden(true)          // the menu says it
@@ -46,9 +40,10 @@ struct ProcessSearchBar: View {
             }
             modes
         }
-        .padding(.horizontal, sz(8)).padding(.vertical, sz(4))
-        .background(RoundedRectangle(cornerRadius: sz(7)).fill(Neon.cardHi))
-        .overlay(RoundedRectangle(cornerRadius: sz(7)).stroke(Neon.stroke, lineWidth: 1))
+        .padding(.horizontal, sz(6)).frame(height: sz(21))
+        .background(RoundedRectangle(cornerRadius: sz(4)).fill(Neon.cardHi))
+        .overlay(RoundedRectangle(cornerRadius: sz(4)).stroke(Neon.stroke, lineWidth: 1))
+        .onGeometryChange(for: Bool.self) { $0.size.width >= sz(280) } action: { isWide = $0 }
     }
 
     /// The names beside it in the field are the mark that a mode is on.
@@ -57,27 +52,14 @@ struct ProcessSearchBar: View {
             ForEach(RowSearch.Mode.allCases, id: \.self) { mode in
                 Toggle(mode.rawValue, isOn: Binding(get: { on.contains(mode) }, set: { _ in run(mode) }))
             }
-        } label: { _ in
-            Image(systemName: "line.3.horizontal.decrease.circle").font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
+        } label: { on in
+            Image(systemName: on.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .font(Neon.font(12)).foregroundStyle(on.isEmpty ? Neon.textSecondary : Neon.textPrimary)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("Search options")
         .accessibilityLabel("Search options")
         .accessibilityValue(Self.spoken(model.search.modes))
-    }
-
-    @ViewBuilder private var status: some View {
-        if model.status.isOn {
-            HStack(spacing: sz(6)) {
-                if let problem = model.status.problem {
-                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-                    Text(problem.rawValue).lineLimit(2)
-                } else {
-                    Text(model.status.count).monospacedDigit().fixedSize()
-                }
-            }
-            .font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
-        }
     }
 
     /// In the menu's order.
@@ -94,6 +76,26 @@ struct ProcessSearchBar: View {
 
     static func spoken(_ on: Set<RowSearch.Mode>) -> String {
         on.isEmpty ? "None on" : RowSearch.Mode.allCases.filter(on.contains).map(\.rawValue).joined(separator: ", ")
+    }
+}
+
+/// #3023: how many rows fit, or why the search hides none; at the left of the field. One line, however long the reason is.
+struct ProcessSearchStatus: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    @ObservedObject var model: ProcessInspectorModel
+
+    var body: some View {
+        HStack(spacing: sz(4)) {                // always one view, for ProcessBarLayout
+            if model.status.isOn {
+                if let problem = model.status.problem {
+                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                    Text(problem.short).fixedSize().help(problem.rawValue).accessibilityLabel(problem.rawValue)
+                } else {
+                    Text(model.status.count).monospacedDigit().fixedSize()
+                }
+            }
+        }
+        .font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
     }
 }
 

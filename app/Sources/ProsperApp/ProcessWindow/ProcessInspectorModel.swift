@@ -42,9 +42,9 @@ actor ProcessReader {
         totals?.close()
     }
 
-    /// `first`: the rows on screen, whose facts are asked first.
-    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, first: Set<ProcessIdentity> = []) async -> Reading? {
-        async let ofMac = totals?.read(reads)
+    /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
+    func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = []) async -> Reading? {
+        async let ofMac = totals?.read(reads.union(mac))
         let read: [ProcessRow]?
         let reading = Perf.begin("process.read")
         if let source { read = await source(reads) } else { read = table.read(reads) }
@@ -119,6 +119,8 @@ final class ProcessInspectorModel: ObservableObject {
     let actions: ProcessActions
     /// #3090: the panels in which the columns are chosen, and the sets.
     let choice: ProcessColumnChoice
+    /// #3094: what stands around the table.
+    let frame = ProcessFrame()
     /// A panel or a question has the keys now.
     var isAsking: Bool { actions.question != nil || choice.panel != nil }
 
@@ -202,6 +204,7 @@ final class ProcessInspectorModel: ObservableObject {
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
         actions.stop()
         choice.stop()
+        frame.stop()
         search = RowSearch()
         status = RowSearchStatus()
         found = RowsFound()
@@ -254,8 +257,8 @@ final class ProcessInspectorModel: ObservableObject {
         rest()
         let reader = reader, pause = pause
         task = Task { [weak self] in
-            while let (tree, search, reads, first) = self?.beginReading() {
-                let reading = await reader.read(tree, search, reads, first: first)
+            while let (tree, search, reads, mac, first) = self?.beginReading() {
+                let reading = await reader.read(tree, search, reads, mac: mac, first: first)
                 if Task.isCancelled { return }              // closed meanwhile: the reading is dropped
                 guard let next = self?.endReading(reading, startedWith: tree, search) else { return }
                 switch next {
@@ -272,10 +275,10 @@ final class ProcessInspectorModel: ObservableObject {
 
     private enum Next { case read, wait(Duration), rest }
 
-    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, Set<ProcessIdentity>) {
+    private func beginReading() -> (FlatTree, RowSearch, ProcessReads, ProcessReads, Set<ProcessIdentity>) {
         isReading = true
         begun = now()
-        return (tree, search, reads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [])
+        return (tree, search, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [])
     }
 
     /// nil reading: the list could not be read; the old rows stay until the next try.
@@ -286,6 +289,8 @@ final class ProcessInspectorModel: ObservableObject {
             last = reading.rows
             lastReads = reading.reads
             totals = reading.totals
+            if !isCovered { frame.numbers.take(totals) }
+            frame.numbers.take(processes: Set(last.lazy.map(\.id)).count)
             hasRead = true
             if search != searched, search.isOn {
                 match()                                     // typed during the reading: these rows, the new text
@@ -311,6 +316,9 @@ final class ProcessInspectorModel: ObservableObject {
         }
         return .wait(wait)
     }
+
+    /// #3094: the status bar has the same numbers as the header, from the same reading. Covered or hidden it asks for none.
+    private var statusReads: ProcessReads { isCovered || !frame.settings.showsStatusBar ? [] : [.cpuTotal, .memoryTotal] }
 
     // MARK: columns (#3087)
 

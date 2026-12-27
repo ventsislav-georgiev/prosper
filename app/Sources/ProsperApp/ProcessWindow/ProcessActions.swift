@@ -108,10 +108,6 @@ struct EndSelection: Equatable {
     var refusal: String?
 
     var canEnd: Bool { count > 0 && refusal == nil }
-    var text: String {
-        if let refusal { return "Cannot be ended: \(refusal)" }
-        return count == 0 ? "Nothing selected" : "\(count) selected"
-    }
 }
 
 /// #3024: End, Force End and the details card. One per model. It publishes when the selection, the question, the lines

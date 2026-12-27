@@ -7,6 +7,8 @@ struct ProcessTotals: Sendable, Equatable {
     /// 0 to 1, of all cores together.
     var cpu: Double?
     var memory: Double?
+    /// #3094: for the status bar.
+    var memoryFree: Double?, memorySize: Double?
     /// Bytes per second, all disks together.
     var diskRead: Double?, diskWritten: Double?
 }
@@ -82,6 +84,7 @@ final class ProcessTotalsBook: @unchecked Sendable {        // everything mutabl
         async let rates = self.disk.read(reads.contains(.diskTotal), at: time, limit: limit)
         let (cpu, memory, disk) = await (load, used, rates)
         return ProcessTotals(cpu: cpu.flatMap { $0.isLoadKnown ? $0.total : nil }, memory: memory.map { Double($0.used) },
+                             memoryFree: memory.map { Double($0.free) }, memorySize: memory.map { Double($0.total) },
                              diskRead: disk.flatMap { $0.isReadKnown ? $0.readBytesPerSec : nil },
                              diskWritten: disk.flatMap { $0.isWriteKnown ? $0.writeBytesPerSec : nil })
     }
@@ -158,4 +161,37 @@ private final class ProcessTotalAnswer<Sample: Sendable>: @unchecked Sendable {
         }
         waiting?.resume(returning: sample)
     }
+}
+
+/// #3094: in the words of the status bar.
+extension ProcessTotals {
+    var cpuText: String { cpu.flatMap(Self.percent) ?? ProcessCellContent.dash }
+    var usedText: String { part(memory) }
+    var freeText: String { part(memoryFree) }
+
+    /// "9.1 GB (57.02%)"
+    private func part(_ part: Double?) -> String {
+        guard let part, let memorySize, memorySize > 0, let share = Self.percent(part / memorySize) else { return ProcessCellContent.dash }
+        return "\(StatsFormat.bytes(part)) (\(share))"
+    }
+
+    private static func percent(_ share: Double) -> String? {
+        share.isFinite ? String(format: "%.2f%%", min(max(share, 0), 1) * 100) : nil
+    }
+}
+
+/// What the status bar shows of them. An object of its own: a refresh draws the status bar and nothing else.
+@MainActor
+final class ProcessStatusNumbers: ObservableObject {
+    @Published private(set) var mac = ProcessTotals()
+    /// nil: no reading yet.
+    @Published private(set) var processes: Int?
+
+    /// The disks are not in the status bar.
+    func take(_ all: ProcessTotals) {
+        var new = all
+        (new.diskRead, new.diskWritten) = (nil, nil)
+        if new != mac { mac = new }
+    }
+    func take(processes new: Int?) { if new != processes { processes = new } }
 }

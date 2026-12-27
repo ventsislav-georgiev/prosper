@@ -26,7 +26,7 @@ struct ProcessTableLook {
     /// #3024: the second sign of a parent that does not fit a search: under Increase Contrast `dim` is `text`.
     let slanted = Self.slanted(.systemFont(ofSize: sz(12)))
     let slantedDigits = Self.slanted(.monospacedDigitSystemFont(ofSize: sz(12), weight: .regular))
-    let rowHeight = sz(22), headerHeight = sz(24), totalHeight = sz(14), gap = sz(6), indent = sz(14), icon = sz(16)
+    let rowHeight = sz(18), headerHeight = sz(24), totalHeight = sz(14), gap = sz(6), indent = sz(14), icon = sz(16)
 
     private static func slanted(_ font: NSFont) -> NSFont {
         NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: font.pointSize) ?? font
@@ -113,6 +113,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.style = .plain
         table.intercellSpacing = .zero
         table.focusRingType = .none
+        table.gridStyleMask = .solidVerticalGridLineMask
         table.cornerView = nil
         table.setAccessibilityLabel("Processes")
         table.dataSource = self
@@ -121,6 +122,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         table.isQuiet = { [weak model] in model?.isAsking ?? false }
         table.onFind = { [weak model] in if model?.isAsking == false { model?.focusField?() } }
         table.onRefresh = { [weak model] in if model?.isAsking == false { model?.refreshNow() } }
+        table.onTab = { [weak model] in model?.tab(from: .table, back: $0) ?? false }
         table.onPause = { [weak model] in model?.togglePause() }
         table.onEndKey = { [weak model] force in
             guard let actions = model?.actions, !actions.selected.isEmpty else { return false }
@@ -253,6 +255,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         icons.use(points: look.icon)
         table.rowHeight = look.rowHeight
         table.backgroundColor = look.background
+        table.gridColor = look.line
         scroll.backgroundColor = look.background
         sizeColumns()
         drawHeader()
@@ -550,6 +553,7 @@ final class ProcessNSTableView: NSTableView {
     var onBranchKey: ((_ open: Bool) -> Bool)?
     var onFind: (() -> Void)?, onRefresh: (() -> Void)?, onPause: (() -> Void)?
     var onEndKey: ((_ force: Bool) -> Bool)?
+    var onTab: ((_ back: Bool) -> Bool)?
     var onMenu: ((_ row: Int) -> NSMenu?)?
     /// #3090: a panel or a question is open: the table does nothing and Tab passes it by.
     var isQuiet: () -> Bool = { false }
@@ -595,6 +599,7 @@ final class ProcessNSTableView: NSTableView {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if held.isEmpty, event.specialKey == .rightArrow || event.specialKey == .leftArrow,
            onBranchKey?(event.specialKey == .rightArrow) == true { return }
+        if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
         super.keyDown(with: event)
     }
 

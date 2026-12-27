@@ -338,7 +338,7 @@ final class ProcessEndTests: XCTestCase {
         s.select([16])
         XCTAssertEqual(s.actions.selection, EndSelection(count: 1, refusal: "belongs to root"))
         XCTAssertFalse(s.actions.selection.canEnd)
-        XCTAssertEqual(s.actions.selection.text, "Cannot be ended: belongs to root")
+        XCTAssertEqual(ProcessCommand.end.look(in: s.model).tip, "End is not possible: belongs to root")
         s.actions.ask(force: false, s.actions.selected)
         XCTAssertTrue(s.actions.question == nil)
         XCTAssertEqual(s.actions.notes.map(\.text), ["rootd (16) was left alone: belongs to root"], "asked by a key")

@@ -240,6 +240,10 @@ enum Preferences {
         static let processInspectorInterval = "processInspectorInterval"
         static let processInspectorColumns = "processInspectorColumns"
         static let processInspectorColumnSets = "processInspectorColumnSets"
+        static let processInspectorToolbar = "processInspectorToolbar"
+        static let processInspectorStatusBar = "processInspectorStatusBar"
+        static let processInspectorOnTop = "processInspectorOnTop"
+        static let processInspectorTab = "processInspectorTab"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1920,6 +1924,22 @@ enum Preferences {
     static var processInspectorColumnSets: [ProcessColumnSet] {
         get { ProcessColumnSet.sets(stored: defaults.object(forKey: Keys.processInspectorColumnSets)) }
         set { defaults.set(newValue.map(\.kept), forKey: Keys.processInspectorColumnSets) }
+    }
+
+    /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.
+    static var processInspectorFrame: ProcessFrame.Settings {
+        get {
+            ProcessFrame.Settings(showsToolbar: defaults.object(forKey: Keys.processInspectorToolbar) as? Bool ?? true,
+                                  showsStatusBar: defaults.object(forKey: Keys.processInspectorStatusBar) as? Bool ?? true,
+                                  isOnTop: defaults.object(forKey: Keys.processInspectorOnTop) as? Bool ?? false,
+                                  tab: defaults.object(forKey: Keys.processInspectorTab) as? String ?? "")
+        }
+        set {
+            defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
+            defaults.set(newValue.showsStatusBar, forKey: Keys.processInspectorStatusBar)
+            defaults.set(newValue.isOnTop, forKey: Keys.processInspectorOnTop)
+            defaults.set(newValue.tab, forKey: Keys.processInspectorTab)
+        }
     }
 
     /// Base sampling period (seconds) for every System Stats module. Higher = less

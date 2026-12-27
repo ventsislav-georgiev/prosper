@@ -28,6 +28,15 @@ enum RowSearchProblem: String, Equatable, Sendable {
     case broken = "This pattern is not valid. Nothing is hidden."
     case slow = "This pattern takes too long. Nothing is hidden."
     case noNumber = "Type a number after pid:. Nothing is hidden."
+
+    /// #3094: beside the field; the whole text is its tooltip.
+    var short: String {
+        switch self {
+        case .broken: "Not a valid pattern"
+        case .slow: "Pattern too slow"
+        case .noNumber: "pid: needs a number"
+        }
+    }
 }
 
 /// #3023: one search, compiled once: does a process fit? Pure.
@@ -52,8 +61,11 @@ struct RowMatcher: Sendable {
     /// A process's texts in one form.
     struct Texts: Sendable {
         let name: String, path: String?, user: String
+        /// #3094: the name as the table shows it, where that is another text (line breaks are spaces there).
+        let shown: String?
         init(_ row: ProcessRow, _ form: Form) {
             name = form.of(row.name)
+            shown = row.shownName == row.name ? nil : form.of(row.shownName)
             path = row.path.map(form.of)
             user = form.of(row.user ?? String(row.userID))      // as the table shows it
         }
@@ -120,13 +132,13 @@ struct RowMatcher: Sendable {
         case .pid(let wanted): found = pid == wanted
         case _ where pid == number: found = true
         case .text(let needle):
-            found = [texts.name, texts.path, texts.user].contains { $0?.range(of: needle, options: .literal) != nil }
+            found = [texts.name, texts.shown, texts.path, texts.user].contains { $0?.range(of: needle, options: .literal) != nil }
         case .fuzzy(let needle):
             // Each folder of a path by itself: over a whole path nearly every short text would fit.
-            found = ([texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? []))
+            found = ([texts.name, texts.shown ?? texts.name, texts.user] + (texts.path?.split(separator: "/").map(String.init) ?? []))
                 .contains { SearchScore.isSubsequence(needle, of: $0) }
         case .regex(let regex):
-            found = Self.first(regex, in: [texts.name, texts.path, texts.user], isLate)
+            found = Self.first(regex, in: [texts.name, texts.shown, texts.path, texts.user], isLate)
         }
         return found.map { $0 != excludes }
     }

@@ -242,7 +242,7 @@ final class ProcessSearchTests: XCTestCase {
         for still in [false, true] {
             let (feed, model) = await started(family)
             let host = NSHostingView(rootView: ProcessInspectorView(model: model).environment(\._accessibilityReduceMotion, still))
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
             win.isReleasedWhenClosed = false
             win.contentView = host
             defer { win.contentView = nil }
@@ -262,19 +262,30 @@ final class ProcessSearchTests: XCTestCase {
             feed.go()
             await eventually("refreshed") { feed.waits.count == 2 }
             XCTAssertEqual(field.stringValue, "nothing like it")
-            let drawn = StableMenuProbe.bodies[ProcessSearchBar.menuID, default: 0], wide = frames()[0].width
+            let drawn = StableMenuProbe.bodies[ProcessSearchField.menuID, default: 0], wide = frames()[0].width
             model.toggle(.exclude)
             await settle()
-            XCTAssertGreaterThan(StableMenuProbe.bodies[ProcessSearchBar.menuID, default: 0], drawn, "the menu has the new check mark")
+            XCTAssertGreaterThan(StableMenuProbe.bodies[ProcessSearchField.menuID, default: 0], drawn, "the menu has the new check mark")
             XCTAssertLessThan(frames()[0].width, wide, "and its name stands in the field")
         }
     }
 
+    /// #3094: the name is found as it is shown, and as it is.
+    func testANameWithALineBreakIsFoundAsItIsShown() async {
+        let (_, model) = await started([fakeProcess(1, name: "a\nb"), fakeProcess(2, name: "other")])
+        model.type("a b")
+        await eventually("found") { self.pids(model) == [1] }
+        model.toggle(.regex)
+        model.type("^a\\sb$")
+        await eventually("by a pattern") { self.pids(model) == [1] && model.status.isOn }
+        XCTAssertTrue(model.status.problem == nil)
+    }
+
     func testTheModesHaveNamesAndAMark() {
         XCTAssertEqual(RowSearch.Mode.allCases.map(\.rawValue), ["Match Case", "Regular Expression", "Fuzzy Match", "Exclude Matches"])
-        XCTAssertEqual(ProcessSearchBar.spoken([]), "None on")
-        XCTAssertEqual(ProcessSearchBar.spoken([.exclude, .matchCase]), "Match Case, Exclude Matches")
-        XCTAssertEqual(ProcessSearchBar.names([.exclude, .regex]), "Regex, Exclude")
+        XCTAssertEqual(ProcessSearchField.spoken([]), "None on")
+        XCTAssertEqual(ProcessSearchField.spoken([.exclude, .matchCase]), "Match Case, Exclude Matches")
+        XCTAssertEqual(ProcessSearchField.names([.exclude, .regex]), "Regex, Exclude")
         XCTAssertTrue(NSImage(systemSymbolName: "line.3.horizontal.decrease.circle", accessibilityDescription: nil) != nil)
     }
 

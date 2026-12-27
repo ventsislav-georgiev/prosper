@@ -23,9 +23,11 @@ final class ProcessInspectorWindow {
 
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     var makeModel: () -> ProcessInspectorModel = {
-        ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
+        let model = ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
                               sets: Preferences.processInspectorColumnSets, keepSets: { Preferences.processInspectorColumnSets = $0 })
+        model.frame.goLive()
+        return model
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -49,6 +51,8 @@ final class ProcessInspectorWindow {
         win.clampToContentMinSize()
         window = win
         self.model = model
+        model.frame.close = { [weak win] in win?.close() }
+        model.frame.setOnTop = { [weak win] in win?.level = $0 ? .floating : .normal }
         coverObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main
         ) { [weak self, weak win] _ in
@@ -88,7 +92,8 @@ final class ProcessInspectorWindow {
         // keepsViews: a new theme or size leaves the table, its selection and its scroll place alone.
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessInspectorView(model: model) })
         hosting.sizingOptions = []   // #1933: the window's size and minimum are set below, not by SwiftUI
-        let win = MarketplaceClosableWindow(contentViewController: hosting)   // closes on Command-W
+        let win = ProcessNSWindow(contentViewController: hosting)   // closes on Command-W
+        win.onTurnTab = { [weak model] back in if model?.isAsking == false { model?.frame.turnTab(back: back) } }
         win.title = "Process Inspector"
         win.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         win.titlebarAppearsTransparent = true
@@ -102,23 +107,31 @@ final class ProcessInspectorWindow {
     }
 }
 
-/// #3022: the table of processes, #3023: under its search field.
+/// #3094: from top to bottom: menus, toolbar, tabs, the open tab, the details card and what could not be ended, status bar.
 struct ProcessInspectorView: View {
     let model: ProcessInspectorModel
-    @ObservedObject private var theme = ThemeStore.shared
+    @ObservedObject private var frame: ProcessFrame
 
-    init(model: ProcessInspectorModel) { self.model = model }
+    init(model: ProcessInspectorModel) {
+        self.model = model
+        _frame = ObservedObject(wrappedValue: model.frame)
+    }
     private var behind: ProcessBehindPanel { ProcessBehindPanel(choice: model.choice) }
 
     var body: some View {
         VStack(spacing: 0) {
-            ProcessSearchBar(model: model).modifier(behind)
-            ProcessTableView(model: model, generation: theme.generation)
+            Group {
+                ProcessMenuRow(model: model, frame: frame)
+                if frame.settings.showsToolbar { ProcessToolbar(model: model, actions: model.actions) }
+                ProcessTabRow(model: model, frame: frame)
+            }
+            .modifier(behind)
+            frame.tab.view(model)
+                .id(frame.tab.name)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay { ProcessSearchEmpty(model: model) }
             ProcessCard(actions: model.actions).modifier(behind)
             ProcessEndResults(actions: model.actions).modifier(behind)
-            ProcessActionBar(actions: model.actions, model: model).modifier(behind)
+            if frame.settings.showsStatusBar { ProcessStatusBar(model: model, actions: model.actions, numbers: frame.numbers).modifier(behind) }
         }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
         .overlay { ProcessColumnLayer(choice: model.choice) }
