@@ -232,9 +232,9 @@ struct StageWait {
 
     /// So long after the key two equal answers count.
     private func least(_ seen: StageSeen) -> Double {
-        guard let before else { return limits.moves }
-        // Between two fields it may name none, or for a moment only the page or the window they are in.
+        // Between two fields, or right after a click, it may name none, or for a moment only the page or the window they are in.
         guard let element = seen.element, seen.focus != .unknown else { return limits.stays }
+        guard let before else { return limits.moves }
         if element != before { return 0 }
         return seen.isArea ? limits.moves : limits.stays
     }

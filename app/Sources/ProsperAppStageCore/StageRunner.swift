@@ -40,7 +40,7 @@ package protocol StageRunning: AnyObject, Sendable {
     func canSend(_ need: StageInput.Need) -> Bool
     /// Secure input is on, for any program; macOS does not say reliably for which.
     func isSecure() -> Bool
-    /// #3121: the process macOS names for it, the first of those that hold it. nil: none, or it does not say.
+    /// #3121: the process macOS names for it, not always one that holds it. nil: none, or it does not say.
     func secureHolder() -> Int32?
     /// The app a process works for; an app answers with itself. nil: macOS does not say.
     func responsible(for pid: Int32) -> Int32?

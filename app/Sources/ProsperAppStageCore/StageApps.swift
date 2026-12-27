@@ -27,6 +27,9 @@ package struct StageAppLimits: Sendable {
     /// From one answer to the next question.
     package var pair = 0.02
     /// So long after a key that can move the cursor the element before it counts again (StageWait).
+    ///
+    /// The limit: a Chromium program whose page is busy goes on answering at once, with the old field. When the page is busy for
+    /// longer than this after a Tab, the letters go out and can land in a password field. Longer would slow every Tab that stays.
     package var stays = 0.3
     /// The same in a text of many lines, and before the first key of a request.
     package var moves = 0.05
@@ -334,15 +337,15 @@ final class StageApps: @unchecked Sendable {
         case .silent: .notAnswering
         case .password: key.writesNothing ? nil : .secureInput
         case .other(let window): window == nil || window == hand.window ? nil : .otherWindow
-        case .unknown: isSecure(for: hand.app) ? .focusUnknown : nil
+        case .unknown: !key.writesNothing && isSecure(for: hand.app) ? .focusUnknown : nil
         }
     }
 
-    /// #3121: secure input is on, and it can be this program that holds it: the one macOS names is this one, works for it,
-    /// has ended, or cannot be told. So Terminal, which can hold it all day, stops nobody.
+    /// #3121: secure input is on, and macOS names this program, one that works for it, one that has ended, or nobody. So
+    /// Terminal, which can hold it all day, stops nobody.
     ///
-    /// The limit: macOS names only the first holder. A password field in this program is missed while another program held
-    /// secure input before it, and the program names no field.
+    /// The limit: false proves nothing. macOS names one process, and not always one that holds secure input (sec-1 saw it name
+    /// Chrome, which held nothing). A password field in this program that the program does not name can be missed.
     private func isSecure(for id: StageAppID) -> Bool {
         guard runner.isSecure() else { return false }
         guard let holder = runner.secureHolder(), runner.started(holder) != nil, let owner = runner.responsible(for: holder) else { return true }

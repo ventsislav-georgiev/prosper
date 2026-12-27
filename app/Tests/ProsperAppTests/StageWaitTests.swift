@@ -47,7 +47,8 @@ final class StageWaitTests: XCTestCase {
     func testNoFieldBefore() {
         assert(ended(before: nil) { _ in self.seen(1) }, .other(window: nil), 60)
         assert(ended(before: nil) { $0 < 40 ? self.seen(1) : self.seen(2, .password) }, .password, 60)
-        assert(ended(before: nil) { _ in self.seen(nil, .unknown) }, .unknown, 60)
+        assert(ended(before: nil) { _ in self.seen(nil, .unknown) }, .unknown, 300)
+        assert(ended(before: nil) { $0 < 200 ? self.seen(9, .unknown) : self.seen(2, .password) }, .password, 220, "the page itself right after a click")
     }
 
     func testNoneIsNotANewField() {

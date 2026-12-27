@@ -217,6 +217,11 @@ final class StageFocusTests: XCTestCase {
             number += 1
             XCTAssertEqual(rig.ask(number, .input(hand, input)), isSent ? .done(1) : .refused(.secureInput), "\(input)")
         }
+        rig.runner.change { ($0.focus, $0.isSecure, $0.holder) = (.unknown, true, 100) }
+        XCTAssertEqual(rig.ask(40, .input(hand, .key(48, []))), .done(1), "not known, and it may be one")
+        XCTAssertEqual(rig.ask(41, .input(hand, .key(53, .shift))), .done(1))
+        XCTAssertEqual(rig.ask(42, .input(hand, .key(36, []))), .refused(.focusUnknown))
+        rig.runner.change { ($0.focus, $0.isSecure) = (.password, false) }
         let before = rig.runner.events.count
         XCTAssertEqual(rig.ask(50, .input(hand, text("\ta"))), .partly(1, .secureInput), "the next field is one too, or it is still the same")
         rig.runner.afterEvent { [weak rig] in if $0 == before + 4 { rig?.runner.change { ($0.focus, $0.element) = (.other(window: 1000), 2) } } }
