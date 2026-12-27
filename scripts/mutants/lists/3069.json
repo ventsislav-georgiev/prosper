@@ -1,0 +1,21 @@
+{
+  "entry": 3069,
+  "filter": "AgentPoolKeeperTests",
+  "mutants": [
+    {"name": "m1_the_comparison_is_removed", "file": "app/Sources/CCPoolKeeperCore/PortKeeper.swift",
+     "old": "guard let now = peerToken(c), now == clients[c]?.token else {", "new": "guard peerToken(c) != nil else {",
+     "expect": "killed", "filter": "AgentPoolKeeperTests/testAnotherTokenOrNoneAtTheFetchGetsNothing", "note": "another program gets the descriptor"},
+    {"name": "m2_no_token_is_accepted", "file": "app/Sources/CCPoolKeeperCore/PortKeeper.swift",
+     "old": "guard let now = peerToken(c), now == clients[c]?.token else {", "new": "guard peerToken(c).map({ $0 == clients[c]?.token }) ?? true else {",
+     "expect": "killed", "filter": "AgentPoolKeeperTests/testAnotherTokenOrNoneAtTheFetchGetsNothing", "note": "the round with no token gets the descriptor"},
+    {"name": "m3_the_check_comes_after_the_byte", "file": "app/Sources/CCPoolKeeperCore/PortKeeper.swift",
+     "old": "        guard let now = peerToken(c), now == clients[c]?.token else {\n            refused += 1\n            return drop(c)\n        }\n", "new": "        defer {\n            if peerToken(c) != clients[c]?.token {\n                refused += 1\n                drop(c)\n            }\n        }\n",
+     "expect": "killed", "filter": "AgentPoolKeeperTests/testAnotherTokenAtTheExitDoesNotEndTheKeeper", "note": "the exit byte ends the keeper first"},
+    {"name": "m4_refused_is_not_counted", "file": "app/Sources/CCPoolKeeperCore/PortKeeper.swift",
+     "old": "            refused += 1\n            return drop(c)\n", "new": "            return drop(c)\n",
+     "expect": "killed", "filter": "AgentPoolKeeperTests/testAnotherTokenOrNoneAtTheFetchGetsNothing", "note": "refused stays 0"},
+    {"name": "m5_the_keeper_ends_instead_of_the_client", "file": "app/Sources/CCPoolKeeperCore/PortKeeper.swift",
+     "old": "            refused += 1\n            return drop(c)\n", "new": "            refused += 1\n            return shutdown()\n",
+     "expect": "killed", "filter": "AgentPoolKeeperTests/testAnotherTokenAtTheExitDoesNotEndTheKeeper", "note": "the port is let go"}
+  ]
+}

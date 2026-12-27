@@ -27,9 +27,9 @@ final class AgentPoolKeeperTests: XCTestCase {
     private func keeper(_ listening: Int32, dir: URL, label: UInt16 = 1, control: Int32? = nil, signed: Bool = true,
                         otherUID: Bool = false, idle: DispatchTimeInterval = PortKeeper.idleLimit,
                         exited: XCTestExpectation? = nil, team: String? = "TEAMID0001",
-                        accept: (@Sendable (Int32) -> (fd: Int32, err: Int32))? = nil) -> PortKeeper? {
+                        accept: (@Sendable (Int32) -> (fd: Int32, err: Int32))? = nil, tokens: KeeperTokens? = nil) -> PortKeeper? {
         let k = Self.makeKeeper(listening, dir: dir, label: label, control: control, signed: signed, otherUID: otherUID,
-                                idle: idle, exited: exited, team: team, accept: accept)
+                                idle: idle, exited: exited, team: team, accept: accept, tokens: tokens)
         if let k { addTeardownBlock { k.queue.sync { k.shutdown() } } }
         return k
     }
@@ -37,12 +37,14 @@ final class AgentPoolKeeperTests: XCTestCase {
     private static func makeKeeper(_ listening: Int32, dir: URL, label: UInt16, control: Int32?, signed: Bool = true,
                                    otherUID: Bool = false, idle: DispatchTimeInterval = PortKeeper.idleLimit,
                                    exited: XCTestExpectation? = nil, team: String? = "TEAMID0001",
-                                   accept: (@Sendable (Int32) -> (fd: Int32, err: Int32))? = nil) -> PortKeeper? {
+                                   accept: (@Sendable (Int32) -> (fd: Int32, err: Int32))? = nil,
+                                   tokens: KeeperTokens? = nil) -> PortKeeper? {
         let port = PortKeeper.boundPort(listening) ?? 0
         let k = PortKeeper(listening: listening, port: port, onExit: { exited?.fulfill() })
         k.signedLikeApp = { _, _ in signed }
         k.ownTeam = { team }
         if let accept { k.acceptCall = accept }
+        if let tokens { k.peerToken = { tokens.ask($0) } }
         if otherUID { k.peerUID = { _ in getuid() &+ 1 } }
         k.idleAfter = idle
         guard PortKeeper.secureDir(dir.path), k.start(socketPath: PortKeeper.socketPath(dir: dir.path, port: label), control: control) else {
@@ -474,6 +476,196 @@ final class AgentPoolKeeperTests: XCTestCase {
         XCTAssertEqual(c, -1, "nothing connected to the truncated path")
     }
 
+    /// A plain client of the keeper on `dir`, admitted by the time this returns: its own fd (5 s receive timeout, closed at
+    /// teardown) and the keeper's fd for it, which `tokens` is asked about.
+    private func client(_ dir: URL, _ tokens: KeeperTokens) throws -> (fd: Int32, kept: Int32) {
+        let before = tokens.asked.count
+        let s = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(s, 0)
+        addTeardownBlock { close(s) }
+        Self.quiet(s)
+        XCTAssertEqual(PortKeeper.withUnixAddr(PortKeeper.socketPath(dir: dir.path, port: 1), { Darwin.connect(s, $0, $1) }), 0)
+        XCTAssertTrue(Self.soon { tokens.asked.count == before + 1 }, "admitted")
+        return (s, try XCTUnwrap(tokens.asked.last))
+    }
+
+    /// 5 s receive timeout and no SIGPIPE.
+    private static func quiet(_ s: Int32) {
+        var tv = timeval(tv_sec: 5, tv_usec: 0)
+        var one: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    private static func soon(_ ok: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if ok() { return true }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        return ok()
+    }
+
+    private static func send(_ fd: Int32, _ bytes: UInt8...) { XCTAssertEqual(write(fd, bytes, bytes.count), bytes.count) }
+
+    /// Whether a reply with a descriptor came (closed at once).
+    private static func gotFD(_ fd: Int32) -> Bool {
+        guard let got = PortKeeper.receiveFD(fd) else { return false }
+        close(got)
+        return true
+    }
+
+    /// Whether the keeper closed the connection, with nothing left to read.
+    private static func ended(_ fd: Int32) -> Bool {
+        var b: UInt8 = 0
+        return read(fd, &b, 1) == 0
+    }
+
+    // #3069: the token is asked again at each message. The same one: fetch and exit work, the signature is checked once.
+    func testTheSameTokenAtEachMessageFetchesAndExits() throws {
+        let l = try Self.listener()
+        let port = try XCTUnwrap(l.port?.rawValue)
+        let dir = keeperDir()
+        let tokens = KeeperTokens()
+        let signs = KeeperCounter()
+        let exited = expectation(description: "exit")
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, exited: exited, tokens: tokens))
+        l.cancel()
+        k.queue.sync { k.signedLikeApp = { _, _ in signs.bump(); return true } }
+        let c = try client(dir, tokens)
+        Self.send(c.fd, PortKeeper.fetch)
+        XCTAssertTrue(Self.gotFD(c.fd))
+        XCTAssertEqual(tokens.asked, [c.kept, c.kept], "asked at connect and at the message")
+        Self.send(c.fd, PortKeeper.exit)
+        wait(for: [exited], timeout: 5)
+        XCTAssertFalse(Self.connects(port), "the port is unbound")
+        XCTAssertEqual(k.queue.sync { k.refused }, 0)
+        XCTAssertEqual(signs.count, 1, "the signature is checked at connect only")
+    }
+
+    // #3069: another token (its last byte alone differs), or none, at the fetch byte: no descriptor, the connection ends,
+    // the port stays held, and a good client after it is served.
+    func testAnotherTokenOrNoneAtTheFetchGetsNothing() throws {
+        for token in [KeeperTokens.other, nil] {
+            let l = try Self.listener()
+            let port = try XCTUnwrap(l.port?.rawValue)
+            let dir = keeperDir()
+            let tokens = KeeperTokens()
+            let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, tokens: tokens))
+            l.cancel()
+            let c = try client(dir, tokens)
+            tokens.change(c.kept, to: token)
+            Self.send(c.fd, PortKeeper.fetch)
+            XCTAssertFalse(Self.gotFD(c.fd), "no descriptor")
+            XCTAssertTrue(Self.ended(c.fd), "the connection ends")
+            XCTAssertEqual(k.queue.sync { k.refused }, 1)
+            XCTAssertEqual(k.queue.sync { k.handedOut }, 0)
+            XCTAssertTrue(Self.connects(port), "the port is still held")
+            tokens.reset()   // the next client may get the same fd number
+            let good = try client(dir, tokens)
+            Self.send(good.fd, PortKeeper.fetch)
+            XCTAssertTrue(Self.gotFD(good.fd), "a good client is served")
+            XCTAssertEqual(k.queue.sync { k.refused }, 1)
+        }
+    }
+
+    // #3069: another token at the exit byte (sent twice): the keeper does not end; the client is refused once.
+    func testAnotherTokenAtTheExitDoesNotEndTheKeeper() throws {
+        let l = try Self.listener()
+        let port = try XCTUnwrap(l.port?.rawValue)
+        let dir = keeperDir()
+        let tokens = KeeperTokens()
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, tokens: tokens))
+        l.cancel()
+        let c = try client(dir, tokens)
+        tokens.change(c.kept, to: KeeperTokens.other)
+        Self.send(c.fd, PortKeeper.exit, PortKeeper.exit)
+        XCTAssertTrue(Self.ended(c.fd), "the connection ends")
+        XCTAssertGreaterThanOrEqual(k.queue.sync { k.listenFD }, 0, "the keeper goes on")
+        XCTAssertTrue(Self.connects(port), "the port is still held")
+        XCTAssertEqual(k.queue.sync { k.refused }, 1)
+    }
+
+    // #3069: a client that only disconnects is not refused, and no token is asked for the end of the stream.
+    func testADisconnectIsNotCountedAsRefused() throws {
+        let l = try Self.listener()
+        let dir = keeperDir()
+        let tokens = KeeperTokens()
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, tokens: tokens))
+        l.cancel()
+        let c = try client(dir, tokens)
+        tokens.change(c.kept, to: nil)
+        XCTAssertEqual(shutdown(c.fd, SHUT_WR), 0)
+        XCTAssertTrue(Self.ended(c.fd))
+        XCTAssertEqual(k.queue.sync { k.idleArmed }, 2, "at the start and after the client")
+        XCTAssertEqual(k.queue.sync { k.refused }, 0)
+        XCTAssertEqual(tokens.asked, [c.kept], "asked at connect only")
+    }
+
+    // #3069: two clients, one of which changes: the other goes on, and no idle timer is armed while it is there.
+    func testAChangedClientLeavesTheOtherOneAlone() throws {
+        let l = try Self.listener()
+        let dir = keeperDir()
+        let tokens = KeeperTokens()
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, tokens: tokens))
+        l.cancel()
+        let good = try client(dir, tokens)
+        let bad = try client(dir, tokens)
+        XCTAssertNotEqual(good.kept, bad.kept)
+        tokens.change(bad.kept, to: KeeperTokens.other)
+        Self.send(bad.fd, PortKeeper.fetch)
+        XCTAssertFalse(Self.gotFD(bad.fd))
+        XCTAssertTrue(Self.ended(bad.fd))
+        Self.send(good.fd, PortKeeper.fetch)
+        XCTAssertTrue(Self.gotFD(good.fd), "the other one is served")
+        XCTAssertEqual(k.queue.sync { k.refused }, 1)
+        XCTAssertEqual(k.queue.sync { k.idleArmed }, 1, "only the one at the start")
+    }
+
+    // #3069: the last client dropped by the second ask arms the idle timer once, and the keeper ends by it.
+    func testTheLastClientDroppedByItsTokenArmsTheIdleTimerOnce() throws {
+        let l = try Self.listener()
+        let tokens = KeeperTokens()
+        var pair: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        let (mine, kept) = (pair[0], pair[1])
+        defer { close(mine) }
+        Self.quiet(mine)
+        let exited = expectation(description: "idle exit")
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: keeperDir(), control: kept, idle: .milliseconds(300), exited: exited, tokens: tokens))
+        l.cancel()
+        XCTAssertEqual(k.queue.sync { k.idleArmed }, 0)
+        tokens.change(kept, to: KeeperTokens.other)
+        Self.send(mine, PortKeeper.exit, PortKeeper.exit)
+        XCTAssertTrue(Self.ended(mine))
+        wait(for: [exited], timeout: 5)
+        XCTAssertEqual(k.queue.sync { k.refused }, 1)
+        XCTAssertEqual(k.queue.sync { k.idleArmed }, 1)
+        XCTAssertEqual(k.queue.sync { k.idleFired }, 1, "ended by the timer, not by the byte")
+    }
+
+    // #3069: a shutdown while a client is there ends its connection; its late byte is not read, nothing is armed.
+    func testShutdownWithAClientConnectedEndsItsConnection() throws {
+        let l = try Self.listener()
+        let dir = keeperDir()
+        let tokens = KeeperTokens()
+        let exited = expectation(description: "exit")
+        let k = try XCTUnwrap(keeper(dup(l.fd), dir: dir, exited: exited, tokens: tokens))
+        l.cancel()
+        let c = try client(dir, tokens)
+        tokens.change(c.kept, to: KeeperTokens.other)
+        k.queue.sync {
+            Self.send(c.fd, PortKeeper.fetch)   // waits in the socket while the keeper ends
+            k.shutdown()
+        }
+        wait(for: [exited], timeout: 5)
+        XCTAssertFalse(Self.gotFD(c.fd))
+        XCTAssertTrue(Self.ended(c.fd))
+        XCTAssertEqual(tokens.asked, [c.kept], "asked at connect only")
+        XCTAssertEqual(k.queue.sync { k.refused }, 0)
+        XCTAssertEqual(k.queue.sync { k.idleArmed }, 1, "only the one at the start")
+    }
+
     // MEASUREMENT (the operator's done-condition): the first holder closes its fd while the keeper holds a dup; the
     // port is never unbound (every connect in the gap succeeds) and a request made in the gap waits in the backlog
     // until the next holder fetches the socket. Prints the backlog wait.
@@ -530,4 +722,24 @@ final class KeeperFlag: @unchecked Sendable {
         get { lock.withLock { value } }
         set { lock.withLock { value = newValue } }
     }
+}
+
+/// The made-up peer tokens of a keeper, by the keeper's fd for the client: `good` until changed.
+final class KeeperTokens: @unchecked Sendable {
+    static let good = Data(repeating: 7, count: 32)
+    /// `good` but for its last byte.
+    static let other = Data(repeating: 7, count: 31) + [8]
+    private let lock = NSLock()
+    private var asks: [Int32] = []
+    private var changed: [Int32: Data?] = [:]
+    var asked: [Int32] { lock.withLock { asks } }
+    func ask(_ fd: Int32) -> Data? {
+        lock.withLock {
+            asks.append(fd)
+            if let now = changed[fd] { return now }
+            return Self.good
+        }
+    }
+    func change(_ fd: Int32, to token: Data?) { lock.withLock { _ = changed.updateValue(token, forKey: fd) } }
+    func reset() { lock.withLock { changed.removeAll() } }
 }

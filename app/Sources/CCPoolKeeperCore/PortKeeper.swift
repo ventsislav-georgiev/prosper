@@ -32,7 +32,8 @@ public final class PortKeeper: @unchecked Sendable {
     private var server: DispatchSourceRead?
     private var serverFD: Int32 = -1
     private var socketPath: String?
-    private var clients: [Int32: DispatchSourceRead] = [:]
+    /// The connected clients: each one's read source and the audit token `admit` proved.
+    private var clients: [Int32: (source: DispatchSourceRead, token: Data)] = [:]
     private var idle: DispatchSourceTimer?
     private var done = false
     private var paused = false
@@ -53,7 +54,7 @@ public final class PortKeeper: @unchecked Sendable {
     }
     private let onExit: @Sendable () -> Void
 
-    /// Counters a test reads (on `queue`): idle timers armed and fired, fds handed out, peers refused.
+    /// Counters a test reads (on `queue`): idle timers armed and fired, fds handed out, peers refused (at connect or at a message).
     public private(set) var idleArmed = 0
     public private(set) var idleFired = 0
     public private(set) var handedOut = 0
@@ -160,7 +161,10 @@ public final class PortKeeper: @unchecked Sendable {
     }
 
     /// Same uid and, by its audit token, signed as Prosper with this keeper's team; else closed at once, nothing sent.
-    /// A keeper with no team of its own admits nobody.
+    /// A keeper with no team of its own admits nobody. Proved here, once per connection: the uid, the token and its signature.
+    /// `read` asks for the token again at each message and compares it with this one; the signature is not checked again.
+    /// Not covered: a client that writes first and becomes another program again before the read, and any program of this
+    /// user, which can end the keeper and take the port anyway.
     private func admit(_ c: Int32) {
         _ = fcntl(c, F_SETFD, FD_CLOEXEC)
         var one: Int32 = 1
@@ -174,7 +178,7 @@ public final class PortKeeper: @unchecked Sendable {
         let src = DispatchSource.makeReadSource(fileDescriptor: c, queue: queue)
         src.setEventHandler { [weak self] in self?.read(c) }
         src.setCancelHandler { close(c) }
-        clients[c] = src
+        clients[c] = (src, token)
         idle?.cancel()
         idle = nil
         src.resume()
@@ -185,6 +189,11 @@ public final class PortKeeper: @unchecked Sendable {
         let n = Darwin.read(c, &b, 1)
         if n < 0, errno == EAGAIN || errno == EINTR { return }
         guard n == 1 else { return drop(c) }
+        // The client may have become another program since `admit`: another token, or none, and its byte is not acted on.
+        guard let now = peerToken(c), now == clients[c]?.token else {
+            refused += 1
+            return drop(c)
+        }
         switch b {
         case Self.fetch:
             // A keeper whose fd no longer holds the port has nothing to keep.
@@ -198,7 +207,7 @@ public final class PortKeeper: @unchecked Sendable {
     }
 
     private func drop(_ c: Int32) {
-        clients.removeValue(forKey: c)?.cancel()
+        clients.removeValue(forKey: c)?.source.cancel()
         if clients.isEmpty, !done { armIdle() }
     }
 
@@ -225,7 +234,7 @@ public final class PortKeeper: @unchecked Sendable {
         listenFD = -1
         idle?.cancel()
         idle = nil
-        clients.values.forEach { $0.cancel() }
+        clients.values.forEach { $0.source.cancel() }
         clients.removeAll()
         if let server {
             let fd = serverFD
