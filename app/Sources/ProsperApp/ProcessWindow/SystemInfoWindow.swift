@@ -12,6 +12,8 @@ final class SystemInfoWindow {
     var extLive = false { didSet { if !extLive { window?.close() } } }
     private(set) var window: SystemInfoNSWindow?
     private(set) var model: SystemInfoModel?
+    /// #3133: who led at each reading of the main window's list, and what opens such a program.
+    var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
     private var observers: [NSObjectProtocol] = []
 
     // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
@@ -37,7 +39,9 @@ final class SystemInfoWindow {
             present(window)
             return true
         }
-        let model = makeModel(), window = Self.build(model)
+        let model = makeModel()
+        (model.leaders, model.openLeader) = (leaders, openLeader)
+        let window = Self.build(model)
         if let page { model.turn(to: page) }
         rememberFrame(window)
         window.clampToContentMinSize()

@@ -13,7 +13,7 @@ struct SystemInfoView: View {
                 HStack(spacing: 0) {
                     SystemColumn(model: model).frame(width: SystemRowView.width).padding(sz(3))
                     Rectangle().fill(Neon.stroke).frame(width: 2)
-                    section.page(model.reading).padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    section.page(model.reading).environment(\.openLeader, model.openLeader).padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 VStack(spacing: 4) {
@@ -381,7 +381,7 @@ struct SystemDiskPage: View {
 
     static func graphs(_ reading: SystemReading) -> (read: ProcessGraphData, write: ProcessGraphData) {
         func graph(_ name: String, _ color: ProcessGraphColor, _ value: SystemReading.Value) -> ProcessGraphData {
-            var data = reading.graph(name, .init(name: name, color: color), value, unit: .bytesPerSecond, scale: .peak(floor: 1_000_000))
+            var data = reading.graph(name, .init(name: name, color: color), value, unit: .bytesPerSecond, scale: .peak(floor: 1_000_000), leader: \.disk)
             data.corner = SystemText.text(reading.newest?[keyPath: value], .bytesPerSecond)
             return data
         }

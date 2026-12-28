@@ -1,4 +1,5 @@
 import AppKit
+import StatsCore
 import SwiftUI
 
 /// #3123: what a line stands for; the theme gives the colour.
@@ -62,7 +63,14 @@ struct ProcessGraphData: Equatable {
         var color: ProcessGraphColor?
     }
 
-    /// The hover text of a sample: the sum, the series from the top of the stack down, the time, the caller's line.
+    /// #3133: the program that led at a sample. A gap has none.
+    func leader(_ index: Int) -> ProcessLeader? {
+        guard samples.indices.contains(index), ProcessGraphPlot.value(samples[index], isStacked: second != nil) != nil else { return nil }
+        return samples[index].leader
+    }
+
+    /// The hover text of a sample: the sum, the series from the top of the stack down, the program that led (#3133), the
+    /// time, the caller's line.
     @MainActor func lines(_ index: Int) -> [Line] {
         guard samples.indices.contains(index) else { return [] }
         let sample = samples[index]
@@ -77,6 +85,10 @@ struct ProcessGraphData: Equatable {
             }
         } else {
             lines = [Line(text: "No reading")]
+        }
+        // #3133: on the graphs of the disk the same program stands for reading and writing, with both together.
+        if let leader = leader(index) {
+            lines.append(Line(text: "\(ProcessText.shown(leader.name)) (\(leader.id.pid)): \(unit.text(leader.value))"))
         }
         lines.append(Line(text: Self.clock.string(from: sample.time)))
         if let note = sample.note, !note.isEmpty { lines.append(Line(text: note)) }
@@ -109,6 +121,8 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     enum Style {
         /// For a cell or the toolbar: no grid, no labels, no keyboard focus; its hover text is a normal tooltip.
         case small
+        /// #3133: as small, but its owner shows the hover text.
+        case tool
         case large
     }
     enum Mark: Equatable {
@@ -124,6 +138,10 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     private(set) var mark: Mark?
     let markView = ProcessGraphMarkView()
     private var kept: ProcessGraphPlot?
+    /// #3133: opens the window of the program that led; the answer is a word why not, or nil. nil: nothing can be opened.
+    var openLeader: ProcessLeaderOpen?
+    /// #3133: in place of the hover text, until the mark goes on; `x`: where the pointer was.
+    private(set) var word: (text: String, x: CGFloat?)?
 
     var plot: ProcessGraphPlot {
         if let kept { return kept }
@@ -193,14 +211,39 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     func set(_ mark: Mark?) {
         guard mark != self.mark else { return }
         self.mark = mark
+        // A hand is never quite still after a double click.
+        if case .pointer(let x) = mark, let at = word?.x, abs(x - at) <= 4 {} else { word = nil }
         showMark()
     }
 
+    /// The mark or what stands under it has changed.
+    func markShown() {}
+
     private func showMark() {
+        defer { markShown() }
         guard mark != nil, let index = marked, let x = plot.x(of: index) else { return markView.show(nil) }
         markView.show(.init(x: x, point: plot.point(index), isStacked: data.second != nil, first: look.color(data.first.color),
                             second: look.color(data.second?.color ?? data.first.color), look: look,
-                            lines: style == .large ? data.lines(index) : []))
+                            lines: style == .large ? word.map { [.init(text: $0.text)] } ?? data.lines(index) : []))
+    }
+
+    // MARK: the program that led (#3133)
+
+    /// false: there is none at the mark.
+    private func openMarked() -> Bool {
+        guard let openLeader, let marked, let leader = data.leader(marked) else { return false }
+        word = nil
+        guard let text = openLeader(leader) else { return true }
+        if case .pointer(let x) = mark { word = (text, x) } else { word = (text, nil) }
+        showMark()
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.clickCount == 2, openLeader != nil else { return super.mouseDown(with: event) }
+        set(.pointer(convert(event.locationInWindow, from: nil).x))
+        _ = openMarked()
     }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
@@ -231,6 +274,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         case .home: go(to: plot.visible.lowerBound)
         case .end: go(to: plot.visible.upperBound - 1)
         default:
+            if [36, 76].contains(event.keyCode), event.isARepeat || openMarked() { return }     // Return
             guard event.keyCode == 53, mark != nil else { return super.keyDown(with: event) }   // Escape
             set(nil)
         }
@@ -252,9 +296,14 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     override func accessibilityRole() -> NSAccessibility.Role? { .image }
     override func accessibilityRoleDescription() -> String? { "graph" }
     override func accessibilityLabel() -> String? { data.title }
-    override func accessibilityHelp() -> String? { style == .large ? "Left and right arrow read single samples." : nil }
+    override func accessibilityHelp() -> String? {
+        guard style == .large else { return nil }
+        let opens = openLeader != nil && data.samples.contains { $0.leader != nil }
+        return "Left and right arrow read single samples." + (opens ? " Return opens the program that led." : "")
+    }
     /// The marked sample, else the last one and the range of what is visible.
     override func accessibilityValue() -> Any? {
+        if marked != nil, let word { return word.text }
         if let marked { return data.lines(marked).map(\.text).joined(separator: ", ") }
         let plot = self.plot
         guard let last = plot.visible.last else { return "No reading yet" }
@@ -378,6 +427,52 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     }
 }
 
+/// The plate with a hover text, on a large graph and under one of the toolbar.
+@MainActor
+enum ProcessGraphPlate {
+    private static let swatch: CGFloat = 12
+
+    private static func texts(_ lines: [ProcessGraphData.Line], _ look: ProcessGraphLook) -> [NSAttributedString] {
+        lines.enumerated().map { place, line in
+            NSAttributedString(string: line.text, attributes: [.font: place == 0 ? look.strong : look.font, .foregroundColor: look.text])
+        }
+    }
+    private static func height(_ texts: [NSAttributedString]) -> CGFloat { texts.map { $0.size().height.rounded(.up) }.max() ?? 0 }
+
+    static func size(_ lines: [ProcessGraphData.Line], _ look: ProcessGraphLook) -> CGSize {
+        let texts = texts(lines, look)
+        return CGSize(width: (texts.map { $0.size().width }.max() ?? 0).rounded(.up) + swatch + 14, height: height(texts) * CGFloat(texts.count) + 8)
+    }
+
+    static func draw(_ lines: [ProcessGraphData.Line], in frame: CGRect, _ look: ProcessGraphLook) {
+        let texts = texts(lines, look), height = height(texts)
+        let plate = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
+        look.plate.setFill()
+        plate.fill()
+        look.line.setStroke()
+        plate.stroke()
+        for (place, line) in lines.enumerated() {
+            let y = frame.minY + 4 + height * CGFloat(place)
+            if let color = line.color {
+                look.color(color).setFill()
+                NSBezierPath(roundedRect: CGRect(x: frame.minX + 7, y: y + height / 2 - 4, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
+            }
+            texts[place].draw(at: CGPoint(x: frame.minX + 7 + swatch, y: y))
+        }
+    }
+}
+
+/// #3133: what a graph asks to open the window of the program that led; on the main thread. `@MainActor` is not written:
+/// Swift 6 leaves it out of the symbol in the file of `ProcessGraphView` but not in that of its subclass, and nothing links.
+typealias ProcessLeaderOpen = (ProcessLeader) -> String?
+private struct ProcessLeaderOpenKey: EnvironmentKey { static var defaultValue: ProcessLeaderOpen? { nil } }
+extension EnvironmentValues {
+    var openLeader: ProcessLeaderOpen? {
+        get { self[ProcessLeaderOpenKey.self] }
+        set { self[ProcessLeaderOpenKey.self] = newValue }
+    }
+}
+
 /// The marked sample over the graph: a line, a dot on each series and, on a large graph, its text. It takes no click.
 final class ProcessGraphMarkView: NSView {
     struct Shown {
@@ -414,25 +509,8 @@ final class ProcessGraphMarkView: NSView {
             Self.dot(CGPoint(x: point.x, y: point.first), shown.first, look)
         }
         guard !shown.lines.isEmpty else { return }
-        let texts = shown.lines.enumerated().map { place, line in
-            NSAttributedString(string: line.text, attributes: [.font: place == 0 ? look.strong : look.font, .foregroundColor: look.text])
-        }
-        let height = texts.map { $0.size().height.rounded(.up) }.max() ?? 0, swatch: CGFloat = 12
-        let size = CGSize(width: (texts.map { $0.size().width }.max() ?? 0).rounded(.up) + swatch + 14, height: height * CGFloat(texts.count) + 8)
-        let frame = ProcessGraphPlot.plate(size, at: CGPoint(x: shown.x, y: shown.point?.total ?? bounds.midY), in: bounds.size)
-        let plate = NSBezierPath(roundedRect: frame, xRadius: 5, yRadius: 5)
-        look.plate.setFill()
-        plate.fill()
-        look.line.setStroke()
-        plate.stroke()
-        for (place, line) in shown.lines.enumerated() {
-            let y = frame.minY + 4 + height * CGFloat(place)
-            if let color = line.color {
-                look.color(color).setFill()
-                NSBezierPath(roundedRect: CGRect(x: frame.minX + 7, y: y + height / 2 - 4, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
-            }
-            texts[place].draw(at: CGPoint(x: frame.minX + 7 + swatch, y: y))
-        }
+        let size = ProcessGraphPlate.size(shown.lines, look)
+        ProcessGraphPlate.draw(shown.lines, in: ProcessGraphPlot.plate(size, at: CGPoint(x: shown.x, y: shown.point?.total ?? bounds.midY), in: bounds.size), look)
     }
 }
 
@@ -448,6 +526,7 @@ struct ProcessGraph: View {
         let data: ProcessGraphData, style: ProcessGraphView.Style, generation: Int
         func makeNSView(context: Context) -> ProcessGraphView { ProcessGraphView(data, style: style) }
         func updateNSView(_ view: ProcessGraphView, context: Context) {
+            view.openLeader = context.environment.openLeader
             view.look(at: generation)
             view.show(data)
         }

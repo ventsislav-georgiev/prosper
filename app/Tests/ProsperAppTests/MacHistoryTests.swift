@@ -47,8 +47,8 @@ final class MacHistoryTests: XCTestCase {
         rig.tick()
         let got = history.samples()
         XCTAssertEqual(got.taken, 2)
-        XCTAssertEqual(got.samples.first, MacSample(time: Date(timeIntervalSince1970: 1_001), memoryUsed: 40, swapUsed: 3))
-        XCTAssertEqual(got.samples.last, MacSample(time: Date(timeIntervalSince1970: 1_002), cpuSystem: 0.2, cpuUser: 0.3,
+        XCTAssertEqual(got.samples.first, MacSample(time: Date(timeIntervalSince1970: 1_001), steady: 101, memoryUsed: 40, swapUsed: 3))
+        XCTAssertEqual(got.samples.last, MacSample(time: Date(timeIntervalSince1970: 1_002), steady: 102, cpuSystem: 0.2, cpuUser: 0.3,
                                                    memoryUsed: 40, swapUsed: 3, diskRead: 7, diskWrite: 8))
         token.release()
     }
@@ -102,7 +102,7 @@ final class MacHistoryTests: XCTestCase {
         rig.fails = true
         rig.tick()
         let last = history.samples().samples.last
-        XCTAssertEqual(last, MacSample(time: rig.wall, diskRead: 7, diskWrite: 8))
+        XCTAssertEqual(last, MacSample(time: rig.wall, steady: rig.steady, diskRead: 7, diskWrite: 8))
         rig.fails = false
         rig.tick()
         XCTAssertTrue(full(history.samples().samples.last))
@@ -143,7 +143,7 @@ final class MacHistoryTests: XCTestCase {
         rig.cpu = CPUSample(total: 0, performance: 0, efficiency: 0, system: 0, user: 0, idle: 1, perCore: [], isLoadKnown: false)
         rig.disk = DiskSample(readBytesPerSec: 7, writeBytesPerSec: 0, totalRead: 0, totalWritten: 0, volumes: [], isWriteKnown: false)
         rig.tick()
-        XCTAssertEqual(history.samples().samples.last, MacSample(time: rig.wall, memoryUsed: 40, swapUsed: 3, diskRead: 7))
+        XCTAssertEqual(history.samples().samples.last, MacSample(time: rig.wall, steady: rig.steady, memoryUsed: 40, swapUsed: 3, diskRead: 7))
         token.release()
     }
 

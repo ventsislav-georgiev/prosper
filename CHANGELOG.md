@@ -25,6 +25,9 @@ tag from the now-released section and put it on the new top draft.
   copy rows, a column or the whole list. (#3129)
 - Process Inspector: each program has a small CPU graph in its row, and a click on its title brings the busiest to the
   top. Memory History and Disk History are in the column chooser. Point at a graph to read its highest value. (#3092)
+- Process Inspector: small live graphs of the processor, the memory and the disks in the toolbar. Point at one to read
+  a moment, click it for System Information, right-click to hide it. Those of the processor and the disks also name the
+  program that used the most at that moment, and a double click on a large one opens that program's window. (#3133)
 
 ## v2.213.0
 

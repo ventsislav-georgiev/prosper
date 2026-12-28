@@ -19,6 +19,8 @@ final class ProcessFrame: ObservableObject {
         var showsToolbar = true, showsStatusBar = true, isOnTop = false
         /// A name that is no tab (yet, or any more) is the first tab; it stays kept until another one is chosen.
         var tab = ""
+        /// #3133: the small graphs of the toolbar that are switched off, by name.
+        var graphsOff: Set<String> = []
     }
     /// Where Tab stops: the toolbar, or the menu row while the toolbar is hidden; the search field; the table.
     enum Stop: CaseIterable { case bar, search, table }
@@ -32,6 +34,11 @@ final class ProcessFrame: ObservableObject {
     var openSettings: () -> Void = {}
     /// #3100: System Information at this page; nil: where it was left. The window sets it.
     var openSystem: (String?) -> Void = { _ in }
+    /// #3133: the history for the toolbar's graphs, asked for when one of them is on screen. The window sets it.
+    var system: () -> SystemReading? = { nil }
+    /// #3133: the history has a new sample; the toolbar sets it.
+    var onSample: (() -> Void)?
+    let hover = ProcessHover()
     /// Under this view.
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
@@ -60,6 +67,8 @@ final class ProcessFrame: ObservableObject {
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)
+        (system, onSample) = ({ nil }, nil)
+        hover.clear()
         numbers.take(ProcessTotals())
         numbers.take(processes: nil)
     }

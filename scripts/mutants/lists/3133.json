@@ -1,0 +1,70 @@
+{
+ "entry": 3133,
+ "filter": "ProcessLeadersTests|ProcessToolGraphsTests",
+ "mutants": [
+  {
+   "name": "a-tie-goes-by-the-order-of-the-rows",
+   "file": "app/Sources/StatsCore/ProcessLeaders.swift",
+   "old": "return value > best.value || value == best.value && row.id.pid < best.row.id.pid",
+   "new": "return value >= best.value",
+   "filter": "ProcessLeadersTests/testATieIsTheLowerPidInAnyOrder",
+   "expect": "killed"
+  },
+  {
+   "name": "one-that-used-nothing-leads",
+   "file": "app/Sources/StatsCore/ProcessLeaders.swift",
+   "old": "guard value.isFinite, value > 0 else { return false }",
+   "new": "guard value.isFinite else { return false }",
+   "filter": "ProcessLeadersTests/testNobodyLeadsWithoutRatesOrWithNothingUsed",
+   "expect": "killed"
+  },
+  {
+   "name": "the-mean-of-a-pause-names-a-leader",
+   "file": "app/Sources/StatsCore/ProcessLeaders.swift",
+   "old": "from: span > 0 && span <= Self.longest ? new.steady - span : new.steady",
+   "new": "from: span > 0 ? new.steady - span : new.steady",
+   "filter": "ProcessLeadersTests/testAPauseHasNoLeader",
+   "expect": "killed"
+  },
+  {
+   "name": "the-last-reading-names-what-comes-after-it",
+   "file": "app/Sources/StatsCore/ProcessLeaders.swift",
+   "old": "if middle <= all[at].leaders.steady { found[place] = all[at].leaders }",
+   "new": "found[place] = all[at].leaders",
+   "filter": "ProcessLeadersTests/testASecondBelongsToTheReadingThatCoversIt",
+   "expect": "killed"
+  },
+  {
+   "name": "the-graphs-take-the-search-fields-room",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrameViews.swift",
+   "old": "room: room - strip - status - ProcessToolGraph.field - 0.5)",
+   "new": "room: room - strip - status)",
+   "filter": "ProcessToolGraphsTests/testEachWidthInNumbers",
+   "expect": "killed"
+  },
+  {
+   "name": "the-hover-text-stays-under-a-panel",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStrip.swift",
+   "old": "if isQuiet, !oldValue { for graph in graphs { graph.leave() } }",
+   "new": "",
+   "filter": "ProcessToolGraphsTests/testTheHoverTextGoesWithItsGraph",
+   "expect": "killed"
+  },
+  {
+   "name": "a-gap-names-a-leader",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+   "old": "guard samples.indices.contains(index), ProcessGraphPlot.value(samples[index], isStacked: second != nil) != nil else { return nil }",
+   "new": "guard samples.indices.contains(index) else { return nil }",
+   "filter": "ProcessToolGraphsTests/testADoubleClickOpensTheProgramThatLed",
+   "expect": "killed"
+  },
+  {
+   "name": "one-click-opens-the-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessGraphView.swift",
+   "old": "guard event.clickCount == 2, openLeader != nil else",
+   "new": "guard openLeader != nil else",
+   "filter": "ProcessToolGraphsTests/testADoubleClickOpensTheProgramThatLed",
+   "expect": "killed"
+  }
+ ]
+}

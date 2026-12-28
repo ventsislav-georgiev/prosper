@@ -1,12 +1,15 @@
 import CoreGraphics
 import Foundation
+import StatsCore
 
 /// #3123: one reading. A value that is nil, negative, NaN or infinite is a gap; with two series both must be there.
 struct ProcessGraphSample: Equatable, Sendable {
     let time: Date
     var first: Double?, second: Double?
-    /// A line of the caller for the hover text, for example the program that used most.
+    /// A line of the caller for the hover text.
     var note: String?
+    /// #3133: the program that used most then.
+    var leader: ProcessLeader?
 }
 
 enum ProcessGraphScale: Equatable, Sendable {

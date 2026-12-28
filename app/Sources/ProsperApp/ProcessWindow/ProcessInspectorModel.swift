@@ -16,6 +16,7 @@ actor ProcessReader {
         // #3091
         var traits: [ProcessIdentity: ProcessRowTraits] = [:]
         var marks = ProcessRowMarks()
+        var leaders: ProcessLeaders     // #3133
     }
 
     private var table = ProcessTable()
@@ -54,6 +55,7 @@ actor ProcessReader {
         if let source { read = await source(reads) } else { read = table.read(reads) }
         Perf.end("process.read", reading)
         guard var rows = read else { return nil }
+        let leaders = ProcessLeaders.of(rows)       // #3133: at once, so that its time is that of the numbers
         // Who belongs together is one of the facts.
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book { rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first) }
@@ -67,7 +69,7 @@ actor ProcessReader {
         var tree = tree
         let flat = tree.rows(of: listed, fitting: found.fitting)
         return Reading(reads: reads, rows: rows, found: found, flat: flat, tree: tree, totals: all,
-                       traits: ProcessRowTraits.of(rows), marks: marks)
+                       traits: ProcessRowTraits.of(rows), marks: marks, leaders: leaders)
     }
 
     /// A text typed between two readings. nil: another one was typed before this one's turn came.
@@ -115,6 +117,8 @@ final class ProcessInspectorModel: ObservableObject {
     var onChange: (() -> Void)?, onColumns: (() -> Void)?
     /// #3122: all processes, after each reading; for the windows of single programs.
     var onReading: (([ProcessRow]) -> Void)?
+    /// #3133: hears of each reading who led. It is the window's, and stays when the window closes.
+    var leaders: ProcessLeaderHistory?
     /// #3091: other colours, the same rows.
     var onColours: (() -> Void)?
     /// #3088: the processes on screen; the table sets it.
@@ -239,7 +243,7 @@ final class ProcessInspectorModel: ObservableObject {
         marks = ProcessRowMarks()
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
-        (onReading, history) = (nil, nil)
+        (onReading, history, leaders) = (nil, nil, nil)
         actions.stop()
         choice.stop()
         frame.stop()
@@ -335,6 +339,7 @@ final class ProcessInspectorModel: ObservableObject {
             hasRead = true
             keepGraphs(of: Set(reading.marks.ended.keys))   // before the history hears that they are gone
             onReading?(last)
+            leaders?.take(reading.leaders)
             takeMarks(of: reading)
             if search != searched, search.isOn {
                 match()                                     // typed during the reading: these rows, the new text

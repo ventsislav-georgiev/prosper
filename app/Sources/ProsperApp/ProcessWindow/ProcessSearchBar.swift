@@ -8,6 +8,8 @@ struct ProcessSearchField: View {
     @ObservedObject var model: ProcessInspectorModel
     static let placeholder = "Search name, path, user or pid:"
     static let menuID = "process.search"
+    /// From this width on the names of the modes stand in the field and there is still room to type.
+    static var named: CGFloat { sz(280) }
 
     /// Room for the names of the modes. Without it the menu's filled symbol says that one is on.
     @State private var isWide = true
@@ -43,7 +45,7 @@ struct ProcessSearchField: View {
         .padding(.horizontal, sz(6)).frame(height: sz(21))
         .background(RoundedRectangle(cornerRadius: sz(4)).fill(Neon.cardHi))
         .overlay(RoundedRectangle(cornerRadius: sz(4)).stroke(Neon.stroke, lineWidth: 1))
-        .onGeometryChange(for: Bool.self) { $0.size.width >= sz(280) } action: { isWide = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.named } action: { isWide = $0 }
     }
 
     /// The names beside it in the field are the mark that a mode is on.

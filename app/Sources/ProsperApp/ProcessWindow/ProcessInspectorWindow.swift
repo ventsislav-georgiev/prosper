@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngineKernel
 import ProsperShortcuts
 import StatsCore
 import SwiftUI
@@ -23,6 +24,7 @@ final class ProcessInspectorWindow {
             details.extLive = extLive
             system.extLive = extLive
             if !extLive { window?.close() }
+            if !extLive { leaders.removeAll() }
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
@@ -31,15 +33,40 @@ final class ProcessInspectorWindow {
     let system = SystemInfoWindow()
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
+    /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
+    let leaders = ProcessLeaderHistory()
     private var token: MacHistory.Token?
     private func holdHistory(_ isSeen: Bool) {
         if !isSeen { token?.release() }
-        token = isSeen ? token ?? history?.hold() : nil
+        token = isSeen ? token ?? history?.hold { [weak self] in self?.model?.frame.onSample?() } : nil
+        if !isSeen { model?.frame.hover.clear() }
     }
 
     init() {
         details.hasMain = { [weak self] in self?.model != nil }
+        system.leaders = leaders
+        system.openLeader = { [weak self] in self?.open($0) }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
+    }
+
+    /// #3133: for the graphs of the toolbar, which show only the newest.
+    private func reading() -> SystemReading? {
+        guard let history else { return nil }
+        var reading = SystemReading(machine: machine)
+        reading.take(history.samples(), leaders, last: ProcessToolGraph.samples)
+        return reading
+    }
+
+    /// #3133: opens the window of the program that led, also while this window is closed: that one program is read once.
+    /// The answer: why not, or nil.
+    func open(_ leader: ProcessLeader) -> String? {
+        let name = ProcessText.shown(leader.name)
+        switch look(leader.id) {
+        case .there(let row, _) where row.state == .zombie: return "\(name) has ended"
+        case .there(let row, let parent): return details.open(row, [row] + [parent].compactMap { $0 })
+        case .ended: return "\(name) has ended"
+        case .failed: return "\(name) could not be read"
+        }
     }
 
     private(set) var window: NSWindow?
@@ -49,6 +76,8 @@ final class ProcessInspectorWindow {
     private var coverObserver: NSObjectProtocol?
 
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
+    lazy var machine = SystemMachine(.current)
+    var look: (ProcessIdentity) -> ProcessLook = ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.look
     var makeModel: () -> ProcessInspectorModel = {
         let model = ProcessInspectorModel(interval: Preferences.processInspectorInterval, keep: { Preferences.processInspectorInterval = $0 },
                               columns: Preferences.processInspectorColumns, keepColumns: { Preferences.processInspectorColumns = $0 },
@@ -78,6 +107,8 @@ final class ProcessInspectorWindow {
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
         }
+        model.leaders = leaders
+        model.frame.system = { [weak self] in self?.reading() }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         let win = Self.build(model)
         rememberFrame(win)
@@ -164,7 +195,7 @@ struct ProcessInspectorView: View {
         VStack(spacing: 0) {
             Group {
                 ProcessMenuRow(model: model, frame: frame)
-                if frame.settings.showsToolbar { ProcessToolbar(model: model, actions: model.actions) }
+                if frame.settings.showsToolbar { ProcessToolbar(model: model, actions: model.actions, frame: frame) }
                 ProcessTabRow(model: model, frame: frame)
             }
             .modifier(behind)
@@ -175,6 +206,7 @@ struct ProcessInspectorView: View {
             ProcessEndResults(actions: model.actions).modifier(behind)
             if frame.settings.showsStatusBar { ProcessStatusBar(model: model, actions: model.actions, numbers: frame.numbers).modifier(behind) }
         }
+        .overlay { ProcessHoverLayer(hover: frame.hover) }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
         .overlay { ProcessColumnLayer(choice: model.choice) }
         .background(SettingsBackground())

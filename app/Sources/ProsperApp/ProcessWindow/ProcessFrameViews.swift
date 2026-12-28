@@ -27,12 +27,14 @@ struct ProcessToolbar: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: ProcessInspectorModel
     @ObservedObject var actions: ProcessActions
+    @ObservedObject var frame: ProcessFrame
 
     var body: some View {
-        ProcessBarLayout {
-            ProcessStrip(kind: .tools, items: Self.items(model), generation: liveTheme.generation, model: model) { [weak model] id, _ in
-                guard let model, let tool = ProcessCommand.tools.first(where: { Self.id($0.command) == id }) else { return }
-                tool.command.run(in: model)
+        let graphs = Self.graphs(frame.settings)
+        ProcessBarLayout(graphs: graphs.count) {
+            ProcessStrip(kind: .tools, items: Self.items(model), graphs: graphs, generation: liveTheme.generation, model: model) { [weak model] id, _ in
+                let all = ProcessCommand.tools.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
+                if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
             ProcessSearchStatus(model: model)
             ProcessSearchField(model: model)
@@ -42,6 +44,13 @@ struct ProcessToolbar: View {
     }
 
     static func id(_ command: ProcessCommand) -> String { "\(command)" }
+
+    /// #3133: those that are switched on.
+    static func graphs(_ settings: ProcessFrame.Settings) -> [ProcessStripItem] {
+        ProcessToolGraph.names.filter { !settings.graphsOff.contains($0) }.map {
+            ProcessStripItem(id: id(.systemInfo($0)), title: $0, tip: "Opens System Information")
+        }
+    }
 
     static func items(_ model: ProcessInspectorModel) -> [ProcessStripItem] {
         ProcessCommand.tools.map { tool in
@@ -71,11 +80,20 @@ struct ProcessTabRow: View {
 /// A row with the strip at the left, then the count of the search, then its field at the right end. The field is as wide
 /// as it should be where there is room; it gives way first, down to its least width, and then the strip does.
 struct ProcessBarLayout: Layout {
+    /// #3133: how many graphs the strip would show at its right end.
+    var graphs = 0
     static var field: CGFloat { sz(295) }
     static var leastField: CGFloat { sz(150) }
     private var gap: CGFloat { sz(6) }
 
-    static func widths(room: CGFloat, strip: CGFloat, status: CGFloat) -> (strip: CGFloat, field: CGFloat) {
+    /// #3133: a graph stands there only where all buttons do and the field keeps `ProcessToolGraph.field`. Beyond that the
+    /// field grows first, and the strip has the rest.
+    static func widths(room: CGFloat, strip: CGFloat, status: CGFloat, graphs: Int = 0) -> (strip: CGFloat, field: CGFloat) {
+        let seen = ProcessToolGraph.fitting(graphs, room: room - strip - status - ProcessToolGraph.field - 0.5)   // `fitting` forgives 0.5
+        if seen > 0 {
+            let field = min(Self.field, room - strip - status - CGFloat(seen) * (ProcessToolGraph.least + ProcessToolGraph.gap))
+            return (room - field - status, field)
+        }
         let field = min(Self.field, max(leastField, room - strip - status))
         return (max(min(strip, room - field - status), 0), field)
     }
@@ -98,7 +116,7 @@ struct ProcessBarLayout: Layout {
             return strip.place(at: bounds.origin, proposal: .init(width: bounds.width, height: bounds.height))
         }
         let status = status(subviews)
-        let widths = Self.widths(room: bounds.width, strip: strip.sizeThatFits(.unspecified).width, status: status)
+        let widths = Self.widths(room: bounds.width, strip: strip.sizeThatFits(.unspecified).width, status: status, graphs: graphs)
         strip.place(at: bounds.origin, proposal: .init(width: widths.strip, height: bounds.height))
         subviews[1].place(at: CGPoint(x: bounds.maxX - widths.field - gap, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
         field.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .init(width: widths.field, height: bounds.height))

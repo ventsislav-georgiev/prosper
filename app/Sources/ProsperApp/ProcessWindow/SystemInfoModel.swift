@@ -47,16 +47,28 @@ struct SystemReading: Equatable {
     /// The number of the last one.
     var taken = 0
     var detail = SystemDetail()
+    /// #3133: who led, one answer for each sample.
+    var leaders: [ProcessLeaders?] = []
 
     var newest: MacSample? { samples.last }
     var cpu: Double? { newest.flatMap { now in now.cpuSystem.flatMap { system in now.cpuUser.map { system + $0 } } } }
 
     typealias Value = KeyPath<MacSample, Double?>
+    typealias Leader = KeyPath<ProcessLeaders, ProcessLeader?>
+
+    /// `last`: only so many, the newest.
+    @MainActor mutating func take(_ now: (samples: [MacSample], taken: Int), _ history: ProcessLeaderHistory?, last: Int = .max) {
+        samples = now.samples.count > last ? Array(now.samples.suffix(last)) : now.samples
+        taken = now.taken
+        leaders = history?.leaders(of: samples) ?? []
+    }
 
     func graph(_ title: String, _ first: ProcessGraphData.Series, _ value: Value, _ second: ProcessGraphData.Series? = nil, _ other: Value? = nil,
-               unit: ProcessGraphUnit, scale: ProcessGraphScale) -> ProcessGraphData {
-        ProcessGraphData(title: title, first: first, second: second, unit: unit, scale: scale, samples: samples.map { sample in
-            ProcessGraphSample(time: sample.time, first: sample[keyPath: value], second: other.flatMap { sample[keyPath: $0] })
+               unit: ProcessGraphUnit, scale: ProcessGraphScale, leader: Leader? = nil) -> ProcessGraphData {
+        let isLed = leader != nil && leaders.count == samples.count
+        return ProcessGraphData(title: title, first: first, second: second, unit: unit, scale: scale, samples: samples.enumerated().map { place, sample in
+            ProcessGraphSample(time: sample.time, first: sample[keyPath: value], second: other.flatMap { sample[keyPath: $0] },
+                               leader: isLed ? leader.flatMap { leaders[place]?[keyPath: $0] } : nil)
         }, newest: taken)
     }
 
@@ -116,7 +128,7 @@ struct SystemSection {
 
     static let cpu = SystemSection(name: "CPU", needs: .load, series: {
         $0.graph("CPU", .init(name: "System", color: .cpuSystem), \.cpuSystem, .init(name: "User", color: .cpuUser), \.cpuUser,
-                 unit: .percent, scale: .fixed(1))
+                 unit: .percent, scale: .fixed(1), leader: \.cpu)
     }, values: { [SystemText.text($0.cpu, .percent)] }, page: { AnyView(SystemCPUPage(reading: $0)) })
 
     static let memory = SystemSection(name: "Memory", needs: .memory, series: { reading in
@@ -126,7 +138,7 @@ struct SystemSection {
 
     static let disk = SystemSection(name: "Disk", series: {
         $0.graph("Disk", .init(name: "Read", color: .read), \.diskRead, .init(name: "Write", color: .write), \.diskWrite,
-                 unit: .bytesPerSecond, scale: .peak(floor: 1_000_000))
+                 unit: .bytesPerSecond, scale: .peak(floor: 1_000_000), leader: \.disk)
     }, values: {
         ["R: \(SystemText.text($0.newest?.diskRead, .bytesPerSecond))", "W: \(SystemText.text($0.newest?.diskWrite, .bytesPerSecond))"]
     }, page: { AnyView(SystemDiskPage(reading: $0)) })
@@ -213,6 +225,8 @@ final class SystemInfoModel: ObservableObject {
     let sections: [SystemSection]
     /// The page that was open before: the keys go back to its graph.
     private(set) var previous: String?
+    // #3133: the main window's, set before the start.
+    var leaders: ProcessLeaderHistory?, openLeader: ProcessLeaderOpen?
 
     var isCovered = false {
         didSet {
@@ -288,7 +302,7 @@ final class SystemInfoModel: ObservableObject {
         let now = history.samples()
         if now.taken != reading.taken {
             var new = reading
-            (new.samples, new.taken) = now
+            new.take(now, leaders)
             reading = new
         }
         ask()

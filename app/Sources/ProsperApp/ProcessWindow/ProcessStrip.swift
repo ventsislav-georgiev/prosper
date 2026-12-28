@@ -21,6 +21,8 @@ struct ProcessStripItem: Equatable {
 struct ProcessStrip: NSViewRepresentable {
     let kind: ProcessStripView.Kind
     let items: [ProcessStripItem]
+    /// #3133: the small graphs at the right end.
+    var graphs: [ProcessStripItem] = []
     let generation: Int             // ThemeStore's: a new theme or size changes the look in place
     let model: ProcessInspectorModel
     let press: (_ id: String, _ view: NSView) -> Void
@@ -30,6 +32,12 @@ struct ProcessStrip: NSViewRepresentable {
         view.popUp = { [weak model] in model?.frame.popUp($0, $1) }
         view.isAsking = { [weak model] in model?.isAsking ?? false }
         view.say = { [weak model] in model?.announce($0) }
+        if kind == .tools {
+            view.system = { [weak model] in model?.frame.system() }
+            view.menuOf = { [weak model] in model.map { ProcessMenu.menu(ProcessMenu.graphs, in: $0) } }
+            view.hover = model.frame.hover
+            model.frame.onSample = { [weak view] in view?.renewGraphs() }
+        }
         view.onTab = { [weak model] back in
             guard let model else { return false }
             guard kind == .menus, !back, model.frame.settings.showsToolbar, !model.frame.systemHasTab() else {
@@ -58,12 +66,13 @@ struct ProcessStrip: NSViewRepresentable {
     func updateNSView(_ view: ProcessStripView, context: Context) {
         view.press = press
         view.isQuiet = !context.environment.isEnabled
-        view.show(items, generation)
+        view.show(items, generation, graphs: graphs)
     }
 
     /// All of it where there is room; else what there is, and the rest goes under >>.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProcessStripView, context: Context) -> CGSize? {
-        nsView.show(items, generation)
+        nsView.show(items, generation, graphs: graphs)
+        if !graphs.isEmpty, let width = proposal.width, width.isFinite { return CGSize(width: width, height: nsView.look.height(kind)) }
         return CGSize(width: min(proposal.width ?? nsView.fullWidth, nsView.fullWidth), height: nsView.look.height(kind))
     }
 }
@@ -86,6 +95,14 @@ struct ProcessStripLook {
     }
 }
 
+/// One stop of the arrows in a row: a button, or a small graph (#3133).
+@MainActor
+protocol ProcessStripStop: NSView {
+    var item: ProcessStripItem { get }
+    var hasRing: Bool { get set }
+    var spoken: String { get }
+}
+
 final class ProcessStripView: NSView {
     enum Kind { case menus, tools, tabs }
     enum Key { case escape, up }
@@ -97,7 +114,12 @@ final class ProcessStripView: NSView {
     var onTab: (_ back: Bool) -> Bool = { _ in false }
     var onLeave: (Key) -> Void = { _ in }
     var isAsking: () -> Bool = { false }
-    var isQuiet = false
+    var isQuiet = false { didSet { if isQuiet, !oldValue { for graph in graphs { graph.leave() } } } }
+    // #3133: the small graphs, at the right end; only as many as have room.
+    private(set) var graphs: [ProcessToolGraphView] = []
+    var system: () -> SystemReading? = { nil }
+    var menuOf: () -> NSMenu? = { nil }
+    weak var hover: ProcessHover?
 
     private(set) var look = ProcessStripLook(generation: -1)
     private(set) var items: [ProcessStripItem] = []
@@ -132,9 +154,10 @@ final class ProcessStripView: NSView {
         addSubview(button)
     }
 
-    func show(_ new: [ProcessStripItem], _ generation: Int) {
+    func show(_ new: [ProcessStripItem], _ generation: Int, graphs wanted: [ProcessStripItem] = []) {
         let restyled = generation != look.generation
-        guard restyled || new != items else { return }
+        let isOther = wanted != graphs.map(\.item)
+        guard restyled || new != items || isOther else { return }
         if restyled { look = ProcessStripLook(generation: generation) }
         if new.map(\.id) != items.map(\.id) {
             for button in buttons { button.removeFromSuperview() }
@@ -147,10 +170,53 @@ final class ProcessStripView: NSView {
             for (button, item) in zip(buttons, new) where restyled || button.item != item { button.show(item, kind, look) }
         }
         if restyled { more.show(more.item, kind, look) }
+        if isOther { show(graphs: wanted) }
+        for graph in graphs { graph.look(at: generation) }
         items = new
         needsLayout = true
         needsDisplay = true
     }
+
+    // MARK: the small graphs (#3133)
+
+    /// One that stays keeps its view.
+    private func show(graphs wanted: [ProcessStripItem]) {
+        let old = graphs
+        graphs = wanted.map { item in old.first { $0.item == item } ?? made(item) }
+        for graph in old where !graphs.contains(where: { $0 === graph }) { graph.removeFromSuperview() }
+    }
+
+    private func made(_ item: ProcessStripItem) -> ProcessToolGraphView {
+        let graph = ProcessToolGraphView(item)
+        graph.press = { [weak self, weak graph] in if let graph { self?.act(graph) } }
+        graph.isQuiet = { [weak self] in self.map { $0.isQuiet || $0.isAsking() } ?? true }
+        graph.hover = hover
+        addSubview(graph)
+        return graph
+    }
+
+    /// Only those on screen; with none the history is not asked for.
+    func renewGraphs() {
+        let seen = graphs.filter { !$0.isHidden }
+        guard !seen.isEmpty, let reading = system() else { return }
+        for graph in seen { graph.show(reading) }
+    }
+
+    private func placeGraphs(top: CGFloat, height: CGFloat) {
+        let room = bounds.width - fullWidth, count = ProcessToolGraph.fitting(graphs.count, room: room)
+        let width = ProcessToolGraph.width(count, room: room), step = width + ProcessToolGraph.gap
+        var isNew = false
+        for (n, graph) in graphs.enumerated() {
+            if n < count {
+                graph.frame = NSRect(x: bounds.maxX - CGFloat(count - n) * step + ProcessToolGraph.gap, y: top, width: width, height: height)
+                isNew = isNew || graph.isHidden
+            }
+            if graph.isHidden != (n >= count) { graph.isHidden = n >= count }
+        }
+        if isNew { renewGraphs() }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { isQuiet || isAsking() ? nil : menuOf() ?? super.menu(for: event) }
 
     // MARK: places
 
@@ -182,6 +248,7 @@ final class ProcessStripView: NSView {
         hiddenItems = Array(items.dropFirst(count))
         more.isHidden = hiddenItems.isEmpty
         more.frame = NSRect(x: left, y: top, width: more.fullWidth, height: height)
+        placeGraphs(top: top, height: height)
         if let current, !stops.contains(where: { $0.item.id == current }) { self.current = stops.first?.item.id }
         showCurrent()
         needsDisplay = true
@@ -198,7 +265,7 @@ final class ProcessStripView: NSView {
 
     @objc private func pressed(_ sender: ProcessStripButton) { act(sender) }
 
-    private func act(_ button: ProcessStripButton) {
+    private func act(_ button: any ProcessStripStop) {
         guard !isQuiet, !isAsking(), button.item.isEnabled else { return }
         if button === more { popUp(moreMenu(), more) } else { press(button.item.id, button) }
     }
@@ -223,7 +290,8 @@ final class ProcessStripView: NSView {
 
     // MARK: keys
 
-    private var stops: [ProcessStripButton] { (buttons + [more]).filter { !$0.isHidden && $0.item.isEnabled } }
+    private var stops: [any ProcessStripStop] { all.filter { !$0.isHidden && $0.item.isEnabled } }
+    private var all: [any ProcessStripStop] { buttons as [any ProcessStripStop] + [more] + (graphs as [any ProcessStripStop]) }
     override var acceptsFirstResponder: Bool { !isQuiet && !isAsking() && kind != .tabs }
     override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }
 
@@ -242,11 +310,11 @@ final class ProcessStripView: NSView {
 
     private func showCurrent(hasKeys: Bool? = nil) {
         let hasKeys = hasKeys ?? (window?.firstResponder === self)
-        for button in buttons + [more] { button.hasRing = hasKeys && button.item.id == current }
+        for button in all { button.hasRing = hasKeys && button.item.id == current }
     }
 
     private func sayCurrent() {
-        if let button = stops.first(where: { $0.item.id == current }) { say(button.accessibilityLabel() ?? button.item.title) }
+        if let button = stops.first(where: { $0.item.id == current }) { say(button.spoken) }
     }
 
     private func step(_ by: Int) {
@@ -279,7 +347,8 @@ final class ProcessStripView: NSView {
     }
 }
 
-final class ProcessStripButton: NSButton {
+final class ProcessStripButton: NSButton, ProcessStripStop {
+    var spoken: String { accessibilityLabel() ?? item.title }
     private(set) var item = ProcessStripItem(id: "", title: "", tip: "")
     private(set) var fullWidth: CGFloat = 0
     /// The arrows stand here, and the row has the keys.

@@ -9,6 +9,8 @@ import Foundation
 
 public struct MacSample: Sendable, Equatable {
     public let time: Date
+    /// #3133: seconds on a clock nobody sets, which goes on while the Mac sleeps.
+    public let steady: Double
     /// 0...1 of all cores. `cpuUser` is all that is neither system nor idle, so the two add up to `CPUSample.total`.
     public var cpuSystem: Double?, cpuUser: Double?
     /// Bytes.
@@ -16,9 +18,9 @@ public struct MacSample: Sendable, Equatable {
     /// Bytes per second.
     public var diskRead: Double?, diskWrite: Double?
 
-    public init(time: Date, cpuSystem: Double? = nil, cpuUser: Double? = nil, memoryUsed: Double? = nil,
+    public init(time: Date, steady: Double = 0, cpuSystem: Double? = nil, cpuUser: Double? = nil, memoryUsed: Double? = nil,
                 swapUsed: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil) {
-        self.time = time
+        self.time = time; self.steady = steady
         self.cpuSystem = cpuSystem; self.cpuUser = cpuUser
         self.memoryUsed = memoryUsed; self.swapUsed = swapUsed
         self.diskRead = diskRead; self.diskWrite = diskWrite
@@ -122,7 +124,7 @@ public final class MacHistory: @unchecked Sendable {
         last = now
         // Read even when the rate is not used: the next one compares with this.
         let cpu = try? readers.cpu(), memory = try? readers.memory(), disk = try? readers.disk()
-        var sample = MacSample(time: now.date, memoryUsed: memory.map { Double($0.used) }, swapUsed: memory.map { Double($0.swapUsed) })
+        var sample = MacSample(time: now.date, steady: now.steady, memoryUsed: memory.map { Double($0.used) }, swapUsed: memory.map { Double($0.swapUsed) })
         if follows, let cpu, cpu.isLoadKnown {
             sample.cpuSystem = cpu.system
             sample.cpuUser = max(0, cpu.total - cpu.system)
@@ -133,7 +135,7 @@ public final class MacHistory: @unchecked Sendable {
         }
         let told: [Int] = lock.withLock {
             guard run == self.run else { return [] }   // released during the reading: not kept
-            if !follows, !ring.isEmpty { add(MacSample(time: now.date)) }
+            if !follows, !ring.isEmpty { add(MacSample(time: now.date, steady: now.steady)) }
             add(sample)
             return holders.filter { $0.value.told != nil }.map(\.key).sorted()
         }

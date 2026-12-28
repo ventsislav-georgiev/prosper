@@ -106,7 +106,7 @@ final class ProcessFrameTests: XCTestCase {
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Settings\u{2026}", "", "Close Window"])
         XCTAssertEqual(view?.items.map(\.title), ["System Information", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "", "Refresh Now", "Refresh Interval",
-                                                  "Refresh Automatically", "", "Show Toolbar", "Show Status Bar", "Keep on Top"])
+                                                  "Refresh Automatically", "", "Show Toolbar", "Toolbar Graphs", "Show Status Bar", "Keep on Top"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
         XCTAssertEqual(view?.items.filter { $0.state == .on }.map(\.title), ["Refresh Automatically", "Show Toolbar", "Show Status Bar"])
 
@@ -254,7 +254,9 @@ final class ProcessFrameTests: XCTestCase {
         let tools = try XCTUnwrap(s.strip("Toolbar"))
         XCTAssertEqual(tools.current, "refresh")
         try s.press(123, "")
-        XCTAssertEqual(tools.current, "pause", "round, and past the grey ones")
+        XCTAssertEqual(tools.graphs.filter(\.hasRing).map(\.item.title), ["Disk"], "round, to the graphs (#3133)")
+        for _ in 0..<3 { try s.press(123, "") }
+        XCTAssertEqual(tools.current, "pause", "past the grey ones")
         XCTAssertEqual(tools.buttons.filter(\.hasRing).map(\.title), ["Pause"])
         try s.press(49, " ")
         XCTAssertTrue(s.model.refresh.isPaused)
@@ -384,14 +386,14 @@ final class ProcessFrameTests: XCTestCase {
     }
 
     func testTheSettingsAreKeptAndRubbishIsTheUsual() {
-        let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab"]
+        let keys = ["processInspectorToolbar", "processInspectorStatusBar", "processInspectorOnTop", "processInspectorTab", "processInspectorGraphsOff"]
         let before = keys.map { Preferences.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { Preferences.defaults.set(value, forKey: key) } }
         for key in keys { Preferences.defaults.removeObject(forKey: key) }
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
         for key in keys { Preferences.defaults.set(["x"], forKey: key) }
         XCTAssertEqual(Preferences.processInspectorFrame, .init())
-        let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second")
+        let other = ProcessFrame.Settings(showsToolbar: false, showsStatusBar: false, isOnTop: true, tab: "Second", graphsOff: ["Disk"])
         Preferences.processInspectorFrame = other
         let model = ProcessInspectorWindow().makeModel()            // the app's own; never started
         XCTAssertEqual(model.frame.settings, other)

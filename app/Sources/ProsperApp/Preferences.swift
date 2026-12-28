@@ -247,6 +247,7 @@ enum Preferences {
         static let processInspectorStatusBar = "processInspectorStatusBar"
         static let processInspectorOnTop = "processInspectorOnTop"
         static let processInspectorTab = "processInspectorTab"
+        static let processInspectorGraphsOff = "processInspectorGraphsOff"
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
@@ -1965,13 +1966,15 @@ enum Preferences {
             ProcessFrame.Settings(showsToolbar: defaults.object(forKey: Keys.processInspectorToolbar) as? Bool ?? true,
                                   showsStatusBar: defaults.object(forKey: Keys.processInspectorStatusBar) as? Bool ?? true,
                                   isOnTop: defaults.object(forKey: Keys.processInspectorOnTop) as? Bool ?? false,
-                                  tab: defaults.object(forKey: Keys.processInspectorTab) as? String ?? "")
+                                  tab: defaults.object(forKey: Keys.processInspectorTab) as? String ?? "",
+                                  graphsOff: ProcessToolGraph.off(stored: defaults.object(forKey: Keys.processInspectorGraphsOff)))
         }
         set {
             defaults.set(newValue.showsToolbar, forKey: Keys.processInspectorToolbar)
             defaults.set(newValue.showsStatusBar, forKey: Keys.processInspectorStatusBar)
             defaults.set(newValue.isOnTop, forKey: Keys.processInspectorOnTop)
             defaults.set(newValue.tab, forKey: Keys.processInspectorTab)
+            defaults.set(newValue.graphsOff.sorted(), forKey: Keys.processInspectorGraphsOff)
         }
     }
 

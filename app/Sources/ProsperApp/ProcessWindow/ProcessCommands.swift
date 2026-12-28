@@ -8,6 +8,8 @@ enum ProcessCommand: Hashable {
     case options, end, forceEnd, details, pause
     /// #3100: at this page; nil: where it was left.
     case systemInfo(String?)
+    /// #3133: this small graph in the toolbar.
+    case graph(String)
 
     struct Look: Equatable {
         var title: String
@@ -48,6 +50,8 @@ enum ProcessCommand: Hashable {
         case .mode(let mode):
             return Look(title: mode.rawValue, tip: "How the search text is read", isOn: model.search.modes.contains(mode))
         case .toolbar: return Look(title: "Show Toolbar", tip: "Without it the search field stands beside the menus", isOn: frame.showsToolbar)
+        case .graph(let name):
+            return Look(title: name, tip: "A small graph in the toolbar, where there is room for it", isOn: !frame.graphsOff.contains(name))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
         case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", isOn: frame.isOnTop)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
@@ -78,6 +82,7 @@ enum ProcessCommand: Hashable {
         case .toolbar:
             model.focusTable?(false)            // the search field moves to another row, and would drop the keys
             frame.change { $0.showsToolbar.toggle() }
+        case .graph(let name): frame.change { $0.graphsOff.formSymmetricDifference([name]) }
         case .statusBar: frame.change { $0.showsStatusBar.toggle() }
         case .onTop: frame.change { $0.isOnTop.toggle() }
         case .end: actions.ask(force: false, actions.selected)
@@ -102,13 +107,16 @@ struct ProcessMenu {
     let name: String
     let entries: [Entry]
 
+    /// #3133: also the right-click menu of the toolbar.
+    static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }
+
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
             .command(.systemInfo(nil)), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
-            .command(.toolbar), .command(.statusBar), .command(.onTop),
+            .command(.toolbar), .below("Toolbar Graphs", graphs), .command(.statusBar), .command(.onTop),
         ]),
     ]
 
