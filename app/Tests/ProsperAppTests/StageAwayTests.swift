@@ -247,6 +247,17 @@ final class StageAwayTests: XCTestCase {
         XCTAssertEqual(rig.rect(1000), Rig.home)
     }
 
+    /// The look has seen no lock, and it comes before the look reads the windows and the displays.
+    func testALockInTheMiddleOfALookMovesNothing() throws {
+        let rig = try rig(), moves = rig.runner.asked("move").count
+        rig.runner.inNextList { [weak rig] in rig?.lock() }
+        rig.runner.change(tell: 100) { _ in }
+        hears(rig, away: true)
+        usleep(100_000)
+        XCTAssertEqual(rig.runner.asked("move").count, moves)
+        XCTAssertEqual(rig.rect(1000), Rig.inside)
+    }
+
     func testAStartThatFailsWhileAwayIsAnswered() throws {
         var state = StageFakeRunner.State()
         state.answers = false

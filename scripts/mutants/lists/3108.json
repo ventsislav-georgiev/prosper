@@ -25,6 +25,9 @@
      "expect": "killed", "filter": "StageClientTests/testAStartWhileTheMacIsLockedIsNoFailure", "note": "stand-in helper"},
     {"name": "m8_a_helper_that_is_ending_is_foreign", "file": "app/Sources/ProsperAppBlock/StageClient.swift",
      "old": "if !StagePipe.isAtEnd(pipe) { doubt() }", "new": "if !StagePipe.isAtEnd(pipe) { refuse() }",
-     "expect": "killed", "filter": "StageClientTests/testAHelperThatEndsJustAfterAnAskItCannotProveSaysWhyByItsExitCode", "note": "stand-in helper; no process is ended"}
+     "expect": "killed", "filter": "StageClientTests/testAHelperThatEndsJustAfterAnAskItCannotProveSaysWhyByItsExitCode", "note": "stand-in helper; no process is ended"},
+    {"name": "m9_a_lock_inside_a_look_goes_unseen", "file": "app/Sources/ProsperAppStageCore/StageApps.swift",
+     "old": "if letting == nil, !rests, !apps.isEmpty {",
+     "new": "if false {", "expect": "killed", "filter": "StageAwayTests/testALockInTheMiddleOfALookMovesNothing"}
   ]
 }

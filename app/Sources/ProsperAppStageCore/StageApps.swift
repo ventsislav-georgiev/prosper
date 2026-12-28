@@ -551,14 +551,19 @@ final class StageApps: @unchecked Sendable {
     /// While the sight rests the server calls it (#3108); it then only sees whether a program has ended.
     func look() {
         var rests = false
+        let mine = turn
         if letting == nil {
-            let mine = turn
             rests = sight().rests
             guard turn == mine else { return }   // what it found has led to a look of its own (`goOn`, `letGo`)
         }
+        let all = apps.isEmpty || rests ? [] : runner.windows().filter(\.counts), places = places()
+        if letting == nil, !rests, !apps.isEmpty {   // a lock since then: the windows and displays may be those of after it
+            rests = sight().rests
+            guard turn == mine else { return }
+        }
         turn += 1
         next = .infinity
-        let all = apps.isEmpty || rests ? [] : runner.windows().filter(\.counts), places = places(), now = now()
+        let now = now()
         for app in apps { step(app, all, places, now, rests) }
         if rests { return }
         if let letting {

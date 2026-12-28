@@ -124,7 +124,7 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
 
     private let lock = NSLock()
     private var state: State, calls: [String] = [], watching: [Int32: @Sendable () -> Void] = [:]
-    private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?
+    private var waiting: [@Sendable (Int32?) -> Void] = [], sent: [StageEvent] = [], targets: Set<String> = [], onPost: (@Sendable (Int) -> Void)?, onList: (@Sendable () -> Void)?
     private var slow: [Int32: StageMoves] = [:], questions = 0, lists = 0
     private var captures: [(UInt32, @Sendable (StageTaken?) -> Void)] = []
     private var focusAsked: [Int32] = [], focusForgotten: [Int32] = [], unanswered: [@Sendable (StageSeen) -> Void] = []
@@ -166,7 +166,13 @@ package final class StageFakeRunner: StageRunning, @unchecked Sendable {
         if let answer { done(answer) }
     }
     package func started(_ pid: Int32) -> UInt64? { lock.withLock { state.processes[pid] } }
-    package func windows() -> [StageListed] { lock.withLock { lists += 1; return state.windows } }
+    package func windows() -> [StageListed] {
+        let first = lock.withLock { defer { onList = nil }; return onList }
+        first?()
+        return lock.withLock { lists += 1; return state.windows }
+    }
+    /// `body` runs once, in the next question for the window list and before its answer.
+    package func inNextList(_ body: @escaping @Sendable () -> Void) { lock.withLock { onList = body } }
     package func move(_ window: UInt32, of app: StageAppID, to rect: StageRect, resized: Bool) {
         let slow = lock.withLock { () -> StageMoves? in
             calls.append("move \(window)" + (resized ? " resized" : ""))
