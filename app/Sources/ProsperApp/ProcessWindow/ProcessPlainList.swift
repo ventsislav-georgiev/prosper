@@ -24,7 +24,7 @@ struct PlainListColumn: Identifiable, Sendable {
 struct PlainListCell: Equatable, Sendable {
     enum Order: Equatable, Sendable { case unknown, number(Double), text(String) }
     let text: String, order: Order
-    var hint: String?, isDim = false
+    var hint: String?, isDim = false, isBold = false
 
     /// With what it is sorted by; by its text when there is no number.
     init(_ text: String, _ number: Double? = nil, hint: String? = nil, isDim: Bool = false) {
@@ -51,6 +51,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     /// #3130: `new` or `ended` for a second, over its own kind.
     var mark: ProcessRowKind?
     var isUnnamed = false
+    /// #3131: the option of the page that hides this row while it is on.
+    var option: String?
     /// Of what it stands for: to copy as it is, never shown.
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
@@ -64,6 +66,14 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// #3131: a choice of a page in the menu over its list: it hides the rows that name it, or the page does something with it.
+struct PlainListOption: Sendable {
+    /// Stored, never shown.
+    let id: String
+    let title: String, hint: String
+    var isUsual = false
+}
+
 /// What is kept of a list, by the names of its columns.
 struct PlainListLayout: Equatable {
     struct Sort: Equatable, Sendable { let column: String, ascending: Bool }
@@ -75,6 +85,8 @@ struct PlainListLayout: Equatable {
     var sort: Sort?
     /// #3130: only for a page that hides them.
     var showsUnnamed = false
+    /// #3131: the options that are not as they usually are.
+    var turned: Set<String> = []
 
     init() {}
     init(stored: Any?) {
@@ -83,11 +95,13 @@ struct PlainListLayout: Equatable {
         for case let (name, width as Double) in all["widths"] as? [String: Any] ?? [:] where width >= 1 && width <= Self.widest { widths[name] = width }
         sort = (all["sort"] as? String).map { Sort(column: $0, ascending: all["ascending"] as? Bool ?? false) }
         showsUnnamed = all["showsUnnamed"] as? Bool ?? false
+        turned = Set((all["turned"] as? [Any] ?? []).compactMap { $0 as? String })
     }
     var kept: [String: Any] {
         var all: [String: Any] = ["shown": shown, "widths": widths]
         if let sort { (all["sort"], all["ascending"]) = (sort.column, sort.ascending) }
         if showsUnnamed { all["showsUnnamed"] = true }
+        if !turned.isEmpty { all["turned"] = turned.sorted() }
         return all
     }
 
@@ -130,7 +144,7 @@ struct PlainListMarks: Sendable {
 
 /// How many rows there are, without the ones that have just gone.
 struct PlainListCounts: Equatable, Sendable {
-    /// All but the hidden ones without a name, those that fit the filter too, and the hidden ones.
+    /// All but the ones that an option hides, those that fit the filter too, and the hidden ones.
     var whole = 0, fits = 0, unnamed = 0
 }
 
@@ -138,7 +152,7 @@ struct PlainListCounts: Equatable, Sendable {
 struct PlainListPast: Sendable {
     typealias Sort = PlainListLayout.Sort
     struct How: Equatable, Sendable {
-        let wanted: [String], hidesUnnamed: Bool
+        let wanted: [String], hidesUnnamed: Bool, hides: Set<String>
         /// One after the other; the last one counts most.
         let sorts: [Sort]
     }
@@ -166,7 +180,9 @@ struct PlainListPast: Sendable {
         func fit(_ rows: [PlainListRow]) -> [PlainListRow] {
             how.wanted.isEmpty ? rows : rows.filter { row in how.wanted.allSatisfy { row.words.range(of: $0, options: .literal) != nil } }
         }
-        func named(_ rows: [PlainListRow]) -> [PlainListRow] { how.hidesUnnamed ? rows.filter { !$0.isUnnamed } : rows }
+        func named(_ rows: [PlainListRow]) -> [PlainListRow] {
+            how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !(how.hidesUnnamed && $0.isUnnamed) && !($0.option.map(how.hides.contains) ?? false) } : rows
+        }
         let whole = named(rows)
         var all = fit(whole)
         let counts = PlainListCounts(whole: whole.count, fits: all.count, unnamed: rows.count - whole.count)
@@ -211,6 +227,10 @@ final class PlainList: ObservableObject {
     let places: [String: Int]
     /// #3130: the choices of a page: rows without a name can be hidden, and new and gone rows show in colour for a moment.
     let canHideUnnamed: Bool, isMarking: Bool
+    /// #3131: more choices, what their hidden rows are called, and what the page does after one.
+    let options: [PlainListOption]
+    var hiddenWords = "without a name"
+    var onOption: (() -> Void)?
     /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
     var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
     /// What else the menu copies, a line for each chosen row that has it.
@@ -234,10 +254,10 @@ final class PlainList: ObservableObject {
     private var waits: [Int: Task<Void, Never>] = [:]
 
     init(name: String, columns: [PlainListColumn], usual: Sort? = nil, then: Sort? = nil, canHideUnnamed: Bool = false, isMarking: Bool = false,
-         layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in },
+         options: [PlainListOption] = [], layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in },
          highlighting: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
         (self.name, self.columns, self.usual, self.then, self.layout, self.keep) = (name, columns, usual, then, layout, keep)
-        (self.canHideUnnamed, self.isMarking, self.highlighting) = (canHideUnnamed, isMarking, highlighting)
+        (self.canHideUnnamed, self.isMarking, self.highlighting, self.options) = (canHideUnnamed, isMarking, highlighting, options)
         places = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1.id, $0) })
         if let sort = layout.sort, places[sort.column] == nil { self.layout.sort = nil }
     }
@@ -250,6 +270,7 @@ final class PlainList: ObservableObject {
     var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
     var count: String? { isFiltered ? "\(counts.fits.formatted()) of \(counts.whole.formatted())" : nil }
     var hidesUnnamed: Bool { canHideUnnamed && !layout.showsUnnamed }
+    func isOn(_ option: String) -> Bool { options.contains { $0.id == option && $0.isUsual != layout.turned.contains(option) } }
 
     // MARK: readings
 
@@ -339,7 +360,7 @@ final class PlainList: ObservableObject {
     }
 
     private var how: PlainListPast.How {
-        PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed,
+        PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed, hides: Set(options.map(\.id).filter(isOn)),
                           sorts: [then, usual, layout.sort].compactMap { $0 })
     }
 
@@ -371,6 +392,13 @@ final class PlainList: ObservableObject {
         guard canHideUnnamed else { return }
         change { $0.showsUnnamed.toggle() }
         arrange()
+    }
+
+    func turn(_ option: String) {
+        guard options.contains(where: { $0.id == option }) else { return }
+        change { $0.turned.formSymmetricDifference([option]) }
+        arrange()
+        onOption?()
     }
 
     /// The last one stays: without it there is no header to bring the others back.
@@ -420,10 +448,10 @@ struct PlainListView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: sz(8)) {
-                if list.canHideUnnamed {
+                if list.canHideUnnamed || !list.options.isEmpty {
                     ProcessButton(title: "Options") { if let view = place.view { Self.options(list).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY), in: view) } }
                         .background(ProcessMenuAnchor(place: place))
-                        .help("What this list leaves out")
+                        .help(list.canHideUnnamed ? "What this list leaves out" : "What this list leaves out, and what stands out in it")
                         .accessibilityLabel("Options of this list")
                 }
                 field
@@ -441,7 +469,7 @@ struct PlainListView: View {
                     }
                 }
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-            Text(status + (left.isEmpty || status.isEmpty ? "" : ". " + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+            Text(status + (left.isEmpty || status.isEmpty ? "" : (status.hasSuffix(".") ? " " : ". ") + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 .padding(.horizontal, sz(8)).frame(maxWidth: .infinity, minHeight: sz(20), alignment: .leading)
                 .help(statusHint)
                 .background(Neon.card)
@@ -450,7 +478,7 @@ struct PlainListView: View {
     }
 
     /// #3130: how many the list hides by itself.
-    private var left: String { list.counts.unnamed == 0 ? "" : "\(list.counts.unnamed.formatted()) without a name \(list.counts.unnamed == 1 ? "is" : "are") hidden" }
+    private var left: String { list.counts.unnamed == 0 ? "" : "\(list.counts.unnamed.formatted()) \(list.hiddenWords) \(list.counts.unnamed == 1 ? "is" : "are") hidden" }
 
     private var hidden: String? {
         guard list.visible.isEmpty else { return nil }
@@ -459,11 +487,18 @@ struct PlainListView: View {
     }
 
     static func options(_ list: PlainList) -> NSMenu {
-        let menu = NSMenu(), item = ProcessMenuItem(title: "Hide Those Without a Name") { [weak list] in list?.turnUnnamed() }
+        let menu = NSMenu()
         menu.autoenablesItems = false
-        item.state = list.hidesUnnamed ? .on : .off
-        item.toolTip = "Most of them are pipes and queues inside the program."
-        menu.addItem(item)
+        func add(_ title: String, _ hint: String, isOn: Bool, _ run: @escaping () -> Void) {
+            let item = ProcessMenuItem(title: title, run: run)
+            item.state = isOn ? .on : .off
+            item.toolTip = hint
+            menu.addItem(item)
+        }
+        if list.canHideUnnamed {
+            add("Hide Those Without a Name", "Most of them are pipes and queues inside the program.", isOn: list.hidesUnnamed) { [weak list] in list?.turnUnnamed() }
+        }
+        for one in list.options { add(one.title, one.hint, isOn: list.isOn(one.id)) { [weak list] in list?.turn(one.id) } }
         return menu
     }
 
@@ -843,8 +878,9 @@ final class PlainListCellView: NSView {
         if isRestyled || new.isDim != old?.isDim || kind != self.kind {
             let paint = look.table.paint(kind)
             label.textColor = new.isDim ? paint?.dim ?? look.small.dim : paint?.text ?? look.small.text
-            if isRestyled { (label.font, gap, needsLayout) = (look.small.digits, look.gap, true) }
+            if isRestyled { (gap, needsLayout) = (look.gap, true) }
         }
+        if isRestyled || new.isBold != old?.isBold { label.font = new.isBold ? look.small.bold : look.small.digits }
         (content, self.kind, generation) = (new, kind, look.table.generation)
         if label.stringValue != new.text { label.stringValue = new.text }
         if label.toolTip != new.hint {

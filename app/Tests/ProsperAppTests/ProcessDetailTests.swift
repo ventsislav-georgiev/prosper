@@ -560,7 +560,7 @@ final class ProcessDetailWindowTests: XCTestCase {
         for damaged in [nil, 5, "from-the-future"] as [Any?] { XCTAssertEqual(ProcessPage(stored: damaged), .general) }
         Preferences.processInspectorPage = .general
         XCTAssertEqual(Preferences.defaults.object(forKey: key) as? String, "general")
-        XCTAssertEqual(ProcessPage.allCases, [.general, .statistics, .performance, .threads, .files, .connections])
+        XCTAssertEqual(ProcessPage.allCases, [.general, .statistics, .performance, .threads, .libraries, .files, .connections])
         XCTAssertEqual([ProcessPage.general.turned(-1), ProcessPage.general.turned(1), ProcessPage.connections.turned(1)], [.connections, .statistics, .general])
         XCTAssertEqual(ProcessPage.general.turned(1, in: []), .general)
     }

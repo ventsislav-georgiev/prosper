@@ -172,6 +172,9 @@ public struct ProcessDetailSource: Sendable {
     /// #3135: its sockets alone. They wait for no disk.
     public var sockets: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
     public var services = ProcessServices { _, _ in nil }
+    /// #3131: `isWanted`: asked between two calls. The files themselves are looked into apart from it.
+    public var libraries: @Sendable (ProcessIdentity, _ isWanted: () -> Bool) -> ProcessDetailAnswer<ProcessLibraryReading> = { _, _ in .given(ProcessLibraryReading()) }
+    public var libraryFiles = ProcessLibraryFiles()
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -214,6 +217,10 @@ public struct ProcessDetailSource: Sendable {
         source.files = { id in ask(id, record) { ProcessFileReading.read(id.pid) } }
         source.sockets = { id in ask(id, record) { ProcessFileReading.read(id.pid, only: [PROX_FDTYPE_SOCKET]) } }
         source.services = .live
+        source.libraries = { id, isWanted in
+            ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: true, isWanted: isWanted).map { ProcessLibraryReading($0, program: ProcessSource.livePath(id.pid)) } }
+        }
+        source.libraryFiles = .live { calls.bundle(around: $0) }
         return source
     }
 

@@ -1,0 +1,70 @@
+{
+ "entry": 3131,
+ "filter": "MemoryMapReadingTests|ProcessLibraryLineTests|ProcessLibrariesPageTests",
+ "mutants": [
+  {
+   "name": "an-address-that-does-not-grow",
+   "file": "app/Sources/StatsCore/MemoryMap.swift",
+   "old": "guard !isOver, end > at, all.regions.count < most else {",
+   "new": "guard !isOver, all.regions.count < most else {",
+   "filter": "MemoryMapReadingTests/testTheWalkAndItsEnds",
+   "expect": "killed"
+  },
+  {
+   "name": "a-broken-walk-is-whole",
+   "file": "app/Sources/StatsCore/MemoryMap.swift",
+   "old": "                guard !all.regions.isEmpty else { return nil }\n                all.isWhole = false\n",
+   "new": "                guard !all.regions.isEmpty else { return nil }\n",
+   "filter": "MemoryMapReadingTests/testTheWalkAndItsEnds",
+   "expect": "killed"
+  },
+  {
+   "name": "the-path-alone-is-the-file",
+   "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+   "old": "file.object != 0 ? \"\\(file.disk) \\(file.object)\" : \"\\(file.disk) \\(file.path)\"",
+   "new": "\"\\(file.disk) \\(file.path)\"",
+   "filter": "MemoryMapReadingTests/testFilesFromRegions",
+   "expect": "killed"
+  },
+  {
+   "name": "another-file-is-read-for-the-mapped-one",
+   "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+   "old": "now.st_mode & S_IFMT == S_IFREG, isSame(file, now) else { return nil }",
+   "new": "now.st_mode & S_IFMT == S_IFREG else { return nil }",
+   "filter": "MemoryMapReadingTests/testWhatStandsInTheFiles",
+   "expect": "killed"
+  },
+  {
+   "name": "signatures-without-need",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+   "old": "        list.isOn(ProcessLibraryOption.highlightUnsigned.rawValue) || list.isOn(",
+   "new": "        true || list.isOn(",
+   "filter": "ProcessLibrariesPageTests/testSignaturesOnlyWhenNeeded",
+   "expect": "killed"
+  },
+  {
+   "name": "signatures-go-on-after-the-page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+   "old": "guard visit.isOn, needsSignatures else { return false }",
+   "new": "guard needsSignatures else { return false }",
+   "filter": "ProcessLibrariesPageTests/testSignaturesOnlyWhenNeeded",
+   "expect": "killed"
+  },
+  {
+   "name": "a-dear-reading-each-time",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+   "old": "guard isDue || passed >= Self.everyTenth || (reading?.cost ?? 0) < ProcessLibrariesState.dear else { return check() }",
+   "new": "",
+   "filter": "ProcessLibrariesPageTests/testADearReadingIsMadeEveryTenthTime",
+   "expect": "killed"
+  },
+  {
+   "name": "addresses-sort-by-their-letters",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+   "old": "String(library.base, radix: 16), Double(library.base))",
+   "new": "String(library.base, radix: 16))",
+   "filter": "ProcessLibrariesPageTests/testTheRowsAndTheirMenu",
+   "expect": "killed"
+  }
+ ]
+}

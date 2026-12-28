@@ -5,6 +5,9 @@ import StatsCore
 /// #3091: what the colour of a row says. The first one that is true and switched on wins, in this order.
 enum ProcessRowKind: String, CaseIterable, Sendable {
     case new, ended, debugged, suspended, background, root, system, job, own
+    /// #3131: of a library, never of a program: no switch and no place in the legend.
+    case unsigned
+    static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own]
 
     var name: String {
         switch self {
@@ -17,6 +20,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: "macOS"
         case .job: "Launchd job"
         case .own: "Mine"
+        case .unsigned: "Unsigned"
         }
     }
 
@@ -31,6 +35,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: "Part of macOS, whoever runs it"
         case .job: "Started by launchd and not an app you opened"
         case .own: "Runs as you"
+        case .unsigned: "Has no valid signature"
         }
     }
 
@@ -40,6 +45,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: "part of macOS"
         case .job: "launchd job"
         case .own: "yours"
+        case .unsigned: "no valid signature"
         default: rawValue
         }
     }
@@ -56,6 +62,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: 0xAACCFF
         case .job: 0xCCFFFF
         case .own: 0xFFFFAA
+        case .unsigned: 0xFF8080
         }
     }
 
@@ -72,6 +79,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .system: (0.6, 0.32)
         case .job: (0.75, 0.5)
         case .own: (0.7, 0.3)
+        case .unsigned: (0.6, 0.6)
         }
     }
 
@@ -196,7 +204,7 @@ struct ProcessRowPaint {
     @MainActor static func all() -> [ProcessRowKind: ProcessRowPaint] {
         let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary), ground = NSColor(Neon.card)
         let isDark = luminance(text) > luminance(ground)
-        return Dictionary(uniqueKeysWithValues: ProcessRowKind.allCases.map { kind in
+        return Dictionary(uniqueKeysWithValues: (ProcessRowKind.allCases + [.unsigned]).map { kind in
             let light = color(kind.rgb), fill = isDark ? darkened(light, kind.dark, under: text) : light
             let shown = contrast(text, fill) >= leastContrast ? text
                 : contrast(.black, fill) >= contrast(.white, fill) ? NSColor.black : NSColor.white

@@ -47,6 +47,9 @@ tag from the now-released section and put it on the new top draft.
   speed they have. (#3138)
 - System Stats and Process Inspector: the network speed no longer counts VPN traffic twice, once in the tunnel and once
   in Wi-Fi or Ethernet. With a VPN, or a virtual machine, the numbers are smaller than before. (#3139)
+- Process Inspector: the window of one program has a new page, Libraries: the files it has loaded or mapped, with base
+  address, size and description. Sort and filter them, hide Apple's, see unsigned ones in colour, and add columns for
+  version, signer, type and architecture. (#3131)
 
 ## v2.213.0
 

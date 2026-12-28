@@ -313,6 +313,8 @@ final class ProcessFilesPageTests: XCTestCase {
         var covered = false, page = ProcessPage.files, off: Set<ProcessRowKind> = [], kept: [String: PlainListLayout] = [:], revealed: [URL] = []
         /// #3135
         var clock: Date?, services = ProcessServices { _, _ in nil }
+        /// #3131: another page gives its own answers.
+        var answers: ((inout ProcessDetailSource) -> Void)?, layouts: [String: PlainListLayout] = [:]
         init() {
             Self.number += 1
             row = ProcessRow(id: ProcessIdentity(pid: Self.number, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: geteuid(), user: "example", state: .running, nice: 0,
@@ -329,9 +331,10 @@ final class ProcessFilesPageTests: XCTestCase {
                 source.threads = { _ in threads.read() }
                 source.sockets = { _ in sockets.read() }
                 source.services = services
+                answers?(&source)
                 let model = ProcessDetailModel(row: row, reading: reading, source: source, icon: { _, _ in nil },
                                                signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in "a test" }, start: { _ in nil }), page: page,
-                                               keepList: { [weak self] in self?.kept[$0] = $1 }, coloursOff: { [weak self] in self?.off ?? [] }, now: { [weak self] in self?.clock ?? Date() },
+                                               list: { layouts[$0] ?? PlainListLayout() }, keepList: { [weak self] in self?.kept[$0] = $1 }, coloursOff: { [weak self] in self?.off ?? [] }, now: { [weak self] in self?.clock ?? Date() },
                                                pause: { _ in try await fake.wait() }, ending: { _ in try await Task.sleep(for: .seconds(3_600)) }, highlighting: { _ in try await glow.wait() })
                 model.actions.reveal = { [weak self] in self?.revealed.append($0) }
                 return model
@@ -360,7 +363,7 @@ final class ProcessFilesPageTests: XCTestCase {
         r.files.answer = .given(ProcessFileReading(files))
         XCTAssertTrue(r.windows.open(r.row) == nil)
         let model = try XCTUnwrap(r.windows.model(r.row.id)), window = try XCTUnwrap(r.windows.window(r.row.id))
-        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections }
+        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle }
         return (model, window)
     }
     /// The window's next reading.
@@ -371,7 +374,7 @@ final class ProcessFilesPageTests: XCTestCase {
     static func next(_ r: Rig, _ model: ProcessDetailModel) async {
         let waits = r.fake.waits
         r.fake.go()
-        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections }
+        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle }
     }
     private func cover(_ r: Rig, _ window: NSWindow, _ isCovered: Bool) {
         r.covered = isCovered
