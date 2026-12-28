@@ -7,8 +7,10 @@ struct ProcessTab {
     let name: String
     let view: @MainActor (ProcessInspectorModel) -> AnyView
 
-    static let processes = ProcessTab(name: "Processes") { AnyView(ProcessListTab(model: $0)) }
-    static let all = [processes]
+    static let processes = ProcessTab(name: "Processes") { AnyView(ProcessListTab(model: $0).onDisappear { [weak model = $0] in model?.keysToTheOpenTab() }) }
+    /// #3148
+    static let services: ProcessTab = ProcessTab(name: ProcessServicesLive.name) { AnyView(ProcessServicesTab(live: $0.frame.services, model: $0)) }
+    static let all: [ProcessTab] = [processes, services]
 }
 
 /// #3094: what stands around the table: which rows are shown, the open tab, keep on top, and who gets the keys next.
@@ -27,7 +29,10 @@ final class ProcessFrame: ObservableObject {
 
     @Published private(set) var settings = Settings()
     let numbers = ProcessStatusNumbers()
-    var tabs = ProcessTab.all
+    var tabs: [ProcessTab] = ProcessTab.all
+    /// #3148: what the tab Services shows, and whether it is the open one: then nothing acts on the programs of the hidden tab.
+    let services: ProcessServicesLive = ProcessServicesLive()
+    var isOnServices: Bool { tab.name == ProcessTab.services.name }
     var tab: ProcessTab { tabs.first { $0.name == settings.tab } ?? tabs.first ?? .processes }
 
     var keep: (Settings) -> Void = { _ in }
@@ -58,9 +63,11 @@ final class ProcessFrame: ObservableObject {
         }
         popUp = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
         systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
+        services.goLive()
     }
 
     func stop() {
+        services.stop()
         keep = { _ in }
         openSettings = {}
         openSystem = { _ in }
@@ -77,9 +84,10 @@ final class ProcessFrame: ObservableObject {
         var new = settings
         edit(&new)
         guard new != settings else { return }
-        let wasOnTop = settings.isOnTop
+        let wasOnTop = settings.isOnTop, old = tab.name
         settings = new
         keep(new)
+        if tab.name != old { services.look() }
         if new.isOnTop != wasOnTop { setOnTop?(new.isOnTop) }
     }
 

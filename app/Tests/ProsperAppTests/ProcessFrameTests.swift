@@ -361,7 +361,7 @@ final class ProcessFrameTests: XCTestCase {
                            ProcessTab(name: "Third") { _ in AnyView(Text("third")) }] }
 
     func testTheTabs() async throws {
-        let one = try await stage()
+        let one = try await stage(tabs: [.processes])
         XCTAssertEqual(one.strip("Tabs")?.buttons.map(\.title), ["Processes"], "one tab is shown too")
         one.window.sendEvent(try one.key(48, "\t", .control))
         XCTAssertEqual(one.kept, [], "and there is nowhere to go")

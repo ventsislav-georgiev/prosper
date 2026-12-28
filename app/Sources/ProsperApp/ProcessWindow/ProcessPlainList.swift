@@ -64,14 +64,17 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var canOpen = false
     /// #3145: its value may be a secret, shown now or not; and the column that shows one now.
     var holdsSecret = false, secretColumn: String?
+    /// #3148: the program whose icon stands before the text in the list's `iconColumn`.
+    var program: String?
     /// #3140: the addresses it stands for: a whole one in the filter finds it.
     var span: Range<UInt64>?
     var shownKind: ProcessRowKind? { mark ?? kind }
     var saidNow: String { mark.map { "\(spoken), \($0.word)" } ?? spoken }
 
-    init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil) {
+    /// `words`: what the filter looks in, when that is not the texts of the cells.
+    init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil, words: String? = nil) {
         (self.id, self.cells, self.spoken, self.kind) = (id, cells, spoken, kind)
-        words = RowMatcher.Form.folded.of(cells.lazy.filter { $0.order != .unknown }.map { $0.whole ?? $0.text }.joined(separator: "\n"))
+        self.words = RowMatcher.Form.folded.of(words ?? cells.lazy.filter { $0.order != .unknown }.map { $0.whole ?? $0.text }.joined(separator: "\n"))
     }
 }
 
@@ -261,6 +264,15 @@ final class PlainList: ObservableObject {
     var copying: [(one: String, many: String, text: (PlainListRow) -> String?)] = []
     /// #3145: the entries of `copying` that take the value itself, also of a row that hides it.
     var secretCopies: Set<String> = []
+    /// #3148: a tab of the main window: it looks like the table of the processes, and its search, keys and menus are the window's.
+    struct Main {
+        let iconColumn: String, icons: ProcessIcons
+        var acts: [(title: String, hint: String, can: (PlainListRow) -> Bool, run: (PlainListRow) -> Void)] = []
+        var onRefresh: () -> Void = {}, onPause: () -> Void = {}, onTab: (_ back: Bool) -> Bool = { _ in false }
+        /// Has the way to give the keys to the list; `pick`: with nothing selected, select a row.
+        var onTable: (_ focus: @escaping (_ pick: Bool) -> Void) -> Void = { _ in }
+    }
+    var main: Main?
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -497,11 +509,13 @@ struct PlainListView: View {
     var statusHint = ""
     /// #3140: for a list that is read only when it is asked for.
     var refresh: PlainListRefresh?
+    /// #3148: the list alone, where the window has the search and the status.
+    var isBare = false
     @State private var place = ProcessMenuPlace()
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: sz(8)) {
+            if !isBare { HStack(spacing: sz(8)) {
                 if list.canHideUnnamed || !list.options.isEmpty {
                     ProcessButton(title: "Options") { if let view = place.view { Self.options(list).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY), in: view) } }
                         .background(ProcessMenuAnchor(place: place))
@@ -522,7 +536,7 @@ struct PlainListView: View {
                         .accessibilityLabel("\(count) fit the filter")
                 }
             }
-            .padding(.horizontal, sz(6)).padding(.vertical, sz(4))
+            .padding(.horizontal, sz(6)).padding(.vertical, sz(4)) }
             Host(list: list, generation: liveTheme.generation)
                 .overlay {
                     if let text = instead ?? hidden {
@@ -530,12 +544,12 @@ struct PlainListView: View {
                             .padding(sz(20)).allowsHitTesting(false)
                     }
                 }
-                .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-            Text(status + (left.isEmpty || status.isEmpty ? "" : (status.hasSuffix(".") ? " " : ". ") + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+                .overlay(alignment: .top) { if !isBare { Rectangle().fill(Neon.stroke).frame(height: 1) } }
+            if !isBare { Text(status + (left.isEmpty || status.isEmpty ? "" : (status.hasSuffix(".") ? " " : ". ") + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 .padding(.horizontal, sz(8)).frame(maxWidth: .infinity, minHeight: sz(20), alignment: .leading)
                 .help(statusHint)
                 .background(Neon.card)
-                .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) } }
         }
     }
 
@@ -544,8 +558,8 @@ struct PlainListView: View {
 
     private var hidden: String? {
         guard list.visible.isEmpty else { return nil }
-        if list.isFiltered, list.counts.whole > 0 { return "Nothing fits this filter. Press Escape to see all \(list.counts.whole.formatted())." }
-        return left.isEmpty ? nil : "\(left). Options over the list shows \(list.counts.unnamed == 1 ? "it" : "them")."
+        if list.isFiltered, list.counts.whole > 0 { return "Nothing fits this \(isBare ? "search" : "filter"). Press Escape \(isBare ? "in the search field " : "")to see all \(list.counts.whole.formatted())." }
+        return left.isEmpty ? nil : "\(left). \(isBare ? "The View menu" : "Options over the list") shows \(list.counts.unnamed == 1 ? "it" : "them")."
     }
 
     static func options(_ list: PlainList) -> NSMenu {
@@ -604,7 +618,13 @@ struct PlainListLook {
     /// The fills of coloured rows.
     let table: ProcessTableLook
     let gap = sz(6)                     // as in ProcessHeaderCell
-    init(generation: Int) { table = ProcessTableLook(generation: generation) }
+    /// #3148: a tab of the main window has the measures of the table of the processes.
+    let isMain: Bool
+    init(generation: Int, isMain: Bool = false) { (table, self.isMain) = (ProcessTableLook(generation: generation), isMain) }
+    var rowHeight: CGFloat { isMain ? table.rowHeight : small.rowHeight }
+    var headerHeight: CGFloat { isMain ? table.headerHeight : small.headerHeight }
+    var digits: NSFont { isMain ? table.digits : small.digits }
+    var bold: NSFont { isMain ? .monospacedDigitSystemFont(ofSize: table.digits.pointSize, weight: .semibold) : small.bold }
 }
 
 @MainActor
@@ -641,6 +661,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onFind = { [weak list] in list?.focusField?() }
         table.onMenu = { [weak self] in self?.menu(row: $0, column: $1) }
         table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
+        if let main = list.main {
+            (table.onRefresh, table.onPause, table.onTab, table.takesKeys) = (main.onRefresh, main.onPause, main.onTab, true)
+            main.icons.onCome = { [weak self] in self?.fill() }
+            main.onTable { [weak self] in self?.takeKeys(pick: $0) }
+        }
         table.target = self
         table.doubleAction = #selector(openClicked)
         list.focusTable = { [weak table] in table.map { _ = $0.window?.makeFirstResponder($0) } }
@@ -652,6 +677,13 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         NotificationCenter.default.addObserver(self, selector: #selector(share), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         update()
+    }
+
+    private func takeKeys(pick: Bool) {
+        table.window?.makeFirstResponder(table)
+        guard pick, table.selectedRow < 0, !shown.isEmpty else { return }
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        table.scrollRowToVisible(0)
     }
 
     // MARK: rows
@@ -692,7 +724,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func put(_ row: PlainListRow, _ column: String, in cell: PlainListCellView?) {
         guard let cell, let place = list.places[column], row.cells.indices.contains(place) else { return }
-        if cell.show(row.cells[place], look, row.shownKind) { changedCells += 1 }
+        let icon = list.main.flatMap { $0.iconColumn == column ? $0.icons.image(for: row.program) : nil }
+        if cell.show(row.cells[place], look, row.shownKind, icon: icon) { changedCells += 1 }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -777,18 +810,19 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func look(at generation: Int) {
         guard generation != look.table.generation else { return }
-        look = PlainListLook(generation: generation)
+        look = PlainListLook(generation: generation, isMain: list.main != nil)
         applyLook()
         fill()
     }
 
     private func applyLook() {
-        table.rowHeight = look.small.rowHeight
+        list.main?.icons.use(points: look.table.icon)
+        table.rowHeight = look.rowHeight
         table.backgroundColor = look.small.background
         table.gridColor = look.small.line
         scroll.backgroundColor = look.small.background
-        if table.headerView?.frame.height != look.small.headerHeight {
-            table.headerView?.frame.size.height = look.small.headerHeight
+        if table.headerView?.frame.height != look.headerHeight {
+            table.headerView?.frame.size.height = look.headerHeight
             scroll.tile()
         }
         table.headerView?.needsDisplay = true
@@ -869,6 +903,10 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
             add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines, isSecret: isSecret) }
         }
+        for act in list.main?.acts ?? [] {
+            add(act.title, to: menu, isEnabled: rows.count == 1 && rows.allSatisfy(act.can)) { rows.first.map(act.run) }
+            menu.items.last?.toolTip = act.hint
+        }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         add("Copy", to: menu, isEnabled: !rows.isEmpty) { [weak self] in self?.copySelected() }
         if columns.indices.contains(column) {
@@ -912,6 +950,17 @@ final class PlainListTable: NSTableView {
     /// nil: the selected row. false: the key is for somebody else.
     var onOpen: ((_ row: Int?) -> Bool)?
     var onMenu: ((_ row: Int, _ column: Int) -> NSMenu?)?
+    /// #3148: only in the main window, as in ProcessNSTableView.
+    var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false
+
+    /// The tab before this one had the keys, and its list goes only after this one has come.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard takesKeys, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            if let self, let window, window.firstResponder === window { window.makeFirstResponder(self) }
+        }
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let place = convert(event.locationInWindow, from: nil)
@@ -923,12 +972,21 @@ final class PlainListTable: NSTableView {
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.keyCode == 36 || event.keyCode == 76, held.isEmpty, !event.isARepeat, onOpen?(nil) == true { return }
+        if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
         super.keyDown(with: event)
     }
 
     /// Command-F from anywhere in the window, the others while the list has the keys.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if ProcessNSTableView.isCommand("f", event), let onFind { onFind(); return true }
+        if let onRefresh, ProcessNSTableView.isCommand("r", event) {
+            if !event.isARepeat { onRefresh() }
+            return true
+        }
+        if let onPause, window?.firstResponder === self, ProcessNSTableView.isCommand("p", event) {
+            if !event.isARepeat { onPause() }
+            return true
+        }
         if window?.firstResponder === self, !event.isARepeat {
             if ProcessNSTableView.isCommand("c", event) { onCopy?(); return true }
             if ProcessNSTableView.isCommand("a", event) { selectAll(nil); return true }
@@ -940,7 +998,9 @@ final class PlainListTable: NSTableView {
 final class PlainListCellView: NSView {
     let label = NSTextField(labelWithString: "")
     private(set) var content: PlainListCell?
-    private var kind: ProcessRowKind?, generation: Int?, gap: CGFloat = 0
+    /// #3148: only in the column that has one.
+    private(set) var icon: NSImageView?
+    private var kind: ProcessRowKind?, generation: Int?, gap: CGFloat = 0, side: CGFloat = 0
 
     init(_ column: PlainListColumn) {
         super.init(frame: .zero)
@@ -953,15 +1013,17 @@ final class PlainListCellView: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
 
     /// true: something differed.
-    func show(_ new: PlainListCell, _ look: PlainListLook, _ kind: ProcessRowKind?) -> Bool {
+    func show(_ new: PlainListCell, _ look: PlainListLook, _ kind: ProcessRowKind?, icon image: NSImage? = nil) -> Bool {
+        if let image, icon?.image !== image { put(image) }
         let old = content, isRestyled = generation != look.table.generation
         guard new != old || isRestyled || kind != self.kind else { return false }
         if isRestyled || new.isDim != old?.isDim || kind != self.kind {
             let paint = look.table.paint(kind)
             label.textColor = new.isDim ? paint?.dim ?? look.small.dim : paint?.text ?? look.small.text
-            if isRestyled { (gap, needsLayout) = (look.gap, true) }
+            icon?.contentTintColor = paint?.dim ?? look.small.dim       // the general picture; an app keeps its colours
+            if isRestyled { (gap, side, needsLayout) = (look.gap, look.table.icon, true) }
         }
-        if isRestyled || new.isBold != old?.isBold { label.font = new.isBold ? look.small.bold : look.small.digits }
+        if isRestyled || new.isBold != old?.isBold { label.font = new.isBold ? look.bold : look.digits }
         (content, self.kind, generation) = (new, kind, look.table.generation)
         if label.stringValue != new.text { label.stringValue = new.text }
         if label.toolTip != new.hint {
@@ -971,9 +1033,21 @@ final class PlainListCellView: NSView {
         return true
     }
 
+    private func put(_ image: NSImage) {
+        if icon == nil {
+            let view = NSImageView()
+            view.imageScaling = .scaleProportionallyDown
+            view.setAccessibilityElement(false)         // the row says its name
+            addSubview(view)
+            (icon, generation) = (view, nil)            // its colour and its place come with the next lines of `show`
+        }
+        icon?.image = image
+    }
+
     override func layout() {
         super.layout()
-        let height = label.intrinsicContentSize.height
-        label.frame = NSRect(x: gap, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - 2 * gap, 0), height: height)
+        let height = label.intrinsicContentSize.height, left = icon == nil ? gap : 2 * gap + side
+        icon?.frame = NSRect(x: gap, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        label.frame = NSRect(x: left, y: ((bounds.height - height) / 2).rounded(), width: max(bounds.width - left - gap, 0), height: height)
     }
 }

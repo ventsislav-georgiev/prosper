@@ -203,9 +203,12 @@ struct ProcessInspectorView: View {
             frame.tab.view(model)
                 .id(frame.tab.name)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            ProcessCard(actions: model.actions).modifier(behind)
-            ProcessEndResults(actions: model.actions).modifier(behind)
-            if frame.settings.showsStatusBar { ProcessStatusBar(model: model, actions: model.actions, numbers: frame.numbers).modifier(behind) }
+            // #3148: they are about programs of the tab Processes, and have buttons.
+            if !frame.isOnServices {
+                ProcessCard(actions: model.actions).modifier(behind)
+                ProcessEndResults(actions: model.actions).modifier(behind)
+            }
+            if frame.settings.showsStatusBar { ProcessStatusBar(model: model).modifier(behind) }
         }
         .overlay { ProcessHoverLayer(hover: frame.hover) }
         .overlay { ProcessQuestionLayer(actions: model.actions) }

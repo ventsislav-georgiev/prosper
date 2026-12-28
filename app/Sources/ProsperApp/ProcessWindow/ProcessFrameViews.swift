@@ -11,11 +11,11 @@ struct ProcessMenuRow: View {
             ProcessStrip(kind: .menus, items: ProcessMenu.all.map { ProcessStripItem(id: $0.name, title: $0.name, tip: "The \($0.name) menu", opensMenu: true) },
                          generation: liveTheme.generation, model: model) { [weak model] id, view in
                 guard let model, let menu = ProcessMenu.all.first(where: { $0.name == id }) else { return }
-                model.frame.popUp(ProcessMenu.menu(menu.entries, in: model), view)
+                model.frame.popUp(ProcessMenu.menu(menu.entries(in: model), in: model), view)
             }
             if !frame.settings.showsToolbar {
-                ProcessSearchStatus(model: model)
-                ProcessSearchField(model: model)
+                if frame.isOnServices { ServiceSearchStatus(list: frame.services.list) } else { ProcessSearchStatus(model: model) }
+                if frame.isOnServices { ServiceSearchField(model: model, list: frame.services.list) } else { ProcessSearchField(model: model) }
             }
         }
         .padding(.horizontal, sz(4))
@@ -36,8 +36,8 @@ struct ProcessToolbar: View {
                 let all = ProcessCommand.tools.map(\.command) + ProcessToolGraph.names.map { .systemInfo($0) }
                 if let model, let command = all.first(where: { Self.id($0) == id }) { command.run(in: model) }
             }
-            ProcessSearchStatus(model: model)
-            ProcessSearchField(model: model)
+            if frame.isOnServices { ServiceSearchStatus(list: frame.services.list) } else { ProcessSearchStatus(model: model) }
+            if frame.isOnServices { ServiceSearchField(model: model, list: frame.services.list) } else { ProcessSearchField(model: model) }
         }
         .padding(.horizontal, sz(4))
         .background(Neon.card)
@@ -129,6 +129,19 @@ struct ProcessStatusBar: View {
     @ObservedObject var model: ProcessInspectorModel
     @ObservedObject var actions: ProcessActions
     @ObservedObject var numbers: ProcessStatusNumbers
+    @ObservedObject var frame: ProcessFrame
+    @ObservedObject var services: ProcessServicesLive
+    /// For its option that hides those of Apple.
+    @ObservedObject var list: PlainList
+
+    init(model: ProcessInspectorModel) {
+        self.model = model
+        actions = model.actions
+        numbers = model.frame.numbers
+        frame = model.frame
+        services = model.frame.services
+        list = model.frame.services.list
+    }
 
     struct Field: Equatable, Identifiable {
         let id: String, text: String, tip: String
@@ -148,12 +161,17 @@ struct ProcessStatusBar: View {
         return all.filter { !gone.contains($0.id) }
     }
 
+    /// #3148: on the tab Services: how many of them, in place of the processes; its words give way after the free memory.
+    static func fields(_ numbers: ProcessStatusNumbers, _ services: ProcessServicesLive, less: Int) -> [Field] {
+        fields(numbers, selected: 0, less: min(less, 1)).filter { $0.id != "count" } + [services.field(length: max(less - 1, 0))]
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                ForEach(0..<3) { less in
+                ForEach(0..<4) { less in
                     HStack(spacing: 0) {
-                        ForEach(Self.fields(numbers, selected: actions.selection.count, less: less)) { field in
+                        ForEach(frame.isOnServices ? Self.fields(numbers, services, less: less) : Self.fields(numbers, selected: actions.selection.count, less: less)) { field in
                             SystemField(field: field, model: model) { text(field.text) }
                             line
                         }

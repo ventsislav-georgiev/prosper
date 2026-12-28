@@ -1,0 +1,62 @@
+{
+ "entry": 3148,
+ "filter": "LaunchJobsTests|ProcessServicesTabTests|ProcessFrameTests",
+ "mutants": [
+  {
+   "name": "not-told-is-not-loaded",
+   "file": "app/Sources/StatsCore/LaunchJobs.swift",
+   "old": "?? (isTold ? .notLoaded : .notTold),",
+   "new": "?? .notLoaded,",
+   "filter": "LaunchJobsTests/testWhatRuns",
+   "expect": "killed"
+  },
+  {
+   "name": "the-files-are-read-each-time",
+   "file": "app/Sources/StatsCore/LaunchJobs.swift",
+   "old": "{ isDue = now != known?.stamps }",
+   "new": "{ isDue = now == known?.stamps }",
+   "filter": "LaunchJobsTests/testOnlyWhatChangedIsReadAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "end-acts-on-the-hidden-tab",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessCommands.swift",
+   "old": "guard isOfProcesses, model.frame.isOnServices else { return look }",
+   "new": "guard isOfProcesses, !model.frame.isOnServices else { return look }",
+   "filter": "ProcessServicesTabTests/testNothingActsOnTheHiddenTab",
+   "expect": "killed"
+  },
+  {
+   "name": "a-covered-window-reads",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "$0.frame.isOnServices && !$0.isCovered",
+   "new": "$0.frame.isOnServices",
+   "filter": "ProcessServicesTabTests/testItReadsOnlyWhileItIsSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-paused-window-reads",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "let isOn = isSeen && !refresh.isPaused, isChosen",
+   "new": "let isOn = isSeen, isChosen",
+   "filter": "ProcessServicesTabTests/testPausedFromTheStart",
+   "expect": "killed"
+  },
+  {
+   "name": "apples-are-not-hidden",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "if job.isApple { row.option = ServiceOption.hideApple.rawValue }",
+   "new": "",
+   "filter": "ProcessServicesTabTests/testTheListAndItsWords",
+   "expect": "killed"
+  },
+  {
+   "name": "always-kept-is-found-as-running",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "column == .start && job.start == .always ? \"always kept\" : cell.whole ?? cell.text",
+   "new": "cell.whole ?? cell.text",
+   "filter": "ProcessServicesTabTests/testTheSearchFindsWordsAndEachTabKeepsItsOwn",
+   "expect": "killed"
+  }
+ ]
+}

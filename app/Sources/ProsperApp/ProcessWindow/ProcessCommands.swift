@@ -10,6 +10,16 @@ enum ProcessCommand: Hashable {
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
     case graph(String)
+    /// #3148: an option of the tab Services, by its name.
+    case services(ServiceOption)
+
+    /// #3148: these are about the programs, columns, colours and search of the tab Processes.
+    private var isOfProcesses: Bool {
+        switch self {
+        case .columns, .colours, .mode, .end, .forceEnd, .details: true
+        default: false
+        }
+    }
 
     struct Look: Equatable {
         var title: String
@@ -24,6 +34,15 @@ enum ProcessCommand: Hashable {
 
     @MainActor
     func look(in model: ProcessInspectorModel) -> Look {
+        var look = usualLook(in: model)
+        guard isOfProcesses, model.frame.isOnServices else { return look }
+        look.isEnabled = false
+        look.tip = self == .columns ? "Right-click the header of the list to choose its columns" : "Only for the tab Processes"
+        return look
+    }
+
+    @MainActor
+    private func usualLook(in model: ProcessInspectorModel) -> Look {
         let frame = model.frame.settings, actions = model.actions, selection = actions.selection
         func ending(_ title: String, _ tip: String, _ symbol: String) -> Look {
             let why = selection.count == 0 ? "\(title): select a program first" : selection.refusal.map { "\(title) is not possible: \($0)" }
@@ -52,6 +71,9 @@ enum ProcessCommand: Hashable {
         case .toolbar: return Look(title: "Show Toolbar", tip: "Without it the search field stands beside the menus", isOn: frame.showsToolbar)
         case .graph(let name):
             return Look(title: name, tip: "A small graph in the toolbar, where there is room for it", isOn: !frame.graphsOff.contains(name))
+        case .services(let option):
+            let one = ServiceOption.all.first { $0.id == option.rawValue }
+            return Look(title: one?.title ?? "", tip: one?.hint ?? "", isOn: model.frame.services.list.isOn(option.rawValue))
         case .statusBar: return Look(title: "Show Status Bar", tip: "The Mac's own numbers at the bottom", isOn: frame.showsStatusBar)
         case .onTop: return Look(title: "Keep on Top", tip: "Keep this window above the windows of other apps", isOn: frame.isOnTop)
         case .end: return ending("End", "ask the selected programs to quit (\u{2318}\u{232B})", "xmark.circle")
@@ -75,7 +97,8 @@ enum ProcessCommand: Hashable {
         case .systemInfo(let page): frame.openSystem(page)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
-        case .refresh: model.refreshNow()
+        case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else { model.refreshNow() }
+        case .services(let option): frame.services.list.turn(option.rawValue)
         case .every(let interval): model.choose(interval)
         case .automatic, .pause: model.togglePause()
         case .mode(let mode): model.toggle(mode)
@@ -106,6 +129,12 @@ struct ProcessMenu {
     }
     let name: String
     let entries: [Entry]
+
+    /// #3148: the View menu has the options of the tab Services while that is shown.
+    @MainActor
+    func entries(in model: ProcessInspectorModel) -> [Entry] {
+        name == "View" && model.frame.isOnServices ? ServiceOption.allCases.map { .command(.services($0)) } + [.line] + entries : entries
+    }
 
     /// #3133: also the right-click menu of the toolbar.
     static let graphs = ProcessToolGraph.names.map { Entry.command(.graph($0)) }

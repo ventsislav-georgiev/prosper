@@ -151,6 +151,7 @@ final class ProcessInspectorModel: ObservableObject {
     /// Nothing of the window can be seen. Seen again, it is read at once and not at the end of the long wait.
     var isCovered = false {
         didSet {
+            if isCovered != oldValue { frame.services.look() }      // #3148
             if isCovered, !oldValue { dropMarks() }
             guard oldValue, !isCovered, !refresh.isPaused, !isReading else { return }
             run()
@@ -227,6 +228,7 @@ final class ProcessInspectorModel: ObservableObject {
         self.coloursOff = coloursOff
         self.keepColours = keepColours
         choice.model = self
+        frame.services.join(self)
         actions.announce = { [weak self] in self?.announce($0) }
         actions.onWaited = { [weak self] in self?.refreshNow() }
     }
@@ -242,6 +244,7 @@ final class ProcessInspectorModel: ObservableObject {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        frame.services.start()          // #3148
         run()
     }
 

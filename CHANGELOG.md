@@ -76,6 +76,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the Disk page of System Information shows the health of the disk, with its spare room, its
   temperature and its own warnings, and System Stats says a warning too. The sections can be dragged up and down, or
   moved with Command-Option-Up and Command-Option-Down. (#3147)
+- Process Inspector has a second tab, Services: the background jobs of macOS and of your apps, with whether each one
+  runs, when it starts and which file it runs. You can search, sort and copy the list; it changes nothing. (#3148)
 
 ## v2.213.0
 
