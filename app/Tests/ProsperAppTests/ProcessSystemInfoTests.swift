@@ -381,15 +381,22 @@ final class ProcessSystemInfoTests: XCTestCase {
             await r.settle()
             let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            r.views(SystemGraphView.self).first { $0.name == "Disk" }?.mouseDown(with: click)
+            // #3147: when it is let go: before that it may still become a drag.
+            func press(_ view: NSView?) {
+                let before = r.model?.page
+                view?.mouseDown(with: click)
+                XCTAssertEqual(r.model?.page, before)
+                view?.mouseUp(with: click)
+            }
+            press(r.views(SystemGraphView.self).first { $0.name == "Disk" })
             XCTAssertEqual(r.model?.page, "Disk")
             await r.settle()
             let row = try XCTUnwrap(r.views(SystemRowView.self).first), graph = try XCTUnwrap(row.graph)
             let middle = row.superview?.convert(NSPoint(x: graph.bounds.midX, y: graph.bounds.midY), from: graph) ?? .zero
             XCTAssertTrue(row.hitTest(middle) === row, "the small graph takes no click for itself")
-            row.mouseDown(with: click)
+            press(row)
             XCTAssertEqual(r.model?.page, "CPU")
-            r.views(SystemRowView.self).last?.mouseDown(with: click)
+            press(r.views(SystemRowView.self).last)
             XCTAssertTrue(r.model?.page == nil)
             if isEquivalent { XCTAssertEqual(r.window?.performKeyEquivalent(with: event), true) } else { r.window?.sendEvent(event) }
             XCTAssertTrue(r.window == nil)

@@ -65,6 +65,8 @@ struct SystemReading: Equatable {
     var peaks: [String: Double] = [:]
     /// #3138: what the person chose; `showsCores` is what is shown.
     var isPerCore = false
+    /// #3147: of the start disk; nil: not read yet.
+    var health: SystemHealth?
 
     var newest: MacSample? { samples.last }
     /// #3137: a Mac that never gave a number for it has none.
@@ -165,6 +167,8 @@ struct SystemSection {
     var needs: SystemNeed?
     /// #3143: what the history reads only while this page is open.
     var parts: Set<MacPart> = []
+    /// #3147: its page shows the health of the disk.
+    var hasHealth = false
     /// #3137: false: this Mac has no such part. The section is left out, but its page, if it is open, says so.
     var isThere: (SystemReading) -> Bool = { _ in true }
     /// The graph of the summary and of the left column.
@@ -185,7 +189,7 @@ struct SystemSection {
                       scale: reading.machine.memory > 0 ? .fixed(reading.machine.memory) : .peak(floor: 1_073_741_824))
     }, values: { [SystemText.share($0), SystemText.used($0)] }, page: { AnyView(SystemMemoryPage(reading: $0)) })
 
-    static let disk = SystemSection(name: "Disk", series: {
+    static let disk = SystemSection(name: "Disk", hasHealth: true, series: {
         $0.graph("Disk", .init(name: "Read", color: .read), \.diskRead, .init(name: "Write", color: .write), \.diskWrite,
                  unit: .bytesPerSecond, scale: .peak(floor: 1_000_000), leader: \.disk)
     }, values: {
@@ -358,7 +362,14 @@ final class SystemInfoModel: ObservableObject {
     /// The name of the open section; nil: the summary.
     @Published private(set) var page: String?
     @Published private(set) var reading: SystemReading
-    let sections: [SystemSection]
+    /// #3147: in the order the person gave them.
+    @Published private(set) var sections: [SystemSection]
+    let drag = SystemDrag()
+    /// Tells VoiceOver where a section has come to stand.
+    var announce: (String) -> Void = { text in
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.low.rawValue])
+    }
     /// The page that was open before: the keys go back to its graph.
     private(set) var previous: String?
     // #3133: the main window's, set before the start.
@@ -380,13 +391,20 @@ final class SystemInfoModel: ObservableObject {
     private var turn = 0
     /// The sample the page was read for.
     private var askedFor: Int?
+    /// #3147: the least seconds between two readings of the health; when it was last asked for.
+    static let healthEvery: Double = 60
+    let readHealth: @Sendable () -> DiskSMART?
+    private let clock: () -> Double, usual: [SystemSection], keepOrder: ([String]) -> Void
+    private var healthAt: Double?, isHealthReading = false
 
     init(history: MacHistory, machine: SystemMachine, read: @escaping @Sendable (SystemNeed) -> SystemDetail = SystemDetail.live(),
          page: String = "", keep: @escaping (String) -> Void = { _ in }, isPerCore: Bool = false, keepPerCore: @escaping (Bool) -> Void = { _ in },
-         sections: [SystemSection]? = nil) {
+         sections: [SystemSection]? = nil, order: [String] = [], keepOrder: @escaping ([String]) -> Void = { _ in },
+         health: @escaping @Sendable () -> DiskSMART? = { nil }, clock: @escaping () -> Double = NetworkReader.monotonicSeconds) {
         (self.history, self.read, self.keep, self.keepPerCore) = (history, read, keep, keepPerCore)
         let sections = sections ?? SystemSection.all
-        self.sections = sections
+        (readHealth, self.clock, usual, self.keepOrder) = (health, clock, sections, keepOrder)
+        self.sections = Self.sorted(sections, SystemOrder.names(order, usual: sections.map(\.name)))
         self.page = sections.contains { $0.name == page } ? page : nil
         reading = SystemReading(machine: machine, isPerCore: isPerCore)
     }
@@ -394,6 +412,49 @@ final class SystemInfoModel: ObservableObject {
     var section: SystemSection? { sections.first { $0.name == page } }
     /// #3137: what this Mac has, and the open page in any case.
     var shown: [SystemSection] { sections.filter { $0.name == page || $0.isThere(reading) } }
+
+    // MARK: the order
+
+    private static func sorted(_ sections: [SystemSection], _ names: [String]) -> [SystemSection] {
+        names.compactMap { name in sections.first { $0.name == name } }
+    }
+    var isUsualOrder: Bool { sections.map(\.name) == usual.map(\.name) }
+
+    /// #3147: `place`: among those that are shown. false: nothing changed.
+    @discardableResult
+    func move(_ name: String, to place: Int) -> Bool {
+        guard !isStopped, let names = SystemOrder.moved(name, to: place, shown: shown.map(\.name), all: sections.map(\.name)) else { return false }
+        cancelDrag()
+        sections = Self.sorted(usual, names)
+        keepOrder(isUsualOrder ? [] : names)
+        announce("\(name), \(place + 1) of \(shown.count)")
+        return true
+    }
+
+    func takeUsualOrder() {
+        guard !isStopped, !isUsualOrder else { return }
+        cancelDrag()
+        sections = usual
+        keepOrder([])
+        announce("Usual order")
+    }
+
+    /// When the page is opened, then each minute while it can be seen. One that never answers is not asked twice.
+    private func askHealth() {
+        guard token != nil, section?.hasHealth == true, !isHealthReading else { return }
+        let now = clock()
+        guard healthAt.map({ now - $0 >= Self.healthEvery }) ?? true else { return }
+        (healthAt, isHealthReading) = (now, true)
+        let read = readHealth
+        Task { [weak self] in
+            let found = await ProcessDetailWork.kernel { SystemHealth(smart: read()) }
+            guard let self else { return }
+            isHealthReading = false
+            // One failure does not take away what was told.
+            guard !isStopped, found.smart != nil || reading.health?.smart == nil, found != reading.health else { return }
+            reading.health = found
+        }
+    }
 
     func start() {
         guard !isStarted else { return }
@@ -414,11 +475,13 @@ final class SystemInfoModel: ObservableObject {
         let new = sections.first { $0.name == name }?.name
         guard new != page, !isStopped else { return }
         if let page { previous = page }
+        cancelDrag()
         page = new
         keep(new ?? "")
         holdPage()
         forget()
         ask()
+        askHealth()
     }
 
     /// #3138: one graph for the processor, or one per core. false: this Mac has a single one.
@@ -449,6 +512,7 @@ final class SystemInfoModel: ObservableObject {
     private func rest() {
         token?.release()
         token = nil
+        cancelDrag()
         holdPage()
         forget()
     }
@@ -469,6 +533,7 @@ final class SystemInfoModel: ObservableObject {
             reading = new
         }
         ask()
+        askHealth()
     }
 
     private func ask() {

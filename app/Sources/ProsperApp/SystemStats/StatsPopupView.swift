@@ -691,7 +691,9 @@ struct StatsPopupView: View {
                 StackedBar(segments: [(Double(s.healthPercent),
                                        cfg.rampColor(1 - Double(s.healthPercent) / 100))],
                            total: 100)
+                if let warning = SystemHealthText.warning(s) { SystemHealthWarning(text: warning) }
                 kv("Drive health", "\(s.healthPercent)%")
+                kv("Spare", "\(s.spare)%")
                 if let c = s.celsius { kv("Temperature", StatsFormat.tempDetail(c)) }
                 kv("Lifetime read", StatsFormat.bytes(Double(s.totalRead)))
                 kv("Lifetime written", StatsFormat.bytes(Double(s.totalWritten)))

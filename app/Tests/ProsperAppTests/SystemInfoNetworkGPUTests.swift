@@ -216,7 +216,7 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
         XCTAssertEqual([mac.networkReads, mac.gpuReads], [1, 1])
         let now = history.samples()
         XCTAssertTrue(now.samples.last?.cpuUser != nil && now.samples.last?.netReceived == nil && now.samples.last?.gpu == nil, "a gap, no 0")
-        XCTAssertTrue(now.latest.network == nil && now.latest.networkSince != nil)
+        XCTAssertTrue(now.latest.network?.adapters.count == 3 && now.latest.gpu != nil && now.latest.networkSince != nil, "#3147: the last known table stays")
         main.release()
     }
 

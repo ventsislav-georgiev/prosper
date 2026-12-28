@@ -18,10 +18,12 @@ struct SystemInfoView: View {
                 }
             } else {
                 // #3143: two lines of text beside each graph also fit with nine in the smallest window.
-                VStack(spacing: sz(model.shown.count > 8 ? 2 : 4)) {
+                let gap = sz(model.shown.count > 8 ? 2 : 4)
+                VStack(spacing: gap) {
                     ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                         SystemGraph(data: section.series(model.reading), lines: section.values(model.reading), key: place + 1,
-                                    generation: liveTheme.generation, open: model.opens(section.name))
+                                    generation: liveTheme.generation, model: model, open: model.opens(section.name))
+                            .modifier(SystemMoving(drag: model.drag, name: section.name, gap: gap))
                     }
                 }
                 .padding(sz(7))
@@ -40,9 +42,10 @@ struct SystemColumn: View {
         VStack(spacing: 0) {
             ForEach(Array(model.shown.enumerated()), id: \.element.name) { place, section in
                 SystemRow(name: section.name, data: section.series(model.reading), lines: section.values(model.reading),
-                          tip: "Open \(section.name) (\(place + 1))", isChosen: section.name == model.page,
-                          generation: liveTheme.generation, open: model.opens(section.name))
+                          tip: SystemMoveMenu.tip(section.name, place + 1), isChosen: section.name == model.page,
+                          generation: liveTheme.generation, model: model, open: model.opens(section.name))
                     .frame(maxHeight: SystemRowView.height)
+                    .modifier(SystemMoving(drag: model.drag, name: section.name, gap: 0))
             }
             SystemRow(name: SystemRowView.back, tip: "Back to all graphs (\u{2318}[ or Backspace)", generation: liveTheme.generation,
                       open: model.opens(nil))
@@ -90,7 +93,7 @@ enum SystemLabel {
 }
 
 /// A graph of the summary. A press opens its section; left and right read single samples, as on every large graph.
-final class SystemGraphView: ProcessGraphView, SystemStop {
+final class SystemGraphView: ProcessGraphView, SystemMovable {
     /// The text's room, and how far the graph fades under it.
     static var room: CGFloat { sz(120) }
     static var fade: CGFloat { room + sz(50) }
@@ -114,7 +117,17 @@ final class SystemGraphView: ProcessGraphView, SystemStop {
         if isUnder { SystemLabel.outline(bounds) }
     }
 
-    override func mouseDown(with event: NSEvent) { open() }
+    // #3147
+    weak var model: SystemInfoModel? { didSet { if model !== oldValue { setAccessibilityCustomActions(model == nil ? nil : SystemMoveMenu.actions(self)) } } }
+    private let pointer = SystemPress()
+    override func mouseDown(with event: NSEvent) { pointer.down(event) }
+    override func mouseDragged(with event: NSEvent) { pointer.moved(event, self) }
+    override func mouseUp(with event: NSEvent) { if pointer.up(event, self) { open() } }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { pointer.end(self) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0) } ?? super.menu(for: event) }
     override func mouseEntered(with event: NSEvent) {
         isUnder = true
         super.mouseEntered(with: event)
@@ -142,7 +155,7 @@ final class SystemGraphView: ProcessGraphView, SystemStop {
 }
 
 /// A row of the left column: the small graph, the name and the values. Without a graph it is Back.
-final class SystemRowView: NSView, SystemStop {
+final class SystemRowView: NSView, SystemMovable {
     static let back = "Back"
     static var width: CGFloat { sz(168) }
     static var graphSide: CGFloat { sz(48) }
@@ -209,7 +222,17 @@ final class SystemRowView: NSView, SystemStop {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-    override func mouseDown(with event: NSEvent) { open() }
+    // #3147
+    weak var model: SystemInfoModel? { didSet { if model !== oldValue { setAccessibilityCustomActions(model == nil ? nil : SystemMoveMenu.actions(self)) } } }
+    private let pointer = SystemPress()
+    override func mouseDown(with event: NSEvent) { pointer.down(event) }
+    override func mouseDragged(with event: NSEvent) { pointer.moved(event, self) }
+    override func mouseUp(with event: NSEvent) { if pointer.up(event, self) { open() } }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { pointer.end(self) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { model.map { SystemMoveMenu.menu(name, $0) } ?? super.menu(for: event) }
     override func mouseEntered(with event: NSEvent) { isUnder = true }
     override func mouseExited(with event: NSEvent) { isUnder = false }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
@@ -232,14 +255,15 @@ final class SystemRowView: NSView, SystemStop {
 
 struct SystemGraph: NSViewRepresentable {
     let data: ProcessGraphData, lines: [String], key: Int, generation: Int
+    let model: SystemInfoModel?
     let open: () -> Void
 
     func makeNSView(context: Context) -> SystemGraphView { SystemGraphView(faded, style: .large) }
     func updateNSView(_ view: SystemGraphView, context: Context) {
-        view.open = open
+        (view.open, view.model) = (open, model)
         view.look(at: generation)
         view.show(faded, lines)
-        view.toolTip = "Open \(data.title) (\(key))"
+        view.toolTip = SystemMoveMenu.tip(data.title, key)
     }
     private var faded: ProcessGraphData {
         var data = data
@@ -253,11 +277,14 @@ struct SystemRow: NSViewRepresentable {
     var data: ProcessGraphData?, lines: [String] = []
     let tip: String
     var isChosen = false
-    let generation: Int, open: () -> Void
+    let generation: Int
+    /// nil: it cannot be moved.
+    var model: SystemInfoModel?
+    let open: () -> Void
 
     func makeNSView(context: Context) -> SystemRowView { SystemRowView(name, data) }
     func updateNSView(_ view: SystemRowView, context: Context) {
-        view.open = open
+        (view.open, view.model) = (open, model)
         view.show(data, lines, isChosen: isChosen, tip: tip, generation)
     }
 }
@@ -308,32 +335,41 @@ struct SystemPageGraph: View {
     }
 }
 
+/// One number of a box, with its name.
+struct SystemFigureLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let row: SystemFigures.Row
+
+    var body: some View {
+        HStack(spacing: sz(8)) {
+            Text(row.name).fixedSize()
+            Spacer(minLength: 0)
+            Text(row.value).monospacedDigit().fixedSize()
+        }
+        .font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+        .contentShape(Rectangle())
+        .help(row.tip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.name)
+        .accessibilityValue(row.value)
+    }
+}
+
 struct SystemFigureBoxes: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let groups: [SystemFigures]
+    static var width: CGFloat { sz(210) }
 
     var body: some View {
         HStack(alignment: .top, spacing: sz(6)) {
             ForEach(groups) { group in
                 VStack(alignment: .leading, spacing: sz(2)) {
                     Text(group.title).font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textSecondary).fixedSize()
-                    ForEach(group.rows) { row in
-                        HStack(spacing: sz(8)) {
-                            Text(row.name).fixedSize()
-                            Spacer(minLength: 0)
-                            Text(row.value).monospacedDigit().fixedSize()
-                        }
-                        .font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
-                        .contentShape(Rectangle())
-                        .help(row.tip)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(row.name)
-                        .accessibilityValue(row.value)
-                    }
+                    ForEach(group.rows) { SystemFigureLine(row: $0) }
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, sz(6)).padding(.vertical, sz(4))
-                .frame(maxWidth: sz(210), maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: Self.width, maxHeight: .infinity, alignment: .topLeading)
                 .background(Neon.card)
                 .overlay(Rectangle().stroke(Neon.stroke, lineWidth: 1))
                 .accessibilityElement(children: .contain)
@@ -419,6 +455,7 @@ struct SystemDiskPage: View {
             SystemPageGraph(label: "Write:", data: graphs.write)
         } numbers: {
             SystemFigureBoxes(groups: SystemFigures.disk(reading))
+            SystemHealthBox(health: reading.health)
         }
     }
 }

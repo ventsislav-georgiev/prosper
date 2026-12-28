@@ -243,7 +243,7 @@ final class IOKitDiskSource: DiskSource {
     }
 
     /// BSD device name, filesystem type and a capacity fallback for a mount point.
-    private static func statfsInfo(_ path: String) -> (bsdName: String, type: String, total: UInt64, free: UInt64)? {
+    static func statfsInfo(_ path: String) -> (bsdName: String, type: String, total: UInt64, free: UInt64)? {
         var st = statfs()
         guard statfs(path, &st) == 0 else { return nil }
         // The two `char[]` fields arrive as fixed-size tuples. Generic, NOT `Any`:

@@ -500,6 +500,7 @@ final class ProcessToolGraphsTests: XCTestCase {
         await r.settle()
         let summary = try XCTUnwrap(r.page.first { ($0 as? SystemGraphView)?.name == "Disk" })
         summary.mouseDown(with: try mouse(.leftMouseDown, summary, x: summary.bounds.maxX - 1, clicks: 2))
+        summary.mouseUp(with: try mouse(.leftMouseUp, summary, x: summary.bounds.maxX - 1, clicks: 2))
         XCTAssertEqual(r.system.model?.page, "Disk", "a graph of the summary opens its page")
         XCTAssertEqual(r.opened.count, 1)
     }

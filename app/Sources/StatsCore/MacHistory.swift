@@ -320,7 +320,9 @@ public final class MacHistory: @unchecked Sendable {
         }
         tell(lock.withLock {
             guard run == self.run else { return [] }   // released during the reading: not kept
-            (latest.network, latest.gpu) = (network, gpu)
+            // #3147: what nobody asks for now stays as last told: a window that comes back shows it until the next reading.
+            if asked.contains(.network) { latest.network = network }
+            if asked.contains(.gpu) { latest.gpu = gpu }
             if network != nil, latest.networkSince == nil { latest.networkSince = now.date }
             if asked.contains(.gpu) { latest.hasGPU = gpu != nil || latest.hasGPU == true }
             if asked.contains(.cores), let cpu { latest.coreKinds = cpu.kinds }

@@ -73,6 +73,9 @@ tag from the now-released section and put it on the new top draft.
   token in an address is hidden. (#3145)
 - Process Inspector shows how much of the GPU each program uses, in a new column beside CPU. GPU time and GPU History are
   further columns to switch on. A program's own window has its GPU on the pages Statistics and Performance. (#3116)
+- Process Inspector: the Disk page of System Information shows the health of the disk, with its spare room, its
+  temperature and its own warnings, and System Stats says a warning too. The sections can be dragged up and down, or
+  moved with Command-Option-Up and Command-Option-Down. (#3147)
 
 ## v2.213.0
 

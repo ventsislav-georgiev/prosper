@@ -251,6 +251,7 @@ enum Preferences {
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSystemPage = "processInspectorSystemPage"
         static let processInspectorSystemCores = "processInspectorSystemCores"
+        static let processInspectorSystemOrder = "processInspectorSystemOrder"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1943,6 +1944,12 @@ enum Preferences {
     static var processInspectorSystemPage: String {
         get { defaults.object(forKey: Keys.processInspectorSystemPage) as? String ?? "" }
         set { defaults.set(newValue, forKey: Keys.processInspectorSystemPage) }
+    }
+
+    /// #3147: the names of the sections of System Information as the person put them; empty: the usual order. No Settings pane has it.
+    static var processInspectorSystemOrder: [String] {
+        get { defaults.object(forKey: Keys.processInspectorSystemOrder) as? [String] ?? [] }
+        set { defaults.set(newValue, forKey: Keys.processInspectorSystemOrder) }
     }
 
     /// #3138: one graph per core on the CPU page of System Information. No Settings pane has it.

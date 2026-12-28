@@ -20,7 +20,9 @@ final class SystemInfoWindow {
     var makeModel: () -> SystemInfoModel = {
         SystemInfoModel(history: .shared, machine: SystemMachine(.current), page: Preferences.processInspectorSystemPage,
                         keep: { Preferences.processInspectorSystemPage = $0 }, isPerCore: Preferences.processInspectorSystemCores,
-                        keepPerCore: { Preferences.processInspectorSystemCores = $0 })
+                        keepPerCore: { Preferences.processInspectorSystemCores = $0 },
+                        order: Preferences.processInspectorSystemOrder, keepOrder: { Preferences.processInspectorSystemOrder = $0 },
+                        health: NVMeSMART.readStartDisk)
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) || $0.isMiniaturized }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -115,6 +117,8 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option],
+           event.keyCode == 126 || event.keyCode == 125, moveChosen(by: event.keyCode == 126 ? -1 : 1) { return true }
         if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
            event.keyCode == 33 || event.charactersIgnoringModifiers == "[" { return back() }
         return super.performKeyEquivalent(with: event)
@@ -128,7 +132,8 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
         case 126: return goOn(in: likeFocus, by: -1, isRound: false)
         case 125: return goOn(in: likeFocus, by: 1, isRound: false)
         case 53:
-            if !event.isARepeat { performClose(nil) }
+            // #3147: during a drag it ends only that.
+            if let drag = model?.drag, drag.now != nil { model?.cancelDrag() } else if !event.isARepeat { performClose(nil) }
             return true
         case 51:
             if !event.isARepeat { _ = back() }
@@ -142,6 +147,20 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
             if place <= sections.count { turn(to: sections[place - 1].name) }
             return true
         }
+    }
+
+    /// #3147: the section the keys stand on, else that of the page. false: there is none.
+    private func moveChosen(by step: Int) -> Bool {
+        guard let model else { return false }
+        let focused = (firstResponder as? any SystemMovable)?.name, names = model.shown.map(\.name)
+        guard let name = [focused, model.page].compactMap({ $0 }).first(where: names.contains) else { return false }
+        if model.move(name, by: step), focused != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.contentView?.layoutSubtreeIfNeeded()
+                self?.focus(focused)
+            }
+        }
+        return true
     }
 
     /// S, or the key in its place where the keyboard writes no Latin letters.

@@ -61,14 +61,26 @@ public struct DiskSMART: Sendable, Equatable {
     public let powerOnHours: UInt32
     public let unsafeShutdowns: UInt32
     public let mediaErrors: UInt32
+    /// #3147: what the disk itself warns of; percent as told: `percentUsed` may be over 100.
+    public let warning: Warning
+    public let spare: Int, spareLimit: Int, percentUsed: Int
+
+    /// #3147: `critical_warning`. The other bits are kept too.
+    public struct Warning: OptionSet, Sendable {
+        public let rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+        public static let spare = Warning(rawValue: 1), temperature = Warning(rawValue: 2), reliability = Warning(rawValue: 4)
+        public static let readOnly = Warning(rawValue: 8), backup = Warning(rawValue: 16)
+    }
 
     public init(healthPercent: Int, celsius: Double?, totalRead: UInt64, totalWritten: UInt64,
                 powerCycles: UInt32, powerOnHours: UInt32, unsafeShutdowns: UInt32,
-                mediaErrors: UInt32) {
+                mediaErrors: UInt32, warning: Warning, spare: Int, spareLimit: Int, percentUsed: Int) {
         self.healthPercent = healthPercent; self.celsius = celsius
         self.totalRead = totalRead; self.totalWritten = totalWritten
         self.powerCycles = powerCycles; self.powerOnHours = powerOnHours
         self.unsafeShutdowns = unsafeShutdowns; self.mediaErrors = mediaErrors
+        self.warning = warning; self.spare = spare; self.spareLimit = spareLimit; self.percentUsed = percentUsed
     }
 }
 
@@ -100,9 +112,10 @@ extension DiskSMART {
     ///     176   num_err_log_entries   u128
     ///     …     (thermal counters, reserved to 512)
     ///
-    /// Returns nil if the buffer is short — a truncated page would decode as garbage.
+    /// Returns nil if the buffer is short — a truncated page would decode as garbage — and, #3147, if all of it is 0:
+    /// a disk that filled in nothing is not a healthy one.
     public static func decode(logPage p: [UInt8]) -> DiskSMART? {
-        guard p.count >= logPageSize else { return nil }
+        guard p.count >= logPageSize, p.contains(where: { $0 != 0 }) else { return nil }
         func u16(_ o: Int) -> UInt16 { UInt16(p[o]) | UInt16(p[o + 1]) << 8 }
         func u32(_ o: Int) -> UInt32 {
             (0..<4).reduce(UInt32(0)) { $0 | UInt32(p[o + $1]) << (8 * UInt32($1)) }
@@ -127,7 +140,8 @@ extension DiskSMART {
             powerCycles: u32(112),
             powerOnHours: u32(128),
             unsafeShutdowns: u32(144),
-            mediaErrors: u32(160)
+            mediaErrors: u32(160),
+            warning: Warning(rawValue: p[0]), spare: Int(p[3]), spareLimit: Int(p[4]), percentUsed: Int(p[5])
         )
     }
 }
@@ -180,6 +194,11 @@ public enum NVMeSMART {
                                                         kCFAllocatorDefault, 0),
               let capable = raw.takeRetainedValue() as? Bool, capable else { return nil }
         return readData(device: device)
+    }
+
+    /// #3147: of the disk macOS started from, the first one of `DiskReader`.
+    public static func readStartDisk() -> DiskSMART? {
+        IOKitDiskSource.statfsInfo("/").flatMap { read(bsdName: $0.bsdName) }
     }
 
     /// Climb the service plane from the volume's `IOMedia` node to the

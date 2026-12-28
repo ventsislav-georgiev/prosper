@@ -1,0 +1,63 @@
+{
+ "entry": "3147",
+ "suite": "app",
+ "filter": "SystemInfoDiskTests",
+ "mutants": [
+  {
+   "name": "the-health-is-read-each-second",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "guard healthAt.map({ now - $0 >= Self.healthEvery }) ?? true else { return }",
+   "new": "guard healthAt.map({ now - $0 >= 0 }) ?? true else { return }",
+   "filter": "SystemInfoDiskTests/testReadOnOpeningAndThenEachMinuteWhileSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-health-is-read-on-every-page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "guard token != nil, section?.hasHealth == true, !isHealthReading else",
+   "new": "guard token != nil, !isHealthReading else",
+   "filter": "SystemInfoDiskTests/testReadOnOpeningAndThenEachMinuteWhileSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-page-of-zeros-is-a-healthy-disk",
+   "file": "app/Sources/StatsCore/DiskSMART.swift",
+   "old": "guard p.count >= logPageSize, p.contains(where: { $0 != 0 }) else",
+   "new": "guard p.count >= logPageSize else",
+   "filter": "SystemInfoDiskTests/testOddPages",
+   "expect": "killed"
+  },
+  {
+   "name": "a-bit-without-a-name-is-no-warning",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoDisk.swift",
+   "old": "if !smart.warning.isSubset(of: DiskSMART.Warning(words.map(\\.0))) {",
+   "new": "if false {",
+   "filter": "SystemInfoDiskTests/testEveryWarningIsSaidInWords",
+   "expect": "killed"
+  },
+  {
+   "name": "the-adapters-go-while-nobody-asks",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "if asked.contains(.network) { latest.network = network }",
+   "new": "latest.network = network",
+   "filter": "SystemInfoDiskTests/testTheAdaptersAreThereAtOnceWhenTheWindowIsSeenAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "a-drop-outside-moves",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoOrder.swift",
+   "old": "return area.contains(point) ? others",
+   "new": "return !area.isEmpty ? others",
+   "filter": "SystemInfoOrderTests/testADragThatEndsOutsideOrIsGivenUpChangesNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "a-kept-name-stands-twice",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoOrder.swift",
+   "old": "usual.contains($0) && seen.insert($0).inserted",
+   "new": "seen.insert($0).inserted || usual.contains($0)",
+   "filter": "SystemInfoOrderTests/testTheKeptNames",
+   "expect": "killed"
+  }
+ ]
+}
