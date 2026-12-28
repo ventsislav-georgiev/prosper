@@ -60,21 +60,22 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// The light theme's fill, 0xRRGGBB. #3158: most rows are of macOS, so that one is nearly plain; new and ended are soft.
+    /// The light theme's fill, 0xRRGGBB. #3158: the more rows a kind has, the quieter it is: macOS is nearly plain. Kinds that
+    /// red and green alone would tell apart differ in brightness too, for people who do not see that difference.
     var rgb: Int {
         switch self {
-        case .new: 0xB8ED82
-        case .ended: 0xF7877C
-        case .debugged: 0xCCBBFF
-        case .suspended: 0x777777
-        case .background: 0x00FF80
-        case .root: 0xFFAA00
-        case .system: 0xDFE9F7
-        case .job: 0xCCFFFF
-        case .own: 0xFFFFAA
-        case .unsigned: 0xFFBFBF
-        case .executable: 0xFF1493
-        case .changed: 0x00CCFF
+        case .new: 0xAADF91
+        case .ended: 0xE87474
+        case .debugged: 0xB9ABF5
+        case .suspended: 0x9E9E9E
+        case .background: 0x7AE0B5
+        case .root: 0xF5AC64
+        case .system: 0xE1EAF5
+        case .job: 0x98C9DB
+        case .own: 0xFFFFCE
+        case .unsigned: 0xFFC4C4
+        case .executable: 0xF587C2
+        case .changed: 0x5CC6EB
         case .privatePages: 0xFFF0E0
         }
     }
@@ -83,19 +84,19 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     /// that most rows have are the calm ones.
     fileprivate var dark: (saturation: Double, share: Double) {
         switch self {
-        case .new: (0.72, 0.5)
-        case .ended: (0.65, 0.45)
-        case .debugged: (0.5, 0.95)
-        case .suspended: (0, 0.75)
-        case .background: (1, 0.55)
-        case .root: (1, 0.8)
-        case .system: (0.4, 0.17)
-        case .job: (0.75, 0.5)
-        case .own: (0.7, 0.3)
-        case .unsigned: (0.4, 0.8)
-        case .executable: (1, 0.8)
-        case .changed: (1, 0.95)
-        case .privatePages: (0.45, 0.9)
+        case .new: (0.62, 0.6)
+        case .ended: (0.58, 0.4)
+        case .debugged: (0.43, 0.58)
+        case .suspended: (0, 0.62)
+        case .background: (0.8, 0.48)
+        case .root: (0.82, 0.45)
+        case .system: (0.36, 0.15)
+        case .job: (0.6, 0.38)
+        case .own: (0.5, 0.2)
+        case .unsigned: (0.32, 0.85)
+        case .executable: (0.65, 0.5)
+        case .changed: (0.78, 0.85)
+        case .privatePages: (0.35, 0.95)
         }
     }
 

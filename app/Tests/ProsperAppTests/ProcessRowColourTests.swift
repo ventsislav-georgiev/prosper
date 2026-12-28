@@ -132,6 +132,37 @@ final class ProcessRowColourTests: XCTestCase {
         return [116 * y - 16, 500 * (x - y), 200 * (y - z)]
     }
 
+    /// #3158: as seen without red (protan) or green (deutan) cones: Machado, Oliveira and Fernandes 2009, severity 1.
+    private func seenWithout(_ color: NSColor, _ m: [[Double]]) -> NSColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        let l = [c.redComponent, c.greenComponent, c.blueComponent].map { v in v <= 0.04045 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+        let o = m.map { row -> CGFloat in
+            let v = min(max(zip(row, l).map(*).reduce(0, +), 0), 1)
+            return CGFloat(v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055)
+        }
+        return NSColor(srgbRed: o[0], green: o[1], blue: o[2], alpha: 1)
+    }
+
+    /// #3158: no two kinds of program look the same to someone who does not tell red from green. Before, the least was 1.3.
+    func testTheColoursAreApartWithoutRedAndGreen() throws {
+        let sights = [[[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+                      [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]]]
+        var least = (Double.infinity, "")
+        try eachTheme { name, _, paints in
+            for (n, sight) in sights.enumerated() {
+                let seen = ProcessRowKind.allCases.compactMap { kind in paints[kind].map { (kind, lab(seenWithout($0.fill, sight))) } }
+                for (i, a) in seen.enumerated() {
+                    for b in seen[..<i] {
+                        let apart = zip(a.1, b.1).map { ($0 - $1) * ($0 - $1) }.reduce(0, +).squareRoot()
+                        if apart < least.0 { least = (apart, "\(name) \(n == 0 ? "deutan" : "protan") \(a.0) \(b.0)") }
+                    }
+                }
+            }
+        }
+        print("ROW COLOURS least distance without red and green \(least)")
+        XCTAssertGreaterThan(least.0, 5, least.1)
+    }
+
     func testTheTextIsReadableOnEachColourAndTheColoursAreApart() throws {
         var seen = Set<Bool>(), least = (Double.infinity, "")
         try eachTheme { name, isDark, paints in
