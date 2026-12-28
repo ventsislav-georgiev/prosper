@@ -61,8 +61,8 @@
   {
    "name": "a-full-buffer-is-the-count",
    "file": "app/Sources/StatsCore/ProcessTable.swift",
-   "old": "if filled < bytes { return filled",
-   "new": "if filled <= bytes { return filled",
+   "old": "if filled < bytes { return use(",
+   "new": "if filled <= bytes { return use(",
    "filter": "ProcessTableReadsTests/testThreadsAndOpenFilesOfAChildOnTheRealMac",
    "expect": "killed"
   }

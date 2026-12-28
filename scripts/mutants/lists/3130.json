@@ -1,0 +1,78 @@
+{
+ "entry": 3130,
+ "filter": "ProcessFileReadingTests|ProcessPlainListMarkTests|ProcessFilesPageTests",
+ "mutants": [
+  {
+   "name": "a-port-in-network-order",
+   "file": "app/Sources/StatsCore/ProcessOpenFiles.swift",
+   "old": "UInt16(bigEndian: UInt16(truncatingIfNeeded: port))",
+   "new": "UInt16(truncatingIfNeeded: port)",
+   "filter": "ProcessFileReadingTests/testInternetSockets",
+   "expect": "killed"
+  },
+  {
+   "name": "a-closed-one-is-kept",
+   "file": "app/Sources/StatsCore/ProcessOpenFiles.swift",
+   "old": "case .closed: nil",
+   "new": "case .closed: ProcessOpenFile(one)",
+   "filter": "ProcessFileReadingTests/testTheOtherKindsAndWhatIsClosedMeanwhile",
+   "expect": "killed"
+  },
+  {
+   "name": "no-answer-is-an-empty-list",
+   "file": "app/Sources/StatsCore/ProcessOpenFiles.swift",
+   "old": "guard !files.isEmpty || all.isEmpty else { return nil }",
+   "new": "",
+   "filter": "ProcessFileReadingTests/testTheOtherKindsAndWhatIsClosedMeanwhile",
+   "expect": "killed"
+  },
+  {
+   "name": "a-stuck-program-is-asked-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "guard asked.withLock({ $0.insert(id).inserted }) else { return nil }",
+   "new": "_ = asked.withLock({ $0.insert(id).inserted })",
+   "filter": "ProcessFilesPageTests/testACallThatDoesNotComeBack",
+   "expect": "killed"
+  },
+  {
+   "name": "everything-is-new-after-a-gap",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "if isMarking, let time, now >= time, now - time <= longest {",
+   "new": "if isMarking, let time, now >= time {",
+   "filter": "ProcessPlainListMarkTests/testNewAndGoneRowsShowForAMoment",
+   "expect": "killed"
+  },
+  {
+   "name": "a-mark-comes-back",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "        let count = marks.count\n        marks.expire(through: expired)\n        if isOneEra,",
+   "new": "        let count = marks.count\n        if isOneEra,",
+   "filter": "ProcessPlainListMarkTests/testWhatHappensDuringAReadingWins",
+   "expect": "killed"
+  },
+  {
+   "name": "the-filter-of-a-moment-ago",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "marks.count == count, made.from.how == how {",
+   "new": "marks.count == count {",
+   "filter": "ProcessPlainListMarkTests/testWhatHappensDuringAReadingWins",
+   "expect": "killed"
+  },
+  {
+   "name": "a-gone-file-is-shown-in-the-finder",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "return lstat(path, &info) == 0 ? info.st_mode & S_IFMT == S_IFDIR : nil",
+   "new": "return lstat(path, &info) == 0 ? info.st_mode & S_IFMT == S_IFDIR : false",
+   "filter": "ProcessFilesPageTests/testTheRowsTheirMenuAndTheFinder",
+   "expect": "killed"
+  },
+  {
+   "name": "later-rows-come-by-a-new-count",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "table.insertRows(at: IndexSet(count..<shown.count), withAnimation: [])",
+   "new": "table.noteNumberOfRowsChanged()",
+   "filter": "ProcessFilesPageTests/testRowsThatComeLaterCanBeSeen",
+   "expect": "killed"
+  }
+ ]
+}

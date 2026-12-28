@@ -335,7 +335,10 @@ struct ProcessSource: Sendable {
 
     /// How many files are open; what they are is not looked at. The kernel fills as much as there is room for, so a
     /// full buffer is asked again with a larger one. (Without a buffer it answers with a guess that is too large.)
-    static func countFiles(_ pid: Int32, room: Int = 1_024) -> Int? {
+    static func countFiles(_ pid: Int32, room: Int = 1_024) -> Int? { withFiles(pid, room: room, \.count) }
+
+    /// Their numbers and kinds; nothing is asked of a file itself, so no disk is waited for.
+    static func withFiles<Value>(_ pid: Int32, room: Int = 1_024, _ use: (UnsafeBufferPointer<proc_fdinfo>) -> Value) -> Value? {
         var room = room
         while room <= 1 << 20 {
             let bytes = room * MemoryLayout<proc_fdinfo>.stride
@@ -344,8 +347,8 @@ struct ProcessSource: Sendable {
             errno = 0
             let filled = Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, Int32(bytes)))
             // 0 is also the answer for a refusal, which sets errno.
-            guard filled > 0 else { return filled == 0 && errno == 0 ? 0 : nil }
-            if filled < bytes { return filled / MemoryLayout<proc_fdinfo>.stride }
+            guard filled > 0 else { return filled == 0 && errno == 0 ? use(UnsafeBufferPointer(start: nil, count: 0)) : nil }
+            if filled < bytes { return use(UnsafeBufferPointer(start: buffer, count: filled / MemoryLayout<proc_fdinfo>.stride)) }
             room *= 4
         }
         return nil

@@ -2,11 +2,12 @@ import AppKit
 import ProsperEngineKernel
 import StatsCore
 import SwiftUI
+import os
 
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads
+    case general, statistics, performance, threads, files
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -17,6 +18,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .statistics: "Statistics"
         case .performance: "Performance"
         case .threads: "Threads"
+        case .files: "Open Files"
         }
     }
 
@@ -45,6 +47,28 @@ enum ProcessDetailWork {
     static func files<Value: Sendable>(_ call: @escaping @Sendable () -> Value) async -> Value {
         await withCheckedContinuation { waiting in fileQueue.addOperation { waiting.resume(returning: call()) } }
     }
+
+    /// #3130: these wait for a disk too, and are asked again and again. They have threads of their own, and a program has one
+    /// at most, however often its window is closed and opened: a stuck one holds up no other page and no other program.
+    private static let openQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 20      // as many as there can be windows
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+    private static let asked = OSAllocatedUnfairLock<Set<ProcessIdentity>>(initialState: [])
+
+    /// nil: an earlier call for this program has not come back.
+    static func openFiles<Value: Sendable>(of id: ProcessIdentity, _ call: @escaping @Sendable () -> Value) async -> Value? {
+        guard asked.withLock({ $0.insert(id).inserted }) else { return nil }
+        return await withCheckedContinuation { waiting in
+            openQueue.addOperation {
+                let value = call()
+                asked.withLock { _ = $0.remove(id) }
+                waiting.resume(returning: value)
+            }
+        }
+    }
 }
 
 /// What the arguments' place shows. Their texts live here, while the window is open, and nowhere else.
@@ -66,6 +90,10 @@ final class ProcessDetailModel: ObservableObject {
     let threads: PlainList
     private var threadRates = ProcessThreadRates()
     private(set) var isAskingThreads = false
+    /// #3130: the list of the Open Files page.
+    let files: PlainList
+    private(set) var isAskingFiles = false
+    private var isRevealing = false
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
     private(set) var statistics = ProcessStatistics()
@@ -82,6 +110,7 @@ final class ProcessDetailModel: ObservableObject {
     var isCovered = false {
         didSet {
             guard isCovered != oldValue else { return }
+            if isCovered { list?.rest() }
             if isCovered { rest() } else { refreshNow() }
         }
     }
@@ -105,18 +134,24 @@ final class ProcessDetailModel: ObservableObject {
          list: (_ page: String) -> PlainListLayout = { _ in PlainListLayout() }, keepList: @escaping (_ page: String, PlainListLayout) -> Void = { _, _ in },
          coloursOff: @escaping () -> Set<ProcessRowKind> = { [] }, now: @escaping () -> Date = Date.init,
          pause: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
-         ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
+         ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) },
+         highlighting: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
         id = row.id
         let first = ProcessDetailState(row: row, parent: ProcessDetailSource.parent(of: row, in: reading))
         state = first
         general = ProcessGeneralContent(first, now: now())
         self.page = page
         (self.history, self.layout, self.keepLayout, self.coloursOff) = (history, layout, keepLayout, coloursOff)
-        let name = ProcessPage.threads.rawValue
-        threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, layout: list(name)) { keepList(name, $0) }
+        let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue
+        threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, isMarking: true, layout: list(name),
+                            keep: { keepList(name, $0) }, highlighting: highlighting)
+        files = PlainList(name: "open files", columns: ProcessFileColumn.all, usual: ProcessFileColumn.usual, then: ProcessFileColumn.then, canHideUnnamed: true,
+                          isMarking: true, layout: list(other), keep: { keepList(other, $0) }, highlighting: highlighting)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
+        files.hasPaths = true
+        files.opening = ("Show in Finder", "Selects the file or folder in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -146,6 +181,7 @@ final class ProcessDetailModel: ObservableObject {
     func stop() {
         isStopped = true
         rest()
+        for list in [threads, files] { list.rest() }
         arguments = .hidden
         onTitle = nil
         actions.stop()
@@ -236,7 +272,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads: break
+        case .general, .threads, .files: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -270,6 +306,7 @@ final class ProcessDetailModel: ObservableObject {
         actions.select([])
         if arguments == .late { arguments = .not(ProcessGeneralContent.text(.ended)) }
         if live.threads == .late { live.threads = .not(ProcessGeneralContent.text(.ended)) }
+        if live.files == .late { live.files = .not(ProcessGeneralContent.text(.ended)) }
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -284,6 +321,7 @@ final class ProcessDetailModel: ObservableObject {
 
     func turn(to new: ProcessPage) {
         guard new != page, !isStopped else { return }
+        list?.rest()
         page = new
         keepPage(new)
         if ended != nil { refreshNumbers() }        // the last values
@@ -299,6 +337,7 @@ final class ProcessDetailModel: ObservableObject {
             askFolder()
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
+        case .files: askFiles()
         }
     }
 
@@ -306,16 +345,17 @@ final class ProcessDetailModel: ObservableObject {
     private func askThreads() {
         guard !isAskingThreads else { return }
         isAskingThreads = true
-        let id = id, read = source.threads, longest = longest, isColoured = !coloursOff().contains(.suspended), before = threadRates
+        let id = id, read = source.threads, longest = longest, off = coloursOff(), before = threadRates, past = threads.past()
         Task { [weak self] in
-            let (answer, rates) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessThreadRows>, ProcessThreadRates) in
+            let (answer, made, rates) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessThreadsState>, PlainListMade?, ProcessThreadRates) in
                 var rates = before
                 switch read(id) {
                 case .given(let reading):
                     rates.take(reading, longest: longest)
-                    return (.given(ProcessThreadRows(reading, rates, isColoured: isColoured)), rates)
-                case .not(let why): return (.not(why), rates)
-                case .late: return (.late, rates)
+                    let new = ProcessThreadRows(reading, rates, isColoured: !off.contains(.suspended))
+                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), rates)
+                case .not(let why): return (.not(why), nil, rates)
+                case .late: return (.late, nil, rates)
                 }
             }
             guard let self else { return }
@@ -325,18 +365,57 @@ final class ProcessDetailModel: ObservableObject {
             threadRates = rates
             switch answer {
             case .given(let new):
-                threads.show(new.rows)
-                if new.state != live.threads { live.threads = new.state }
+                if let made { threads.take(made) }
+                if new != live.threads { live.threads = new }
             case .not(.ended), .late: break         // the next look at the program says it
             case .not(let why):
-                threads.show([])
+                threads.empty()
                 live.threads = .not(ProcessGeneralContent.text(why))
             }
         }
     }
 
+    /// #3130: as `askThreads`. A call that does not come back leaves this page as it is, and nothing else waits for it.
+    private func askFiles() {
+        guard !isAskingFiles else { return }
+        isAskingFiles = true
+        let id = id, read = source.files, longest = longest, off = coloursOff(), past = files.past()
+        Task { [weak self] in
+            let found = await ProcessDetailWork.openFiles(of: id) { () -> (answer: ProcessDetailAnswer<ProcessFilesState>, made: PlainListMade?) in
+                switch read(id) {
+                case .given(let reading):
+                    let new = ProcessFileRows(reading)
+                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off))
+                case .not(let why): return (.not(why), nil)
+                case .late: return (.late, nil)
+                }
+            }
+            guard let self else { return }
+            isAskingFiles = false
+            guard isLive, !isCovered, page == .files, let found else { return }
+            switch found.answer {
+            case .given(let new):
+                if let made = found.made { files.take(made) }
+                if new != live.files { live.files = new }
+            case .not(.ended), .late: break         // the next look at the program says it
+            case .not(let why):
+                files.empty()
+                live.files = .not(ProcessGeneralContent.text(why))
+            }
+        }
+    }
+
+    /// Of the page on screen.
+    private var list: PlainList? {
+        switch page {
+        case .general, .statistics, .performance: nil
+        case .threads: threads
+        case .files: files
+        }
+    }
+
     /// Escape: true when it had something to empty, and the window stays.
-    func escape() -> Bool { page == .threads && threads.clearFilter() }
+    func escape() -> Bool { list?.clearFilter() ?? false }
 
     /// One at a time: a folder on a stuck disk is not asked for again and again.
     private func askFolder() {
@@ -419,6 +498,27 @@ final class ProcessDetailModel: ObservableObject {
             let isThere = await ProcessDetailWork.files { FileManager.default.fileExists(atPath: path) }
             guard let self, !isStopped else { return }
             if isThere { actions.reveal(URL(fileURLWithPath: path)) } else { actions.tell(id, "The file of \(target.label) is no longer there") }
+        }
+    }
+
+    /// #3130: also after the program ended. One at a time: its disk may not answer.
+    func showInFinder(_ row: PlainListRow) {
+        guard !isStopped, !isRevealing, row.canOpen, let path = row.path else { return }
+        isRevealing = true
+        Task { [weak self] in
+            // The link itself, as it is open; nil: nothing is there.
+            let isFolder = await ProcessDetailWork.files { () -> Bool? in
+                var info = stat()
+                return lstat(path, &info) == 0 ? info.st_mode & S_IFMT == S_IFDIR : nil
+            }
+            guard let self else { return }
+            isRevealing = false
+            guard !isStopped else { return }
+            if let isFolder {
+                actions.reveal(URL(fileURLWithPath: path, isDirectory: isFolder))
+            } else {
+                actions.tell(id, "\(ProcessText.shown((path as NSString).lastPathComponent)) is no longer there")
+            }
         }
     }
 
@@ -622,6 +722,7 @@ struct ProcessDetailPage: View {
         case .statistics: ProcessStatisticsPage(live: model.live, layout: model.layout, keep: model.keep)
         case .performance: ProcessPerformancePage(live: model.live)
         case .threads: ProcessThreadsPage(live: model.live, list: model.threads)
+        case .files: ProcessFilesPage(live: model.live, list: model.files)
         }
     }
 }

@@ -8,6 +8,8 @@ final class ProcessDetailLive: ObservableObject {
     @Published var lines: [ProcessStatisticLine] = []
     /// #3129: its rows are in `ProcessDetailModel.threads`.
     @Published var threads = ProcessThreadsState.late
+    /// #3130: its rows are in `ProcessDetailModel.files`.
+    @Published var files = ProcessFilesState.late
 }
 
 /// The three graphs of the Performance page.

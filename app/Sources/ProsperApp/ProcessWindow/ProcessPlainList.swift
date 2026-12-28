@@ -15,6 +15,8 @@ struct PlainListColumn: Identifiable, Sendable {
     var isUsual = true
     /// Has the width that the others leave, until the person changes it.
     var isWide = false
+    /// A text that is too long loses its middle: of a path the file's name counts.
+    var isCutInMiddle = false
     /// The first click begins with A; else with the largest.
     var isText: Bool { !isRight }
 }
@@ -31,6 +33,8 @@ struct PlainListCell: Equatable, Sendable {
     }
     /// Not known: a dash that says why.
     init(unknown why: String) { (text, order, hint, isDim) = (ProcessCellContent.dash, .unknown, why, true) }
+    /// There is none, and an empty place says it.
+    init(none why: String) { (text, order, hint, isDim) = ("", .unknown, why, true) }
 }
 
 struct PlainListRow: Identifiable, Equatable, Sendable {
@@ -42,6 +46,15 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var kind: ProcessRowKind?
     /// All its known texts, for the filter.
     let words: String
+    /// #3130: `new` or `ended` for a second, over its own kind.
+    var mark: ProcessRowKind?
+    var isUnnamed = false
+    /// Of what it stands for: to copy as it is, never shown.
+    var path: String?
+    /// The page's first menu entry, Return and a double click are for it.
+    var canOpen = false
+    var shownKind: ProcessRowKind? { mark ?? kind }
+    var saidNow: String { mark.map { "\(spoken), \($0.word)" } ?? spoken }
 
     init(id: String, cells: [PlainListCell], spoken: String, kind: ProcessRowKind? = nil) {
         (self.id, self.cells, self.spoken, self.kind) = (id, cells, spoken, kind)
@@ -51,13 +64,15 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
 
 /// What is kept of a list, by the names of its columns.
 struct PlainListLayout: Equatable {
-    struct Sort: Equatable { let column: String, ascending: Bool }
+    struct Sort: Equatable, Sendable { let column: String, ascending: Bool }
     static let widest = 2_000.0
 
     /// Shown, from left to right. Empty: the usual ones.
     var shown: [String] = []
     var widths: [String: Double] = [:]
     var sort: Sort?
+    /// #3130: only for a page that hides them.
+    var showsUnnamed = false
 
     init() {}
     init(stored: Any?) {
@@ -65,10 +80,12 @@ struct PlainListLayout: Equatable {
         shown = (all["shown"] as? [Any] ?? []).compactMap { $0 as? String }
         for case let (name, width as Double) in all["widths"] as? [String: Any] ?? [:] where width >= 1 && width <= Self.widest { widths[name] = width }
         sort = (all["sort"] as? String).map { Sort(column: $0, ascending: all["ascending"] as? Bool ?? false) }
+        showsUnnamed = all["showsUnnamed"] as? Bool ?? false
     }
     var kept: [String: Any] {
         var all: [String: Any] = ["shown": shown, "widths": widths]
         if let sort { (all["sort"], all["ascending"]) = (sort.column, sort.ascending) }
+        if showsUnnamed { all["showsUnnamed"] = true }
         return all
     }
 
@@ -80,59 +97,84 @@ struct PlainListLayout: Equatable {
     }
 }
 
-/// One list, for as long as its window is open: its page can go and come back.
-@MainActor
-final class PlainList: ObservableObject {
+/// #3130: the rows that have just come and the ones that have just gone, as ProcessRowMarks. A round is one reading.
+struct PlainListMarks: Sendable {
+    struct Ended: Sendable { let row: PlainListRow, round: Int }
+    private(set) var new: [String: Int] = [:], ended: [String: Ended] = [:]
+    var count: Int { new.count + ended.count }
+    func has(round: Int) -> Bool { new.values.contains(round) || ended.values.contains { $0.round == round } }
+
+    mutating func take(_ rows: [PlainListRow], after last: [PlainListRow], round: Int, off: Set<ProcessRowKind>) {
+        let there = Set(rows.map(\.id)), before = Set(last.map(\.id))
+        // One that macOS left out of a single list is not new.
+        if !off.contains(.new) { for id in there where !before.contains(id) && ended[id] == nil { new[id] = round } }
+        new = off.contains(.new) ? [:] : new.filter { there.contains($0.key) }
+        ended = off.contains(.ended) ? [:] : ended.filter { !there.contains($0.key) }
+        if !off.contains(.ended) { for row in last where !there.contains(row.id) { ended[row.id] = Ended(row: row, round: round) } }
+    }
+
+    mutating func expire(through round: Int) {
+        guard count > 0 else { return }
+        new = new.filter { $0.value > round }
+        ended = ended.filter { $0.value.round > round }
+    }
+
+    func put(on row: PlainListRow) -> PlainListRow {
+        var row = row
+        row.mark = ended[row.id] != nil ? .ended : new[row.id] != nil ? .new : nil
+        return row
+    }
+}
+
+/// How many rows there are, without the ones that have just gone.
+struct PlainListCounts: Equatable, Sendable {
+    /// All but the hidden ones without a name, those that fit the filter too, and the hidden ones.
+    var whole = 0, fits = 0, unnamed = 0
+}
+
+/// #3130: what a new reading is put in order with. A value, so that it is done beside the main thread.
+struct PlainListPast: Sendable {
     typealias Sort = PlainListLayout.Sort
-    let name: String, columns: [PlainListColumn]
-    /// The order without a click; nil: as the rows come.
-    let usual: Sort?
-    let places: [String: Int]
-    private let keep: (PlainListLayout) -> Void
+    struct How: Equatable, Sendable {
+        let wanted: [String], hidesUnnamed: Bool
+        /// One after the other; the last one counts most.
+        let sorts: [Sort]
+    }
+    let how: How, places: [String: Int], isMarking: Bool
+    let rows: [PlainListRow], visible: [PlainListRow], marks: PlainListMarks
+    /// Of the reading before; nil after a gap.
+    let time: Double?
+    let round: Int, era: Int, edition: Int
 
-    @Published private(set) var visible: [PlainListRow] = []
-    @Published private(set) var layout: PlainListLayout
-    @Published var filter = "" { didSet { if filter != oldValue { arrange() } } }
-    private(set) var rows: [PlainListRow] = []
-    /// By identity, also those the filter hides now.
-    var selection: Set<String> = []
-    var focusField: (() -> Void)?, focusTable: (() -> Void)?
-
-    init(name: String, columns: [PlainListColumn], usual: Sort? = nil, layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }) {
-        (self.name, self.columns, self.usual, self.layout, self.keep) = (name, columns, usual, layout, keep)
-        places = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1.id, $0) })
-        if let sort = layout.sort, places[sort.column] == nil { self.layout.sort = nil }
+    /// `longest`: a reading that comes later than this marks nothing. `off`: the row colours that are switched off.
+    func made(_ given: [PlainListRow], at now: Double, longest: Double, off: Set<ProcessRowKind>) -> PlainListMade {
+        let old = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // The same row is the same memory: nothing of it is freed on the main thread.
+        let new = given.map { row in old[row.id].flatMap { $0 == row ? $0 : nil } ?? row }
+        var marks = PlainListMarks()
+        if isMarking, let time, now >= time, now - time <= longest {
+            marks = self.marks
+            marks.take(new, after: rows, round: round, off: off)
+        }
+        let (all, counts) = Self.arranged(new, marks, how, places)
+        return PlainListMade(rows: new, ids: Set(new.map(\.id)), visible: all, counts: counts, marks: marks, time: now, isSame: all == visible, from: self)
     }
 
-    var shownColumns: [PlainListColumn] { layout.columns(of: columns) }
-    /// The one that the rows stand in now.
-    var sort: Sort? { layout.sort ?? usual }
-    var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
-    var count: String? { isFiltered ? "\(visible.count.formatted()) of \(rows.count.formatted())" : nil }
-
-    func show(_ new: [PlainListRow]) {
-        rows = new
-        if !selection.isEmpty { selection.formIntersection(new.map(\.id)) }
-        arrange()
-    }
-
-    /// Escape. false: there was nothing to empty.
-    func clearFilter() -> Bool {
-        guard !filter.isEmpty else { return false }
-        filter = ""
-        return true
-    }
-
-    private func arrange() {
-        let wanted = filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }
-        var all = wanted.isEmpty ? rows : rows.filter { row in wanted.allSatisfy { row.words.range(of: $0, options: .literal) != nil } }
-        if let usual { all = ordered(all, by: usual) }
-        if let sort = layout.sort { all = ordered(all, by: sort) }
-        visible = all
+    static func arranged(_ rows: [PlainListRow], _ marks: PlainListMarks, _ how: How, _ places: [String: Int]) -> ([PlainListRow], PlainListCounts) {
+        func fit(_ rows: [PlainListRow]) -> [PlainListRow] {
+            how.wanted.isEmpty ? rows : rows.filter { row in how.wanted.allSatisfy { row.words.range(of: $0, options: .literal) != nil } }
+        }
+        func named(_ rows: [PlainListRow]) -> [PlainListRow] { how.hidesUnnamed ? rows.filter { !$0.isUnnamed } : rows }
+        let whole = named(rows)
+        var all = fit(whole)
+        let counts = PlainListCounts(whole: whole.count, fits: all.count, unnamed: rows.count - whole.count)
+        if marks.count > 0 { all = (all + fit(named(marks.ended.values.map(\.row).sorted { $0.id < $1.id }))).map(marks.put) }
+        for sort in how.sorts { all = ordered(all, by: sort, places) }
+        return (all, counts)
     }
 
     /// What is not known is last both ways; equal ones stay as they were.
-    private func ordered(_ rows: [PlainListRow], by sort: Sort) -> [PlainListRow] {
+    private static func ordered(_ rows: [PlainListRow], by sort: Sort, _ places: [String: Int]) -> [PlainListRow] {
         guard let place = places[sort.column] else { return rows }
         let keys = rows.map { $0.cells.indices.contains(place) ? $0.cells[place].order : .unknown }
         return keys.indices.sorted { a, b in
@@ -147,6 +189,161 @@ final class PlainList: ObservableObject {
             default: return a < b
             }
         }.map { rows[$0] }
+    }
+}
+
+struct PlainListMade: Sendable {
+    let rows: [PlainListRow], ids: Set<String>, visible: [PlainListRow], counts: PlainListCounts, marks: PlainListMarks, time: Double
+    /// Nothing in sight differs.
+    let isSame: Bool
+    let from: PlainListPast
+}
+
+/// One list, for as long as its window is open: its page can go and come back.
+@MainActor
+final class PlainList: ObservableObject {
+    typealias Sort = PlainListLayout.Sort
+    let name: String, columns: [PlainListColumn]
+    /// The order without a click; nil: as the rows come. `then`: among equal ones.
+    let usual: Sort?, then: Sort?
+    let places: [String: Int]
+    /// #3130: the choices of a page: rows without a name can be hidden, and new and gone rows show in colour for a moment.
+    let canHideUnnamed: Bool, isMarking: Bool
+    /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
+    var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
+    var hasPaths = false
+    private let keep: (PlainListLayout) -> Void
+    private let highlighting: ProcessInspectorModel.Pause
+
+    @Published private(set) var visible: [PlainListRow] = []
+    @Published private(set) var layout: PlainListLayout
+    @Published private(set) var counts = PlainListCounts()
+    @Published var filter = "" { didSet { if filter != oldValue { arrange() } } }
+    private(set) var rows: [PlainListRow] = []
+    /// By identity, also those the filter hides now.
+    var selection: Set<String> = []
+    var focusField: (() -> Void)?, focusTable: (() -> Void)?
+
+    private(set) var marks = PlainListMarks()
+    private var time: Double?
+    /// `era` goes up at a gap, `edition` when other rows are shown.
+    private var round = 0, expired = 0, era = 0, edition = 0
+    private var waits: [Int: Task<Void, Never>] = [:]
+
+    init(name: String, columns: [PlainListColumn], usual: Sort? = nil, then: Sort? = nil, canHideUnnamed: Bool = false, isMarking: Bool = false,
+         layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in },
+         highlighting: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
+        (self.name, self.columns, self.usual, self.then, self.layout, self.keep) = (name, columns, usual, then, layout, keep)
+        (self.canHideUnnamed, self.isMarking, self.highlighting) = (canHideUnnamed, isMarking, highlighting)
+        places = Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1.id, $0) })
+        if let sort = layout.sort, places[sort.column] == nil { self.layout.sort = nil }
+    }
+
+    deinit { for wait in waits.values { wait.cancel() } }
+
+    var shownColumns: [PlainListColumn] { layout.columns(of: columns) }
+    /// The one that the rows stand in now.
+    var sort: Sort? { layout.sort ?? usual }
+    var isFiltered: Bool { !filter.allSatisfy(\.isWhitespace) }
+    var count: String? { isFiltered ? "\(counts.fits.formatted()) of \(counts.whole.formatted())" : nil }
+    var hidesUnnamed: Bool { canHideUnnamed && !layout.showsUnnamed }
+
+    // MARK: readings
+
+    /// For the next reading; its `made` runs beside the main thread, and `take` shows it.
+    func past() -> PlainListPast {
+        round += 1
+        return PlainListPast(how: how, places: places, isMarking: isMarking, rows: rows, visible: visible, marks: marks, time: time, round: round, era: era, edition: edition)
+    }
+
+    /// What happened meanwhile wins: another order, a filter, marks whose second is over, a gap.
+    func take(_ made: PlainListMade) {
+        let isOneEra = made.from.era == era
+        (rows, time, marks) = (made.rows, made.time, isOneEra ? made.marks : PlainListMarks())
+        if !selection.isEmpty { selection.formIntersection(made.ids) }
+        let count = marks.count
+        marks.expire(through: expired)
+        if isOneEra, marks.count == count, made.from.how == how {
+            if !made.isSame || made.from.edition != edition { show(visible: made.visible) }
+            if counts != made.counts { counts = made.counts }
+        } else {
+            arrange()
+        }
+        if count > 0, marks.has(round: made.from.round) { wait(made.from.round) }
+    }
+
+    func show(_ new: [PlainListRow], at now: Double = 0, longest: Double = .infinity, off: Set<ProcessRowKind> = []) {
+        take(past().made(new, at: now, longest: longest, off: off))
+    }
+
+    /// The list is not looked at for a while: the marks go now, and the next reading makes none.
+    func rest() {
+        era += 1
+        time = nil
+        for wait in waits.values { wait.cancel() }
+        waits = [:]
+        guard marks.count > 0 else { return }
+        marks = PlainListMarks()
+        unmark()
+    }
+
+    /// There are no rows to show.
+    func empty() {
+        rest()
+        (rows, selection) = ([], [])
+        arrange()
+    }
+
+    private func wait(_ round: Int) {
+        let highlighting = highlighting
+        waits[round] = Task { [weak self] in
+            do { try await highlighting(ProcessInspectorModel.markTime) } catch { return }
+            if !Task.isCancelled { self?.expire(round) }
+        }
+    }
+
+    private func expire(_ round: Int) {
+        waits[round] = nil
+        expired = max(expired, round)
+        let count = marks.count
+        marks.expire(through: expired)
+        if marks.count != count { unmark() }
+    }
+
+    /// Takes away the marks that are no longer in `marks`; the order of the others stays.
+    private func unmark() {
+        var gone: [String] = []
+        show(visible: visible.compactMap { row in
+            guard let was = row.mark else { return row }
+            let now = marks.put(on: row)
+            guard was == .ended, now.mark == nil else { return now }
+            gone.append(row.id)
+            return nil
+        })
+        if !selection.isEmpty { selection.subtract(gone) }
+    }
+
+    private func show(visible new: [PlainListRow]) {
+        edition += 1
+        visible = new
+    }
+
+    /// Escape. false: there was nothing to empty.
+    func clearFilter() -> Bool {
+        guard !filter.isEmpty else { return false }
+        filter = ""
+        return true
+    }
+
+    private var how: PlainListPast.How {
+        PlainListPast.How(wanted: filter.split(whereSeparator: \.isWhitespace).map { RowMatcher.Form.folded.of(String($0)) }, hidesUnnamed: hidesUnnamed,
+                          sorts: [then, usual, layout.sort].compactMap { $0 })
+    }
+
+    private func arrange() {
+        let (all, new) = PlainListPast.arranged(rows, marks, how, places)
+        show(visible: all)
+        if new != counts { counts = new }
     }
 
     // MARK: the person's choices
@@ -164,6 +361,12 @@ final class PlainList: ObservableObject {
     func set(sort: Sort?) {
         guard sort != layout.sort else { return }
         change { $0.sort = sort }
+        arrange()
+    }
+
+    func turnUnnamed() {
+        guard canHideUnnamed else { return }
+        change { $0.showsUnnamed.toggle() }
         arrange()
     }
 
@@ -207,10 +410,19 @@ struct PlainListView: View {
     /// In place of rows.
     let instead: String?
     let status: String
+    /// Its tooltip.
+    var statusHint = ""
+    @State private var place = ProcessMenuPlace()
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: sz(8)) {
+                if list.canHideUnnamed {
+                    ProcessButton(title: "Options") { if let view = place.view { Self.options(list).popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY), in: view) } }
+                        .background(ProcessMenuAnchor(place: place))
+                        .help("What this list leaves out")
+                        .accessibilityLabel("Options of this list")
+                }
                 field
                 if let count = list.count {
                     Text(count).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize()
@@ -226,15 +438,30 @@ struct PlainListView: View {
                     }
                 }
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
-            Text(status).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
+            Text(status + (left.isEmpty || status.isEmpty ? "" : ". " + left)).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).lineLimit(1)
                 .padding(.horizontal, sz(8)).frame(maxWidth: .infinity, minHeight: sz(20), alignment: .leading)
+                .help(statusHint)
                 .background(Neon.card)
                 .overlay(alignment: .top) { Rectangle().fill(Neon.stroke).frame(height: 1) }
         }
     }
 
+    /// #3130: how many the list hides by itself.
+    private var left: String { list.counts.unnamed == 0 ? "" : "\(list.counts.unnamed.formatted()) without a name \(list.counts.unnamed == 1 ? "is" : "are") hidden" }
+
     private var hidden: String? {
-        list.isFiltered && list.visible.isEmpty && !list.rows.isEmpty ? "Nothing fits this filter. Press Escape to see all \(list.rows.count.formatted())." : nil
+        guard list.visible.isEmpty else { return nil }
+        if list.isFiltered, list.counts.whole > 0 { return "Nothing fits this filter. Press Escape to see all \(list.counts.whole.formatted())." }
+        return left.isEmpty ? nil : "\(left). Options over the list shows \(list.counts.unnamed == 1 ? "it" : "them")."
+    }
+
+    static func options(_ list: PlainList) -> NSMenu {
+        let menu = NSMenu(), item = ProcessMenuItem(title: "Hide Those Without a Name") { [weak list] in list?.turnUnnamed() }
+        menu.autoenablesItems = false
+        item.state = list.hidesUnnamed ? .on : .off
+        item.toolTip = "Most of them are pipes and queues inside the program."
+        menu.addItem(item)
+        return menu
     }
 
     private var field: some View {
@@ -313,6 +540,9 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.onCopy = { [weak self] in self?.copySelected() }
         table.onFind = { [weak list] in list?.focusField?() }
         table.onMenu = { [weak self] in self?.menu(row: $0, column: $1) }
+        table.onOpen = { [weak self] in self?.open(row: $0) ?? false }
+        table.target = self
+        table.doubleAction = #selector(openClicked)
         list.focusTable = { [weak table] in table.map { _ = $0.window?.makeFirstResponder($0) } }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -332,7 +562,14 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         arrangeColumns()
         let count = shown.count
         shown = list.visible
-        if shown.count != count { table.noteNumberOfRowsChanged() }
+        // Not noteNumberOfRowsChanged: rows that come by it are left see-through while the window is not drawn.
+        if count == 0, !shown.isEmpty {
+            table.reloadData()
+        } else if shown.count > count {
+            table.insertRows(at: IndexSet(count..<shown.count), withAnimation: [])
+        } else if shown.count < count {
+            table.removeRows(at: IndexSet(shown.count..<count), withAnimation: [])
+        }
         fill()
         let chosen = list.selection.isEmpty ? IndexSet() : IndexSet(shown.indices.filter { list.selection.contains(shown[$0].id) })
         if chosen != table.selectedRowIndexes { table.selectRowIndexes(chosen, byExtendingSelection: false) }
@@ -343,13 +580,13 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.enumerateAvailableRowViews { view, place in
             guard shown.indices.contains(place) else { return }
             for (n, id) in ids.enumerated() { put(shown[place], id, in: view.view(atColumn: n) as? PlainListCellView) }
-            (view as? ProcessRowView)?.show(shown[place].spoken, look.table, shown[place].kind)
+            (view as? ProcessRowView)?.show(shown[place].saidNow, look.table, shown[place].shownKind)
         }
     }
 
     private func put(_ row: PlainListRow, _ column: String, in cell: PlainListCellView?) {
         guard let cell, let place = list.places[column], row.cells.indices.contains(place) else { return }
-        if cell.show(row.cells[place], look, row.kind) { changedCells += 1 }
+        if cell.show(row.cells[place], look, row.shownKind) { changedCells += 1 }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { shown.count }
@@ -363,7 +600,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = ProcessRowView()
-        if shown.indices.contains(row) { view.show(shown[row].spoken, look.table, shown[row].kind) }
+        if shown.indices.contains(row) { view.show(shown[row].saidNow, look.table, shown[row].shownKind) }
         return view
     }
 
@@ -450,6 +687,15 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     // MARK: menus and copy
 
+    /// #3130. nil: the selected one, by Return. false: this page opens nothing.
+    private func open(row: Int?) -> Bool {
+        let rows = row.map { shown.indices.contains($0) ? [shown[$0]] : [] } ?? selected()
+        guard let opening = list.opening else { return false }
+        if rows.count == 1, let one = rows.first, one.canOpen { opening.run(one) }
+        return true
+    }
+    @objc private func openClicked() { _ = open(row: table.clickedRow) }
+
     private func selected() -> [PlainListRow] { table.selectedRowIndexes.compactMap { shown.indices.contains($0) ? shown[$0] : nil } }
     private func texts(_ row: PlainListRow, _ columns: [PlainListColumn]) -> String {
         columns.compactMap { list.places[$0.id] }.map { row.cells.indices.contains($0) ? row.cells[$0].text : "" }.joined(separator: "\t")
@@ -491,6 +737,15 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         if row >= 0, !table.selectedRowIndexes.contains(row) { table.selectRowIndexes([row], byExtendingSelection: false) }
         let menu = NSMenu(), rows = selected(), columns = list.shownColumns
         menu.autoenablesItems = false
+        if let opening = list.opening {
+            add(opening.title, to: menu, isEnabled: rows.count == 1 && rows.first?.canOpen == true) { rows.first.map(opening.run) }
+            menu.items.last?.toolTip = opening.hint
+        }
+        if list.hasPaths {
+            let paths = rows.compactMap(\.path)
+            add(paths.count > 1 ? "Copy Paths" : "Copy Path", to: menu, isEnabled: !paths.isEmpty) { [weak self] in self?.put(paths) }
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         add("Copy", to: menu, isEnabled: !rows.isEmpty) { [weak self] in self?.copySelected() }
         if columns.indices.contains(column) {
             let column = columns[column]
@@ -521,6 +776,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
 final class PlainListTable: NSTableView {
     var onCopy: (() -> Void)?, onFind: (() -> Void)?
+    /// nil: the selected row. false: the key is for somebody else.
+    var onOpen: ((_ row: Int?) -> Bool)?
     var onMenu: ((_ row: Int, _ column: Int) -> NSMenu?)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -529,6 +786,12 @@ final class PlainListTable: NSTableView {
     }
 
     @objc func copy(_ sender: Any?) { onCopy?() }
+
+    override func keyDown(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 36 || event.keyCode == 76, held.isEmpty, !event.isARepeat, onOpen?(nil) == true { return }
+        super.keyDown(with: event)
+    }
 
     /// Command-F from anywhere in the window, the others while the list has the keys.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -550,7 +813,7 @@ final class PlainListCellView: NSView {
         super.init(frame: .zero)
         identifier = .init(column.id)
         label.alignment = column.isRight ? .right : .left
-        label.lineBreakMode = .byTruncatingTail
+        label.lineBreakMode = column.isCutInMiddle ? .byTruncatingMiddle : .byTruncatingTail
         label.allowsExpansionToolTips = true
         addSubview(label)
     }

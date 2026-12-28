@@ -31,6 +31,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: right-click a program to suspend it and resume it later, or to end, suspend or resume it together
   with every program below it. Before it ends or suspends them, a question names them; one that starts meanwhile is
   named and left alone. (#3093)
+- Process Inspector: the window of one program has a new page, Open Files: its files, folders, sockets and pipes, with
+  path or addresses. Filter it, show a file in Finder, copy its path. New and closed rows light up for a second, on the
+  Threads page too. (#3130)
 
 ## v2.213.0
 

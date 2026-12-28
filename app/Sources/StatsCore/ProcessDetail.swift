@@ -167,6 +167,8 @@ public struct ProcessDetailSource: Sendable {
     public var counts: @Sendable (ProcessIdentity) -> ProcessCounts? = { _ in ProcessCounts() }
     /// #3129
     public var threads: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessThreadReading> = { _ in .given(ProcessThreadReading()) }
+    /// #3130
+    public var files: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -206,6 +208,7 @@ public struct ProcessDetailSource: Sendable {
             return isThere(id, record) ? counts : nil
         }
         source.threads = { id in ask(id, record) { ProcessThreadReading.read(id.pid) } }
+        source.files = { id in ask(id, record) { ProcessFileReading.read(id.pid) } }
         return source
     }
 
