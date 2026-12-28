@@ -1,0 +1,30 @@
+{
+  "entry": 3165,
+  "filter": "ProcessMemoryPlaceTests|ProcessMemoryPlaceListTests",
+  "mutants": [
+    {"name": "m1_a_late_answer_counts_at_a_row_that_moved", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "data?.kind == row.kind, placed[row.id] == .at(row.address) else", "new": "data?.kind == row.kind else",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testNothingPlannedForTheOldAddressCountsAtARowThatMoved", "note": "no process"},
+    {"name": "m2_a_value_is_put_back_where_the_row_no_longer_stands", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "if isThere { standing.append(write) }", "new": "if isThere || !isThere { standing.append(write) }",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testNothingPlannedForTheOldAddressCountsAtARowThatMoved", "note": "a plan only; the row writes nothing"},
+    {"name": "m3_a_child_is_shifted_with_its_parent_and_again", "file": "app/Sources/ProcessMemoryCore/PlaceShift.swift",
+     "old": "let parent = parent(of: id), moving.contains(parent) {", "new": "let parent = parent(of: id), moving.contains(parent), !isChosen {",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testAShiftMovesEachRowOnce", "note": "no process"},
+    {"name": "m4_one_of_two_libraries_of_a_name_is_taken", "file": "app/Sources/ProcessMemoryCore/PlaceLibraries.swift",
+     "old": "        guard found.count == 1 else { throw .severalLibraries }\n        return entries[first].isProgram", "new": "        return entries[first].isProgram",
+     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testWhatIsRefusedWhereAndWhatIsOffered", "note": "no process"},
+    {"name": "m5_a_mark_inside_a_name_ends_it", "file": "app/Sources/ProcessMemoryCore/Place.swift",
+     "old": "            if scalar == \"\\\"\" { result.unicodeScalars.append(scalar) }\n", "new": "",
+     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testEveryPlaceIsTheSameAgainAfterItsTextIsTyped", "note": "no process"},
+    {"name": "m6_the_value_may_run_over_the_last_address", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "address > UInt64.max - UInt64(data.kind.size - 1) {", "new": "address > UInt64.max - 1 {",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testRowsFollowTheirLibrariesAndSayWhyTheyHaveNoAddress", "note": "states only; nothing is read at that address"},
+    {"name": "m7_a_deleted_row_is_written_under_other_libraries", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
+     "old": "? change.libraries == libraries?.number", "new": "? true",
+     "expect": "killed", "filter": "ProcessMemoryPlaceListTests/testAValueIsPutBackWhenTheRowIsBackOrDeleted", "note": "a plan only; the row writes nothing"},
+    {"name": "m8_a_refusal_says_the_name", "file": "app/Sources/ProcessMemoryCore/PlaceReader.swift",
+     "old": "\"\\(reason) at \\(range)\"", "new": "\"\\(reason) at \\(range) \\(suggestion ?? \"\")\"",
+     "expect": "killed", "filter": "ProcessMemoryPlaceTests/testNoReasonCarriesANameAPathOrAnAddress", "note": "made-up name"}
+  ]
+}

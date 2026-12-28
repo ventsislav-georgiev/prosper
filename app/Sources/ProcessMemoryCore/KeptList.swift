@@ -4,6 +4,8 @@ import Foundation
 public enum KeptState: Equatable, Sendable {
     case notRead
     case cannotBeRead
+    /// The row has no address now, so nothing is read or written.
+    case nowhere(PlaceFault)
     /// Exactly as many as the row's kind has.
     case bytes([UInt8])
 }
@@ -27,7 +29,8 @@ public struct KeptReads: Equatable, Sendable {
 
     struct Row: Equatable, Sendable {
         let id: KeptID
-        let data: KeptData
+        let address: UInt64
+        let kind: ValueType
         let piece: Int
     }
 
@@ -62,6 +65,8 @@ public struct KeptPlan: Equatable, Sendable {
     public let missed: [KeptMissed]
     let number: Int
     let acts: Int
+    /// The number of the library list it was made with.
+    let libraries: UInt64?
 }
 
 public enum KeptAnswer: Equatable, Sendable {
@@ -80,14 +85,14 @@ public struct KeptReport: Equatable, Sendable {
     public let missed: [KeptMissed]
 }
 
-/// Said at a row until the next change of its value, a new kind, or the end of the program.
+/// Said at a row until the next change of its value, a new kind or address, or the end of the program.
 public enum KeptNote: Equatable, Sendable {
     case notChanged(KeptMiss)
     case notPutBack(KeptMiss)
 }
 
 public struct KeptAct: Equatable, Sendable {
-    public enum Kind: CaseIterable, Sendable { case add, delete, move, group, order, name, kind, hex, color, value }
+    public enum Kind: CaseIterable, Sendable { case add, delete, move, group, order, name, kind, hex, color, value, place, shift }
 
     public let kind: Kind
     public let rows: Int
@@ -98,7 +103,8 @@ public enum KeptUndo: Equatable, Sendable {
     /// The writes of the undo or redo before are not answered yet.
     case waiting
     case done
-    /// Values: write these and call `finish`.
+    /// Values: write these and call `finish`, also when none of the rows stands where it was written and `writes` is
+    /// empty.
     case write(KeptPlan)
 }
 
@@ -111,6 +117,7 @@ public struct KeptList: Sendable {
         let kind: ValueType
         let old: [UInt8]
         let new: [UInt8]
+        let libraries: UInt64?
     }
 
     private enum Work: Sendable {
@@ -132,6 +139,10 @@ public struct KeptList: Sendable {
     private(set) var tree = KeptTree()
     private var closed: Set<KeptID> = []
     private var states: [KeptID: KeptState] = [:]
+    /// What each row with a value was last worked out to.
+    private var placed: [KeptID: PlaceState] = [:]
+    /// Nil until the caller has handed one in for this program.
+    public private(set) var libraries: PlaceLibraries?
     private var notes: [KeptID: KeptNote] = [:]
     private var undoSteps: [Step] = []
     private var redoSteps: [Step] = []
@@ -157,8 +168,12 @@ public struct KeptList: Sendable {
     public func isOpen(_ id: KeptID) -> Bool { !closed.contains(id) }
     /// Nil for a group.
     public func state(of id: KeptID) -> KeptState? {
-        self[id]?.data == nil ? nil : states[id] ?? .notRead
+        guard let place = placed[id] else { return nil }
+        if case .nowhere(let fault) = place { return .nowhere(fault) }
+        return states[id] ?? .notRead
     }
+    /// Where the row stands now, or why nowhere. Nil for a group.
+    public func address(of id: KeptID) -> PlaceState? { placed[id] }
     public func note(of id: KeptID) -> KeptNote? { notes[id] }
 
     /// The value as the list shows it; nil when there is none, and then `state` says why.
@@ -234,7 +249,7 @@ public struct KeptList: Sendable {
     }
 
     /// Orders the children of every row among themselves. Rows that are equal stay in their order, both ways; rows
-    /// without this column (a group has no address, a value may not be read) come last, both ways.
+    /// without this column (a group has no address, a library may not be loaded, a value may not be read) come last, both ways.
     public mutating func order(by column: KeptColumn, descending: Bool = false, locale: Locale) {
         var changed = 0
         for parent in [nil] + tree.items.keys.map(Optional.some) {
@@ -279,6 +294,47 @@ public struct KeptList: Sendable {
         try change(ids, .hex, valuesOnly: true) { $0.data?.isHex = isHex }
     }
 
+    // MARK: Addresses
+
+    /// Works out all rows against another library list. No act: nothing to undo. A row that stands at another address
+    /// afterwards has forgotten its value.
+    public mutating func setLibraries(_ new: PlaceLibraries) {
+        guard new.number != libraries?.number else { return }
+        libraries = new
+        workOut()
+    }
+
+    /// Reads what was typed as the address of these rows, or of a new row when there are none.
+    public func read(_ text: String, for ids: Set<KeptID> = []) throws(PlaceRefusal) -> PlaceRead {
+        var known: Set<PlaceLibrary> = [], hasParent = false
+        for id in ids {
+            guard let place = self[id]?.data?.place else { continue }
+            if case .library(let library) = place.base { known.insert(library) }
+            if parent(of: id) != nil || place.base == .parent { hasParent = true }
+        }
+        return try PlaceReader(libraries: libraries, known: known, hasParent: hasParent).read(text)
+    }
+
+    /// Groups among the chosen rows stay as they are. A row that still stands at the same address keeps its value.
+    public mutating func setPlace(_ ids: Set<KeptID>, _ place: KeptPlace) throws(KeptRefusal) {
+        try change(ids, .place, valuesOnly: true, onlyGroups: .groupsHaveNoAddress) { $0.data?.place = place }
+    }
+
+    /// One act out of a preview, for the rows of it that can move. Refused when the preview would be another one by now.
+    public mutating func apply(_ shift: KeptShift) throws(KeptRefusal) {
+        guard try self.shift(Set(shift.rows.map(\.id)), by: shift.distance) == shift else { throw .previewOutdated }
+        var count = 0
+        for row in shift.rows where row.outcome == .shifted {
+            guard let place = row.place, var item = tree.items[row.id] else { continue }
+            item.content.data?.place = place
+            tree.set(row.id, item)
+            count += 1
+        }
+        keep(.shift, count)
+    }
+
+    // MARK: New values
+
     /// What to write so that the chosen rows take the typed text; see `KeptValue.change`. Rows below a chosen one are
     /// not meant. With `writes` empty there is nothing to finish.
     public mutating func plan(_ text: String, for ids: Set<KeptID>, locale: Locale) throws(KeptRefusal) -> KeptPlan {
@@ -312,16 +368,16 @@ public struct KeptList: Sendable {
             switch answers[write.row] {
             case .done(let old)?:
                 changed += 1
-                notes[write.row] = nil
-                if let data = self[write.row]?.data, data.place.address == write.address, data.kind == write.kind {
-                    states[write.row] = .bytes(write.bytes)
+                if placed[write.row] == .at(write.address) {
+                    notes[write.row] = nil
+                    if self[write.row]?.data?.kind == write.kind { states[write.row] = .bytes(write.bytes) }
                 }
                 let before = plan.way == .undo ? write.bytes : old
                 let after = plan.way == .undo ? write.seen ?? old : write.bytes
                 // Old bytes of another length can never be put back.
                 if before.count == after.count {
                     changes.append(ValueChange(row: write.row, address: write.address, kind: write.kind,
-                                               old: before, new: after))
+                                               old: before, new: after, libraries: plan.libraries))
                 }
                 continue
             case .refused?: reason = .refused
@@ -329,10 +385,9 @@ public struct KeptList: Sendable {
             case nil: reason = .noAnswer
             }
             missed.append(KeptMissed(row: write.row, reason: reason))
+            if placed[write.row] == .at(write.address) { note(write.row, reason, plan.way) }
         }
-        for miss in missed where self[miss.row]?.isGroup == false {
-            notes[miss.row] = plan.way == .undo ? .notPutBack(miss.reason) : .notChanged(miss.reason)
-        }
+        for miss in plan.missed { note(miss.row, miss.reason, plan.way) }
         if !changes.isEmpty {
             let step = Step(act: KeptAct(kind: .value, rows: changes.count), work: .values(changes))
             switch plan.way {
@@ -349,7 +404,8 @@ public struct KeptList: Sendable {
     public var undoAct: KeptAct? { undoSteps.last?.act }
     public var redoAct: KeptAct? { redoSteps.last?.act }
 
-    /// One act back. A value is written back only where what we wrote still lies; a row where that failed leaves the
+    /// One act back. A value is written back only where what we wrote still lies, and only when the row still stands
+    /// there (a deleted one: when no other library list came since); a row where that failed leaves the
     /// step and says so (`note`), so one such row never blocks the steps before it.
     public mutating func undo() -> KeptUndo {
         guard goingBack == nil else { return .waiting }
@@ -360,7 +416,7 @@ public struct KeptList: Sendable {
             redoSteps.append(step)
             return .done
         case .values(let changes):
-            return goBack(.undo, changes.map {
+            return goBack(.undo, changes, changes.map {
                 KeptWrite(row: $0.row, address: $0.address, kind: $0.kind, bytes: $0.old, seen: $0.new)
             })
         }
@@ -375,30 +431,31 @@ public struct KeptList: Sendable {
             pushBack(step)
             return .done
         case .values(let changes):
-            return goBack(.redo, changes.map {
+            return goBack(.redo, changes, changes.map {
                 KeptWrite(row: $0.row, address: $0.address, kind: $0.kind, bytes: $0.new, seen: $0.old)
             })
         }
     }
 
-    /// The program ended or another is chosen: values, their steps and all open answers are gone. Rows and the other
-    /// steps stay.
+    /// The program ended or another is chosen: values, their steps, all open answers and the library list are gone.
+    /// Rows and the other steps stay. Hand in the libraries of the next program after this.
     public mutating func programEnded() {
         run += 1
         (states, notes, unanswered, goingBack) = ([:], [:], [], nil)
         undoSteps.removeAll(where: \.isValue)
         redoSteps.removeAll(where: \.isValue)
+        libraries = nil
+        workOut()
     }
 
     // MARK: Reading
 
-    /// What to read for these rows of `shown`; numbers outside of it are left out.
+    /// What to read for these rows of `shown`; numbers outside of it and rows without an address are left out.
     public func reads(for range: Range<Int>) -> KeptReads {
         var reads = KeptReads(run: run)
         var known: [UInt64: Int] = [:]
         for row in shown[range.clamped(to: 0..<shown.count)] {
-            guard let data = self[row.id]?.data else { continue }
-            let address = data.place.address
+            guard let data = self[row.id]?.data, case .at(let address)? = placed[row.id] else { continue }
             let index = known[address] ?? reads.pieces.count
             if index == reads.pieces.count {
                 known[address] = index
@@ -406,7 +463,7 @@ public struct KeptList: Sendable {
             } else if reads.pieces[index].size < data.kind.size {
                 reads.pieces[index] = KeptReads.Piece(address: address, size: data.kind.size)
             }
-            reads.rows.append(KeptReads.Row(id: row.id, data: data, piece: index))
+            reads.rows.append(KeptReads.Row(id: row.id, address: address, kind: data.kind, piece: index))
         }
         return reads
     }
@@ -416,8 +473,8 @@ public struct KeptList: Sendable {
     public mutating func take(_ answers: [[UInt8]?], for reads: KeptReads) {
         guard reads.run == run, answers.count == reads.pieces.count else { return }
         for row in reads.rows {
-            guard let data = self[row.id]?.data, data.readsLike(row.data) else { continue }
-            let size = data.kind.size
+            guard self[row.id]?.data?.kind == row.kind, placed[row.id] == .at(row.address) else { continue }
+            let size = row.kind.size
             if let bytes = answers[row.piece], (size...reads.pieces[row.piece].size).contains(bytes.count) {
                 states[row.id] = .bytes(Array(bytes.prefix(size)))
             } else {
@@ -452,11 +509,12 @@ public struct KeptList: Sendable {
     }
 
     private mutating func change(_ ids: Set<KeptID>, _ act: KeptAct.Kind, valuesOnly: Bool = false,
+                                 onlyGroups: KeptRefusal = .groupsOnly,
                                  _ body: (inout KeptContent) -> Void) throws(KeptRefusal) {
         let chosen = tree.chosen(ids)
         guard !chosen.isEmpty else { throw .nothingChosen }
         let meant = valuesOnly ? chosen.filter { self[$0]?.isGroup == false } : chosen
-        guard !meant.isEmpty else { throw .groupsOnly }
+        guard !meant.isEmpty else { throw onlyGroups }
         for id in meant {
             guard var item = tree.items[id] else { continue }
             body(&item.content)
@@ -470,6 +528,7 @@ public struct KeptList: Sendable {
         let changes = tree.takeChanges()
         guard !changes.isEmpty else { return }
         forgetValues(changes)
+        workOut()
         showAgain()
         push(Step(act: KeptAct(kind: act, rows: rows), work: .rows(changes)))
     }
@@ -477,16 +536,43 @@ public struct KeptList: Sendable {
     private mutating func apply(_ changes: KeptTree.Changes, back: Bool) {
         tree.apply(changes, back: back)
         forgetValues(changes)
+        workOut()
         showAgain()
     }
 
-    /// Of rows that went, came, or have another kind or address.
+    /// Of rows that went, came, or have another kind. `workOut` sees to those with another address.
     private mutating func forgetValues(_ changes: KeptTree.Changes) {
         for change in changes.items {
-            if let a = change.before?.content.data, let b = change.after?.content.data, a.readsLike(b) { continue }
+            if let a = change.before?.content.data, let b = change.after?.content.data, a.kind == b.kind { continue }
             states[change.id] = nil
             notes[change.id] = nil
         }
+    }
+
+    /// The address of every row, each once and after the row above it. A row that is at another one now has forgotten
+    /// its value: what is known was read elsewhere.
+    private mutating func workOut() {
+        var now: [KeptID: PlaceState] = [:]
+        now.reserveCapacity(count)
+        var open = Array(tree.top.reversed())
+        while let id = open.popLast() {
+            guard let item = tree.items[id] else { continue }
+            open.append(contentsOf: item.children.reversed())
+            guard let data = item.content.data else { continue }
+            var state = data.place.workedOut(in: libraries, parent: item.parent.flatMap { now[$0] })
+            if case .at(let address) = state, address > UInt64.max - UInt64(data.kind.size - 1) { state = .nowhere(.pastEnd) }
+            now[id] = state
+        }
+        for (id, state) in placed where now[id] != state {
+            states[id] = nil
+            notes[id] = nil
+        }
+        placed = now
+    }
+
+    private mutating func note(_ id: KeptID, _ reason: KeptMiss, _ way: KeptPlan.Way) {
+        guard placed[id] != nil else { return }
+        notes[id] = way == .undo ? .notPutBack(reason) : .notChanged(reason)
     }
 
     private mutating func push(_ step: Step) {
@@ -500,8 +586,16 @@ public struct KeptList: Sendable {
         if undoSteps.count > limits.steps { undoSteps.removeFirst(undoSteps.count - max(0, limits.steps)) }
     }
 
-    private mutating func goBack(_ way: KeptPlan.Way, _ writes: [KeptWrite]) -> KeptUndo {
-        let plan = newPlan(way, writes, [])
+    private mutating func goBack(_ way: KeptPlan.Way, _ changes: [ValueChange], _ writes: [KeptWrite]) -> KeptUndo {
+        var standing: [KeptWrite] = [], missed: [KeptMissed] = []
+        for (change, write) in zip(changes, writes) {
+            let isThere = self[change.row] == nil ? change.libraries == libraries?.number
+                : placed[change.row] == .at(change.address)
+            if isThere { standing.append(write) } else { missed.append(KeptMissed(row: change.row, reason: .moved)) }
+        }
+        let plan = newPlan(way, standing, missed)
+        // Also without writes: `finish` says what was missed and lets the next undo go on.
+        unanswered.insert(plan.number)
         goingBack = plan.number
         return .write(plan)
     }
@@ -509,19 +603,26 @@ public struct KeptList: Sendable {
     private mutating func newPlan(_ way: KeptPlan.Way, _ writes: [KeptWrite], _ missed: [KeptMissed]) -> KeptPlan {
         lastPlan += 1
         if !writes.isEmpty { unanswered.insert(lastPlan) }
-        return KeptPlan(way: way, writes: writes, missed: missed, number: lastPlan, acts: acts)
+        return KeptPlan(way: way, writes: writes, missed: missed, number: lastPlan, acts: acts,
+                        libraries: libraries?.number)
     }
 
     private func write(_ text: String, _ id: KeptID, _ locale: Locale) throws(KeptMiss) -> KeptWrite {
-        guard let data = self[id]?.data else { throw .group }
+        guard let data = self[id]?.data, let place = placed[id] else { throw .group }
+        let address: UInt64
+        switch place {
+        case .at(let at): address = at
+        case .nowhere(let fault): throw .nowhere(fault)
+        }
         var seen: [UInt8]?
         switch states[id] ?? .notRead {
         case .notRead: break
+        case .nowhere(let fault): throw .nowhere(fault)
         case .cannotBeRead: throw .cannotBeRead
         case .bytes(let bytes): seen = bytes
         }
         let bytes = try KeptValue.change(text, own: seen, kind: data.kind, hex: data.isHex, locale: locale)
-        return KeptWrite(row: id, address: data.place.address, kind: data.kind, bytes: bytes, seen: seen)
+        return KeptWrite(row: id, address: address, kind: data.kind, bytes: bytes, seen: seen)
     }
 
     private mutating func showAgain() {
@@ -577,7 +678,9 @@ public struct KeptList: Sendable {
         guard let row = self[id] else { return nil }
         switch column {
         case .name: return row.name.isEmpty ? nil : .text(row.name)
-        case .address: return row.data.map { .whole(Int128($0.place.address)) }
+        case .address:
+            guard case .at(let address)? = placed[id] else { return nil }
+            return .whole(Int128(address))
         case .kind: return row.data.flatMap { ValueType.allCases.firstIndex(of: $0.kind) }.map { .whole(Int128($0)) }
         case .value:
             guard let data = row.data, case .bytes(let bytes)? = states[id] else { return nil }

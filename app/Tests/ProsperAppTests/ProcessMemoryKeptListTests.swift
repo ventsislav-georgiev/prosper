@@ -471,7 +471,7 @@ final class ProcessMemoryKeptListTests: XCTestCase {
             for text in texts { XCTAssertTrue(text.hasSuffix(".") && text.count < 90, text) }
         }
         XCTAssertEqual(Set(ValueType.allCases.map(KeptWords.kind)).count, 10)
-        XCTAssertEqual(Set(KeptAct.Kind.allCases.map { KeptWords.act(KeptAct(kind: $0, rows: 2), locale: english) }).count, 10)
+        XCTAssertEqual(Set(KeptAct.Kind.allCases.map { KeptWords.act(KeptAct(kind: $0, rows: 2), locale: english) }).count, 12)
         XCTAssertTrue(KeptWords.changeHint.contains("+-5"))
     }
 
@@ -481,8 +481,8 @@ final class ProcessMemoryKeptListTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/ProcessMemoryCore", isDirectory: true)
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix("Kept") }
-        XCTAssertEqual(files.count, 4)
+            .filter { $0.lastPathComponent.hasPrefix("Kept") || $0.lastPathComponent.hasPrefix("Place") }
+        XCTAssertEqual(files.count, 9)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             XCTAssertEqual(ImportScan.modules(in: text), ["Foundation"], file.lastPathComponent)

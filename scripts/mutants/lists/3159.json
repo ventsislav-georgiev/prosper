@@ -9,7 +9,7 @@
      "old": "bytes: $0.old, seen: $0.new)", "new": "bytes: $0.old, seen: nil)",
      "expect": "killed", "filter": "ProcessMemoryKeptListTests/testUndoPutsBackEachRowsOwnBytesWhereOursStillLie", "note": "the memory is a dictionary of the row"},
     {"name": "m3_a_late_answer_counts_for_another_kind", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
-     "old": "guard let data = self[row.id]?.data, data.readsLike(row.data) else { continue }", "new": "guard let data = self[row.id]?.data else { continue }",
+     "old": "guard self[row.id]?.data?.kind == row.kind, placed[row.id] == .at(row.address) else { continue }", "new": "guard placed[row.id] == .at(row.address) else { continue }",
      "expect": "killed", "filter": "ProcessMemoryKeptListTests/testReadsAskOncePerAddressForShownRowsOnly", "note": "no process"},
     {"name": "m4_an_answer_of_the_ended_program_counts", "file": "app/Sources/ProcessMemoryCore/KeptList.swift",
      "old": "guard reads.run == run, answers.count", "new": "guard answers.count",

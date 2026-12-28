@@ -5,17 +5,6 @@ public struct KeptID: Hashable, Sendable {
     let number: UInt64
 }
 
-/// Where a row's value lies. Library plus offset and pointer paths become further cases.
-public enum KeptPlace: Hashable, Sendable {
-    case address(UInt64)
-
-    public var address: UInt64 {
-        switch self {
-        case .address(let address): address
-        }
-    }
-}
-
 /// What a row with a value has and a group has not.
 public struct KeptData: Equatable, Sendable {
     public var place: KeptPlace
@@ -27,9 +16,6 @@ public struct KeptData: Equatable, Sendable {
         self.kind = kind
         self.isHex = isHex
     }
-
-    /// Whether bytes read for one are bytes of the other.
-    func readsLike(_ other: KeptData) -> Bool { place == other.place && kind == other.kind }
 }
 
 public enum KeptColor: String, CaseIterable, Sendable {
@@ -81,6 +67,9 @@ public enum KeptRefusal: Error, Equatable, Sendable {
     case tooDeep(limit: Int)
     /// Only groups were chosen, for something only a value has.
     case groupsOnly
+    case groupsHaveNoAddress
+    /// The rows are not as they were when the preview of a shift was made.
+    case previewOutdated
 }
 
 /// The rows and who lies below whom. Keeps what each changed row was before, so any act can be taken back.

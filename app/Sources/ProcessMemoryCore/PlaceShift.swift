@@ -1,0 +1,69 @@
+import Foundation
+
+/// Many rows moved by one distance, before it is done: what each chosen row's address says now and would say then.
+public struct KeptShift: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case shifted
+        /// Counts from the row above it, and that one moves: moved once, its own text stays.
+        case withParent
+        /// It would leave the address space.
+        case refused
+        case group
+    }
+
+    public struct Row: Equatable, Sendable {
+        public let id: KeptID
+        /// Both empty for a group.
+        public let old: String
+        public let new: String
+        public let outcome: Outcome
+        let place: KeptPlace?
+    }
+
+    public let distance: PlaceDistance
+    /// The chosen rows in the order shown, each once.
+    public let rows: [Row]
+    /// Rows that were not chosen and move too, since they count from one that does.
+    public let along: Int
+}
+
+extension KeptList {
+    /// The preview. Nothing changes until it is handed to `apply`.
+    public func shift(_ ids: Set<KeptID>, by distance: PlaceDistance) throws(KeptRefusal) -> KeptShift {
+        let chosen = tree.chosen(ids)
+        guard !chosen.isEmpty else { throw .nothingChosen }
+        guard chosen.contains(where: { self[$0]?.isGroup == false }) else { throw .groupsHaveNoAddress }
+        var rows: [KeptShift.Row] = [], moving: Set<KeptID> = [], along = 0
+        for id in tree.withAllBelow(tree.top) {
+            let isChosen = ids.contains(id)
+            guard let data = self[id]?.data else {
+                if isChosen { rows.append(KeptShift.Row(id: id, old: "", new: "", outcome: .group, place: nil)) }
+                continue
+            }
+            let old = PlaceText.whole(data.place)
+            if data.place.base == .parent, let parent = parent(of: id), moving.contains(parent) {
+                moving.insert(id)
+                if isChosen {
+                    rows.append(KeptShift.Row(id: id, old: old, new: old, outcome: .withParent, place: data.place))
+                } else {
+                    along += 1
+                }
+            } else if isChosen {
+                let place = shifted(id, data, by: distance)
+                if place != nil { moving.insert(id) }
+                rows.append(KeptShift.Row(id: id, old: old, new: place.map(PlaceText.whole) ?? old,
+                                          outcome: place == nil ? .refused : .shifted, place: place ?? data.place))
+            }
+        }
+        return KeptShift(distance: distance, rows: rows, along: along)
+    }
+
+    /// Nil when the text, or the value where it stands now, would leave the address space.
+    private func shifted(_ id: KeptID, _ data: KeptData, by distance: PlaceDistance) -> KeptPlace? {
+        if case .at(let address)? = self.address(of: id) {
+            let first = Int128(address) + distance.value
+            guard UInt64(exactly: first) != nil, UInt64(exactly: first + Int128(data.kind.size - 1)) != nil else { return nil }
+        }
+        return data.place.shifted(by: distance)
+    }
+}

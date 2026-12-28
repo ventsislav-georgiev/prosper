@@ -18,6 +18,7 @@ public enum KeptWords {
         switch state {
         case .notRead: "Not read yet."
         case .cannotBeRead: "Cannot be read."
+        case .nowhere(let fault): PlaceWords.fault(fault)
         case .bytes: nil
         }
     }
@@ -30,6 +31,8 @@ public enum KeptWords {
         case .tooManyRows(let limit): "The list can hold \(number(limit, locale)) rows at most."
         case .tooDeep(let limit): "Rows can be nested \(number(limit, locale)) deep at most."
         case .groupsOnly: "A group has no value of its own."
+        case .groupsHaveNoAddress: "A group has no address."
+        case .previewOutdated: "The rows have changed since. Look at the preview again."
         }
     }
 
@@ -42,6 +45,8 @@ public enum KeptWords {
         case .notRead: "The value has not been read yet, so there is nothing to calculate with."
         case .cannotBeRead: "The value cannot be read."
         case .group: "A group has no value of its own."
+        case .nowhere(let fault): PlaceWords.fault(fault)
+        case .moved: "The row is at another address now."
         case .sameBytes: "Another selected row already changes the same place in memory."
         case .refused: "The program did not take the value."
         case .otherValueThere: "The value has changed in the meantime, so it was left alone."
@@ -98,6 +103,8 @@ public enum KeptWords {
         case .hex: "Change Hex of \(rows)"
         case .color: "Change Color of \(rows)"
         case .value: "Change Value of \(rows)"
+        case .place: "Change Address of \(rows)"
+        case .shift: "Shift \(rows)"
         }
     }
 

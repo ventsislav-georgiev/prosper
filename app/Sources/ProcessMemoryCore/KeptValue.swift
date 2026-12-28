@@ -13,6 +13,10 @@ public enum KeptMiss: Error, Equatable, Sendable {
     case notRead
     case cannotBeRead
     case group
+    /// The row has no address now.
+    case nowhere(PlaceFault)
+    /// The row stands at another address than the one that was written.
+    case moved
     /// A chosen row above covers one of the same bytes: they are written once.
     case sameBytes
     /// The caller's answers after a write.
