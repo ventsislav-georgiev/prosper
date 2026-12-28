@@ -132,6 +132,8 @@ extension ProcessActions {
 
     func lower(_ asked: EndQuestion, to nice: Int32) {
         var refused: [EndNote] = [], done = 0
+        let ids = Set(asked.targets.map(\.id))
+        notes.removeAll { ids.contains($0.id) }
         for target in asked.targets {
             if let why = signals.setNice(nice, target.id.pid, target.id.startedMicroseconds ?? 0) { refused.append(.refused(target, why)) } else { done += 1 }
         }
@@ -167,6 +169,7 @@ extension ProcessActions {
         guard question == nil, !isStopped else { return }
         let rows = changeable(ids), on = rows.contains { !$0.isOn }, action = ProcessAction.background(on)
         var refused: [EndNote] = [], done = 0
+        notes.removeAll { ids.contains($0.id) }
         // Also those that were refused; one that has ended is left out, as it has no row of its own any more.
         for row in known(ids) where row.state != .zombie && signals.isInBackground(row.id.pid) == !on {
             let target = EndTarget(id: row.id, name: row.shownName)

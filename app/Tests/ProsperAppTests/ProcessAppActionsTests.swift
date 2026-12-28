@@ -356,14 +356,23 @@ final class ProcessAppActionsTests: XCTestCase {
         r.fake.stuck = [500]
         choose("Background", r, ids(500))
         XCTAssertEqual(r.notes, ["tool (500) was left alone: macOS did not change it"])
-        r.actions.clearNotes()
+        r.fake.stuck = []
+        choose("Background", r, ids(500))
+        XCTAssertEqual(r.notes, [], "the line of the first try goes")
+        r.fake.parents = [500: 4242]
+        r.actions.ask(.lower(10), ids(500))
+        XCTAssertEqual(r.notes, ["tool (500) was left alone: Prosper runs it"])
+        r.fake.parents = [:]
+        r.actions.ask(.lower(10), ids(500))
+        r.actions.answer(true)
+        XCTAssertEqual(r.notes, [])
         r.fake.starts[300] = 99
         choose("Background", r, ids(300))
-        XCTAssertEqual(r.fake.sent, ["500 BACK on"])
+        XCTAssertEqual(r.fake.sent, ["500 BACK on", "500 BACK on", "500 NICE 10"])
         XCTAssertEqual(r.notes, ["Browser (300) was left alone: it has ended"])
         r.actions.stop()
         r.actions.toggleBackground(ids(400))
-        XCTAssertEqual(r.fake.sent.count, 1, "the window is closed")
+        XCTAssertEqual(r.fake.sent.count, 3, "the window is closed")
     }
 
     // MARK: Priority
