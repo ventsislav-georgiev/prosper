@@ -314,6 +314,8 @@ final class ProcessLibraryReader {
             isLooking = false
             if isCurrent(visit) { show() }
             check()
+            // #3140: another list came meanwhile, or the page was left and is back: the next reading can be ten looks away.
+            if isRead, reading?.libraries != all || !visit.isOn { look() }
         }
     }
 

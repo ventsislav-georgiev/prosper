@@ -45,6 +45,10 @@ public struct MemoryRegion: Sendable, Equatable {
     public var tag: UInt32 = 0
     /// Pages. A walk of files alone is not told: 0.
     public var resident: UInt32 = 0, dirtied: UInt32 = 0, swapped: UInt32 = 0
+    /// #3140: pages in memory that were copied for this program when it wrote to them.
+    public var copied: UInt32 = 0
+    /// #3140: nobody else has what is behind it.
+    public var isAlone = false
     /// Where in the file (or in the object) it begins.
     public var offset: UInt64
     public var file: File?
@@ -59,6 +63,7 @@ public struct MemoryRegion: Sendable, Equatable {
         self.init(address: own.pri_address, size: own.pri_size, protection: own.pri_protection, mostProtection: own.pri_max_protection, offset: own.pri_offset)
         (share, tag) = (Share(own.pri_share_mode), own.pri_user_tag)
         (resident, dirtied, swapped) = (own.pri_pages_resident, own.pri_pages_dirtied, own.pri_pages_swapped_out)
+        (copied, isAlone) = (own.pri_pages_shared_now_private, own.pri_ref_count == 1)
         let (path, isWhole) = withUnsafeBytes(of: info.prp_vip.vip_path) { ProcessOpenFile.text($0) }
         guard !path.isEmpty || found.vst_ino != 0 else { return }
         file = File(path: path, isPath: isWhole, disk: found.vst_dev, object: found.vst_ino, size: found.vst_size,

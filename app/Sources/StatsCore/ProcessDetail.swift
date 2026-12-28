@@ -175,6 +175,8 @@ public struct ProcessDetailSource: Sendable {
     /// #3131: `isWanted`: asked between two calls. The files themselves are looked into apart from it.
     public var libraries: @Sendable (ProcessIdentity, _ isWanted: () -> Bool) -> ProcessDetailAnswer<ProcessLibraryReading> = { _, _ in .given(ProcessLibraryReading()) }
     public var libraryFiles = ProcessLibraryFiles()
+    /// #3140: every region, read when it is asked for and not again and again.
+    public var memory: @Sendable (ProcessIdentity, _ isWanted: () -> Bool) -> ProcessDetailAnswer<MemoryMapReading> = { _, _ in .given(MemoryMapReading()) }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -220,6 +222,7 @@ public struct ProcessDetailSource: Sendable {
         source.libraries = { id, isWanted in
             ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: true, isWanted: isWanted).map { ProcessLibraryReading($0, program: ProcessSource.livePath(id.pid)) } }
         }
+        source.memory = { id, isWanted in ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: false, isWanted: isWanted) } }
         source.libraryFiles = .live { calls.bundle(around: $0) }
         return source
     }

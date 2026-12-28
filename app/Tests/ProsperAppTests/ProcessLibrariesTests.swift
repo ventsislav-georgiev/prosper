@@ -478,6 +478,23 @@ final class ProcessLibrariesPageTests: XCTestCase {
         await eventually("Command-R") { s.regions.reads > second && model.libraryReader.isIdle }
     }
 
+    /// #3140
+    func testAListThatCameDuringALookIsLookedAtAtOnce() async throws {
+        let s = stage([]), c = library("/opt/example/libc.dylib", 4)
+        s.regions.answer = .given(ProcessLibraryReading([own, b], cost: 0.03))
+        s.disk.held = ["read /opt/example/libb.dylib"]
+        XCTAssertTrue(s.r.windows.open(s.r.row) == nil)
+        let model = try XCTUnwrap(s.r.windows.model(s.r.row.id))
+        await eventually("it looks") { s.disk.count("read /opt/example/libb") == 1 && s.r.fake.waits >= 1 }
+        s.regions.answer = .given(ProcessLibraryReading([own, b, c], time: 1, cost: 0.03))
+        model.refreshNow()
+        await eventually("another list") { self.seen(model).count == 3 }
+        let reads = s.regions.reads
+        s.disk.held = []
+        await eventually("its new file too") { self.cell(model, "libc.dylib", .version) == "1.2" }
+        XCTAssertEqual(s.regions.reads, reads, "without another reading")
+    }
+
     func testRefusedNoneAndEnded() async throws {
         let s = stage([]), (model, _) = try await Files.opened(s.r)
         XCTAssertEqual([model.live.libraries.instead, model.live.libraries.status], ["There are no libraries to display.", ""])

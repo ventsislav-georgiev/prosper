@@ -1,0 +1,62 @@
+{
+ "entry": 3140,
+ "filter": "MemoryMapRegionTests|ProcessMemoryMapPageTests|ProcessLibrariesPageTests",
+ "mutants": [
+  {
+   "name": "copied-pages-are-shared",
+   "file": "app/Sources/StatsCore/MemoryRegionKind.swift",
+   "old": "isAlone ? resident : min(copied, resident)",
+   "new": "0",
+   "filter": "MemoryMapRegionTests/testPagesPrivateAndShared",
+   "expect": "killed"
+  },
+  {
+   "name": "a-guard-page-is-reserved",
+   "file": "app/Sources/StatsCore/MemoryRegionKind.swift",
+   "old": "(tag == 30 || isOfMalloc) && mostProtection & 7 != 0 ? .guardPage : .reserved",
+   "new": "false ? .guardPage : .reserved",
+   "filter": "MemoryMapRegionTests/testKindsAndUses",
+   "expect": "killed"
+  },
+  {
+   "name": "reads-with-each-look",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryPage.swift",
+   "old": "guard isDue, !isAsking, isLive(), isOnPage() else { return }",
+   "new": "guard !isAsking, isLive(), isOnPage() else { return }",
+   "filter": "ProcessMemoryMapPageTests/testItReadsOnceAndWhenAsked",
+   "expect": "killed"
+  },
+  {
+   "name": "pressed-again-reads-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessMemoryPage.swift",
+   "old": "guard visit.isOn, isLive(), isOnPage() else { return ask() }",
+   "new": "",
+   "filter": "ProcessMemoryMapPageTests/testLeftCoveredOrClosedDuringTheWalk",
+   "expect": "killed"
+  },
+  {
+   "name": "an-older-order-comes-last",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "let isOld = isArrangeWanted || self.edition != edition",
+   "new": "let isOld = false",
+   "filter": "ProcessMemoryMapPageTests/testManyRowsDoNotHoldTheMainThread",
+   "expect": "killed"
+  },
+  {
+   "name": "an-address-inside-a-region-is-not-found",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "if let span = row.span, let address = one.address, span.contains(address) { return true }",
+   "new": "",
+   "filter": "ProcessMemoryMapPageTests/testTheFilterFindsAnAddress",
+   "expect": "killed"
+  },
+  {
+   "name": "new-files-wait-for-the-next-reading",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
+   "old": "if isRead, reading?.libraries != all || !visit.isOn { look() }",
+   "new": "",
+   "filter": "ProcessLibrariesPageTests/testAListThatCameDuringALookIsLookedAtAtOnce",
+   "expect": "killed"
+  }
+ ]
+}

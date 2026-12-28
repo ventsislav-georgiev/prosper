@@ -363,7 +363,7 @@ final class ProcessFilesPageTests: XCTestCase {
         r.files.answer = .given(ProcessFileReading(files))
         XCTAssertTrue(r.windows.open(r.row) == nil)
         let model = try XCTUnwrap(r.windows.model(r.row.id)), window = try XCTUnwrap(r.windows.window(r.row.id))
-        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle }
+        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle && model.memoryReader.isIdle }
         return (model, window)
     }
     /// The window's next reading.
@@ -374,7 +374,7 @@ final class ProcessFilesPageTests: XCTestCase {
     static func next(_ r: Rig, _ model: ProcessDetailModel) async {
         let waits = r.fake.waits
         r.fake.go()
-        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle }
+        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections && model.libraryReader.isIdle && model.memoryReader.isIdle }
     }
     private func cover(_ r: Rig, _ window: NSWindow, _ isCovered: Bool) {
         r.covered = isCovered

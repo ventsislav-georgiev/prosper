@@ -57,6 +57,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
     var canOpen = false
+    /// #3140: the addresses it stands for: a whole one in the filter finds it.
+    var span: Range<UInt64>?
     var shownKind: ProcessRowKind? { mark ?? kind }
     var saidNow: String { mark.map { "\(spoken), \($0.word)" } ?? spoken }
 
@@ -176,9 +178,22 @@ struct PlainListPast: Sendable {
         return PlainListMade(rows: new, ids: Set(new.map(\.id)), visible: all, counts: counts, marks: marks, time: now, isSame: all == visible, from: self)
     }
 
+    /// #3140: "0x104df1234"; without 0x from 8 digits, so that a size or a year is none. nil: no address, or too long for one.
+    static func address(_ word: String) -> UInt64? {
+        let hasMark = word.lowercased().hasPrefix("0x"), digits = hasMark ? word.dropFirst(2) : word[...]
+        guard digits.count >= (hasMark ? 1 : 8), digits.allSatisfy(\.isHexDigit) else { return nil }
+        return UInt64(digits, radix: 16)
+    }
+
     static func arranged(_ rows: [PlainListRow], _ marks: PlainListMarks, _ how: How, _ places: [String: Int]) -> ([PlainListRow], PlainListCounts) {
         func fit(_ rows: [PlainListRow]) -> [PlainListRow] {
-            how.wanted.isEmpty ? rows : rows.filter { row in how.wanted.allSatisfy { row.words.range(of: $0, options: .literal) != nil } }
+            let wanted = how.wanted.map { (text: $0, address: PlainListPast.address($0)) }
+            return wanted.isEmpty ? rows : rows.filter { row in
+                wanted.allSatisfy { one in
+                    if let span = row.span, let address = one.address, span.contains(address) { return true }
+                    return row.words.range(of: one.text, options: .literal) != nil
+                }
+            }
         }
         func named(_ rows: [PlainListRow]) -> [PlainListRow] {
             how.hidesUnnamed || !how.hides.isEmpty ? rows.filter { !(how.hidesUnnamed && $0.isUnnamed) && !($0.option.map(how.hides.contains) ?? false) } : rows
@@ -234,7 +249,7 @@ final class PlainList: ObservableObject {
     /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
     var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
     /// What else the menu copies, a line for each chosen row that has it.
-    var copying: (one: String, many: String, text: (PlainListRow) -> String?)?
+    var copying: [(one: String, many: String, text: (PlainListRow) -> String?)] = []
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -252,6 +267,10 @@ final class PlainList: ObservableObject {
     /// `era` goes up at a gap, `edition` when other rows are shown.
     private var round = 0, expired = 0, era = 0, edition = 0
     private var waits: [Int: Task<Void, Never>] = [:]
+    /// #3140: above this many rows a filter, an order and an option are worked out beside the main thread, one at a time.
+    static let mostAtOnce = 2_000
+    private(set) var isArranging = false
+    private var isArrangeWanted = false
 
     init(name: String, columns: [PlainListColumn], usual: Sort? = nil, then: Sort? = nil, canHideUnnamed: Bool = false, isMarking: Bool = false,
          options: [PlainListOption] = [], layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in },
@@ -284,7 +303,8 @@ final class PlainList: ObservableObject {
     func take(_ made: PlainListMade) {
         let isOneEra = made.from.era == era
         (rows, time, marks) = (made.rows, made.time, isOneEra ? made.marks : PlainListMarks())
-        if !selection.isEmpty { selection.formIntersection(made.ids) }
+        if !selection.isEmpty { selection = selection.filter(made.ids.contains) }
+        if isArranging { isArrangeWanted = true }           // it works on the rows before these
         let count = marks.count
         marks.expire(through: expired)
         if isOneEra, marks.count == count, made.from.how == how {
@@ -365,9 +385,24 @@ final class PlainList: ObservableObject {
     }
 
     private func arrange() {
-        let (all, new) = PlainListPast.arranged(rows, marks, how, places)
-        show(visible: all)
-        if new != counts { counts = new }
+        // One that is under way sees the new `edition`, and is done again.
+        guard rows.count > Self.mostAtOnce else { return put(PlainListPast.arranged(rows, marks, how, places)) }
+        guard !isArranging else { return isArrangeWanted = true }
+        isArranging = true
+        let rows = rows, marks = marks, how = how, places = places, edition = edition
+        Task { [weak self] in
+            let new = await ProcessDetailWork.kernel { PlainListPast.arranged(rows, marks, how, places) }
+            guard let self else { return }
+            isArranging = false
+            let isOld = isArrangeWanted || self.edition != edition
+            isArrangeWanted = false
+            if isOld { arrange() } else { put(new) }
+        }
+    }
+
+    private func put(_ new: (rows: [PlainListRow], counts: PlainListCounts)) {
+        show(visible: new.rows)
+        if new.counts != counts { counts = new.counts }
     }
 
     // MARK: the person's choices
@@ -434,6 +469,12 @@ final class PlainList: ObservableObject {
 
 // MARK: - The view
 
+/// #3140: the button beside Options.
+struct PlainListRefresh {
+    static let reading = "Reading\u{2026}"
+    let isReading: Bool, isOn: Bool, hint: String, run: () -> Void
+}
+
 /// The filter, the list, and a line under it.
 struct PlainListView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -443,6 +484,8 @@ struct PlainListView: View {
     let status: String
     /// Its tooltip.
     var statusHint = ""
+    /// #3140: for a list that is read only when it is asked for.
+    var refresh: PlainListRefresh?
     @State private var place = ProcessMenuPlace()
 
     var body: some View {
@@ -453,6 +496,14 @@ struct PlainListView: View {
                         .background(ProcessMenuAnchor(place: place))
                         .help(list.canHideUnnamed ? "What this list leaves out" : "What this list leaves out, and what stands out in it")
                         .accessibilityLabel("Options of this list")
+                }
+                if let refresh {
+                    // As wide as the longer of its two words.
+                    ZStack(alignment: .leading) {
+                        ProcessButton(title: PlainListRefresh.reading) {}.hidden()
+                        ProcessButton(title: refresh.isReading ? PlainListRefresh.reading : "Refresh", isOn: refresh.isOn, action: refresh.run)
+                    }
+                    .help(refresh.hint)
                 }
                 field
                 if let count = list.count {
@@ -601,7 +652,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         let count = shown.count
         shown = list.visible
         // Not noteNumberOfRowsChanged: rows that come by it are left see-through while the window is not drawn.
-        if count == 0, !shown.isEmpty {
+        // #3140: nor thousands one by one.
+        if count == 0 && !shown.isEmpty || abs(shown.count - count) > 1_000 {
             table.reloadData()
         } else if shown.count > count {
             table.insertRows(at: IndexSet(count..<shown.count), withAnimation: [])
@@ -610,7 +662,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             table.removeRows(at: IndexSet(shown.count..<count), withAnimation: [])
         }
         fill()
-        let chosen = list.selection.isEmpty ? IndexSet() : IndexSet(shown.indices.filter { list.selection.contains(shown[$0].id) })
+        var chosen = IndexSet(), left = list.selection.count
+        for place in shown.indices {
+            if left == 0 { break }
+            if list.selection.contains(shown[place].id) { chosen.insert(place); left -= 1 }
+        }
         if chosen != table.selectedRowIndexes { table.selectRowIndexes(chosen, byExtendingSelection: false) }
     }
 
@@ -784,7 +840,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             add(opening.title, to: menu, isEnabled: rows.count == 1 && rows.first?.canOpen == true) { rows.first.map(opening.run) }
             menu.items.last?.toolTip = opening.hint
         }
-        if let copying = list.copying {
+        for copying in list.copying {
             let lines = rows.compactMap(copying.text)
             add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines) }
         }

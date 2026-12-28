@@ -14,6 +14,9 @@ final class ProcessDetailLive: ObservableObject {
     @Published var connections = ProcessConnectionsState.late
     /// #3131: its rows are in `ProcessDetailModel.libraries`.
     @Published var libraries = ProcessLibrariesState.late
+    /// #3140: its rows are in `ProcessDetailModel.memory`.
+    @Published var memory = ProcessMemoryState.late
+    @Published var isReadingMemory = false
 }
 
 /// The three graphs of the Performance page.

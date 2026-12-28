@@ -7,7 +7,7 @@ import os
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads, libraries, files, connections
+    case general, statistics, performance, threads, libraries, memory, files, connections
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -19,6 +19,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .performance: "Performance"
         case .threads: "Threads"
         case .libraries: "Libraries"
+        case .memory: "Memory"
         case .files: "Open Files"
         case .connections: "Connections"
         }
@@ -54,7 +55,7 @@ enum ProcessDetailWork {
     /// at most, however often its window is closed and opened: a stuck one holds up no other page and no other program.
     private static let openQueue: OperationQueue = {
         let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 60      // as many as there can be windows, for each of the first three calls
+        queue.maxConcurrentOperationCount = 80      // as many as there can be windows, for each of the first four calls
         queue.qualityOfService = .userInitiated
         return queue
     }()
@@ -65,7 +66,7 @@ enum ProcessDetailWork {
         queue.qualityOfService = .background
         return queue
     }()
-    enum Call: Hashable { case files, regions, libraryFiles, signatures }
+    enum Call: Hashable { case files, regions, libraryFiles, memory, signatures }
     private struct Asked: Hashable { let program: ProcessIdentity, call: Call }
     private static let asked = OSAllocatedUnfairLock<Set<Asked>>(initialState: [])
 
@@ -112,6 +113,9 @@ final class ProcessDetailModel: ObservableObject {
     /// #3131: the list of the Libraries page, and what reads it.
     let libraries: PlainList
     let libraryReader: ProcessLibraryReader
+    /// #3140: the list of the Memory page, and what reads it.
+    let memory: PlainList
+    let memoryReader: ProcessMemoryReader
     private var isRevealing = false
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
@@ -131,6 +135,7 @@ final class ProcessDetailModel: ObservableObject {
             guard isCovered != oldValue else { return }
             if isCovered { list?.rest() }
             if isCovered { libraryReader.rest() }
+            if isCovered { memoryReader.rest() }
             if isCovered { rest() } else { refreshNow() }
         }
     }
@@ -162,7 +167,7 @@ final class ProcessDetailModel: ObservableObject {
         general = ProcessGeneralContent(first, now: now())
         self.page = page
         (self.history, self.layout, self.keepLayout, self.coloursOff) = (history, layout, keepLayout, coloursOff)
-        let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue, third = ProcessPage.connections.rawValue, fourth = ProcessPage.libraries.rawValue
+        let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue, third = ProcessPage.connections.rawValue, fourth = ProcessPage.libraries.rawValue, fifth = ProcessPage.memory.rawValue
         threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, isMarking: true, layout: list(name),
                             keep: { keepList(name, $0) }, highlighting: highlighting)
         files = PlainList(name: "open files", columns: ProcessFileColumn.all, usual: ProcessFileColumn.usual, then: ProcessFileColumn.then, canHideUnnamed: true,
@@ -173,16 +178,23 @@ final class ProcessDetailModel: ObservableObject {
                               options: ProcessLibraryOption.all, layout: list(fourth), keep: { keepList(fourth, $0) }, highlighting: highlighting)
         libraryReader = ProcessLibraryReader(id: row.id, source: source, list: libraries, live: live, off: coloursOff,
                                              longest: { ProcessHistory.longest(interval: interval()) })
+        memory = PlainList(name: fifth, columns: ProcessMemoryColumn.all, usual: ProcessMemoryColumn.usual, options: ProcessMemoryOption.all, layout: list(fifth),
+                           keep: { keepList(fifth, $0) }, highlighting: highlighting)
+        memoryReader = ProcessMemoryReader(id: row.id, read: source.memory, list: memory, live: live)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
-        files.copying = ("Copy Path", "Copy Paths", { $0.path })
-        connections.copying = ("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)
+        files.copying = [("Copy Path", "Copy Paths", { $0.path })]
+        connections.copying = [("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)]
         files.opening = ("Show in Finder", "Selects the file or folder in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         libraries.copying = files.copying
         libraries.opening = ("Show in Finder", "Selects the file in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         libraryReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .libraries } ?? false }
         libraryReader.isLive = { [weak self] in self?.isLive ?? false }
+        memory.copying = [("Copy Address", "Copy Addresses", { $0.id })] + files.copying
+        memory.opening = libraries.opening
+        memoryReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .memory } ?? false }
+        memoryReader.isLive = { [weak self] in self?.isLive ?? false }
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -212,8 +224,9 @@ final class ProcessDetailModel: ObservableObject {
     func stop() {
         isStopped = true
         rest()
-        for list in [threads, files, connections, libraries] { list.rest() }
+        for list in [threads, files, connections, libraries, memory] { list.rest() }
         libraryReader.rest()
+        memoryReader.rest()
         arguments = .hidden
         onTitle = nil
         actions.stop()
@@ -231,6 +244,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Reads this program now, also while the main window reads.
     func refreshNow() {
         libraryReader.isDue = true
+        memoryReader.want()
         run(isAsked: true)
     }
 
@@ -307,7 +321,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads, .libraries, .files, .connections: break
+        case .general, .threads, .libraries, .memory, .files, .connections: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -344,7 +358,9 @@ final class ProcessDetailModel: ObservableObject {
         if live.files == .late { live.files = .not(ProcessGeneralContent.text(.ended)) }
         if live.connections == .late { live.connections = .not(ProcessGeneralContent.text(.ended)) }
         if live.libraries == .late { live.libraries = .not(ProcessGeneralContent.text(.ended)) }
+        if live.memory == .late { live.memory = .not(ProcessGeneralContent.text(.ended)) }
         libraryReader.rest()
+        memoryReader.rest()
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -361,6 +377,7 @@ final class ProcessDetailModel: ObservableObject {
         guard new != page, !isStopped else { return }
         list?.rest()
         libraryReader.rest()
+        memoryReader.rest()
         page = new
         keepPage(new)
         if ended != nil { refreshNumbers() }        // the last values
@@ -377,6 +394,7 @@ final class ProcessDetailModel: ObservableObject {
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
         case .libraries: libraryReader.ask()
+        case .memory: memoryReader.ask()
         case .files: askFiles()
         case .connections: askConnections()
         }
@@ -484,6 +502,7 @@ final class ProcessDetailModel: ObservableObject {
         case .general, .statistics, .performance: nil
         case .threads: threads
         case .libraries: libraries
+        case .memory: memory
         case .files: files
         case .connections: connections
         }
@@ -805,6 +824,7 @@ struct ProcessDetailPage: View {
         case .performance: ProcessPerformancePage(live: model.live)
         case .threads: ProcessThreadsPage(live: model.live, list: model.threads)
         case .libraries: ProcessLibrariesPage(live: model.live, list: model.libraries)
+        case .memory: ProcessMemoryPage(live: model.live, list: model.memory, isOver: model.ended != nil) { [weak model] in model?.memoryReader.refresh() }
         case .files: ProcessFilesPage(live: model.live, list: model.files)
         case .connections: ProcessConnectionsPage(live: model.live, list: model.connections)
         }

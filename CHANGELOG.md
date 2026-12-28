@@ -52,6 +52,9 @@ tag from the now-released section and put it on the new top draft.
   version, signer, type and architecture. (#3131)
 - System Information: the graph of each processor core now shows system and user in two colours, as the large CPU
   graph does. Tab stops once at the cores, and the arrow keys go from core to core. (#3141)
+- Process Inspector: the window of one program has a new page, Memory: the map of its memory, region by region, with
+  address, type, size, protection, use, and how much is in memory, private and shared. Filter it by an address inside a
+  region, show free ranges, or colour private, executable and changed regions. (#3140)
 
 ## v2.213.0
 

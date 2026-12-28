@@ -7,7 +7,10 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     case new, ended, debugged, suspended, background, root, system, job, own
     /// #3131: of a library, never of a program: no switch and no place in the legend.
     case unsigned
+    /// #3140: of a region of memory, as `unsigned`; also in this order.
+    case executable, changed, privatePages
     static let allCases: [ProcessRowKind] = [.new, .ended, .debugged, .suspended, .background, .root, .system, .job, .own]
+    static let ofPages: [ProcessRowKind] = [.unsigned, .executable, .changed, .privatePages]
 
     var name: String {
         switch self {
@@ -21,6 +24,9 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .job: "Launchd job"
         case .own: "Mine"
         case .unsigned: "Unsigned"
+        case .executable: "Executable"
+        case .changed: "Changed"
+        case .privatePages: "Private"
         }
     }
 
@@ -36,6 +42,9 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .job: "Started by launchd and not an app you opened"
         case .own: "Runs as you"
         case .unsigned: "Has no valid signature"
+        case .executable: "The program can run code from it"
+        case .changed: "The program has changed its own copy of it"
+        case .privatePages: "Has pages in memory that no other program uses"
         }
     }
 
@@ -46,6 +55,7 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .job: "launchd job"
         case .own: "yours"
         case .unsigned: "no valid signature"
+        case .privatePages: "private"
         default: rawValue
         }
     }
@@ -63,6 +73,9 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .job: 0xCCFFFF
         case .own: 0xFFFFAA
         case .unsigned: 0xFF8080
+        case .executable: 0xFF1493
+        case .changed: 0x00CCFF
+        case .privatePages: 0xFFF0E0
         }
     }
 
@@ -80,6 +93,9 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         case .job: (0.75, 0.5)
         case .own: (0.7, 0.3)
         case .unsigned: (0.6, 0.6)
+        case .executable: (1, 0.8)
+        case .changed: (1, 0.95)
+        case .privatePages: (0.45, 0.9)
         }
     }
 
@@ -204,7 +220,7 @@ struct ProcessRowPaint {
     @MainActor static func all() -> [ProcessRowKind: ProcessRowPaint] {
         let text = NSColor(Neon.textPrimary), dim = NSColor(Neon.textSecondary), ground = NSColor(Neon.card)
         let isDark = luminance(text) > luminance(ground)
-        return Dictionary(uniqueKeysWithValues: (ProcessRowKind.allCases + [.unsigned]).map { kind in
+        return Dictionary(uniqueKeysWithValues: (ProcessRowKind.allCases + ProcessRowKind.ofPages).map { kind in
             let light = color(kind.rgb), fill = isDark ? darkened(light, kind.dark, under: text) : light
             let shown = contrast(text, fill) >= leastContrast ? text
                 : contrast(.black, fill) >= contrast(.white, fill) ? NSColor.black : NSColor.white
