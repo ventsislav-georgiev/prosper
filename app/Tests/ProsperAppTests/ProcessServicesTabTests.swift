@@ -260,6 +260,14 @@ final class ProcessServicesTabTests: XCTestCase {
             s.list.filter = text
             XCTAssertEqual(s.labels, wanted, text)
         }
+        // Always kept running, and it does not run now: "running" does not find it.
+        s.feed.loaded[.user] = [LaunchLoaded(label: "com.example.sync")]
+        s.live.ask(isFull: true)
+        await eventually("stopped") { s.list.rows.first { $0.cells.first?.text == "com.example.sync" }?.cells[4].text == "Stopped" }
+        s.list.filter = "running"
+        XCTAssertEqual(s.labels, [])
+        s.list.filter = "always"
+        XCTAssertEqual(s.labels, ["com.example.sync"])
         XCTAssertEqual(s.list.count, "1 of 3")
         XCTAssertEqual(s.field?.accessibilityLabel(), "Search services")
         await s.open(.processes)

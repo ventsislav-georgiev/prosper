@@ -271,6 +271,16 @@ final class ProcessHideRulesTests: XCTestCase {
         XCTAssertEqual(s.chosen, [5])
         await s.run(macOS, shows: [1, 2, 3, 4, 5, 6])
         XCTAssertEqual(s.chosen, [5])
+
+        // The rule comes and goes while the search is still there: what it took does not come back with the search's end.
+        s.select([2, 5])
+        await s.type("too", shows: [1, 3, 4])
+        macOS.run(in: s.model)
+        await eventually("ruled") { s.model.isRuledOut(few[1].id) }
+        macOS.run(in: s.model)
+        await eventually("no rule") { !s.model.isRuledOut(few[1].id) }
+        await s.type("", shows: [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(s.chosen, [5])
     }
 
     func testWithoutATableTheChoiceGoesToo() async {

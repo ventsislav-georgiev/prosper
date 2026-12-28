@@ -6,7 +6,7 @@
    "name": "a-new-connection-brings-its-old-time",
    "file": "app/Sources/StatsCore/GPUUse.swift",
    "old": "            guard let before else { continue }",
-   "new": "            let before = before ?? Known(owner: owner, nanoseconds: 0)",
+   "new": "            guard let before = before ?? Optional(Known(owner: owner, nanoseconds: 0)) else { continue }",
    "filter": "GPUUseTests/testAConnectionThatGoesOrComesIsNoUse",
    "expect": "killed"
   },
