@@ -18,18 +18,6 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.214.0 *(unreleased)*
-
-- Process Inspector: rows have colours. You see at once what is yours, part of macOS, started by launchd or run as root,
-  and what is suspended, debugged or in the background. A program that starts is green for a second, one that ends stays
-  red for a second. View > Row Colours says what each colour means and switches it off. (#3091)
-- Process Inspector: a new window, System Information, with live graphs of the processor, the memory and the disks, and a
-  page with the numbers for each. The graphs go back several minutes and show their highest point; point at one to read a
-  single moment. Open it with Command-I, from the View menu, the toolbar, the status bar or the runner. (#3100)
-- Process Inspector: the window of one program has two new pages. Performance shows its CPU, memory and disk as live
-  graphs that start with what the list has already seen. Statistics lists its counters with the smallest, largest,
-  average and median value, and marks what is well above or below its average. (#3128)
-
 ## v2.213.0
 
 - The list of programs using the network in System Stats now fills about four seconds sooner. (#3011)
@@ -88,6 +76,15 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: double click a program (or press Return) to open a window of its own: who signed the file, its version
   and path, its arguments (hidden until you press Show), working folder, start time, parent, user and more. Every value
   can be selected and copied, and the window keeps the last values when the program ends. (#3122)
+- Process Inspector: rows have colours. You see at once what is yours, part of macOS, started by launchd or run as root,
+  and what is suspended, debugged or in the background. A program that starts is green for a second, one that ends stays
+  red for a second. View > Row Colours says what each colour means and switches it off. (#3091)
+- Process Inspector: a new window, System Information, with live graphs of the processor, the memory and the disks, and a
+  page with the numbers for each. The graphs go back several minutes and show their highest point; point at one to read a
+  single moment. Open it with Command-I, from the View menu, the toolbar, the status bar or the runner. (#3100)
+- Process Inspector: the window of one program has two new pages. Performance shows its CPU, memory and disk as live
+  graphs that start with what the list has already seen. Statistics lists its counters with the smallest, largest,
+  average and median value, and marks what is well above or below its average. (#3128)
 
 ## v2.212.0
 
