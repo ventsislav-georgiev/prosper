@@ -39,6 +39,9 @@ tag from the now-released section and put it on the new top draft.
   uses. In System Stats, an adapter that comes or goes no longer shows as gigabytes of traffic. (#3137)
 - Process Inspector: End asks an app to quit as its own menu does, so it can ask about unsaved work. Right-click a
   program to restart an app, put a program in the background and take it out again, or lower its priority. (#3136)
+- Process Inspector: the window of one program has a new page, Connections: its TCP and UDP sockets with local and
+  remote address, port, protocol and state. Sort and filter them, copy remote addresses, and add columns for the
+  services behind the ports and for when each was first seen. (#3135)
 
 ## v2.213.0
 

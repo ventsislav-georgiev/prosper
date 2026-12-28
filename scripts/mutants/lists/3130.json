@@ -21,7 +21,7 @@
   {
    "name": "no-answer-is-an-empty-list",
    "file": "app/Sources/StatsCore/ProcessOpenFiles.swift",
-   "old": "guard !files.isEmpty || all.isEmpty else { return nil }",
+   "old": "guard !files.isEmpty || all.isEmpty || wanted != nil else { return nil }",
    "new": "",
    "filter": "ProcessFileReadingTests/testTheOtherKindsAndWhatIsClosedMeanwhile",
    "expect": "killed"

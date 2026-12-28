@@ -308,9 +308,11 @@ final class ProcessFilesPageTests: XCTestCase {
     @MainActor final class Rig {
         /// Each its own: one program has one reading at a time in the whole app.
         private static var number: Int32 = 7_000
-        let windows = ProcessDetailWindows(), fake = DetailFake(), glow = DetailFake(), files = Answers(ProcessFileReading()), threads = Answers(ProcessThreadReading())
+        let windows = ProcessDetailWindows(), fake = DetailFake(), glow = DetailFake(), files = Answers(ProcessFileReading()), threads = Answers(ProcessThreadReading()), sockets = Answers(ProcessFileReading())
         let row: ProcessRow
         var covered = false, page = ProcessPage.files, off: Set<ProcessRowKind> = [], kept: [String: PlainListLayout] = [:], revealed: [URL] = []
+        /// #3135
+        var clock: Date?, services = ProcessServices { _, _ in nil }
         init() {
             Self.number += 1
             row = ProcessRow(id: ProcessIdentity(pid: Self.number, startSeconds: 10, startMicroseconds: 0), parentPID: 1, userID: geteuid(), user: "example", state: .running, nice: 0,
@@ -321,13 +323,15 @@ final class ProcessFilesPageTests: XCTestCase {
             windows.keepFrame = { _ in }
             windows.isCovered = { [unowned self] _ in covered }
             windows.makeModel = { [unowned self] row, reading in
-                let fake = fake, glow = glow, files = files, threads = threads
+                let fake = fake, glow = glow, files = files, threads = threads, sockets = sockets
                 var source = fake.source
                 source.files = { _ in files.read() }
                 source.threads = { _ in threads.read() }
+                source.sockets = { _ in sockets.read() }
+                source.services = services
                 let model = ProcessDetailModel(row: row, reading: reading, source: source, icon: { _, _ in nil },
                                                signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in "a test" }, start: { _ in nil }), page: page,
-                                               keepList: { [weak self] in self?.kept[$0] = $1 }, coloursOff: { [weak self] in self?.off ?? [] },
+                                               keepList: { [weak self] in self?.kept[$0] = $1 }, coloursOff: { [weak self] in self?.off ?? [] }, now: { [weak self] in self?.clock ?? Date() },
                                                pause: { _ in try await fake.wait() }, ending: { _ in try await Task.sleep(for: .seconds(3_600)) }, highlighting: { _ in try await glow.wait() })
                 model.actions.reveal = { [weak self] in self?.revealed.append($0) }
                 return model
@@ -335,7 +339,7 @@ final class ProcessFilesPageTests: XCTestCase {
             windows.extLive = true
         }
         func done() {
-            (fake.held, files.held, threads.held) = (false, false, false)
+            (fake.held, files.held, threads.held, sockets.held) = (false, false, false, false)
             windows.extLive = false
         }
     }
@@ -356,7 +360,7 @@ final class ProcessFilesPageTests: XCTestCase {
         r.files.answer = .given(ProcessFileReading(files))
         XCTAssertTrue(r.windows.open(r.row) == nil)
         let model = try XCTUnwrap(r.windows.model(r.row.id)), window = try XCTUnwrap(r.windows.window(r.row.id))
-        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads }
+        await eventually("it waits") { r.fake.waits >= 1 && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections }
         return (model, window)
     }
     /// The window's next reading.
@@ -367,7 +371,7 @@ final class ProcessFilesPageTests: XCTestCase {
     static func next(_ r: Rig, _ model: ProcessDetailModel) async {
         let waits = r.fake.waits
         r.fake.go()
-        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads }
+        await eventually("the next reading") { (r.fake.waits == waits + 1 || model.ended != nil) && !model.isAskingFiles && !model.isAskingThreads && !model.isAskingConnections }
     }
     private func cover(_ r: Rig, _ window: NSWindow, _ isCovered: Bool) {
         r.covered = isCovered

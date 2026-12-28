@@ -7,7 +7,7 @@ import os
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads, files
+    case general, statistics, performance, threads, files, connections
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -19,6 +19,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .performance: "Performance"
         case .threads: "Threads"
         case .files: "Open Files"
+        case .connections: "Connections"
         }
     }
 
@@ -93,6 +94,10 @@ final class ProcessDetailModel: ObservableObject {
     /// #3130: the list of the Open Files page.
     let files: PlainList
     private(set) var isAskingFiles = false
+    /// #3135: the list of the Connections page.
+    let connections: PlainList
+    private var socketTimes = ProcessSocketTimes()
+    private(set) var isAskingConnections = false
     private var isRevealing = false
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
@@ -142,15 +147,18 @@ final class ProcessDetailModel: ObservableObject {
         general = ProcessGeneralContent(first, now: now())
         self.page = page
         (self.history, self.layout, self.keepLayout, self.coloursOff) = (history, layout, keepLayout, coloursOff)
-        let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue
+        let name = ProcessPage.threads.rawValue, other = ProcessPage.files.rawValue, third = ProcessPage.connections.rawValue
         threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, isMarking: true, layout: list(name),
                             keep: { keepList(name, $0) }, highlighting: highlighting)
         files = PlainList(name: "open files", columns: ProcessFileColumn.all, usual: ProcessFileColumn.usual, then: ProcessFileColumn.then, canHideUnnamed: true,
                           isMarking: true, layout: list(other), keep: { keepList(other, $0) }, highlighting: highlighting)
+        connections = PlainList(name: third, columns: ProcessConnectionColumn.all, usual: ProcessConnectionColumn.usual, then: ProcessConnectionColumn.then,
+                                isMarking: true, layout: list(third), keep: { keepList(third, $0) }, highlighting: highlighting)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
-        files.hasPaths = true
+        files.copying = ("Copy Path", "Copy Paths", { $0.path })
+        connections.copying = ("Copy Remote Address", "Copy Remote Addresses", ProcessConnectionColumn.remoteAddress)
         files.opening = ("Show in Finder", "Selects the file or folder in the Finder (Return)", { [weak self] in self?.showInFinder($0) })
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.announce = { text in
@@ -181,7 +189,7 @@ final class ProcessDetailModel: ObservableObject {
     func stop() {
         isStopped = true
         rest()
-        for list in [threads, files] { list.rest() }
+        for list in [threads, files, connections] { list.rest() }
         arguments = .hidden
         onTitle = nil
         actions.stop()
@@ -272,7 +280,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads, .files: break
+        case .general, .threads, .files, .connections: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -307,6 +315,7 @@ final class ProcessDetailModel: ObservableObject {
         if arguments == .late { arguments = .not(ProcessGeneralContent.text(.ended)) }
         if live.threads == .late { live.threads = .not(ProcessGeneralContent.text(.ended)) }
         if live.files == .late { live.files = .not(ProcessGeneralContent.text(.ended)) }
+        if live.connections == .late { live.connections = .not(ProcessGeneralContent.text(.ended)) }
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -338,6 +347,7 @@ final class ProcessDetailModel: ObservableObject {
         case .statistics, .performance: refreshNumbers()
         case .threads: askThreads()
         case .files: askFiles()
+        case .connections: askConnections()
         }
     }
 
@@ -405,12 +415,45 @@ final class ProcessDetailModel: ObservableObject {
         }
     }
 
+    /// #3135: as `askThreads`, and beside `askFiles`: a disk that holds that one does not hold this one.
+    private func askConnections() {
+        guard !isAskingConnections else { return }
+        isAskingConnections = true
+        let id = id, read = source.sockets, services = source.services, longest = longest, off = coloursOff(), before = socketTimes, past = connections.past(), now = now()
+        Task { [weak self] in
+            let (answer, made, times) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessConnectionsState>, PlainListMade?, ProcessSocketTimes) in
+                switch read(id) {
+                case .given(let reading):
+                    var times = before
+                    let new = ProcessConnectionRows(reading, &times, now: now, services)
+                    return (.given(new.state), past.made(new.rows, at: reading.time, longest: longest, off: off), times)
+                case .not(let why): return (.not(why), nil, before)
+                case .late: return (.late, nil, before)
+                }
+            }
+            guard let self else { return }
+            isAskingConnections = false
+            guard isLive, !isCovered, page == .connections else { return }
+            socketTimes = times
+            switch answer {
+            case .given(let new):
+                if let made { connections.take(made) }
+                if new != live.connections { live.connections = new }
+            case .not(.ended), .late: break         // the next look at the program says it
+            case .not(let why):
+                connections.empty()
+                live.connections = .not(ProcessGeneralContent.text(why))
+            }
+        }
+    }
+
     /// Of the page on screen.
     private var list: PlainList? {
         switch page {
         case .general, .statistics, .performance: nil
         case .threads: threads
         case .files: files
+        case .connections: connections
         }
     }
 
@@ -723,6 +766,7 @@ struct ProcessDetailPage: View {
         case .performance: ProcessPerformancePage(live: model.live)
         case .threads: ProcessThreadsPage(live: model.live, list: model.threads)
         case .files: ProcessFilesPage(live: model.live, list: model.files)
+        case .connections: ProcessConnectionsPage(live: model.live, list: model.connections)
         }
     }
 }

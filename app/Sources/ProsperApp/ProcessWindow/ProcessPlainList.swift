@@ -31,6 +31,8 @@ struct PlainListCell: Equatable, Sendable {
         (self.text, self.hint, self.isDim) = (text, hint, isDim)
         order = number.map { $0.isNaN ? .unknown : .number($0) } ?? .text(RowMatcher.Form.folded.of(text))
     }
+    /// #3135: sorted by another text than the one it shows.
+    init(_ text: String, sortedBy key: String, hint: String? = nil) { (self.text, order, self.hint) = (text, .text(key), hint) }
     /// Not known: a dash that says why.
     init(unknown why: String) { (text, order, hint, isDim) = (ProcessCellContent.dash, .unknown, why, true) }
     /// There is none, and an empty place says it.
@@ -211,7 +213,8 @@ final class PlainList: ObservableObject {
     let canHideUnnamed: Bool, isMarking: Bool
     /// What the first entry of a row's menu, Return and a double click do with a row that `canOpen`; nil: nothing.
     var opening: (title: String, hint: String, run: (PlainListRow) -> Void)?
-    var hasPaths = false
+    /// What else the menu copies, a line for each chosen row that has it.
+    var copying: (one: String, many: String, text: (PlainListRow) -> String?)?
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -637,7 +640,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    /// Each has its own width; the wide one has what is left.
+    /// Each has its own width; the wide ones share what is left.
     @objc private func share() {
         let was = isArranging
         isArranging = true
@@ -645,8 +648,12 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         // By what the table has: the list can be a moment ahead of it.
         let columns = table.tableColumns.compactMap { list.places[$0.identifier.rawValue] }.map { list.columns[$0] }, scale = Double(ThemeRuntime.scale)
         var widths = columns.map { ((list.layout.widths[$0.id] ?? $0.width) * scale).rounded() }
-        if let wide = columns.firstIndex(where: { $0.isWide && list.layout.widths[$0.id] == nil }) {
-            widths[wide] += max(Double(scroll.contentView.bounds.width).rounded(.down) - widths.reduce(0, +), 0)
+        let wide = columns.indices.filter { columns[$0].isWide && list.layout.widths[columns[$0].id] == nil }
+        var left = max(Double(scroll.contentView.bounds.width).rounded(.down) - widths.reduce(0, +), 0)
+        for (n, place) in wide.enumerated() {
+            let part = (left / Double(wide.count - n)).rounded(.down)
+            widths[place] += part
+            left -= part
         }
         for (c, width) in zip(table.tableColumns, widths) {
             c.minWidth = sz(24)
@@ -742,9 +749,9 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             add(opening.title, to: menu, isEnabled: rows.count == 1 && rows.first?.canOpen == true) { rows.first.map(opening.run) }
             menu.items.last?.toolTip = opening.hint
         }
-        if list.hasPaths {
-            let paths = rows.compactMap(\.path)
-            add(paths.count > 1 ? "Copy Paths" : "Copy Path", to: menu, isEnabled: !paths.isEmpty) { [weak self] in self?.put(paths) }
+        if let copying = list.copying {
+            let lines = rows.compactMap(copying.text)
+            add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines) }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         add("Copy", to: menu, isEnabled: !rows.isEmpty) { [weak self] in self?.copySelected() }

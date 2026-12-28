@@ -14,7 +14,13 @@ public struct ProcessSocket: Sendable, Equatable {
         public var host: String, port: UInt16
         /// Every address of this Mac.
         public var isAny: Bool
-        public init(host: String, port: UInt16, isAny: Bool = false) { (self.host, self.port, self.isAny) = (host, port, isAny) }
+        /// #3135: of a link-local address, the interface it is on: the same address can be on each.
+        public var zone: String
+        public init(host: String, port: UInt16, isAny: Bool = false, zone: String = "") { (self.host, self.port, self.isAny, self.zone) = (host, port, isAny, zone) }
+    }
+    /// #3135: exactly, in the words of the kernel (TSI_S_).
+    public enum TCP: Sendable, Hashable {
+        case listen, synSent, synReceived, established, finWait1, finWait2, closeWait, closing, lastACK, timeWait, closed, other(Int32)
     }
     /// What it talks now: IPv4 also for an IPv6 socket that has an IPv4 address.
     public var family: Family, kind: Kind, state: State
@@ -22,6 +28,10 @@ public struct ProcessSocket: Sendable, Equatable {
     public var local: Address?, remote: Address?
     /// Of a local socket: its own path and the one it is connected to. Of a system socket: the name of the control.
     public var path = "", remotePath = ""
+    /// #3135: nil: it is not TCP, or macOS does not tell.
+    public var tcp: TCP?
+    /// Another one for each socket, also when the kernel puts a new one where an old one was.
+    public var generation: UInt64 = 0
 
     public init(family: Family, kind: Kind = .other(0), state: State = .notConnected, local: Address? = nil, remote: Address? = nil, path: String = "", remotePath: String = "") {
         (self.family, self.kind, self.state, self.local, self.remote, self.path, self.remotePath) = (family, kind, state, local, remote, path, remotePath)
@@ -34,6 +44,7 @@ public struct ProcessSocket: Sendable, Equatable {
             take(info.soi_proto.pri_tcp.tcpsi_ini)
             kind = .tcp
             state = State(tcp: info.soi_proto.pri_tcp.tcpsi_state)
+            tcp = TCP(info.soi_proto.pri_tcp.tcpsi_state)
         case SOCKINFO_IN:
             take(info.soi_proto.pri_in)
             if info.soi_protocol == IPPROTO_UDP { kind = .udp } else if info.soi_protocol == IPPROTO_TCP { kind = .tcp }
@@ -54,26 +65,35 @@ public struct ProcessSocket: Sendable, Equatable {
         // The other end tells what an open connection talks.
         func address(_ six: in6_addr, _ port: Int32) -> (Address?, isFour: Bool) {
             let found = Self.host(six, isIPv4: isIPv4), port = UInt16(bigEndian: UInt16(truncatingIfNeeded: port))
-            return (found.isAny && port == 0 ? nil : Address(host: found.text, port: port, isAny: found.isAny), found.isFour)
+            return (found.isAny && port == 0 ? nil : Address(host: found.text, port: port, isAny: found.isAny, zone: found.zone), found.isFour)
         }
         let (near, isNearFour) = address(info.insi_laddr.ina_6, info.insi_lport), (far, isFarFour) = address(info.insi_faddr.ina_6, info.insi_fport)
-        (local, remote) = (near, far)
+        (local, remote, generation) = (near, far, info.insi_gencnt)
         family = isNearFour || isFarFour ? .ipv4 : .ipv6
     }
 
     /// An IPv4 address stands in the last four bytes, alone or after ::ffff: .
-    private static func host(_ address: in6_addr, isIPv4: Bool) -> (text: String, isAny: Bool, isFour: Bool) {
-        var bytes = withUnsafeBytes(of: address) { Array($0) }
+    private static func host(_ address: in6_addr, isIPv4: Bool) -> (text: String, isAny: Bool, isFour: Bool, zone: String) {
+        var bytes = withUnsafeBytes(of: address) { Array($0) }, zone = ""
         let isFour = isIPv4 || (bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF)
         if isFour {
             bytes = Array(bytes.suffix(4))
         } else if bytes[0] == 0xFE, bytes[1] & 0xC0 == 0x80 {
             // The kernel keeps the number of the interface inside a link-local address (measured: fe80:1::1).
+            zone = interface(UInt32(bytes[2]) << 8 | UInt32(bytes[3]))
             (bytes[2], bytes[3]) = (0, 0)
         }
         var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
         inet_ntop(isFour ? AF_INET : AF_INET6, &bytes, &text, socklen_t(text.count))
-        return (String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self), bytes.allSatisfy { $0 == 0 }, isFour)
+        return (String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self), bytes.allSatisfy { $0 == 0 }, isFour, zone)
+    }
+
+    /// Its name (en0), or the number when it is gone.
+    private static func interface(_ number: UInt32) -> String {
+        guard number != 0 else { return "" }
+        var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
+        guard if_indextoname(number, &name) != nil else { return String(number) }
+        return String(decoding: name.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 
     /// A length, the family, then the path, with or without a 0 after it.
@@ -103,6 +123,25 @@ extension ProcessSocket.State {
             else if state & SOI_S_ISCONNECTING != 0 { .connecting }
             else if state & SOI_S_ISDISCONNECTING != 0 { .closing }
             else { .notConnected }
+    }
+}
+
+extension ProcessSocket.TCP {
+    init(_ state: Int32) {
+        self = switch state {
+        case TSI_S_CLOSED: .closed
+        case TSI_S_LISTEN: .listen
+        case TSI_S_SYN_SENT: .synSent
+        case TSI_S_SYN_RECEIVED: .synReceived
+        case TSI_S_ESTABLISHED: .established
+        case TSI_S__CLOSE_WAIT: .closeWait
+        case TSI_S_FIN_WAIT_1: .finWait1
+        case TSI_S_CLOSING: .closing
+        case TSI_S_LAST_ACK: .lastACK
+        case TSI_S_FIN_WAIT_2: .finWait2
+        case TSI_S_TIME_WAIT: .timeWait
+        default: .other(state)
+        }
     }
 }
 
@@ -226,8 +265,9 @@ public struct ProcessFileReading: Sendable, Equatable {
         guard var all = calls.list(pid) else { return nil }
         if let wanted { all.removeAll { !wanted.contains(Int32(truncatingIfNeeded: $0.proc_fdtype)) } }
         let files = all.prefix(most).compactMap { calls.look(pid, $0) }
-        // One that was closed since the list was made is left out. All of them: the program ended, or something is wrong.
-        guard !files.isEmpty || all.isEmpty else { return nil }
+        // One that was closed since the list was made is left out. All of them: the program ended, or something is wrong. Of
+        // one kind there can be a single one, and `ask` finds out by itself that a program has ended.
+        guard !files.isEmpty || all.isEmpty || wanted != nil else { return nil }
         return ProcessFileReading(files, total: all.count > most ? all.count : files.count, time: calls.now())
     }
 }

@@ -1,0 +1,70 @@
+{
+ "entry": 3135,
+ "filter": "ProcessConnectionReadingTests|ProcessConnectionsPageTests",
+ "mutants": [
+  {
+   "name": "one-closed-socket-is-a-refusal",
+   "file": "app/Sources/StatsCore/ProcessOpenFiles.swift",
+   "old": "guard !files.isEmpty || all.isEmpty || wanted != nil else { return nil }",
+   "new": "guard !files.isEmpty || all.isEmpty else { return nil }",
+   "filter": "ProcessConnectionReadingTests/testBothProtocolsInBothFamilies",
+   "expect": "killed"
+  },
+  {
+   "name": "addresses-sort-by-their-letters",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessConnectionsPage.swift",
+   "old": "case .remote: return remoteHost.map { PlainListCell($0, sortedBy: Self.key($0)) }",
+   "new": "case .remote: return remoteHost.map { PlainListCell($0) }",
+   "filter": "ProcessConnectionReadingTests/testPortsSortAsNumbersAndAddressesByTheirBytes",
+   "expect": "killed"
+  },
+  {
+   "name": "a-socket-is-known-by-its-place-alone",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessConnectionsPage.swift",
+   "old": "var id: String { \"\\(file.id) \\(socket.generation)\" }",
+   "new": "var id: String { file.id }",
+   "filter": "ProcessConnectionReadingTests/testFirstSeenGoesWithTheSocket",
+   "expect": "killed"
+  },
+  {
+   "name": "every-new-one-was-there-before",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessConnectionsPage.swift",
+   "old": "isBefore: old == nil)",
+   "new": "isBefore: true)",
+   "filter": "ProcessConnectionReadingTests/testFirstSeenGoesWithTheSocket",
+   "expect": "killed"
+  },
+  {
+   "name": "no-name-is-asked-again",
+   "file": "app/Sources/StatsCore/ProcessServices.swift",
+   "old": "kept.updateValue(name, forKey: one)",
+   "new": "if name != nil { kept.updateValue(name, forKey: one) }",
+   "filter": "ProcessConnectionReadingTests/testServices",
+   "expect": "killed"
+  },
+  {
+   "name": "first-seen-is-forgotten",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "            socketTimes = times\n",
+   "new": "",
+   "filter": "ProcessConnectionsPageTests/testItReadsOnlyWhileItIsOnScreenAndKeepsFirstSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-slow-one-is-asked-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        guard !isAskingConnections else { return }\n",
+   "new": "",
+   "filter": "ProcessConnectionsPageTests/testAStuckDiskDoesNotHoldThisPage",
+   "expect": "killed"
+  },
+  {
+   "name": "one-address-has-all-the-room",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "let part = (left / Double(wide.count - n)).rounded(.down)",
+   "new": "let part = left",
+   "filter": "ProcessConnectionsPageTests/testNothingIsCutButLongAddresses",
+   "expect": "killed"
+  }
+ ]
+}

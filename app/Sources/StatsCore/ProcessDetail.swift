@@ -169,6 +169,9 @@ public struct ProcessDetailSource: Sendable {
     public var threads: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessThreadReading> = { _ in .given(ProcessThreadReading()) }
     /// #3130
     public var files: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
+    /// #3135: its sockets alone. They wait for no disk.
+    public var sockets: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessFileReading> = { _ in .given(ProcessFileReading()) }
+    public var services = ProcessServices { _, _ in nil }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -209,6 +212,8 @@ public struct ProcessDetailSource: Sendable {
         }
         source.threads = { id in ask(id, record) { ProcessThreadReading.read(id.pid) } }
         source.files = { id in ask(id, record) { ProcessFileReading.read(id.pid) } }
+        source.sockets = { id in ask(id, record) { ProcessFileReading.read(id.pid, only: [PROX_FDTYPE_SOCKET]) } }
+        source.services = .live
         return source
     }
 
