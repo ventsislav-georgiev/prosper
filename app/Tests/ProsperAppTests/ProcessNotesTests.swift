@@ -564,11 +564,20 @@ final class ProcessNoteEditorTests: XCTestCase {
         closing.type("b" + most)
         closing.stop()
         XCTAssertEqual(kept(), "b" + String(most.dropLast()), "the extension goes off")
-        // Nothing of it fits: the comment that is kept stays.
-        let blank = editor(store)
-        blank.type(String(repeating: " ", count: 2_000) + "x")
+        // #3171: 2,000 blanks first: what is kept begins with the first sign that can be seen.
+        let blanks = String(repeating: " \n", count: 1_000), blank = editor(store)
+        blank.type(blanks + "x" + most)
+        XCTAssertEqual(blank.message?.hasPrefix("2,001 characters too many: "), true)
         blank.stop()
-        XCTAssertEqual(kept(), "b" + String(most.dropLast()))
+        XCTAssertEqual(kept(), most)
+        XCTAssertEqual(ProcessNoteStore.fitting(" a" + most), " a" + String(most.dropLast(2)), "a few blanks stay as they are")
+        let nothing = editor(store)
+        nothing.type(blanks + " ")
+        XCTAssertTrue(nothing.message == nil, "only blanks are no comment, whatever their number")
+        // One sign alone that is too much: the comment that is kept stays.
+        nothing.type("a" + String(repeating: "\u{301}", count: 20_000))
+        nothing.stop()
+        XCTAssertEqual(kept(), most)
     }
 
     func testATextBeingTypedStaysAndIsToldOfAnotherOne() {

@@ -129,6 +129,7 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: "Save…" (Command-S) writes the processes, the services or any other list to a text or CSV file,
   as it is shown. (#3167)
 - The phone now gets each session's group from Prosper's session server, so it no longer has to guess it (#3176).
+- Process Inspector: Comments and Highlights edits the chosen entry below the list: comment, colour, collapse (#3171).
 
 ## v2.213.0
 

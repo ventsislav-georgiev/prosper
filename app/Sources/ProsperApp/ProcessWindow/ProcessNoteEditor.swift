@@ -16,6 +16,8 @@ final class ProcessNoteEditor: ObservableObject {
     /// #3169
     static let onceMoreCut = " Close the window once more to keep only its beginning."
     static let elsewhere = "This comment was changed elsewhere meanwhile. Yours takes its place when it is saved; Revert shows the other one."
+    /// #3171
+    static let removedMeanwhile = "This entry was removed meanwhile. Saving makes it anew."
 
     typealias Ask = @MainActor () async -> ProcessDetailAnswer<ProcessArguments>
 
@@ -38,11 +40,21 @@ final class ProcessNoteEditor: ObservableObject {
     private var watches: [AnyCancellable] = []
     /// #3169: another text came while this one is typed. It is said until the text is saved or reverted.
     private var isOther = false
+    /// #3171: the entry itself went while its text is typed.
+    private var isGone = false
+    /// #3171: of one entry of the list, whatever runs: its arguments are known, and there is no tick.
+    private let isFixed: Bool
     /// #3169: a text that an input method still composes is taken as it stands. The field sets it.
     var settle: (() -> Void)?
 
-    init(store: ProcessNoteStore, path: String?, quitting: NotificationCenter = .default, ask: @escaping Ask) {
-        (self.store, self.path, self.ask) = (store, path, ask)
+    /// #3171: for one entry of the list.
+    convenience init(store: ProcessNoteStore, entry: ProcessNote.Key, quitting: NotificationCenter = .default) {
+        self.init(store: store, path: entry.path, entry: entry, quitting: quitting) { .not(.refused) }
+    }
+
+    init(store: ProcessNoteStore, path: String?, entry: ProcessNote.Key? = nil, quitting: NotificationCenter = .default, ask: @escaping Ask) {
+        (self.store, self.path, self.ask, isFixed) = (store, path, ask, entry != nil)
+        if let entry { (arguments, isOnly) = (entry.arguments, entry.arguments != nil) }
         store.changes.sink { [weak self] in MainActor.assumeIsolated { self?.look() } }.store(in: &watches)
         quitting.publisher(for: NSApplication.willTerminateNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.keepWhatFits() } }.store(in: &watches)
@@ -50,9 +62,15 @@ final class ProcessNoteEditor: ObservableObject {
     }
 
     /// #3169: also with the old text typed again while another one is kept: it takes the other's place, and Revert is there.
-    var isDirty: Bool { isOther || text != (saved?.comment ?? "") || isOnly != (saved?.key.arguments != nil) }
+    var isDirty: Bool { isOther || text != (saved?.comment ?? "") || !isFixed && isOnly != (saved?.key.arguments != nil) }
     /// Nothing can be typed before it is known which entry it belongs to.
     var canType: Bool { path != nil && !(isAsking && saved == nil && text.isEmpty) }
+
+    /// #3171: the text as it would be kept; nil: it is too long.
+    var fits: String? {
+        let comment = ProcessNoteStore.isBlank(text) ? "" : text
+        return comment.count <= ProcessNoteStore.mostCharacters && comment.utf8.count <= ProcessNoteStore.mostCharacters * 16 ? comment : nil
+    }
 
     /// Nothing is refused: what is too much stays in the field, and the line under it counts it (#3169).
     func type(_ new: String) {
@@ -74,20 +92,20 @@ final class ProcessNoteEditor: ObservableObject {
 
     func revert() {
         settle?()
-        (message, isWarned, isOther) = (nil, false, false)
+        (message, isWarned, isOther, isGone) = (nil, false, false, false)
         showSaved()
         follow()
         look()              // what others wrote meanwhile
     }
 
-    private func showSaved() { (text, isOnly) = (saved?.comment ?? "", saved?.key.arguments != nil) }
+    private func showSaved() { (text, isOnly) = (saved?.comment ?? "", isFixed ? isOnly : saved?.key.arguments != nil) }
 
     /// false: not saved; the text stays, and `message` says why.
     @discardableResult
     func save() -> Bool {
         settle?()
         guard isDirty, let path else { return true }
-        let comment = text.contains { !$0.isWhitespace } ? text : ""
+        let comment = ProcessNoteStore.isBlank(text) ? "" : text
         guard comment.count <= ProcessNoteStore.mostCharacters else { return fail(ProcessNoteStore.tooLong(comment.count)) }
         // One character can be made of any number of signs.
         guard comment.utf8.count <= ProcessNoteStore.mostCharacters * 16 else { return fail(ProcessNoteStore.tooMuch) }
@@ -115,7 +133,7 @@ final class ProcessNoteEditor: ObservableObject {
         if let why { return fail(why) }
         saved = store.notes.note(key)
         showSaved()
-        (message, isWarned, isOther) = (nil, false, false)
+        (message, isWarned, isOther, isGone) = (nil, false, false, false)
         follow()
         return true
     }
@@ -124,7 +142,7 @@ final class ProcessNoteEditor: ObservableObject {
     private func keepWhatFits() {
         guard !save(), ProcessNoteStore.tooMany(text) != nil else { return }
         let beginning = ProcessNoteStore.fitting(text)
-        guard beginning.contains(where: { !$0.isWhitespace }) else { return }       // it would take away the comment that is kept
+        guard !beginning.isEmpty else { return }       // one sign alone can be too much: the comment that is kept stays
         text = beginning
         save()
     }
@@ -159,7 +177,7 @@ final class ProcessNoteEditor: ObservableObject {
 
     /// The line under the field.
     private func said(_ why: String?) -> String? {
-        let all = [isOther ? Self.elsewhere : nil, why].compactMap { $0 }
+        let all = [isGone ? Self.removedMeanwhile : isOther ? Self.elsewhere : nil, why].compactMap { $0 }
         return all.isEmpty ? nil : all.joined(separator: " ")
     }
 
@@ -176,15 +194,16 @@ final class ProcessNoteEditor: ObservableObject {
     private func look() {
         guard !isStopped, let path else { return }
         guard !isDirty else {
-            let now = store.notes.note(saved?.key ?? .init(path: path, arguments: isOnly ? arguments : nil))?.comment ?? ""
+            let there = store.notes.note(saved?.key ?? .init(path: path, arguments: isOnly ? arguments : nil)), now = there?.comment ?? ""
             let other = now != saved?.comment ?? "" && now != text
-            if other != isOther {
-                isOther = other
+            let gone = isFixed && saved != nil && there == nil && !text.isEmpty
+            if other != isOther || gone != isGone {
+                (isOther, isGone) = (other, gone)
                 message = said(ProcessNoteStore.tooMany(text))
             }
             return
         }
-        if arguments == nil, store.notes.needsArguments(path) {
+        if !isFixed, arguments == nil, store.notes.needsArguments(path) {
             guard !isAsking else { return }
             read { [weak self] _ in if let self, !isDirty { take() } }
         } else {
@@ -193,7 +212,7 @@ final class ProcessNoteEditor: ObservableObject {
     }
 
     private func take() {
-        saved = path.flatMap { store.notes.match($0, arguments) }
+        saved = path.flatMap { isFixed ? store.notes.note(.init(path: $0, arguments: arguments)) : store.notes.match($0, arguments) }
         showSaved()
     }
 
@@ -254,17 +273,31 @@ struct ProcessNoteGroup: View {
     }
 }
 
+/// #3171: the field and the colours under it are neighbours for Tab, whatever order SwiftUI gives its views.
+@MainActor
+final class ProcessNoteKeys {
+    weak var field: NSView?, marks: NSView?
+    /// false: there is none.
+    func go(to view: NSView?) -> Bool { view?.window?.makeFirstResponder(view) ?? false }
+}
+
 /// The field with its frame.
 struct ProcessNoteBox: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var editor: ProcessNoteEditor
-    let height: CGFloat
+    /// #3171: nil: as high as there is room.
+    let height: CGFloat?
+    /// #3171: where Tab goes from here; nil: as the window has it.
+    var keys: ProcessNoteKeys?
     let onLeave: () -> Void
 
     var body: some View {
         ProcessNoteField(text: editor.text, canType: editor.canType, generation: liveTheme.generation, onType: { [weak editor] in editor?.type($0) },
-                         onLeave: onLeave, onMake: { [weak editor] view in editor?.settle = { [weak view] in view?.settle() } })
-            .frame(height: sz(height))
+                         onLeave: onLeave, onMake: { [weak editor, keys] view in
+                             editor?.settle = { [weak view] in view?.settle() }
+                             if let keys { (keys.field, view.onTab) = (view, { [weak keys] in keys?.go(to: keys?.marks) ?? false }) }
+                         })
+            .frame(height: height.map { sz($0) })
             .background(Rectangle().fill(Neon.card))
             .overlay(Rectangle().strokeBorder(Neon.stroke, lineWidth: 1))
     }
@@ -335,6 +368,8 @@ struct ProcessNoteField: NSViewRepresentable {
 
 final class ProcessNoteTextView: NSTextView {
     var onLeave: () -> Void = {}
+    /// #3171: true: the keys have gone where they belong.
+    var onTab: (() -> Bool)?
 
     /// #3169: what an input method still composes stays as it stands, and the input method forgets it.
     func settle() {
@@ -364,6 +399,6 @@ final class ProcessNoteTextView: NSTextView {
     }
 
     // #3169: an input method that is still composing has had the key first, and it is not for the window.
-    override func insertTab(_ sender: Any?) { if !hasMarkedText() { window?.selectNextKeyView(self) } }
+    override func insertTab(_ sender: Any?) { if !hasMarkedText(), onTab?() != true { window?.selectNextKeyView(self) } }
     override func insertBacktab(_ sender: Any?) { if !hasMarkedText() { window?.selectPreviousKeyView(self) } }
 }

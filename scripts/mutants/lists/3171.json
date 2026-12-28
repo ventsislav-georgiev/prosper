@@ -1,0 +1,70 @@
+{
+ "entry": 3171,
+ "filter": "ProcessNotePanelTests",
+ "mutants": [
+  {
+   "name": "a-text-that-cannot-be-saved-loses-its-row",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "guard saveText() else { return goBack(to: editing) }",
+   "new": "saveText()",
+   "filter": "ProcessNotePanelTests/testATextThatCannotBeSavedKeepsItsRow",
+   "expect": "killed"
+  },
+  {
+   "name": "a-text-goes-with-an-entry-removed-elsewhere",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "if !isThere, editor.isDirty { return }",
+   "new": "if !isThere, editor.isDirty { editor.revert() }",
+   "filter": "ProcessNotePanelTests/testAnEntryThatGoesWhileItsTextIsTyped",
+   "expect": "killed"
+  },
+  {
+   "name": "the-choice-goes-on-over-a-text-that-is-not-saved",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "if !isTyped, list.selection.isEmpty, let place",
+   "new": "if list.selection.isEmpty, let place",
+   "filter": "ProcessNotePanelTests/testDeleteInTheListAndUndoWhileTyped",
+   "expect": "killed"
+  },
+  {
+   "name": "an-emptied-entry-cannot-be-taken-back",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "            removed.append([old])\n",
+   "new": "",
+   "filter": "ProcessNotePanelTests/testAnEmptyTextTakesTheEntryAwayAndUndoHasIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-colour-forgets-what-is-typed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "text = editor.fits\n",
+   "new": "text = Optional<String>.none\n",
+   "filter": "ProcessNotePanelTests/testTheColourAndCollapsedTakeTheTextAlong",
+   "expect": "killed"
+  },
+  {
+   "name": "blanks-first-lose-the-whole-text",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotes.swift",
+   "old": "isBlank(head) ? text.drop(while: \\.isWhitespace).prefix(mostCharacters) : head",
+   "new": "head",
+   "filter": "ProcessNotePanelTests/testQuittingAndStoppingKeepWhatFits",
+   "expect": "killed"
+  },
+  {
+   "name": "arguments-stay-when-the-window-loses-the-keys",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteListWindow.swift",
+   "old": "self?.model?.show(arguments: false) }",
+   "new": "_ = self?.model }",
+   "filter": "ProcessNotePanelWindowTests/testTheArgumentsAreThereOnlyAfterShow",
+   "expect": "killed"
+  },
+  {
+   "name": "one-field-for-all-entries",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNotePanel.swift",
+   "old": "key: key).id(ObjectIdentifier(editor))",
+   "new": "key: key)",
+   "filter": "ProcessNotePanelWindowTests/testTwoEntriesWithOneTextHaveTwoFields",
+   "expect": "killed"
+  }
+ ]
+}

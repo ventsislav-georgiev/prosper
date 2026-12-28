@@ -179,16 +179,20 @@ final class ProcessNoteStore: ObservableObject {
 
     /// #3169: while it is typed. nil: it is not too long.
     static func tooMany(_ text: String) -> String? {
-        guard text.utf8.count > mostCharacters else { return nil }
+        guard text.utf8.count > mostCharacters, !isBlank(text) else { return nil }
         let over = text.count - mostCharacters
         guard over > 0 else { return nil }
         return "\(number(over)) \(over == 1 ? "character" : "characters") too many: a comment has at most \(number(mostCharacters)). Shorten it, or only its beginning is kept."
     }
 
-    /// #3169: the beginning that can be kept.
+    /// #3171: there is nothing to see in it, and it is kept as no comment.
+    static func isBlank(_ text: some StringProtocol) -> Bool { text.allSatisfy(\.isWhitespace) }
+
+    /// #3169: the beginning that can be kept. #3171: from the first sign that can be seen when only blanks would be kept.
     static func fitting(_ text: String) -> String {
         var out = "", bytes = 0
-        for sign in text.prefix(mostCharacters) {
+        let head = text.prefix(mostCharacters)
+        for sign in isBlank(head) ? text.drop(while: \.isWhitespace).prefix(mostCharacters) : head {
             bytes += sign.utf8.count
             guard bytes <= mostCharacters * 16 else { break }
             out.append(sign)

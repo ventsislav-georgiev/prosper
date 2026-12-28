@@ -24,6 +24,18 @@ final class ProcessNoteList: ObservableObject {
     @Published private(set) var removed: [[ProcessNote]] = []
     @Published private(set) var status = ""
 
+    /// #3171: the text of the one chosen entry, for the panel; it can outlive its row while it is not saved.
+    @Published private(set) var editor: ProcessNoteEditor?
+    private(set) var editing: ProcessNote.Key?
+    /// #3171: how many rows are chosen, for the panel without an entry.
+    @Published private(set) var chosenCount = 0
+    /// #3171: the editor has something to say, so the panel needs more room.
+    @Published private(set) var hasMessage = false
+    /// #3171: only after Show, and only for this entry.
+    @Published private(set) var showsArguments = false
+    /// #3171: the height of the panel at the usual text size.
+    @Published private(set) var panel: Double
+
     // Seams: a row reads no real process, opens no Finder and speaks nothing.
     var goToProgram: (Int32, @escaping (String) -> Void) -> String? = { _, _ in "the main window is not there" }
     var reveal: (URL) -> Void = { _ in }
@@ -43,13 +55,25 @@ final class ProcessNoteList: ObservableObject {
     private var readings = 0, isReading = false, isRevealing = false, isStopped = false
     private var watch: AnyCancellable?
     private var marks: (generation: Int, all: [ProcessHighlight: NSImage])?
+    /// #3171: the filter with which the row of the panel was last there.
+    private var filterBefore = "", isFollowing = false
+    private var messageWatch: AnyCancellable?, rowsWatch: AnyCancellable?
+    private let quitting: NotificationCenter, keepPanel: (Double) -> Void
 
     init(store: ProcessNoteStore, layout: PlainListLayout = .init(), keep: @escaping (PlainListLayout) -> Void = { _ in }, icons: ProcessIcons = ProcessIcons(),
+         quitting: NotificationCenter = .default,
          read: @escaping @Sendable () async -> [ProcessRow]? = { nil },
          arguments: @escaping @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessArguments> = { _ in .not(.refused) }) {
-        (self.store, self.read, readArguments) = (store, read, arguments)
+        (self.store, self.read, self.quitting, readArguments) = (store, read, quitting, arguments)
+        // Among the widths of the columns: the layout keeps a name that is no column.
+        let height = ProcessNotePanelHeight(layout.widths[ProcessNotePanelHeight.name])
+        panel = height.value
         list = PlainList(name: "comments and highlights", columns: Self.columns, usual: .init(column: "program", ascending: true), then: .init(column: "path", ascending: true),
-                         layout: layout, keep: keep)
+                         layout: layout, keep: { keep(height.put(in: $0)) })
+        keepPanel = { [weak list] in
+            height.value = $0
+            if let list { keep(height.put(in: list.layout)) }
+        }
         list.searched = "in the program, the path and the comment"
         list.pictures = .init(icons: icons) { [weak self] row, column in
             switch column {
@@ -65,9 +89,13 @@ final class ProcessNoteList: ObservableObject {
         list.onDelete = { [weak self] in if let self { remove(chosen) } }
         watch = store.changes.sink { [weak self] in MainActor.assumeIsolated { self?.changed() } }
         changed()
+        list.onSelect = { [weak self] in self?.followSoon() }
+        rowsWatch = list.$visible.dropFirst().sink { [weak self] _ in MainActor.assumeIsolated { self?.followSoon() } }
     }
 
     func stop() {
+        editor?.stop()          // saves what fits
+        (editor, editing, messageWatch, rowsWatch, showsArguments) = (nil, nil, nil, nil, false)
         isStopped = true
         (watch, programs, running, made, removed, said) = (nil, nil, [:], [:], [], nil)
         look = ProcessNoteLook()
@@ -100,7 +128,7 @@ final class ProcessNoteList: ObservableObject {
         return new
     }
 
-    private static func name(_ path: String) -> String {
+    static func name(_ path: String) -> String {
         let name = ProcessText.shown((path as NSString).lastPathComponent)
         return name.isEmpty ? ProcessCellContent.dash : name
     }
@@ -237,7 +265,7 @@ final class ProcessNoteList: ObservableObject {
         guard let key = keys[row.id], let all = running[key], let first = all.first else { return }
         said = nil
         if let why = goToProgram(first.pid, { [weak self] in self?.say($0) }) { return say("Go to Program: \(why)") }
-        if all.count > 1 { say("\(Self.name(key.path)), 1 of \(all.count.formatted()), the oldest") }
+        if all.count > 1 { say("\(Self.name(key.path)), \(1.formatted()) of \(all.count.formatted()), the oldest") }
     }
 
     /// One at a time: its disk may not answer.
@@ -281,9 +309,125 @@ final class ProcessNoteList: ObservableObject {
         guard !gone.isEmpty else { return announce(done ?? "") }
         removed.append(gone)
         // The keys go on at the row that has moved up.
-        if list.selection.isEmpty, let place, !list.visible.isEmpty { list.selection = [list.visible[min(place, list.visible.count - 1)].id] }
+        // #3171: but not while a text of an entry that has just gone is not saved.
+        let isTyped = editor?.isDirty == true && gone.contains { $0.key == editing }
+        if !isTyped, list.selection.isEmpty, let place, !list.visible.isEmpty { list.selection = [list.visible[min(place, list.visible.count - 1)].id] }
         announce([done, undoLine].compactMap { $0 }.joined(separator: ". "))
     }
+
+    // MARK: the panel (#3171)
+
+    /// A moment later: the list tells of its rows and of the choice while it still changes them.
+    private func followSoon() {
+        guard !isFollowing, !isStopped else { return }
+        isFollowing = true
+        DispatchQueue.main.async { [weak self] in self?.follow() }
+    }
+
+    /// The panel goes to the one chosen entry. The text before it is saved first; when that fails its row is chosen again.
+    private func follow() {
+        isFollowing = false
+        guard !isStopped else { return }
+        let there = chosen, one = there.count == 1 ? there.first.flatMap { keys[$0.id] } : nil
+        if chosenCount != there.count { chosenCount = there.count }
+        if let editor, let editing {
+            if one == editing { return filterBefore = list.filter }
+            if there.isEmpty {
+                let isThere = store.notes.note(editing) != nil
+                if !isThere, editor.isDirty { return }          // removed while its text is typed
+                // What was saved no longer fits the filter: the field does not go from under the person.
+                if isThere, list.filter == filterBefore, list.selection == [number(editing)] { return }
+            }
+            guard saveText() else { return goBack(to: editing) }
+        }
+        guard one != nil || editor != nil else { return }
+        editor?.stop()
+        (editing, showsArguments, hasMessage) = (one, false, false)
+        filterBefore = list.filter
+        editor = one.map { ProcessNoteEditor(store: store, entry: $0, quitting: quitting) }
+        messageWatch = editor?.$message.map { $0 != nil }.removeDuplicates().sink { [weak self] has in
+            MainActor.assumeIsolated { if let self, self.hasMessage != has { self.hasMessage = has } }
+        }
+    }
+
+    private func goBack(to key: ProcessNote.Key) {
+        let id = number(key)
+        func isShown() -> Bool { list.visible.contains { $0.id == id } }
+        if store.notes.note(key) == nil {
+            list.objectWillChange.send()
+            list.selection = []
+        } else {
+            if !isShown() { list.filter = filterBefore }
+            if !isShown() { list.filter = "" }
+            list.select(id)
+        }
+        announce(editor?.message ?? "")
+    }
+
+    /// Also when the field is left and on Command-S. false: not saved; the text stays, and the editor says why.
+    /// `left`: the one whose field it was; it can have gone meanwhile.
+    @discardableResult
+    func saveText(of left: ProcessNoteEditor? = nil) -> Bool {
+        guard let editor, let editing, left == nil || left === editor, !isStopped else { return true }
+        let old = store.notes.note(editing)
+        guard editor.save() else { return false }
+        settled(old)
+        return true
+    }
+
+    /// After the entry of the panel was written: one in which nothing is left can be taken back, as after Remove.
+    private func settled(_ old: ProcessNote?, _ done: String? = nil) {
+        guard let editing else { return }
+        let new = store.notes.note(editing)
+        if let old, new == nil {
+            removed.append([old])
+            announce([done, undoLine].compactMap { $0 }.joined(separator: ". "))
+        } else {
+            if old == nil, new != nil, list.selection.isEmpty { list.select(number(editing)) }       // made anew
+            if let done { announce(done) }
+        }
+        followSoon()
+    }
+
+    func revertText() {
+        editor?.revert()
+        followSoon()
+    }
+
+    func highlightEntry(_ color: ProcessHighlight?) {
+        write(color.map { "Highlighted \($0.rawValue)" } ?? "Not highlighted") { $0.highlight = color?.rawValue }
+    }
+    func collapseEntry(_ isOn: Bool) { write("Collapse by Default, \(isOn ? "on" : "off")") { $0.isCollapsed = isOn } }
+
+    /// At once, and what is typed goes along: else an entry whose text is not saved yet could go for having no colour.
+    private func write(_ done: String, _ body: (inout ProcessNote) -> Void) {
+        guard let editor, let editing, !isStopped else { return }
+        editor.settle?()
+        let old = store.notes.note(editing), text = editor.fits
+        var new = old ?? ProcessNote(editing)
+        body(&new)
+        if let text { new.comment = text }
+        if let why = store.change({ $0.set(new); return nil }) { return say(why) }
+        said = nil
+        if text != nil { editor.save() }            // it is in the store: the editor takes note of it
+        settled(old, done)
+    }
+
+    /// The entry of the panel as it is kept; nil: it was removed.
+    var entry: ProcessNote? { editing.flatMap(store.notes.note) }
+
+    func show(arguments isOn: Bool) {
+        let isOn = isOn && editing?.arguments != nil
+        if showsArguments != isOn { showsArguments = isOn }
+    }
+
+    func move(panel height: Double, isDone: Bool) {
+        panel = ProcessNotePanelHeight.fitting(height)
+        if isDone { keepPanel(panel) }
+    }
+
+    /// Before the window closes: a text that cannot be saved keeps it open once.
+    func mayClose() -> Bool { editor?.mayClose() ?? true }
 
     /// false: there is nothing to take back.
     @discardableResult

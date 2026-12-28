@@ -89,6 +89,7 @@ enum AXTreeSupport {
                               enabled: legacy != false && modern != false,
                               enabledFacts: "\(type(of: o)) legacy \(legacy.map { "\($0)" } ?? "nil") modern \(modern.map { "\($0)" } ?? "nil")",
                               selected: legacySel == true || modernSel == true))
+        guard o.responds(to: Selector(("accessibilityChildren"))) else { return }   // a row of a table (NSTableRow) has none by this name
         for k in o.value(forKey: "accessibilityChildren") as? [Any] ?? [] { walk(k, &out, depth: depth + 1) }
     }
 

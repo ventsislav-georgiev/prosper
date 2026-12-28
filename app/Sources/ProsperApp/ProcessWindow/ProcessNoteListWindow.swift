@@ -69,6 +69,7 @@ final class ProcessNoteWindow {
             })
         }
         watch(NSWindow.didBecomeKeyNotification) { [weak self] _ in self?.model?.readPrograms() }
+        watch(NSWindow.didResignKeyNotification) { [weak self] _ in self?.model?.show(arguments: false) }      // #3171
         watch(NSWindow.willCloseNotification) { [weak self] in self?.closed($0) }
         model.readPrograms()
         present(window)
@@ -95,6 +96,7 @@ final class ProcessNoteWindow {
         let window = ProcessNoteNSWindow(contentViewController: hosting)
         window.onEscape = { [weak model] in model?.list.clearFilter() ?? false }
         window.onUndo = { [weak model] in model?.undo() ?? false }
+        window.mayClose = { [weak model] in model?.mayClose() ?? true }            // #3171
         window.title = title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.titlebarAppearsTransparent = true
@@ -131,7 +133,7 @@ struct ProcessNoteListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PlainListView(list: model.list, instead: model.status.isEmpty ? ProcessNoteList.none : nil, status: model.status)
+            ProcessNoteSplit(model: model)
             if let problem = store.problem { line(problem) }
             if let said = model.said { line(said) }
             if let undo = model.undoLine {

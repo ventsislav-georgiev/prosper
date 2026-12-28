@@ -485,7 +485,7 @@ final class ProcessNoteWindowTests: XCTestCase {
         XCTAssertTrue(model.status.isEmpty)
         func height(_ store: ProcessNoteStore) -> CGFloat {
             let host = NSHostingView(rootView: ProcessNoteListView(model: ProcessNoteList(store: store)).environment(\._accessibilityReduceMotion, true))
-            host.frame = NSRect(x: 0, y: 0, width: 520, height: 300)
+            host.frame = NSRect(x: 0, y: 0, width: 520, height: 460)
             host.layoutSubtreeIfNeeded()
             return views(PlainListTable.self, in: host).first?.enclosingScrollView?.frame.height ?? 0
         }
@@ -502,7 +502,8 @@ final class ProcessNoteWindowTests: XCTestCase {
         window.setContentSize(ProcessNoteWindow.contentMinSize(scale: ThemeRuntime.scale))
         await settle(window)
         XCTAssertGreaterThan(table.frame.width, clip.contentView.bounds.width)
-        XCTAssertGreaterThan(clip.frame.height, sz(200))
+        // #3171: beside the panel, with a permanent bar below.
+        XCTAssertGreaterThanOrEqual(clip.frame.height - (table.headerView?.frame.height ?? 0) - bar, 3 * table.rowHeight)
         for (place, column) in table.tableColumns.enumerated() where place != 2 && place != 5 {
             let needs = column.headerCell.cellSize.width.rounded(.up) + 1
             XCTAssertLessThanOrEqual(needs, column.width, column.title)
