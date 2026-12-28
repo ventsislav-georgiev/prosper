@@ -23,7 +23,9 @@ final class AppBlockTargetTests: XCTestCase {
             "ProsperAppStage": ["AppKit", "ApplicationServices", "Carbon.HIToolbox", "CoreGraphics", "Darwin", "Foundation", "ProsperAppStageCore", "ScreenCaptureKit"],
             // #3125: AppPictures puts the pictures of the windows together (ImageIO).
             // #3063: AppReader asks a program for its elements over ApplicationServices (AXUIElement) on a queue of its own (Dispatch).
-            "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ImageIO", "ProsperAppStageCore", "ProsperBlockCore", "ProsperEngineKernel"],
+            // #3152: AppAllowed judges a program (ProtectedPrograms) for a session (ProsperControl) and keeps answers in the Keychain.
+            "ProsperAppBlock": ["ApplicationServices", "CCPoolKeeperCore", "CoreGraphics", "Darwin", "Dispatch", "Foundation", "ImageIO", "LocalAuthentication", "ProsperAppStageCore",
+                                "ProsperBlockCore", "ProsperControl", "ProsperEngineKernel", "ProtectedPrograms", "Security", "os"],
         ]
         for (target, modules) in allowed {
             for (file, text) in try sources(target) {

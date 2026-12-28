@@ -25,7 +25,7 @@ package struct CallerSession: Sendable {
         package init(pid: pid_t, start: UInt64) { (self.pid, self.start) = (pid, start) }
 
         /// nil: a start that is no time.
-        init?(pid: pid_t, entry: Entry) {
+        package init?(pid: pid_t, entry: Entry) {
             guard let seconds = UInt64(exactly: entry.seconds), let rest = UInt64(exactly: entry.microseconds) else { return nil }
             let (whole, tooLarge) = seconds.multipliedReportingOverflow(by: 1_000_000)
             let (start, tooLate) = whole.addingReportingOverflow(rest)

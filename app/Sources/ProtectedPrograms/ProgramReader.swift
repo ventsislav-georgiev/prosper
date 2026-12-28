@@ -137,8 +137,9 @@ package struct ProgramReader: Sendable {
         facts.team = info[kSecCodeInfoTeamIdentifier as String] as? String
         facts.codeHash = info[kSecCodeInfoUnique as String] as? Data
         facts.entitlements = entitlements(info[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:])
-        facts.bundleID = (info[kSecCodeInfoPList as String] as? [String: Any])?["CFBundleIdentifier"] as? String
-            ?? facts.path.flatMap(bundleID(at:))
+        let plist = info[kSecCodeInfoPList as String] as? [String: Any] ?? [:]
+        facts.links = links(plist)
+        facts.bundleID = plist["CFBundleIdentifier"] as? String ?? facts.path.flatMap(bundleID(at:))
     }
 
     // MARK: the pieces
@@ -189,6 +190,21 @@ package struct ProgramReader: Sendable {
         let network = all["com.apple.developer.networking.networkextension"] as? [String] ?? []
         if network.contains(where: { $0.hasPrefix("content-filter-provider") }) { found.insert(.networkFilter) }
         return found
+    }
+
+    /// #3152: by the links an Info.plist declares. What is no link there is passed over, and hides none beside it.
+    static func links(_ plist: [String: Any]) -> Set<ProgramFacts.Link> {
+        var links: Set<ProgramFacts.Link> = []
+        for case let type as [String: Any] in plist["CFBundleURLTypes"] as? [Any] ?? [] {
+            for case let scheme as String in type["CFBundleURLSchemes"] as? [Any] ?? [] {
+                switch scheme.lowercased() {
+                case "http", "https": links.insert(.web)
+                case "mailto": links.insert(.mail)
+                default: break
+                }
+            }
+        }
+        return links
     }
 
     /// The user in an audit token (effective: its second value, real: its fourth); of two, the one who is not `person`.

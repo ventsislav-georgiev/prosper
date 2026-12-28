@@ -37,6 +37,15 @@ final class ProgramVerdictTests: XCTestCase {
     private let noMaker = ProgramVerdict.ask(lines: [.noMaker], ownBuildBox: false)
     private let boxed = ProgramVerdict.ask(lines: [.noMaker], ownBuildBox: true)
 
+    /// The lists both purposes know, and those only `.using` does.
+    private let lists: [([String], ProgramVerdict.Line)] = [
+        (ProtectedTable.commandPrograms, .runsCommands), (ProtectedTable.productionPrograms, .production), (ProtectedTable.protectionPrograms, .protection),
+    ]
+    private let usingLists: [([String], ProgramVerdict.Line)] = [
+        (ProtectedTable.commandPreviews, .runsCommands), (ProtectedTable.accountPrograms, .accounts), (ProtectedTable.sendingPrograms, .sends),
+        (ProtectedTable.remotePrograms, .otherComputer), (ProtectedTable.erasingPrograms, .erases), (ProtectedTable.secretPrograms, .secrets),
+    ]
+
     // MARK: the table
 
     func testTheTableIsSortedAndNoIdStandsTwice() {
@@ -46,8 +55,9 @@ final class ProgramVerdictTests: XCTestCase {
             return "0 " + team
         }
         XCTAssertEqual(keys, keys.sorted())
-        XCTAssertEqual(ProtectedTable.commandPrograms, ProtectedTable.commandPrograms.sorted())
-        let ids = ProtectedTable.entries.compactMap(\.id) + ProtectedTable.commandPrograms
+        let using = ProtectedTable.usingEntries.compactMap(\.id), lines = (lists + usingLists).map(\.0)
+        for list in lines + [using] { XCTAssertEqual(list, list.sorted()) }
+        let ids = ProtectedTable.entries.compactMap(\.id) + using + lines.joined()
         XCTAssertEqual(Set(ids).count, ids.count)
         for id in ids {
             XCTAssertEqual(id, id.lowercased())
@@ -63,7 +73,7 @@ final class ProgramVerdictTests: XCTestCase {
             XCTAssertEqual(groups[team] ?? entry.group, entry.group, team)
             groups[team] = entry.group
         }
-        XCTAssertEqual(Set(ProtectedTable.entries.map(\.group)), Set(ProtectedTable.Group.allCases))
+        XCTAssertEqual(Set((ProtectedTable.entries + ProtectedTable.usingEntries).map(\.group)), Set(ProtectedTable.Group.allCases))
     }
 
     func testAppProfileKeepsItsNineAndItsTerminalsRunCommands() {
@@ -268,5 +278,174 @@ final class ProgramVerdictTests: XCTestCase {
             XCTAssertEqual(verdict(own { $0.identifier = id }), .ask(lines: [.noMaker, .runsCommands], ownBuildBox: false), id)
         }
         XCTAssertEqual(verdict(signed { $0.bundleID = "com.jetbrains.datagrip" }), line)
+    }
+
+    // MARK: #3152, to use a program's windows
+
+    private func using(_ facts: ProgramFacts) -> ProgramVerdict { .of(facts, for: .using) }
+
+    func testDatabaseClientsAndVPNsHaveTheirOneLine() {
+        for (ids, line) in [(ProtectedTable.commandPrograms, ProgramVerdict.Line.runsCommands), (ProtectedTable.productionPrograms, .production),
+                            (ProtectedTable.protectionPrograms, .protection)] {
+            for id in ids {
+                XCTAssertEqual(verdict(signed { $0.bundleID = id }), .ask(lines: [line], ownBuildBox: false), id)
+                XCTAssertEqual(using(signed { $0.bundleID = id }), .ask(lines: [line], ownBuildBox: false), id)
+            }
+        }
+    }
+
+    /// All others of the table are never, for this too; a security program is a question with its line.
+    func testToUseASecurityProgramIsAQuestionAndTheOthersOfTheTableStayNever() {
+        let line = ProgramVerdict.ask(lines: [.protection], ownBuildBox: false)
+        for entry in ProtectedTable.entries {
+            let facts = signed { facts in
+                if let id = entry.id { facts.bundleID = id }
+                if case .team(let team) = entry.maker { facts.team = team }
+            }
+            XCTAssertEqual(using(facts), entry.group == .security ? line : .never(.listed(entry.group)), "\(entry)")
+        }
+        XCTAssertEqual(using(signed { $0.entitlements = [.endpointSecurity] }), line)
+        XCTAssertEqual(using(signed { $0.team = self.ours; $0.bundleID = "eu.illegible.prosper" }), .never(.listed(.prosper)))
+        XCTAssertEqual(using(signed { $0.team = self.ours }), plain, "another program of the same maker")
+        // One name of a security program does not hide the other.
+        XCTAssertEqual(using(signed { $0.bundleID = "com.microsoft.wdav"; $0.identifier = "com.bitwarden.desktop" }), .never(.listed(.passwords)))
+        for session in [ProgramFacts.Session.agent, .master, .unknown] { XCTAssertNotEqual(using(signed { $0.session = session }), plain) }
+    }
+
+    /// Apple's own apps are asked for by their place on the system volume; the rest of macOS is never.
+    func testToUseAnAppOfApplesIsAQuestionByItsPlace() {
+        func apple(_ id: String, _ path: String, _ signature: ProgramFacts.Signature = .valid) -> ProgramFacts {
+            signed { ($0.team, $0.isPlatform, $0.bundleID, $0.identifier, $0.path, $0.signature) = (nil, true, id, id, path, signature) }
+        }
+        let notes = apple("com.apple.Notes", "/System/Applications/Notes.app")
+        XCTAssertEqual(using(notes), plain)
+        XCTAssertEqual(verdict(notes), .never(.listed(.system)), "its memory never")
+        XCTAssertEqual(using(apple("com.apple.ActivityMonitor", "/System/Applications/Utilities/Activity Monitor.app")), .ask(lines: [.protection], ownBuildBox: false))
+        XCTAssertEqual(using(apple("com.apple.Terminal", "/System/Applications/Utilities/Terminal.app")), .ask(lines: [.runsCommands], ownBuildBox: false))
+        for (id, path) in [("com.apple.finder", "/System/Library/CoreServices/Finder.app"), ("com.apple.Notes", "/Applications/Notes.app"),
+                           ("com.apple.Notes", "/Users/example/System/Applications/Notes.app"),
+                           ("com.apple.systempreferences", "/System/Applications/System Settings.app"),
+                           ("com.apple.LocalAuthentication.UIAgent", "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle")] {
+            XCTAssertEqual(using(apple(id, path)), .never(.listed(.system)), path)
+        }
+        XCTAssertEqual(using(apple("com.apple.Passwords", "/System/Applications/Passwords.app")), .never(.listed(.passwords)))
+        XCTAssertEqual(using(apple("com.apple.Notes", "/System/Applications/Notes.app", .invalid)), .never(.listed(.system)))
+        // Shortcuts has a content filter from Apple; that switches nothing off. Activity Monitor is in the list.
+        var shortcuts = apple("com.apple.shortcuts", "/System/Applications/Shortcuts.app")
+        shortcuts.entitlements = [.networkFilter]
+        XCTAssertEqual(using(shortcuts), .ask(lines: [.runsCommands], ownBuildBox: false))
+        XCTAssertEqual(using(signed { $0.path = "/System/Applications/Practice.app"; $0.entitlements = [.networkFilter] }),
+                       .ask(lines: [.protection], ownBuildBox: false), "not Apple's")
+    }
+
+    /// What `.changing` answers for every entry of every table, beside what `.using` does: the new ones are `.using`'s only.
+    func testBothPurposesForEveryEntryOfTheTables() {
+        for entry in ProtectedTable.entries {
+            let facts = signed { facts in
+                if let id = entry.id { facts.bundleID = id }
+                if case .team(let team) = entry.maker { facts.team = team }
+            }
+            XCTAssertEqual(verdict(facts), .never(.listed(entry.group)), "\(entry)")
+            XCTAssertEqual(using(facts), entry.group == .security ? .ask(lines: [.protection], ownBuildBox: false) : .never(.listed(entry.group)), "\(entry)")
+        }
+        for entry in ProtectedTable.usingEntries {
+            let id = entry.id ?? ""
+            for name in [id, id.uppercased(), id + ".helper"] {
+                for facts in [signed { $0.bundleID = name }, signed { $0.identifier = name }] {
+                    XCTAssertEqual(verdict(facts), plain, name)
+                    XCTAssertEqual(using(facts), .never(.listed(entry.group)), name)
+                }
+            }
+        }
+        for (ids, line) in lists {
+            for id in ids {
+                XCTAssertEqual(verdict(signed { $0.bundleID = id }), .ask(lines: [line], ownBuildBox: false), id)
+                XCTAssertEqual(using(signed { $0.bundleID = id }), .ask(lines: [line], ownBuildBox: false), id)
+            }
+        }
+        for (ids, line) in usingLists {
+            for id in ids {
+                XCTAssertEqual(verdict(signed { $0.bundleID = id }), plain, id)
+                XCTAssertEqual(using(signed { $0.bundleID = id }), .ask(lines: [line], ownBuildBox: false), id)
+                XCTAssertEqual(using(own { $0.identifier = id }), .ask(lines: [.noMaker, line], ownBuildBox: false), id)
+            }
+        }
+        XCTAssertEqual(verdict(signed { $0.links = [.web, .mail] }), plain)
+    }
+
+    func testIPhoneMirroringIsNeverInAGroupOfItsOwn() {
+        let mirroring = signed {
+            ($0.team, $0.isPlatform, $0.path) = (nil, true, "/System/Applications/iPhone Mirroring.app")
+            ($0.bundleID, $0.identifier) = ("com.apple.ScreenContinuity", "com.apple.ScreenContinuity")
+        }
+        XCTAssertEqual(using(mirroring), .never(.listed(.phone)))
+        XCTAssertEqual(verdict(mirroring), .never(.listed(.system)))
+    }
+
+    /// By their links, whoever made them; and all lines in one order, whichever name or link gave them.
+    func testBrowsersAndMailProgramsAreKnownByTheirLinks() {
+        XCTAssertEqual(using(signed { $0.links = [.web] }), .ask(lines: [.accounts], ownBuildBox: false))
+        XCTAssertEqual(using(signed { $0.links = [.mail] }), .ask(lines: [.sends], ownBuildBox: false))
+        XCTAssertEqual(using(own { $0.links = [.web] }), .ask(lines: [.noMaker, .accounts], ownBuildBox: false))
+        XCTAssertEqual(using(signed { $0.links = [.mail]; $0.bundleID = "com.microsoft.Outlook" }), .ask(lines: [.sends], ownBuildBox: false), "once")
+        for (one, two) in [("com.carriez.rustdesk", "com.googlecode.iterm2"), ("com.googlecode.iterm2", "com.carriez.rustdesk")] {
+            let many = signed { ($0.bundleID, $0.identifier, $0.links, $0.entitlements) = (one, two, [.mail, .web], [.networkFilter]) }
+            XCTAssertEqual(using(many), .ask(lines: [.protection, .runsCommands, .accounts, .sends, .otherComputer], ownBuildBox: false))
+        }
+    }
+
+    func testSafariIsABrowserAtItsOnePlace() {
+        let place = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/"
+        func safari(_ path: String, _ change: (inout ProgramFacts) -> Void = { _ in }) -> ProgramFacts {
+            signed {
+                ($0.team, $0.isPlatform, $0.path, $0.links) = (nil, true, path, [.web])
+                ($0.bundleID, $0.identifier) = ("com.apple.Safari", "com.apple.Safari")
+                change(&$0)
+            }
+        }
+        let real = safari(place + "Safari.app")
+        XCTAssertEqual(using(real), .ask(lines: [.accounts], ownBuildBox: false))
+        XCTAssertTrue(real.isAppleApp)
+        XCTAssertEqual(verdict(real), .never(.listed(.system)))
+        for path in [place + "Other.app", place + "Safari.app/Contents/Other.app", place + "Safari.app.other", place + "safari.app", place,
+                     "/Applications/Safari.app", "/Users/example" + place + "Safari.app"] {
+            XCTAssertEqual(using(safari(path)), .never(.listed(.system)), path)
+        }
+        XCTAssertEqual(using(safari(place + "Safari.app") { $0.signature = .invalid }), .never(.listed(.system)))
+        let claims = safari(place + "Safari.app") { ($0.isPlatform, $0.parts, $0.makersCopyInstalled) = (false, [], true) }
+        XCTAssertFalse(claims.isVouchedFor)
+        XCTAssertEqual(using(claims), .ask(lines: [.noMaker, .accounts], ownBuildBox: true))
+    }
+
+    /// Of Prosper's team only what is Prosper is never to be used; to be changed, all of it.
+    func testAnotherProgramOfOurTeamIsAQuestionAndProsperIsNever() {
+        func program(_ bundleID: String?, _ identifier: String?, _ change: (inout ProgramFacts) -> Void = { _ in }) -> ProgramFacts {
+            signed { ($0.team, $0.bundleID, $0.identifier) = (ours, bundleID, identifier); change(&$0) }
+        }
+        for id in ["eu.illegible.dobbyios", "eu.illegible.prosperous"] {
+            XCTAssertEqual(using(program(id, id)), plain, id)
+            XCTAssertEqual(verdict(program(id, id)), .never(.listed(.prosper)), id)
+        }
+        let never: [(String?, String?)] = [
+            ("eu.illegible.prosper", "eu.illegible.prosper"), ("eu.illegible.prosper.dev", nil), ("eu.illegible.prosperios", nil),
+            ("eu.illegible.prosperios.widget", nil), ("com.example.new", "eu.illegible.prosper"), ("eu.illegible.Prosper", "com.example.old"),
+            (nil, "eu.illegible.prosper.extensions"), (nil, "ProsperHelper"), (nil, "dch"), ("org.sparkle-project.Sparkle.Updater", nil),
+            (nil, nil), ("", ""),
+        ]
+        for (bundle, identifier) in never {
+            XCTAssertEqual(using(program(bundle, identifier)), .never(.listed(.prosper)), "\(bundle ?? "-") \(identifier ?? "-")")
+        }
+        // The same when the asking Prosper is a build without that team.
+        XCTAssertEqual(using(program("eu.illegible.dobbyios", nil) { ($0.ourTeam, $0.team) = (nil, "V5XV3994L8") }), plain)
+        XCTAssertEqual(using(program(nil, "dch") { ($0.ourTeam, $0.team) = (nil, "V5XV3994L8") }), .never(.listed(.prosper)))
+
+        func copy(_ part: String) -> ProgramFacts { own { $0.parts = [.init(identifier: part, team: ours)] } }
+        for part in ["eu.illegible.prosper", "eu.illegible.prosper.extensions", "eu.illegible.prosperios", "ProsperHelper", ""] {
+            XCTAssertEqual(using(copy(part)), .never(.changedCopy), part)
+        }
+        XCTAssertEqual(using(copy("eu.illegible.dobbyios.engine")), noMaker)
+        XCTAssertEqual(verdict(copy("eu.illegible.dobbyios.engine")), .never(.changedCopy))
+        let changed = own { ($0.bundleID, $0.parts) = ("eu.illegible.dobbyios", [.init(identifier: "eu.illegible.dobbyios.engine", team: ours)]) }
+        XCTAssertEqual(using(changed), .never(.changedCopy), "as a changed copy of any maker's")
     }
 }

@@ -53,10 +53,11 @@ final class ProgramReaderTests: XCTestCase {
     }
 
     /// `<folder>/<name>.app` with the practice program as its main program and, if named, as a part.
-    private func makeApp(_ folder: URL, name: String = "Practice", id: String, part: String? = nil) throws -> URL {
+    private func makeApp(_ folder: URL, name: String = "Practice", id: String, part: String? = nil, links: [String] = []) throws -> URL {
         let app = folder.appendingPathComponent("\(name).app"), programs = app.appendingPathComponent("Contents/MacOS")
         try FileManager.default.createDirectory(at: programs, withIntermediateDirectories: true)
-        let plist = ["CFBundleIdentifier": id, "CFBundleExecutable": "Practice", "CFBundlePackageType": "APPL"]
+        var plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": "Practice", "CFBundlePackageType": "APPL"]
+        if !links.isEmpty { plist["CFBundleURLTypes"] = [["CFBundleURLSchemes": links]] }
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: app.appendingPathComponent("Contents/Info.plist"))
         try copyPractice(to: programs.appendingPathComponent("Practice"))
@@ -402,6 +403,31 @@ final class ProgramReaderTests: XCTestCase {
         XCTAssertEqual(ProgramReader.entitlements(["com.apple.developer.endpoint-security.client": false]), [])
         XCTAssertEqual(ProgramReader.entitlements([network: ["packet-tunnel-provider", "content-filter-provider-systemextension"]]), [.networkFilter])
         XCTAssertEqual(ProgramReader.entitlements([network: ["packet-tunnel-provider"]]), [])
+    }
+
+    /// #3152: of the running program and of its file, also through a link to it, which is judged as the real one.
+    func testTheLinksAreReadWithTheSignature() async throws {
+        let folder = tempDir(), app = try makeApp(folder, id: "com.example.practice", links: ["HTTPS", "mailto", "practice"])
+        let running = await reader().facts(running: try start(practice(app)), session: .none)
+        XCTAssertEqual(running.links, [.web, .mail])
+        let link = folder.appendingPathComponent("Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        let linked = await reader().facts(file: link, session: .none)
+        XCTAssertEqual(linked, running)
+    }
+
+    func testGarbageForLinksIsNoLinkAndHidesNone() {
+        func links(_ types: Any) -> Set<ProgramFacts.Link> { ProgramReader.links(["CFBundleURLTypes": types]) }
+        func type(_ schemes: Any) -> [String: Any] { ["CFBundleURLSchemes": schemes] }
+        XCTAssertEqual(ProgramReader.links([:]), [])
+        let garbage: [Any] = ["http", 7, ["http"], type(["http"]), [type("http")], [type([1, Data(), ["http"]] as [Any])],
+                              [type(["httpx", "", " http", "http:"])], Array(repeating: type(["example", 3] as [Any]), count: 1000)]
+        for (row, types) in garbage.enumerated() { XCTAssertEqual(links(types), [], "row \(row)") }
+        XCTAssertEqual(links([type(["http"])]), [.web])
+        XCTAssertEqual(links([type(["Https"])]), [.web])
+        XCTAssertEqual(links([type(["MAILTO"])]), [.mail])
+        let hidden: [Any] = [7, type("x")] + Array(repeating: type([3, "example"] as [Any]), count: 1000) + [type([3, "http"] as [Any])]
+        XCTAssertEqual(links(hidden), [.web])
     }
 
     func testTheUserOfAToken() {

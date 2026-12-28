@@ -272,8 +272,8 @@ let package = Package(
         // #3061: Prosper's side of app blocks, no product yet; nothing in ProsperApp uses it so far.
         .target(
             name: "ProsperAppBlock",
-            dependencies: ["ProsperEngineKernel", "ProsperBlockCore", "ProsperAppStageCore", "CCPoolKeeperCore"],
-            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("ImageIO")]
+            dependencies: ["ProsperEngineKernel", "ProsperBlockCore", "ProsperAppStageCore", "CCPoolKeeperCore", "ProsperControl", "ProtectedPrograms"],
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("ImageIO"), .linkedFramework("Security"), .linkedFramework("LocalAuthentication")]
         ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
@@ -445,8 +445,8 @@ let package = Package(
             name: "ProcessMemoryCore"
         ),
         // #3072: the programs an agent may never touch, and how a program is recognised, for Process Lab, app blocks and the
-        // process helper. Foundation and Security only, so that the root helper can link it. App-only so far: the root
-        // Package.swift gets it with the first engine target that links it.
+        // process helper. Foundation and Security only, so that the root helper can link it. The root Package.swift declares
+        // it too, without a product: ProsperAppBlock links it (#3152).
         .target(
             name: "ProtectedPrograms",
             linkerSettings: [.linkedFramework("Security")]

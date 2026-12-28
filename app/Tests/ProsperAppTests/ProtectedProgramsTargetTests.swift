@@ -6,12 +6,13 @@ final class ProtectedProgramsTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    func testTheAppDeclaresTheTargetWithoutDependenciesAndTheRootDoesNotOfferIt() throws {
+    func testBothManifestsDeclareTheTargetWithoutDependenciesAndTheRootHasNoProduct() throws {
         let app = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertNotNil(app.firstMatch(of: #/\.target\(\s*name:\s*"ProtectedPrograms",\s*linkerSettings:\s*\[\.linkedFramework\("Security"\)\]\s*\)/#))
         let root = try String(contentsOf: Self.appDir.deletingLastPathComponent().appendingPathComponent("Package.swift"), encoding: .utf8)
         XCTAssertTrue(root.contains("ProsperEngineKernel"), "the root manifest was read")
-        XCTAssertFalse(root.contains("ProtectedPrograms"))
+        XCTAssertNotNil(root.firstMatch(of: #/\.target\(\s*name:\s*"ProtectedPrograms",\s*path:\s*"app\/Sources\/ProtectedPrograms",\s*linkerSettings:\s*\[\.linkedFramework\("Security"\)\]\s*\)/#))
+        XCTAssertFalse(root.contains(#".library(name: "ProtectedPrograms""#) || root.contains(#"targets: ["ProtectedPrograms""#))
     }
 
     func testTheSourcesImportFoundationAndSecurityAndOnlyRead() throws {
