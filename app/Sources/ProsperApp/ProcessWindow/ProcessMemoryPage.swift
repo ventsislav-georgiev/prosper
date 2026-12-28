@@ -17,9 +17,9 @@ enum ProcessMemoryColumn: String, CaseIterable, Sendable {
         case .protection: PlainListColumn(id: rawValue, title: "Protection", hint: "What the program may do with it: read (r), write (w), run code from it (x).", width: 84)
         case .use: PlainListColumn(id: rawValue, title: "Use", hint: "The file it comes from, or what else is known of it.", width: 74, isWide: true, isCutInMiddle: true)
         case .resident: PlainListColumn(id: rawValue, title: "Resident", hint: "How much of it is in memory now.", width: 76, isRight: true)
-        case .own: PlainListColumn(id: rawValue, title: "Private", hint: "In memory, and no other program uses it.", width: 72, isRight: true)
-        case .shared: PlainListColumn(id: rawValue, title: "Shared", hint: "In memory, and other programs use it too, or can.", width: 72, isRight: true)
-        case .dirty: PlainListColumn(id: rawValue, title: "Dirty", hint: "In memory and written to: it cannot be read again from a file.", width: 72, isRight: true, isUsual: false)
+        case .own: PlainListColumn(id: rawValue, title: "Private", hint: "In memory, and no other program uses it.", width: 74, isRight: true)
+        case .shared: PlainListColumn(id: rawValue, title: "Shared", hint: "In memory, and other programs use it too, or can.", width: 74, isRight: true)
+        case .dirty: PlainListColumn(id: rawValue, title: "Dirty", hint: "In memory and written to: it cannot be read again from a file.", width: 74, isRight: true, isUsual: false)
         case .swapped: PlainListColumn(id: rawValue, title: "Swapped", hint: "Moved out of the memory by macOS: compressed or on the disk.", width: 78, isRight: true, isUsual: false)
         case .mostProtection: PlainListColumn(id: rawValue, title: "Greatest protection", hint: "The most that the program can ever be allowed to do with it.", width: 138, isUsual: false)
         }
