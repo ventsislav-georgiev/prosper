@@ -1,0 +1,12 @@
+{
+ "entry": 3154,
+ "filter": "PerfRecorderTests|ControlPerfTests",
+ "mutants": [
+  {"name": "minutes-run-together", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "if let s = short, Self.minute(s.t) != Self.minute(r.t) || (s.n ?? 0) >= Self.maxShort {", "new": "if let s = short, (s.n ?? 0) >= Self.maxShort {", "expect": "killed", "filter": "PerfRecorderTests/testShortStallsLandInTheirOwnDayOverMidnight"},
+  {"name": "switching-off-leaves-the-minute", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "            store.settle()   // #3154\n", "new": "", "expect": "killed", "filter": "PerfRecorderTests/testSwitchingOffAndQuittingWriteTheRunningMinute"},
+  {"name": "any-op-name-written", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "if let op = r.op, PerfDiagnostics.isOpName(op) {", "new": "if let op = r.op {", "expect": "killed", "filter": "PerfRecorderTests/testAMinuteOfShortStallsIsOneLine"},
+  {"name": "no-reserve-for-the-worst", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "dayMaxBytes + (Self.severe(r) ? reserveBytes : 0)", "new": "dayMaxBytes", "expect": "killed", "filter": "PerfRecorderTests/testAFullDaySaysSinceWhenAndHowManyAndKeepsRoomForTheWorst"},
+  {"name": "a-full-day-forgets-at-each-batch", "file": "app/Sources/ProsperApp/PerfRecorder.swift", "old": "let was = Self.full(url)", "new": "let was: Full? = nil", "expect": "killed", "filter": "PerfRecorderTests/testAFullDaySaysSinceWhenAndHowManyAndKeepsRoomForTheWorst"},
+  {"name": "the-report-leaves-the-counted-out", "file": "app/Sources/ProsperApp/Control/ControlPerf.swift", "old": "let n = ms.count + c.n\n", "new": "let n = ms.count\n", "expect": "killed", "filter": "ControlPerfTests/testTheReportCountsTheSameStallsTheSameOldNewAndMixed"}
+ ]
+}

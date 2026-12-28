@@ -64,13 +64,45 @@ enum ControlPerf {
                 "p95": .number(percentile(s, 0.95)), "max": .number(s.last ?? 0)]
     }
 
+    /// #3154: count, p50, p95 and max over every stall, the ones a day file holds as counts included. A counted one stands
+    /// at the middle of its whole ms (8.5 to 15.5), so a percentile of 16 ms or more is exact and a smaller one is at most
+    /// 0.5 ms off and named in `estimated`. `long` and `short` split them at 16 ms, for old lines and counts alike.
+    nonisolated static func stalls(_ r: PerfStore.Read) -> [String: ControlJSON] {
+        let ms = r.stalls.map(\.ms), long = ms.filter { $0 >= PerfStore.longFromMs }, c = r.short
+        let n = ms.count + c.n
+        var all: [(ms: Double, n: Int)] = ms.map { ($0, 1) }
+        for (i, k) in c.by.enumerated() { all.append((PerfStore.shortFromMs + 0.5 + Double(i), k)) }
+        all.sort { $0.ms < $1.ms }
+        func rank(_ p: Double) -> Double {
+            var left = max((p * Double(n)).rounded(.up), 1)
+            for (v, k) in all {
+                left -= Double(k)
+                if left <= 0 { return v }
+            }
+            return 0
+        }
+        let p = ["p50": rank(0.5), "p95": rank(0.95)]
+        let few = ms.filter { $0 < PerfStore.longFromMs }
+        var out = p.mapValues { ControlJSON.number($0) }
+        out["count"] = .number(Double(n))
+        out["max"] = .number(max(ms.max() ?? 0, c.max))
+        out["estimated"] = .array(c.n == 0 ? [] : p.filter { $0.value < PerfStore.longFromMs }.keys.sorted().map { .string($0) })
+        out["long"] = .object(stats(long))
+        out["short"] = .object(["count": .number(Double(few.count + c.n)), "max": .number(max(few.max() ?? 0, c.max)),
+                                "totalMs": .number(((few.reduce(0, +) + c.sum) * 100).rounded() / 100)])
+        return out
+    }
+
     nonisolated static func json(_ r: PerfStore.Read, since: Double, until: Double, slowest: Int, enabled: Bool) -> ControlJSON {
         let ops = r.ops.map { (name: $0.key, p95: percentile($0.value.sorted(), 0.95), s: stats($0.value)) }
             .sorted { ($0.p95, $1.name) > ($1.p95, $0.name) }
-        var stall = stats(r.stalls.map(\.ms))
-        var byEvent = Dictionary(uniqueKeysWithValues: events.map { ($0, 0.0) })
+        var stall = stalls(r)
+        var byEvent = Dictionary(uniqueKeysWithValues: events.map { ($0, Double(r.short.events[$0] ?? 0)) })
         for s in r.stalls { byEvent[events.contains(s.event ?? "") ? s.event! : "other", default: 0] += 1 }
         stall["events"] = .object(byEvent.mapValues { .number($0) })
+        var byOp = r.short.ops
+        for s in r.stalls { if let op = s.op { byOp[op, default: 0] += 1 } }
+        stall["ops"] = .object(byOp.mapValues { .number(Double($0)) })
         let slow = r.stalls.sorted { ($0.ms, $1.t) > ($1.ms, $0.t) }.prefix(slowest).map { s -> ControlJSON in
             var o: [String: ControlJSON] = [
                 "t": .number(s.t), "ms": .number(s.ms), "event": .string(events.contains(s.event ?? "") ? s.event! : "other"),
@@ -99,6 +131,7 @@ enum ControlPerf {
             }),
             "diagnostics": .object(Dictionary(uniqueKeysWithValues: PerfDiagnostics.diagKinds.map { ($0, .number(Double(r.diags[$0] ?? 0))) })),
             "days": .array(r.days.map { .object(["day": .string($0.day), "bytes": .number(Double($0.bytes))]) }),
+            "full": .array(r.full.map { .object(["day": .string($0.day), "since": .number($0.full.since), "dropped": .number(Double($0.full.dropped))]) }),
             "skipped": .number(Double(r.skipped)),
         ])
     }
@@ -109,7 +142,7 @@ extension ControlRegistry {
     static func registerPerf(_ r: inout ControlRegistry) {
         r.register(ControlCommand(
             name: "perf.report",
-            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it, cpuMs: the main thread's CPU time in it, commitMs: its part in layout and the display commit, and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation, frame and window class names only; enabled tells whether recording is on.",
+            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and by the slowest operation inside them (stalls under 16 ms are recorded as counts per minute, so p50 or p95 under 16 ms is within 0.5 ms and then named in estimated; long: those of 16 ms or more, exact; short: the others) and the slowest few of those recorded one by one (each with the slowest operation inside it, cpuMs: the main thread's CPU time in it, commitMs: its part in layout and the display commit, and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read, and in full each day whose file was full: since, the time of the first record it dropped, and dropped, how many. Numbers, operation, frame and window class names only; enabled tells whether recording is on.",
             args: ["since": ControlArg(type: "number", summary: "epoch seconds; default 24 h before until"),
                    "until": ControlArg(type: "number", summary: "epoch seconds; default now; at most 14 days after since"),
                    "slowest": ControlArg(type: "number", summary: "how many of the slowest stalls to list, 0 to 200, default 20")],

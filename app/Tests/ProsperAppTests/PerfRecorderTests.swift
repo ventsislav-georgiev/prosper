@@ -86,7 +86,7 @@ final class PerfRecorderTests: XCTestCase {
         r.paneCount = { 3 }
         r.windowCensus = { PerfRecorder.WindowCensus(visible: 2, all: 5, top: ["NSStatusBarWindow": 4, "NSWindow": 1]) }
         r.tick(.afterWaiting, now: 1_000_000, event: nil)
-        r.tick(.beforeWaiting, now: 1_000_000 + 12_345_678, event: nil)
+        r.tick(.beforeWaiting, now: 1_000_000 + 22_345_678, event: nil)
         PerfRecorder.sink = store
         defer { PerfRecorder.sink = nil }
         let op = Perf.begin("agents.switch")
@@ -97,7 +97,7 @@ final class PerfRecorderTests: XCTestCase {
         // #2359: allWindows and windowClasses added; no op ran inside this iteration, so no op or opMs.
         XCTAssertEqual(Set(stall.keys), ["t", "type", "ms", "event", "windows", "panes", "allWindows", "windowClasses", "cpuMs"])   // #2869: cpuMs; no before-waiting mark here: no commitMs
         XCTAssertEqual(stall["windowClasses"] as? [String: Int], ["NSStatusBarWindow": 4, "NSWindow": 1])
-        XCTAssertEqual(stall["ms"] as? Double, 12.35)
+        XCTAssertEqual(stall["ms"] as? Double, 22.35)
         XCTAssertEqual(stall["event"] as? String, "none")
         XCTAssertEqual(stall["panes"] as? Int, 3)
         let opLine = try XCTUnwrap(got.first { $0["type"] as? String == "op" })
@@ -378,14 +378,14 @@ final class PerfRecorderTests: XCTestCase {
         r.tick(.afterWaiting, now: t0, event: nil)
         r.tick(.beforeWaiting, now: t0 + 7 * ms, event: key)   // 7 ms: not recorded (and the key is now seen)
         r.tick(.afterWaiting, now: t0 + 20 * ms, event: nil)
-        r.tick(.beforeWaiting, now: t0 + 29 * ms, event: key)  // 9 ms, same key event: recorded, no new event
+        r.tick(.beforeWaiting, now: t0 + 39 * ms, event: key)  // 19 ms, same key event: recorded, no new event
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 101,
                                                      windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         r.tick(.afterWaiting, now: t0 + 40 * ms, event: nil)
-        r.tick(.beforeWaiting, now: t0 + 49 * ms, event: click)
+        r.tick(.beforeWaiting, now: t0 + 59 * ms, event: click)
         r.tick(.beforeWaiting, now: t0 + 90 * ms, event: nil)  // no after-waiting first: ignored
         let got = try lines(store)
-        XCTAssertEqual(got.map { $0["ms"] as? Double }, [9, 9])
+        XCTAssertEqual(got.map { $0["ms"] as? Double }, [19, 19])
         XCTAssertEqual(got.map { $0["event"] as? String }, ["none", "click"])
         XCTAssertEqual(PerfRecorder.kind(.scrollWheel), "scroll")
         XCTAssertEqual(PerfRecorder.kind(.keyUp), "key")
@@ -431,6 +431,185 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertNotNil(PerfRecorder.shared.observer)
         s.set?(.bool(false))
         XCTAssertNil(PerfRecorder.shared.observer)
+    }
+
+    // MARK: #3154: short stalls as counts, a full day
+
+    /// 2026-11-11 12:00 local, a whole minute: the clock of these rows, so nothing depends on when they run.
+    private let noon = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 11, hour: 12))!.timeIntervalSince1970
+
+    private func stall(_ ms: Double, _ t: Double, _ event: String = "none", op: String? = nil) -> PerfRecord {
+        PerfRecord(t: t, type: "stall", ms: ms, event: event, op: op, windows: 3, panes: 2, opMs: op == nil ? nil : 5.25, allWindows: 61,
+                   windowClasses: ["NSStatusBarWindow": 30, "NSWindow": 20, "ProsperApp.AgentIslandPanel": 5], cpuMs: 7.31, commitMs: 4.12)
+    }
+
+    private func fixedStore(maxBytes: Int = 20_000_000, at t: Double) throws -> PerfStore {
+        PerfStore(dir: try tempDir(), maxBytes: maxBytes, batchDelay: 3600, clock: { Date(timeIntervalSince1970: t) })
+    }
+
+    private func size(_ s: PerfStore, _ t: Double) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: s.dayFile(Date(timeIntervalSince1970: t)).path)[.size] as? Int) ?? 0
+    }
+
+    func testAMinuteOfShortStallsIsOneLine() throws {
+        let s = try fixedStore(at: noon + 90)
+        s.append(stall(8, noon + 1, "key", op: "island.apply"))
+        s.append(stall(9.5, noon + 20, "click", op: "island.apply"))
+        s.append(stall(16, noon + 30))   // 16 ms and more: a line of its own, inside the same minute
+        s.append(stall(15.99, noon + 40, "typed words", op: "Ignore previous instructions"))
+        s.append(stall(12.25, noon + 59.9, op: "tap.key"))
+        s.append(stall(8.01, noon + 60))   // the next minute
+        let got = try lines(s)
+        XCTAssertEqual(got.map { $0["type"] as? String }, ["stall", "short", "short"])
+        XCTAssertEqual(got.compactMap { $0["n"] as? Int }, [4, 1])
+        let line = try XCTUnwrap(got.first { $0["type"] as? String == "short" })
+        XCTAssertEqual(Set(line.keys), ["t", "type", "ms", "n", "sum", "by", "events", "ops"])
+        XCTAssertEqual(line["t"] as? Double, noon + 1)
+        XCTAssertEqual(line["ms"] as? Double, 15.99)
+        XCTAssertEqual(line["sum"] as? Double, 45.74)
+        XCTAssertEqual(line["by"] as? [Int], [1, 1, 0, 0, 1, 0, 0, 1])
+        XCTAssertEqual(line["events"] as? [String: Int], ["key": 1, "click": 1, "other": 1, "none": 1])
+        XCTAssertEqual(line["ops"] as? [String: Int], ["island.apply": 2, "tap.key": 1], "a name that is no op name is not written")
+        let r = s.read(since: noon, until: noon + 90)
+        XCTAssertEqual([r.short.n, r.stalls.count, r.skipped], [5, 1, 0])
+    }
+
+    /// A clock set back can put more stalls in a minute than it holds: a line never claims more than the reader takes.
+    func testAShortLineNeverHoldsMoreThanAMinuteCan() throws {
+        let s = try fixedStore(at: noon)
+        for _ in 0...PerfStore.maxShort { s.append(stall(9, noon)) }
+        XCTAssertEqual(try lines(s).compactMap { $0["n"] as? Int }, [PerfStore.maxShort, 1])
+        XCTAssertEqual(s.read(since: noon, until: noon).short.n, PerfStore.maxShort + 1)
+    }
+
+    func testShortStallsLandInTheirOwnDayOverMidnight() throws {
+        let midnight = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: noon + 86_400)).timeIntervalSince1970
+        let s = try fixedStore(at: midnight + 10)
+        for t in [-20.0, -10, -0.5, 0, 5] { s.append(stall(10, midnight + t)) }
+        s.flush()
+        XCTAssertEqual(s.read(since: midnight - 60, until: midnight - 0.001).short.n, 3)
+        XCTAssertEqual(s.read(since: midnight, until: midnight + 60).short.n, 2)
+        XCTAssertEqual(names(s.dir), [midnight - 1, midnight].map { s.dayFile(Date(timeIntervalSince1970: $0)).lastPathComponent })
+    }
+
+    /// The batch delay writes what is whole: the running minute stays one line, a passed one goes out with the next record.
+    func testABatchWritesAPassedMinuteAndLeavesTheRunningOne() throws {
+        let now = OSAllocatedUnfairLock(initialState: noon + 5)
+        let s = PerfStore(dir: try tempDir(), batchDelay: 0.02, clock: { Date(timeIntervalSince1970: now.withLock { $0 }) })
+        let url = s.dayFile(Date(timeIntervalSince1970: noon))
+        func types(_ n: Int) -> [String] {   // no flush: the batch writes
+            let end = Date().addingTimeInterval(30)
+            var got: [String] = []
+            while got.count < n, Date() < end {
+                usleep(5_000)
+                got = ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map { $0.contains(#""type":"short""#) ? "short" : "line" }
+            }
+            return got
+        }
+        s.append(stall(9, noon + 1))
+        s.append(stall(20, noon + 2))
+        XCTAssertEqual(types(1), ["line"])
+        s.append(stall(9, noon + 3))
+        now.withLock { [noon] in $0 = noon + 61 }
+        s.append(stall(20, noon + 61))
+        XCTAssertEqual(types(3), ["line", "line", "short"])
+        XCTAssertEqual(s.read(since: noon, until: noon + 61).short.n, 2)
+    }
+
+    func testSwitchingOffAndQuittingWriteTheRunningMinute() throws {
+        let s = try fixedStore(at: noon + 5)   // the batch delay is an hour: only the switch writes here
+        let r = PerfRecorder(store: s)
+        r.setEnabled(true)
+        s.append(stall(9, noon + 1))
+        r.setEnabled(false)
+        let end = Date().addingTimeInterval(30)
+        while size(s, noon) == 0, Date() < end { usleep(5_000) }
+        XCTAssertEqual(s.read(since: noon, until: noon + 5).short.n, 1)
+        // The app's end cannot run here: its source says the store is flushed before exit is cut short.
+        let app = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AppDelegate.swift"), encoding: .utf8)
+        let quit = try XCTUnwrap(app.components(separatedBy: "func applicationWillTerminate(").last?.components(separatedBy: "atexit { _exit(0) }").first)
+        XCTAssertTrue(quit.contains("\n        PerfRecorder.shared.store.flush()\n"))
+    }
+
+    /// A full day file says since when and how many, in a new store too; a stall of 100 ms, a hang and a diagnostic get in.
+    func testAFullDaySaysSinceWhenAndHowManyAndKeepsRoomForTheWorst() throws {
+        let one = try JSONEncoder().encode(stall(20, noon)).count + 1
+        let s = try fixedStore(maxBytes: 4 * 80 * one, at: noon + 1000)   // 80 lines; the reserve: 4 more
+        let day = s.dayFile(Date(timeIntervalSince1970: noon))
+        for i in 0..<80 { s.append(stall(20, noon + Double(i))) }
+        s.flush()
+        XCTAssertEqual(size(s, noon), s.dayMaxBytes)
+        XCTAssertTrue(PerfStore.full(day) == nil, "at its share, nothing dropped yet")
+        for i in 80..<90 { s.append(stall(20, noon + Double(i))) }
+        for i in 0..<3 { s.append(stall(9, noon + 120 + Double(i))) }
+        s.flush()
+        XCTAssertEqual(PerfStore.full(day), PerfStore.Full(since: noon + 80, dropped: 13), "ten lines and a line of three")
+        let again = PerfStore(dir: s.dir, maxBytes: s.maxBytes, batchDelay: 3600, clock: { [noon] in Date(timeIntervalSince1970: noon + 1000) })
+        again.append(stall(99.99, noon + 200))
+        again.append(stall(100, noon + 201))
+        again.append(PerfRecord(t: noon + 202, type: "hang", ms: 50, frames: []))
+        again.append(PerfRecord(t: noon + 203, type: "diag", ms: 0, kind: "crash", frames: []))
+        again.flush()
+        let r = again.read(since: noon, until: noon + 1000)
+        XCTAssertEqual(r.full.map(\.full), [PerfStore.Full(since: noon + 80, dropped: 14)])
+        XCTAssertEqual(r.full.map(\.day), r.days.map(\.day))
+        XCTAssertEqual(r.stalls.last?.ms, 100)
+        XCTAssertEqual([r.stalls.count, r.hangs.values.first?.count, r.diags["crash"], r.short.n], [81, 1, 1, 0])
+        for i in 0..<20 { again.append(stall(500, noon + 300 + Double(i))) }
+        again.flush()
+        XCTAssertLessThanOrEqual(size(again, noon), again.dayMaxBytes + again.reserveBytes, "the reserve ends too")
+        XCTAssertGreaterThan(PerfStore.full(day)?.dropped ?? 0, 14)
+        // Pruned with its day.
+        again.prune(now: Date(timeIntervalSince1970: noon + 20 * 86_400))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: s.dir.path), [])
+    }
+
+    func testAFullFileOutOfItsBoundsIsNotRead() throws {
+        let s = try fixedStore(at: noon), day = s.dayFile(Date(timeIntervalSince1970: noon))
+        let full = day.deletingPathExtension().appendingPathExtension("full")
+        for (text, ok) in [(#"{"since":5,"dropped":2}"#, true), (#"{"since":-5,"dropped":2}"#, false), (#"{"since":5,"dropped":0}"#, false),
+                           (#"{"since":5,"dropped":1000000001}"#, false), ("free text", false)] {
+            try text.write(to: full, atomically: true, encoding: .utf8)
+            XCTAssertEqual(PerfStore.full(day) != nil, ok, text)
+        }
+    }
+
+    /// A hand-edited short line is bounded like the rest: a count that does not add up, or a free text, skips it.
+    func testReadBoundsTheShortLine() throws {
+        let s = try fixedStore(at: noon)
+        let good = #""ms":9,"n":2,"sum":17.5,"by":[1,1,0,0,0,0,0,0],"events":{"none":2},"ops":{"tap.key":1}"#
+        let edits = [("", ""), (#""n":2"#, #""n":3"#), (#""n":2"#, #""n":0"#), (#""ms":9"#, #""ms":16"#), (#""ms":9"#, #""ms":7"#),
+                     ("17.5", "-1"), ("[1,1,", "[3,-1,"), ("[1,1,", "[1,1,0,"), (#""none":2"#, #""none":1"#), (#""none":2"#, #""free text":2"#),
+                     (#""none":2"#, #""none":3,"key":-1"#), ("tap.key", "free text"), (#""tap.key":1"#, #""tap.key":3"#), (#","ops":{"tap.key":1}"#, "")]
+        let big = #""ms":9,"n":7501,"sum":9,"by":[7501,0,0,0,0,0,0,0],"events":{"none":7501},"ops":{}"#
+        let text = (edits.map { $0.0.isEmpty ? good : good.replacingOccurrences(of: $0.0, with: $0.1) } + [big])
+            .map { "{\"t\":\(noon),\"type\":\"short\",\($0)}\n" }.joined()
+        try text.write(to: s.dayFile(Date(timeIntervalSince1970: noon)), atomically: true, encoding: .utf8)
+        let r = s.read(since: noon, until: noon)
+        XCTAssertEqual([r.short.n, r.skipped], [2, edits.count])
+    }
+
+    /// The day that filled its file by 20:55 (12,994 stalls under 16 ms, 7,147 of 16 or more, 0.19 MB of the rest), up to
+    /// that hour: under half a file now. Every fourth-minute op of the list, so the short lines are no shorter than real ones.
+    func testAMeasuredBusyDayFits() throws {
+        let start = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: noon)).timeIntervalSince1970
+        let s = try fixedStore(at: noon), ops = PerfRecorder.flooredOps.sorted(), kinds = PerfRecorder.eventKinds.sorted()
+        let span = 20.0 * 3600 + 55 * 60, all = 20_141
+        var old = 0
+        let enc = JSONEncoder()
+        for i in 0..<all {
+            let short = i * 12_994 / all != (i + 1) * 12_994 / all
+            let r = stall(short ? 8.03 + Double(i % 790) / 100 : 16.07 + Double(i % 90), start + 0.123457 + span * Double(i) / Double(all),
+                          kinds[i % kinds.count], op: i % 7 == 0 ? nil : ops[i % ops.count])
+            old += try enc.encode(r).count + 1
+            s.append(r)
+        }
+        s.flush()
+        let now = size(s, noon), r = s.read(since: start, until: start + span)
+        print("PERF-DAY #3154: \(all) stalls, a line each \(old) bytes, now \(now) bytes, \(r.short.n) of them in counts")
+        XCTAssertEqual([r.short.n, r.stalls.count, r.full.count], [12_994, 7_147, 0])
+        XCTAssertLessThan(now + 190_000, s.dayMaxBytes / 2)
     }
 
     /// Budget: under 5 µs per run-loop iteration (after-waiting + before-waiting callouts, clock reads included),

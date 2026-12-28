@@ -1345,6 +1345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for record in extensions.records {
             LiveExtensionHostServices.shared.resetResources(extensionID: record.id, keepsLid: !Self.personQuit)
         }
+        // #3154: the last batch and the running minute's short stalls (also when recording was switched off a moment ago).
+        PerfRecorder.shared.store.flush()
         // llama.cpp's Metal backend aborts in a C++ static destructor when exit()
         // runs while a model is still resident (ggml_metal_device_free →
         // ggml_metal_rsets_free → ggml_abort), so every normal quit filed a SIGABRT

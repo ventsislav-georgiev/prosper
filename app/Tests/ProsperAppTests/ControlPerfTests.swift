@@ -26,7 +26,7 @@ final class ControlPerfTests: XCTestCase {
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: d) }
-        return PerfStore(dir: d, maxBytes: maxBytes)
+        return PerfStore(dir: d, maxBytes: maxBytes, clock: { [noon] in noon })
     }
 
     private func at(_ days: Int, hours: Double = 0) -> Double {
@@ -62,6 +62,52 @@ final class ControlPerfTests: XCTestCase {
     }
 
     // MARK: -
+
+    /// #3154: the same stalls written a line each (as before), as counts, and half and half in one day file give the same
+    /// answer: counts by event and op, max, the split at 16 ms, every percentile of 16 ms or more; a smaller one within 0.5.
+    func testTheReportCountsTheSameStallsTheSameOldNewAndMixed() throws {
+        let kinds = ["key", "click", "none", "scroll", "other"], ops = ["island.apply", "tap.key", nil]
+        let all = (0..<200).map { i -> PerfRecord in
+            var r = stall(i % 3 == 0 ? 16 + Double(i) : 8 + Double(i % 80) / 10, at(0) + Double(i) * 1.5, kinds[i % 5])
+            r.op = ops[i % 3 == 0 ? i % 2 : i % 3]
+            return r
+        }
+        func answer(old: ArraySlice<PerfRecord>, new: ArraySlice<PerfRecord>) throws -> (top: [String: ControlJSON], stalls: [String: ControlJSON]) {
+            let s = try tempStore()
+            try write(s, 0, old.map(line).joined())
+            for r in new { s.append(r) }
+            s.flush()
+            let r = s.read(since: at(0), until: at(0) + 600)
+            XCTAssertEqual(r.short.n > 0, !new.isEmpty, "control: the new way counts")
+            guard case .object(let o) = ControlPerf.json(r, since: at(0), until: at(0) + 600, slowest: 20, enabled: true),
+                  case .object(let st)? = o["stalls"] else { XCTFail(); return ([:], [:]) }
+            return (o, st)
+        }
+        let old = try answer(old: all[...], new: [])
+        XCTAssertEqual(old.stalls["count"], .number(200))
+        XCTAssertEqual(old.stalls["estimated"], .array([]))
+        guard case .number(let p50)? = old.stalls["p50"] else { return XCTFail() }
+        XCTAssertLessThan(p50, 16, "control: the median is a short one")
+        for new in [try answer(old: [], new: all[...]), try answer(old: all[..<100], new: all[100...])] {
+            for key in ["count", "p95", "max", "events", "ops", "long", "short"] { XCTAssertEqual(new.stalls[key], old.stalls[key], key) }
+            for key in ["slowest", "skipped", "ops", "full"] { XCTAssertEqual(new.top[key], old.top[key], key) }
+            XCTAssertEqual(new.stalls["estimated"], .array([.string("p50")]))
+            guard case .number(let p)? = new.stalls["p50"] else { return XCTFail() }
+            XCTAssertEqual(p, p50, accuracy: 0.5)
+        }
+    }
+
+    /// #3154: a day whose file was full is named with the time of the first record it dropped and how many.
+    func testTheReportNamesAFullDay() throws {
+        let s = try tempStore(maxBytes: 4000)
+        for i in 0..<100 { s.append(stall(20, at(0) + Double(i))) }
+        s.flush()
+        let r = s.read(since: at(0), until: at(0) + 100)
+        guard case .object(let o) = ControlPerf.json(r, since: at(0), until: at(0) + 100, slowest: 0, enabled: true) else { return XCTFail() }
+        XCTAssertTrue((1..<100).contains(r.stalls.count), "control: some fit")
+        XCTAssertEqual(o["full"], .array([.object(["day": .string(r.days.first?.day ?? ""), "since": .number(at(0) + Double(r.stalls.count)),
+                                                   "dropped": .number(Double(100 - r.stalls.count))])]))
+    }
 
     func testPercentilesAreNearestRank() {
         let one20 = (1...20).map(Double.init)
@@ -215,7 +261,7 @@ final class ControlPerfTests: XCTestCase {
         let now = Date().timeIntervalSince1970
         ControlPerf.store = { s }
         ControlPerf.now = { Date(timeIntervalSince1970: now) }
-        for i in 1...30 { s.append(stall(Double(i), now - 10)) }
+        for i in 1...30 { s.append(stall(Double(i + 15), now - 10)) }   // #3154: 16 ms and more, each its own line
         func slow(_ args: [String: ControlJSON]) async -> [ControlJSON] {
             let r = await call(args)
             guard case .array(let a)? = object(r)["slowest"] else { XCTFail("\(r)"); return [] }
@@ -224,7 +270,7 @@ final class ControlPerfTests: XCTestCase {
         let all = await slow([:])
         XCTAssertEqual(all.count, 20)
         guard case .object(let first)? = all.first else { return XCTFail("\(all)") }
-        XCTAssertEqual(first["ms"], .number(30))
+        XCTAssertEqual(first["ms"], .number(45))
         let none = await slow(["slowest": .number(0)])
         XCTAssertTrue(none.isEmpty)
     }
@@ -289,7 +335,7 @@ final class ControlPerfTests: XCTestCase {
         let today = Date()
         let yesterday = s.dayFile(Calendar.current.date(byAdding: .day, value: -1, to: today)!)
         try Data(repeating: 0x20, count: 900).write(to: yesterday)
-        for _ in 0..<200 { s.append(stall(12, today.timeIntervalSince1970)) }
+        for _ in 0..<200 { s.append(stall(20, today.timeIntervalSince1970)) }
         s.flush()
         let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: s.dayFile(today).path)[.size] as? Int)
         XCTAssertLessThanOrEqual(size, 1000)

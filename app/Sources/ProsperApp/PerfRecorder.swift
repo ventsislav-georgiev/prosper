@@ -27,6 +27,13 @@ struct PerfRecord: Codable, Equatable {
     // the part of ms after its before-waiting work began: SwiftUI's layout and the Core Animation commit. nil in older lines.
     var cpuMs: Double?
     var commitMs: Double?
+    // #3154 ("short": the stalls of one minute from PerfStore.shortFromMs to under longFromMs, t: the first one's, ms: the
+    // largest): how many, their summed ms, how many by whole ms from shortFromMs up, by event kind, and by slowest op.
+    var n: Int?
+    var sum: Double?
+    var by: [Int]?
+    var events: [String: Int]?
+    var ops: [String: Int]?
 
     static func ms(_ ns: UInt64) -> Double { (Double(ns) / 10_000).rounded() / 100 }
 }
@@ -34,7 +41,9 @@ struct PerfRecord: Codable, Equatable {
 /// #2079: JSON lines under Application Support/Prosper/perf, one `yyyy-MM-dd.jsonl` per local day. Records are
 /// batched on a utility queue and written at most every `batchDelay`, never from the caller's thread. Caps:
 /// `maxDays` day files and `maxBytes` in total, the oldest file deleted first (`prune`); one day file stops growing at
-/// `dayMaxBytes` (#2286), so a day of sustained stalls cannot push every older day out.
+/// `dayMaxBytes` (#2286), so a day of sustained stalls cannot push every older day out. #3154: stalls under `longFromMs`
+/// are summed to one "short" line a minute; a full day file still takes severe records up to `reserveBytes` more, and a
+/// `yyyy-MM-dd.full` file beside it (one small JSON object, `Full`) says since when and how many records were dropped.
 final class PerfStore: @unchecked Sendable {
     /// Under XCTest a throwaway dir, never the real Application Support (as ClipboardStore.defaultDir).
     static var defaultDir: URL {
@@ -55,6 +64,9 @@ final class PerfStore: @unchecked Sendable {
     // Queue-only state.
     private var pending: [PerfRecord] = []
     private var scheduled = false
+    /// #3154: the running minute's short stalls, not yet a line.
+    private var short: PerfRecord?
+    private let clock: @Sendable () -> Date
     private let dayFormat: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -62,7 +74,9 @@ final class PerfStore: @unchecked Sendable {
         return f
     }()
 
-    init(dir: URL, maxDays: Int = 14, maxBytes: Int = 20_000_000, batchDelay: TimeInterval = 5) {
+    init(dir: URL, maxDays: Int = 14, maxBytes: Int = 20_000_000, batchDelay: TimeInterval = 5,
+         clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.clock = clock
         self.dir = dir
         self.maxDays = maxDays
         self.maxBytes = maxBytes
@@ -81,8 +95,34 @@ final class PerfStore: @unchecked Sendable {
         }
     }
 
-    /// Queue only.
+    /// #3154: a stall from `shortFromMs` (the recorder's threshold) to under `longFromMs` is counted, not written.
+    static let shortFromMs = 8.0, longFromMs = 16.0
+    /// Stalls of 8 ms a minute can hold: more in one line only after the clock was set back, and then a second line is begun.
+    static let maxShort = 7_500
+
+    private static func minute(_ t: Double) -> Double { (t / 60).rounded(.down) }
+
+    /// Queue only. A short stall joins its minute's sum; the first one of another minute makes the sum a line. A sum alone
+    /// schedules no write, so nothing wakes the Mac for it: it waits for the next record, a flush or `settle`.
     private func enqueue(_ r: PerfRecord) {
+        guard r.type == "stall", r.ms >= Self.shortFromMs, r.ms < Self.longFromMs else { return push(r) }
+        if let s = short, Self.minute(s.t) != Self.minute(r.t) || (s.n ?? 0) >= Self.maxShort {
+            short = nil
+            push(s)
+        }
+        var s = short ?? PerfRecord(t: r.t, type: "short", ms: 0, n: 0, sum: 0, by: Array(repeating: 0, count: Read.Short.buckets),
+                                    events: [:], ops: [:])
+        s.ms = max(s.ms, r.ms)
+        s.n = (s.n ?? 0) + 1
+        s.sum = (((s.sum ?? 0) + r.ms) * 100).rounded() / 100
+        s.by?[Int(r.ms - Self.shortFromMs)] += 1   // 0...7 by the guard above
+        s.events?[r.event.flatMap { PerfRecorder.eventKinds.contains($0) ? $0 : nil } ?? "other", default: 0] += 1
+        if let op = r.op, PerfDiagnostics.isOpName(op) { s.ops?[op, default: 0] += 1 }
+        short = s
+    }
+
+    /// Queue only.
+    private func push(_ r: PerfRecord) {
         pending.append(r)
         if pending.count >= 512 { write() } else if !scheduled {
             scheduled = true
@@ -92,14 +132,43 @@ final class PerfStore: @unchecked Sendable {
 
     /// A quarter of `maxBytes`: the newest day can push out at most what four full days hold, never the whole history.
     var dayMaxBytes: Int { maxBytes / 4 }
+    /// #3154: what a day file at its share still takes of `severe` records, on top of the share (`prune` keeps the total).
+    var reserveBytes: Int { dayMaxBytes / 20 }
+    static func severe(_ r: PerfRecord) -> Bool { r.ms >= 100 || r.type == "hang" || r.type == "diag" }
 
-    /// Writes what is pending and waits on the store's queue: tests, and perf.report off main (#2286).
-    func flush() { queue.sync { write() } }
+    /// #3154: what the `.full` file holds: the time of the first record dropped from that day and how many were.
+    struct Full: Codable, Equatable {
+        var since: Double
+        var dropped: Int
+        static let maxDropped = 1_000_000_000
+    }
+
+    /// Writes what is pending and waits on the store's queue: tests, perf.report off main (#2286), the app's end (#3154).
+    func flush() { queue.sync { write(all: true) } }
+
+    /// #3154: `flush` without the wait: recording was switched off, the running minute's sum must not stay behind.
+    func settle() { queue.async { [self] in write(all: true) } }
 
     func dayFile(_ d: Date) -> URL { dir.appending(path: dayFormat.string(from: d) + ".jsonl") }
 
-    private func write() {
+    private static func fullFile(_ dayFile: URL) -> URL { dayFile.deletingPathExtension().appendingPathExtension("full") }
+
+    /// nil: that day dropped nothing, or the file is not one this class writes.
+    static func full(_ dayFile: URL) -> Full? {
+        guard let h = try? FileHandle(forReadingFrom: fullFile(dayFile)) else { return nil }
+        defer { try? h.close() }
+        guard let d = try? h.read(upToCount: 1024), let f = try? JSONDecoder().decode(Full.self, from: d),
+              f.since.isFinite, f.since >= 0, f.dropped > 0, f.dropped <= Full.maxDropped else { return nil }
+        return f
+    }
+
+    /// `all`: the running minute's short stalls too; else only those of a minute that has passed.
+    private func write(all: Bool = false) {
         scheduled = false
+        if let s = short, all || Self.minute(s.t) != Self.minute(clock().timeIntervalSince1970) {
+            short = nil
+            pending.append(s)
+        }
         guard !pending.isEmpty else { return }
         let batch = pending
         pending = []
@@ -107,15 +176,25 @@ final class PerfStore: @unchecked Sendable {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = .sortedKeys
-        var byFile: [URL: [Data]] = [:]
+        var byFile: [URL: [(line: Data, r: PerfRecord)]] = [:]
         for r in batch {
             guard let line = try? enc.encode(r) else { continue }
-            byFile[dayFile(Date(timeIntervalSince1970: r.t)), default: []].append(line + Data("\n".utf8))
+            byFile[dayFile(Date(timeIntervalSince1970: r.t)), default: []].append((line + Data("\n".utf8), r))
         }
         for (url, lines) in byFile {
             let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             var data = Data()
-            for l in lines where size + data.count + l.count <= dayMaxBytes { data.append(l) }   // a day at its share stops growing
+            var lost: Full?
+            for (l, r) in lines {
+                // a day at its share stops growing; #3154: but for severe records, and what it drops is counted
+                if size + data.count + l.count <= dayMaxBytes + (Self.severe(r) ? reserveBytes : 0) { data.append(l); continue }
+                lost = Full(since: min(lost?.since ?? r.t, r.t), dropped: (lost?.dropped ?? 0) + (r.n ?? 1))
+            }
+            if let lost {
+                let was = Self.full(url)
+                let now = Full(since: min(was?.since ?? lost.since, lost.since), dropped: min((was?.dropped ?? 0) + lost.dropped, Full.maxDropped))
+                try? enc.encode(now).write(to: Self.fullFile(url), options: .atomic)
+            }
             guard !data.isEmpty else { continue }
             if !fm.fileExists(atPath: url.path) {
                 try? data.write(to: url)
@@ -125,7 +204,7 @@ final class PerfStore: @unchecked Sendable {
                 try? h.close()
             }
         }
-        prune(now: Date())
+        prune(now: clock())
     }
 
     /// #2286: what perf.report reads: op durations by name, the stalls, the day files read, the unparsable lines;
@@ -137,10 +216,33 @@ final class PerfStore: @unchecked Sendable {
         var diags: [String: Int] = [:]
         var days: [(day: String, bytes: Int)] = []
         var skipped = 0
+        /// #3154: the "short" lines added up, and the days whose file was full, oldest first.
+        var short = Short()
+        var full: [(day: String, full: Full)] = []
+
+        struct Short {
+            static let buckets = Int(PerfStore.longFromMs - PerfStore.shortFromMs)
+            var n = 0
+            var sum = 0.0, max = 0.0
+            var by = Array(repeating: 0, count: Short.buckets)
+            var events: [String: Int] = [:]
+            var ops: [String: Int] = [:]
+        }
+    }
+
+    /// #3154: a "short" line as this class writes it, checked again on read: every count bounded, so no sum can overflow,
+    /// and the counts by ms and by event kind each add up to `n`.
+    private static func validShort(_ r: PerfRecord) -> Bool {
+        guard let n = r.n, let sum = r.sum, let by = r.by, let events = r.events, let ops = r.ops else { return false }
+        func counts<C: Collection>(_ c: C) -> Bool where C.Element == Int { c.allSatisfy { $0 >= 0 && $0 <= n } }
+        return n > 0 && n <= maxShort && r.ms >= shortFromMs && r.ms < longFromMs && sum.isFinite && sum >= 0
+            && by.count == Read.Short.buckets && counts(by) && by.reduce(0, +) == n
+            && events.keys.allSatisfy({ PerfRecorder.eventKinds.contains($0) }) && counts(events.values) && events.values.reduce(0, +) == n
+            && ops.keys.allSatisfy(PerfDiagnostics.isOpName) && counts(ops.values)
     }
 
     /// #2286: the records with `since <= t <= until` from the day files whose local day lies in that range, oldest first.
-    /// Streams each file in 64 KB chunks, line by line. A line that is not a stall, op, hang or diag record counts in
+    /// Streams each file in 64 KB chunks, line by line. A line that is not a stall, short, op, hang or diag record counts in
     /// `skipped`, as does one whose op name or frames fall outside their character sets (a hand-edited line must not put
     /// free text in front of an agent). Blocks on file reads: call it off main.
     func read(since: Double, until: Double) -> Read {
@@ -161,6 +263,7 @@ final class PerfStore: @unchecked Sendable {
                     && (r.opMs.map { $0.isFinite && $0 >= 0 } ?? true) && (r.allWindows ?? 0) >= 0
                     && (r.windowClasses.map(PerfRecorder.validClasses) ?? true)
                     && [r.cpuMs, r.commitMs].allSatisfy { $0.map { $0.isFinite && $0 >= 0 } ?? true }   // #2869
+            case "short": return Self.validShort(r)
             case "op": return r.op.map(PerfDiagnostics.isOpName) ?? false
             case "hang": return r.ms >= 0
             case "diag": return PerfDiagnostics.diagKinds.contains(r.kind ?? "")
@@ -174,6 +277,13 @@ final class PerfStore: @unchecked Sendable {
             guard r.t >= since, r.t <= until else { return }
             switch r.type {
             case "stall": out.stalls.append(r)
+            case "short":
+                out.short.n += r.n ?? 0
+                out.short.sum += r.sum ?? 0
+                out.short.max = max(out.short.max, r.ms)
+                for (i, c) in (r.by ?? []).enumerated() { out.short.by[i] += c }   // as many as buckets: validShort
+                out.short.events.merge(r.events ?? [:], uniquingKeysWith: +)
+                out.short.ops.merge(r.ops ?? [:], uniquingKeysWith: +)
             case "hang": out.hangs[day, default: []].append(r)
             case "diag": out.diags[r.kind ?? "", default: 0] += 1
             default: if let op = r.op { out.ops[op, default: []].append(r.ms) }
@@ -184,6 +294,7 @@ final class PerfStore: @unchecked Sendable {
             guard let h = try? FileHandle(forReadingFrom: url) else { continue }
             day = String(name.dropLast(6))
             out.days.append((day, (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0))
+            if let f = Self.full(url) { out.full.append((day, f)) }
             var buf = Data()
             while let chunk = try? h.read(upToCount: 1 << 16), !chunk.isEmpty {
                 buf.append(chunk)
@@ -215,6 +326,10 @@ final class PerfStore: @unchecked Sendable {
         while total > maxBytes, files.count > 1 {
             try? fm.removeItem(at: dir.appending(path: files.removeFirst()))
             total -= sizes.removeFirst()
+        }
+        // #3154: a day's `.full` file goes with its day file.
+        for n in names where n.hasSuffix(".full") && !files.contains(String(n.dropLast(5)) + ".jsonl") {
+            try? fm.removeItem(at: dir.appending(path: n))
         }
     }
 }
@@ -303,6 +418,7 @@ final class PerfRecorder {
             }
             commitObserver = nil
             Self.sink = nil
+            store.settle()   // #3154
             start = 0
             if let sub = metricSubscriber { Self.metricManager(sub, false) }
             metricSubscriber = nil

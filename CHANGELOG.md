@@ -82,6 +82,9 @@ tag from the now-released section and put it on the new top draft.
   scroll to new ones. CPU is now the share of the whole Mac; the column of before is called CPU per Core, and columns you
   chose earlier keep it. A right-click on the status bar chooses its fields, among them threads, disk rates and the
   busiest programs. (#3124)
+- A busy day of performance diagnostics now fits its day file: main-thread pauses under 16 ms are kept as counts per
+  minute. If a day file does fill up, the performance report says since when and how many records were left out, and
+  the longest pauses are still recorded. (#3154)
 
 ## v2.213.0
 
