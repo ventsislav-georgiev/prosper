@@ -203,15 +203,28 @@ final class ProcessServicesTabTests: XCTestCase {
     }
 
     /// Hidden again while the rows that show it are being made: they are made once more, though nothing else has changed.
+    /// Many jobs make that take long enough to fall into.
     func testHidingASecretIsNeverLost() async throws {
-        let s = try await stage { try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]]); $0.loaded = [.user: [], .system: []] }
-        for round in 0..<40 {
-            let asked = s.feed.asked
+        let s = try await stage {
+            try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]])
+            $0.loaded = [.user: (0..<1_500).map { LaunchLoaded(label: "com.example.job\($0)", pid: Int32(1_000 + $0)) }, .system: []]
+        }
+        await eventually("all") { s.list.rows.count == 1_501 }
+        for round in 0..<12 {
+            var asked = s.feed.asked
+            s.feed.held = true
             ProcessCommand.services(.hideSecrets).run(in: s.model)
             await eventually("asked") { s.feed.asked > asked }
-            try? await Task.sleep(for: .microseconds(round * 25))
+            s.feed.held = false
+            try? await Task.sleep(for: .milliseconds(round * 4))
+            asked = s.feed.asked
             ProcessCommand.services(.hideSecrets).run(in: s.model)
-            await eventually("hidden, round \(round)") { self.cell(s, "com.example.secret", .command)?.text == "/bin/ls --token=Hidden" && s.list.rows.first?.secretColumn == nil }
+            await eventually("asked again") { s.feed.asked > asked }
+            await s.settle()
+            await eventually("hidden, round \(round)") {
+                self.cell(s, "com.example.secret", .command)?.text == "/bin/ls --token=Hidden"
+                    && s.list.rows.first { $0.id.hasSuffix("com.example.secret.plist") }?.secretColumn == nil
+            }
         }
     }
 

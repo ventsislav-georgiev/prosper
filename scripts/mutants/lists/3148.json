@@ -59,6 +59,14 @@
    "expect": "killed"
   },
   {
+   "name": "hiding-again-is-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "        files = rows.files\n        list.take(made)",
+   "new": "        isOwed = false\n        files = rows.files\n        list.take(made)",
+   "filter": "ProcessServicesTabTests/testHidingASecretIsNeverLost",
+   "expect": "killed"
+  },
+  {
    "name": "always-kept-is-found-as-running",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
    "old": "column == .start && job.start == .always ? \"always kept\" : cell.whole ?? cell.text",
