@@ -35,6 +35,12 @@ final class XrayPlacementTests: XCTestCase {
         XCTAssertFalse(Preferences.defaults === UserDefaults.standard, "a private defaults store")
     }
 
+    /// The words of the dock choices. Mutant 2458 menu-title fails here.
+    func testTheTitlesOfThePlacements() {
+        XCTAssertEqual(XrayPlacement.allCases.map(\.title), ["Dock Right", "Dock at Bottom", "Dock Left", "Dock in Sidebar", "Drop Down over the Terminal (Quake)"])
+        XCTAssertEqual(XrayPlacement.allCases.map(\.short), ["Right", "Bottom", "Left", "Sidebar", "Quake"])
+    }
+
     /// The three settings round-trip; the defaults are right, both bands shown, no stored fraction; outside data reads as
     /// unset. Mutant 2457-placement-default (an unset key reads sidebar) fails the first line.
     func testXrayPlacementSettingsRoundTripThroughPreferences() {
