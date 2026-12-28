@@ -528,6 +528,11 @@ final class ProcessInspectorModel: ObservableObject {
         guard rows.contains(where: { $0.id == row.id }) else { return gone }
         actions.select([row.id])
         wanted = row.id
+        // #3150: the table that is there already chooses it now; one that comes with the tab asks for it.
+        if !frame.isOnServices, let pick = actions.pick {
+            wanted = nil
+            pick(row.id)
+        }
         frame.change { $0.tab = ProcessTab.processes.name }
         announce("\(row.shownName), in the tab Processes")
         return nil

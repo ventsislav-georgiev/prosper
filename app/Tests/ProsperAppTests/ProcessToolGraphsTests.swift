@@ -346,7 +346,7 @@ final class ProcessToolGraphsTests: XCTestCase {
             XCTAssertTrue(r.hover != nil, name)
         }
         try point("Disk")
-        r.window?.setContentSize(NSSize(width: 800, height: 420))
+        r.window?.setContentSize(NSSize(width: 840, height: 420))
         await r.settle()
         XCTAssertFalse(r.names.contains("Disk"))
         XCTAssertTrue(r.hover == nil, "it gave way")

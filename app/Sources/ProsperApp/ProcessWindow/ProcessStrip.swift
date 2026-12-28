@@ -12,6 +12,8 @@ struct ProcessStripItem: Equatable {
     /// nil: not a thing that is on or off.
     var isOn: Bool?
     var opensMenu = false
+    /// #3150: it begins at the press and goes on while the button is held.
+    var isDragged = false
     /// A separator stands before it.
     var line = false
 }
@@ -32,6 +34,7 @@ struct ProcessStrip: NSViewRepresentable {
         view.popUp = { [weak model] in model?.frame.popUp($0, $1) }
         view.isAsking = { [weak model] in model?.isAsking ?? false }
         view.say = { [weak model] in model?.announce($0) }
+        view.onDrag = { [weak model] in if let model { model.frame.finder.begin(in: model, isHeld: true, ends: $0) } }
         if kind == .tools {
             view.system = { [weak model] in model?.frame.system() }
             view.menuOf = { [weak model] in model.map { ProcessMenu.menu(ProcessMenu.graphs, in: $0) } }
@@ -112,6 +115,8 @@ final class ProcessStripView: NSView {
     var press: (String, NSView) -> Void = { _, _ in }
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     var say: (String) -> Void = { _ in }
+    /// #3150: the button that finds a window is pressed, with Option or without.
+    var onDrag: (_ option: Bool) -> Void = { _ in }
     var onTab: (_ back: Bool) -> Bool = { _ in false }
     var onLeave: (Key) -> Void = { _ in }
     var isAsking: () -> Bool = { false }
@@ -154,6 +159,7 @@ final class ProcessStripView: NSView {
     private func connect(_ button: ProcessStripButton) {
         button.target = self
         button.action = #selector(pressed)
+        button.onDrag = { [weak self] in if let self, !isQuiet, !isAsking() { onDrag($0) } }
         button.sendAction(on: button.item.opensMenu ? .leftMouseDown : .leftMouseUp)    // a menu opens at the press, as menus do
         addSubview(button)
     }
@@ -403,6 +409,12 @@ final class ProcessStripButton: NSButton, ProcessStripStop {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     override func mouseEntered(with event: NSEvent) { isUnderPointer = true }
+    var onDrag: (_ option: Bool) -> Void = { _ in }
+    /// #3150: nothing is tracked here: whoever hears of the press hears the mouse too.
+    override func mouseDown(with event: NSEvent) {
+        guard item.isDragged else { return super.mouseDown(with: event) }
+        if isEnabled { onDrag(event.modifierFlags.contains(.option)) }
+    }
     override func mouseExited(with event: NSEvent) { isUnderPointer = false }
 
     override func draw(_ dirtyRect: NSRect) {

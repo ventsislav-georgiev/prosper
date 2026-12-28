@@ -369,6 +369,8 @@ final class ServiceActions: ObservableObject {
     }
 
     func clearNotes() { notes = [] }
+    /// #3150
+    func forget(_ id: String) { if notes.contains(where: { $0.id == id }) { notes.removeAll { $0.id == id } } }
     /// #3155: about something else than an action.
     func tell(_ id: String, _ text: String) { if !isStopped { say([ServiceNote(id: id, text: text)]) } }
 }

@@ -261,7 +261,7 @@ package enum WindowManager {
     /// Upper bound on a single synchronous AX message during a drag. Short on
     /// purpose: a snap is best-effort and main-thread-blocking, so a slow app
     /// should fail the snap, never freeze the UI.
-    private static let axTimeout: Float = 0.25
+    nonisolated private static let axTimeout: Float = 0.25
 
     /// True when the window will accept a size change (skips fixed-size dialogs).
     package static func isResizable(_ win: AXUIElement) -> Bool {
@@ -283,7 +283,7 @@ package enum WindowManager {
     /// long-standing private `_AXUIElementGetWindow` (the only reliable AX→CGWindowID
     /// bridge; matching by pid+bounds is ambiguous). App is notarized/independently
     /// distributed (not Mac App Store), so the private symbol is acceptable.
-    package static func windowID(_ win: AXUIElement) -> CGWindowID? {
+    nonisolated package static func windowID(_ win: AXUIElement) -> CGWindowID? {
         guard let fn = axGetWindow else { return nil }
         var wid = CGWindowID(0)
         return fn(win, &wid) == .success ? wid : nil
@@ -293,7 +293,7 @@ package enum WindowManager {
     /// or nil. Unlike `axFrame`, this reflects the live on-screen position even for
     /// apps that don't push AXPosition updates during a user drag (e.g. Telegram /
     /// Qt) — the window server owns the geometry, so it's authoritative for movement.
-    package static func serverFrame(of wid: CGWindowID) -> CGRect? {
+    nonisolated package static func serverFrame(of wid: CGWindowID) -> CGRect? {
         guard let arr = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid)
                 as? [[String: Any]],
               let bounds = arr.first?[kCGWindowBounds as String] else { return nil }
@@ -335,7 +335,7 @@ package enum WindowManager {
     /// app's windows and matches by id; falls back to the app's first window if the id
     /// match fails. Used to recover a movable element when AX hit-testing can't (Qt) —
     /// the app-level window list is exposed even when content-pixel hit-tests are not.
-    package static func axWindow(pid: pid_t, windowID wid: CGWindowID) -> AXUIElement? {
+    nonisolated package static func axWindow(pid: pid_t, windowID wid: CGWindowID) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, axTimeout)
         var ref: CFTypeRef?

@@ -124,6 +124,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: View > Comments and Highlights lists every entry; go to the program, change or remove it (#3169).
 - Process Inspector: a comment that is too long says by how much, and its beginning is kept when Prosper quits
   (#3169).
+- Process Inspector: press Find Window, drag to a window, let go to see its program; with Option, to end it (#3150).
+- Process Inspector: the menu of a program lists its windows, to bring to front, minimize, restore or close (#3150).
 
 ## v2.213.0
 

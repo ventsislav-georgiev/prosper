@@ -242,7 +242,7 @@ final class ProcessSearchTests: XCTestCase {
         for still in [false, true] {
             let (feed, model) = await started(family)
             let host = NSHostingView(rootView: ProcessInspectorView(model: model).environment(\._accessibilityReduceMotion, still))
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1_200, height: 360), styleMask: [.borderless], backing: .buffered, defer: true)
             win.isReleasedWhenClosed = false
             win.contentView = host
             defer { win.contentView = nil }

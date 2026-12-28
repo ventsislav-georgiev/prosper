@@ -126,6 +126,7 @@ final class ProcessInspectorWindow {
                               notes: .live, readArguments: ProcessDetailSource.live { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }.arguments,
                               coloursOff: Preferences.processInspectorColoursOff, keepColours: { Preferences.processInspectorColoursOff = $0 })
         model.frame.goLive()
+        model.actions.windows = .live()
         return model
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
@@ -169,6 +170,7 @@ final class ProcessInspectorWindow {
         self.model = model
         details.services.book.isDue = true
         model.frame.close = { [weak win] in win?.close() }
+        model.frame.finder.window = win
         model.frame.setOnTop = { [weak self, weak win] in
             self?.system.follow(onTop: $0)
             self?.details.follow(onTop: $0)

@@ -1,0 +1,30 @@
+{
+  "entry": 3150,
+  "filter": "ProcessWindowFinderTests",
+  "mutants": [
+    {"name": "m1_the_frame_stays", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowFinder.swift",
+     "old": "        seams.mark(nil)\n        seams.cursor(.ends)", "new": "        seams.cursor(.ends)",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testEscape"},
+    {"name": "m2_a_palette_is_looked_through", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowFinder.swift",
+     "old": "(0...Int(CGWindowLevelForKey(.modalPanelWindow))).contains(layer)", "new": "layer == 0",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testWhichWindowIsUnderThePointer"},
+    {"name": "m3_always_to_the_front", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowFinder.swift",
+     "old": "if let above, there.contains(above) { return (.below, Int(above)) }", "new": "",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testThePlaceInTheOrder"},
+    {"name": "m4_ordered_in_while_it_closes", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowFinder.swift",
+     "old": "guard !isClosing, let window else { return }", "new": "guard let window else { return }",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testTheWindowClosesOrTheExtensionGoesOffMeanwhile", "note": "the order is a recorder"},
+    {"name": "m5_the_table_does_not_hear", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+     "old": "            wanted = nil\n            pick(row.id)", "new": "            wanted = row.id",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testDraggedOverTwoWindowsAndLetGo"},
+    {"name": "m6_the_end_of_the_menus_click", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowFinder.swift",
+     "old": "if isPressed { hear(.choose) }", "new": "hear(.choose)",
+     "expect": "killed", "filter": "ProcessWindowFinderTests/testTheClickIsOneOfItsOwn"},
+    {"name": "m7_a_late_answer", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowMenu.swift",
+     "old": "guard !once.isFilled, let self", "new": "guard let self",
+     "expect": "killed", "filter": "ProcessWindowMenuTests/testAnAppThatDoesNotAnswer"},
+    {"name": "m8_a_title_in_print", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessWindowMenu.swift",
+     "old": "var description: String { \"window \\(id)\" }", "new": "var description: String { title }",
+     "expect": "killed", "filter": "ProcessWindowMenuTests/testATitleIsNowhereElse"}
+  ]
+}

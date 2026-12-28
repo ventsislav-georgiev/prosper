@@ -51,6 +51,8 @@ final class ProcessFrame: ObservableObject {
     /// #3160: the small graphs that have a place on screen, by name; the toolbar sets it.
     var graphsShown: Set<String> = []
     let hover = ProcessHover()
+    /// #3150
+    let finder = ProcessWindowFinder()
     /// Under this view.
     var popUp: (NSMenu, NSView) -> Void = { _, _ in }
     /// macOS's own "Keyboard navigation" is on: Tab then stops at every button, and the system has the order.
@@ -73,10 +75,12 @@ final class ProcessFrame: ObservableObject {
         popUp = { menu, view in menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY : 0), in: view) }
         systemHasTab = { NSApp?.isFullKeyboardAccessEnabled ?? false }
         services.goLive()
+        finder.seams = .live()
         isPressed = { NSEvent.pressedMouseButtons != 0 }
     }
 
     func stop() {
+        finder.stop()
         services.stop()
         keep = { _ in }
         openSettings = {}

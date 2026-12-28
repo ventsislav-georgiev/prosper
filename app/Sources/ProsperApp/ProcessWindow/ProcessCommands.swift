@@ -16,6 +16,8 @@ enum ProcessCommand: Hashable {
     case hide(ProcessHideRule), collapse, expand, scrollToNew, field(ProcessStatusField)
     /// #3148: an option of the tab Services, by its name.
     case services(ServiceOption)
+    /// #3150: from a window on the screen to its program.
+    case findWindow
 
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
@@ -62,6 +64,7 @@ enum ProcessCommand: Hashable {
             let isOne = selection.count == 1 && actions.stuck != nil
             return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", isEnabled: isOne)
         case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment or a highlight, also those that do not run")
+        case .findWindow: return Look(title: "Find Window", tip: ProcessWindowFinder.tip, symbol: "scope")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
         case .refresh:
@@ -113,6 +116,7 @@ enum ProcessCommand: Hashable {
         case .systemInfo(let page): frame.openSystem(page)
         case .stuck: actions.openStuck(actions.selected)
         case .notes: frame.openNotes()
+        case .findWindow: frame.finder.begin(in: model, isHeld: false)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
         case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else { model.refreshNow() }
@@ -144,7 +148,7 @@ enum ProcessCommand: Hashable {
 
     /// The toolbar, left to right. `line`: a separator stands before it.
     static let tools: [(command: ProcessCommand, showsText: Bool, line: Bool)] = [
-        (.refresh, true, false), (.options, true, false), (.systemInfo(nil), true, false),
+        (.refresh, true, false), (.options, true, false), (.systemInfo(nil), true, false), (.findWindow, false, false),
         (.end, false, true), (.forceEnd, false, false), (.details, false, false),
         (.pause, false, true),
     ]
@@ -174,7 +178,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.systemInfo(nil)), .command(.stuck), .command(.notes), .line,
+            .command(.systemInfo(nil)), .command(.stuck), .command(.findWindow), .command(.notes), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,
@@ -201,7 +205,7 @@ struct ProcessMenu {
                 }
                 item.isEnabled = look.isEnabled
                 item.state = look.isOn == true ? .on : .off
-                item.toolTip = look.tip
+                item.toolTip = command == .findWindow ? ProcessWindowFinder.menuTip : look.tip
                 item.keyEquivalent = look.key
                 menu.addItem(item)
             }

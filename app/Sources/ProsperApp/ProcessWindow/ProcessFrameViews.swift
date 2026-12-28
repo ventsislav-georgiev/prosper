@@ -56,7 +56,7 @@ struct ProcessToolbar: View {
         ProcessCommand.tools.map { tool in
             let look = tool.command.look(in: model)
             return ProcessStripItem(id: id(tool.command), title: look.title, tip: look.tip, symbol: look.symbol, showsText: tool.showsText,
-                                    isEnabled: look.isEnabled, isOn: look.isOn, line: tool.line)
+                                    isEnabled: look.isEnabled, isOn: look.isOn, isDragged: tool.command == .findWindow, line: tool.line)
         }
     }
 }

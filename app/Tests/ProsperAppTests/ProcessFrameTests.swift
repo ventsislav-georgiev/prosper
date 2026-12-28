@@ -105,7 +105,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Settings\u{2026}", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Why Is It Stuck\u{2026}", "Comments and Highlights\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
+        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Why Is It Stuck\u{2026}", "Find Window", "Comments and Highlights\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Collapse All", "Expand All", "Scroll to New Processes", "", "Refresh Now", "Refresh Interval",
                                                   "Refresh Automatically", "", "Show Toolbar", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])
@@ -140,7 +140,7 @@ final class ProcessFrameTests: XCTestCase {
 
     func testEachButtonDoesItsWorkOnceAndIsGreyWhenItCannot() async throws {
         let s = try await stage()
-        XCTAssertEqual(s.strip("Toolbar")?.buttons.map(\.title), ["Refresh", "Options", "System Information", "End\u{2026}", "Force End\u{2026}", "Show Details", "Pause"])
+        XCTAssertEqual(s.strip("Toolbar")?.buttons.map(\.title), ["Refresh", "Options", "System Information", "Find Window", "End\u{2026}", "Force End\u{2026}", "Show Details", "Pause"])
         s.button("Refresh")?.performClick(nil)
         await eventually("read once") { s.feed.waits.count == 2 }
         XCTAssertEqual(s.feed.reads, 2)
@@ -208,7 +208,7 @@ final class ProcessFrameTests: XCTestCase {
             await s.settle()
             let strip = try XCTUnwrap(s.strip("Toolbar")), field = try XCTUnwrap(s.field)
             let seen = strip.buttons.filter { !$0.isHidden }, missing = strip.hiddenItems.map(\.title)
-            XCTAssertEqual(seen.map(\.title) + missing, ["Refresh", "Options", "System Information", "End\u{2026}", "Force End\u{2026}", "Show Details", "Pause"], "\(width)")
+            XCTAssertEqual(seen.map(\.title) + missing, ["Refresh", "Options", "System Information", "Find Window", "End\u{2026}", "Force End\u{2026}", "Show Details", "Pause"], "\(width)")
             XCTAssertEqual(strip.more.isHidden, missing.isEmpty)
             XCTAssertEqual(strip.moreMenu().items.filter { !$0.isSeparatorItem }.map(\.title), missing)
             XCTAssertTrue(seen.allSatisfy { $0.frame.maxX <= strip.bounds.maxX + 0.5 }, "\(width): nothing is cut")
