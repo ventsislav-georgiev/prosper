@@ -65,6 +65,14 @@
    "new": "guard openLeader != nil else",
    "filter": "ProcessToolGraphsTests/testADoubleClickOpensTheProgramThatLed",
    "expect": "killed"
+  },
+  {
+   "name": "a-program-macos-tells-nothing-of-never-leads",
+   "file": "app/Sources/StatsCore/ProcessLeaders.swift",
+   "old": "let group = row.rates == nil ? row.ratesOfGroup : nil",
+   "new": "let group: ProcessGroup.Rates? = nil",
+   "filter": "ProcessLeadersTests/testAProgramAloneInItsGroupLeadsAsInTheList",
+   "expect": "killed"
   }
  ]
 }

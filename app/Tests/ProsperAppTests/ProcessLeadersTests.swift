@@ -34,6 +34,24 @@ final class ProcessLeadersTests: XCTestCase {
         XCTAssertEqual(of([fakeProcess(1, cpu: 1)], cores: 0).cpu?.value, 1)
     }
 
+    /// The list shows the numbers of its group for a program that macOS tells nothing of, so it can lead too.
+    func testAProgramAloneInItsGroupLeadsAsInTheList() async throws {
+        func refused(_ pid: Int32, members: Int = 1, isKnown: Bool = true) -> ProcessRow {
+            var row = ProcessRow(id: fakeProcess(pid).id, parentPID: 1, userID: 0, user: "root", state: .running, nice: 0, name: "p\(pid)", path: nil, numbers: nil, rates: nil)
+            row.group = ProcessGroup(members: members, usage: .given(CoalitionUsage()), rates: .init(cpu: 4, diskRead: 5, diskWritten: 6), hasOwnRates: isKnown)
+            return row
+        }
+        let mine = fakeProcess(1, name: "mine", cpu: 0.5, disk: 7), rows = [mine, refused(2)]
+        XCTAssertEqual(ProcessColumn.cpu.spec.sorted(rows, false).first?.id, rows[1].id, "the first of the list")
+        XCTAssertEqual(of(rows).cpu, ProcessLeader(id: rows[1].id, name: "p2", value: 0.5))
+        XCTAssertEqual(of(rows).disk?.value, 11)
+        for other in [refused(2, members: 2), refused(2, isKnown: false)] {
+            XCTAssertEqual([of([mine, other]).cpu?.name, of([mine, other]).disk?.name], ["mine", "mine"], "shared, or not yet its own")
+        }
+        let found = await ProcessReader(source: { _ in rows }).read(FlatTree(), RowSearch(), [])
+        XCTAssertEqual(found?.leaders.cpu?.name, "p2")
+    }
+
     func testATieIsTheLowerPidInAnyOrder() {
         let rows = [fakeProcess(9, cpu: 1, disk: 5), fakeProcess(3, cpu: 1, disk: 5), fakeProcess(6, cpu: 1, disk: 5)]
         for rows in [rows, rows.reversed()] { XCTAssertEqual([of(rows).cpu?.id.pid, of(rows).disk?.id.pid], [3, 3]) }

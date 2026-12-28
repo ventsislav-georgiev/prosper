@@ -55,11 +55,12 @@ actor ProcessReader {
         if let source { read = await source(reads) } else { read = table.read(reads) }
         Perf.end("process.read", reading)
         guard var rows = read else { return nil }
-        let leaders = ProcessLeaders.of(rows)       // #3133: at once, so that its time is that of the numbers
+        let time = Date(), steady = NetworkReader.monotonicSeconds()        // #3133: of the numbers, not of the facts after them
         // Who belongs together is one of the facts.
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book { rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first) }
         if let groups { rows = await groups.fill(rows, reads) }
+        let leaders = ProcessLeaders.of(rows, time: time, steady: steady)
         let all = await ofMac ?? ProcessTotals()
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }

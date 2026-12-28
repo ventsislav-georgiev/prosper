@@ -37,15 +37,20 @@ public struct ProcessLeaders: Sendable, Equatable {
             return value > best.value || value == best.value && row.id.pid < best.row.id.pid
         }
         for row in rows {
-            guard let rates = row.rates else { continue }
-            let moved = rates.diskRead + rates.diskWritten
-            if leads(row, rates.cpu, cpu) { cpu = (row, rates.cpu) }
-            if leads(row, moved, disk) { disk = (row, moved) }
+            let group = row.rates == nil ? row.ratesOfGroup : nil
+            if let used = row.rates?.cpu ?? group?.cpu, leads(row, used, cpu) { cpu = (row, used) }
+            if let read = row.rates?.diskRead ?? group?.diskRead, let written = row.rates?.diskWritten ?? group?.diskWritten,
+               leads(row, read + written, disk) { disk = (row, read + written) }
         }
         return ProcessLeaders(time: time, steady: steady,
                               cpu: cpu.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value / Double(max(cores, 1))) },
                               disk: disk.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value) })
     }
+}
+
+extension ProcessRow {
+    /// As in the columns (#3089): where macOS refuses the numbers of a program, those of its group while it is alone there.
+    var ratesOfGroup: ProcessGroup.Rates? { numbers == nil ? group.flatMap { $0.isOne && $0.hasOwnRates ? $0.rates : nil } : nil }
 }
 
 /// The leaders of the last 512 readings, and to which second of `MacHistory` each belongs.
