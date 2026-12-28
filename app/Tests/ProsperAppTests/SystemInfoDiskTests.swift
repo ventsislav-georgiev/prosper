@@ -84,10 +84,10 @@ final class SystemInfoDiskTests: XCTestCase {
     func testReadOnOpeningAndThenEachMinuteWhileSeen() async throws {
         let mac = FakeMac(), health = FakeHealth(), model = model(mac, health, page: "")
         func pause() async throws { try await Task.sleep(for: .milliseconds(20)) }
-        func tick() async throws {
+        func tick(isTold: Bool = true) async throws {
+            let before = model.reading.taken
             mac.tick()
-            let taken = model.reading.taken
-            if !model.isCovered { await eventually("told") { model.reading.taken >= taken } }
+            if isTold { await eventually("told") { model.reading.taken > before } }
             try await pause()
         }
         model.start()
@@ -106,26 +106,30 @@ final class SystemInfoDiskTests: XCTestCase {
         try await pause()
         XCTAssertEqual(health.reads, 1, "back within the minute")
         XCTAssertTrue(model.reading.health?.smart != nil, "and what was told is there")
+        // Another answer each time: when it is there, the reading is over and the next one can begin.
+        health.smart = FakeHealth.smart(warning: 1)
         health.time += 3
         try await tick()
+        await eventually("a minute later") { model.reading.health?.smart?.warning == .spare }
         XCTAssertEqual(health.reads, 2)
         model.turn(to: "Memory")
         health.time += 100
         try await tick()
         XCTAssertEqual(health.reads, 2, "on another page")
+        health.smart = FakeHealth.smart(warning: 2)
         model.turn(to: "Disk")
-        await eventually("read") { health.reads == 3 }
-        try await pause()
+        await eventually("read") { model.reading.health?.smart?.warning == .temperature }
+        XCTAssertEqual(health.reads, 3)
         model.isCovered = true
         health.time += 100
-        try await tick()
+        try await tick(isTold: false)
         XCTAssertEqual(health.reads, 3, "hidden")
         model.isCovered = false
         await eventually("seen again") { health.reads == 4 }
         try await pause()
         model.stop()
         health.time += 100
-        try await tick()
+        try await tick(isTold: false)
         XCTAssertEqual([health.reads, health.onMain], [4, 0], "closed")
     }
 
