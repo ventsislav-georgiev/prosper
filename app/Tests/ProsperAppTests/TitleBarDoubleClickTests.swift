@@ -98,7 +98,8 @@ final class TitleBarDoubleClickTests: XCTestCase {
     /// AppKit's own answer stays where a zoom has no place, and an accessory in the title bar keeps its double-click.
     func testNotResizableFullScreenAndAnAccessoryAreLeftToAppKit() throws {
         final class Window: MinimumKeepingWindow {
-            var isFull = false
+            var isFull = false, question: NSWindow?
+            override var attachedSheet: NSWindow? { question }
             override var styleMask: NSWindow.StyleMask {
                 get { isFull ? super.styleMask.union(.fullScreen) : super.styleMask }
                 set { super.styleMask = newValue }
@@ -112,6 +113,9 @@ final class TitleBarDoubleClickTests: XCTestCase {
         win.isFull = true
         XCTAssertFalse(win.isTitleDoubleClick(event), "full screen")
         win.isFull = false
+        win.question = win
+        XCTAssertFalse(win.isTitleDoubleClick(event), "a question hangs on it")
+        win.question = nil
         win.styleMask.remove(.resizable)
         XCTAssertFalse(win.isTitleDoubleClick(event), "not resizable")
         win.styleMask.insert(.resizable)

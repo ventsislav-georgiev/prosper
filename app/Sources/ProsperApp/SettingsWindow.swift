@@ -197,10 +197,10 @@ class MinimumKeepingWindow: NSWindow {
     /// #2329, #3161: a double-click on the title bar (not its buttons, nor a title bar accessory) or where an
     /// AgentWindowDragView is the hit (the Text Viewer's header) is taken here, before any view gets it, so nothing between
     /// the window and the title bar (the hosting view's own mouse handling, the first click's window drag) can keep it from
-    /// the setting. A window that cannot be resized, or is in full screen, leaves it to AppKit.
+    /// the setting. A window that cannot be resized, is in full screen or has a question on it leaves it to AppKit.
     func isTitleDoubleClick(_ event: NSEvent) -> Bool {
         guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
-        guard styleMask.contains(.resizable), !styleMask.contains(.fullScreen) else { return false }
+        guard styleMask.contains(.resizable), !styleMask.contains(.fullScreen), attachedSheet == nil else { return false }
         let p = event.locationInWindow
         if p.y >= contentLayoutRect.maxY {
             let buttons: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { standardWindowButton($0) }
