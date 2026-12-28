@@ -29,6 +29,8 @@ final class CommandWTests: XCTestCase {
             ("Dvorak, Command-Option-W", try key(43, "∑", "w", [.command, .option]), 43, any),
             ("a Latin w in characters alone, on another key", try key(43, "w", "в"), 43, true),
             ("Dvorak, Command-comma", try key(13, ","), 43, false),
+            ("Dvorak - QWERTY Command, Command-comma", try key(43, ",", "w"), 13, false),
+            ("Dvorak - QWERTY Command, Command-W", try key(13, "w", ","), 13, true),
             ("AZERTY, Command-Z", try key(13, "z"), 6, false),
             ("Azeri has no w", try key(13, "ü"), nil, true),
             ("Azeri, another key", try key(12, "q"), nil, false),

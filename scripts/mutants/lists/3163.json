@@ -22,6 +22,9 @@
      "expect": "killed", "filter": "ProcessKeepOnTopTests/testOpenedWhileOn"},
     {"name": "m7_the_switch_does_not_reach_them", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
      "old": "            self?.details.follow(onTop: $0)\n", "new": "",
-     "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"}
+     "expect": "killed", "filter": "ProcessKeepOnTopTests/testTheSwitchReachesTheOpenWindowsAndPresentsNone"},
+    {"name": "m8_the_plain_letter_first", "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+     "old": "if let typed = event.typedWithoutOption { return typed == \"w\" }", "new": "if event.typedWithoutOption == \"w\" { return true }",
+     "expect": "killed", "filter": "CommandWTests/testSettingsMarketplaceAndChat"}
   ]
 }

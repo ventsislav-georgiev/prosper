@@ -178,6 +178,16 @@ extension NSWindow {
     }
 }
 
+extension NSEvent {
+    /// The ASCII character the keys type together, small; nil with Option (it types others) or when it is no ASCII one. It
+    /// comes before the plain letter: on "Dvorak - QWERTY Command" the key of a plain w is a comma under Command.
+    var typedWithoutOption: String? {
+        guard !modifierFlags.contains(.option), let typed = characters?.lowercased(), typed.unicodeScalars.count == 1,
+              typed.unicodeScalars.allSatisfy({ (0x21...0x7e).contains($0.value) }) else { return nil }
+        return typed
+    }
+}
+
 extension NSWindow {
     /// #2329, #3161: a double-click on the title bar (not its buttons, nor a title bar accessory) or where an
     /// AgentWindowDragView is the hit (the Text Viewer's header) is taken here, before any view gets it, so nothing between
@@ -224,8 +234,8 @@ class MinimumKeepingWindow: NSWindow {
     /// Command, or if no key of the layout does (Azeri, five Sami ones).
     func isCommandW(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.contains(.command) else { return false }
+        if let typed = event.typedWithoutOption { return typed == "w" }
         if event.charactersIgnoringModifiers?.lowercased() == "w" { return true }
-        if !event.modifierFlags.contains(.option), event.characters?.lowercased() == "w" { return true }
         guard event.keyCode == 13 else { return false }
         let key = keyOfW()
         return key == nil || key == 13

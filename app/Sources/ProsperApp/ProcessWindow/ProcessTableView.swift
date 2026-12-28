@@ -827,7 +827,7 @@ final class ProcessNSTableView: NSTableView {
 
     static func isCommand(_ letter: String, _ event: NSEvent) -> Bool {
         event.type == .keyDown && event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
-            && (event.characters?.lowercased() == letter || event.charactersIgnoringModifiers?.lowercased() == letter)
+            && (event.typedWithoutOption ?? event.charactersIgnoringModifiers?.lowercased()) == letter
     }
 
     override func keyDown(with event: NSEvent) {
