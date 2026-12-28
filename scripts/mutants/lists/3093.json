@@ -1,0 +1,70 @@
+{
+ "entry": 3093,
+ "filter": "ProcessSuspendTests",
+ "mutants": [
+  {
+   "name": "new-children-not-named",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        send(asked, round, [line].compactMap { $0 })\n",
+   "new": "        _ = line\n        send(asked, round, [])\n",
+   "filter": "ProcessSuspendTests/testAChildBornUnderTheQuestionIsNamedAndLeftAlone",
+   "expect": "killed"
+  },
+  {
+   "name": "resume-from-the-top-down",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "            if tree { targets.reverse() }       // a parent goes on after its children\n",
+   "new": "",
+   "filter": "ProcessSuspendTests/testTheTreeTakesWhatIsHiddenAndAParentComesFirst",
+   "expect": "killed"
+  },
+  {
+   "name": "ended-with-its-parent-is-a-failure",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "                if asked.root != nil, KillProcessSupport.goneReasons.contains(why) { continue }     // with its parent, say\n",
+   "new": "",
+   "filter": "ProcessSuspendTests/testARefusedAnEndedAndASuspendedOneInTheTree",
+   "expect": "killed"
+  },
+  {
+   "name": "a-suspended-one-is-asked-about-again",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "case .suspend: row.state != .stopped && row.state != .zombie",
+   "new": "case .suspend: row.state != .zombie",
+   "filter": "ProcessSuspendTests/testOnlyWhatCanChangeIsAskedAbout",
+   "expect": "killed"
+  },
+  {
+   "name": "no-line-for-one-that-still-runs",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "say(there.filter { signals.isSuspended($0.id.pid) == !suspends }",
+   "new": "say(there.filter { _ in false }",
+   "filter": "ProcessSuspendTests/testALineForEachThatDidNotStopOrGoOn",
+   "expect": "killed"
+  },
+  {
+   "name": "launchds-children-taken-for-the-tree",
+   "file": "app/Sources/ProsperApp/ProcessWindow/FlatTree.swift",
+   "old": "                launchd = item.depth\n",
+   "new": "",
+   "filter": "FlatTreeTests/testABranchHasAllBelowItAParentFirst",
+   "expect": "killed"
+  },
+  {
+   "name": "the-tree-is-offered-for-several-rows",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        if tree, ids.count != 1 { return \"select one program\" }\n",
+   "new": "",
+   "filter": "ProcessSuspendTests/testTheMenuForEachMixOfStates",
+   "expect": "killed"
+  },
+  {
+   "name": "the-line-of-new-ones-stays-for-good",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        if question == nil, notes == before { notes.removeAll { $0.id == note.id } }\n",
+   "new": "        _ = before\n",
+   "filter": "ProcessSuspendTests/testTheLineOfNewOnesGoesWhenTheyEndedByThemselves",
+   "expect": "killed"
+  }
+ ]
+}

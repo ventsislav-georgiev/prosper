@@ -21,7 +21,7 @@ struct ProcessButton: View {
     }
 }
 
-/// The programs that were not ended, one line each. Nothing while all ended.
+/// The programs that were not ended, suspended or resumed, one line each. Nothing while all went well.
 struct ProcessEndResults: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var actions: ProcessActions
@@ -44,6 +44,7 @@ struct ProcessEndResults: View {
                 HStack(spacing: sz(8)) {
                     Text(note.text).font(Neon.font(12)).foregroundStyle(Neon.textPrimary).lineLimit(2)
                     if note.offersForce { ProcessButton(title: "Force End\u{2026}") { actions.ask(force: true, [note.id]) } }
+                    if let more = note.more { ProcessButton(title: more.title) { actions.askMore(note) } }
                 }
             }
         }

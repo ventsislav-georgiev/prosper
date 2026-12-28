@@ -69,8 +69,8 @@
   {
    "name": "K8 kill asks the rules without the given owner",
    "file": "app/Sources/ProsperEngineKernel/KillProcessSupport.swift",
-   "old": "refusal(pid: pid, name: name, owner: owner, own: own)",
-   "new": "refusal(pid: pid, name: name, own: own)",
+   "old": "        if let why = refusal(pid: pid, name: name, owner: owner, own: own) { return why }\n        if let expectedStart",
+   "new": "        if let why = refusal(pid: pid, name: name, own: own) { return why }\n        if let expectedStart",
    "filter": "KillProcessSupportTests",
    "expect": "killed"
   }

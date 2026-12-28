@@ -5,8 +5,8 @@
   {
    "name": "identity-taken-at-the-answer",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "signals.kill(target.id.pid, force, target.id.startedMicroseconds ?? 0)",
-   "new": "signals.kill(target.id.pid, force, signals.start(target.id.pid) ?? 0)",
+   "old": "signals.kill(target.id.pid, action == .forceEnd, target.id.startedMicroseconds ?? 0)",
+   "new": "signals.kill(target.id.pid, action == .forceEnd, signals.start(target.id.pid) ?? 0)",
    "filter": "ProcessEndTests/testItsNumberIsTakenWhileTheQuestionIsOpen",
    "expect": "killed"
   },
@@ -37,7 +37,7 @@
   {
    "name": "a-refused-one-counts-as-ended",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "        say(refused)\n        guard !sent.isEmpty",
+   "old": "        say(refused, action)\n        guard !sent.isEmpty",
    "new": "        guard !sent.isEmpty",
    "filter": "ProcessEndTests/testARefusedProgramIsNamedAndNeverCountedAsEnded",
    "expect": "killed"

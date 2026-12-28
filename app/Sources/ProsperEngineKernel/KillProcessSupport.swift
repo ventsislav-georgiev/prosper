@@ -117,4 +117,68 @@ package enum KillProcessSupport {
         if let expectedStart, start(pid) != expectedStart { return "it has ended" }
         return send(pid, force ? SIGKILL : SIGTERM) == 0 ? nil : "kill failed"
     }
+
+    // MARK: suspend and resume (#3093)
+
+    /// What `refusal` and `kill` say of a process that is no longer the one the caller means.
+    package static let goneReasons: Set<String> = ["no such process", "it has ended"]
+
+    /// Programs the person needs to undo a suspend on this Mac, and why. Matched as `protectedNames` are.
+    package static let neededToResume: [String: String] = {
+        let windows = "without it you may not reach the window to resume it", keys = "without it the keyboard may not answer"
+        let waits = "other programs wait for it, Prosper too"
+        return ["Dock": windows, "Finder": windows, "SystemUIServer": windows, "ControlCenter": windows, "WindowManager": windows,
+                "TextInputMenuAgent": keys, "TextInputSwitcher": keys, "imklaunchagent": keys, "universalaccessd": keys,
+                "cfprefsd": waits, "lsd": waits, "tccd": waits, "pboard": waits, "distnoted": waits]
+    }()
+
+    /// The parent of `pid` now, or nil when it cannot be read.
+    package static func processParent(_ pid: pid_t) -> pid_t? { shortRecord(pid).flatMap { pid_t(exactly: $0.pbsi_ppid) } }
+
+    /// Whether `pid` is stopped by a signal, or nil when it is gone.
+    package static func isSuspended(_ pid: pid_t) -> Bool? { shortRecord(pid).map { $0.pbsi_status == UInt32(SSTOP) } }
+
+    /// Why suspending `pid` is refused, or nil. All of `refusal`, then what would leave the person without a way back:
+    /// the programs above, every program Prosper was started by, and every one it runs. `responsible` is macOS's own word
+    /// on whose program a process is; it finds those that launchd starts for Prosper. No default: this target cannot ask.
+    package static func suspendRefusal(pid: pid_t,
+                                       responsible: (pid_t) -> pid_t?,
+                                       parent: (pid_t) -> pid_t? = processParent,
+                                       name: (pid_t) -> String? = processName,
+                                       owner: (pid_t) -> uid_t? = processOwner,
+                                       own: pid_t = getpid()) -> String? {
+        if let why = refusal(pid: pid, name: name, owner: owner, own: own) { return why }
+        let base = name(pid)?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "/").last.map(String.init)
+        if let base, let why = neededToResume[base] { return why }
+        if isAbove(own, pid, parent) || responsible(pid) == own { return "Prosper runs it" }
+        return isAbove(pid, own, parent) ? "Prosper was started by it" : nil
+    }
+
+    /// Whether `top` is a parent of `pid`, at any distance.
+    private static func isAbove(_ top: pid_t, _ pid: pid_t, _ parent: (pid_t) -> pid_t?) -> Bool {
+        var seen: Set<pid_t> = [pid], at = pid
+        while let up = parent(at), up > 1, seen.insert(up).inserted {
+            if up == top { return true }
+            at = up
+        }
+        return false
+    }
+
+    /// Stops `pid` (SIGSTOP) or lets it go on (SIGCONT). As `kill`: nil when the signal was sent, else why not, and the
+    /// guards run here. Only a stop asks `suspendRefusal`. The start time is no option here.
+    @discardableResult
+    package static func setSuspended(_ suspended: Bool, pid: pid_t, expectedStart: UInt64,
+                                     responsible: (pid_t) -> pid_t?,
+                                     parent: (pid_t) -> pid_t? = processParent,
+                                     name: (pid_t) -> String? = processName,
+                                     owner: (pid_t) -> uid_t? = processOwner,
+                                     own: pid_t = getpid(),
+                                     start: (pid_t) -> UInt64? = startTime,
+                                     send: (pid_t, Int32) -> Int32 = { Darwin.kill($0, $1) }) -> String? {
+        let why = suspended ? suspendRefusal(pid: pid, responsible: responsible, parent: parent, name: name, owner: owner, own: own)
+            : refusal(pid: pid, name: name, owner: owner, own: own)
+        if let why { return why }
+        guard start(pid) == expectedStart else { return "it has ended" }
+        return send(pid, suspended ? SIGSTOP : SIGCONT) == 0 ? nil : "macOS did not allow it"
+    }
 }

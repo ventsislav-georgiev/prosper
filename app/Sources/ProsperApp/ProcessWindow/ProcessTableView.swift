@@ -455,25 +455,40 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.actions.openProperties([shown[place].id])
     }
 
-    /// #3122: the menu of the row, and of Options in the program's own window, where what is about the table is left out.
+    /// #3093: the entries that send a signal, in the original's order; Force End is an entry of its own.
+    static let rowActions: [(action: ProcessAction, tree: Bool)] = [
+        (.end, false), (.end, true), (.suspend, false), (.suspend, true), (.resume, false), (.resume, true), (.forceEnd, false), (.forceEnd, true),
+    ]
+
+    /// #3122: the menu of the row, and of Options in the program's own window, where only End and Force End stand.
     static func rowMenu(_ ids: [ProcessIdentity], _ actions: ProcessActions, inOwnWindow: Bool = false, isEnded: Bool = false) -> NSMenu {
-        let refusal = isEnded ? "it has ended" : actions.refusal(ids), menu = NSMenu()
+        let menu = NSMenu()
         menu.autoenablesItems = false
-        if !inOwnWindow {
-            let item = ProcessMenuItem(title: "Properties\u{2026}") { [weak actions] in actions?.openProperties(ids) }
-            item.isEnabled = ids.count == 1
-            menu.addItem(item)
-            menu.addItem(.separator())
-        }
-        for force in [false, true] {
-            let title = force ? "Force End" : "End"
-            let item = ProcessMenuItem(title: refusal.map { "\(title) (\($0))" } ?? title + "\u{2026}") { [weak actions] in
-                actions?.ask(force: force, ids)
+        if inOwnWindow {
+            let refusal = isEnded ? "it has ended" : actions.refusal(ids)
+            for force in [false, true] {
+                let title = force ? "Force End" : "End"
+                let item = ProcessMenuItem(title: refusal.map { "\(title) (\($0))" } ?? title + "\u{2026}") { [weak actions] in
+                    actions?.ask(force: force, ids)
+                }
+                item.isEnabled = refusal == nil
+                menu.addItem(item)
             }
-            item.isEnabled = refusal == nil
+            return menu
+        }
+        let properties = ProcessMenuItem(title: "Properties\u{2026}") { [weak actions] in actions?.openProperties(ids) }
+        properties.isEnabled = ids.count == 1
+        menu.addItem(properties)
+        menu.addItem(.separator())
+        for (action, tree) in rowActions {
+            let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)
+            let item = ProcessMenuItem(title: action == .resume ? title : title + "\u{2026}") { [weak actions] in
+                actions?.ask(action, tree: tree, ids)
+            }
+            item.isEnabled = why == nil
+            item.toolTip = why.map { "\(title) is not possible: \($0)" }
             menu.addItem(item)
         }
-        guard !inOwnWindow else { return menu }
         menu.addItem(.separator())
         menu.addItem(ProcessMenuItem(title: actions.isCardOpen ? "Hide Details" : "Show Details") { [weak actions] in
             actions?.toggleCard()

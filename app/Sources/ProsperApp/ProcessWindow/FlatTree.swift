@@ -105,6 +105,28 @@ struct FlatTree: Equatable, Sendable {
         return count
     }
 
+    /// #3093: `ids` and every process below them, hidden or not, a parent always before its children. launchd's own branch
+    /// is never taken: what stands there only lost its parent.
+    static func branch(of ids: Set<ProcessIdentity>, in reading: [ProcessRow]) -> [ProcessRow] {
+        var once = Set<ProcessIdentity>(minimumCapacity: reading.count), result: [ProcessRow] = []
+        var top = Int.max                   // the depth of the one of `ids` whose branch this is
+        var launchd = Int.max               // its depth while its branch is skipped
+        for item in ProcessTable.treeOrder(reading.filter { once.insert($0.id).inserted }.sorted(by: older)) where item.depth <= launchd {
+            launchd = .max
+            if item.depth <= top {
+                guard ids.contains(item.row.id), item.row.id.pid > 1 else {
+                    top = .max
+                    continue
+                }
+                top = item.depth
+            } else if item.row.id.pid <= 1 {
+                launchd = item.depth
+            }
+            result.append(item.row)
+        }
+        return result
+    }
+
     /// The order of rows that are otherwise equal: pid, then start time.
     static func older(_ a: ProcessRow, _ b: ProcessRow) -> Bool {
         (a.id.pid, a.id.startSeconds, a.id.startMicroseconds) < (b.id.pid, b.id.startSeconds, b.id.startMicroseconds)

@@ -11,6 +11,11 @@ import XCTest
 final class FakeSignals {
     var names: [pid_t: String] = [:], starts: [pid_t: UInt64] = [:], roots: Set<pid_t> = []
     private(set) var sent: [String] = []
+    /// #3093: stopped now; `deaf` ones take the signal and nothing changes.
+    var suspended: Set<pid_t> = [], deaf: Set<pid_t> = [], parents: [pid_t: pid_t] = [:]
+    /// The list read at the answer; nil: it cannot be read. Held, it does not come.
+    var listed: [ProcessRow]?, isHeld = false
+    private(set) var lists = 0
 
     init(_ rows: [ProcessRow]) { rows.forEach(add) }
 
@@ -19,6 +24,11 @@ final class FakeSignals {
         starts[row.id.pid] = row.id.startedMicroseconds
     }
     func end(_ pid: pid_t) { (names[pid], starts[pid]) = (nil, nil) }
+    private func list() async -> [ProcessRow]? {
+        lists += 1
+        while isHeld, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+        return listed
+    }
 
     var signals: ProcessSignals {
         let owner: (pid_t) -> uid_t? = { self.roots.contains($0) ? 0 : geteuid() }
@@ -29,7 +39,23 @@ final class FakeSignals {
                                         start: { self.starts[$0] },
                                         send: { pid, signal in self.sent.append("\(pid) \(signal == SIGKILL ? "KILL" : "TERM")"); return 0 })
             },
-            start: { self.starts[$0] })
+            start: { self.starts[$0] },
+            suspendRefusal: {
+                KillProcessSupport.suspendRefusal(pid: $0, responsible: { _ in nil }, parent: { self.parents[$0] }, name: { self.names[$0] },
+                                                  owner: owner, own: 4242)
+            },
+            setSuspended: { suspended, pid, start in
+                KillProcessSupport.setSuspended(suspended, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { self.parents[$0] },
+                                                name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] },
+                                                send: { pid, signal in
+                                                    self.sent.append("\(pid) \(signal == SIGSTOP ? "STOP" : signal == SIGCONT ? "CONT" : "\(signal)")")
+                                                    if self.deaf.contains(pid) { return 0 }
+                                                    if signal == SIGSTOP { self.suspended.insert(pid) } else { self.suspended.remove(pid) }
+                                                    return 0
+                                                })
+            },
+            isSuspended: { self.names[$0] == nil ? nil : self.suspended.contains($0) },
+            list: { await self.list() })
     }
 }
 
@@ -367,9 +393,10 @@ final class ProcessEndTests: XCTestCase {
         s.select([13, 14])
         let both = try XCTUnwrap(s.controller?.menu(at: s.place(14)))
         XCTAssertEqual(s.selected, [13, 14], "a row of the selection keeps it")
-        XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "", "End\u{2026}", "Force End\u{2026}", "", "Show Details"])
+        XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "", "End\u{2026}", "End Tree\u{2026}", "Suspend\u{2026}", "Suspend Tree\u{2026}",
+                                                 "Resume", "Resume Tree", "Force End\u{2026}", "Force End Tree\u{2026}", "", "Show Details"])
         XCTAssertFalse(both.autoenablesItems)
-        XCTAssertEqual(both.items.map(\.isEnabled).prefix(4).suffix(2), [true, true])
+        XCTAssertEqual(both.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title), ["End\u{2026}", "Suspend\u{2026}", "Force End\u{2026}", "Show Details"])
         let table = try XCTUnwrap(s.table)
         let at = table.convert(NSPoint(x: 40, y: table.rect(ofRow: s.place(15)).midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,
@@ -378,12 +405,13 @@ final class ProcessEndTests: XCTestCase {
         XCTAssertEqual(s.selected, [15], "another row is selected first")
         await s.next(rows.filter { $0.id.pid != 12 })           // the rows moved under the open menu
         s.select([13])
-        (other.items.dropFirst(3).first as? ProcessMenuItem)?.press()
+        (other.items.first { $0.title == "Force End\u{2026}" } as? ProcessMenuItem)?.press()
         XCTAssertEqual(s.actions.question?.title, "Force End other (15)?")
         s.actions.answer(false)
         let refused = try XCTUnwrap(s.controller?.menu(at: s.place(16)))
-        XCTAssertEqual(refused.items.map(\.title).prefix(4).suffix(2), ["End (belongs to root)", "Force End (belongs to root)"])
-        XCTAssertEqual(refused.items.map(\.isEnabled).prefix(4).suffix(2), [false, false])
+        let ends = refused.items.filter { $0.title == "End\u{2026}" || $0.title == "Force End\u{2026}" }
+        XCTAssertEqual(ends.map(\.toolTip), ["End is not possible: belongs to root", "Force End is not possible: belongs to root"])
+        XCTAssertEqual(ends.map(\.isEnabled), [false, false])
         XCTAssertTrue(s.controller?.menu(at: -1) == nil, "below the last row")
     }
 

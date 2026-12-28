@@ -33,13 +33,65 @@ extension ProcessRow {
     var shownName: String { ProcessText.shown(name) }
 }
 
-/// Everything here that reaches a real process. The rules and the signal itself are KillProcessSupport's.
+/// What a signal does to a program.
+enum ProcessAction: Equatable {
+    case end, forceEnd, suspend, resume
+
+    var verb: String {
+        switch self {
+        case .end: "End"
+        case .forceEnd: "Force End"
+        case .suspend: "Suspend"
+        case .resume: "Resume"
+        }
+    }
+    var done: String {
+        switch self {
+        case .end, .forceEnd: "ended"
+        case .suspend: "suspended"
+        case .resume: "resumed"
+        }
+    }
+    /// How the program is afterwards; nil: gone.
+    var suspends: Bool? {
+        switch self {
+        case .end, .forceEnd: nil
+        case .suspend: true
+        case .resume: false
+        }
+    }
+    /// By the last reading, as the colour of the row. A zombie in a tree has ended already.
+    func concerns(_ row: ProcessRow, inTree: Bool) -> Bool {
+        switch self {
+        case .end, .forceEnd: !inTree || row.state != .zombie
+        case .suspend: row.state != .stopped && row.state != .zombie
+        case .resume: row.state == .stopped
+        }
+    }
+}
+
+/// Everything here that reaches a real process. The rules and the signals themselves are KillProcessSupport's.
 struct ProcessSignals {
     var refusal: (pid_t) -> String? = { KillProcessSupport.refusal(pid: $0) }
     var kill: (_ pid: pid_t, _ force: Bool, _ start: UInt64) -> String? = {
         KillProcessSupport.kill(pid: $0, force: $1, expectedStart: $2)
     }
     var start: (pid_t) -> UInt64? = { KillProcessSupport.startTime($0) }
+    // #3093
+    var suspendRefusal: (pid_t) -> String? = {
+        KillProcessSupport.suspendRefusal(pid: $0, responsible: { LiveProcessFacts.responsiblePID(of: $0) })
+    }
+    var setSuspended: (_ suspended: Bool, _ pid: pid_t, _ start: UInt64) -> String? = {
+        KillProcessSupport.setSuspended($0, pid: $1, expectedStart: $2, responsible: { LiveProcessFacts.responsiblePID(of: $0) })
+    }
+    var isSuspended: (pid_t) -> Bool? = { KillProcessSupport.isSuspended($0) }
+    /// Every process now, read off the main thread; nil: it could not be read.
+    var list: @Sendable () async -> [ProcessRow]? = {
+        await Task.detached {
+            var table = ProcessTable()
+            return table.read()
+        }.value
+    }
 }
 
 /// One program a question is about.
@@ -50,54 +102,83 @@ struct EndTarget: Equatable, Identifiable {
     var label: String { "\(name) (\(id.pid))" }
 }
 
-/// A line in the window: a program that was not ended, and why.
+/// A line in the window: a program that was not ended, suspended or resumed, and why.
 struct EndNote: Equatable, Identifiable {
+    /// #3093: programs that a button in the line asks about.
+    struct More: Equatable {
+        let action: ProcessAction, ids: [ProcessIdentity]
+        var title: String { "\(action.verb) \(ids.count == 1 ? "It" : "Them") Too\u{2026}" }
+    }
     let id: ProcessIdentity
     let text: String
-    /// Asked to quit and still there. The line goes when the program does.
+    /// Still there, or still as it was. The line goes when the program does.
     var isRunning = false
     var offersForce = false
+    var more: More?
 
     static func refused(_ target: EndTarget, _ why: String) -> EndNote {
         EndNote(id: target.id, text: "\(target.label) was left alone: \(why)")
     }
-    static func running(_ target: EndTarget, force: Bool) -> EndNote {
-        EndNote(id: target.id, text: "\(target.label) is still running 5 seconds after \(force ? "Force End" : "End")",
-                isRunning: true, offersForce: !force)
+    static func running(_ target: EndTarget, _ action: ProcessAction) -> EndNote {
+        let state = action == .resume ? "suspended" : "running", time = action.suspends == nil ? "5 seconds" : "1 second"
+        return EndNote(id: target.id, text: "\(target.label) is still \(state) \(time) after \(action.verb)",
+                       isRunning: true, offersForce: action == .end)
+    }
+    /// Programs below the asked ones that nobody was asked about. Its id is the first one's: that one has no other line.
+    static func started(_ new: [EndTarget], _ action: ProcessAction) -> EndNote? {
+        guard let first = new.first else { return nil }
+        let names = EndQuestion.cut(new.map(\.label), EndQuestion.mostRefused).joined(separator: ", ")
+        return EndNote(id: first.id, text: (new.count == 1 ? "1 program that started meanwhile was left alone: "
+                                                : "\(new.count) programs that started meanwhile were left alone: ") + names,
+                       more: More(action: action, ids: new.map(\.id)))
     }
 }
 
-/// What the person is asked. A value: whatever changes in the table under it, these programs are ended or none.
+/// What the person is asked. A value: whatever changes in the table under it, it is about these programs or none.
 struct EndQuestion: Equatable {
     static let mostNames = 8, mostRefused = 3
-    let force: Bool
+    let action: ProcessAction
     let targets: [EndTarget]
     /// Selected too, but the guards say no: these stay, and why.
     let refused: [String]
-    /// Programs below them that a closed branch or a search hides; they are not ended.
+    /// Programs below them that a closed branch or a search hides; nothing is done to them.
     var below = 0
+    /// #3093: about this program and all below it.
+    var root: EndTarget?
+    /// All that stood in that tree when the question was made, also what it is not about.
+    var known: Set<ProcessIdentity> = []
 
-    var verb: String { force ? "Force End" : "End" }
+    var force: Bool { action == .forceEnd }
+    var verb: String { root == nil ? action.verb : "\(action.verb) Tree" }
     var title: String {
+        if let root {
+            return "\(action.verb) the tree of \(root.label), \(targets.count == 1 ? "1 program" : "\(targets.count) programs")?"
+        }
         if targets.count == 1, let only = targets.first { return "\(verb) \(only.label)?" }
         return "\(verb) \(targets.count) programs?"
     }
     /// Empty for one program: the title has its name.
-    var names: [String] { targets.count == 1 ? [] : Self.cut(targets.map(\.label), Self.mostNames) }
+    var names: [String] { targets.count == 1 && root == nil ? [] : Self.cut(targets.map(\.label), Self.mostNames) }
     var warning: String {
         let one = targets.count == 1
-        return force ? "\(one ? "It ends" : "They end") at once. Unsaved work is lost."
-            : "\(one ? "It is" : "They are") asked to quit. Unsaved work may be lost."
+        switch action {
+        case .end: return "\(one ? "It is" : "They are") asked to quit. Unsaved work may be lost."
+        case .forceEnd: return "\(one ? "It ends" : "They end") at once. Unsaved work is lost."
+        case .suspend: return one ? "It stops until you resume it. Its windows do not answer."
+            : "They stop until you resume them. Their windows do not answer."
+        case .resume: return one ? "It goes on." : "They go on."
+        }
     }
     var hidden: String? {
         guard below > 0 else { return nil }
-        let place = targets.count == 1 ? "below it" : "below them"
-        return below == 1 ? "1 program \(place) is not ended." : "\(below) programs \(place) are not ended."
+        let place = targets.count == 1 ? "below it" : "below them", ends = action.suspends == nil
+        return below == 1 ? "1 program \(place) is \(ends ? "not ended" : "left as it is")."
+            : "\(below) programs \(place) are \(ends ? "not ended" : "left as they are")."
     }
     var leftOut: [String] { Self.cut(refused, Self.mostRefused) }
     var spoken: String { ([title] + names + [warning] + [hidden].compactMap { $0 } + leftOut).joined(separator: " ") }
 
-    private static func cut(_ lines: [String], _ most: Int) -> [String] {
+    static func cut(_ lines: [String], _ most: Int) -> [String] {
         lines.count <= most ? lines : lines.prefix(most) + ["and \(lines.count - most) more"]
     }
 }
@@ -110,12 +191,14 @@ struct EndSelection: Equatable {
     var canEnd: Bool { count > 0 && refusal == nil }
 }
 
-/// #3024: End, Force End and the details card. One per model. It publishes when the selection, the question, the lines
-/// or the card's text change, not at each refresh.
+/// #3024: End, Force End and the details card; #3093: Suspend, Resume and the whole tree. One per model. It publishes when
+/// the selection, the question, the lines or the card's text change, not at each refresh.
 @MainActor
 final class ProcessActions: ObservableObject {
     /// How long a program that was asked to end may take before the window says that it is still there.
     static let patience = Duration.seconds(5)
+    /// And one that was suspended or resumed (#3093).
+    static let moment = Duration.seconds(1)
 
     @Published private(set) var question: EndQuestion?
     @Published private(set) var notes: [EndNote] = []
@@ -139,6 +222,8 @@ final class ProcessActions: ObservableObject {
     private var waits: [Int: Task<Void, Never>] = [:]
     /// The newest signal sent to a program; an older one's wait says nothing about it.
     private var newest: [ProcessIdentity: Int] = [:]
+    /// #3093: programs a line names that the last reading may not have yet.
+    private var started: [ProcessIdentity: ProcessRow] = [:]
     private var round = 0, isStopped = false
 
     init(signals: ProcessSignals, pause: @escaping ProcessInspectorModel.Pause) {
@@ -159,6 +244,7 @@ final class ProcessActions: ObservableObject {
         card = nil
         selection = EndSelection()
         (reading, rows, selected) = ([], [], [])
+        started = [:]
     }
 
     // MARK: what the table shows
@@ -189,32 +275,91 @@ final class ProcessActions: ObservableObject {
         return first
     }
 
-    // MARK: ending
+    // MARK: ending, suspending, resuming
+
+    private func refusal(_ action: ProcessAction, _ pid: pid_t) -> String? {
+        action == .suspend ? signals.suspendRefusal(pid) : signals.refusal(pid)
+    }
+
+    /// In the order of `ids`; one that has ended, and its row is gone, is left out.
+    private func known(_ ids: [ProcessIdentity]) -> [ProcessRow] {
+        let wanted = Set(ids)
+        var known = started.filter { wanted.contains($0.key) && signals.start($0.key.pid) == $0.key.startedMicroseconds }
+        for row in reading where wanted.contains(row.id) { known[row.id] = row }
+        return ids.compactMap { known[$0] }
+    }
+
+    /// #3093: why the menu's entry is grey; nil: it can be done.
+    func obstacle(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity]) -> String? {
+        if tree, ids.count != 1 { return "select one program" }
+        var rows = known(ids)
+        guard let root = rows.first else { return "it has ended" }
+        if tree {
+            if let why = refusal(action, root.id.pid) { return why }
+            rows = FlatTree.branch(of: [root.id], in: reading)
+            if rows.count < 2 { return "no program is below it" }
+        }
+        let concerned = rows.filter { action.concerns($0, inTree: tree) }
+        var first: String?
+        for row in concerned {
+            guard let why = refusal(action, row.id.pid) else { return nil }
+            first = first ?? why
+        }
+        if let first { return first }
+        if action != .resume, !rows.contains(where: { $0.state == .stopped }) { return "it has ended" }
+        return "\(rows.count == 1 ? "it is" : "they are") \(action == .resume ? "not suspended" : "already suspended")"
+    }
+
+    func ask(force: Bool, _ ids: [ProcessIdentity]) { ask(force ? .forceEnd : .end, ids) }
 
     /// `ids` are the rows' own: pid and start time as the person saw them, never read again for the question.
-    func ask(force: Bool, _ ids: [ProcessIdentity]) {
-        guard question == nil, !isStopped else { return }
+    /// `tree`: one program and all below it in the last reading, also what is hidden. Resume does not ask.
+    func ask(_ action: ProcessAction, tree: Bool = false, _ ids: [ProcessIdentity]) {
+        guard question == nil, !isStopped, !tree || ids.count == 1 else { return }
         let wanted = Set(ids)
-        let known = Dictionary(reading.lazy.filter { wanted.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var rows = known(ids), root: EndTarget?
+        if tree {
+            guard let row = rows.first else { return }
+            let target = EndTarget(id: row.id, name: row.shownName)
+            if let why = refusal(action, row.id.pid) { return say([.refused(target, why)], action) }
+            root = target
+            rows = FlatTree.branch(of: wanted, in: reading)
+        }
         var targets: [EndTarget] = [], refused: [EndNote] = [], stay: [String] = []
-        for id in ids {
-            guard let row = known[id] else { continue }         // ended, and its row is gone
-            let target = EndTarget(id: id, name: row.shownName)
-            if let why = signals.refusal(id.pid) {
+        for row in rows where action.concerns(row, inTree: tree) {
+            let target = EndTarget(id: row.id, name: row.shownName)
+            if let why = refusal(action, row.id.pid) {
+                if tree, KillProcessSupport.goneReasons.contains(why) { continue }      // since the reading
                 refused.append(.refused(target, why))
                 stay.append("\(target.label) is left alone: \(why)")
             } else {
                 targets.append(target)
             }
         }
-        guard !targets.isEmpty else { return say(refused) }     // by a key; the entry and the buttons are dimmed
+        guard !targets.isEmpty else { return say(refused, action) }     // by a key; the entry and the buttons are dimmed
+        if action == .resume {
+            if tree { targets.reverse() }       // a parent goes on after its children
+            return begin(EndQuestion(action: action, targets: targets, refused: stay, root: root), refused)
+        }
         // Not counted: a program with a row of its own, and one that was selected too.
-        let closed = Set(rows.lazy.filter { $0.hasChildren && !$0.isOpen && !wanted.contains($0.id) }.map(\.id))
-        let below = FlatTree.hidden(below: Set(targets.map(\.id)), in: reading, without: wanted.union(rows.lazy.map(\.id)),
+        var below = 0
+        if !tree {
+            let closed = Set(self.rows.lazy.filter { $0.hasChildren && !$0.isOpen && !wanted.contains($0.id) }.map(\.id)), rows = self.rows
+            below = FlatTree.hidden(below: Set(targets.map(\.id)), in: reading, without: wanted.union(rows.lazy.map(\.id)),
                                     closed: closed)
-        let new = EndQuestion(force: force, targets: targets, refused: stay, below: below)
+        }
+        var new = EndQuestion(action: action, targets: targets, refused: stay, below: below)
+        if let root { (new.root, new.known) = (root, Set(rows.map(\.id))) }
         question = new
         announce(new.spoken)
+    }
+
+    /// The button of a line. Without anything left to ask about, the line goes.
+    func askMore(_ note: EndNote) {
+        guard let more = note.more, question == nil else { return }
+        let before = notes
+        ask(more.action, more.ids)
+        if question == nil, notes == before { notes.removeAll { $0.id == note.id } }
     }
 
     func answer(_ yes: Bool) {
@@ -222,45 +367,96 @@ final class ProcessActions: ObservableObject {
         question = nil
         giveKeys?()
         guard yes, !isStopped else { return }
+        begin(asked)
+    }
+
+    private func begin(_ asked: EndQuestion, _ refused: [EndNote] = []) {
         let ids = Set(asked.targets.map(\.id))
         notes.removeAll { ids.contains($0.id) }
         round += 1
-        let round = round, force = asked.force, pause = pause
-        var sent: [EndTarget] = [], refused: [EndNote] = []
+        guard asked.root != nil, asked.action != .resume else { return send(asked, round, refused) }
+        // Before the first signal: a child whose parent has ended is launchd's, and no longer found below it.
+        let round = round, list = signals.list
+        waits[round] = Task { [weak self] in
+            let now = await list()
+            if Task.isCancelled { return }              // closed meanwhile: nothing is sent
+            self?.sendTree(asked, now, round)
+        }
+    }
+
+    /// What was born below the asked ones since the question is named, and nothing is done to it.
+    private func sendTree(_ asked: EndQuestion, _ now: [ProcessRow]?, _ round: Int) {
+        waits[round] = nil
+        let new = FlatTree.branch(of: asked.known, in: now ?? reading).filter {
+            !asked.known.contains($0.id) && asked.action.concerns($0, inTree: true) && refusal(asked.action, $0.id.pid) == nil
+        }
+        for row in new { started[row.id] = row }
+        let line = EndNote.started(new.map { EndTarget(id: $0.id, name: $0.shownName) }, asked.action)
+        send(asked, round, [line].compactMap { $0 })
+    }
+
+    private func send(_ asked: EndQuestion, _ round: Int, _ lines: [EndNote]) {
+        let action = asked.action, pause = pause
+        var sent: [EndTarget] = [], refused = lines
         for target in asked.targets {
-            // 0: the start time cannot be said, and no process started then, so the guard refuses.
-            if let why = signals.kill(target.id.pid, force, target.id.startedMicroseconds ?? 0) {
+            if let why = signal(action, target) {
+                if asked.root != nil, KillProcessSupport.goneReasons.contains(why) { continue }     // with its parent, say
                 refused.append(.refused(target, why))
             } else {
                 sent.append(target)
                 newest[target.id] = round
             }
         }
-        say(refused)
+        say(refused, action)
         guard !sent.isEmpty else { return }
+        let time = action.suspends == nil ? Self.patience : Self.moment
         waits[round] = Task { [weak self, sent] in
-            do { try await pause(Self.patience) } catch { return }
+            do { try await pause(time) } catch { return }
             if Task.isCancelled { return }
-            self?.look(at: sent, force: force, round)
+            self?.look(at: sent, action, round)
         }
     }
 
-    private func look(at sent: [EndTarget], force: Bool, _ round: Int) {
+    /// nil: sent, or somebody else has already suspended or resumed it.
+    private func signal(_ action: ProcessAction, _ target: EndTarget) -> String? {
+        // 0: the start time cannot be said, and no process started then, so the guard refuses.
+        guard let suspends = action.suspends else {
+            return signals.kill(target.id.pid, action == .forceEnd, target.id.startedMicroseconds ?? 0)
+        }
+        if isThere(target), signals.isSuspended(target.id.pid) == suspends { return nil }
+        return signals.setSuspended(suspends, target.id.pid, target.id.startedMicroseconds ?? 0)
+    }
+
+    private func isThere(_ target: EndTarget) -> Bool { signals.start(target.id.pid) == target.id.startedMicroseconds }
+
+    private func look(at sent: [EndTarget], _ action: ProcessAction, _ round: Int) {
         waits[round] = nil
         let mine = sent.filter { newest[$0.id] == round }
         for target in mine { newest[target.id] = nil }
-        say(mine.filter { signals.start($0.id.pid) == $0.id.startedMicroseconds }.map { .running($0, force: force) })
-        if !mine.isEmpty { onWaited?() }        // a newer End's wait reads for the others
+        let there = mine.filter(isThere)
+        if let suspends = action.suspends {
+            let done = there.filter { signals.isSuspended($0.id.pid) == suspends }.count
+            say(there.filter { signals.isSuspended($0.id.pid) == !suspends }.map { .running($0, action) }, action,
+                first: done == 0 ? nil : "\(suspends ? "Suspended" : "Resumed") \(done == 1 ? "1 program" : "\(done) programs")")
+        } else {
+            say(there.map { .running($0, action) }, action)
+        }
+        if !mine.isEmpty { onWaited?() }        // a newer action's wait reads for the others
     }
 
-    private func say(_ new: [EndNote]) {
-        guard !new.isEmpty else { return }
-        let ids = Set(new.map(\.id))
-        notes = notes.filter { !ids.contains($0.id) } + new
-        announce(new.count <= 3 ? new.map(\.text).joined(separator: ". ") : "\(new.count) programs were not ended")
+    /// `first`: what VoiceOver hears before the lines, or alone.
+    private func say(_ new: [EndNote], _ action: ProcessAction = .end, first: String? = nil) {
+        let plain = new.filter { $0.more == nil }.map(\.text)
+        let words = [first].compactMap { $0 } + (plain.count <= 3 ? plain : ["\(plain.count) programs were not \(action.done)"])
+            + new.filter { $0.more != nil }.map(\.text)
+        if !new.isEmpty {
+            let ids = Set(new.map(\.id))
+            notes = notes.filter { !ids.contains($0.id) } + new
+        }
+        if !words.isEmpty { announce(words.joined(separator: ". ")) }
     }
 
-    func clearNotes() { notes = [] }
+    func clearNotes() { (notes, started) = ([], [:]) }
 
     /// A line about one program that is not about ending it.
     func tell(_ id: ProcessIdentity, _ text: String) { say([EndNote(id: id, text: text)]) }

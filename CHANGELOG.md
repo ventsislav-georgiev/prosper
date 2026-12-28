@@ -28,6 +28,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: small live graphs of the processor, the memory and the disks in the toolbar. Point at one to read
   a moment, click it for System Information, right-click to hide it. Those of the processor and the disks also name the
   program that used the most at that moment, and a double click on a large one opens that program's window. (#3133)
+- Process Inspector: right-click a program to suspend it and resume it later, or to end, suspend or resume it together
+  with every program below it. Before it ends or suspends them, a question names them; one that starts meanwhile is
+  named and left alone. (#3093)
 
 ## v2.213.0
 

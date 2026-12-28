@@ -161,4 +161,30 @@ final class FlatTreeTests: XCTestCase {
             print("FlatTree 1300 rows, \(sort?.column.rawValue ?? "tree"): \(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6) ms")
         }
     }
+
+    // MARK: a whole branch (#3093)
+
+    func testABranchHasAllBelowItAParentFirst() {
+        func branch(_ pids: Set<Int32>, _ rows: [ProcessRow]) -> [Int32] {
+            FlatTree.branch(of: Set(rows.map(\.id).filter { pids.contains($0.pid) }), in: rows).map(\.id.pid)
+        }
+        let rows = [fakeProcess(25), fakeProcess(24, parent: 21), fakeProcess(23, parent: 22), fakeProcess(22, parent: 21), fakeProcess(21)]
+        XCTAssertEqual(branch([21], rows), [21, 22, 23, 24])
+        XCTAssertEqual(branch([21], rows + rows), [21, 22, 23, 24], "listed twice, once in it")
+        XCTAssertEqual(branch([22, 25], rows), [22, 23, 25])
+        XCTAssertEqual(branch([21, 23], rows), [21, 22, 23, 24], "one below the other")
+        XCTAssertEqual(branch([23], rows), [23])
+        XCTAssertEqual(branch([99], rows), [])
+        // A cycle, and one that is its own parent.
+        XCTAssertEqual(branch([31], [fakeProcess(31, parent: 32), fakeProcess(32, parent: 31), fakeProcess(33, parent: 31)]), [31, 33])
+        XCTAssertEqual(branch([31], [fakeProcess(31, parent: 31), fakeProcess(32, parent: 31)]), [31, 32])
+        // A number that a younger process has taken is not the parent.
+        XCTAssertEqual(branch([31], [fakeProcess(31, start: 50), fakeProcess(32, parent: 31, start: 20)]), [31])
+        // launchd: what lost its parent is not in anybody's tree.
+        let mac = [fakeProcess(0), fakeProcess(1), fakeProcess(41, parent: 1), fakeProcess(42, parent: 41), fakeProcess(43, parent: 1)]
+        XCTAssertEqual(branch([41], mac), [41, 42])
+        XCTAssertEqual(branch([1], mac), [])
+        XCTAssertEqual(branch([51], [fakeProcess(51), fakeProcess(1, parent: 51), fakeProcess(52, parent: 1), fakeProcess(53, parent: 51)]), [51, 1, 53],
+                       "it is named, and its own are not taken")
+    }
 }

@@ -467,4 +467,98 @@ final class KillProcessSupportTests: XCTestCase {
         XCTAssertEqual(why, "that's Prosper")
         XCTAssertEqual(sent, 0)
     }
+
+    // MARK: suspend and resume (#3093)
+
+    private func suspend(_ on: Bool, _ pid: pid_t, name: String = "Safari", now: UInt64? = 7, parents: [pid_t: pid_t] = [:],
+                         responsible: pid_t? = nil, result: Int32 = 0) -> (why: String?, sent: [Int32]) {
+        var sent: [Int32] = []
+        let why = KillProcessSupport.setSuspended(on, pid: pid, expectedStart: 7, responsible: { _ in responsible }, parent: { parents[$0] },
+                                                  name: { _ in name }, owner: owner, own: own, start: { _ in now },
+                                                  send: { _, signal in sent.append(signal); return result })
+        return (why, sent)
+    }
+
+    func testSuspendAndResumeSendTheirSignal() {
+        XCTAssertEqual(suspend(true, 501).sent, [SIGSTOP])
+        XCTAssertEqual(suspend(false, 501).sent, [SIGCONT])
+        XCTAssertTrue(suspend(true, 501).why == nil)
+        XCTAssertEqual(suspend(true, 501, result: -1).why, "macOS did not allow it")
+    }
+
+    func testSuspendAndResumeKeepTheRulesOfKill() {
+        for on in [true, false] {
+            for (pid, why) in [(pid_t(0), "system pid"), (1, "system pid"), (own, "that's Prosper"), (778, "belongs to root"),
+                               (777, "belongs to another user"), (952, "owner unknown")] {
+                XCTAssertEqual(suspend(on, pid).why, why, "\(pid)")
+                XCTAssertEqual(suspend(on, pid).sent, [], "\(pid)")
+            }
+            for name in KillProcessSupport.protectedNames { XCTAssertEqual(suspend(on, 501, name: name).why, "protected: \(name)") }
+            for now in [nil, UInt64(8)] {
+                let changed = suspend(on, 501, now: now)
+                XCTAssertEqual(changed.why, "it has ended")
+                XCTAssertEqual(changed.sent, [])
+            }
+        }
+    }
+
+    /// Refused only for a suspend: each can be resumed, and Finder and the Dock can be ended.
+    func testWhatIsNeededToResumeIsNotSuspended() {
+        for name in ["Dock", "Finder", "SystemUIServer", "ControlCenter", "WindowManager", "TextInputMenuAgent", "cfprefsd", "lsd", "tccd", "pboard", "distnoted"] {
+            let stop = suspend(true, 501, name: "/System/Example/" + name)
+            XCTAssertEqual(stop.why, KillProcessSupport.neededToResume[name], name)
+            XCTAssertTrue(stop.why != nil, name)
+            XCTAssertEqual(stop.sent, [], name)
+            XCTAssertEqual(suspend(false, 501, name: name).sent, [SIGCONT], name)
+            XCTAssertTrue(KillProcessSupport.refusal(pid: 501, name: { _ in name }, owner: owner, own: own) == nil, name)
+        }
+    }
+
+    func testProsperIsNotCutOffFromWhatItRunsOrWhatRunsIt() {
+        let rows: [(parents: [pid_t: pid_t], responsible: pid_t?, why: String?)] = [
+            ([501: 60, 60: own, own: 1], nil, "Prosper runs it"),
+            ([501: 1], own, "Prosper runs it"),
+            ([own: 60, 60: 501, 501: 1], nil, "Prosper was started by it"),
+            ([501: 60, 60: 1, own: 1], 60, nil),
+            ([501: 60, 60: 501, own: own], nil, nil),            // loops end
+        ]
+        for (n, row) in rows.enumerated() {
+            let stop = suspend(true, 501, parents: row.parents, responsible: row.responsible)
+            XCTAssertEqual(stop.why, row.why, "\(n)")
+            XCTAssertEqual(stop.sent, row.why == nil ? [SIGSTOP] : [], "\(n)")
+            XCTAssertEqual(suspend(false, 501, parents: row.parents, responsible: row.responsible).sent, [SIGCONT], "\(n)")
+        }
+    }
+
+    /// The real signals, only to a child this row started. The rules say that Prosper runs it, so here nobody is its parent.
+    func testARealChildStopsAndGoesOn() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        let pid = child.processIdentifier
+        defer {
+            Darwin.kill(pid, SIGCONT)
+            child.terminate()
+            child.waitUntilExit()
+        }
+        let start = try XCTUnwrap(KillProcessSupport.startTime(pid))
+        func isSuspended(_ wanted: Bool) -> Bool {
+            let end = Date().addingTimeInterval(5)
+            while KillProcessSupport.isSuspended(pid) != wanted, Date() < end { Thread.sleep(forTimeInterval: 0.005) }
+            return KillProcessSupport.isSuspended(pid) == wanted
+        }
+        XCTAssertEqual(KillProcessSupport.processParent(pid), getpid())
+        XCTAssertEqual(ProcessSignals().suspendRefusal(pid), "Prosper runs it")
+        XCTAssertEqual(ProcessSignals().setSuspended(true, pid, start), "Prosper runs it")
+        XCTAssertEqual(KillProcessSupport.setSuspended(true, pid: pid, expectedStart: start - 1, responsible: { _ in nil }, parent: { _ in nil }), "it has ended")
+        XCTAssertEqual(KillProcessSupport.isSuspended(pid), false)
+        XCTAssertTrue(KillProcessSupport.setSuspended(true, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { _ in nil }) == nil)
+        XCTAssertTrue(isSuspended(true), "stopped")
+        var table = ProcessTable()
+        XCTAssertEqual(table.read()?.first { $0.id.pid == pid }?.state, .stopped, "and the list says so")
+        XCTAssertTrue(ProcessSignals().setSuspended(false, pid, start) == nil)
+        XCTAssertTrue(isSuspended(false), "goes on")
+        XCTAssertTrue(child.isRunning)
+    }
 }
