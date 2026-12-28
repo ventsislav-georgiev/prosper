@@ -252,6 +252,13 @@ final class ProcessLibraryLineTests: XCTestCase {
         XCTAssertTrue(rows.rows[1].spoken.hasSuffix("no valid signature"))
         XCTAssertEqual(ProcessLibraryRows(reading, store, highlights: false).rows.map(\.kind), [nil, nil, nil, nil])
         XCTAssertEqual(ProcessLibraryRows(ProcessLibraryReading(), store, highlights: true).state.instead, "There are no libraries to display.")
+        // Data in a person's folder is never opened: macOS could ask for the photos or the contacts. Code there is.
+        let photos = library("/Users/example/Pictures/Example.photoslibrary/database/a.sqlite-shm", 5, canRun: false), tool = library("/Users/example/bin/tool", 6), personal = ProcessLibraryStore()
+        files.contents = { file in XCTAssertEqual(file.path, tool.file.path); return ProcessLibraryContents(code: MachOFile([.init()])) }
+        personal.look([photos, tool], files) { true }
+        XCTAssertEqual([photos, tool].map { ProcessLibraryLine(library: $0, facts: personal.facts($0)).kind }, [.mapped, .library])
+        XCTAssertFalse(personal.facts(photos).canCheck)
+        files.contents = { _ in ProcessLibraryContents(code: MachOFile([.init()])) }
         // A file is read once for its path, size and date.
         var changed = one, reads = 0
         store.check(one) { _ in reads += 1; return .apple }
@@ -466,8 +473,8 @@ final class ProcessLibrariesPageTests: XCTestCase {
         }
         XCTAssertTrue((8...10).contains(steps), "\(steps), beside the ones of the start")
         let second = s.regions.reads
-        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "r", charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15))
-        XCTAssertTrue(window.performKeyEquivalent(with: key))
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "r", charactersIgnoringModifiers: "\u{440}", isARepeat: false, keyCode: 15))
+        XCTAssertTrue(window.performKeyEquivalent(with: key), "also on a Cyrillic keyboard")
         await eventually("Command-R") { s.regions.reads > second && model.libraryReader.isIdle }
     }
 

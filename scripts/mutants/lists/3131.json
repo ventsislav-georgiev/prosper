@@ -35,6 +35,14 @@
    "expect": "killed"
   },
   {
+   "name": "photos-and-contacts-are-opened",
+   "file": "app/Sources/StatsCore/ProcessLibraries.swift",
+   "old": "!one.canRun && one.file.path.hasPrefix(\"/Users/\")",
+   "new": "false && one.file.path.hasPrefix(\"/Users/\")",
+   "filter": "ProcessLibraryLineTests/testOptionsStatusAndColours",
+   "expect": "killed"
+  },
+  {
    "name": "signatures-without-need",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessLibrariesPage.swift",
    "old": "        list.isOn(ProcessLibraryOption.highlightUnsigned.rawValue) || list.isOn(",

@@ -763,7 +763,7 @@ final class ProcessDetailNSWindow: MinimumKeepingWindow {
             performClose(nil)
             return true
         }
-        if held == .command, event.charactersIgnoringModifiers?.lowercased() == "r", let onRefresh {
+        if ProcessNSTableView.isCommand("r", event), let onRefresh {
             if !event.isARepeat { onRefresh() }
             return true
         }

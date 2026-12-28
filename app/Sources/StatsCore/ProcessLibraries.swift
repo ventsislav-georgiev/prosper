@@ -181,6 +181,8 @@ public struct ProcessLibraryFiles: Sendable {
     public var remoteDisks: @Sendable () -> Set<UInt32> = { [] }
     public var place: @Sendable (MemoryRegion.File, _ remote: Set<UInt32>) -> ProcessLibraryPlace = { _, _ in .there }
     public var contents: @Sendable (MemoryRegion.File) -> ProcessLibraryContents = { _ in ProcessLibraryContents() }
+    /// Of a file that is not opened, being only data.
+    public var unopened: @Sendable (MemoryRegion.File) -> ProcessLibraryContents = { _ in ProcessLibraryContents() }
     public init() {}
 
     static func live(bundle: @escaping @Sendable (String) -> ProcessBundle) -> ProcessLibraryFiles {
@@ -191,8 +193,13 @@ public struct ProcessLibraryFiles: Sendable {
             guard let code = open(file, MachOFile.read) else { return ProcessLibraryContents(isUnread: true) }
             return ProcessLibraryContents(code: code, bundle: bundle(file.path))
         }
+        files.unopened = { ProcessLibraryContents(bundle: bundle($0.path)) }
         return files
     }
+
+    /// Data in a person's folder: the photos, contacts and calendars that a program has mapped are here, and macOS asks before
+    /// another program opens them. Code is always mapped to run.
+    static func isPersonal(_ one: ProcessLibrary) -> Bool { !one.canRun && one.file.path.hasPrefix("/Users/") }
 
     /// MNT_NOWAIT: what the kernel remembers. No disk is asked.
     @Sendable static func liveRemoteDisks() -> Set<UInt32> { Set(disks().filter { !$0.isLocal }.map(\.id)) }
@@ -239,8 +246,10 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
     public static let most = 2 * ProcessLibraryReading.most
     /// By path, size and date: a file that was written over is read again.
     private struct Key: Hashable {
-        let path: String, disk: UInt32, object: UInt64, size: Int64, modified: Double
-        init(_ file: MemoryRegion.File) { (path, disk, object, size, modified) = (file.path, file.disk, file.object, file.size, file.modified) }
+        let path: String, disk: UInt32, object: UInt64, size: Int64, modified: Double, canRun: Bool
+        init(_ one: ProcessLibrary) {
+            (path, disk, object, size, modified, canRun) = (one.file.path, one.file.disk, one.file.object, one.file.size, one.file.modified, one.canRun)
+        }
     }
     public struct Facts: Sendable {
         /// nil: not looked at yet.
@@ -256,7 +265,7 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
     public init(most: Int = ProcessLibraryStore.most) { self.most = most }
 
     public func facts(_ one: ProcessLibrary) -> Facts {
-        let key = Key(one.file)
+        let key = Key(one)
         return lock.withLock { Facts(place: places[one.id], contents: contents[key], signature: signatures[key]) }
     }
 
@@ -267,13 +276,13 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
         let remote = files.remoteDisks()
         for one in all {
             guard isWanted() else { return }
-            let place = files.place(one.file, remote), key = Key(one.file)
+            let place = files.place(one.file, remote), key = Key(one)
             let isKnown = lock.withLock {
                 places[one.id] = place
                 return contents[key] != nil
             }
             guard place == .there, !isKnown else { continue }
-            let new = files.contents(one.file)
+            let new = ProcessLibraryFiles.isPersonal(one) ? files.unopened(one.file) : files.contents(one.file)
             lock.withLock {
                 if contents.count >= most { contents = [:] }
                 contents[key] = new
@@ -286,7 +295,7 @@ public final class ProcessLibraryStore: @unchecked Sendable {       // everythin
         let new = read(one.file.path)
         lock.withLock {
             if signatures.count >= most { signatures = [:] }
-            signatures[Key(one.file)] = new
+            signatures[Key(one)] = new
         }
     }
 }
