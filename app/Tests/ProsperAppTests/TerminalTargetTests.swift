@@ -31,14 +31,16 @@ final class TerminalTargetTests: XCTestCase {
     /// Everything ProsperTerminal holds: PtyChild and the Foundation-only top of AgentTerminal.swift.
     /// #2697: and the host view (with the screen and the slot) and the look.
     static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "AgentTerminalHostView.swift",
-                                "PtyChild.swift", "TerminalKeep.swift", "TerminalLook.swift", "TerminalView.swift"]
+                                "PtyChild.swift", "RemoteImage.swift",   // #3173
+                                "TerminalKeep.swift", "TerminalLook.swift", "TerminalView.swift"]
     /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only. #2697: the
     /// view's protocols and its link token are new; AgentTerminalFileLink.Token names the token.
     static let movedTypes = ["AgentClipboardRequest", "AgentGhosttyScreen", "AgentTerminalChild", "AgentTerminalCore",
                              "AgentTerminalHostOverlay", "AgentTerminalHostOwner", "AgentTerminalHostSlot",
                              "AgentTerminalHostView", "AgentTerminalIO", "AgentTerminalInbox", "AgentTerminalLinkToken",
                              "AgentTerminalRowDrop", "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
-                             "AgentTerminalWriter", "PtyChild", "TerminalKeep", "TerminalLanguage", "TerminalLook",
+                             "AgentTerminalWriter", "PtyChild", "RemoteImage", "RemoteImageSender",   // #3173
+                             "TerminalKeep", "TerminalLanguage", "TerminalLook",
                              "TerminalLookProvider", "TerminalView"]
 
     private func files() throws -> [URL] {
@@ -108,7 +110,8 @@ final class TerminalTargetTests: XCTestCase {
     /// general pasteboard): the view reaches those only through the host's hooks.
     func testProsperTerminalImportsNoUIAndNamesNoAppKitType() throws {
         let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH",
-                                    "AppKit", "UniformTypeIdentifiers", "GhosttyTerminal", "GhosttyKit"]
+                                    "AppKit", "UniformTypeIdentifiers", "GhosttyTerminal", "GhosttyKit",
+                                    "ImageIO"]   // #3173: a pasted image read and made a PNG
         let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSMenu|NSAlert|NSOpenPanel|NSViewRepresentable|ObservableObject|Color|View|general|ProsperApp|SwiftUI)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.terminalFiles.count, "the guard read ProsperTerminal")

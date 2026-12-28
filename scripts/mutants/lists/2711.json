@@ -5,14 +5,14 @@
   {
    "name": "stdin-cap-back-to-pipe-buf",
    "file": "app/Sources/ProsperDCH/DchCommand.swift",
-   "old": "            guard stdin.count <= stdinMax else { return (Data(), \"\", -1) }\n",
+   "old": "            guard stdin.count <= stdinLimit else { return (Data(), \"\", -1) }\n",
    "new": "            guard stdin.count <= Int(PIPE_BUF) else { return (Data(), \"\", -1) }\n",
    "expect": "killed"
   },
   {
    "name": "stdin-cap-dropped",
    "file": "app/Sources/ProsperDCH/DchCommand.swift",
-   "old": "            guard stdin.count <= stdinMax else { return (Data(), \"\", -1) }\n",
+   "old": "            guard stdin.count <= stdinLimit else { return (Data(), \"\", -1) }\n",
    "new": "",
    "expect": "killed"
   },

@@ -278,5 +278,7 @@ package final class XrayChild: @unchecked Sendable {
     package func started(_ p: pid_t) { lock.withLock { pid = p; if cancelled, !done { signal(p) } } }
     /// Called from runCapturingBoth's onExit (#1380), the termination handler, not after the call returns.
     package func reaped() { lock.withLock { done = true } }
+    /// #3173: cancelled before its dch started: the caller starts none.
+    package var isCancelled: Bool { lock.withLock { cancelled } }
     package func cancel() { lock.withLock { if !cancelled, !done, let p = pid { signal(p) }; cancelled = true } }
 }

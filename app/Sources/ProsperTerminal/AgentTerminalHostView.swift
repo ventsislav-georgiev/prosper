@@ -56,6 +56,14 @@ package final class AgentGhosttyScreen: AgentTerminalScreen {
     func clipboardWriteAllowed() -> Bool
     func searchTotal(_ n: Int?)
     func searchSelected(_ n: Int?)
+    /// #3173: an image pasted or dropped into a session of another Mac (`remoteHost`).
+    func sendImage(_ image: RemoteImage.Source)
+    /// Escape: true when an image was on its way there and is stopped.
+    func stopImage() -> Bool
+}
+extension AgentTerminalHostOwner {
+    package func sendImage(_ image: RemoteImage.Source) {}
+    package func stopImage() -> Bool { false }
 }
 
 /// An overlay over the whole grid (Prosper: the X-ray ref marks, XrayGridMarksView): hit testing passes through it and it
@@ -366,6 +374,7 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
     /// #1568: a plain Esc while a card is up closes it (the overlay's escape) and goes no further; with no card it
     /// goes on to libghostty and the pty as before.
     package override func keyDown(with event: NSEvent) {
+        if stopsImage(event) { keyTyped(); return }
         keyTyped()   // an Esc that closes a card too
         if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
            overlay?.escape() == true {
@@ -373,6 +382,22 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
         }
         passedKey?(event)
         super.keyDown(with: event)
+    }
+
+    /// #3173: Esc stops an image on its way to another Mac and goes no further, nor do its repeats and its release.
+    private func stopsImage(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 53 else { return false }
+        if event.isARepeat, imageEscape { return true }
+        imageEscape = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            && hostOwner?.stopImage() == true
+        return imageEscape
+    }
+
+    /// The Esc held down stopped an image.
+    private var imageEscape = false
+    package override func keyUp(with event: NSEvent) {
+        if event.keyCode == 53, imageEscape { imageEscape = false; return }
+        super.keyUp(with: event)
     }
 
     /// Tests: each key handed on to libghostty (keyDown); nil in the product.
@@ -549,6 +574,11 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
         if case let (m, pane, p)? = rowDrop(sender) {
             return m.drop(rowToken(sender), into: pane, at: p, in: bounds.size)
         }
+        // #3173: one image on a session of another Mac: a path of this Mac means nothing there.
+        if hostOwner?.remoteHost != nil, let image = RemoteImage.source(sender.draggingPasteboard, dropped: true) {
+            hostOwner?.sendImage(image)
+            return true
+        }
         pastedDrop?(sender)
         return super.performDragOperation(sender)
     }
@@ -563,13 +593,16 @@ package final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifec
     }
 
     /// Text goes in sanitized (bracketed when the program asked); an image with no text sends ^V,
-    /// so a local Claude Code reads the Mac clipboard itself, as it does under Ghostty.
+    /// so a local Claude Code reads the Mac clipboard itself, as it does under Ghostty. #3173: in a session of another Mac
+    /// an image (a copied file too) goes onto that Mac's clipboard first; the owner sends the ^V.
     /// QA #681 INFO-6 (decided: left as is): no multi-line paste confirm. Ghostty asks before a paste with a
     /// new line into a program without bracketed paste; Prosper's terminal hosts Claude Code and login
     /// shells, which set 2004, so `surface.paste(text:)` sends without libghostty's paste protection.
     @IBAction package override func paste(_ sender: Any?) {
         let pb = pasteboard()
-        if let text = pb.string(forType: .string) {
+        if hostOwner?.remoteHost != nil, let image = RemoteImage.source(pb) {
+            hostOwner?.sendImage(image)
+        } else if let text = pb.string(forType: .string) {
             let clean = Self.pasteText(text)
             if !clean.isEmpty { surface?.paste(text: clean) }
         } else if pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier]) {

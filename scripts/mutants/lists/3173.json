@@ -1,0 +1,30 @@
+{
+  "entry": 3173,
+  "filter": "RemoteImagePasteTests",
+  "mutants": [
+    {"name": "m1_control_v_before_the_answer", "file": "app/Sources/ProsperTerminal/RemoteImage.swift",
+     "old": "        if let why = RemoteImage.words(outcome, mac: t.mac) { return say(why, for: Self.wordsFor) }\n", "new": "",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testAFailureSendsNoControlVAndSaysWhyForAWhile", "note": "a failed transfer would paste the other Mac's old clipboard"},
+    {"name": "m2_control_v_to_whoever_is_shown", "file": "app/Sources/ProsperTerminal/RemoteImage.swift",
+     "old": "guard let core, core.key == t.key, let client, core.child === client else {", "new": "guard let core, client != nil || core.child != nil else {",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testAnotherSessionShownMeansNoControlVAndTheWords", "note": "the ^V would reach another session or a new client"},
+    {"name": "m3_a_second_image_at_once", "file": "app/Sources/ProsperTerminal/RemoteImage.swift",
+     "old": "        if let t = travelling { return say(RemoteImage.busy(t.mac)) }\n", "new": "",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testASecondPasteWhileOneTravelsSendsNothingAndSaysSo", "note": "two images would race for one clipboard"},
+    {"name": "m4_escape_reaches_the_session_too", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+     "old": "        if stopsImage(event) { keyTyped(); return }\n", "new": "        _ = stopsImage(event)\n",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testEscapeStopsTheTransferAndIsNotSentToTheSession", "note": "the stop would also interrupt the agent"},
+    {"name": "m5_a_local_paste_is_sent", "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+     "old": "        if hostOwner?.remoteHost != nil, let image = RemoteImage.source(pb) {", "new": "        if let image = RemoteImage.source(pb) {",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testALocalSessionGetsExactlyControlVAtOnce", "note": "a local paste would do nothing"},
+    {"name": "m6_the_window_closes_and_dch_goes_on", "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+     "old": "        if key == nil, leave == .end { images.drop() }", "new": "        if key == nil, leave == .end { }",
+     "expect": "killed", "filter": "RemoteImagePasteTests/testATerminalThatGoesEndsItsTransferWithoutAWord", "note": "a transfer nobody can stop"},
+    {"name": "m7_a_signal_reads_as_an_exit_code", "file": "app/Sources/ProsperDCH/DchPutImage.swift",
+     "old": "        if signalled { return .interrupted }\n", "new": "",
+     "expect": "killed", "filter": "DchPutImageTests/testASignalDeathIsNoExitCode", "note": "a crash would say Prosper there has to be updated"},
+    {"name": "m8_an_older_dch_is_run", "file": "app/Sources/ProsperDCH/DchPutImage.swift",
+     "old": "package static let minimumDch = [1, 304, 0]", "new": "package static let minimumDch = [1, 300, 0]",
+     "expect": "killed", "filter": "DchPutImageTests/testBelowTheGateOrForAHostLikeAnOptionNothingStarts", "note": "an older dch reads the verb as a session name"}
+  ]
+}

@@ -661,18 +661,22 @@ package enum DchCommand {
     /// caller never does), so up to `stdinMax` bytes run; over it nothing runs (-1). The write end has F_SETNOSIGPIPE: a
     /// child that exits without reading ends the write with EPIPE (its status comes back), never SIGPIPE in Prosper; any
     /// other write failure, or a write end that cannot take F_SETNOSIGPIPE, is -1 (nothing runs for the latter).
+    /// #3173: `stdinLimit` past stdinMax (an image): the writer thread waits for the child to read, and ends with EPIPE
+    /// once the child is gone; only for a child that reads all of its stdin before it starts one of its own. `onSignal`
+    /// runs before the return when a signal ended the child (`status` is then the signal's number, no exit code).
     package static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
                                  cwd: String? = nil, onPid: (pid_t) -> Void = { _ in },
                                  onOutput: (Data) -> Void = { _ in },
                                  onExit: @escaping @Sendable () -> Void = {},
                                  outputLimit: (max: Int, terminate: @Sendable (pid_t) -> Void)? = nil,
-                                 stdin: Data? = nil) -> (out: Data, err: String, status: Int32) {
+                                 stdin: Data? = nil, stdinLimit: Int = stdinMax,
+                                 onSignal: @escaping @Sendable () -> Void = {}) -> (out: Data, err: String, status: Int32) {
         let p = Process()
         // #2711 (q1788 n1): Foundation's Pipe owns both ends: Process closes the parent's read end after the spawn (as
         // for any Pipe given to a child) and the handles close on dealloc; nothing here closes an fd by number.
         var input: Pipe?
         if let stdin {
-            guard stdin.count <= stdinMax else { return (Data(), "", -1) }
+            guard stdin.count <= stdinLimit else { return (Data(), "", -1) }
             let inPipe = Pipe()
             guard fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return (Data(), "", -1) }
             input = inPipe
@@ -697,7 +701,7 @@ package enum DchCommand {
         do { try p.run() } catch { return (Data(), "", -1) }
         onPid(p.processIdentifier)
         // #2711: the child has its copy of the read end and Foundation closed ours, so a child that exits makes the
-        // write EPIPE. At most stdinMax (one pipe buffer) bytes: the write never blocks, even if no one ever reads.
+        // write EPIPE. At most stdinMax (one pipe buffer) bytes never block, even if no one ever reads; more (stdinLimit) can.
         final class Wrote: @unchecked Sendable { var failed = false }
         let wrote = Wrote(), writer = DispatchGroup()
         if let input, let stdin {
@@ -738,6 +742,7 @@ package enum DchCommand {
         p.waitUntilExit()
         exited.wait()
         writer.wait()   // the child exited, so its read end is gone: a write still pending ends with EPIPE
+        if p.terminationReason == .uncaughtSignal { onSignal() }
         if wrote.failed { return (Data(), "", -1) }
         // A cut can end inside a UTF-8 sequence: decode what is valid (U+FFFD for the cut end), never "" for all of it.
         let text = String(data: err.kept, encoding: .utf8) ?? (err.cut ? String(decoding: err.kept, as: UTF8.self) : "")

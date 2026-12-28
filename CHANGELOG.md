@@ -136,6 +136,9 @@ tag from the now-released section and put it on the new top draft.
 - **Agent Sessions**: the other Mac is a small badge in the corner of the row, and needs input is in Needs you.
   (#3172)
 - Agent Sessions: stepping onto another Mac's session with the keys only shows it; Return takes it over. (#3178)
+- Paste or drop an image into a session that runs on another Mac: it goes onto that Mac's clipboard and into the
+  session, as in a local one. Escape stops a large one on its way. Needs dch 1.304.0 on
+  this Mac, which comes with this version.
 
 ## v2.213.0
 

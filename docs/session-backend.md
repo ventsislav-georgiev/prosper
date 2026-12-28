@@ -698,7 +698,13 @@ Layouts (panes, tabs) are Prosper's own and never reach dch.
 
 ### Clipboard and perf
 
-No dch verb for either: see [What Prosper actually speaks today](#what-prosper-actually-speaks-today).
+No dch verb for the performance tools or clipboard history: see
+[What Prosper actually speaks today](#what-prosper-actually-speaks-today).
+
+An image pasted or dropped into a session of another Mac goes onto that Mac's clipboard with
+`dch --put-image HOST --json` (dch 1.304.0, the image on stdin, 32 MiB at most), and Control-V follows once dch exits 0.
+It replaces what was on the other Mac's clipboard and stays there afterwards, as with a picture sent from the phone.
+Escape stops it on its way. Below 1.304.0 nothing is sent. Text pastes as in a local session.
 
 ### Environment variables
 
@@ -721,6 +727,7 @@ No dch verb for either: see [What Prosper actually speaks today](#what-prosper-a
 | `--send` | 1 + `input dropped` | not delivered | `AgentIsland/AgentIslandController.swift:3019` |
 | `-k` | 0 + `killed: NAME` / 1 + `no session: NAME` | killed / gone already | `AgentIsland/AgentIslandActions.swift:1143-1152` |
 | `-m` | `no session: NAME`, `dch: name looks like a session_id` | mapped to Prosper's words | `Server/DchCommand.swift:535-548` |
+| `--put-image` | 0 / 4 / 6 / 7 / 8, any other | the host has it / refused / takes no images / lost, it may have arrived / too large / failed | `ProsperDCH/DchPutImage.swift` |
 | `--ls-json --follow` | 2 | unsupported, poll instead | `AgentIsland/AgentIslandPoller.swift:338` |
 | `--spawn` | `dch: NAME: <why>`, last such stderr line | shown | `AgentIsland/AgentIslandActions.swift:1695-1703` |
 | remote `--spawn` | 6 + `does not support --group`; `no such directory`; `--allow-create`; 7 or `: unreachable` | older host, bad folder, host forbids create, unreachable | `AgentWindow/AgentNewSession.swift:474-482` |
@@ -760,3 +767,4 @@ Each is "the first dch that has it"; below it Prosper hides or refuses the featu
 | 1.189.0 | Codex revive | `AgentIsland/AgentIslandActions.swift:169` |
 | 1.196.0 / 1.202.0 | group set / remote group | `AgentIsland/AgentIslandActions.swift:518-520` |
 | 1.223.0 / 1.225.0 | X-ray prompts, refs, limit / exclusion text (phone) | `Server/DchCtl.swift:103-107` |
+| 1.304.0 | an image onto another Mac's clipboard | `ProsperDCH/DchPutImage.swift` |

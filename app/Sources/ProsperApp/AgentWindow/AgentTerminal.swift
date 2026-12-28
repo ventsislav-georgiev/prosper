@@ -75,6 +75,11 @@ final class AgentTerminalController: ObservableObject {
             if let v { view = v }
         }
         core.refocus = { [weak self] in self?.view?.refocusSurface() }
+        images.line = { [weak self] text in
+            guard let self else { return }
+            imageLine = text
+            if let text { announce(text) }
+        }
     }
 
     @Published private(set) var phase = Phase.idle {
@@ -99,6 +104,15 @@ final class AgentTerminalController: ObservableObject {
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// "Reattached", for a moment.
     @Published private(set) var notice: String?
+    /// #3173: an image pasted or dropped here on its way to the other Mac, and the line about it.
+    private(set) lazy var images = RemoteImageSender(core: core)
+    @Published private(set) var imageLine: String?
+    /// VoiceOver hears the line. Rows record it; under XCTest nothing is posted.
+    var announce: (String) -> Void = { text in
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
     /// The find bar (⌘F).
     @Published private(set) var findOpen = false
     @Published var findText = ""
@@ -267,6 +281,7 @@ final class AgentTerminalController: ObservableObject {
     /// session selected, and its mode Terminal. The same key again changes nothing.
     func attach(_ key: AgentSessionKey?, leave: Leave = .end) {
         defer { followFocus() }   // #1559: the same key too (another pane's focus may have come back to this one)
+        if key == nil, leave == .end { images.drop() }   // #3173: the pane or its window goes; a switch keeps it going
         core.attach(key, leave: leave, cleared: {
             if held != nil { held = nil }
             if key != armed { armed = nil }
@@ -431,13 +446,17 @@ final class AgentTerminalController: ObservableObject {
     /// Raw bytes to the program (an image-only paste's ^V).
     func input(_ bytes: [UInt8]) { core.input(bytes) }
 
+    /// #3173: AgentTerminalHostOwner's.
+    func sendImage(_ image: RemoteImage.Source) { images.start(image) }
+    func stopImage() -> Bool { images.stop() }
+
     func show(_ text: String) {   // #1952: the command pill's "Copied" too
         notice = text
         after(Self.noticeFor) { [weak self] in if self?.notice == text { self?.notice = nil } }
     }
 
     /// Hidden, deselected, switched to Transcript, closed: the client goes (SIGHUP, then SIGKILL).
-    func detach() { core.detach() }
+    func detach() { images.drop(); core.detach() }
 
     /// #1615: `s` went into a second surface: a fresh attach has dch replay the screen (AgentTerminalCore.remount).
     func remount(_ s: AgentTerminalScreen) { core.remount(s) }
@@ -828,14 +847,20 @@ struct AgentTerminalPane: View {
                         .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                         .background(Capsule().fill(Neon.card))
                     }
-                    if let n = controller.notice {
-                        Text(n).font(Neon.font(10.5, weight: .medium)).foregroundStyle(Neon.textSecondary)
-                            .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
-                            .background(Capsule().fill(Neon.card))
-                    }
+                    if let n = controller.notice { notice(n) }
+                    if let n = controller.imageLine { notice(n) }   // #3173
                 }
                 .padding(sz(8))
             }
+    }
+
+    /// A quiet line over the grid; it takes no click. A long one wraps (#3173), one line looks like a capsule.
+    private func notice(_ text: String) -> some View {
+        Text(text).font(Neon.font(10.5, weight: .medium)).foregroundStyle(Neon.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
+            .background(RoundedRectangle(cornerRadius: sz(9)).fill(Neon.card))
+            .allowsHitTesting(false)
     }
 
     /// Why nothing is attached, with the way out. (A held row never gets here: it shows Transcript.)
