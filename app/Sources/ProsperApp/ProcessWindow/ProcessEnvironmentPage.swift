@@ -74,7 +74,8 @@ enum ProcessSecret: Sendable {
     static func isValue(_ value: String, after before: String) -> Bool {
         guard before.hasPrefix("-"), !before.contains("="), !value.isEmpty, !value.hasPrefix("--") else { return false }
         let name = before.drop { $0 == "-" }.lowercased()
-        if isLogin(name) { return value.contains(":") }
+        // "-su name:password" too: short switches written together.
+        if isLogin(name) || !before.hasPrefix("--") && name.hasSuffix("u") { return value.contains(":") }
         return name == "pwd" || ProcessSecret(before, value) != nil
     }
     private static func isLogin(_ name: some StringProtocol) -> Bool { ["u", "user", "proxy-user"].contains(name) }
