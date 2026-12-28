@@ -149,6 +149,9 @@ final class ProcessRowColourTests: XCTestCase {
                 } else {
                     XCTAssertEqual(fill, light, "\(name) \(kind)")
                 }
+                if isDark, kind != .system, ProcessRowKind.allCases.contains(kind), let system = paints[.system] {   // #3158
+                    XCTAssertLessThan(ProcessRowPaint.luminance(system.fill), ProcessRowPaint.luminance(paint.fill), "\(name) \(kind): macOS is the quiet one")
+                }
                 for (other, second) in paints where other.rawValue < kind.rawValue {
                     let apart = zip(lab(paint.fill), lab(second.fill)).map { ($0 - $1) * ($0 - $1) }.reduce(0, +).squareRoot()
                     if apart < least.0 { least = (apart, "\(name) \(kind) \(other)") }

@@ -60,19 +60,19 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// The light theme's fill, 0xRRGGBB.
+    /// The light theme's fill, 0xRRGGBB. #3158: most rows are of macOS, so that one is nearly plain; new and ended are soft.
     var rgb: Int {
         switch self {
-        case .new: 0x7FFF00
-        case .ended: 0xFF3C28
+        case .new: 0xB8ED82
+        case .ended: 0xF7877C
         case .debugged: 0xCCBBFF
         case .suspended: 0x777777
         case .background: 0x00FF80
         case .root: 0xFFAA00
-        case .system: 0xAACCFF
+        case .system: 0xDFE9F7
         case .job: 0xCCFFFF
         case .own: 0xFFFFAA
-        case .unsigned: 0xFF8080
+        case .unsigned: 0xFFBFBF
         case .executable: 0xFF1493
         case .changed: 0x00CCFF
         case .privatePages: 0xFFF0E0
@@ -83,16 +83,16 @@ enum ProcessRowKind: String, CaseIterable, Sendable {
     /// that most rows have are the calm ones.
     fileprivate var dark: (saturation: Double, share: Double) {
         switch self {
-        case .new: (1, 0.95)
-        case .ended: (0.85, 0.95)
+        case .new: (0.72, 0.5)
+        case .ended: (0.65, 0.45)
         case .debugged: (0.5, 0.95)
         case .suspended: (0, 0.75)
         case .background: (1, 0.55)
         case .root: (1, 0.8)
-        case .system: (0.6, 0.32)
+        case .system: (0.4, 0.17)
         case .job: (0.75, 0.5)
         case .own: (0.7, 0.3)
-        case .unsigned: (0.6, 0.6)
+        case .unsigned: (0.4, 0.8)
         case .executable: (1, 0.8)
         case .changed: (1, 0.95)
         case .privatePages: (0.45, 0.9)

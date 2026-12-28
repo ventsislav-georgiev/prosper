@@ -120,7 +120,6 @@ final class ProcessEnvironmentLineTests: XCTestCase {
                                                                ["NONE", "", "This program"], ["EMPTY", "", "This program"]])
         XCTAssertEqual(Set(rows.rows.map(\.id)).count, 6, "the same name twice is two rows")
         XCTAssertEqual(rows.rows.map(\.kind), [.system, .job, .system, .job, .job, .job])
-        XCTAssertEqual([ProcessRowKind.job.rgb, ProcessRowKind.system.rgb], [0xCCFFFF, 0xAACCFF], "the original's")
         XCTAssertEqual(rows.rows.map(\.option), ["hideLogin", nil, "hideLogin", nil, nil, nil])
         XCTAssertEqual(rows.rows.map(\.spoken), ["LANG, en, Login", "PATH, /opt, This program", "PATH, /usr, Login", "A B, x y [1m, This program", "NONE, no value, This program", "EMPTY, empty, This program"])
         XCTAssertEqual(rows.state.status, "6 variables; 4 special to this program")

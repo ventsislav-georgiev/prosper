@@ -85,6 +85,8 @@ tag from the now-released section and put it on the new top draft.
 - A busy day of performance diagnostics now fits its day file: main-thread pauses under 16 ms are kept as counts per
   minute. If a day file does fill up, the performance report says since when and how many records were left out, and
   the longest pauses are still recorded. (#3154)
+- Process Inspector's row colours are calmer: programs of macOS, which most rows are, are nearly plain, and the green of
+  new and the red of ended programs are softer, in dark and light themes. (#3158)
 
 ## v2.213.0
 

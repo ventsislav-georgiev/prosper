@@ -38,7 +38,7 @@ enum ProcessEnvironmentOption: String, CaseIterable, Sendable {
 enum ProcessEnvironmentGroup: Sendable {
     case program, login
     var title: String { self == .program ? "This program" : "Login" }
-    /// The original's two colours, #CCFFFF and #AACCFF, are there already.
+    /// The original's two hues are there already; what the login gives everyone is the quiet one.
     var colour: ProcessRowKind { self == .program ? .job : .system }
 }
 
