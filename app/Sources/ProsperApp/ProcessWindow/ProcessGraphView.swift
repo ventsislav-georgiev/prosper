@@ -145,7 +145,7 @@ struct ProcessGraphData: Equatable {
         }
         // #3133: on the graphs of the disk the same program stands for reading and writing, with both together.
         if let leader = leader(index) {
-            lines.append(Line(text: "\(ProcessText.shown(leader.name)) (\(leader.id.pid)): \(unit.text(leader.value))"))
+            lines.append(Line(text: "\(ProcessText.shown(leader.name)) (\(leader.id.pid))\(leader.more): \(unit.text(leader.value))"))
         }
         lines.append(Line(text: Self.clock.string(from: sample.time)))
         if let note = sample.note, !note.isEmpty { lines.append(Line(text: note)) }

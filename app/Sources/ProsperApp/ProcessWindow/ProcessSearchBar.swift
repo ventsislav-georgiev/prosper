@@ -9,7 +9,7 @@ struct ProcessSearchField: View {
     static let placeholder = "Search name, path, user or pid:"
     static let menuID = "process.search"
     /// From this width on the names of the modes stand in the field and there is still room to type.
-    static var named: CGFloat { sz(280) }
+    static var named: CGFloat { sz(230) }        // #3151: 280 left the names out as soon as a count stood beside the field
 
     /// Room for the names of the modes. Without it the menu's filled symbol says that one is on.
     @State private var isWide = true
@@ -20,7 +20,7 @@ struct ProcessSearchField: View {
                 .accessibilityHidden(true)
             ScaledTextField(placeholder: Self.placeholder,
                             text: Binding(get: { model.search.text }, set: { model.type($0) }),
-                            fontSize: 12, plain: true, onCancel: { model.escape() }, onDown: { model.focusTable?(true) },
+                            fontSize: 12, plain: true, ground: Neon.cardHi, onCancel: { model.escape() }, onDown: { model.focusTable?(true) },
                             onTab: { model.tab(from: .search, back: $0) },
                             onMake: { [weak model = model] field in
                                 field.setAccessibilityLabel("Search processes")

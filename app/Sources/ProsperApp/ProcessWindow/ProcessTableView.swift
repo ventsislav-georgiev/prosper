@@ -98,7 +98,7 @@ struct ProcessCellContent: Equatable {
 
 @MainActor
 final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let scroll = NSScrollView()
+    let scroll = ProcessScrollView()
     let table = ProcessNSTableView()
     private(set) var shown: [FlatRow] = []
     /// Cells given another content by a refresh, for the test that no other cell is touched.
@@ -112,6 +112,8 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
     private let icons: ProcessIcons
     /// Selected processes that a search hides now; the selection has them again when they are shown.
     private var away: Set<ProcessIdentity> = []
+    /// #3151: `init` is over; the place of the table before this one, until this one is in the window; it is where it belongs.
+    private var isMade = false, coming: ProcessListPlace<ProcessIdentity>?, isPlaced = false
     private var isRefreshing = false
     private var look = ProcessTableLook(generation: -1)
     /// As the table has them now, left to right; during a drag it is ahead of the model.
@@ -185,11 +187,19 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             if self?.arrangeColumns() == true { self?.sizeColumns() }
         }
         away = Set(model.actions.selected)          // #3149: this table is made anew at each change of tab
+        coming = model.listPlace
         refresh()
+        isMade = true
         table.onCome = { [weak self] in
-            guard let self, let id = self.model.takeWanted() else { return }
+            guard let self else { return }
+            let id = self.model.takeWanted(), place = self.coming
+            self.coming = nil
+            self.isPlaced = true
+            guard id != nil || place != nil else { return }
             table.window?.contentView?.layoutSubtreeIfNeeded()          // it has its height, so the row can be scrolled to
-            pick(id)
+            // #3151: where the list was before the other tab, unless the person asked for another row meanwhile.
+            if let place { table.scroll(to: place, rows: Dictionary(self.shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })) }
+            if let id { pick(id) }
         }
     }
 
@@ -365,6 +375,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
 
     /// Moves the name cells and the header of the name to the left edge of what is seen. Nothing is made, filled or read.
     @objc private func holdName() {
+        keepPlace()
         let clip = scroll.contentView, n = table.column(withIdentifier: .init(ProcessColumn.name.rawValue))
         guard n >= 0 else { return }
         // The header has a clip view of its own; a scroll by code does not always take it along.
@@ -398,8 +409,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         guard !old.isEmpty else {
             shown = new
             table.reloadData()
+            table.showColumnLines(!new.isEmpty)
             select(Array(away), places)
-            tellSelection()
+            // #3151: SwiftUI makes this table in the middle of an update, where nothing may be told.
+            if isMade { tellSelection() } else { DispatchQueue.main.async { [weak self] in self?.tellSelection() } }
             return
         }
         let selected = table.selectedRowIndexes.compactMap { old.indices.contains($0) ? old[$0].id : nil }
@@ -409,6 +422,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         let gone = IndexSet(old.indices.filter { places[old[$0].id] == nil })
         let came = IndexSet(new.indices.filter { !before.contains(new[$0].id) })
         shown = new
+        table.showColumnLines(!new.isEmpty)
         if !gone.isEmpty || !came.isEmpty {
             table.beginUpdates()
             table.removeRows(at: gone, withAnimation: [])
@@ -420,6 +434,13 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         if let anchor, let place = places[anchor.id] { scrollBack(place, to: anchor.offset) }
         fillCells()
         tellSelection()
+        keepPlace()
+    }
+
+    /// #3151: where the list is, for the table that is made when this tab comes back. By the ids: rows can go meanwhile.
+    private func keepPlace() {
+        guard isPlaced, table.window != nil, scroll.contentView.bounds.height > look.headerHeight else { return }
+        model.listPlace = table.listPlace { shown.indices.contains($0) ? shown[$0].id : nil }
     }
 
     private func select(_ ids: [ProcessIdentity], _ places: [ProcessIdentity: Int]) {

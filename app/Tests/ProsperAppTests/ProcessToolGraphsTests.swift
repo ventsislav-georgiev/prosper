@@ -133,6 +133,30 @@ final class ProcessToolGraphsTests: XCTestCase {
         }
     }
 
+    /// #3151: the count of a search takes its room from the field.
+    func testACountTakesNoGraphAway() async throws {
+        let r = Rig((1...1_200).map { fakeProcess($0, name: "program \($0)") }, width: 980)
+        addTeardownBlock { @MainActor in r.main.extLive = false }
+        await r.show()
+        XCTAssertEqual(r.names, ProcessToolGraph.names)
+        for text in ["p", "pr", "program 1", "program 11", ""] {
+            r.model?.type(text)
+            await eventually(text) { r.model?.status.isOn == !text.isEmpty }
+            await r.settle()
+            XCTAssertEqual(r.names, ProcessToolGraph.names, text)
+            if text == "pr", let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"], let page = r.window?.contentView {
+                let picture = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+                page.cacheDisplay(in: page.bounds, to: picture)
+                try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("look-dark-toolbar-typing.png"))
+            }
+        }
+        let strip = sz(430)
+        for room in stride(from: sz(560), through: sz(1_400), by: 20) {
+            func seen(_ status: CGFloat) -> Int { ProcessToolGraph.fitting(3, room: ProcessBarLayout.widths(room: room, strip: strip, status: status, graphs: 3).strip - strip) }
+            XCTAssertEqual(seen(sz(6)), seen(sz(110)), "\(room)")
+        }
+    }
+
     func testWholeGraphsOnlyAtEachWidth() async throws {
         let r = await rig()
         let strip = try XCTUnwrap(r.strip), field = try XCTUnwrap(r.views(NSTextField.self, in: r.window?.contentView).first { $0.isEditable })

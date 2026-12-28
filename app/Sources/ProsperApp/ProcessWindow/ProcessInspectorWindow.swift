@@ -46,6 +46,7 @@ final class ProcessInspectorWindow {
         details.hasMain = { [weak self] in self?.model != nil }
         system.leaders = leaders
         system.openLeader = { [weak self] in self?.open($0) }
+        details.startMainGPU = { [weak self] in self?.model?.startGPU() }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
 

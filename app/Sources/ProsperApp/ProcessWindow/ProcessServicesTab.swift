@@ -511,7 +511,7 @@ struct ServiceSearchField: View {
     var body: some View {
         HStack(spacing: sz(5)) {
             Image(systemName: "magnifyingglass").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).accessibilityHidden(true)
-            ScaledTextField(placeholder: Self.placeholder, text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 12, plain: true,
+            ScaledTextField(placeholder: Self.placeholder, text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 12, plain: true, ground: Neon.cardHi,
                             onCancel: { if !list.clearFilter() { model.focusTable?(false) } }, onDown: { model.focusTable?(true) },
                             onTab: { model.tab(from: .search, back: $0) },
                             onMake: { [weak model = model] field in

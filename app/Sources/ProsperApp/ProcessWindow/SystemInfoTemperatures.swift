@@ -66,7 +66,7 @@ struct SystemSensor: Equatable, Identifiable {
     /// In the order of System Stats: processor, GPU, memory, then the rest.
     static func all(_ reading: SystemReading) -> [SystemSensor] {
         named(reading.latest.heat?.sensors ?? []).map {
-            SystemSensor(name: $0.name, now: StatsFormat.tempDetail($0.celsius), highest: StatsFormat.tempDetail(max($0.celsius, reading.peaks[$0.name] ?? $0.celsius)))
+            SystemSensor(name: $0.name, now: StatsFormat.tempWhole($0.celsius), highest: StatsFormat.tempWhole(max($0.celsius, reading.peaks[$0.name] ?? $0.celsius)))
         }
     }
 }

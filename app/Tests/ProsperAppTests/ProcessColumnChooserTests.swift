@@ -393,7 +393,7 @@ final class ProcessColumnChooserTests: XCTestCase {
         w.window?.close()
     }
 
-    /// Tab goes round in a panel, in the window the app builds. AppKit makes the order of the views itself there.
+    /// Tab goes round in a panel, in the window the app builds. #3151: the buttons are stops too.
     func testTabGoesRoundInAPanel() async throws {
         let feed = ProcessFeed([fakeProcess(1)]), w = ProcessInspectorWindow()
         w.present = { _ in }
@@ -414,8 +414,8 @@ final class ProcessColumnChooserTests: XCTestCase {
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
                 characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: 48)))
         }
-        for (open, stops) in [(choice.openChooser, ["Find a column", "All columns", "Shown columns in their order"]),
-                              (choice.askName, ["Name of the set"])] {
+        for (open, stops) in [(choice.openChooser, ["Find a column", "All columns", "Shown columns in their order", "Done"]),
+                              (choice.askName, ["Name of the set", "Cancel", "Save"])] {
             open()
             await eventually("the field has the keys") { window.contentView?.layoutSubtreeIfNeeded(); return who() == stops[0] }
             for flags in [[], .shift] as [NSEvent.ModifierFlags] {

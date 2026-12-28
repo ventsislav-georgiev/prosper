@@ -17,6 +17,9 @@ struct ScaledTextField: NSViewRepresentable {
     var weight: NSFont.Weight = .regular
     /// #1450: textFieldStyle(.plain): no bezel, border or background, Neon.textPrimary text (the Layouts and Find fields).
     var plain = false
+    /// #3151: what the field stands on. With it the placeholder can be read there, and ends with an ellipsis where it has no
+    /// room; without it the placeholder is that of the system, which is too faint on the light themes.
+    var ground: Color?
     /// #1450: takes the keyboard focus once it is in a window (SwiftUI's focused + onAppear); Escape and the focus leaving.
     var focusOnAppear = false
     var onCancel: (() -> Void)?
@@ -39,7 +42,7 @@ struct ScaledTextField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: text)
+        let field = ground == nil ? NSTextField(string: text) : ScaledHintField(string: text)
         field.placeholderString = placeholder
         field.usesSingleLineMode = true
         field.cell?.sendsActionOnEndEditing = false
@@ -76,6 +79,13 @@ struct ScaledTextField: NSViewRepresentable {
             field.font = font
             field.invalidateIntrinsicContentSize()   // tells SwiftUI to measure again (sizeThatFits) in a live field
         }
+        if let ground, let field = field as? ScaledHintField { field.hint = Self.placeholder(placeholder, font: font, on: ground) }
+    }
+
+    /// In the quiet text of the theme, or in its usual one where a theme of the person has too faint a quiet one.
+    static func placeholder(_ text: String, font: NSFont, on ground: Color) -> NSAttributedString {
+        let ink = ThemeRuntime.contrastRatio(Neon.textSecondary, ground) >= 4.5 ? Neon.textSecondary : Neon.textPrimary
+        return NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(ink)])
     }
 
     /// The proposed width (the pane pins it), the stock field's one-line height at the field's current font.
@@ -126,5 +136,35 @@ struct ScaledTextField: NSViewRepresentable {
                   (notification.userInfo?["NSTextMovement"] as? Int) != NSTextMovement.return.rawValue else { return }
             end()
         }
+    }
+}
+
+/// #3151: AppKit cuts the placeholder of a one-line field that scrolls, whatever its paragraph style says. This one ends with an
+/// ellipsis where it has no room.
+final class ScaledHintField: NSTextField {
+    var hint = NSAttributedString() {
+        didSet {
+            guard hint != oldValue else { return }
+            setAccessibilityPlaceholderValue(hint.string)
+            fit()
+        }
+    }
+    override func layout() {
+        super.layout()
+        fit()
+    }
+
+    /// The field's text has 2 points on each side.
+    var room: CGFloat { (cell?.drawingRect(forBounds: bounds).width ?? bounds.width) - 4 }
+
+    private func fit() {
+        var shown = hint, count = hint.length
+        while bounds.width > 0, count > 0, ceil(shown.size().width) > room {
+            count -= 1
+            let short = NSMutableAttributedString(attributedString: hint.attributedSubstring(from: NSRange(location: 0, length: count)))
+            short.append(NSAttributedString(string: "\u{2026}", attributes: hint.attributes(at: 0, effectiveRange: nil)))
+            shown = short
+        }
+        if placeholderAttributedString != shown { placeholderAttributedString = shown }
     }
 }

@@ -288,6 +288,8 @@ final class PlainList: ObservableObject {
     private(set) var rows: [PlainListRow] = []
     /// By identity, also those the filter hides now.
     var selection: Set<String> = []
+    /// #3151: where the table was when its tab was left.
+    var place: ProcessListPlace<String>?
     var focusField: (() -> Void)?, focusTable: (() -> Void)?
 
     private(set) var marks = PlainListMarks()
@@ -586,7 +588,7 @@ struct PlainListView: View {
     private var field: some View {
         HStack(spacing: sz(5)) {
             Image(systemName: "magnifyingglass").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).accessibilityHidden(true)
-            ScaledTextField(placeholder: "Filter \(list.name)", text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 11, plain: true,
+            ScaledTextField(placeholder: "Filter \(list.name)", text: Binding(get: { list.filter }, set: { list.filter = $0 }), fontSize: 11, plain: true, ground: Neon.cardHi,
                             onDown: { list.focusTable?() },
                             onMake: { [weak list] field in
                                 field.setAccessibilityLabel("Filter \(list?.name ?? "")")
@@ -634,7 +636,7 @@ struct PlainListLook {
 
 @MainActor
 final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let scroll = NSScrollView(), table = PlainListTable()
+    let scroll = ProcessScrollView(), table = PlainListTable()
     private let list: PlainList
     private var shown: [PlainListRow] = []
     private var look = PlainListLook(generation: -1)
@@ -673,6 +675,17 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         table.target = self
         table.doubleAction = #selector(openClicked)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(keepPlace), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        coming = list.place
+        table.onCome = { [weak self] in
+            guard let self else { return }
+            self.isPlaced = true
+            guard let place = self.coming else { return }
+            self.coming = nil
+            table.window?.contentView?.layoutSubtreeIfNeeded()
+            table.scroll(to: place, rows: Dictionary(self.shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }))
+        }
         list.focusTable = { [weak table] in table.map { _ = $0.window?.makeFirstResponder($0) } }
         scroll.documentView = table
         scroll.hasVerticalScroller = true
@@ -682,6 +695,13 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         NotificationCenter.default.addObserver(self, selector: #selector(share), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         applyLook()
         update()
+    }
+
+    /// #3151: the place of the table before this one, until this one is in the window; it is where it belongs.
+    private var coming: ProcessListPlace<String>?, isPlaced = false
+    @objc private func keepPlace() {
+        guard isPlaced, table.window != nil, scroll.contentView.bounds.height > look.headerHeight else { return }
+        list.place = table.listPlace { shown.indices.contains($0) ? shown[$0].id : nil }
     }
 
     private func takeKeys(pick: Bool) {
@@ -699,6 +719,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         arrangeColumns()
         let count = shown.count
         shown = list.visible
+        table.showColumnLines(!shown.isEmpty)
         // Not noteNumberOfRowsChanged: rows that come by it are left see-through while the window is not drawn.
         // #3140: nor thousands one by one.
         if count == 0 && !shown.isEmpty || abs(shown.count - count) > 1_000 {
@@ -716,6 +737,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             if list.selection.contains(shown[place].id) { chosen.insert(place); left -= 1 }
         }
         if chosen != table.selectedRowIndexes { table.selectRowIndexes(chosen, byExtendingSelection: false) }
+        keepPlace()
     }
 
     private func fill() {
@@ -809,7 +831,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     func tableViewColumnDidResize(_ notification: Notification) {
         guard !isArranging, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else { return }
         list.widen(column.identifier.rawValue, to: Double(column.width / ThemeRuntime.scale))
+        // #3151: the wide ones take the rest at once. Not under the mouse: the column would run away from the pointer.
+        if isDragged() { RunLoop.main.perform(inModes: [.default]) { [weak self] in MainActor.assumeIsolated { self?.share() } } } else { share() }
     }
+    /// The edge of a column is held by the mouse; the default mode of the run loop comes back when it is let go.
+    lazy var isDragged: () -> Bool = { [weak table] in (table?.headerView?.resizedColumn ?? -1) >= 0 }
 
     // MARK: look
 
@@ -953,6 +979,53 @@ extension NSTableView {
         gridStyleMask = []
         gridStyleMask = lines
     }
+    /// #3151: none in an empty list, where they would run through its sentence.
+    func showColumnLines(_ isOn: Bool) {
+        let lines: NSTableView.GridLineStyle = isOn ? .solidVerticalGridLineMask : []
+        if gridStyleMask != lines { gridStyleMask = lines }
+    }
+}
+
+/// #3151: the rows on screen with their distance from the upper edge, and how far the list was moved to the side.
+struct ProcessListPlace<ID: Hashable> {
+    var rows: [(id: ID, offset: CGFloat)]
+    /// It was not scrolled down: then it stays at the top, whatever row is there now.
+    var isTop: Bool
+    var x: CGFloat
+}
+
+/// #3151: SwiftUI makes its views without a size. A permanent scroll bar takes its width from it, and the parts would be
+/// laid out with a negative one. It is laid out again as soon as it has a size.
+final class ProcessScrollView: NSScrollView {
+    override func tile() {
+        let bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        if frame.width > bar, frame.height > bar { super.tile() }
+    }
+}
+
+extension NSTableView {
+    func listPlace<ID: Hashable>(_ id: (Int) -> ID?) -> ProcessListPlace<ID>? {
+        guard let clip = enclosingScrollView?.contentView, clip.bounds.height > 0 else { return nil }
+        let top = clip.bounds.minY + clip.contentInsets.top
+        guard top > 0.5 || clip.bounds.minX > 0.5 else { return nil }
+        let seen = rows(in: NSRect(x: 0, y: max(top, 0), width: max(bounds.width, 1), height: clip.bounds.height))
+        let ids = (seen.location..<seen.location + seen.length).compactMap { place in id(place).map { (id: $0, offset: rect(ofRow: place).minY - clip.bounds.minY) } }
+        return ProcessListPlace(rows: ids, isTop: top <= 0.5, x: clip.bounds.minX)
+    }
+
+    /// The first of its rows that is still there comes back to its place.
+    func scroll<ID>(to place: ProcessListPlace<ID>, rows: [ID: Int]) {
+        guard let scroll = enclosingScrollView else { return }
+        tile()              // it has the height of all its rows, which may have come a moment ago
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.x = place.x
+        if !place.isTop, let (row, offset) = place.rows.lazy.compactMap({ one in rows[one.id].map { ($0, one.offset) } }).first {
+            bounds.origin.y = rect(ofRow: row).minY - offset
+        }
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
 }
 
 final class PlainListTable: NSTableView {
@@ -962,10 +1035,13 @@ final class PlainListTable: NSTableView {
     var onMenu: ((_ row: Int, _ column: Int) -> NSMenu?)?
     /// #3148: only in the main window, as in ProcessNSTableView.
     var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false, onEscape: (() -> Bool)?
+    /// #3151: it came into a window, a moment later.
+    var onCome: (() -> Void)?
 
     /// The tab before this one had the keys, and its list goes only after this one has come.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window != nil { DispatchQueue.main.async { [weak self] in self?.onCome?() } }
         guard takesKeys, window != nil else { return }
         DispatchQueue.main.async { [weak self] in
             if let self, let window, window.firstResponder === window { window.makeFirstResponder(self) }

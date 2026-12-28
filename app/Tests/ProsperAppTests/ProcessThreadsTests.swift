@@ -435,6 +435,28 @@ final class ProcessThreadsPageTests: XCTestCase {
         XCTAssertEqual(r.windows.count, 0, "nothing to empty: Escape closes")
     }
 
+    /// #3151: for the eye: the name took the rest after another column was widened.
+    func testPictureOfAWidenedColumn() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] else { throw XCTSkip("no folder") }
+        _ = ThemeStore.shared
+        let saved = (ThemeRuntime.palette, NSApp?.appearance)
+        defer { ThemeRuntime.palette = saved.0; NSApp?.appearance = saved.1 }
+        let json = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ProsperApp/Resources/extensions/theme-daylight/theme.json").standardized
+        let store = ThemeStore(defaults: scratchDefaults("3151"), cacheDir: tempDir("3151-themes"))
+        store.setAvailable([ThemeDescriptor(id: "light", title: "light", appearance: .light, extensionID: "test", jsonPath: json)])
+        store.select(id: "light")
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        let r = rig(), (_, window) = try await opened(r, (1...14).map { thread($0, "worker \($0)", cpu: Double($0)) })
+        window.contentView?.appearance = NSApp?.appearance
+        await settle(window)
+        let page = try XCTUnwrap(window.contentView), table = try XCTUnwrap(views(PlainListTable.self, in: page).first)
+        table.tableColumns.first { $0.identifier.rawValue == "state" }?.width += 70
+        await settle(window)
+        let picture = try XCTUnwrap(page.bitmapImageRepForCachingDisplay(in: page.bounds))
+        page.cacheDisplay(in: page.bounds, to: picture)
+        try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("look-light-threads.png"))
+    }
+
     func testColumnsAreShownMovedAndWidenedByTheTable() async throws {
         let r = rig()
         r.layout = PlainListLayout(stored: ["shown": ["name", "future", "number"], "widths": ["number": 90.0]])

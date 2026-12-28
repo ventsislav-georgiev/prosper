@@ -84,14 +84,17 @@ struct ProcessBarLayout: Layout {
     var graphs = 0
     static var field: CGFloat { sz(295) }
     static var leastField: CGFloat { sz(150) }
-    private var gap: CGFloat { sz(6) }
+    private static var gap: CGFloat { sz(6) }
+    private var gap: CGFloat { Self.gap }
 
     /// #3133: a graph stands there only where all buttons do and the field keeps `ProcessToolGraph.field`. Beyond that the
     /// field grows first, and the strip has the rest.
+    /// #3151: by the room without a count beside the field: that one comes and changes while the person types, and takes its
+    /// width from the field, not from a graph.
     static func widths(room: CGFloat, strip: CGFloat, status: CGFloat, graphs: Int = 0) -> (strip: CGFloat, field: CGFloat) {
-        let seen = ProcessToolGraph.fitting(graphs, room: room - strip - status - ProcessToolGraph.field - 0.5)   // `fitting` forgives 0.5
+        let seen = ProcessToolGraph.fitting(graphs, room: room - strip - min(status, gap) - ProcessToolGraph.field - 0.5)   // `fitting` forgives 0.5
         if seen > 0 {
-            let field = min(Self.field, room - strip - status - CGFloat(seen) * (ProcessToolGraph.least + ProcessToolGraph.gap))
+            let field = min(Self.field, max(leastField, room - strip - status - CGFloat(seen) * (ProcessToolGraph.least + ProcessToolGraph.gap)))
             return (room - field - status, field)
         }
         let field = min(Self.field, max(leastField, room - strip - status))

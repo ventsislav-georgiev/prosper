@@ -1,0 +1,70 @@
+{
+ "entry": 3151,
+ "filter": "ProcessSmallFaultsTests",
+ "mutants": [
+  {
+   "name": "the-place-of-the-list-is-lost",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "if let place { table.scroll(to: place,",
+   "new": "if let place, id != nil { table.scroll(to: place,",
+   "filter": "ProcessSmallFaultsTests/testTheListOfProcessesComesBackAsItWas",
+   "expect": "killed"
+  },
+  {
+   "name": "the-old-place-wins-over-go-to-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "if let id { pick(id) }",
+   "new": "if let id, place == nil { pick(id) }",
+   "filter": "ProcessSmallFaultsTests/testTheProgramOfAServiceWinsOverTheOldPlace",
+   "expect": "killed"
+  },
+  {
+   "name": "command-w-by-the-key",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if ProcessNSTableView.isCommand(\"w\", event) {",
+   "new": "if held == .command, event.keyCode == 13 {",
+   "filter": "ProcessSmallFaultsTests/testCommandWGoesByTheLetter",
+   "expect": "killed"
+  },
+  {
+   "name": "the-wide-columns-wait-for-the-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "MainActor.assumeIsolated { self?.share() } } } else { share() }",
+   "new": "MainActor.assumeIsolated { self?.share() } } }",
+   "filter": "ProcessSmallFaultsTests/testTheWideColumnsTakeTheRestAtOnce",
+   "expect": "killed"
+  },
+  {
+   "name": "a-child-under-the-ended-one",
+   "file": "app/Sources/StatsCore/ProcessTable.swift",
+   "old": ".max { rows[$1].id.isYounger(than: rows[$0].id) }",
+   "new": ".max { rows[$0].id.isYounger(than: rows[$1].id) }",
+   "filter": "ProcessSmallFaultsTests/testAChildStandsUnderTheNewProgramOfItsPid",
+   "expect": "killed"
+  },
+  {
+   "name": "the-paused-graph-runs-out",
+   "file": "app/Sources/StatsCore/ProcessHistory.swift",
+   "old": "tracks[row.id]?.hold()",
+   "new": "",
+   "filter": "ProcessSmallFaultsTests/testThePausedGraphStaysWhileOneWindowReadsOn",
+   "expect": "killed"
+  },
+  {
+   "name": "no-terabytes",
+   "file": "app/Sources/ProsperApp/SystemStats/StatsViewModel.swift",
+   "old": "if v >= 1_099_511_627_776 {",
+   "new": "if v > 1_099_511_627_776 {",
+   "filter": "ProcessSmallFaultsTests/testBytesAndTemperatures",
+   "expect": "killed"
+  },
+  {
+   "name": "the-page-waits-for-its-turn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if showsGPU, !hadGPU { startGPU() }",
+   "new": "if showsGPU, hadGPU { startGPU() }",
+   "filter": "ProcessSmallFaultsTests/testThePageWithTheGPUIsReadAtOnce",
+   "expect": "killed"
+  }
+ ]
+}

@@ -288,7 +288,7 @@ struct StatsPopupView: View {
         return HStack(spacing: sz(16)) {
             if let t = maxTemp {
                 StatsRing(value: min(1, max(0, (t - 30) / 70)), color: tempColor(t),
-                          lineWidth: sz(6), label: String(format: "%.0f°C", t))
+                          lineWidth: sz(6), label: StatsFormat.tempWhole(t))
                     .frame(width: sz(58), height: sz(58))
             }
             SegmentedRing(
@@ -694,7 +694,7 @@ struct StatsPopupView: View {
                 if let warning = SystemHealthText.warning(s) { SystemHealthWarning(text: warning) }
                 kv("Drive health", "\(s.healthPercent)%")
                 kv("Spare", "\(s.spare)%")
-                if let c = s.celsius { kv("Temperature", StatsFormat.tempDetail(c)) }
+                if let c = s.celsius { kv("Temperature", StatsFormat.tempWhole(c)) }
                 kv("Lifetime read", StatsFormat.bytes(Double(s.totalRead)))
                 kv("Lifetime written", StatsFormat.bytes(Double(s.totalWritten)))
                 kv("Power on", "\(s.powerOnHours) h")
@@ -783,7 +783,7 @@ struct StatsPopupView: View {
                 headlinePicker(temps)
                 orderPicker
                 // offset id, not name: duplicate sensor names (e.g. several "PMU tdie") are common.
-                let rows = ForEach(Array(temps.enumerated()), id: \.offset) { _, t in kv(t.name, StatsFormat.tempDetail(t.celsius)) }
+                let rows = ForEach(Array(temps.enumerated()), id: \.offset) { _, t in kv(t.name, StatsFormat.tempWhole(t.celsius)) }
                 if temps.count > 8 {
                     ScrollView { VStack(spacing: sz(6)) { rows } }.frame(maxHeight: sz(180))
                 } else {
@@ -1293,7 +1293,7 @@ struct StatsPopupView: View {
             }
             if !b.health.isNaN { kv("Health", StatsFormat.percent(b.health)) }
             kv("Cycles", "\(b.cycleCount)")
-            if !b.temperature.isNaN { kv("Temperature", StatsFormat.tempDetail(b.temperature)) }
+            if !b.temperature.isNaN { kv("Temperature", StatsFormat.tempWhole(b.temperature)) }
 
             section("Power adapter")
             HStack {

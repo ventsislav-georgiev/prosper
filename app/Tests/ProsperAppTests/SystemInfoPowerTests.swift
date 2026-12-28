@@ -219,7 +219,7 @@ final class SystemInfoPowerTests: XCTestCase {
         XCTAssertEqual(SystemSection.battery.values(own), ["84%", "3:12 left"])
         XCTAssertEqual(SystemBigValues.battery(own).map(\.value), ["84%", "3:12 left"])
         XCTAssertEqual(values(SystemFigures.battery(own, locale: us)), [
-            "Power -15.0 W", "Voltage 12.00 V", "Current -1.25 A", "Temperature \(StatsFormat.tempDetail(30.46))",
+            "Power -15.0 W", "Voltage 12.00 V", "Current -1.25 A", "Temperature \(StatsFormat.tempWhole(30.46))",
             "Health 91%", "Cycles 1,123", "Full charge 6,068 mAh", "As designed 6,669 mAh", "Power Not connected"])
         XCTAssertTrue(values(SystemFigures.battery(own, locale: german)).contains("Full charge 6.068 mAh"))
         XCTAssertEqual(SystemBatteryPage.side(own.latest.battery), "On battery")

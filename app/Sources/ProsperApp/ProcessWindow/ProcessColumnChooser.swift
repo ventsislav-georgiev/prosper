@@ -68,8 +68,10 @@ struct ProcessSetNameCard: View {
                      first: { [keys] in keys.field }) {
             ScaledTextField(placeholder: "Name of the set", text: Binding(get: { choice.name }, set: { choice.type($0) }),
                             onSubmit: { choice.save() }, fontSize: 12.5, plain: true, focusOnAppear: true, onCancel: { choice.close() },
+                            onTab: { [keys] in keys.turn(from: keys.field, back: $0) },
                             onMake: { [keys] in
                                 $0.setAccessibilityLabel("Name of the set")
+                                keys.add($0, at: 0)
                                 keys.field = $0
                             })
                 .processField()
@@ -78,8 +80,8 @@ struct ProcessSetNameCard: View {
             }
             HStack(spacing: sz(8)) {
                 Spacer(minLength: 0)
-                ProcessButton(title: "Cancel") { choice.close() }
-                ProcessButton(title: choice.isReplacing ? "Replace" : "Save") { choice.save() }
+                ProcessPanelButton(keys: keys, place: 1, title: "Cancel", cancel: { choice.close() }) { choice.close() }
+                ProcessPanelButton(keys: keys, place: 2, title: choice.isReplacing ? "Replace" : "Save", cancel: { choice.close() }) { choice.save() }
             }
         }
     }
@@ -98,43 +100,71 @@ struct ProcessColumnChooser: View {
                 VStack(spacing: sz(8)) {
                     ScaledTextField(placeholder: "Find a column", text: $choice.filter, fontSize: 12.5, plain: true, focusOnAppear: true,
                                     onCancel: { choice.close() }, onDown: { [keys] in keys.go(to: keys.all) },
+                                    onTab: { [keys] in keys.turn(from: keys.field, back: $0) },
                                     onMake: { [keys] in
                                         $0.setAccessibilityLabel("Find a column")
+                                        keys.add($0, at: 0)
                                         keys.field = $0
                                     })
                         .processField()
                     ProcessPickList(label: "All columns", rows: ProcessPickRow.all(choice.columns, filter: choice.filter),
                                     generation: liveTheme.generation, onToggle: { choice.tick($0) }, onCancel: { choice.close() },
-                                    onMake: { [keys] in keys.all = $0 })
+                                    onMake: { [keys] in
+                                        keys.all = $0
+                                        keys.add($0, at: 1)
+                                    }, onTab: { [keys] in keys.turn(from: $0, back: $1) })
                 }
                 VStack(alignment: .leading, spacing: sz(8)) {
                     Text("Shown, in this order").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
                         .padding(.vertical, sz(4))
                     ProcessPickList(label: "Shown columns in their order", rows: ProcessPickRow.order(choice), picked: choice.picked,
                                     generation: liveTheme.generation, onPick: { choice.pick($0) }, onMove: { choice.move($0, to: $1) },
-                                    onStep: { choice.move(by: $0) }, onCancel: { choice.close() })
+                                    onStep: { choice.move(by: $0) }, onCancel: { choice.close() },
+                                    onMake: { [keys] in keys.add($0, at: 2) }, onTab: { [keys] in keys.turn(from: $0, back: $1) })
                     HStack(spacing: sz(8)) {
-                        ProcessButton(title: "Up", isOn: choice.step(-1) != nil) { choice.move(by: -1) }
-                            .help("Move the column to the left (\u{2318}\u{2191})")
-                        ProcessButton(title: "Down", isOn: choice.step(1) != nil) { choice.move(by: 1) }
-                            .help("Move the column to the right (\u{2318}\u{2193})")
+                        ProcessPanelButton(keys: keys, place: 3, title: "Up", isOn: choice.step(-1) != nil,
+                                           hint: "Move the column to the left (\u{2318}\u{2191})", cancel: { choice.close() }) { choice.move(by: -1) }
+                        ProcessPanelButton(keys: keys, place: 4, title: "Down", isOn: choice.step(1) != nil,
+                                           hint: "Move the column to the right (\u{2318}\u{2193})", cancel: { choice.close() }) { choice.move(by: 1) }
                     }
                 }
             }
             HStack(spacing: sz(8)) {
-                ProcessButton(title: "Undo", isOn: choice.canUndo) { choice.undo() }
-                    .help("Show the columns that were there when this was opened")
-                ProcessButton(title: "Usual Columns", isOn: choice.columns != ProcessColumn.usual) { choice.model?.show(ProcessColumn.usual) }
+                ProcessPanelButton(keys: keys, place: 5, title: "Undo", isOn: choice.canUndo,
+                                   hint: "Show the columns that were there when this was opened", cancel: { choice.close() }) { choice.undo() }
+                ProcessPanelButton(keys: keys, place: 6, title: "Usual Columns", isOn: choice.columns != ProcessColumn.usual,
+                                   cancel: { choice.close() }) { choice.model?.show(ProcessColumn.usual) }
                 Spacer(minLength: 0)
-                ProcessButton(title: "Done") { choice.close() }
+                ProcessPanelButton(keys: keys, place: 7, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
         }
     }
 }
 
-/// The down arrow goes from the filter to the list of all columns.
+/// The down arrow goes from the filter to the list of all columns. #3151: and Tab goes through the stops of the panel in their
+/// order and round. AppKit does not know the buttons of SwiftUI, and passes over its own unless the person has switched
+/// Keyboard navigation on.
 @MainActor
 final class ProcessChooserKeys {
+    private final class Stop {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+    private var stops: [Int: Stop] = [:]
+    func add(_ view: NSView, at place: Int) { stops[place] = Stop(view) }
+
+    /// false: the view is no stop, or there is no other one.
+    func turn(from view: NSView?, back: Bool) -> Bool {
+        let places = stops.keys.sorted()
+        guard let view, let window = view.window, let here = places.firstIndex(where: { stops[$0]?.view === view }) else { return false }
+        for step in 1..<max(places.count, 1) {
+            let place = places[(here + (back ? places.count - step : step)) % places.count]
+            guard let next = stops[place]?.view, next.window === window, next.acceptsFirstResponder else { continue }
+            return window.makeFirstResponder(next)
+        }
+        return false
+    }
+
     weak var all: NSView?
     /// #3091: the first field of the panel.
     weak var field: NSView?
@@ -186,6 +216,7 @@ struct ProcessPickList: NSViewRepresentable {
     var onStep: ((Int) -> Void)?
     var onCancel: () -> Void = {}
     var onMake: (NSView) -> Void = { _ in }
+    var onTab: ((_ from: NSView, _ back: Bool) -> Bool)?
 
     func makeCoordinator() -> ProcessPickController { ProcessPickController(self) }
     func makeNSView(context: Context) -> NSScrollView {
@@ -198,7 +229,7 @@ struct ProcessPickList: NSViewRepresentable {
 @MainActor
 final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     static let dragged = NSPasteboard.PasteboardType("com.prosper.processinspector.column")
-    let scroll = NSScrollView()
+    let scroll = ProcessScrollView()
     let table = ProcessPickTable()
     private var list: ProcessPickList
     private var rows: [ProcessPickRow] = []
@@ -224,6 +255,7 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
             table.setDraggingSourceOperationMask(.move, forLocal: true)
             table.setDraggingSourceOperationMask([], forLocal: false)
         }
+        table.onTab = { [weak self] back in self.flatMap { $0.list.onTab?($0.table, back) } ?? false }
         table.onKey = { [weak self] in self?.key($0) ?? false }
         table.onStep = list.onStep == nil ? nil : { [weak self] in self?.list.onStep?($0) }
         scroll.documentView = table
@@ -332,6 +364,7 @@ final class ProcessPickController: NSObject, NSTableViewDataSource, NSTableViewD
 
 final class ProcessPickTable: NSTableView {
     var onKey: ((_ code: UInt16) -> Bool)?
+    var onTab: ((_ back: Bool) -> Bool)?
     /// Command-Up and Command-Down from anywhere in the panel.
     var onStep: ((Int) -> Void)?
 
@@ -347,7 +380,7 @@ final class ProcessPickTable: NSTableView {
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.keyCode == 48, held.isEmpty || held == .shift {
-            if held.isEmpty { window?.selectKeyView(following: self) } else { window?.selectKeyView(preceding: self) }
+            if onTab?(held == .shift) != true { super.keyDown(with: event) }
             return
         }
         if held.isEmpty, onKey?(event.keyCode) == true { return }

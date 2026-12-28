@@ -50,7 +50,7 @@ final class SystemInfoDiskTests: XCTestCase {
         XCTAssertTrue(healthy.warning.isEmpty && healthy.spare == 100 && healthy.spareLimit == 99 && healthy.percentUsed == 2)
         XCTAssertTrue(SystemHealthText.warning(healthy) == nil)
         XCTAssertEqual(SystemFigures.health(healthy).map { "\($0.name): \($0.value)" }, [
-            "Health: 98%", "Spare: 100%", "Temperature: \(StatsFormat.tempDetail(36))", "Written in its life: \(StatsFormat.bytes(120_000_000 * 512_000))",
+            "Health: 98%", "Spare: 100%", "Temperature: \(StatsFormat.tempWhole(36))", "Written in its life: \(StatsFormat.bytes(120_000_000 * 512_000))",
             "Read in its life: \(StatsFormat.bytes(190_000_000 * 512_000))", "Hours on: 5112 h", "Times switched on: 431", "Not shut down properly: 12", "Errors: 0",
         ])
         XCTAssertTrue(SystemFigures.health(healthy).allSatisfy { $0.tip.contains("as the disk itself tells it") })

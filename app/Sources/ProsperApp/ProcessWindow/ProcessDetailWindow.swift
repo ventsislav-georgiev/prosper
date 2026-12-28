@@ -241,6 +241,18 @@ final class ProcessDetailModel: ObservableObject {
         count(state.row)
         refreshPage()
         run()
+        if isFed() { startGPU() }          // else `run` reads it now
+    }
+
+    /// #3151: the main window reads the GPU now, set by the windows of single programs.
+    var startMainGPU: () -> Void = {}
+    /// A share of the GPU needs two readings. The first is taken when the page comes, so the next reading has the share. It
+    /// goes into no graph.
+    private func startGPU() {
+        guard showsGPU, state.row.gpu == .notAsked else { return }
+        if isFed() { return startMainGPU() }
+        let id = id, look = source.look, gpu = source.gpu
+        Task { _ = await ProcessDetailWork.kernel { gpu(look(id), true) } }
     }
 
     func stop() {
@@ -417,12 +429,14 @@ final class ProcessDetailModel: ObservableObject {
         memoryReader.rest()
         environmentReader.leave()
         rightsReader.rest()
+        let hadGPU = showsGPU
         page = new
         keepPage(new)
         if ended != nil {                           // the last values
             refreshNumbers()
             environmentReader.showLast()
         }
+        if showsGPU, !hadGPU { startGPU() }
         refreshPage()
     }
 
@@ -704,6 +718,8 @@ final class ProcessDetailWindows {
     var isFed: () -> Bool = { false }
     /// The main window is open, so the histories of all processes are kept.
     var hasMain: () -> Bool = { false }
+    /// #3151: the main window reads the GPU now, not at its next turn.
+    var startMainGPU: () -> Void = {}
     // Seams: a row orders no window front, touches no saved frame and reads no real process.
     lazy var makeModel: (ProcessRow, [ProcessRow]) -> ProcessDetailModel = { [unowned self] row, reading in
         ProcessDetailModel(row: row, reading: reading,
@@ -739,6 +755,7 @@ final class ProcessDetailWindows {
         let id = row.id, model = makeModel(row, reading), window = Self.build(model)
         history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
+        model.startMainGPU = { [weak self] in self?.startMainGPU() }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
         window.clampToContentMinSize()
@@ -827,7 +844,7 @@ final class ProcessDetailNSWindow: MinimumKeepingWindow {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if held == .command, event.keyCode == 13 || event.charactersIgnoringModifiers?.lowercased() == "w" {
+        if ProcessNSTableView.isCommand("w", event) {          // #3151: the letter, not the key: that one is a comma on Dvorak
             performClose(nil)
             return true
         }

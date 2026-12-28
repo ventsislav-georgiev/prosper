@@ -37,15 +37,15 @@
   {
    "name": "the-graphs-take-the-search-fields-room",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessFrameViews.swift",
-   "old": "room: room - strip - status - ProcessToolGraph.field - 0.5)",
-   "new": "room: room - strip - status)",
+   "old": "room: room - strip - min(status, gap) - ProcessToolGraph.field - 0.5)",
+   "new": "room: room - strip - min(status, gap))",
    "filter": "ProcessToolGraphsTests/testEachWidthInNumbers",
    "expect": "killed"
   },
   {
    "name": "the-hover-text-stays-under-a-panel",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStrip.swift",
-   "old": "if isQuiet, !oldValue { for graph in graphs { graph.leave() } }",
+   "old": "if isQuiet, !oldValue { for graph in graphs { graph.letGo() } }",
    "new": "",
    "filter": "ProcessToolGraphsTests/testTheHoverTextGoesWithItsGraph",
    "expect": "killed"

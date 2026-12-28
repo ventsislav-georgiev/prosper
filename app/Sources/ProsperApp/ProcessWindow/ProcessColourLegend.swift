@@ -11,12 +11,15 @@ struct ProcessColourLegend: View {
         let off = choice.model?.coloursOff ?? []
         ProcessPanel(title: "Row Colours", size: CGSize(width: sz(520), height: 0), close: { choice.close() }, first: { [keys] in keys.field }) {
             ProcessColourList(off: off, generation: liveTheme.generation, onToggle: { choice.model?.toggleColour($0) },
-                              onSay: { choice.model?.announce($0) }, onCancel: { choice.close() }, onMake: { [keys] in keys.field = $0 })
+                              onSay: { choice.model?.announce($0) }, onCancel: { choice.close() }, onMake: { [keys] in
+                                  keys.field = $0
+                                  keys.add($0, at: 0)
+                              }, onTab: { [keys] in _ = keys.turn(from: keys.field, back: $0) })
             HStack(spacing: sz(8)) {
-                ProcessButton(title: "Reset", isOn: !off.isEmpty) { choice.model?.setColoursOff([]) }
-                    .help("Switch all colours on")
+                ProcessPanelButton(keys: keys, place: 1, title: "Reset", isOn: !off.isEmpty, hint: "Switch all colours on",
+                                   cancel: { choice.close() }) { choice.model?.setColoursOff([]) }
                 Spacer(minLength: 0)
-                ProcessButton(title: "Done") { choice.close() }
+                ProcessPanelButton(keys: keys, place: 2, title: "Done", cancel: { choice.close() }) { choice.close() }
             }
         }
     }
@@ -29,6 +32,7 @@ struct ProcessColourList: NSViewRepresentable {
     let onSay: (String) -> Void
     let onCancel: () -> Void
     let onMake: (NSView) -> Void
+    let onTab: (_ back: Bool) -> Void
 
     func makeNSView(context: Context) -> ProcessColourListView {
         let view = ProcessColourListView()
@@ -108,8 +112,8 @@ final class ProcessColourListView: NSView {
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch event.keyCode {
-        case 48 where held.isEmpty: window?.selectKeyView(following: self)
-        case 48 where held == .shift: window?.selectKeyView(preceding: self)
+        case 48 where held.isEmpty: list?.onTab(false)
+        case 48 where held == .shift: list?.onTab(true)
         case 53: list?.onCancel()
         case 49 where !event.isARepeat: if rows.indices.contains(picked) { list?.onToggle(rows[picked].kind) }
         case 125: pick(picked + 1)

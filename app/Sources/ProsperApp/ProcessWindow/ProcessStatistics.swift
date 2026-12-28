@@ -128,7 +128,8 @@ struct ProcessStatisticLine: Equatable, Sendable {
 
     /// More than 5% away from its average; at 5% it is not.
     var side: Side? {
-        guard let value, let average else { return nil }
+        // #3151: a change is around 0, where any one is far from the average.
+        guard id != .memoryChange, let value, let average else { return nil }
         // The last digits of a Double are not a difference.
         let off = value - average, most = abs(average) * 0.05 * (1 + 1e-9)
         return off > most ? .above : off < -most ? .below : nil

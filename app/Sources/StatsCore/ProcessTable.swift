@@ -583,8 +583,17 @@ public struct ProcessTable: Sendable {
     /// sort first. A row is a root when its parent is missing, is younger than the row (the pid was given out
     /// again), or when the row itself is part of a loop.
     public static func treeOrder(_ rows: [ProcessRow]) -> [ProcessTreeRow] {
-        let places = Dictionary(rows.indices.map { (rows[$0].id.pid, $0) }, uniquingKeysWith: { first, _ in first })
+        // #3151: a pid can be there twice, while the row of an ended program stays for its second. The parent is the youngest
+        // of them that is not younger than the child.
+        var places = [Int32: Int](minimumCapacity: rows.count), twice: [Int32: [Int]] = [:]
+        for place in rows.indices {
+            let pid = rows[place].id.pid
+            if let first = places[pid] { twice[pid, default: [first]].append(place) } else { places[pid] = place }
+        }
         var parents: [Int?] = rows.map { row in
+            if let all = twice[row.parentPID] {
+                return all.filter { !rows[$0].id.isYounger(than: row.id) }.max { rows[$1].id.isYounger(than: rows[$0].id) }
+            }
             guard let place = places[row.parentPID], !rows[place].id.isYounger(than: row.id) else { return nil }
             return place
         }

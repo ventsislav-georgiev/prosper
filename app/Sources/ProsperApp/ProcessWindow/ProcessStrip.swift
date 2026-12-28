@@ -114,7 +114,7 @@ final class ProcessStripView: NSView {
     var onTab: (_ back: Bool) -> Bool = { _ in false }
     var onLeave: (Key) -> Void = { _ in }
     var isAsking: () -> Bool = { false }
-    var isQuiet = false { didSet { if isQuiet, !oldValue { for graph in graphs { graph.leave() } } } }
+    var isQuiet = false { didSet { if isQuiet, !oldValue { for graph in graphs { graph.letGo() } } } }
     // #3133: the small graphs, at the right end; only as many as have room.
     private(set) var graphs: [ProcessToolGraphView] = []
     var system: () -> SystemReading? = { nil }

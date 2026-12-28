@@ -2,6 +2,11 @@ import AppKit
 import StatsCore
 import SwiftUI
 
+extension ProcessLeader {
+    /// #3151: how many stand behind the one that is named.
+    var more: String { others > 0 ? " and \(others.formatted()) more" : "" }
+}
+
 /// #3124: what the status bar can show, in its order. The raw value is what is stored.
 enum ProcessStatusField: String, CaseIterable, Sendable {
     case cpu, used, free, count, threads, visible, selected, diskRead, diskWritten, topCPU, topDisk, selectedMemory
@@ -118,7 +123,7 @@ extension ProcessStatusBar {
     private static func leader(_ leader: ProcessLeader?, _ text: (Double) -> String) -> String {
         guard let leader else { return ProcessCellContent.dash }
         let name = ProcessText.shown(leader.name)
-        return "\(name.count > 24 ? String(name.prefix(23)) + "\u{2026}" : name) (\(leader.id.pid)): \(text(leader.value))"
+        return "\(name.count > 24 ? String(name.prefix(23)) + "\u{2026}" : name) (\(leader.id.pid))\(leader.more): \(text(leader.value))"
     }
 
     private static func tip(_ field: ProcessStatusField, _ list: ProcessListNumbers) -> String {

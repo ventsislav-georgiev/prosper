@@ -128,6 +128,12 @@ public final class ProcessHistory {
         var taken = 0
         /// #3092: `taken` as it was at the last reading of all processes.
         var listed = 0
+        /// #3151: the list as it was at that reading, while the window of the program reads on: that turns the ring.
+        private(set) var held: [PackedProcessSample]?
+        func hold() { if held == nil, listed > 0 { held = (0..<max(count - (taken - listed), 0)).map { self[$0] } } }
+        func letGo() { held = nil }
+        var listedCount: Int { held?.count ?? max(count - (taken - listed), 0) }
+        func listed(at place: Int) -> PackedProcessSample { held.map { $0[place] } ?? self[place] }
         var room: Int { kept.count }
         deinit { kept.deallocate() }        // the samples are plain numbers
         var last = Date.distantPast
@@ -182,7 +188,7 @@ public final class ProcessHistory {
     /// and the disk of a program that is alone in its group.
     public func newestListed(_ id: ProcessIdentity, _ most: Int) -> [ProcessSample] {
         guard let track = tracks[id] else { return [] }
-        return listed(track, most).map { track[$0].sample(since: start) }
+        return listed(track, most).map { track.listed(at: $0).sample(since: start) }
     }
     /// `newestListed` for one graph.
     public func points(_ id: ProcessIdentity, _ most: Int, _ kind: ProcessGraphKind) -> [ProcessPoint] {
@@ -192,18 +198,18 @@ public final class ProcessHistory {
         points.reserveCapacity(places.count)
         var place = places.lowerBound
         while place < end {             // not `for`: this is most of the work of a debug build
-            points.append(track[place].point(kind))
+            points.append(track.listed(at: place).point(kind))
             place += 1
         }
         return points
     }
     private func listed(_ track: Track, _ most: Int) -> Range<Int> {
-        let all = max(track.count - (track.taken - track.listed), 0), shown = min(most, all)
+        let all = track.listedCount, shown = min(most, all)
         return all - max(shown, 0)..<all
     }
 
     /// What the samples take, with the room not used yet.
-    var bytes: Int { tracks.values.reduce(0) { $0 + $1.room * MemoryLayout<PackedProcessSample>.stride } }
+    var bytes: Int { tracks.values.reduce(0) { $0 + ($1.room + ($1.held?.count ?? 0)) * MemoryLayout<PackedProcessSample>.stride } }
 
     // MARK: readings
 
@@ -212,6 +218,7 @@ public final class ProcessHistory {
         round += 1
         for row in rows where row.state != .zombie {
             let track = enter(row, at: time, longest: longest)
+            track.letGo()
             track.listed = track.taken
         }
         free { $0.round != round }
@@ -224,7 +231,10 @@ public final class ProcessHistory {
     }
 
     /// One process, read by its own window.
-    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5) { _ = enter(row, at: time, longest: longest) }
+    public func add(_ row: ProcessRow, at time: Date, longest: Double = 5) {
+        tracks[row.id]?.hold()
+        _ = enter(row, at: time, longest: longest)
+    }
 
     private func enter(_ row: ProcessRow, at time: Date, longest: Double) -> Track {
         let track = tracks[row.id] ?? Track()
@@ -250,7 +260,10 @@ public final class ProcessHistory {
         if count == 1, isLast || tracks[id]?.round != round { tracks[id] = nil }
     }
     /// The readings of all processes ended.
-    public func freeAllNotHeld() { free { _ in true } }
+    public func freeAllNotHeld() {
+        free { _ in true }
+        for track in tracks.values { track.letGo() }
+    }
 
     private func free(_ isDone: (Track) -> Bool) {
         // Mostly nothing: then the table is not built again.

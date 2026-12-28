@@ -10,9 +10,11 @@ public struct ProcessLeader: Sendable, Equatable {
     /// CPU: 0...1 of ALL cores, as in the graph of the whole Mac and not as in the list, where 1 is one core.
     /// Disk: bytes per second, read and written together.
     public let value: Double
+    /// #3151: how many more share `value` with it: macOS tells the numbers of their group only, so not who of them used it.
+    public let others: Int
 
-    public init(id: ProcessIdentity, name: String, value: Double) {
-        self.id = id; self.name = name; self.value = value
+    public init(id: ProcessIdentity, name: String, value: Double, others: Int = 0) {
+        self.id = id; self.name = name; self.value = value; self.others = others
     }
 }
 
@@ -36,15 +38,44 @@ public struct ProcessLeaders: Sendable, Equatable {
             guard let best else { return true }
             return value > best.value || value == best.value && row.id.pid < best.row.id.pid
         }
+        var shared: [ObjectIdentifier: Shared] = [:]
         for row in rows {
+            if let group = row.group, group.members > 1, group.isComplete { shared[ObjectIdentifier(group), default: Shared(group: group)].add(row) }
             let group = row.rates == nil ? row.ratesOfGroup : nil
             if let used = row.rates?.cpu ?? group?.cpu, leads(row, used, cpu) { cpu = (row, used) }
             if let read = row.rates?.diskRead ?? group?.diskRead, let written = row.rates?.diskWritten ?? group?.diskWritten,
                leads(row, read + written, disk) { disk = (row, read + written) }
         }
+        var cpuOthers = 0, diskOthers = 0
+        for one in shared.values {
+            guard let row = one.first, one.seen == one.group.members else { continue }      // the rest of it is not in this reading
+            if let all = one.group.rates.cpu, leads(row, all - one.cpu, cpu) { (cpu, cpuOthers) = ((row, all - one.cpu), one.untold - 1) }
+            if let read = one.group.rates.diskRead, let written = one.group.rates.diskWritten, leads(row, read + written - one.disk, disk) {
+                (disk, diskOthers) = ((row, read + written - one.disk), one.untold - 1)
+            }
+        }
         return ProcessLeaders(time: time, steady: steady,
-                              cpu: cpu.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value / Double(max(cores, 1))) },
-                              disk: disk.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value) })
+                              cpu: cpu.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value / Double(max(cores, 1)), others: cpuOthers) },
+                              disk: disk.map { ProcessLeader(id: $0.row.id, name: $0.row.name, value: $0.value, others: diskOthers) })
+    }
+
+    /// #3151: a group with several programs. What those with numbers of their own used is taken off; the rest is of the others
+    /// together, and the one with the lowest pid stands for them.
+    private struct Shared {
+        let group: ProcessGroup
+        var seen = 0, untold = 0, cpu = 0.0, disk = 0.0
+        var first: ProcessRow?
+        init(group: ProcessGroup) { self.group = group }
+        mutating func add(_ row: ProcessRow) {
+            seen += 1
+            if row.numbers == nil, row.rates == nil {
+                untold += 1
+                if first.map({ row.id.pid < $0.id.pid }) ?? true { first = row }
+            } else if let rates = row.rates {
+                cpu += rates.cpu
+                disk += rates.diskRead + rates.diskWritten
+            }
+        }
     }
 }
 

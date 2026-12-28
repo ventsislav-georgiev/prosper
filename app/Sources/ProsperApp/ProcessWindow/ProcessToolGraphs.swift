@@ -12,7 +12,7 @@ enum ProcessToolGraph {
     /// Left of each graph.
     static var gap: CGFloat { sz(6) }
     /// Graphs stand in the toolbar only while the search field is at least as wide as this: they give way before a name in it.
-    static var field: CGFloat { ProcessSearchField.named }
+    static var field: CGFloat { sz(280) }
     /// More samples than the widest one shows.
     static let samples = 128
 
@@ -69,12 +69,19 @@ final class ProcessToolGraphView: ProcessGraphView, ProcessStripStop {
     override func mouseExited(with event: NSEvent) { leave() }
     override func viewDidHide() {
         super.viewDidHide()
-        leave()
+        letGo()
     }
     override func viewWillMove(toWindow new: NSWindow?) {
         super.viewWillMove(toWindow: new)
-        if new == nil { leave() }
+        if new == nil { letGo() }
     }
+    /// #3151: as `leave`, where SwiftUI may be in the middle of an update: its text goes a moment later.
+    func letGo() {
+        isLate = true
+        leave()
+        isLate = false
+    }
+    private var isLate = false
     /// The pointer went, or the graph did.
     func leave() {
         isUnder = false
@@ -82,7 +89,7 @@ final class ProcessToolGraphView: ProcessGraphView, ProcessStripStop {
     }
 
     override func markShown() {
-        guard case .pointer(let x) = mark, let page = window?.contentView else { hover?.show(nil, by: self); return }
+        guard case .pointer(let x) = mark, let page = window?.contentView else { hover?.show(nil, by: self, isLate: isLate); return }
         var place = convert(bounds, to: page)
         if !page.isFlipped { place.origin.y = page.bounds.height - place.maxY }
         let lines = marked.map { data.lines($0) } ?? [.init(text: item.title), .init(text: "No reading yet")]
@@ -133,10 +140,11 @@ final class ProcessHover: ObservableObject {
 
     /// nil takes away only what the same view had shown. There is one pointer: the graph it was on before lets go, also
     /// when AppKit did not say that it left; else that one would show its text again at the next second.
-    func show(_ new: Shown?, by view: ProcessToolGraphView) {
+    func show(_ new: Shown?, by view: ProcessToolGraphView, isLate: Bool = false) {
         if new == nil, owner !== view { return }
         let before = owner
         owner = new == nil ? nil : view
+        if isLate { return DispatchQueue.main.async { [weak self] in if let self, owner == nil { clear() } } }
         if before !== view { before?.leave() }
         if new != shown { shown = new }
     }

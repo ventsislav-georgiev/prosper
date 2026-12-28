@@ -154,7 +154,7 @@ extension SystemFigures {
         func capacity(_ value: Int?) -> String { value.flatMap { $0 > 0 ? "\($0.formatted(.number.locale(locale))) mAh" : nil } ?? dash }
         // Without a capacity the reader's health and cycles are only its defaults.
         let isKnown = (battery?.maxCapacity ?? 0) > 0
-        let temperature = battery.flatMap { $0.temperature.isFinite ? StatsFormat.tempDetail($0.temperature) : nil }
+        let temperature = battery.flatMap { $0.temperature.isFinite ? StatsFormat.tempWhole($0.temperature) : nil }
         return [
             SystemFigures(title: "Now", rows: [
                 Row(name: "Power", value: SystemPowerText.signed(reading.newest?.batteryWatts, "%.1f W"), tip: "What goes into the battery. Below 0: what the Mac takes from it"),

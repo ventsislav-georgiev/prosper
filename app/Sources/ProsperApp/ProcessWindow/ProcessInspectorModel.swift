@@ -50,6 +50,9 @@ actor ProcessReader {
         gpu?.close()
     }
 
+    /// #3151: what `rows` have used of the GPU so far, for the shares of the next reading.
+    nonisolated func startGPU(_ rows: [ProcessRow]) { _ = gpu?.fill(rows, .gpu) }
+
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
     func read(_ tree: FlatTree, _ search: RowSearch, _ reads: ProcessReads, mac: ProcessReads = [], first: Set<ProcessIdentity> = [],
               past: ProcessRowPast = ProcessRowPast()) async -> Reading? {
@@ -311,6 +314,14 @@ final class ProcessInspectorModel: ObservableObject {
         if !refresh.isPaused, !isReading, wait != before { run() }
     }
 
+    /// #3151: a page with the GPU was turned to, and the list does not ask for it: its use so far is read now, so the next
+    /// reading has a share. That one is not brought forward: it would be one more in all the graphs.
+    func startGPU() {
+        guard isStarted, !isStopped, last.contains(where: { $0.gpu == .notAsked }) else { return }
+        let reader = reader, rows = last
+        Task.detached { reader.startGPU(rows) }
+    }
+
     /// One reading, also while paused.
     func refreshNow() {
         if isReading { isAskedAgain = true } else { run() }
@@ -449,6 +460,8 @@ final class ProcessInspectorModel: ObservableObject {
         reorder()
     }
 
+    /// #3151: where the list was when the tab Processes was left; its table is made anew when it comes back.
+    var listPlace: ProcessListPlace<ProcessIdentity>?
     /// #3149: the row that the table of the tab Processes shows when it comes.
     private(set) var wanted: ProcessIdentity?
     func takeWanted() -> ProcessIdentity? {

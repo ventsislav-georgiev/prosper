@@ -37,8 +37,8 @@
   {
    "name": "a-paused-graph-moves",
    "file": "app/Sources/StatsCore/ProcessHistory.swift",
-   "old": "max(track.count - (track.taken - track.listed), 0)",
-   "new": "track.count",
+   "old": "tracks[row.id]?.hold()\n        _ = enter(row, at: time, longest: longest)",
+   "new": "let track = enter(row, at: time, longest: longest)\n        track.listed = track.taken",
    "filter": "ProcessGraphCellTests/testPausedTheGraphsStandStill",
    "expect": "killed"
   },

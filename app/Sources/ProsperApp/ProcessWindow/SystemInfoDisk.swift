@@ -43,7 +43,7 @@ extension SystemFigures {
         return [
             row("Health", "What is left of the life it was made for\(used)") { "\($0.healthPercent)%" },
             row("Spare", "What is left of the room kept for worn parts\(limit)") { "\($0.spare)%" },
-            row("Temperature", "The temperature of the disk") { $0.celsius.map(StatsFormat.tempDetail) },
+            row("Temperature", "The temperature of the disk") { $0.celsius.map(StatsFormat.tempWhole) },
             row("Written in its life", "All that was ever written to it") { SystemHealthText.bytes($0.totalWritten) },
             row("Read in its life", "All that was ever read from it") { SystemHealthText.bytes($0.totalRead) },
             row("Hours on", "How long it has been switched on, all together") { "\($0.powerOnHours) h" },

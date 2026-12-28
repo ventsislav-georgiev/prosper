@@ -94,6 +94,14 @@ tag from the now-released section and put it on the new top draft.
 - The numbers in the menu bar cost the Mac less work each time they change: the items are now drawn directly, and one
   whose number did not change is left alone. (#3153)
 - A double-click on the title bar now zooms Process Inspector, Settings, Marketplace, chat and extension windows. (#3161)
+- Process Inspector: a tab comes back as you left it, with the same rows chosen and at the same place in the
+  list. (#3151)
+- Process Inspector: the search hint is readable in every theme, and Tab reaches every button of the column and colour
+  panels. (#3151)
+- Process Inspector: wide columns take the free space at once, and a toolbar graph no longer goes away while you
+  search. (#3151)
+- Process Inspector: sizes over 1,024 GB are shown in TB, and temperatures are written the same way on every
+  page. (#3151)
 
 ## v2.213.0
 

@@ -45,16 +45,15 @@ enum StatsFormat {
         return "\(n)%"
     }
     static func temp(_ celsius: Double) -> String { String(format: "%.0f°", celsius) }
-    /// Detail-list temperature, exelban-style one decimal + unit: "37.3°C".
-    static func tempDetail(_ celsius: Double) -> String { String(format: "%.1f°C", celsius) }
-    /// #3143: where a whole degree is enough, as in graphs: "37°C".
-    static func tempWhole(_ celsius: Double) -> String { String(format: "%.0f°C", celsius) }
+    /// #3151: a temperature everywhere but in the menu bar: "37 °C". The sensors are not right to a tenth.
+    static func tempWhole(_ celsius: Double) -> String { String(format: "%.0f °C", celsius) }
     static func volts(_ v: Double) -> String { String(format: "%.3fV", v) }
     static func amps(_ a: Double) -> String { String(format: "%.2fA", a) }
     static func watts(_ w: Double) -> String { String(format: "%.1fW", w) }
 
     static func bytes(_ count: Double) -> String {
         let v = max(0, count)
+        if v >= 1_099_511_627_776 { return String(format: "%.1f TB", v / 1_099_511_627_776) }      // #3151
         if v >= 1_073_741_824 { return String(format: "%.1f GB", v / 1_073_741_824) }
         if v >= 1_048_576 { return String(format: "%.0f MB", v / 1_048_576) }
         return String(format: "%.0f KB", v / 1024)
