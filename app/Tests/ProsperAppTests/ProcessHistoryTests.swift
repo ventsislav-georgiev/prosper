@@ -467,6 +467,20 @@ final class ProcessPagesTests: XCTestCase {
         XCTAssertEqual(r.windows.history.taken(model.id), 4, "the main window saw all four")
     }
 
+    /// The columns State, Threads, Switches and Faults make the list ask for one of the two calls only.
+    func testWhatTheListDoesNotAskForIsAskedByTheWindow() async throws {
+        var row = made()
+        row.task = .given(ProcessTaskNumbers(threads: 5, running: 0, switches: 1, faults: 1, virtualSize: 1))
+        let r = rig(page: .statistics), (model, _) = try await opened(r)
+        await eventually("counted at the opening") { self.line(.openFiles, model)?.value == 9 }
+        await read(r, [row])
+        XCTAssertEqual(line(.openFiles, model)?.value, 9, "\(line(.openFiles, model)?.why ?? "")")
+        XCTAssertEqual(line(.threads, model)?.value, 4, "both from its own call")
+        row.openFiles = .given(3)
+        await read(r, [row])
+        await eventually("both from the list") { self.line(.openFiles, model)?.value == 3 && self.line(.threads, model)?.value == 5 }
+    }
+
     func testACoveredMainWindowKeepsNothing() async throws {
         let r = rig([made(), made(8)]), (model, _) = try await opened(r)
         r.fake.look = .failed

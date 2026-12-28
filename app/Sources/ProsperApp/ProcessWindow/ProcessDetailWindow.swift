@@ -207,10 +207,9 @@ final class ProcessDetailModel: ObservableObject {
     /// programs is asked for this one alone.
     private func count(_ row: ProcessRow) {
         statistics.take(row)
-        guard case .notAsked = row.task else {
-            return statistics.take(ProcessCounts(task: row.task, files: row.openFiles), at: now(), longest: longest)
-        }
-        askCounts()
+        // The list asks for the two apart: the open files only when their column is shown.
+        guard row.task != .notAsked, row.openFiles != .notAsked else { return askCounts() }
+        statistics.take(ProcessCounts(task: row.task, files: row.openFiles), at: now(), longest: longest)
     }
 
     private func askCounts() {
