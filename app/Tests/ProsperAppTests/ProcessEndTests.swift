@@ -16,12 +16,25 @@ final class FakeSignals {
     /// The list read at the answer; nil: it cannot be read. Held, it does not come.
     var listed: [ProcessRow]?, isHeld = false
     private(set) var lists = 0
+    /// #3136: made-up apps by pid; some do not take the request to quit. `bundles` stay when a program ends.
+    var bundles: [pid_t: URL] = [:], refusesQuit: Set<pid_t> = [], inFront: Set<pid_t> = [], missing: Set<URL> = []
+    /// What was opened; held, the opening does not end.
+    private(set) var opened: [String] = []
+    var openError: String?, isOpenHeld = false
+    /// `stuck`: macOS says yes to Background and nothing changes.
+    var nices: [pid_t: Int32] = [:], background: Set<pid_t> = [], stuck: Set<pid_t> = []
 
     init(_ rows: [ProcessRow]) { rows.forEach(add) }
 
     func add(_ row: ProcessRow) {
         names[row.id.pid] = row.name
         starts[row.id.pid] = row.id.startedMicroseconds
+        nices[row.id.pid] = row.nice
+    }
+    private func open(_ bundle: URL, _ inFront: Bool) async -> String? {
+        opened.append(bundle.lastPathComponent + (inFront ? " in front" : ""))
+        while isOpenHeld { try? await Task.sleep(for: .milliseconds(2)) }
+        return openError
     }
     func end(_ pid: pid_t) { (names[pid], starts[pid]) = (nil, nil) }
     private func list() async -> [ProcessRow]? {
@@ -55,7 +68,33 @@ final class FakeSignals {
                                                 })
             },
             isSuspended: { self.names[$0] == nil ? nil : self.suspended.contains($0) },
-            list: { await self.list() })
+            list: { await self.list() },
+            quit: { pid, start in
+                KillProcessSupport.quit(pid: pid, expectedStart: start, ask: { pid in
+                    self.sent.append("\(pid) QUIT")
+                    return !self.refusesQuit.contains(pid)
+                }, name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] })
+            },
+            nice: { self.names[$0] == nil ? nil : self.nices[$0] },
+            setNice: { nice, pid, start in
+                KillProcessSupport.setNice(nice, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { self.parents[$0] },
+                                           name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] }, now: { self.nices[$0] },
+                                           set: { _, pid, value in self.sent.append("\(pid) NICE \(value)"); self.nices[pid] = value; return 0 })
+            },
+            isInBackground: { self.names[$0] == nil ? nil : self.background.contains($0) },
+            setBackground: { on, pid, start in
+                KillProcessSupport.setBackground(on, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { self.parents[$0] },
+                                                 name: { self.names[$0] }, owner: owner, own: 4242, start: { self.starts[$0] },
+                                                 set: { _, pid, value in
+                                                     self.sent.append("\(pid) BACK \(value == 0 ? "off" : "on")")
+                                                     if self.stuck.contains(pid) { return 0 }
+                                                     if value == 0 { self.background.remove(pid) } else { self.background.insert(pid) }
+                                                     return 0
+                                                 })
+            },
+            apps: ProcessApps(isApp: { self.names[$0] != nil && self.bundles[$0] != nil }, bundle: { self.names[$0] == nil ? nil : self.bundles[$0] },
+                              isInFront: { self.inFront.contains($0) }, exists: { !self.missing.contains($0) },
+                              open: { await self.open($0, $1) }))
     }
 }
 
@@ -394,9 +433,10 @@ final class ProcessEndTests: XCTestCase {
         let both = try XCTUnwrap(s.controller?.menu(at: s.place(14)))
         XCTAssertEqual(s.selected, [13, 14], "a row of the selection keeps it")
         XCTAssertEqual(both.items.map(\.title), ["Properties\u{2026}", "", "End\u{2026}", "End Tree\u{2026}", "Suspend\u{2026}", "Suspend Tree\u{2026}",
-                                                 "Resume", "Resume Tree", "Force End\u{2026}", "Force End Tree\u{2026}", "", "Show Details"])
+                                                 "Resume", "Resume Tree", "Restart\u{2026}", "Force End\u{2026}", "Force End Tree\u{2026}", "",
+                                                 "Priority", "Background", "", "Show Details"])
         XCTAssertFalse(both.autoenablesItems)
-        XCTAssertEqual(both.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title), ["End\u{2026}", "Suspend\u{2026}", "Force End\u{2026}", "Show Details"])
+        XCTAssertEqual(both.items.filter { $0.isEnabled && !$0.isSeparatorItem }.map(\.title), ["End\u{2026}", "Suspend\u{2026}", "Force End\u{2026}", "Priority", "Background", "Show Details"])
         let table = try XCTUnwrap(s.table)
         let at = table.convert(NSPoint(x: 40, y: table.rect(ofRow: s.place(15)).midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,

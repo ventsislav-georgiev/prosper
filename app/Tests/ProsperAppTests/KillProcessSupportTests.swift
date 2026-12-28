@@ -561,4 +561,93 @@ final class KillProcessSupportTests: XCTestCase {
         XCTAssertTrue(isSuspended(false), "goes on")
         XCTAssertTrue(child.isRunning)
     }
+
+    // MARK: quit, priority, background (#3136)
+
+    func testQuitKeepsTheRulesOfKillAndSendsNoSignal() {
+        var asked: [pid_t] = []
+        func quit(_ pid: pid_t, start: UInt64 = 7, takes: Bool = true, name: String? = "Browser", uid: uid_t = geteuid()) -> String? {
+            KillProcessSupport.quit(pid: pid, expectedStart: start, ask: { asked.append($0); return takes }, name: { _ in name }, owner: { _ in uid },
+                                    own: 4242, start: { _ in 7 })
+        }
+        XCTAssertEqual(quit(1), "system pid")
+        XCTAssertEqual(quit(4242), "that's Prosper")
+        XCTAssertEqual(quit(300, name: nil), "no such process")
+        XCTAssertEqual(quit(300, name: "loginwindow"), "protected: loginwindow")
+        XCTAssertEqual(quit(300, uid: 0), "belongs to root")
+        XCTAssertEqual(quit(300, start: 8), "it has ended")
+        XCTAssertEqual(asked, [])
+        XCTAssertEqual(quit(300, takes: false), KillProcessSupport.quitNotTaken)
+        XCTAssertTrue(quit(300) == nil)
+        XCTAssertEqual(asked, [300, 300])
+    }
+
+    func testPriorityAndBackgroundKeepTheRulesOfSuspend() {
+        var set: [[Int32]] = []
+        func both(_ pid: pid_t = 300, start: UInt64 = 7, name: String = "tool", uid: uid_t = geteuid(), responsible: pid_t? = nil, parent: pid_t? = nil,
+                  on: Bool = true, answer: Int32 = 0) -> [String?] {
+            [KillProcessSupport.setNice(10, pid: pid, expectedStart: start, responsible: { _ in responsible }, parent: { $0 == pid ? parent : nil },
+                                        name: { _ in name }, owner: { _ in uid }, own: 4242, start: { _ in 7 }, now: { _ in 0 },
+                                        set: { set.append([$0, $1, $2]); return answer }),
+             KillProcessSupport.setBackground(on, pid: pid, expectedStart: start, responsible: { _ in responsible }, parent: { $0 == pid ? parent : nil },
+                                              name: { _ in name }, owner: { _ in uid }, own: 4242, start: { _ in 7 },
+                                              set: { set.append([$0, $1, $2]); return answer })]
+        }
+        XCTAssertEqual(both(1), ["system pid", "system pid"])
+        XCTAssertEqual(both(4242), ["that's Prosper", "that's Prosper"])
+        XCTAssertEqual(both(uid: 0), ["belongs to root", "belongs to root"])
+        XCTAssertEqual(both(name: "WindowServer"), ["protected: WindowServer", "protected: WindowServer"])
+        for name in KillProcessSupport.neededToResume.keys {
+            XCTAssertEqual(both(name: name), ["this Mac needs it at full speed", "this Mac needs it at full speed"], name)
+        }
+        XCTAssertEqual(both(responsible: 4242), ["Prosper runs it", "Prosper runs it"])
+        XCTAssertEqual(both(parent: 4242), ["Prosper runs it", "Prosper runs it"])
+        XCTAssertEqual(both(start: 8), ["it has ended", "it has ended"])
+        XCTAssertEqual(set, [])
+        XCTAssertEqual(both(), [nil, nil])
+        XCTAssertEqual(set, [[PRIO_PROCESS, 300, 10], [PRIO_DARWIN_PROCESS, 300, PRIO_DARWIN_BG]])
+        XCTAssertEqual(both(answer: -1), ["macOS did not allow it", "macOS did not allow it"])
+        XCTAssertTrue(both(responsible: 4242, on: false).last == .some(nil), "off can be reached for all that may be ended")
+        XCTAssertEqual(set.last, [PRIO_DARWIN_PROCESS, 300, 0])
+        XCTAssertEqual(both(start: 8, on: false).last, "it has ended")
+        let raise = KillProcessSupport.setNice(0, pid: 300, expectedStart: 7, responsible: { _ in nil }, parent: { _ in nil }, name: { _ in "tool" },
+                                               owner: { _ in geteuid() }, own: 4242, start: { _ in 7 }, now: { _ in 10 },
+                                               set: { _, _, _ in XCTFail("asked macOS"); return 0 })
+        XCTAssertEqual(raise, KillProcessSupport.cannotRaise)
+    }
+
+    /// The only real calls, on a child of this test.
+    func testARealChildGoesToTheBackgroundAndBackAndGivesWay() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        let pid = child.processIdentifier
+        defer {
+            child.terminate()
+            child.waitUntilExit()
+        }
+        let start = try XCTUnwrap(KillProcessSupport.startTime(pid))
+        func background(_ on: Bool) -> String? {
+            KillProcessSupport.setBackground(on, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { _ in nil })
+        }
+        func nice(_ value: Int32) -> String? {
+            KillProcessSupport.setNice(value, pid: pid, expectedStart: start, responsible: { _ in nil }, parent: { _ in nil })
+        }
+        XCTAssertEqual(ProcessSignals().setBackground(true, pid, start), "Prosper runs it")
+        XCTAssertEqual(ProcessSignals().setNice(10, pid, start), "Prosper runs it")
+        XCTAssertEqual(KillProcessSupport.isInBackground(pid), false)
+        XCTAssertTrue(background(true) == nil)
+        XCTAssertEqual(KillProcessSupport.isInBackground(pid), true)
+        XCTAssertTrue(background(false) == nil)
+        XCTAssertEqual(KillProcessSupport.isInBackground(pid), false)
+        let before = try XCTUnwrap(KillProcessSupport.niceValue(pid))
+        guard before < 10 else { throw XCTSkip("these tests run at nice \(before)") }
+        XCTAssertTrue(nice(10) == nil)
+        XCTAssertEqual(KillProcessSupport.niceValue(pid), 10)
+        var table = ProcessTable()
+        XCTAssertEqual(table.read()?.first { $0.id.pid == pid }?.nice, 10, "and the list says so")
+        XCTAssertEqual(nice(0), KillProcessSupport.cannotRaise)
+        XCTAssertTrue(child.isRunning)
+    }
 }

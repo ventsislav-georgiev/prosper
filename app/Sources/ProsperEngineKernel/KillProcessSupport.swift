@@ -181,4 +181,73 @@ package enum KillProcessSupport {
         guard start(pid) == expectedStart else { return "it has ended" }
         return send(pid, suspended ? SIGSTOP : SIGCONT) == 0 ? nil : "macOS did not allow it"
     }
+
+    // MARK: quit, priority, background (#3136)
+
+    /// `quit`: every rule let it through, and macOS said no.
+    package static let quitNotTaken = "macOS did not take the request to quit"
+    package static let cannotRaise = "macOS allows only an administrator to raise it again"
+
+    /// Asks an app to quit through `ask`, behind the rules and the start time of `kill`. No signal is sent, also not when
+    /// `ask` says no. No default for `ask`: this target knows no apps.
+    package static func quit(pid: pid_t, expectedStart: UInt64,
+                             ask: (pid_t) -> Bool,
+                             name: (pid_t) -> String? = processName,
+                             owner: (pid_t) -> uid_t? = processOwner,
+                             own: pid_t = getpid(),
+                             start: (pid_t) -> UInt64? = startTime) -> String? {
+        if let why = refusal(pid: pid, name: name, owner: owner, own: own) { return why }
+        guard start(pid) == expectedStart else { return "it has ended" }
+        return ask(pid) ? nil : quitNotTaken
+    }
+
+    /// `suspendRefusal`'s reason, said of a program that would only become slower.
+    package static func whyNotSlowed(_ why: String) -> String {
+        neededToResume.values.contains(why) ? "this Mac needs it at full speed" : why
+    }
+
+    /// The nice value of `pid`, or nil when it is gone. -1 is a value too, so errno decides.
+    package static func niceValue(_ pid: pid_t) -> Int32? {
+        guard pid > 0 else { return nil }
+        errno = 0
+        let value = getpriority(PRIO_PROCESS, id_t(pid))
+        return value == -1 && errno != 0 ? nil : value
+    }
+
+    /// Whether another process put `pid` in macOS's background state, or nil when it is gone. getpriority with
+    /// PRIO_DARWIN_PROCESS answers 0 for such a process (tried on macOS 27.2), so it is read from the process's flags:
+    /// PROC_FLAG_EXT_DARWINBG, which the SDK's header leaves out.
+    package static func isInBackground(_ pid: pid_t) -> Bool? { shortRecord(pid).map { $0.pbsi_flags & 0x10000 != 0 } }
+
+    /// Makes `pid` give way more. Behind the rules of a suspend. macOS lets a person only go up in nice.
+    package static func setNice(_ nice: Int32, pid: pid_t, expectedStart: UInt64,
+                                responsible: (pid_t) -> pid_t?,
+                                parent: (pid_t) -> pid_t? = processParent,
+                                name: (pid_t) -> String? = processName,
+                                owner: (pid_t) -> uid_t? = processOwner,
+                                own: pid_t = getpid(),
+                                start: (pid_t) -> UInt64? = startTime,
+                                now: (pid_t) -> Int32? = niceValue,
+                                set: (Int32, pid_t, Int32) -> Int32 = { setpriority($0, id_t($1), $2) }) -> String? {
+        if let why = suspendRefusal(pid: pid, responsible: responsible, parent: parent, name: name, owner: owner, own: own) { return whyNotSlowed(why) }
+        guard let now = now(pid), start(pid) == expectedStart else { return "it has ended" }
+        if nice < now { return cannotRaise }
+        return set(PRIO_PROCESS, pid, nice) == 0 ? nil : "macOS did not allow it"
+    }
+
+    /// macOS's background state on or off. On is behind the rules of a suspend; off, as a resume, only behind `refusal`.
+    package static func setBackground(_ on: Bool, pid: pid_t, expectedStart: UInt64,
+                                      responsible: (pid_t) -> pid_t?,
+                                      parent: (pid_t) -> pid_t? = processParent,
+                                      name: (pid_t) -> String? = processName,
+                                      owner: (pid_t) -> uid_t? = processOwner,
+                                      own: pid_t = getpid(),
+                                      start: (pid_t) -> UInt64? = startTime,
+                                      set: (Int32, pid_t, Int32) -> Int32 = { setpriority($0, id_t($1), $2) }) -> String? {
+        let why = on ? suspendRefusal(pid: pid, responsible: responsible, parent: parent, name: name, owner: owner, own: own).map(whyNotSlowed)
+            : refusal(pid: pid, name: name, owner: owner, own: own)
+        if let why { return why }
+        guard start(pid) == expectedStart else { return "it has ended" }
+        return set(PRIO_DARWIN_PROCESS, pid, on ? PRIO_DARWIN_BG : 0) == 0 ? nil : "macOS did not allow it"
+    }
 }

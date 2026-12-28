@@ -456,9 +456,10 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         model.actions.openProperties([shown[place].id])
     }
 
-    /// #3093: the entries that send a signal, in the original's order; Force End is an entry of its own.
+    /// #3093: the entries that end, stop or go on, in the original's order; Force End is an entry of its own.
     static let rowActions: [(action: ProcessAction, tree: Bool)] = [
-        (.end, false), (.end, true), (.suspend, false), (.suspend, true), (.resume, false), (.resume, true), (.forceEnd, false), (.forceEnd, true),
+        (.end, false), (.end, true), (.suspend, false), (.suspend, true), (.resume, false), (.resume, true),
+        (.restart, false), (.forceEnd, false), (.forceEnd, true),
     ]
 
     /// #3122: the menu of the row, and of Options in the program's own window, where only End and Force End stand.
@@ -487,14 +488,55 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
                 actions?.ask(action, tree: tree, ids)
             }
             item.isEnabled = why == nil
-            item.toolTip = why.map { "\(title) is not possible: \($0)" }
+            item.toolTip = why.map { "\(title) is not possible: \($0)" } ?? (action == .restart ? restartTip : nil)
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        menu.addItem(priorityItem(ids, actions))
+        menu.addItem(backgroundItem(ids, actions))
         menu.addItem(.separator())
         menu.addItem(ProcessMenuItem(title: actions.isCardOpen ? "Hide Details" : "Show Details") { [weak actions] in
             actions?.toggleCard()
         })
         return menu
+    }
+
+    static let restartTip = "Asks the app to quit and opens it again. The arguments and the environment it was started with are not kept."
+
+    /// #3136: the levels, and a nice value between them as a line of its own.
+    private static func priorityItem(_ ids: [ProcessIdentity], _ actions: ProcessActions) -> NSMenuItem {
+        let item = NSMenuItem(title: "Priority", action: nil, keyEquivalent: "")
+        if let why = actions.priorityObstacle(ids) {
+            item.isEnabled = false
+            item.toolTip = "Priority is not possible: \(why)"
+            return item
+        }
+        let now = actions.commonNice(ids), menu = NSMenu()
+        menu.autoenablesItems = false
+        var levels = ProcessLevel.all
+        if let now, !levels.contains(where: { $0.nice == now }) {
+            levels.append(ProcessLevel(name: "Now: \(now)", nice: now))
+            levels.sort { $0.nice < $1.nice }
+        }
+        for level in levels {
+            let entry = ProcessMenuItem(title: level.name) { [weak actions] in actions?.ask(.lower(level.nice), ids) }
+            let why = actions.obstacle(.lower(level.nice), ids)
+            entry.isEnabled = why == nil
+            entry.toolTip = why.map { "\(level.name) is not possible: \($0)" }
+            entry.state = level.nice == now ? .on : .off
+            menu.addItem(entry)
+        }
+        item.submenu = menu
+        return item
+    }
+
+    private static func backgroundItem(_ ids: [ProcessIdentity], _ actions: ProcessActions) -> NSMenuItem {
+        let look = actions.background(ids)
+        let item = ProcessMenuItem(title: "Background") { [weak actions] in actions?.toggleBackground(ids) }
+        item.isEnabled = look.why == nil
+        item.toolTip = look.why.map { "Background is not possible: \($0)" } ?? "Slower, so that other programs go first. Choose it again to undo it."
+        item.state = look.isOn.map { $0 ? .on : .off } ?? .mixed
+        return item
     }
 
     /// From the search field into the table; `pick`: with nothing selected, select the first row that fits.

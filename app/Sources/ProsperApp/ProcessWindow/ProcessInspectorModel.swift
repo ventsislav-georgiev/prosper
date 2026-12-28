@@ -190,7 +190,7 @@ final class ProcessInspectorModel: ObservableObject {
          facts: (any ProcessFactReader)? = nil,
          coalitions: (any CoalitionReader)? = nil,
          totals: ProcessTotalsBook? = nil,
-         signals: ProcessSignals = ProcessSignals(),
+         signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
          columns: [ProcessColumn] = ProcessColumn.usual,

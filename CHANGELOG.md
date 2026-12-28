@@ -37,6 +37,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: System Information has two new pages. Network shows what your Mac sends and receives, with a line
   for each adapter: its link, its speed and its bytes. GPU shows how busy the graphics processor is and the memory it
   uses. In System Stats, an adapter that comes or goes no longer shows as gigabytes of traffic. (#3137)
+- Process Inspector: End asks an app to quit as its own menu does, so it can ask about unsaved work. Right-click a
+  program to restart an app, put a program in the background and take it out again, or lower its priority. (#3136)
 
 ## v2.213.0
 

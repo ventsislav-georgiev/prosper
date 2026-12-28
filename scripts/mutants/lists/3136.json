@@ -1,0 +1,70 @@
+{
+ "entry": 3136,
+ "filter": "ProcessAppActionsTests",
+ "mutants": [
+  {
+   "name": "an-app-is-asked-with-its-tree-too",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "root == nil && signals.apps.isApp",
+   "new": "signals.apps.isApp",
+   "filter": "ProcessAppActionsTests/testWithItsTreeAnAppGetsTheSignalLikeItsHelpers",
+   "expect": "killed"
+  },
+  {
+   "name": "no-word-that-an-app-may-be-asking",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "                if asApp { apps.insert(target.id) }\n",
+   "new": "",
+   "filter": "ProcessAppActionsTests/testAnAppThatStaysMayBeAsking",
+   "expect": "killed"
+  },
+  {
+   "name": "opened-although-the-file-is-gone",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "        guard signals.apps.exists(bundle) else { return finish(target, round, .notBack(target, Self.noFile)) }\n",
+   "new": "",
+   "filter": "ProcessAppActionsTests/testNothingIsOpenedWhenItCannotBeAskedOrItsFileIsGone",
+   "expect": "killed"
+  },
+  {
+   "name": "restarted-twice",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "        restarting.insert(target.id)\n",
+   "new": "",
+   "filter": "ProcessAppActionsTests/testRestartPressedTwice",
+   "expect": "killed"
+  },
+  {
+   "name": "always-opened-in-front",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "let why = await signals.apps.open(bundle, inFront)",
+   "new": "let why = await signals.apps.open(bundle, true)",
+   "filter": "ProcessAppActionsTests/testAnAppIsOpenedAgainAsSoonAsItEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "background-that-did-not-take-is-not-said",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "} else if signals.isInBackground(row.id.pid) == !on {",
+   "new": "} else if false {",
+   "filter": "ProcessAppActionsTests/testBackgroundThatDoesNotTakeOrMeetsAnotherProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "some-look-like-all",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "on == 0 ? false : on == rows.count ? true : nil",
+   "new": "on > 0",
+   "filter": "ProcessAppActionsTests/testBackgroundIsSetAtOnceAndTakenBack",
+   "expect": "killed"
+  },
+  {
+   "name": "no-line-for-a-nice-between",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessTableView.swift",
+   "old": "        if let now, !levels.contains(where: { $0.nice == now }) {",
+   "new": "        if let now, now > 99 {",
+   "filter": "ProcessAppActionsTests/testThePriorityGoesOnlyDown",
+   "expect": "killed"
+  }
+ ]
+}

@@ -126,7 +126,7 @@ final class ProcessDetailModel: ObservableObject {
     private var program = 0
 
     init(row: ProcessRow, reading: [ProcessRow] = [], source: ProcessDetailSource,
-         icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(),
+         icon: @escaping ProcessIcons.Fetch = ProcessIcons.usual, signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
          page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in },
          history: ProcessHistory = ProcessHistory(), layout: ProcessStatisticsLayout = ProcessStatisticsLayout(),
