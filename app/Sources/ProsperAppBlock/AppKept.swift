@@ -133,8 +133,11 @@ package struct AppKeptKeychain: AppKeptStore {
 
     func add(_ app: AppKept) async -> AppKeptProblem? {
         if allTakenBack { return .notTakenBack }
-        takenBack.remove(app.who)
-        return await change { $0.filter { $0.who != app.who } + [app] }
+        let wasTakenBack = takenBack.remove(app.who) != nil
+        let problem = await change { $0.filter { $0.who != app.who } + [app] }
+        // The Keychain may still hold the one that was taken back.
+        if problem != nil, wasTakenBack { takenBack.insert(app.who) }
+        return problem
     }
 
     /// Taken back from here on; nil: every one.

@@ -221,14 +221,19 @@ final class AppFakeStore: AppKeptStore {
 
     func testASessionThatEndsWhileTheSignatureIsReadGetsNothing() async throws {
         _ = try await allow(notes, two, .always)
-        mac.set { $0.isHolding = true }
-        let asked = Task { await word(notes, one) }
-        await until("the look has begun") { rule.remaining.reading == 1 }
-        ends[one.session]?()
-        mac.set { $0.isHolding = false }
-        let answer = await asked.value
-        XCTAssertEqual(answer, "ended")
-        XCTAssertEqual(rule.remaining.sessions, 1)
+        events = []
+        // An own build is not looked up in the Keychain, after which the session is looked at once more.
+        for target in [notes, own] {
+            mac.set { $0.isHolding = true }
+            let asked = Task { await word(target, one) }
+            await until("the look has begun") { rule.remaining.reading == 1 }
+            ends[one.session]?()
+            mac.set { $0.isHolding = false }
+            let answer = await asked.value
+            XCTAssertEqual(answer, "ended")
+            XCTAssertEqual(rule.remaining.sessions, 1)
+        }
+        XCTAssertEqual(events, [])
     }
 
     // MARK: the switch
@@ -419,6 +424,20 @@ final class AppFakeStore: AppKeptStore {
         await expect(notes, two, "question")
     }
 
+    /// Always once more, which the Keychain refuses too: it is for that session, and what was taken back stays so.
+    func testAnAlwaysThatCannotBeKeptBringsNothingBackThatWasTakenBack() async throws {
+        _ = try await allow(notes, one, .always)
+        let kept = try await person.kept()?.get()
+        let app = try XCTUnwrap(kept?.first)
+        store.set { $0.writing = .locked }
+        let back = await person.takeBack(app)
+        XCTAssertEqual(back, .onlyUntilProsperEnds(.locked))
+        let open = try await question(notes, one)
+        await expect(answer: open.id, .always, .onlyThisSession(.locked))
+        await expect(notes, one, "allowed")
+        await expect(notes, two, "question")
+    }
+
     /// Taken back while an agent's question is on its way to the list.
     func testTakenBackWhileTheListIsRead() async throws {
         _ = try await allow(notes, one, .always)
@@ -568,7 +587,7 @@ final class AppFakeStore: AppKeptStore {
 
     func testAStuckReaderAndAStuckKeychainEnd() async throws {
         var limits = AppAllowed.Limits()
-        (limits.reading, limits.keychain) = (.milliseconds(30), .milliseconds(30))
+        limits.keychain = .milliseconds(30)
         make(limits)
         store.set { $0.isStuck = true }
         let open = try await question(notes, one)
@@ -576,6 +595,8 @@ final class AppFakeStore: AppKeptStore {
         rule.drop(open.id, of: one.session)
         store.set { $0.isStuck = false }
 
+        limits.reading = .milliseconds(30)
+        make(limits)
         mac.set { $0.isHolding = true }
         for _ in 0..<AppAllowed.mostReading { await expect(notes, one, "never judged(ProtectedPrograms.ProgramVerdict.Reason.tookTooLong)") }
         await expect(notes, one, "busy")
