@@ -12,6 +12,8 @@ final class ProcessInspectorWindow {
     static let shared: ProcessInspectorWindow = {
         let shared = ProcessInspectorWindow()
         shared.history = .shared
+        shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
+        shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -25,6 +27,7 @@ final class ProcessInspectorWindow {
             system.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
+            if !extLive { awaited = nil }
         }
     }
     /// #3122: the windows of single programs. They stay when this one closes, and read for themselves then.
@@ -46,8 +49,40 @@ final class ProcessInspectorWindow {
         details.hasMain = { [weak self] in self?.model != nil }
         system.leaders = leaders
         system.openLeader = { [weak self] in self?.open($0) }
+        details.services.book.tab = { [weak self] in self?.model?.frame.services }
+        details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         details.startMainGPU = { [weak self] in self?.model?.startGPU() }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
+    }
+
+    /// #3155: the process that a service window asked for while this window was closed: chosen after the first reading.
+    private var awaited: (pid: Int32, tell: (String) -> Void)?
+    private func goToProgram(_ pid: Int32, _ tell: @escaping (String) -> Void) -> String? {
+        if let model, let window {
+            if let why = model.goToProgram(pid) { return why }
+            present(window)
+            return nil
+        }
+        guard show() else { return "the Process Inspector is off" }
+        awaited = (pid, tell)
+        return nil
+    }
+    private func goToAwaited() {
+        guard let (pid, tell) = awaited else { return }
+        awaited = nil
+        // The rows are put in order right after this.
+        DispatchQueue.main.async { [weak self] in if let why = self?.model?.goToProgram(pid) { tell("Go to Program: \(why)") } }
+    }
+
+    /// #3155: what the menu of a process has for its service. It knows only what was read before.
+    private func serviceItem(_ row: ProcessRow) -> NSMenuItem? {
+        guard let model, let job = details.services.book.service(of: row) else { return nil }
+        let id = row.id
+        return ServiceMenu.item(job, .init(
+            actions: model.frame.services.actions,
+            goTo: { [weak model] in model?.frame.services.goTo($0) },
+            open: { [weak self] in self?.details.services.open($0) },
+            tell: { [weak model] in model?.actions.tell(id, $0) }))
     }
 
     /// #3133: for the graphs of the toolbar, which show only the newest.
@@ -108,7 +143,13 @@ final class ProcessInspectorWindow {
         model.history = details.history
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
+            self?.details.services.book.readFirst()
+            self?.goToAwaited()
         }
+        model.actions.service = { [weak self] in self?.serviceItem($0) }
+        model.frame.services.onAnswer = { [weak self] in self?.details.services.book.take($0, began: $1, at: $2) }
+        model.frame.services.openProperties = { [weak self] in self?.details.services.open($0) }
+        model.frame.services.onUnseen = { [weak self] in self?.details.services.book.changed() }
         model.leaders = leaders
         model.alsoReads = { [weak self] in self?.details.showsGPU == true ? .gpu : [] }
         model.frame.system = { [weak self] in self?.reading() }
@@ -119,6 +160,7 @@ final class ProcessInspectorWindow {
         win.clampToContentMinSize()
         window = win
         self.model = model
+        details.services.book.isDue = true
         model.frame.close = { [weak win] in win?.close() }
         model.frame.setOnTop = { [weak self, weak win] in
             self?.system.follow(onTop: $0)
@@ -149,6 +191,8 @@ final class ProcessInspectorWindow {
                 self.model?.stop()
                 self.model = nil
                 self.window = nil
+                self.awaited = nil
+                self.details.services.book.rest()
                 self.details.history.freeAllNotHeld()
                 DockPolicy.windowDidHide(win)
                 win.setFrameAutosaveName("")   // frees the name for a window opened before this one is gone
@@ -211,7 +255,9 @@ struct ProcessInspectorView: View {
             if !frame.isOnServices {
                 ProcessCard(actions: model.actions).modifier(behind)
                 ProcessEndResults(actions: model.actions).modifier(behind)
-            } else {
+            }
+            // #3155: on both tabs: the menu of a process starts and stops services too.
+            Group {
                 ServiceResults(actions: frame.services.actions, job: { [weak model] in model?.frame.services.jobs[$0] }).modifier(behind)
             }
             if frame.settings.showsStatusBar { ProcessStatusBar(model: model).modifier(behind) }

@@ -47,7 +47,7 @@ final class LaunchJobsTests: XCTestCase {
         XCTAssertEqual([all?.times, all?.throttle, all?.watched.count, all?.queues.count], [2, 30, 1, 1])
         XCTAssertEqual([all?.sockets, all?.machNames, [all?.user ?? ""]], [["Listeners"], ["a", "b"], ["example"]])
         XCTAssertEqual(all?.hasEvents, true)
-        XCTAssertFalse("\(String(describing: all))".contains("made-up-secret"), "the environment is not in the model")
+        XCTAssertFalse("\(String(describing: all))".contains("made-up-secret"), "no value of the environment is in the model")
     }
 
     func testOddFiles() async throws {

@@ -540,6 +540,7 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
         properties.isEnabled = ids.count == 1
         menu.addItem(properties)
         if let item = actions.stuckItem(ids) { menu.addItem(item) }
+        if ids.count == 1, let row = actions.known(ids).first, let item = actions.service?(row) { menu.addItem(item) }     // #3155
         menu.addItem(.separator())
         for (action, tree) in rowActions {
             let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)

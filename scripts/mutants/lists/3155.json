@@ -1,0 +1,74 @@
+{
+ "entry": 3155,
+ "filter": "ProcessServiceContentTests|ProcessServiceWindowTests",
+ "mutants": [
+  {
+   "name": "the-arguments-are-copied",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "($0.isArguments ? \" (not copied: they can hold passwords)\" : \"\")",
+   "new": "($0.isArguments ? \" (not copied: they can hold passwords)\" + arguments.joined() : \"\")",
+   "filter": "ProcessServiceContentTests/testSecretsStayInTheWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "a-number-is-enough-for-a-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "if wasThere, job.pid == row.id.pid {",
+   "new": "if wasThere || !wasThere, job.pid == row.id.pid {",
+   "filter": "ProcessServiceWindowTests/testANumberGivenAgainIsAnotherProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "a-longer-path-is-the-same-program",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "if let path = row.path, job.program == path {",
+   "new": "if let path = row.path, path.hasPrefix(job.program ?? \"-\") {",
+   "filter": "ProcessServiceWindowTests/testThePageOfAProgram",
+   "expect": "killed"
+  },
+  {
+   "name": "an-answer-of-before-the-window-closed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "if asked == turn { take(reading, began: began, at: at) }",
+   "new": "take(reading, began: began, at: at)",
+   "filter": "ProcessServiceWindowTests/testAFirstReadingThatComesTooLate",
+   "expect": "killed"
+  },
+  {
+   "name": "the-first-reading-at-each-turn",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "        isDue = false\n        if !tab.isReading",
+   "new": "        if !tab.isReading",
+   "filter": "ProcessServiceWindowTests/testTheMenuIsThereBeforeTheTabIsOpened",
+   "expect": "killed"
+  },
+  {
+   "name": "the-first-reading-beside-the-open-tab",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "if !tab.isReading, last.map",
+   "new": "if last.map",
+   "filter": "ProcessServiceWindowTests/testTheMenuIsThereBeforeTheTabIsOpened",
+   "expect": "killed"
+  },
+  {
+   "name": "not-told-is-gone",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift",
+   "old": "if !reading.untold.contains(job.domain), folder.map({ !reading.unread.contains($0) }) ?? true { vanish(reading.at) }",
+   "new": "if folder == nil || folder != nil { vanish(reading.at) }",
+   "filter": "ProcessServiceWindowTests/testItFollowsTheTab",
+   "expect": "killed"
+  },
+  {
+   "name": "a-search-that-hides-it-is-not-named",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "guard list.visible.contains(where: { $0.id == job.id }) else {",
+   "new": "guard list.rows.contains(where: { $0.id == job.id }) else {",
+   "filter": "ProcessServiceWindowTests/testGoToService",
+   "expect": "killed"
+  },
+  {"name": "a-service-that-only-starts-the-same-file", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift", "old": "return last.jobs.first { $0.pid == row.id.pid }", "new": "return last.jobs.first { $0.pid == row.id.pid || $0.program == row.path }", "filter": "ProcessServiceWindowTests/testTheMenuAsksNothing", "expect": "killed"},
+  {"name": "the-menu-of-a-number-given-again", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceModel.swift", "old": "guard let last, row.id.started <= last.began else", "new": "guard let last else", "filter": "ProcessServiceWindowTests/testANumberGivenAgainIsAnotherProgram", "expect": "killed"},
+  {"name": "service-windows-do-not-follow-keep-on-top", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift", "old": "        services.follow(onTop: onTop)\n", "new": "", "filter": "ProcessKeepOnTopTests", "expect": "killed"},
+  {"name": "a-service-window-opens-under-the-main-one", "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServiceWindow.swift", "old": "        window.keep(onTop: isOnTop())\n", "new": "", "filter": "ProcessKeepOnTopTests/testOpenedWhileOn", "expect": "killed"}
+ ]
+}

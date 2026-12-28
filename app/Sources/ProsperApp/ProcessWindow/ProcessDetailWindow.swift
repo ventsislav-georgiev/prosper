@@ -7,7 +7,7 @@ import os
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads, libraries, memory, environment, rights, files, connections
+    case general, statistics, performance, threads, libraries, memory, environment, rights, files, connections, services
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -24,6 +24,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .rights: "What It May Do"
         case .files: "Open Files"
         case .connections: "Connections"
+        case .services: "Services"
         }
     }
 
@@ -121,6 +122,8 @@ final class ProcessDetailModel: ObservableObject {
     /// #3145: the list of the page What It May Do, and what reads it.
     let rights: PlainList
     let rightsReader: ProcessRightsReader
+    /// #3155: the list of the Services page, and what reads it.
+    let services: ServicePage
     private var isRevealing = false
     /// #3095: the comment. nil: there is nowhere to keep one.
     let note: ProcessNoteEditor?
@@ -146,6 +149,7 @@ final class ProcessDetailModel: ObservableObject {
             if isCovered { memoryReader.rest() }
             if isCovered { environmentReader.rest() }
             if isCovered { rightsReader.rest() }
+            if isCovered { services.rest() }
             if isCovered { rest() } else { refreshNow() }
         }
     }
@@ -200,6 +204,7 @@ final class ProcessDetailModel: ObservableObject {
         rights = PlainList(name: seventh, columns: ProcessRightsColumn.all, usual: ProcessRightsColumn.usual, then: ProcessRightsColumn.then,
                            options: ProcessRightsOption.all, layout: list(seventh), keep: { keepList(seventh, $0) }, highlighting: highlighting)
         rightsReader = ProcessRightsReader(id: row.id, read: source.rights, list: rights, live: live)
+        services = ServicePage(layout: list(ServicePage.name)) { keepList(ServicePage.name, $0) }
         actions = ProcessActions(signals: signals, pause: ending)
         let read = source.arguments, id = row.id
         note = notes.map { ProcessNoteEditor(store: $0, path: row.path, quitting: quitting) { await ProcessDetailWork.files { read(id) } } }
@@ -277,6 +282,7 @@ final class ProcessDetailModel: ObservableObject {
         note?.stop()
         onTitle = nil
         actions.stop()
+        services.stop()
     }
 
     // MARK: when it reads
@@ -296,6 +302,7 @@ final class ProcessDetailModel: ObservableObject {
         memoryReader.want()
         environmentReader.want()
         rightsReader.want()
+        services.isDue = true
         run(isAsked: true)
     }
 
@@ -384,7 +391,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads, .libraries, .memory, .environment, .rights, .files, .connections: break
+        case .general, .threads, .libraries, .memory, .environment, .rights, .files, .connections, .services: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -421,6 +428,7 @@ final class ProcessDetailModel: ObservableObject {
         state.isEnded = true
         rest()
         actions.select([])
+        services.rest()
         if arguments == .late { arguments = .not(ProcessGeneralContent.text(.ended)) }
         if live.threads == .late { live.threads = .not(ProcessGeneralContent.text(.ended)) }
         if live.files == .late { live.files = .not(ProcessGeneralContent.text(.ended)) }
@@ -455,6 +463,7 @@ final class ProcessDetailModel: ObservableObject {
         memoryReader.rest()
         environmentReader.leave()
         rightsReader.rest()
+        services.rest()
         let hadGPU = showsGPU
         page = new
         keepPage(new)
@@ -481,6 +490,7 @@ final class ProcessDetailModel: ObservableObject {
         case .rights: rightsReader.ask()
         case .files: askFiles()
         case .connections: askConnections()
+        case .services: services.ask(state.row)
         }
     }
 
@@ -594,11 +604,14 @@ final class ProcessDetailModel: ObservableObject {
         case .rights: rights
         case .files: files
         case .connections: connections
+        case .services: services.list
         }
     }
 
     /// Escape: true when it had something to empty, and the window stays.
-    func escape() -> Bool { list?.clearFilter() ?? false }
+    func escape() -> Bool { list?.clearFilter() == true || page == .services && services.actions.cancel() }
+    /// A question has the keys.
+    var isAsking: Bool { actions.question != nil || services.actions.question != nil }
 
     /// One at a time: a folder on a stuck disk is not asked for again and again.
     private func askFolder() {
@@ -731,8 +744,8 @@ final class ProcessDetailWindows {
     static let full = "\(most) windows are open for single programs. Close one first."
     /// The seven columns of the Statistics page, beside a permanent scroll bar.
     static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 690 * scale, height: 420 * scale) }
-    /// #3145: of a window without a stored frame: wide enough for the ten tabs, also at the smallest text.
-    static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 776 * scale, height: 560 * scale) }
+    /// #3145: of a window without a stored frame: wide enough for the eleven tabs, also at the smallest text.
+    static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 846 * scale, height: 560 * scale) }
 
     private struct Entry {
         let window: ProcessDetailNSWindow, model: ProcessDetailModel
@@ -742,11 +755,14 @@ final class ProcessDetailWindows {
     var extLive = false {
         didSet {
             stuck.extLive = extLive
+            services.extLive = extLive
             if !extLive { closeAll() }
         }
     }
     /// #3103: the windows Why Is It Stuck. They stay when the window of their program closes.
     let stuck = ProcessStuckWindows()
+    /// #3155: the windows of single services, and the last reading of all.
+    let services = ServiceWindows()
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?
 
@@ -800,6 +816,7 @@ final class ProcessDetailWindows {
         history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
         stuck.serve(model)
+        model.services.join(services.book) { [weak self] in self?.services.open($0) }
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
@@ -837,6 +854,7 @@ final class ProcessDetailWindows {
     func follow(onTop: Bool) {
         for entry in entries.values { entry.window.keep(onTop: onTop) }
         stuck.follow(onTop: onTop)
+        services.follow(onTop: onTop)
     }
 
     private func closeAll() { for entry in Array(entries.values) { entry.window.close() } }
@@ -857,10 +875,10 @@ final class ProcessDetailWindows {
         let hosting = NSHostingController(rootView: Themed(keepsViews: true) { ProcessDetailView(model: model) })
         hosting.sizingOptions = []
         let window = ProcessDetailNSWindow(contentViewController: hosting)
-        window.onTurn = { [weak model] in if let model, model.actions.question == nil { model.turn(to: model.page.turned($0)) } }
+        window.onTurn = { [weak model] in if let model, !model.isAsking { model.turn(to: model.page.turned($0)) } }
         window.onRefresh = { [weak model] in model?.refreshNow() }
         window.onEscape = { [weak model] in model?.escape() ?? false }
-        window.isAsking = { [weak model] in model?.actions.question != nil }
+        window.isAsking = { [weak model] in model?.isAsking ?? false }
         window.mayClose = { [weak model] in model?.mayClose() ?? true }
         window.title = model.title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -928,9 +946,11 @@ struct ProcessDetailView: View {
             ProcessEndedLine(model: model)
             ProcessDetailPage(model: model).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             ProcessEndResults(actions: model.actions)
+            ServiceResults(actions: model.services.actions, job: { [weak model] in model?.services.jobs[$0] })
             ProcessDetailBar(model: model)
         }
         .overlay { ProcessQuestionLayer(actions: model.actions) }
+        .overlay { ServiceQuestionLayer(actions: model.services.actions) }
         .background(SettingsBackground())
     }
 }
@@ -951,6 +971,7 @@ struct ProcessDetailPage: View {
         case .rights: ProcessRightsPage(live: model.live, list: model.rights, isOver: model.ended != nil) { [weak model] in model?.rightsReader.refresh() }
         case .files: ProcessFilesPage(live: model.live, list: model.files)
         case .connections: ProcessConnectionsPage(live: model.live, list: model.connections)
+        case .services: ProcessServicesPage(page: model.services)
         }
     }
 }

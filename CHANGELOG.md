@@ -117,6 +117,10 @@ tag from the now-released section and put it on the new top draft.
 - Keep on Top also holds for the window of one program and for Why Is It Stuck. (#3166)
 - Process Inspector: write a comment for a program and find it by it; it is still there after a restart. (#3095)
 - Process Inspector: Highlight in a row's menu gives a program one of six colours, for several rows at once. (#3095)
+- Process Inspector: Properties of a background service: what wakes it, what keeps it running, what it starts. (#3155)
+- Process Inspector: a program's window has a page Services with the services that it runs for or that start it.
+  (#3155)
+- Process Inspector: the menu of a process goes to its service, and starts, stops and restarts it. (#3155)
 
 ## v2.213.0
 

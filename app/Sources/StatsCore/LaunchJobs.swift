@@ -28,7 +28,42 @@ extension LaunchFolder.Place {
     public var isApple: Bool { self == .appleAgents || self == .appleDaemons }
 }
 
-/// What one property list says. The texts are a foreign program's. EnvironmentVariables is never read: it can hold secrets.
+/// #3155: one condition of KeepAlive. `isWanted`: true or false in the file.
+public enum LaunchKeepRule: Sendable, Equatable {
+    case successfulExit(Bool), crashed(Bool), network(Bool), path(String, Bool), otherJob(String, Bool), afterFirstNeed(Bool)
+    /// A key that Prosper does not know.
+    case other(String)
+
+    static func all(_ rules: [String: Any]) -> [LaunchKeepRule] {
+        func each(_ value: Any?, _ make: (String, Bool) -> LaunchKeepRule) -> [LaunchKeepRule]? {
+            (value as? [String: Any])?.sorted { $0.key < $1.key }.compactMap { name, value in (value as? Bool).map { make(name, $0) } }
+        }
+        return Array(rules.sorted { $0.key < $1.key }.flatMap { key, value -> [LaunchKeepRule] in
+            let flag = value as? Bool, other = [LaunchKeepRule.other(key)]
+            switch key {
+            case "SuccessfulExit": return flag.map { [.successfulExit($0)] } ?? other
+            case "Crashed": return flag.map { [.crashed($0)] } ?? other
+            case "NetworkState": return flag.map { [.network($0)] } ?? other
+            case "AfterInitialDemand": return flag.map { [.afterFirstNeed($0)] } ?? other
+            case "PathState": return each(value) { .path($0, $1) } ?? other
+            case "OtherJobEnabled": return each(value) { .otherJob($0, $1) } ?? other
+            default: return other
+            }
+        }.prefix(LaunchPlist.mostWakes))
+    }
+}
+
+/// #3155: one time of StartCalendarInterval, as it is written. What is nil fits always.
+public struct LaunchTime: Sendable, Equatable {
+    public internal(set) var month: Int?, day: Int?, weekday: Int?, hour: Int?, minute: Int?
+    init(_ all: [String: Any]) {
+        func number(_ key: String) -> Int? { all[key] as? Int }
+        (month, day, weekday, hour, minute) = (number("Month"), number("Day"), number("Weekday"), number("Hour"), number("Minute"))
+    }
+}
+
+/// What one property list says. The texts are a foreign program's. Of EnvironmentVariables only the names are taken: the
+/// values can be secrets.
 public struct LaunchPlist: Sendable, Equatable {
     public enum Problem: Sendable, Equatable { case unreadable, notDictionary, tooLarge, link, noLabel }
     public enum KeepAlive: Sendable, Equatable { case no, always, sometimes(afterStart: Bool) }
@@ -48,6 +83,14 @@ public struct LaunchPlist: Sendable, Equatable {
     public internal(set) var times = 0
     public internal(set) var watched: [String] = [], queues: [String] = [], sockets: [String] = [], machNames: [String] = []
     public internal(set) var hasEvents = false
+    // #3155: for the window of one service.
+    /// `program` is written as a path inside the app that registered the job.
+    public internal(set) var isInBundle = false
+    /// How many the file has; `arguments` has the first of them.
+    public internal(set) var argumentCount = 0
+    public internal(set) var rules: [LaunchKeepRule] = [], calendar: [LaunchTime] = [], startsOnMount = false
+    /// Names only.
+    public internal(set) var variables: [String] = []
     /// Only what it is without a word of launchctl enable or disable.
     public internal(set) var isDisabled = false
     public internal(set) var date: Date?
@@ -83,6 +126,13 @@ public struct LaunchPlist: Sendable, Equatable {
         (sockets, machNames) = (names(all["Sockets"]), names(all["MachServices"]))
         hasEvents = (all["LaunchEvents"] as? [String: Any])?.isEmpty == false
         isDisabled = all["Disabled"] as? Bool ?? false
+        isInBundle = text("Program") == nil && arguments.first?.isEmpty != false && program != nil
+        argumentCount = (all["ProgramArguments"] as? [Any])?.count ?? 0
+        rules = (all["KeepAlive"] as? [String: Any]).map(LaunchKeepRule.all) ?? []
+        let times = (all["StartCalendarInterval"] as? [Any]) ?? (all["StartCalendarInterval"] as? [String: Any]).map { [$0] } ?? []
+        calendar = times.lazy.compactMap { $0 as? [String: Any] }.prefix(Self.mostWakes).map(LaunchTime.init)
+        startsOnMount = all["StartOnMount"] as? Bool ?? false
+        variables = names((all["EnvironmentVariables"] as? [String: Any]))
     }
 
     /// A link is followed only in Apple's folders, which nobody else can write; elsewhere it may lead anywhere.
@@ -170,7 +220,7 @@ public struct LaunchJob: Sendable, Equatable, Identifiable {
     /// nil: not told.
     public let isDisabled: Bool?
     /// Another file with this label for the same domain; launchd has loaded one of them.
-    public let twin: String?
+    public internal(set) var twin: String?
     /// #3149: `isDisabled` is from an older answer, of then: macOS did not tell it since.
     public internal(set) var disabledRead: Date?
 
@@ -244,6 +294,15 @@ public struct LaunchJobSource: Sendable {
         guard let found = unsafeBitCast(call, to: Copy.self)(name.load(as: CFString.self))?.takeRetainedValue() else { return nil }
         return (found as NSArray).compactMap { ($0 as? [String: Any]).flatMap(LaunchLoaded.init) }
     }
+}
+
+/// #3155: what came of looking at one job.
+public enum LaunchLook: Sendable, Equatable {
+    case there(LaunchJob)
+    /// It has no file any more, and launchd does not know it.
+    case gone
+    /// Not in time, or launchd did not answer.
+    case notTold
 }
 
 public struct LaunchReading: Sendable, Equatable {
@@ -349,6 +408,28 @@ public actor LaunchJobReader {
         let all = Self.joined(seen.plist.map { [$0] } ?? [], seen.loaded.map { [domain: $0] } ?? [:], words.map { [domain: $0] } ?? [:]).jobs
         if let one = all.first(where: { $0.plist?.path == old?.path }) { return one }
         return LaunchJob(id: asked.id, label: label, domain: domain, plist: nil, loaded: nil, state: seen.loaded == nil ? .notTold : .notLoaded, isDisabled: words?[label], twin: nil)
+    }
+
+    /// #3155: as `now`, for the window of one service: its file may be gone, and launchd may still have the job.
+    public func look(at asked: LaunchJob) async -> LaunchLook {
+        let loaded = source.loaded, domain = asked.domain, old = asked.plist, label = asked.label
+        let seen = await looks.ask(limit) { () -> Look in
+            var about = stat(), plist: LaunchPlist?
+            if let old, lstat(old.path, &about) == 0 || errno != ENOENT && errno != ENOTDIR { plist = LaunchPlist.read(old.path, old.place) }
+            // The file may have another label by now.
+            let label = plist.map { $0.label ?? $0.file } ?? label
+            return Look(plist: plist, loaded: loaded(domain)?.filter { $0.label == label })
+        }
+        guard let seen else { return .notTold }
+        if seen.plist == nil {
+            guard let jobs = seen.loaded else { return .notTold }
+            if jobs.isEmpty { return .gone }
+        }
+        hear(await source.disabled(domain), domain)
+        let all = Self.joined(seen.plist.map { [$0] } ?? [], seen.loaded.map { [domain: $0] } ?? [:], disabled, old: toldAt.filter { missed.contains($0.key) }).jobs
+        guard var one = all.first(where: { $0.plist?.path == seen.plist?.path }) else { return .notTold }
+        one.twin = asked.twin           // the other files were not read
+        return .there(one)
     }
 
     private static func stamps(_ folders: [LaunchFolder]) -> [String] {

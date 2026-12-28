@@ -185,7 +185,10 @@ final class ServiceActions: ObservableObject {
         if let why = LaunchDoer.outside(job) { return why }
         if let work { return "Prosper waits for \(work.job.shownLabel)" }
         if doer == nil { return "macOS cannot be asked now" }
-        return rules.refusal(action, job) ?? LaunchDoer.obstacle(action, job)
+        return rules.refusal(action, job) ?? LaunchDoer.obstacle(action, job).map { why in
+            // #3155: with Stop, only a job that does not run gets here in this state.
+            action == .stop && job.isKept && job.state == .stopped ? why + ". macOS keeps it running, so only Disable keeps it away" : why
+        }
     }
 
     /// The row menu's first part, for the chosen rows. The menu keeps its jobs, whatever is read while it is open.
@@ -366,6 +369,8 @@ final class ServiceActions: ObservableObject {
     }
 
     func clearNotes() { notes = [] }
+    /// #3155: about something else than an action.
+    func tell(_ id: String, _ text: String) { if !isStopped { say([ServiceNote(id: id, text: text)]) } }
 }
 
 // MARK: - Views

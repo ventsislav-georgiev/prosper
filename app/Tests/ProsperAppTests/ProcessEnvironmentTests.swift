@@ -414,21 +414,22 @@ final class ProcessEnvironmentPageTests: XCTestCase {
         XCTAssertEqual(try copied("Copy Value", menu)?.count, long.count)
     }
 
-    /// Ten tabs, and nine as before the last one: less space inside each, and past that they scroll. No word is ever cut.
+    /// Eleven tabs, and nine as before the last two: less space inside each, and past that they scroll. No word is ever cut.
     func testTheTabsFitOrScrollAtEachSize() async throws {
         _ = ThemeStore.shared
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
-        let ten = ProcessPage.allCases.map(\.title), nine = ten.filter { $0 != "What It May Do" }
-        XCTAssertEqual([nine.count, ten.count], [9, 10])
+        let all = ProcessPage.allCases.map(\.title), nine = all.filter { $0 != "What It May Do" && $0 != "Services" }
+        XCTAssertEqual([nine.count, all.count], [9, 11])
         for size in [0.85, 1, 1.45] as [CGFloat] {
             ThemeRuntime.scale = size
             let least = ProcessDetailWindows.contentMinSize(scale: size).width
-            for titles in [nine, ten] {
+            for titles in [nine, all] {
                 func wide(_ space: CGFloat) -> CGFloat { NSHostingView(rootView: ProcessTabs(titles: titles, chosen: 0) { _ in }.tabs(space)).fittingSize.width }
                 let needed = ProcessTabs.spaces.map(wide)
                 print("TABS \(titles.count) at \(size): \(needed) of \(least)")
-                for width in [least, (needed.last ?? 0) + 1, (needed.last ?? 0) - 4, (needed.first ?? 0) + 1] {
+                // The measure rounds each word up to a whole point, a window with two pixels per point does not: it can need less by up to one per tab.
+                for width in [least, (needed.last ?? 0) + 1, (needed.last ?? 0) - CGFloat(titles.count + 1), (needed.first ?? 0) + 1] {
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 60), styleMask: [.borderless], backing: .buffered, defer: true)
                     window.isReleasedWhenClosed = false
                     for chosen in [0, titles.count - 1, 4] {

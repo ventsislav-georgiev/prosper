@@ -304,6 +304,8 @@ final class PlainList: ObservableObject {
         var onTable: (_ focus: @escaping (_ pick: Bool) -> Void) -> Void = { _ in }
     }
     var main: Main?
+    /// #3155: as `Main.entries`, for a page of another window.
+    var entries: ((_ rows: [PlainListRow]) -> [Main.Entry?])?
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -979,7 +981,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
             add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines, isSecret: isSecret) }
         }
-        for entry in list.main?.entries(rows) ?? [] {
+        for entry in list.entries?(rows) ?? list.main?.entries(rows) ?? [] {
             guard let entry else { menu.addItem(.separator()); continue }
             add(entry.title, to: menu, isEnabled: entry.isEnabled, entry.run)
             menu.items.last?.toolTip = entry.hint

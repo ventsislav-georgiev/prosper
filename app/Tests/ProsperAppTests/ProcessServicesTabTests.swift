@@ -329,7 +329,7 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertTrue(s.model.refresh.isPaused)
 
         let menu = try XCTUnwrap(table.onMenu?(2, 0))
-        XCTAssertEqual(menu.items.map(\.title), ["Start", "Stop\u{2026}", "Restart\u{2026}", "", "Disable\u{2026}", "", "Go to Program", "Show Plist in Finder", "Show Program in Finder", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
+        XCTAssertEqual(menu.items.map(\.title), ["Properties\u{2026}", "", "Start", "Stop\u{2026}", "Restart\u{2026}", "", "Disable\u{2026}", "", "Go to Program", "Show Plist in Finder", "Show Program in Finder", "", "Copy", "Copy \"Name\"", "Copy All", "", "Sort By", "Columns"])
         for item in menu.items where item.title.hasPrefix("Show") { (item as? ProcessMenuItem)?.press() }
         XCTAssertEqual(s.shown.map(\.lastPathComponent), ["com.example.sync.plist", "ls"])
         let view = try XCTUnwrap(ProcessMenu.all.last)

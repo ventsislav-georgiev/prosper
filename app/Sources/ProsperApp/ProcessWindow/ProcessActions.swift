@@ -258,6 +258,8 @@ final class ProcessActions: ObservableObject {
     var properties: ((ProcessRow, [ProcessRow]) -> String?)?
     /// #3103: opens the window Why Is It Stuck, or says why not.
     var stuck: ((ProcessRow) -> String?)?
+    /// #3155: the entry "Service" of its menu; nil: there is none for it.
+    var service: ((ProcessRow) -> NSMenuItem?)?
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }

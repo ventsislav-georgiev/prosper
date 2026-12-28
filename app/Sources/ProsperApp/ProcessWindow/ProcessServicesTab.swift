@@ -248,6 +248,7 @@ struct ServiceRows: Sendable {
             }.joined(separator: "\n")
             var row = PlainListRow(id: job.id, cells: cells, spoken: spoken.joined(separator: ", "), kind: isMissing ? .unsigned : nil, words: words)
             if job.isApple { row.option = ServiceOption.hideApple.rawValue }
+            row.canOpen = true          // #3155: its Properties
             (row.program, row.holdsSecret) = (job.program, command.maySecret)
             if command.maySecret, !hidesSecrets { row.secretColumn = ServiceColumn.command.rawValue }
             rows.append(row)
@@ -288,6 +289,13 @@ final class ProcessServicesLive: ObservableObject {
     let actions = ServiceActions()
     /// #3149: an action changed something that no reading in the list has shown yet: how many times.
     private var owed = 0
+    /// #3155: each answer of the reader, with the time before it was asked. The window sets these three.
+    var onAnswer: ((LaunchReading, Date, ContinuousClock.Instant) -> Void)?
+    var openProperties: (LaunchJob) -> String? = { _ in nil }
+    /// An action is at work or over, and this tab is not seen.
+    var onUnseen: () -> Void = {}
+    /// #3155: the row to choose when the next reading is there.
+    private var wanted: LaunchJob?
 
     private weak var model: ProcessInspectorModel?
     private var watch: AnyCancellable?
@@ -313,14 +321,28 @@ final class ProcessServicesLive: ObservableObject {
         list = Self.list(Preferences.processInspectorList("services")) { Preferences.keepProcessInspectorList("services", $0) }
         dress()
         reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        let (reader, doer) = Self.live()
+        self.reader = reader
+        actions.doer = doer
+    }
+
+    private static weak var liveReader: LaunchJobReader?
+    private static weak var liveDoer: LaunchDoer?
+    /// #3155: the one doer of this app, and its reader, for as long as somebody has them: two actions at once never reach launchd.
+    static func live() -> (reader: LaunchJobReader, doer: LaunchDoer) {
+        if let liveReader, let liveDoer { return (liveReader, liveDoer) }
+        let reader = newReader(), doer = LaunchDoer.live(reader)
+        (liveReader, liveDoer) = (reader, doer)
+        return (reader, doer)
+    }
+
+    static func newReader() -> LaunchJobReader {
         let user = getuid()
         // Reading only: it prints what was enabled and disabled by hand, which no call of macOS tells.
-        let reader = LaunchJobReader(.live(home: NSHomeDirectory()) { domain in
+        return LaunchJobReader(.live(home: NSHomeDirectory()) { domain in
             let answer = await ProcessRun.run(argv: ["/bin/launchctl", "print-disabled", domain == .user ? "gui/\(user)" : "system"], cwd: URL(fileURLWithPath: "/"), timeout: 3, maxBytes: 1 << 18)
             return answer.ok && !answer.truncated ? answer.stdout : nil
         })
-        self.reader = reader
-        actions.doer = .live(reader)
     }
 
     /// Before the window has its views: the list looks at `main` when its view is made.
@@ -344,7 +366,11 @@ final class ProcessServicesLive: ObservableObject {
         main.onPause = { [weak model] in if model?.isAsking == false { model?.togglePause() } }
         main.onTab = { [weak model] in model?.tab(from: .table, back: $0) ?? false }
         main.onTable = { [weak model] focus in model?.focusTable = focus }
-        main.entries = { [weak self] rows in self.map { live in live.actions.entries(rows.compactMap { live.jobs[$0.id] }) } ?? [] }
+        main.entries = { [weak self] rows in self.map { live in [nil] + live.actions.entries(rows.compactMap { live.jobs[$0.id] }) } ?? [] }
+        list.opening = (ServiceMenu.properties, ServiceMenu.propertiesHint, { [weak self, weak model] row in
+            guard let self, model?.isAsking == false, let job = jobs[row.id], let why = openProperties(job) else { return }
+            actions.tell(row.id, why)
+        })
         main.onEscape = { [weak self] in self?.actions.cancel() ?? false }
         main.acts = [("Show Plist in Finder", "The property list that describes the service", { [weak self] in self?.files[$0.id]?.plist != nil }, { [weak self] in self?.show($0, \.plist) }),
                      ("Show Program in Finder", "The file that runs", { [weak self] in self?.files[$0.id]?.program != nil }, { [weak self] in self?.show($0, \.program) })]
@@ -367,20 +393,47 @@ final class ProcessServicesLive: ObservableObject {
     private func redraw() {
         isOwed = true
         owed += 1
+        if isSeen { ask(isFull: true) } else { onUnseen() }
+    }
+
+    /// #3155: from a process to its service: this tab with its row chosen. A search or an option that hides it stays, and is
+    /// named. nil: it is shown, or will be with the next reading.
+    func goTo(_ job: LaunchJob) -> String? {
+        guard isStarted, let model, !model.isAsking else { return "Go to Service is not possible while a question is open" }
+        if list.rows.contains(where: { $0.id == job.id }) { return choose(job) }
+        wanted = job
+        model.frame.change { $0.tab = Self.name }
         ask(isFull: true)
+        return nil
+    }
+
+    private func choose(_ job: LaunchJob) -> String? {
+        guard let row = list.rows.first(where: { $0.id == job.id }) else { return "this service is not in the list any more" }
+        if row.option.map(list.isOn) == true { return "the View menu hides Apple's services in the tab Services" }
+        guard list.visible.contains(where: { $0.id == job.id }) else { return "the search in the tab Services hides it" }
+        list.place = nil                // where the list was when its tab was left
+        list.select(job.id)
+        model?.frame.change { $0.tab = Self.name }
+        // The table of the tab is made and laid out a moment later.
+        let id = job.id
+        DispatchQueue.main.async { [weak list] in if let list, list.selection == [id] { list.select(id) } }
+        model?.announce("\(job.shownLabel), in the tab Services")
+        return nil
     }
 
     func stop() {
         actions.stop()
         for running in [reading, waiting] { running?.cancel() }
         (reading, waiting, watch, model, reader) = (nil, nil, nil, nil, nil)
-        (list.main, list.focusField, list.focusTable, list.onOption) = (nil, nil, nil, nil)
+        (list.main, list.focusField, list.focusTable, list.onOption, list.opening) = (nil, nil, nil, nil, nil)
+        (onAnswer, openProperties, onUnseen, wanted) = (nil, { _ in nil }, {}, nil)
         list.empty()
         (files, jobs, reveal, wasOn, wasChosen, isStarted, owed) = ([:], [:], { _ in }, false, false, false, 0)
     }
 
     /// The tab is chosen and its window can be seen.
-    private var isSeen: Bool { isStarted && model.map { $0.frame.isOnServices && !$0.isCovered } == true }
+    var isSeen: Bool { isStarted && model.map { $0.frame.isOnServices && !$0.isCovered } == true }
+    var isReading: Bool { reading != nil }
 
     /// The tab, the cover, the pause or the interval changed.
     func look() {
@@ -409,8 +462,9 @@ final class ProcessServicesLive: ObservableObject {
         waiting = nil
         if state == .paused { state = .late }
         reading = Task { [weak self] in
-            let answer = await reader.read(isFull: isFull)
+            let began = Date(), at = ContinuousClock.now, answer = await reader.read(isFull: isFull)
             if Task.isCancelled { return }
+            self?.onAnswer?(answer.reading, began, at)
             if let (made, past) = self?.begin(answer) {
                 let work = self?.actions.work.map { (id: $0.job.id, word: $0.action.now) }
                 let (rows, new) = await ProcessDetailWork.kernel { () -> (ServiceRows, PlainListMade) in
@@ -443,6 +497,9 @@ final class ProcessServicesLive: ObservableObject {
         if totals != rows.totals { totals = rows.totals }
         let now = isRefused ? State.refused : .given
         if state != now { state = now }
+        guard let job = wanted else { return }
+        wanted = nil
+        if let why = choose(job) { actions.tell(job.id, "\(job.shownLabel): \(why)") }
     }
 
     private func end() {

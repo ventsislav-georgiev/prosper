@@ -420,7 +420,7 @@ final class ProcessRightsPageTests: XCTestCase {
         XCTAssertTrue(list.rows.isEmpty, "closed: nothing is kept")
     }
 
-    /// A new window has room for the ten tabs; one whose size was kept has that.
+    /// A new window has room for the eleven tabs; one whose size was kept has that.
     func testTheFirstWidth() throws {
         _ = ThemeStore.shared
         let scale = ThemeRuntime.scale
@@ -433,7 +433,7 @@ final class ProcessRightsPageTests: XCTestCase {
                 if isKept { s.r.windows.rememberFrame = { window, _ in window.setContentSize(kept) } }
                 XCTAssertTrue(s.r.windows.open(s.r.row) == nil)
                 let width = try XCTUnwrap(s.r.windows.window(s.r.row.id)?.contentView?.frame.width)
-                XCTAssertEqual(width, isKept ? kept.width : 776 * size, accuracy: 1, "\(size), kept: \(isKept)")
+                XCTAssertEqual(width, isKept ? kept.width : 846 * size, accuracy: 1, "\(size), kept: \(isKept)")
                 s.r.done()
             }
         }
