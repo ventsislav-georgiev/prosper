@@ -300,7 +300,7 @@ final class ProcessDetailWindowTests: XCTestCase {
         XCTAssertTrue(window.title.hasPrefix("tool (7), Ended "), window.title)
         XCTAssertEqual(model.general.path, "/opt/example/tool")
         XCTAssertFalse(model.general.canOpenParent || model.general.canReveal || model.general.canAskArguments)
-        XCTAssertEqual(model.menu().items.map(\.title), ["End (it has ended)", "Force End (it has ended)"])
+        XCTAssertEqual(model.menu().items.map(\.title), ["End (it has ended)", "Force End (it has ended)", "Why Is It Stuck\u{2026}"])
         XCTAssertTrue(model.menu().items.allSatisfy { !$0.isEnabled })
         XCTAssertFalse(model.actions.selection.canEnd)
         XCTAssertEqual(r.fake.waits, 0, "nothing more is read")
@@ -546,7 +546,7 @@ final class ProcessDetailWindowTests: XCTestCase {
         XCTAssertEqual(model.general.parent, "launcher (1)")
         model.openParent()
         XCTAssertTrue(r.windows.window(launcher.id) != nil)
-        XCTAssertEqual(model.menu().items.map(\.title), ["End\u{2026}", "Force End\u{2026}"])
+        XCTAssertEqual(model.menu().items.map(\.title), ["End\u{2026}", "Force End\u{2026}", "Why Is It Stuck\u{2026}"])
         for pid in Int32(100)..<118 { XCTAssertTrue(r.windows.open(fakeProcess(pid)) == nil) }
         r.windows.window(launcher.id)?.close()
         XCTAssertTrue(r.windows.open(fakeProcess(118)) == nil)

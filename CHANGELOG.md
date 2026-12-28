@@ -110,6 +110,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: Force End during a Restart is final, and Restart waits until macOS has let the old app go.
   (#3156)
 - Process Inspector: the window of one program always says how many programs below it are not ended. (#3156)
+- Process Inspector: "Why Is It Stuck..." says in one sentence what a program waits for or is busy with. (#3103)
+- Process Inspector: the same window shows the stacks of all threads, to search, copy and save. (#3103)
 
 ## v2.213.0
 

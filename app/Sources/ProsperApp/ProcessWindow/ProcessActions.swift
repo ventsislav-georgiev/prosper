@@ -256,6 +256,8 @@ final class ProcessActions: ObservableObject {
 
     /// #3122: opens a program's own window, given its row and the last reading, or says why not.
     var properties: ((ProcessRow, [ProcessRow]) -> String?)?
+    /// #3103: opens the window Why Is It Stuck, or says why not.
+    var stuck: ((ProcessRow) -> String?)?
     /// The table sets both: the keys go back to it, and it selects a row.
     var giveKeys: (() -> Void)?, pick: ((ProcessIdentity) -> Void)?
     var announce: (String) -> Void = { _ in }

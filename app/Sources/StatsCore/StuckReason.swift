@@ -79,7 +79,8 @@ public struct StuckExplanation: Sendable, Equatable {
 
     /// `state` is the one of the process table: a paused program looks like any other in a report.
     public init(_ report: SampleReport, state: ProcessState = .unknown, locale: Locale = .current) {
-        let found = report.threads.map { Thread($0, of: report) }
+        let owner = report.owner
+        let found = report.threads.map { Thread($0, of: owner) }
         threads = found
         let main = report.threads.firstIndex(where: \.isMain)
         place = main.flatMap { thread in found[thread].place.map { report.threads[thread].calls[$0] } }
@@ -138,18 +139,25 @@ public struct StuckExplanation: Sendable, Equatable {
 // MARK: From calls to a reason
 
 extension StuckExplanation.Thread {
-    init(_ thread: SampleReport.Thread, of report: SampleReport) {
+    init(_ thread: SampleReport.Thread, of report: SampleReport.Owner) {
         let calls = thread.calls, own = thread.ownSamples
         // What the callers make of a wait. Handed down from each call to those below it: a caller stands before them.
         var callers: [StuckCaller] = [], samples: [StuckReason: Int] = [:]
         callers.reserveCapacity(calls.count)
+        // #3103: and the waiting function that a call stands in, or is.
+        var blocks: [StuckReason?] = []
+        blocks.reserveCapacity(calls.count)
         // Of each reason, the call with most samples.
         var heaviest: [StuckReason: Int] = [:]
         for (place, call) in calls.enumerated() {
             let caller = call.caller.map { callers[$0] } ?? .macOS
-            callers.append(StuckCaller(call, under: caller, isOwn: report.isOwn(call)))
+            let isOwn = report.isOwn(call), block = call.caller.flatMap { blocks[$0] }
+            callers.append(StuckCaller(call, under: caller, isOwn: isOwn))
+            blocks.append((isOwn ? nil : StuckReason.blocking(call.function)) ?? block)
             guard own[place] > 0 else { continue }
-            let reason = StuckReason(call, under: caller)
+            var reason = StuckReason(call, under: caller)
+            // A run loop inside a waiting function is no idle one.
+            if reason == .idle, let block { reason = block }
             samples[reason, default: 0] += own[place]
             if let best = heaviest[reason], own[best] >= own[place] { continue }
             heaviest[reason] = place
@@ -215,6 +223,14 @@ extension StuckReason {
         default: self = Self.names[name] ?? .unknown
         }
     }
+
+    /// #3103: functions that run a run loop until what they wait for has come. Not known here: it looks idle.
+    static func blocking(_ function: String) -> StuckReason? { blocking.first { function.hasSuffix($0.end) }?.reason }
+    private static let blocking: [(end: String, reason: StuckReason)] = [
+        ("Task waitUntilExit]", .programEnd),                                           // NSTask, NSConcreteTask
+        (" sendSynchronousRequest:returningResponse:error:]", .connection),             // NSURLConnection
+        ("CFMessagePortSendRequest", .answer),
+    ]
 
     /// __read_nocancel, read$NOCANCEL and read are one.
     static func plain(_ function: String) -> String {

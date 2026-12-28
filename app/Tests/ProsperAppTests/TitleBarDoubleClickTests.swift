@@ -72,6 +72,12 @@ final class TitleBarDoubleClickTests: XCTestCase {
         let row = fakeProcess(1)
         XCTAssertTrue(r.windows.open(row, [row]) == nil)
         try check(r.windows.window(row.id), "one program's window")
+        r.windows.stuck.present = { _ in }
+        r.windows.stuck.rememberFrame = { _, _ in }
+        r.windows.stuck.keepFrame = { _ in }
+        r.windows.stuck.sampler = ProcessStuckSampler(look: { _ in .ended })
+        XCTAssertTrue(r.windows.stuck.open(row) == nil)
+        try check(r.windows.stuck.window(row.id), "Why Is It Stuck")
     }
 
     func testSettingsMarketplaceAndChat() throws {

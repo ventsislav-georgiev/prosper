@@ -73,30 +73,36 @@ package enum ProcessRun {
     }
 
     /// Runs `argv` and returns how it ended. Cancelling the calling task (the request was dropped) kills the group.
+    /// #3103: `longest` and `isCounted` are for a caller inside Prosper with a limit of its own for how many run at once:
+    /// nothing that an extension starts is refused because of it.
     package static func run(argv: [String], cwd: URL?, timeout: TimeInterval = defaultTimeout,
-                            maxBytes cap: Int = maxBytes) async -> Result {
+                            maxBytes cap: Int = maxBytes, longest: TimeInterval = maxTimeout, isCounted: Bool = true) async -> Result {
         if let why = refusal(argv: argv, cwd: cwd) { return refused(why) }
         guard let cwd else { return refused("the extension has no directory") }
-        let taken = running.withLock { n -> Bool in
+        let taken = !isCounted || running.withLock { n -> Bool in
             guard n < maxConcurrent else { return false }
             n += 1
             return true
         }
         guard taken else { return refused("\(maxConcurrent) processes are already running") }
         let job = Job()
-        let limit = min(max(timeout.isFinite ? timeout : defaultTimeout, 0), maxTimeout)
+        let limit = ProcessRun.limit(timeout, longest: longest)
         let cap = min(max(cap, 0), maxBytes)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
                     let r = job.execute(argv: argv, cwd: cwd, timeout: limit, cap: cap)
-                    running.withLock { $0 -= 1 }
+                    if isCounted { running.withLock { $0 -= 1 } }
                     continuation.resume(returning: r)   // the one resume site
                 }
             }
         } onCancel: {
             job.kill()
         }
+    }
+
+    package static func limit(_ timeout: TimeInterval, longest: TimeInterval = maxTimeout) -> TimeInterval {
+        min(max(timeout.isFinite ? timeout : defaultTimeout, 0), longest)
     }
 
     private final class Job: @unchecked Sendable {

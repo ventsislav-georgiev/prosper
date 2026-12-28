@@ -313,7 +313,15 @@ final class PlainList: ObservableObject {
     @Published var filter = "" { didSet { if filter != oldValue { arrange() } } }
     private(set) var rows: [PlainListRow] = []
     /// By identity, also those the filter hides now.
-    var selection: Set<String> = []
+    var selection: Set<String> = [] { didSet { if selection != oldValue { onSelect?() } } }
+    /// #3103: another list follows the selected row.
+    var onSelect: (() -> Void)?
+    /// #3103: a row that the page selects, not the person: the table goes to it when it is drawn next.
+    fileprivate(set) var sought: String?
+    func select(_ id: String) {
+        objectWillChange.send()
+        (selection, sought) = ([id], id)
+    }
     /// #3151: where the table was when its tab was left.
     var place: ProcessListPlace<String>?
     var focusField: (() -> Void)?, focusTable: (() -> Void)?
@@ -546,6 +554,8 @@ struct PlainListView: View {
     var refresh: PlainListRefresh?
     /// #3148: the list alone, where the window has the search and the status.
     var isBare = false
+    /// #3103: the bar is as high as one with buttons, for a list beside such a list.
+    var isLevel = false
     @State private var place = ProcessMenuPlace()
 
     var body: some View {
@@ -565,7 +575,10 @@ struct PlainListView: View {
                     }
                     .help(refresh.hint)
                 }
-                field
+                ZStack {
+                    if isLevel { ProcessButton(title: "Options") {}.hidden().frame(width: 0) }
+                    field
+                }
                 if let count = list.count {
                     Text(count).monospacedDigit().font(Neon.font(11)).foregroundStyle(Neon.textPrimary).fixedSize()
                         .accessibilityLabel("\(count) fit the filter")
@@ -765,6 +778,10 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             if list.selection.contains(shown[place].id) { chosen.insert(place); left -= 1 }
         }
         if chosen != table.selectedRowIndexes { table.selectRowIndexes(chosen, byExtendingSelection: false) }
+        if let sought = list.sought, !shown.isEmpty {
+            list.sought = nil
+            if let row = shown.firstIndex(where: { $0.id == sought }) { table.scrollRowToVisible(row) }
+        }
         keepPlace()
     }
 

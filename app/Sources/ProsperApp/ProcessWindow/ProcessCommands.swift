@@ -6,6 +6,8 @@ enum ProcessCommand: Hashable {
     case settings, close
     case columns, colours, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
     case options, end, forceEnd, details, pause
+    /// #3103
+    case stuck
     /// #3100: at this page; nil: where it was left.
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
@@ -18,7 +20,7 @@ enum ProcessCommand: Hashable {
     /// #3148: these are about the programs, columns, colours, rules and search of the tab Processes.
     private var isOfProcesses: Bool {
         switch self {
-        case .columns, .colours, .mode, .hide, .collapse, .expand, .scrollToNew, .end, .forceEnd, .details: true
+        case .columns, .colours, .mode, .hide, .collapse, .expand, .scrollToNew, .end, .forceEnd, .details, .stuck: true
         default: false
         }
     }
@@ -56,6 +58,9 @@ enum ProcessCommand: Hashable {
         case .close: return Look(title: "Close Window", tip: "Close this window", key: "w")
         case .systemInfo:
             return Look(title: "System Information", tip: "Graphs of the processor, the memory and the disks (\u{2318}I)", symbol: "chart.xyaxis.line", key: "i")
+        case .stuck:
+            let isOne = selection.count == 1 && actions.stuck != nil
+            return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", isEnabled: isOne)
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
         case .refresh:
@@ -105,6 +110,7 @@ enum ProcessCommand: Hashable {
         case .settings, .options: frame.openSettings()
         case .close: frame.close()
         case .systemInfo(let page): frame.openSystem(page)
+        case .stuck: actions.openStuck(actions.selected)
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
         case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else { model.refreshNow() }
@@ -166,7 +172,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.systemInfo(nil)), .line,
+            .command(.systemInfo(nil)), .command(.stuck), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,

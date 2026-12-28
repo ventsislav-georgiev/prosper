@@ -89,7 +89,7 @@ struct ProcessThreadRows: Equatable, Sendable {
     let rows: [PlainListRow], state: ProcessThreadsState
 
     init(_ reading: ProcessThreadReading, _ rates: ProcessThreadRates, isColoured: Bool) {
-        rows = reading.threads.map { thread in
+        rows = reading.threads.map { thread -> PlainListRow in
             let share = rates.shares[thread.id]
             let cells = ProcessThreadColumn.allCases.map { $0.cell(thread, share: share) }
             func spoken(_ column: ProcessThreadColumn) -> String {
@@ -97,9 +97,11 @@ struct ProcessThreadRows: Equatable, Sendable {
                 return cell.order == .unknown ? "not known" : cell.text
             }
             let name = ProcessText.shown(thread.name)
-            return PlainListRow(id: String(thread.id), cells: cells,
+            var row = PlainListRow(id: String(thread.id), cells: cells,
                                 spoken: "\(name.isEmpty ? "Thread \(thread.id)" : name), \(spoken(.state)), CPU \(spoken(.cpu))",
                                 kind: isColoured && thread.state == .stopped ? .suspended : nil)
+            row.canOpen = true          // #3103: its stack
+            return row
         }
         state = ProcessThreadsState(reading)
     }

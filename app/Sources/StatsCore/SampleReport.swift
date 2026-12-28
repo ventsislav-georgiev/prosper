@@ -91,12 +91,17 @@ public struct SampleReport: Sendable, Equatable {
     // MARK: Whose code
 
     /// The program's own file or one it brought along; not macOS's.
-    public func isOwn(_ call: Call) -> Bool {
-        guard let library = call.library else { return false }
-        if library == executable { return true }
-        return call.addresses.first.flatMap(image(at:)).map { !$0.isOfMacOS } ?? false
+    public func isOwn(_ call: Call) -> Bool { owner.isOwn(call) }
+    /// #3103: for many calls: the name of the program is worked out once.
+    public var owner: Owner { Owner(report: self, executable: path.flatMap { $0.split(separator: "/").last.map(String.init) } ?? name) }
+    public struct Owner: Sendable {
+        let report: SampleReport, executable: String?
+        public func isOwn(_ call: Call) -> Bool {
+            guard let library = call.library else { return false }
+            if library == executable { return true }
+            return call.addresses.first.flatMap(report.image(at:)).map { !$0.isOfMacOS } ?? false
+        }
     }
-    var executable: String? { path.flatMap { $0.split(separator: "/").last.map(String.init) } ?? name }
 
     func image(at address: UInt64) -> Image? {
         var low = 0, high = images.count

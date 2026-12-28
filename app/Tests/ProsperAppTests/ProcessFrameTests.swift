@@ -105,7 +105,7 @@ final class ProcessFrameTests: XCTestCase {
         XCTAssertEqual(s.menus.count, 2)
         let system = s.menus.first, view = s.menus.last
         XCTAssertEqual(system?.items.map(\.title), ["Settings\u{2026}", "", "Close Window"])
-        XCTAssertEqual(view?.items.map(\.title), ["System Information", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
+        XCTAssertEqual(view?.items.map(\.title), ["System Information", "Why Is It Stuck\u{2026}", "", "Columns\u{2026}", "Row Colours\u{2026}", "Search Options", "",
                                                   "Hide Other Users' Processes", "Hide Apple's System Processes", "Collapse All", "Expand All", "Scroll to New Processes", "", "Refresh Now", "Refresh Interval",
                                                   "Refresh Automatically", "", "Show Toolbar", "Toolbar Graphs", "Show Status Bar", "Status Bar Fields", "Keep on Top"])
         XCTAssertEqual(item("Refresh Interval", view)?.submenu?.items.filter { $0.state == .on }.map(\.title), ["Every 2 seconds"])

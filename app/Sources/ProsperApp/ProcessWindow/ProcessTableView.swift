@@ -533,11 +533,13 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
                 item.isEnabled = refusal == nil
                 menu.addItem(item)
             }
+            if let item = actions.stuckItem(ids, isEnded: isEnded) { menu.addItem(item) }
             return menu
         }
         let properties = ProcessMenuItem(title: "Properties\u{2026}") { [weak actions] in actions?.openProperties(ids) }
         properties.isEnabled = ids.count == 1
         menu.addItem(properties)
+        if let item = actions.stuckItem(ids) { menu.addItem(item) }
         menu.addItem(.separator())
         for (action, tree) in rowActions {
             let title = action.verb + (tree ? " Tree" : ""), why = actions.obstacle(action, tree: tree, ids)

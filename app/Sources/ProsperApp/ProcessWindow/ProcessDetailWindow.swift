@@ -724,7 +724,14 @@ final class ProcessDetailWindows {
         var observers: [NSObjectProtocol] = []
     }
 
-    var extLive = false { didSet { if !extLive { closeAll() } } }
+    var extLive = false {
+        didSet {
+            stuck.extLive = extLive
+            if !extLive { closeAll() }
+        }
+    }
+    /// #3103: the windows Why Is It Stuck. They stay when the window of their program closes.
+    let stuck = ProcessStuckWindows()
     private var entries: [ProcessIdentity: Entry] = [:]
     private weak var newest: NSWindow?
 
@@ -776,6 +783,7 @@ final class ProcessDetailWindows {
         let id = row.id, model = makeModel(row, reading), window = Self.build(model)
         history.hold(id)
         model.actions.properties = { [weak self] in self?.open($0, $1) }
+        stuck.serve(model)
         model.startMainGPU = { [weak self] in self?.startMainGPU() }
         model.onTitle = { [weak window] in window?.title = $0 }
         rememberFrame(window, newest)
@@ -844,7 +852,7 @@ final class ProcessDetailWindows {
 }
 
 /// Command-W and Escape close it, also from a selected text; Control-Tab turns the page. A question takes Escape itself.
-final class ProcessDetailNSWindow: MinimumKeepingWindow {
+class ProcessDetailNSWindow: MinimumKeepingWindow {
     var onTurn: ((_ steps: Int) -> Void)?
     /// #3131: Command-R reads now, as in the main window.
     var onRefresh: (() -> Void)?

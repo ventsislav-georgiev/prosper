@@ -112,6 +112,7 @@ final class ProcessInspectorWindow {
         model.alsoReads = { [weak self] in self?.details.showsGPU == true ? .gpu : [] }
         model.frame.system = { [weak self] in self?.reading() }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
+        model.actions.stuck = { [weak self] in self?.details.stuck.open($0) }
         let win = Self.build(model)
         rememberFrame(win)
         win.clampToContentMinSize()

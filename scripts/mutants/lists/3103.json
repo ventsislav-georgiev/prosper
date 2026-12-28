@@ -1,0 +1,70 @@
+{
+ "entry": 3103,
+ "filter": "ProcessStuckSampleTests|ProcessStuckWindowTests|StuckReasonTests",
+ "mutants": [
+  {
+   "name": "a-run-loop-inside-a-waiting-function-is-idle",
+   "file": "app/Sources/StatsCore/StuckReason.swift",
+   "old": "if reason == .idle, let block { reason = block }",
+   "new": "",
+   "filter": "StuckReasonTests/testARunLoopInsideAWaitingFunctionIsNotIdle",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-with-its-pid-is-taken-for-it",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckSample.swift",
+   "old": "case .there(let row, _) where row.id == id && row.state != .zombie: after = row.state ?? .unknown",
+   "new": "case .there(let row, _) where row.state != .zombie: after = row.state ?? .unknown",
+   "filter": "ProcessStuckSampleTests/testItIsGoneBeforeDuringOrAfterAndItsPidGivenAgain",
+   "expect": "killed"
+  },
+  {
+   "name": "paused-at-the-end-is-paused",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckSample.swift",
+   "old": "let state = before == .stopped && after != .stopped ? after : before == after ? after : .unknown",
+   "new": "let state = before == .stopped && after != .stopped ? after : after",
+   "filter": "ProcessStuckSampleTests/testPausedOnlyWhenItWasAllTheTime",
+   "expect": "killed"
+  },
+  {
+   "name": "the-advice-to-use-root-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckSample.swift",
+   "old": "if let root = line.range(of: \"sudo\", options: .caseInsensitive) {",
+   "new": "if let root = line.range(of: \"sudo\", options: .caseInsensitive), line.isEmpty {",
+   "filter": "ProcessStuckSampleTests/testLateRefusedAndUnreadable",
+   "expect": "killed"
+  },
+  {
+   "name": "function-names-are-not-cleaned",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckSample.swift",
+   "old": "report.threads[thread].calls[call].function = ProcessText.shown(old.function)",
+   "new": "report.threads[thread].calls[call].function = old.function",
+   "filter": "ProcessStuckSampleTests/testNamesAreCleanedAndTwoThreadsWithOneNumberAreTwo",
+   "expect": "killed"
+  },
+  {
+   "name": "the-chosen-thread-is-forgotten",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckWindow.swift",
+   "old": "if let key = asked ?? before, new.place(of: key) != nil {",
+   "new": "if let key = asked, new.place(of: key) != nil {",
+   "filter": "ProcessStuckWindowTests/testTheChosenThreadStaysAndTheLastResultStaysReadable",
+   "expect": "killed"
+  },
+  {
+   "name": "the-page-threads-names-no-thread",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckWindow.swift",
+   "old": "let why = open(model.state.row, thread: number)",
+   "new": "let why = open(model.state.row, thread: number > 0 ? nil : number)",
+   "filter": "ProcessStuckWindowTests/testEveryWayIn",
+   "expect": "killed"
+  },
+  {
+   "name": "a-closed-window-keeps-its-place-in-the-line",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessStuckWindow.swift",
+   "old": "if let self, !isStopped { begin(token) } else { line.leave(token) }",
+   "new": "if let self, !isStopped { begin(token) }",
+   "filter": "ProcessStuckWindowTests/testAWindowClosedWhileItWaits",
+   "expect": "killed"
+  }
+ ]
+}

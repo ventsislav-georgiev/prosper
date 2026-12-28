@@ -308,6 +308,42 @@ final class StuckReasonTests: XCTestCase {
         }
     }
 
+    /// #3103: the stack of a real program whose main thread waits for a child.
+    func testARunLoopInsideAWaitingFunctionIsNotIdle() throws {
+        let kernel = "libsystem_kernel.dylib", core = "CoreFoundation"
+        let loop = [("_CFRunLoopRunSpecificWithOptions", core), ("__CFRunLoopRun", core), ("__CFRunLoopServiceMachPort", core), ("mach_msg", kernel), ("mach_msg2_trap", kernel)]
+        func found(_ steps: [(String, String)]) throws -> StuckExplanation {
+            let graph: String = Reports.stack(steps.map { ($0.0, $0.1) }).replacingOccurrences(of: "Thread_1\n", with: "Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)\n")
+            return StuckExplanation(try XCTUnwrap(SampleReport.read(Reports.whole(graph))))
+        }
+        let child = try found([("main", "api"), ("-[NSConcreteTask waitUntilExit]", "Foundation")] + loop)
+        XCTAssertEqual(child.sentence, "It waits for another program to end.")
+        XCTAssertEqual(child.place?.function, "main")
+        XCTAssertEqual(try found([("main", "api"), ("+[NSURLConnection sendSynchronousRequest:returningResponse:error:]", "CFNetwork")] + loop).threads.first?.reason, .connection)
+        XCTAssertEqual(try found([("main", "api"), ("CFMessagePortSendRequest", core)] + loop).threads.first?.reason, .answer)
+        XCTAssertTrue(try found([("main", "api"), ("-[NSApplication run]", "AppKit")] + loop).sentence.hasPrefix("It is not stuck"))
+        XCTAssertTrue(try found([("main", "api"), ("-[MyTask waitUntilExit]", "api")] + loop).sentence.hasPrefix("It is not stuck"), "a function of its own only has the name")
+        XCTAssertEqual(try found([("main", "api"), ("-[NSConcreteTask waitUntilExit]", "Foundation"), ("__CFRunLoopRun", core), ("work", "api"), ("fsync", kernel)]).threads.first?.reason, .disk,
+                       "what it does meanwhile is what it does")
+    }
+
+    /// #3103: the name of the program was split off its path again for each call.
+    func testALongPathCostsNothingForEachCall() {
+        func time(_ path: String) -> Double {
+            var calls = [SampleReport.Call(function: "main", library: "api", samples: 1, depth: 0)]
+            for _ in 0..<40_000 { calls.append(SampleReport.Call(function: "work", library: "api", samples: 1, depth: 1, caller: 0)) }
+            let report = SampleReport(path: path, threads: [SampleReport.Thread(number: 1, samples: 40_000, isMain: true, calls: calls)])
+            return (0..<3).map { _ in
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                XCTAssertEqual(StuckExplanation(report).threads.first?.reason, .busy)
+                return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+            }.min() ?? 0
+        }
+        let short = time("/api"), long = time("/" + String(repeating: "a/", count: 480) + "api")
+        print("#3103: 40,000 calls explained in \(short) s, with a path of 964 bytes in \(long) s")
+        XCTAssertLessThan(long, short * 1.5 + 0.05)
+    }
+
     private func report(_ main: [(String, Int)], others: [String] = []) -> SampleReport {
         func thread(_ number: UInt64, _ ends: [(String, Int)]) -> SampleReport.Thread {
             let all = ends.reduce(0) { $0 + $1.1 }
