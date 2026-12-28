@@ -8,19 +8,20 @@ struct ProcessApps {
     var isApp: (pid_t) -> Bool = { _ in false }
     /// The .app a running app was opened from.
     var bundle: (pid_t) -> URL? = { _ in nil }
-    var isInFront: (pid_t) -> Bool = { _ in false }
+    /// #3156: macOS still has it in its list of running apps, for a moment also after it has ended.
+    var isListed: (pid_t) -> Bool = { _ in false }
     var exists: (URL) -> Bool = { _ in false }
     /// nil: it was opened, else why not.
-    var open: @MainActor (_ bundle: URL, _ inFront: Bool) async -> String? = { _, _ in "no apps here" }
+    var open: @MainActor (_ bundle: URL) async -> String? = { _ in "no apps here" }
 
     static var live: ProcessApps {
         ProcessApps(isApp: { app($0) != nil },
                     bundle: { app($0)?.bundleURL.flatMap { $0.pathExtension == "app" ? $0 : nil } },
-                    isInFront: { app($0)?.isActive ?? false },
+                    isListed: { pid in NSWorkspace.shared.runningApplications.contains { $0.processIdentifier == pid } },
                     exists: { FileManager.default.fileExists(atPath: $0.path) },
-                    open: { bundle, inFront in
+                    open: { bundle in
             let how = NSWorkspace.OpenConfiguration()
-            how.activates = inFront
+            how.activates = false            // the person is in this window
             how.addsToRecentItems = false
             return await withCheckedContinuation { done in
                 NSWorkspace.shared.openApplication(at: bundle, configuration: how) { @Sendable _, error in
@@ -57,6 +58,8 @@ extension EndNote {
 extension ProcessActions {
     /// How often a restarted app is looked at, and how many times: 60 seconds.
     static let restartStep = Duration.milliseconds(500), restartLooks = 120
+    /// #3156: how long macOS may still list it after it has ended: 5 seconds. Then it is opened all the same.
+    static let listedStep = Duration.milliseconds(100), listedLooks = 50
     static let noFile = "its file is no longer there"
 
     // MARK: restart
@@ -76,7 +79,7 @@ extension ProcessActions {
         guard isThere(target) else { return say([.refused(target, "it has ended")], .restart) }
         guard let bundle = apps.bundle(pid) else { return say([.refused(target, "only an app can be opened again")], .restart) }
         guard apps.exists(bundle) else { return say([.refused(target, Self.noFile)], .restart) }
-        let inFront = apps.isInFront(pid)
+        Self.forced.remove(target.id)
         if let why = signals.quit(pid, target.id.startedMicroseconds ?? 0) {
             return say([why == KillProcessSupport.quitNotTaken ? .notTaken(target) : .refused(target, why)], .restart)
         }
@@ -89,24 +92,35 @@ extension ProcessActions {
                 do { try await pause(Self.restartStep) } catch { return }
                 if Task.isCancelled { return }          // the window closed: nothing is opened
                 guard let self else { return }
-                if !self.isThere(target) { return await self.openAgain(target, bundle, inFront, round) }
+                if !self.isThere(target) { return await self.openAgain(target, bundle, round) }
             }
             self?.finish(target, round, .init(id: target.id, text: "\(target.label) is still running 60 seconds after Restart, so it was not opened "
                                               + "again. It may be asking you something.", isRunning: true))
         }
     }
 
-    private func openAgain(_ target: EndTarget, _ bundle: URL, _ inFront: Bool, _ round: Int) async {
+    private func openAgain(_ target: EndTarget, _ bundle: URL, _ round: Int) async {
+        // #3156: opened while macOS lists the old one, nothing may open.
+        for _ in 0..<Self.listedLooks {
+            guard signals.apps.isListed(target.id.pid) else { break }
+            do { try await pause(Self.listedStep) } catch { return }
+            if Task.isCancelled { return }
+        }
+        if Self.forced.contains(target.id) { return over(target, round) }
         guard signals.apps.exists(bundle) else { return finish(target, round, .notBack(target, Self.noFile)) }
-        let why = await signals.apps.open(bundle, inFront)
+        let why = await signals.apps.open(bundle)
         if isStopped { return }
         finish(target, round, why.map { .notBack(target, ProcessText.shown($0)) })
     }
 
-    private func finish(_ target: EndTarget, _ round: Int, _ line: EndNote?) {
+    private func over(_ target: EndTarget, _ round: Int) {
         waits[round] = nil
         restarting.remove(target.id)
         if newest[target.id] == round { newest[target.id] = nil }
+    }
+
+    private func finish(_ target: EndTarget, _ round: Int, _ line: EndNote?) {
+        over(target, round)
         if line == nil { notes.removeAll { $0.id == target.id } }
         say([line].compactMap { $0 }, .restart, first: line == nil ? "\(target.name) was opened again" : nil)
         onWaited?()

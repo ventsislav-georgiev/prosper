@@ -35,14 +35,6 @@
    "expect": "killed"
   },
   {
-   "name": "always-opened-in-front",
-   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
-   "old": "let why = await signals.apps.open(bundle, inFront)",
-   "new": "let why = await signals.apps.open(bundle, true)",
-   "filter": "ProcessAppActionsTests/testAnAppIsOpenedAgainAsSoonAsItEnded",
-   "expect": "killed"
-  },
-  {
    "name": "background-that-did-not-take-is-not-said",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
    "old": "} else if signals.isInBackground(row.id.pid) == !on {",

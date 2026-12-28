@@ -17,7 +17,7 @@ final class FakeSignals {
     var listed: [ProcessRow]?, isHeld = false
     private(set) var lists = 0
     /// #3136: made-up apps by pid; some do not take the request to quit. `bundles` stay when a program ends.
-    var bundles: [pid_t: URL] = [:], refusesQuit: Set<pid_t> = [], inFront: Set<pid_t> = [], missing: Set<URL> = []
+    var bundles: [pid_t: URL] = [:], refusesQuit: Set<pid_t> = [], stillListed: Set<pid_t> = [], missing: Set<URL> = []
     /// What was opened; held, the opening does not end.
     private(set) var opened: [String] = []
     var openError: String?, isOpenHeld = false
@@ -31,8 +31,8 @@ final class FakeSignals {
         starts[row.id.pid] = row.id.startedMicroseconds
         nices[row.id.pid] = row.nice
     }
-    private func open(_ bundle: URL, _ inFront: Bool) async -> String? {
-        opened.append(bundle.lastPathComponent + (inFront ? " in front" : ""))
+    private func open(_ bundle: URL) async -> String? {
+        opened.append(bundle.lastPathComponent)
         while isOpenHeld { try? await Task.sleep(for: .milliseconds(2)) }
         return openError
     }
@@ -93,8 +93,8 @@ final class FakeSignals {
                                                  })
             },
             apps: ProcessApps(isApp: { self.names[$0] != nil && self.bundles[$0] != nil }, bundle: { self.names[$0] == nil ? nil : self.bundles[$0] },
-                              isInFront: { self.inFront.contains($0) }, exists: { !self.missing.contains($0) },
-                              open: { await self.open($0, $1) }))
+                              isListed: { self.stillListed.contains($0) }, exists: { !self.missing.contains($0) },
+                              open: { await self.open($0) }))
     }
 }
 

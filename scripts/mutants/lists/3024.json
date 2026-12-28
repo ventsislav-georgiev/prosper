@@ -37,8 +37,8 @@
   {
    "name": "a-refused-one-counts-as-ended",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "        say(refused, action)\n        guard !sent.isEmpty",
-   "new": "        guard !sent.isEmpty",
+   "old": "        say(refused + asked.targets.flatMap",
+   "new": "        say(asked.targets.flatMap",
    "filter": "ProcessEndTests/testARefusedProgramIsNamedAndNeverCountedAsEnded",
    "expect": "killed"
   },

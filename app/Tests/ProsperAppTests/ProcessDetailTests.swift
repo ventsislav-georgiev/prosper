@@ -173,7 +173,7 @@ final class ProcessDetailWindowTests: XCTestCase {
             windows.makeModel = { [unowned self] row, reading in
                 let fake = fake
                 return ProcessDetailModel(row: row, reading: reading, source: fake.source, icon: { _, _ in nil },
-                                          signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil }),
+                                          signals: ProcessSignals(refusal: { _ in nil }, kill: { _, _, _ in XCTFail("a signal"); return "a test" }, start: { _ in nil }, list: { nil }),
                                           isFed: { [weak self] in self?.windows.isFed() ?? false }, now: { [weak self] in self?.clock ?? .distantPast },
                                           pause: { _ in try await fake.wait() }, ending: { _ in try await Task.sleep(for: .seconds(3_600)) })
             }

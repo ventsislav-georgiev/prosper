@@ -151,6 +151,10 @@ struct EndNote: Equatable, Identifiable {
                            + (asApp ? ". It may be asking you something." : ""),
                        isRunning: true, offersForce: action == .end)
     }
+    /// #3156: a helper of an app that was asked to quit and is still there.
+    static func stays(_ target: EndTarget, with app: EndTarget) -> EndNote {
+        EndNote(id: target.id, text: "\(target.label) was left alone: \(app.label) is still running", isRunning: true, offersForce: true)
+    }
     /// Programs below the asked ones that nobody was asked about. Its id is the first one's: that one has no other line.
     static func started(_ new: [EndTarget], _ action: ProcessAction) -> EndNote? {
         guard let first = new.first else { return nil }
@@ -268,6 +272,10 @@ final class ProcessActions: ObservableObject {
     var newest: [ProcessIdentity: Int] = [:]
     /// #3136: apps that were asked to quit and are opened again when they have ended.
     var restarting: Set<ProcessIdentity> = []
+    /// #3156: ended by Force End, in this window or in another one: a Restart that waits for one of them is over.
+    static var forced: Set<ProcessIdentity> = []
+    /// #3156: this window has not every program in its last reading, so a question takes a reading of its own.
+    var readsBelow = false
     /// #3093: programs a line names that the last reading may not have yet.
     private var started: [ProcessIdentity: ProcessRow] = [:]
     var round = 0
@@ -400,7 +408,11 @@ final class ProcessActions: ObservableObject {
                 targets.append(target)
             }
         }
-        guard !targets.isEmpty else { return say(refused, action) }     // by a key; the entry and the buttons are dimmed
+        if targets.isEmpty {                    // by a key; the entry and the buttons are dimmed
+            // #3156: it has ended for a Restart, and the person does not want it back.
+            if action == .forceEnd { Self.forced.formUnion(rows.filter { KillProcessSupport.goneReasons.contains(refusal(action, $0) ?? "") }.map(\.id)) }
+            return say(refused, action)
+        }
         if action == .resume {
             if tree { targets.reverse() }       // a parent goes on after its children
             return begin(EndQuestion(action: action, targets: targets, refused: stay, root: root), refused)
@@ -417,6 +429,23 @@ final class ProcessActions: ObservableObject {
         if action == .end { new.apps = targets.filter { isAskedAsApp($0, root) }.count }
         question = new
         announce(new.spoken)
+        if readsBelow, !tree, action != .restart { readBelow(new, wanted) }
+    }
+
+    /// #3156: the question is on screen meanwhile. If this reading fails, or the question has gone, nothing is changed.
+    private func readBelow(_ asked: EndQuestion, _ wanted: Set<ProcessIdentity>) {
+        round += 1
+        let round = round, list = signals.list
+        waits[round] = Task { [weak self] in
+            let all = await list()
+            guard let self, !Task.isCancelled else { return }
+            waits[round] = nil
+            guard let all, question == asked else { return }
+            let below = FlatTree.hidden(below: Set(asked.targets.map(\.id)), in: all, without: wanted)
+            guard below != asked.below else { return }
+            question?.below = below
+            if let hidden = question?.hidden { announce(hidden) }
+        }
     }
 
     /// The button of a line. Without anything left to ask about, the line goes.
@@ -463,12 +492,24 @@ final class ProcessActions: ObservableObject {
         send(asked, round, [line].compactMap { $0 })
     }
 
+    /// #3156: an app is asked first; what belongs to it waits for its answer.
     private func send(_ asked: EndQuestion, _ round: Int, _ lines: [EndNote]) {
+        let above = appsAbove(asked)
+        let refused = lines + deliver(asked, asked.targets.filter { above[$0.id] == nil }, round)
+        say(refused + asked.targets.flatMap { app in
+            hold(asked.targets.filter { above[$0.id] == app.id }, for: app, asked, isAsked: newest[app.id] == round)
+        }, asked.action)
+    }
+
+    /// The answer: a line for each that was refused.
+    private func deliver(_ asked: EndQuestion, _ targets: [EndTarget], _ round: Int) -> [EndNote] {
         let action = asked.action, pause = pause
-        var sent: [EndTarget] = [], refused = lines, apps: Set<ProcessIdentity> = []
-        for target in asked.targets {
+        var sent: [EndTarget] = [], refused: [EndNote] = [], apps: Set<ProcessIdentity> = []
+        for target in targets {
             let asApp = action == .end && isAskedAsApp(target, asked.root)
-            if let why = asApp ? signals.quit(target.id.pid, target.id.startedMicroseconds ?? 0) : signal(action, target) {
+            let why = asApp ? signals.quit(target.id.pid, target.id.startedMicroseconds ?? 0) : signal(action, target)
+            if action == .forceEnd, why.map(KillProcessSupport.goneReasons.contains) ?? true { Self.forced.insert(target.id) }
+            if let why {
                 if asked.root != nil, KillProcessSupport.goneReasons.contains(why) { continue }     // with its parent, say
                 refused.append(why == KillProcessSupport.quitNotTaken ? .notTaken(target) : .refused(target, why))
             } else {
@@ -477,14 +518,72 @@ final class ProcessActions: ObservableObject {
                 newest[target.id] = round
             }
         }
-        say(refused, action)
-        guard !sent.isEmpty else { return }
+        guard !sent.isEmpty else { return refused }
         let time = action.ends ? Self.patience : Self.moment
         waits[round] = Task { [weak self, sent, apps] in
             do { try await pause(time) } catch { return }
             if Task.isCancelled { return }
             self?.look(at: sent, action, round, apps)
         }
+        return refused
+    }
+
+    /// #3156: which of the asked apps another one belongs to: it stands below it, or its file is in the app's bundle.
+    /// Of several, one inside the other, the outermost.
+    private func appsAbove(_ asked: EndQuestion) -> [ProcessIdentity: ProcessIdentity] {
+        guard asked.action == .end, asked.targets.count > 1 else { return [:] }
+        let files = Dictionary(known(asked.targets.map(\.id)).map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
+        let apps = asked.targets.filter { isAskedAsApp($0, asked.root) }.map { app in
+            (id: app.id, below: Set(FlatTree.branch(of: [app.id], in: reading).map(\.id)), folder: signals.apps.bundle(app.id.pid).map { $0.path + "/" })
+        }
+        func above(_ id: ProcessIdentity) -> ProcessIdentity? {
+            let others = apps.filter { $0.id != id }
+            if let app = others.first(where: { $0.below.contains(id) }) { return app.id }
+            guard let file = files[id] ?? nil else { return nil }
+            return others.first { $0.folder.map(file.hasPrefix) ?? false }?.id
+        }
+        var result: [ProcessIdentity: ProcessIdentity] = [:]
+        for target in asked.targets {
+            var top = target.id, seen: Set = [target.id]
+            while let next = above(top) {
+                top = next
+                if !seen.insert(next).inserted { break }        // each belongs to the other, as two copies of one app do
+            }
+            if top != target.id { result[target.id] = top }
+        }
+        return result
+    }
+
+    /// #3156: the helpers of an app get nothing while it is there. The answer: a line for each that is left alone now.
+    private func hold(_ helpers: [EndTarget], for app: EndTarget, _ asked: EndQuestion, isAsked: Bool) -> [EndNote] {
+        guard !helpers.isEmpty else { return [] }
+        if !isAsked, isThere(app) { return helpers.filter(isThere).map { .stays($0, with: app) } }
+        round += 1
+        let round = round, pause = pause
+        for helper in helpers { newest[helper.id] = round }     // a later action on one of them takes it out of this
+        waits[round] = Task { [weak self] in
+            for _ in 0..<Self.restartLooks {
+                guard let self, !Task.isCancelled else { return }
+                if !isThere(app) { break }
+                do { try await pause(Self.restartStep) } catch { return }
+            }
+            if Task.isCancelled { return }              // the window closed: nothing is sent
+            self?.release(helpers, of: app, asked, round)
+        }
+        return []
+    }
+
+    /// The app has gone, or it is still there after a minute. A helper that went with it is left out, also when its number
+    /// is another program's now.
+    private func release(_ helpers: [EndTarget], of app: EndTarget, _ asked: EndQuestion, _ round: Int) {
+        waits[round] = nil
+        let mine = helpers.filter { newest[$0.id] == round }
+        for helper in mine { newest[helper.id] = nil }
+        let left = mine.filter(isThere)
+        if isThere(app) { return say(left.map { .stays($0, with: app) }, asked.action) }
+        guard !left.isEmpty else { onWaited?(); return }
+        self.round += 1
+        send(EndQuestion(action: asked.action, targets: left, refused: []), self.round, [])
     }
 
     /// #3136: never with its tree. An app may ask about unsaved work and stay, and its helpers would have got the signal by then.

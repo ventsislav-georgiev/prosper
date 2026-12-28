@@ -136,7 +136,6 @@ final class ProcessAppActionsTests: XCTestCase {
     func testAnAppIsOpenedAgainAsSoonAsItEnded() async {
         for looks in [1, 6] {           // at once, and after 3 seconds
             let r = rig()
-            r.fake.inFront = looks == 6 ? [300] : []
             choose("Restart", r, ids(300))
             XCTAssertEqual(r.said, ["Restart Browser (300)? It is asked to quit and opened again. Unsaved work may be lost. Keep this window open until it is back."])
             XCTAssertEqual(r.actions.question?.verb, "Restart")
@@ -149,7 +148,7 @@ final class ProcessAppActionsTests: XCTestCase {
             r.fake.end(300)
             r.clock.go()
             await eventually("read again") { r.waited == 1 }
-            XCTAssertEqual(r.fake.opened, [looks == 6 ? "Browser.app in front" : "Browser.app"])
+            XCTAssertEqual(r.fake.opened, ["Browser.app"])
             XCTAssertEqual(r.clock.waits, Array(repeating: .milliseconds(500), count: looks))
             XCTAssertEqual(r.said.last, "Browser was opened again")
             XCTAssertEqual(r.notes, [])

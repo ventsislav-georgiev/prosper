@@ -219,6 +219,7 @@ final class ProcessDetailModel: ObservableObject {
         environmentReader.isLive = { [weak self] in self?.isLive ?? false }
         rightsReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .rights } ?? false }
         rightsReader.isLive = { [weak self] in self?.isLive ?? false }
+        actions.readsBelow = true           // #3156
         // #3160: only the program itself: a signal changes neither its memory map nor what is read once like it.
         actions.onWaited = { [weak self] in self?.run(isAsked: true) }
         actions.announce = { text in

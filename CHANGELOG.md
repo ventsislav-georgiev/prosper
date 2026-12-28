@@ -105,6 +105,10 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a program window reads the memory map again only when asked, in half the memory. (#3160)
 - Process Inspector: a stuck disk holds up no more than its own calls; data in your folders is not looked at. (#3160)
 - Process Inspector: reserved memory, graphs after a pause, toolbar leaders and more entitlements are right. (#3160)
+- Process Inspector: End on an app and its helpers together asks the app first; its helpers end only after it. (#3156)
+- Process Inspector: Force End during a Restart is final, and Restart waits until macOS has let the old app go.
+  (#3156)
+- Process Inspector: the window of one program always says how many programs below it are not ended. (#3156)
 
 ## v2.213.0
 

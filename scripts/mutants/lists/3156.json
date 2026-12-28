@@ -1,0 +1,62 @@
+{
+ "entry": 3156,
+ "filter": "ProcessEndRestartTests",
+ "mutants": [
+  {
+   "name": "helpers-end-while-the-app-is-asked",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "            if top != target.id { result[target.id] = top }",
+   "new": "",
+   "filter": "ProcessEndRestartTests/testTheAppIsAskedFirstAndItsHelpersEndAfterIt",
+   "expect": "killed"
+  },
+  {
+   "name": "a-helper-by-its-file-is-not-known",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "$0.folder.map(file.hasPrefix) ?? false",
+   "new": "$0.folder == file",
+   "filter": "ProcessEndRestartTests/testTheAppIsAskedFirstAndItsHelpersEndAfterIt",
+   "expect": "killed"
+  },
+  {
+   "name": "helpers-end-although-the-app-stays",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "        if isThere(app) { return say(left.map { .stays($0, with: app) }, asked.action) }\n",
+   "new": "",
+   "filter": "ProcessEndRestartTests/testTheAppStaysAndSoDoItsHelpers",
+   "expect": "killed"
+  },
+  {
+   "name": "opened-again-after-force-end",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "        if Self.forced.contains(target.id) { return over(target, round) }\n",
+   "new": "",
+   "filter": "ProcessEndRestartTests/testForceEndEndsARestartToo",
+   "expect": "killed"
+  },
+  {
+   "name": "opened-while-the-old-one-is-listed",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessAppActions.swift",
+   "old": "guard signals.apps.isListed(target.id.pid) else { break }",
+   "new": "break",
+   "filter": "ProcessEndRestartTests/testItIsOpenedOnlyWhenMacOSNoLongerListsTheOldOne",
+   "expect": "killed"
+  },
+  {
+   "name": "the-programs-below-are-not-read",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        actions.readsBelow = true           // #3156\n",
+   "new": "",
+   "filter": "ProcessEndRestartTests/testTheProgramsBelowAreSaidWithTheMainWindowClosedPausedAndOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "a-later-action-does-not-count",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "let mine = helpers.filter { newest[$0.id] == round }",
+   "new": "let mine = helpers",
+   "filter": "ProcessEndRestartTests/testALaterActionOnAHelperTakesItOut",
+   "expect": "killed"
+  }
+ ]
+}
