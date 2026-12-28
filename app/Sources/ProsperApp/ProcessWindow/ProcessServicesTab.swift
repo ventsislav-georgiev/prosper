@@ -55,8 +55,8 @@ struct ServiceCommand: Equatable {
             guard n > 0 ? Self.isSecret(argument, after: before) : ProcessSecret.hasPassword(argument) else { parts.append(shown); continue }
             maySecret = true
             guard hides else { parts.append(shown); continue }
-            // "--token=..." still says what is hidden.
-            let name = argument.firstIndex(of: "=").map { argument[...$0] } ?? ""
+            // "--token=..." and "--token:..." still say what is hidden.
+            let name = argument.firstIndex { $0 == "=" || $0 == ":" }.map { argument[...$0] } ?? ""
             parts.append((name.hasPrefix("-") && !name.contains(where: \.isWhitespace) ? ProcessGeneralContent.line(String(name)) : "") + Self.hidden)
         }
         text = parts.joined(separator: " ")
@@ -397,12 +397,12 @@ final class ProcessServicesLive: ObservableObject {
             isOwed = isOwed || !answer.isSame
             return nil
         }
+        isOwed = false                  // an option that is turned from here on owes the next reading
         return ((list.isOn(ServiceOption.hideSecrets.rawValue), model?.coloursOff ?? []), list.past())
     }
 
     private func take(_ rows: ServiceRows, _ made: PlainListMade, isRefused: Bool) {
         guard isSeen else { return isOwed = true }
-        isOwed = false
         files = rows.files
         list.take(made)
         if totals != rows.totals { totals = rows.totals }

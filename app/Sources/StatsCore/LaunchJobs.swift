@@ -176,11 +176,12 @@ public struct LaunchJob: Sendable, Equatable, Identifiable {
     public var arguments: [String] { plist.map { $0.arguments.isEmpty ? loaded?.arguments ?? [] : $0.arguments } ?? loaded?.arguments ?? [] }
     public var exit: LaunchExit? { loaded?.status.map(LaunchExit.init) }
 
-    /// By the folder that only Apple can write. A label alone proves nothing: anybody can call a job com.apple.something.
+    /// By the folder that only Apple can write. A label alone proves nothing: anybody can call a job com.apple.something, and
+    /// let a shell of macOS run it.
     public var isApple: Bool {
         if let plist { return plist.place.isApple }
         guard label.hasPrefix("com.apple."), let program = loaded?.program else { return false }
-        return ["/System/", "/usr/libexec/", "/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/"].contains { program.hasPrefix($0) } && !program.contains("/../")
+        return ["/System/", "/usr/libexec/", "/usr/sbin/"].contains { program.hasPrefix($0) } && !program.contains("/../")
     }
 
     public var start: Start {

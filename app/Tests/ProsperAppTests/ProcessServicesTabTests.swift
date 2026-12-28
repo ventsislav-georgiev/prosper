@@ -188,6 +188,8 @@ final class ProcessServicesTabTests: XCTestCase {
         XCTAssertEqual(line(["--password", "--port"]), "/bin/x --password --port")
         XCTAssertEqual(line(["-c", "export API_KEY=abc; run"]), "/bin/x -c Hidden")
         XCTAssertEqual(line(["https://example:abc@example.com"]), "/bin/x Hidden")
+        XCTAssertEqual(line(["--token:YWJj=", "--secretKey:abc=def"]), "/bin/x --token:Hidden --secretKey:Hidden", "whichever sign comes first")
+        XCTAssertEqual(line(["-xhttps://example:a=c@example.com"]), "/bin/x -xhttps:Hidden")
         XCTAssertEqual(line(["/Users/example/a.txt", "", "a\nb"]), "/bin/x /Users/example/a.txt \"\" a\\nb")
 
         let s = try await stage { try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]]); $0.loaded = [.user: [], .system: []] }
@@ -198,6 +200,19 @@ final class ProcessServicesTabTests: XCTestCase {
         ProcessCommand.services(.hideSecrets).run(in: s.model)
         await eventually("shown") { self.cell(s, "com.example.secret", .command)?.text == "/bin/ls --token=made-up" }
         XCTAssertEqual(s.list.rows.first?.secretColumn, "command", "its copy has the mark for clipboard histories")
+    }
+
+    /// Hidden again while the rows that show it are being made: they are made once more, though nothing else has changed.
+    func testHidingASecretIsNeverLost() async throws {
+        let s = try await stage { try $0.put("com.example.secret", .own, ["ProgramArguments": ["/bin/ls", "--token=made-up"]]); $0.loaded = [.user: [], .system: []] }
+        for round in 0..<40 {
+            let asked = s.feed.asked
+            ProcessCommand.services(.hideSecrets).run(in: s.model)
+            await eventually("asked") { s.feed.asked > asked }
+            try? await Task.sleep(for: .microseconds(round * 25))
+            ProcessCommand.services(.hideSecrets).run(in: s.model)
+            await eventually("hidden, round \(round)") { self.cell(s, "com.example.secret", .command)?.text == "/bin/ls --token=Hidden" && s.list.rows.first?.secretColumn == nil }
+        }
     }
 
     func testAMissingProgramAndANewOne() async throws {

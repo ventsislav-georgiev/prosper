@@ -100,11 +100,12 @@ final class LaunchJobsTests: XCTestCase {
 
         let loose = [LaunchLoaded(label: "application.com.example.app.1.2", pid: 5), LaunchLoaded(label: "com.example.helper", pid: 6, isOnDemand: false),
                      LaunchLoaded(label: "com.apple.true", program: "/usr/libexec/true"), LaunchLoaded(label: "com.apple.false", program: "/Users/example/false"),
-                     LaunchLoaded(label: "com.apple.silent"), LaunchLoaded(label: "com.apple.sly", program: "/bin/../Users/example/sly")]
+                     LaunchLoaded(label: "com.apple.silent"), LaunchLoaded(label: "com.apple.sly", program: "/usr/libexec/../../Users/example/sly"),
+                     LaunchLoaded(label: "com.apple.shell", program: "/bin/sh")]
         let reading = LaunchJobReader.joined([], [.user: loose, .system: []], [:])
         XCTAssertEqual(reading.apps, 1)
-        XCTAssertEqual(reading.jobs.map(\.isApple), [false, true, false, false, false], "a label alone proves nothing")
-        XCTAssertEqual(reading.jobs.map(\.start), [.always, .notTold, .notTold, .notTold, .notTold])
+        XCTAssertEqual(reading.jobs.map(\.isApple), [false, true, false, false, false, false], "a label alone proves nothing, nor does a shell")
+        XCTAssertEqual(reading.jobs.map(\.start), [.always, .notTold, .notTold, .notTold, .notTold, .notTold])
     }
 
     func testOnlyWhatChangedIsReadAgain() async throws {

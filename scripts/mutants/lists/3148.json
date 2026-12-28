@@ -51,6 +51,14 @@
    "expect": "killed"
   },
   {
+   "name": "a-secret-after-a-colon-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
+   "old": "argument.firstIndex { $0 == \"=\" || $0 == \":\" }.map",
+   "new": "argument.firstIndex(of: \"=\").map",
+   "filter": "ProcessServicesTabTests/testSecretsInACommandLine",
+   "expect": "killed"
+  },
+  {
    "name": "always-kept-is-found-as-running",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessServicesTab.swift",
    "old": "column == .start && job.start == .always ? \"always kept\" : cell.whole ?? cell.text",
