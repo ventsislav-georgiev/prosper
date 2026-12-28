@@ -303,6 +303,8 @@ final class ProcessGPUColumnTests: XCTestCase {
         mac.set([(10, 1, 1)], after: 1)
         for page in [ProcessPage.statistics, .performance] {
             detail.turn(to: page)
+            // The page's first look goes beside the main thread; late, it would be counted as the reading's.
+            if page == .statistics { await eventually("the first look") { mac.reads == 1 } }
             mac.set([(10, 1, 2)], after: 1)
             let reads = mac.reads, waits = feed.waits.count
             feed.go()
