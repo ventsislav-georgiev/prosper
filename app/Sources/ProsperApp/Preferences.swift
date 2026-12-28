@@ -242,6 +242,7 @@ enum Preferences {
         static let processInspectorColumnSets = "processInspectorColumnSets"
         static let processInspectorPage = "processInspectorPage"
         static let processInspectorStatistics = "processInspectorStatistics"
+        static let processInspectorLists = "processInspectorLists"
         static let processInspectorToolbar = "processInspectorToolbar"
         static let processInspectorStatusBar = "processInspectorStatusBar"
         static let processInspectorOnTop = "processInspectorOnTop"
@@ -1946,6 +1947,16 @@ enum Preferences {
     static var processInspectorStatistics: ProcessStatisticsLayout {
         get { ProcessStatisticsLayout(stored: defaults.object(forKey: Keys.processInspectorStatistics)) }
         set { defaults.set(newValue.kept, forKey: Keys.processInspectorStatistics) }
+    }
+
+    /// #3129: columns, widths and sort of the lists in the window of one program, by the name of the page. No Settings pane has it.
+    static func processInspectorList(_ page: String) -> PlainListLayout {
+        PlainListLayout(stored: defaults.dictionary(forKey: Keys.processInspectorLists)?[page])
+    }
+    static func keepProcessInspectorList(_ page: String, _ layout: PlainListLayout) {
+        var all = defaults.dictionary(forKey: Keys.processInspectorLists) ?? [:]
+        all[page] = layout.kept
+        defaults.set(all, forKey: Keys.processInspectorLists)
     }
 
     /// #3094: what the Process Inspector shows around its table, chosen in its View menu. No Settings pane has it.

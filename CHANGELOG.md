@@ -18,6 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.214.0 *(unreleased)*
+
+- Process Inspector: the window of one program has a new page, Threads. It lists each thread with its number, CPU, name,
+  state and priority, the busiest first. Sort, move, hide and widen its columns, filter it with words (Command-F), and
+  copy rows, a column or the whole list. (#3129)
+
 ## v2.213.0
 
 - The list of programs using the network in System Stats now fills about four seconds sooner. (#3011)

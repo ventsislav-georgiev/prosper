@@ -6,7 +6,7 @@ import SwiftUI
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance
+    case general, statistics, performance, threads
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -16,6 +16,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .general: "General"
         case .statistics: "Statistics"
         case .performance: "Performance"
+        case .threads: "Threads"
         }
     }
 
@@ -61,6 +62,11 @@ final class ProcessDetailModel: ObservableObject {
     let live = ProcessDetailLive()
     /// #3128: how the list of the Statistics page looks; kept by whoever makes the model.
     private(set) var layout: ProcessStatisticsLayout
+    /// #3129: the list of the Threads page.
+    let threads: PlainList
+    private var threadRates = ProcessThreadRates()
+    private(set) var isAskingThreads = false
+    private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
     private(set) var statistics = ProcessStatistics()
     /// Published on a change of a text only, not at each reading.
@@ -95,7 +101,9 @@ final class ProcessDetailModel: ObservableObject {
          interval: @escaping () -> Duration = { ProcessInterval.usual.time }, isFed: @escaping () -> Bool = { false },
          page: ProcessPage = .general, keepPage: @escaping (ProcessPage) -> Void = { _ in },
          history: ProcessHistory = ProcessHistory(), layout: ProcessStatisticsLayout = ProcessStatisticsLayout(),
-         keepLayout: @escaping (ProcessStatisticsLayout) -> Void = { _ in }, now: @escaping () -> Date = Date.init,
+         keepLayout: @escaping (ProcessStatisticsLayout) -> Void = { _ in },
+         list: (_ page: String) -> PlainListLayout = { _ in PlainListLayout() }, keepList: @escaping (_ page: String, PlainListLayout) -> Void = { _, _ in },
+         coloursOff: @escaping () -> Set<ProcessRowKind> = { [] }, now: @escaping () -> Date = Date.init,
          pause: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0, tolerance: $0 / 10) },
          ending: @escaping ProcessInspectorModel.Pause = { try await Task.sleep(for: $0) }) {
         id = row.id
@@ -103,7 +111,9 @@ final class ProcessDetailModel: ObservableObject {
         state = first
         general = ProcessGeneralContent(first, now: now())
         self.page = page
-        (self.history, self.layout, self.keepLayout) = (history, layout, keepLayout)
+        (self.history, self.layout, self.keepLayout, self.coloursOff) = (history, layout, keepLayout, coloursOff)
+        let name = ProcessPage.threads.rawValue
+        threads = PlainList(name: name, columns: ProcessThreadColumn.all, usual: ProcessThreadColumn.usual, layout: list(name)) { keepList(name, $0) }
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
@@ -226,7 +236,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general: break
+        case .general, .threads: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -259,6 +269,7 @@ final class ProcessDetailModel: ObservableObject {
         rest()
         actions.select([])
         if arguments == .late { arguments = .not(ProcessGeneralContent.text(.ended)) }
+        if live.threads == .late { live.threads = .not(ProcessGeneralContent.text(.ended)) }
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -287,8 +298,45 @@ final class ProcessDetailModel: ObservableObject {
             draw()
             askFolder()
         case .statistics, .performance: refreshNumbers()
+        case .threads: askThreads()
         }
     }
+
+    /// #3129: one at a time, and only while the page is on screen. The rows are made beside the main thread.
+    private func askThreads() {
+        guard !isAskingThreads else { return }
+        isAskingThreads = true
+        let id = id, read = source.threads, longest = longest, isColoured = !coloursOff().contains(.suspended), before = threadRates
+        Task { [weak self] in
+            let (answer, rates) = await ProcessDetailWork.kernel { () -> (ProcessDetailAnswer<ProcessThreadRows>, ProcessThreadRates) in
+                var rates = before
+                switch read(id) {
+                case .given(let reading):
+                    rates.take(reading, longest: longest)
+                    return (.given(ProcessThreadRows(reading, rates, isColoured: isColoured)), rates)
+                case .not(let why): return (.not(why), rates)
+                case .late: return (.late, rates)
+                }
+            }
+            guard let self else { return }
+            isAskingThreads = false
+            // Ended meanwhile: the last list stays. Covered, or another page: nobody sees it.
+            guard isLive, !isCovered, page == .threads else { return }
+            threadRates = rates
+            switch answer {
+            case .given(let new):
+                threads.show(new.rows)
+                if new.state != live.threads { live.threads = new.state }
+            case .not(.ended), .late: break         // the next look at the program says it
+            case .not(let why):
+                threads.show([])
+                live.threads = .not(ProcessGeneralContent.text(why))
+            }
+        }
+    }
+
+    /// Escape: true when it had something to empty, and the window stays.
+    func escape() -> Bool { page == .threads && threads.clearFilter() }
 
     /// One at a time: a folder on a stuck disk is not asked for again and again.
     private func askFolder() {
@@ -420,7 +468,9 @@ final class ProcessDetailWindows {
                            interval: { Preferences.processInspectorInterval.time }, isFed: { [weak self] in self?.isFed() ?? false },
                            page: Preferences.processInspectorPage, keepPage: { Preferences.processInspectorPage = $0 },
                            history: history, layout: Preferences.processInspectorStatistics,
-                           keepLayout: { Preferences.processInspectorStatistics = $0 })
+                           keepLayout: { Preferences.processInspectorStatistics = $0 },
+                           list: Preferences.processInspectorList, keepList: Preferences.keepProcessInspectorList,
+                           coloursOff: { Preferences.processInspectorColoursOff })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -496,6 +546,7 @@ final class ProcessDetailWindows {
         hosting.sizingOptions = []
         let window = ProcessDetailNSWindow(contentViewController: hosting)
         window.onTurn = { [weak model] in if let model, model.actions.question == nil { model.turn(to: model.page.turned($0)) } }
+        window.onEscape = { [weak model] in model?.escape() ?? false }
         window.isAsking = { [weak model] in model?.actions.question != nil }
         window.title = model.title
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
@@ -514,10 +565,17 @@ final class ProcessDetailWindows {
 final class ProcessDetailNSWindow: MinimumKeepingWindow {
     var onTurn: ((_ steps: Int) -> Void)?
     var isAsking: () -> Bool = { false }
+    /// #3129: true when it was for something in the window.
+    var onEscape: () -> Bool = { false }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53, !event.isARepeat, !isAsking(),
-           event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) { return performClose(nil) }
+           event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) {
+            // An input method that is still composing takes it itself.
+            if (firstResponder as? NSTextView)?.hasMarkedText() == true { return super.sendEvent(event) }
+            if !onEscape() { performClose(nil) }
+            return
+        }
         super.sendEvent(event)
     }
 
@@ -563,6 +621,7 @@ struct ProcessDetailPage: View {
         case .general: ProcessGeneralPage(model: model)
         case .statistics: ProcessStatisticsPage(live: model.live, layout: model.layout, keep: model.keep)
         case .performance: ProcessPerformancePage(live: model.live)
+        case .threads: ProcessThreadsPage(live: model.live, list: model.threads)
         }
     }
 }

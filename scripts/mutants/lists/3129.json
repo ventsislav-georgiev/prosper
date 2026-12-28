@@ -1,0 +1,70 @@
+{
+ "entry": 3129,
+ "filter": "ProcessThreadReadingTests|ProcessPlainListTests|ProcessThreadsPageTests",
+ "mutants": [
+  {
+   "name": "a-rate-over-a-gap",
+   "file": "app/Sources/StatsCore/ProcessThreads.swift",
+   "old": "if passed > 0, passed <= longest {",
+   "new": "if passed > 0 {",
+   "filter": "ProcessThreadReadingTests/testRatesOfTwoReadings",
+   "expect": "killed"
+  },
+  {
+   "name": "another-thread-with-the-same-number",
+   "file": "app/Sources/StatsCore/ProcessThreads.swift",
+   "old": "if let old = seconds[id], new >= old {",
+   "new": "if let old = seconds[id] {",
+   "filter": "ProcessThreadReadingTests/testRatesOfTwoReadings",
+   "expect": "killed"
+  },
+  {
+   "name": "no-answer-is-an-empty-list",
+   "file": "app/Sources/StatsCore/ProcessThreads.swift",
+   "old": "guard !threads.isEmpty || all.isEmpty else { return nil }",
+   "new": "",
+   "filter": "ProcessThreadReadingTests/testWhatTheKernelAnswers",
+   "expect": "killed"
+  },
+  {
+   "name": "it-reads-on-every-page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        case .statistics, .performance: refreshNumbers()\n        case .threads: askThreads()",
+   "new": "        case .statistics, .performance: refreshNumbers(); askThreads()\n        case .threads: askThreads()",
+   "filter": "ProcessThreadsPageTests/testItReadsOnlyWhileItIsOnScreen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-end-is-not-told",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "        if live.threads == .late { live.threads = .not(ProcessGeneralContent.text(.ended)) }\n",
+   "new": "",
+   "filter": "ProcessThreadsPageTests/testRefusedNoneAndEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "escape-closes-over-a-filter",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if !onEscape() { performClose(nil) }",
+   "new": "performClose(nil)",
+   "filter": "ProcessThreadsPageTests/testTheSelectionStaysWithItsRowAndCopies",
+   "expect": "killed"
+  },
+  {
+   "name": "the-selection-stays-at-its-place",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "if chosen != table.selectedRowIndexes { table.selectRowIndexes(chosen, byExtendingSelection: false) }",
+   "new": "_ = chosen",
+   "filter": "ProcessThreadsPageTests/testTheSelectionStaysWithItsRowAndCopies",
+   "expect": "killed"
+  },
+  {
+   "name": "not-known-is-not-last",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessPlainList.swift",
+   "old": "case (.unknown, _): return false",
+   "new": "case (.unknown, _): return !sort.ascending",
+   "filter": "ProcessPlainListTests/testSortAndTheThirdClick",
+   "expect": "killed"
+  }
+ ]
+}

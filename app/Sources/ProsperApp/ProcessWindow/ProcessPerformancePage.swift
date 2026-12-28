@@ -6,6 +6,8 @@ import SwiftUI
 final class ProcessDetailLive: ObservableObject {
     @Published var performance = ProcessPerformance()
     @Published var lines: [ProcessStatisticLine] = []
+    /// #3129: its rows are in `ProcessDetailModel.threads`.
+    @Published var threads = ProcessThreadsState.late
 }
 
 /// The three graphs of the Performance page.

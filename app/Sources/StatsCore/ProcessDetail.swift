@@ -165,6 +165,8 @@ public struct ProcessDetailSource: Sendable {
     public var look: @Sendable (ProcessIdentity) -> ProcessLook
     /// #3128: what the main window does not read for all programs. nil: it has ended.
     public var counts: @Sendable (ProcessIdentity) -> ProcessCounts? = { _ in ProcessCounts() }
+    /// #3129
+    public var threads: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessThreadReading> = { _ in .given(ProcessThreadReading()) }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -203,6 +205,7 @@ public struct ProcessDetailSource: Sendable {
                                        files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused)
             return isThere(id, record) ? counts : nil
         }
+        source.threads = { id in ask(id, record) { ProcessThreadReading.read(id.pid) } }
         return source
     }
 
