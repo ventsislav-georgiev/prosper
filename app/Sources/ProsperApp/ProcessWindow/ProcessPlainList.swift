@@ -182,7 +182,10 @@ final class PlainList: ObservableObject {
         if !now.contains(column), layout.sort?.column == column { set(sort: nil) }
     }
 
-    func usualColumns() { change { ($0.shown, $0.widths) = ([], [:]) } }
+    func usualColumns() {
+        change { ($0.shown, $0.widths) = ([], [:]) }
+        if let sort = layout.sort, !shownColumns.contains(where: { $0.id == sort.column }) { set(sort: nil) }
+    }
     func move(to order: [String]) { change { $0.shown = order } }
     func widen(_ column: String, to width: Double) { change { $0.widths[column] = min(max(width, 1), PlainListLayout.widest) } }
 

@@ -200,6 +200,13 @@ final class ProcessPlainListTests: XCTestCase {
         XCTAssertTrue(list.layout.sort == nil, "not sorted by what is hidden")
         list.usualColumns()
         XCTAssertEqual(list.shownColumns.map(\.id), ["file", "size"])
+        list.click("size")
+        list.usualColumns()
+        XCTAssertEqual(list.layout.sort?.column, "size", "it is still there")
+        list.toggle("kind")
+        list.click("kind")
+        list.usualColumns()
+        XCTAssertTrue(list.layout.sort == nil, "the usual columns do not have it")
 
         for damaged in [nil, 5, "x", ["shown": 3, "widths": [1.0], "sort": 9], ["shown": [1], "widths": ["file": -4.0, "size": "x", "kind": Double.nan], "ascending": true]] as [Any?] {
             XCTAssertEqual(PlainListLayout(stored: damaged), PlainListLayout())
@@ -320,7 +327,7 @@ final class ProcessThreadsPageTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(40))
         XCTAssertEqual(r.threads.reads, reads, "covered")
         cover(r, window, false)
-        await eventually("seen again") { r.threads.reads == reads + 1 && !model.isAskingThreads }
+        await eventually("seen again") { r.threads.reads > reads && !model.isAskingThreads }   // or twice: the `go` from while it was covered is still there
         window.close()
         reads = r.threads.reads
         r.fake.go()
