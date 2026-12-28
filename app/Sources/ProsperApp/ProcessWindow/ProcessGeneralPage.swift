@@ -73,7 +73,7 @@ struct ProcessGeneralContent: Equatable {
         }
     }
 
-    private static func text<Value>(_ answer: ProcessAnswer<Value>, _ given: (Value) -> String) -> String {
+    static func text<Value>(_ answer: ProcessAnswer<Value>, _ given: (Value) -> String) -> String {
         switch answer {
         case .notAsked, .late: reading
         case .given(let value): given(value)
@@ -226,7 +226,16 @@ struct ProcessGeneralPage: View {
         }
     }
 
-    private func line(_ title: String, @ViewBuilder _ value: () -> some View) -> some View {
+    private func line(_ title: String, @ViewBuilder _ value: @escaping () -> some View) -> some View { ProcessTitledLine(title: title, value: value) }
+}
+
+/// A value with its name before it.
+struct ProcessTitledLine<Value: View>: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let title: String
+    @ViewBuilder let value: () -> Value
+
+    var body: some View {
         HStack(spacing: sz(6)) {
             Text(title + ":").font(Neon.font(11)).foregroundStyle(Neon.textSecondary).lineLimit(1)
                 .frame(width: sz(100), alignment: .leading).accessibilityHidden(true)       // the value says it

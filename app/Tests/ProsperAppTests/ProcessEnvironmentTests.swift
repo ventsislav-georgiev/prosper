@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ProsperCore
 import XCTest
 @testable import ProsperApp
 @testable import StatsCore
@@ -90,14 +91,25 @@ final class ProcessEnvironmentReadingTests: XCTestCase {
 
 final class ProcessEnvironmentLineTests: XCTestCase {
     func testWhatMayBeSecret() {
-        for name in ["API_TOKEN", "TOKEN", "github_token", "AWS_SECRET_ACCESS_KEY", "PGPASSWORD", "DB_PASS", "MYSQL_PWD", "SSH_AUTH_SOCK", "A-KEY", "SESSION", "PRIVATE_X", "COOKIE", "MY_CREDENTIALS", "npm_config__authToken"] {
+        for name in ["API_TOKEN", "TOKEN", "github_token", "AWS_SECRET_ACCESS_KEY", "PGPASSWORD", "DB_PASS", "MYSQL_PWD", "SSH_AUTH_SOCK_KEY", "A-KEY", "SESSION", "PRIVATE_X", "COOKIE", "MY_CREDENTIALS", "npm_config__authToken",
+                     "GH_PAT", "JWT", "SENTRY_DSN", "ACCESSKEY", "SSHKEY", "OTP", "PASSCODE", "APP_PASSCODES", "HMAC", "BEARER"] {
             XCTAssertEqual(ProcessSecret(name, "x"), .name, name)
         }
-        for name in ["PATH", "PWD", "OLDPWD", "MONKEY", "KEYBOARD", "AUTHOR", "PASSENGER", "COMPASS", "LANG", "SECURITYSESSIONID", ""] { XCTAssertTrue(ProcessSecret(name, "x") == nil, name) }
+        for name in ["PATH", "PWD", "OLDPWD", "MONKEY", "KEYBOARD", "AUTHOR", "PASSENGER", "COMPASS", "LANG", "", "OPTIONS", "PATTERN", "NODE_OPTIONS", "SSH_AUTH_SOCK", "TERM_SESSION_ID", "XDG_SESSION_TYPE", "XDG_SESSION_ID", "SECURITYSESSIONID", "TOKENIZERS_PARALLELISM", "ssh_auth_sock"] { XCTAssertTrue(ProcessSecret(name, "x") == nil, name) }
         XCTAssertTrue(ProcessSecret("API_TOKEN", "") == nil, "an empty one hides nothing")
         for value in ["postgres://me:pw@db.example/x", "redis://:pw@db.example", "a b http://me:p:w@h", "x=http://a.example,amqp://me:pw@b", "https://me:p%40/w@h", "h://a:é@h"] {
             XCTAssertEqual(ProcessSecret("URL", value), .address, value)
         }
+        // #3145: a token alone before the "@", from 20 characters on; a folder or a question before the "@" is none.
+        let long = String(repeating: "a", count: 20)
+        for value in ["https://\(long)@example.com/x", "see http://a.example https://\(long)@h", "https://\(String(repeating: "é", count: 20))@h"] {
+            XCTAssertEqual(ProcessSecret("URL", value), .address, value)
+        }
+        for value in ["https://\(long.dropLast())@example.com", "https://\(String(repeating: "é", count: 19))@h", "git@host", "ssh://git@host", "https://name@host", "https://h/\(long)@1.2.3", "https://h?\(long)@x", "https://h#\(long)@x",
+                      "https://a@\(long)@h", "\(long)@h", "http://\(long):@h", "https://\(long) @h"] { XCTAssertTrue(ProcessSecret("URL", value) == nil, value) }
+        XCTAssertEqual(ProcessSecret("SSH_AUTH_SOCK", "https://me:pw@h"), .address, "the name excuses only itself")
+        XCTAssertTrue(ProcessSecret.address.hint.contains("a password or a token"))
+        XCTAssertTrue(ProcessEnvironmentOption.all(hasGroups: false).last?.hint.contains("a long token") == true)
         for value in ["https://example.com:443/a", "ssh://git@example.com/x", "http://me:@h", "me:pw@h", "http://h:80 me@h", "://", "@", "a:/b:c@d"] { XCTAssertTrue(ProcessSecret("URL", value) == nil, value) }
     }
 
@@ -199,6 +211,38 @@ final class ProcessEnvironmentPageTests: XCTestCase {
         XCTAssertEqual(try copied("Copy Value", menu), "made-up-1", "asked for by its name")
         XCTAssertEqual(table.menu(row: 2, column: 0).items.first?.title, "Copy Name", "nothing is hidden there")
         XCTAssertFalse(String(reflecting: s.r.kept).contains("made-up"), "only the order of the columns is stored")
+    }
+
+    /// #3145: clipboard histories, our own too, pass over what has this mark.
+    func testACopiedSecretIsMarked() async throws {
+        defer { Pasteboard.general.clearContents() }
+        let s = stage([path, token, address]), (model, window) = try await Files.opened(s.r), list = model.environment, table = try await controller(window)
+        func isMarked(_ title: String, _ row: Int, _ column: Int = 1) throws -> Bool {
+            XCTAssertTrue(try copied(title, table.menu(row: row, column: column))?.isEmpty == false, title)
+            XCTAssertEqual(Pasteboard.general.pasteboardItems?.count, 1)
+            return ClipboardCapture.isConcealed(Set((Pasteboard.general.types ?? []).map(\.rawValue)))
+        }
+        XCTAssertTrue(try isMarked("Copy Value", 1), "hidden on the page")
+        for title in ["Copy Name", "Copy", "Copy \"Value\"", "Copy All"] { XCTAssertFalse(try isMarked(title, 1), "\(title): the value is not in it") }
+        for title in ["Copy Value", "Copy"] { XCTAssertFalse(try isMarked(title, 2), "\(title): no secret") }
+        try press("Show Value", table.menu(row: 1, column: 0))
+        await eventually("shown") { self.values(list) == ["Hidden", "made-up-1", "/usr/bin"] && model.environmentReader.isIdle }
+        table.update()
+        for title in ["Copy Value", "Copy", "Copy \"Value\"", "Copy All"] { XCTAssertTrue(try isMarked(title, 1), title) }
+        XCTAssertFalse(try isMarked("Copy \"Name\"", 1, 0))
+        XCTAssertFalse(try isMarked("Copy", 2), "another row")
+        table.table.selectRowIndexes([1, 2], byExtendingSelection: false)
+        table.table.onCopy?()
+        XCTAssertTrue(ClipboardCapture.isConcealed(Set((Pasteboard.general.types ?? []).map(\.rawValue))), "Command-C, one of two")
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "example_token\tmade-up-1\nPATH\t/usr/bin")
+        list.toggle("value")
+        table.update()
+        XCTAssertFalse(try isMarked("Copy All", 1, 0), "the values are not in it")
+        list.toggle("value")
+        list.turn("hideSecrets")
+        await eventually("all are shown") { self.values(list).first == "redis://me:made-up-2@db.example" && model.environmentReader.isIdle }
+        table.update()
+        XCTAssertTrue(try isMarked("Copy", 0), "shown by the option")
     }
 
     func testShowValueIsForOneRowAndUntilThePageIsLeft() async throws {
@@ -371,13 +415,13 @@ final class ProcessEnvironmentPageTests: XCTestCase {
         XCTAssertEqual(try copied("Copy Value", menu)?.count, long.count)
     }
 
-    /// Nine tabs, and one more to come: less space inside each, and past that they scroll. No word is ever cut.
+    /// Ten tabs, and nine as before the last one: less space inside each, and past that they scroll. No word is ever cut.
     func testTheTabsFitOrScrollAtEachSize() async throws {
         _ = ThemeStore.shared
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
-        let nine = ProcessPage.allCases.map(\.title), ten = nine + ["What It May Do"]
-        XCTAssertEqual(nine.count, 9)
+        let ten = ProcessPage.allCases.map(\.title), nine = ten.filter { $0 != "What It May Do" }
+        XCTAssertEqual([nine.count, ten.count], [9, 10])
         for size in [0.85, 1, 1.45] as [CGFloat] {
             ThemeRuntime.scale = size
             let least = ProcessDetailWindows.contentMinSize(scale: size).width

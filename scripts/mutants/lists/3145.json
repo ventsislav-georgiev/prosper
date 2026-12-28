@@ -1,0 +1,54 @@
+{
+ "entry": 3145,
+ "filter": "ProcessRightsReadingTests|ProcessRightsLineTests|ProcessRightsPageTests|ProcessEnvironmentLineTests|ProcessEnvironmentPageTests",
+ "mutants": [
+  {
+   "name": "a-blob-with-another-length-is-read",
+   "file": "app/Sources/StatsCore/ProcessRights.swift",
+   "old": "guard word(blob, 0) == mark, word(blob, 4) == long else",
+   "new": "guard word(blob, 0) == mark else",
+   "filter": "ProcessRightsReadingTests/testADamagedBlobIsNotTold",
+   "expect": "killed"
+  },
+  {
+   "name": "refused-entitlements-are-none",
+   "file": "app/Sources/StatsCore/ProcessRights.swift",
+   "old": "guard let long = length(7 /* CS_OPS_ENTITLEMENTS_BLOB */) else { return .not(.refused) }",
+   "new": "guard let long = length(7 /* CS_OPS_ENTITLEMENTS_BLOB */) else { return .given([]) }",
+   "filter": "ProcessRightsReadingTests/testADamagedBlobIsNotTold",
+   "expect": "killed"
+  },
+  {
+   "name": "the-user-it-runs-as-is-taken-for-who-started-it",
+   "file": "app/Sources/StatsCore/ProcessRights.swift",
+   "old": "real.p_ruid == now.cr_uid ? user : ProcessAccount(real.p_ruid, userName(real.p_ruid))",
+   "new": "user",
+   "filter": "ProcessRightsReadingTests/testUserAndGroupsFromTheKernelsRecord",
+   "expect": "killed"
+  },
+  {
+   "name": "an-entitlement-that-is-off-is-lit",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessRightsPage.swift",
+   "old": "if one.value != .flag(false), ProcessRightsWords.widens(one.key)",
+   "new": "if ProcessRightsWords.widens(one.key)",
+   "filter": "ProcessRightsLineTests/testProtectionGroupsColoursAndHead",
+   "expect": "killed"
+  },
+  {
+   "name": "another-program-keeps-the-first-ones-rights",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "            rightsReader.forget()\n            rightsReader.ask()\n",
+   "new": "",
+   "filter": "ProcessRightsPageTests/testAnotherProgramRefusedAndEnded",
+   "expect": "killed"
+  },
+  {
+   "name": "a-token-before-the-host-is-shown",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessEnvironmentPage.swift",
+   "old": "if byte == UInt8(ascii: \"@\"), long >= leastToken { return true }",
+   "new": "",
+   "filter": "ProcessEnvironmentLineTests/testWhatMayBeSecret",
+   "expect": "killed"
+  }
+ ]
+}

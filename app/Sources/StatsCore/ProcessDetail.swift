@@ -184,6 +184,8 @@ public struct ProcessDetailSource: Sendable {
     public var environment: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessEnvironmentReading> = { _ in .given(ProcessEnvironmentReading()) }
     /// nil: not known what every program of this login gets.
     public var login: @Sendable () -> [String: String]? = { nil }
+    /// #3145: read when it is asked for.
+    public var rights: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessRightsReading> = { _ in .given(ProcessRightsReading()) }
     /// nil: it has ended.
     public var facts: @Sendable (ProcessIdentity) -> ProcessDetailFacts?
     public var folder: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<String>
@@ -232,6 +234,7 @@ public struct ProcessDetailSource: Sendable {
         source.memory = { id, isWanted in ask(id, record) { MemoryMapReading.read(id.pid, onlyFiles: false, isWanted: isWanted) } }
         source.environment = { id in ask(id, record) { liveEnvironment(id.pid) } }
         source.login = ProcessEnvironmentReading.liveLogin
+        source.rights = { id in ask(id, record) { ProcessRightsReading.read(id.pid, calls) } }
         source.libraryFiles = .live { calls.bundle(around: $0) }
         return source
     }
@@ -277,8 +280,10 @@ public struct ProcessDetailSource: Sendable {
 
     // MARK: live
 
+    @Sendable static func record(_ pid: Int32) -> Result<ProcessRecord, POSIXError> { kernelInfo(pid).map(ProcessSource.record) }
+
     /// For a pid without a process the kernel answers with nothing and no error.
-    @Sendable static func record(_ pid: Int32) -> Result<ProcessRecord, POSIXError> {
+    static func kernelInfo(_ pid: Int32) -> Result<kinfo_proc, POSIXError> {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0 else {
@@ -286,7 +291,7 @@ public struct ProcessDetailSource: Sendable {
         }
         guard size > 0 else { return .failure(POSIXError(.ESRCH)) }
         guard size >= MemoryLayout<kinfo_proc>.stride, info.kp_proc.p_pid == pid else { return .failure(POSIXError(.EIO)) }
-        return .success(ProcessSource.record(info))
+        return .success(info)
     }
 
     static func liveFolder(_ pid: Int32) -> String? {

@@ -29,7 +29,7 @@ enum ProcessEnvironmentOption: String, CaseIterable, Sendable {
             case .hideLogin: PlainListOption(id: one.rawValue, title: "Hide Login Variables", hint: "Leaves out what macOS gives to each program you open.")
             case .highlightProgram: PlainListOption(id: one.rawValue, title: "Highlight This Program's", hint: "Colours what is special to this program.")
             case .highlightLogin: PlainListOption(id: one.rawValue, title: "Highlight Login", hint: "Colours what macOS gives to each program you open.")
-            case .hideSecrets: PlainListOption(id: one.rawValue, title: "Hide Values That May Be Secret", hint: "Shows \"Hidden\" for passwords, keys and tokens, as far as the name or an address with a password in it says so.", isUsual: true)
+            case .hideSecrets: PlainListOption(id: one.rawValue, title: "Hide Values That May Be Secret", hint: "Shows \"Hidden\" for passwords, keys and tokens, as far as the name says so, or an address with a password or a long token before the \"@\".", isUsual: true)
             }
         }
     }
@@ -47,14 +47,20 @@ enum ProcessSecret: Sendable {
     case name, address
 
     /// Also inside a longer word: PGPASSWORD.
-    static let anywhere = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL"]
-    static let words: Set<String> = ["PASS", "KEY", "KEYS", "APIKEY", "AUTH", "COOKIE", "COOKIES", "SESSION", "PRIVATE"]
+    static let anywhere = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "PASSCODE", "CREDENTIAL"]
+    static let words: Set<String> = ["PASS", "KEY", "KEYS", "APIKEY", "AUTH", "COOKIE", "COOKIES", "SESSION", "PRIVATE",
+                                    "ACCESSKEY", "SSHKEY", "PAT", "JWT", "OTP", "HMAC", "DSN", "BEARER"]
+
+    /// #3145: sockets, numbers of sessions and a switch, whose names only sound like it.
+    static let harmless: Set<String> = ["SSH_AUTH_SOCK", "TERM_SESSION_ID", "XDG_SESSION_TYPE", "XDG_SESSION_ID", "SECURITYSESSIONID", "TOKENIZERS_PARALLELISM"]
+    /// A name before "@" that is this long is taken for a token.
+    static let leastToken = 20
 
     init?(_ name: String, _ value: String) {
         guard !value.isEmpty else { return nil }
         let name = name.uppercased(), parts = name.split { !$0.isLetter && !$0.isNumber }.map(String.init)
         // PWD alone is a folder, MYSQL_PWD a password.
-        if Self.anywhere.contains(where: name.contains) || parts.contains(where: Self.words.contains) || parts.count > 1 && parts.last == "PWD" {
+        if !Self.harmless.contains(name), Self.anywhere.contains(where: name.contains) || parts.contains(where: Self.words.contains) || parts.count > 1 && parts.last == "PWD" {
             self = .name
         } else if Self.hasPassword(value) {
             self = .address
@@ -63,25 +69,33 @@ enum ProcessSecret: Sendable {
         }
     }
 
-    /// scheme://name:password@host, anywhere in it; the name can be empty. One pass, however long the text is.
+    /// scheme://name:password@host, anywhere in it; the name can be empty. #3145: scheme://token@host too, where nothing but the
+    /// token stands between. One pass, however long the text is.
     static func hasPassword(_ value: String) -> Bool {
-        var before: (UInt8, UInt8) = (0, 0), isInside = false, colon: Int?, at = 0
+        var before: (UInt8, UInt8) = (0, 0), isInside = false, colon: Int?, token: Int?, at = 0
         for byte in value.utf8 {
             defer { (before, at) = ((before.1, byte), at + 1) }
-            if byte <= 0x20 { (isInside, colon) = (false, nil) }
+            if byte <= 0x20 { (isInside, colon, token) = (false, nil, nil) }
             if byte == UInt8(ascii: "/"), before == (UInt8(ascii: ":"), UInt8(ascii: "/")) {
-                (isInside, colon) = (true, nil)
+                (isInside, colon, token) = (true, nil, 0)
             } else if isInside, byte == UInt8(ascii: ":"), colon == nil {
-                colon = at
+                (colon, token) = (at, nil)
             } else if byte == UInt8(ascii: "@"), let colon, at > colon + 1 {
                 return true
+            } else if let long = token {
+                if byte == UInt8(ascii: "@"), long >= leastToken { return true }
+                switch byte {
+                case UInt8(ascii: "@"), UInt8(ascii: "/"), UInt8(ascii: "?"), UInt8(ascii: "#"): token = nil
+                case 0x80..<0xC0: break                 // characters are counted, not bytes
+                default: token = long + 1
+                }
             }
         }
         return false
     }
 
     var hint: String {
-        (self == .name ? "Hidden: the name says that it may be a secret." : "Hidden: it is an address with a password in it.")
+        (self == .name ? "Hidden: the name says that it may be a secret." : "Hidden: it is an address with a password or a token in it.")
             + " Show Value in the row's menu, a double click or Return shows it; Options over the list shows all of them."
     }
 }
@@ -95,8 +109,10 @@ struct ProcessEnvironmentLine {
     let group: ProcessEnvironmentGroup?
     /// nil: it is shown.
     let secret: ProcessSecret?
+    /// #3145: it may be one, shown or not.
+    var maySecret = false
 
-    private static func cut(_ text: String, _ most: Int) -> String {
+    static func cut(_ text: String, _ most: Int) -> String {
         guard let end = text.index(text.startIndex, offsetBy: most, limitedBy: text.endIndex), end < text.endIndex else { return text }
         return text[..<end] + "\u{2026}"
     }
@@ -120,6 +136,8 @@ struct ProcessEnvironmentLine {
         var row = PlainListRow(id: id, cells: [first, value, PlainListCell(group?.title ?? "")], spoken: spoken.joined(separator: ", "), kind: isLit ? group?.colour : nil)
         if group == .login { row.option = ProcessEnvironmentOption.hideLogin.rawValue }
         row.canOpen = secret != nil
+        row.holdsSecret = maySecret
+        if maySecret, secret == nil { row.secretColumn = ProcessEnvironmentColumn.value.rawValue }
         return row
     }
 }
@@ -153,11 +171,11 @@ struct ProcessEnvironmentRows: Sendable {
             let time = times[variable.name, default: 0], id = "\(time) \(variable.name)"
             times[variable.name] = time + 1
             let group = login.map { login -> ProcessEnvironmentGroup in variable.value != nil && login[variable.name] == variable.value ? .login : .program }
-            let secret = on.contains(.hideSecrets) && !shown.contains(id) ? variable.value.flatMap { ProcessSecret(variable.name, $0) } : nil
+            let found = variable.value.flatMap { ProcessSecret(variable.name, $0) }, secret = on.contains(.hideSecrets) && !shown.contains(id) ? found : nil
             if group == .program { special += 1 }
             if secret != nil { hidden += 1 }
             places[id] = place
-            rows.append(ProcessEnvironmentLine(id: id, variable: variable, group: group, secret: secret).row(on))
+            rows.append(ProcessEnvironmentLine(id: id, variable: variable, group: group, secret: secret, maySecret: found != nil).row(on))
         }
         (self.rows, self.places) = (rows, places)
         let count = rows.count
@@ -195,6 +213,7 @@ final class ProcessEnvironmentReader {
         list.opening = ("Show Value", "Shows this value until you leave the page (Return)", { [weak self] in self?.show($0) })
         list.copying = [("Copy Name", "Copy Names", { [weak self] in self?.variable($0)?.name }),
                         ("Copy Value", "Copy Values", { [weak self] in self?.variable($0)?.value })]
+        list.secretCopies = ["Copy Value"]
         list.onOption = { [weak self] in self?.show() }
     }
 

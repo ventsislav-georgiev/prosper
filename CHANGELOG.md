@@ -68,6 +68,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: System Information has a Temperatures section with the hottest CPU and GPU sensors, the fans and
   a table of every named sensor. The battery's temperature is back on macOS 27, also in System Stats, and the Battery
   page changes at once when the Mac is plugged in or unplugged. (#3143)
+- Process Inspector: the window of one program has a new page, What It May Do: as whom it runs, its sandbox, its groups
+  and its entitlements in plain words. Environment: a secret that you copy stays out of clipboard histories, and a long
+  token in an address is hidden. (#3145)
 
 ## v2.213.0
 

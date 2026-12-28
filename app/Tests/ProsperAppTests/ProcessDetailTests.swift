@@ -408,7 +408,7 @@ final class ProcessDetailWindowTests: XCTestCase {
 
     func testTheShownArgumentsAreNotCutUpToEightLines() async throws {
         let r = rig(), (model, window) = try opened(r), long = "/opt/example/" + String(repeating: "a folder/", count: 20)
-        for (list, isWhole) in [([long, "x"], true), (["x"], true), ([long, long, long, long], false)] {
+        for (list, isWhole) in [([long, "x"], true), (["x"], true), ([long, long, long, long, long], false)] {
             r.fake.arguments = .given(ProcessArguments(list))
             model.showArguments()
             await eventually("shown") { if case .shown = model.arguments { true } else { false } }
@@ -560,7 +560,7 @@ final class ProcessDetailWindowTests: XCTestCase {
         for damaged in [nil, 5, "from-the-future"] as [Any?] { XCTAssertEqual(ProcessPage(stored: damaged), .general) }
         Preferences.processInspectorPage = .general
         XCTAssertEqual(Preferences.defaults.object(forKey: key) as? String, "general")
-        XCTAssertEqual(ProcessPage.allCases, [.general, .statistics, .performance, .threads, .libraries, .memory, .environment, .files, .connections])
+        XCTAssertEqual(ProcessPage.allCases, [.general, .statistics, .performance, .threads, .libraries, .memory, .environment, .rights, .files, .connections])
         XCTAssertEqual([ProcessPage.general.turned(-1), ProcessPage.general.turned(1), ProcessPage.connections.turned(1)], [.connections, .statistics, .general])
         XCTAssertEqual(ProcessPage.general.turned(1, in: []), .general)
     }

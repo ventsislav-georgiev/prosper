@@ -7,7 +7,7 @@ import os
 /// #3122: the pages of the window for one process, in the order of their tabs. A new one is a case here and its view in
 /// `ProcessDetailPage`. The raw value is what is stored.
 enum ProcessPage: String, CaseIterable, Sendable {
-    case general, statistics, performance, threads, libraries, memory, environment, files, connections
+    case general, statistics, performance, threads, libraries, memory, environment, rights, files, connections
 
     /// A name that is none of these, or no text at all, is the first page.
     init(stored: Any?) { self = (stored as? String).flatMap(Self.init(rawValue:)) ?? .general }
@@ -21,6 +21,7 @@ enum ProcessPage: String, CaseIterable, Sendable {
         case .libraries: "Libraries"
         case .memory: "Memory"
         case .environment: "Environment"
+        case .rights: "What It May Do"
         case .files: "Open Files"
         case .connections: "Connections"
         }
@@ -67,7 +68,7 @@ enum ProcessDetailWork {
         queue.qualityOfService = .background
         return queue
     }()
-    enum Call: Hashable { case files, regions, libraryFiles, memory, environment, signatures }
+    enum Call: Hashable { case files, regions, libraryFiles, memory, environment, rights, signatures }
     private struct Asked: Hashable { let program: ProcessIdentity, call: Call }
     private static let asked = OSAllocatedUnfairLock<Set<Asked>>(initialState: [])
 
@@ -120,6 +121,9 @@ final class ProcessDetailModel: ObservableObject {
     /// #3132: the list of the Environment page, and what reads it.
     let environment: PlainList
     let environmentReader: ProcessEnvironmentReader
+    /// #3145: the list of the page What It May Do, and what reads it.
+    let rights: PlainList
+    let rightsReader: ProcessRightsReader
     private var isRevealing = false
     private let coloursOff: () -> Set<ProcessRowKind>
     private let history: ProcessHistory, keepLayout: (ProcessStatisticsLayout) -> Void
@@ -141,6 +145,7 @@ final class ProcessDetailModel: ObservableObject {
             if isCovered { libraryReader.rest() }
             if isCovered { memoryReader.rest() }
             if isCovered { environmentReader.rest() }
+            if isCovered { rightsReader.rest() }
             if isCovered { rest() } else { refreshNow() }
         }
     }
@@ -190,6 +195,10 @@ final class ProcessDetailModel: ObservableObject {
         environment = PlainList(name: sixth, columns: ProcessEnvironmentColumn.all(hasGroups: login != nil), usual: ProcessEnvironmentColumn.usual,
                                 options: ProcessEnvironmentOption.all(hasGroups: login != nil), layout: list(sixth), keep: { keepList(sixth, $0) }, highlighting: highlighting)
         environmentReader = ProcessEnvironmentReader(id: row.id, read: source.environment, login: login, list: environment, live: live)
+        let seventh = ProcessPage.rights.rawValue
+        rights = PlainList(name: seventh, columns: ProcessRightsColumn.all, usual: ProcessRightsColumn.usual, then: ProcessRightsColumn.then,
+                           options: ProcessRightsOption.all, layout: list(seventh), keep: { keepList(seventh, $0) }, highlighting: highlighting)
+        rightsReader = ProcessRightsReader(id: row.id, read: source.rights, list: rights, live: live)
         actions = ProcessActions(signals: signals, pause: ending)
         (self.source, fetchIcon, self.interval, self.isFed, self.now) = (source, icon, interval, isFed, now)
         (self.keepPage, self.pause) = (keepPage, pause)
@@ -206,6 +215,8 @@ final class ProcessDetailModel: ObservableObject {
         memoryReader.isLive = { [weak self] in self?.isLive ?? false }
         environmentReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .environment } ?? false }
         environmentReader.isLive = { [weak self] in self?.isLive ?? false }
+        rightsReader.isOnPage = { [weak self] in self.map { !$0.isStopped && !$0.isCovered && $0.page == .rights } ?? false }
+        rightsReader.isLive = { [weak self] in self?.isLive ?? false }
         actions.onWaited = { [weak self] in self?.refreshNow() }
         actions.announce = { text in
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -239,6 +250,7 @@ final class ProcessDetailModel: ObservableObject {
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.forget()
+        rightsReader.forget()
         arguments = .hidden
         onTitle = nil
         actions.stop()
@@ -258,6 +270,7 @@ final class ProcessDetailModel: ObservableObject {
         libraryReader.isDue = true
         memoryReader.want()
         environmentReader.want()
+        rightsReader.want()
         run(isAsked: true)
     }
 
@@ -334,7 +347,7 @@ final class ProcessDetailModel: ObservableObject {
     /// Only for the page on screen.
     private func refreshNumbers() {
         switch page {
-        case .general, .threads, .libraries, .memory, .environment, .files, .connections: break
+        case .general, .threads, .libraries, .memory, .environment, .rights, .files, .connections: break
         case .statistics:
             let lines = statistics.lines(history.newest(id))
             if lines != live.lines { live.lines = lines }
@@ -357,6 +370,8 @@ final class ProcessDetailModel: ObservableObject {
             arguments = .hidden         // the ones shown were the other program's
             environmentReader.forget()
             environmentReader.ask()
+            rightsReader.forget()
+            rightsReader.ask()
             askOnce()
             onTitle?(title)
         }
@@ -375,9 +390,11 @@ final class ProcessDetailModel: ObservableObject {
         if live.libraries == .late { live.libraries = .not(ProcessGeneralContent.text(.ended)) }
         if live.memory == .late { live.memory = .not(ProcessGeneralContent.text(.ended)) }
         if live.environment == .late { live.environment = .not(ProcessGeneralContent.text(.ended)) }
+        if live.rights == .late { live.rights = .not(ProcessGeneralContent.text(.ended)) }
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.rest()
+        rightsReader.rest()
         draw()
         onTitle?(title)
         actions.announce("\(state.row.shownName) ended")
@@ -396,6 +413,7 @@ final class ProcessDetailModel: ObservableObject {
         libraryReader.rest()
         memoryReader.rest()
         environmentReader.leave()
+        rightsReader.rest()
         page = new
         keepPage(new)
         if ended != nil {                           // the last values
@@ -417,6 +435,7 @@ final class ProcessDetailModel: ObservableObject {
         case .libraries: libraryReader.ask()
         case .memory: memoryReader.ask()
         case .environment: environmentReader.ask()
+        case .rights: rightsReader.ask()
         case .files: askFiles()
         case .connections: askConnections()
         }
@@ -526,6 +545,7 @@ final class ProcessDetailModel: ObservableObject {
         case .libraries: libraries
         case .memory: memory
         case .environment: environment
+        case .rights: rights
         case .files: files
         case .connections: connections
         }
@@ -658,6 +678,8 @@ final class ProcessDetailWindows {
     static let full = "\(most) windows are open for single programs. Close one first."
     /// The seven columns of the Statistics page, beside a permanent scroll bar.
     static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 690 * scale, height: 420 * scale) }
+    /// #3145: of a window without a stored frame: wide enough for the ten tabs, also at the smallest text.
+    static func usualSize(scale: CGFloat) -> NSSize { NSSize(width: 776 * scale, height: 560 * scale) }
 
     private struct Entry {
         let window: ProcessDetailNSWindow, model: ProcessDetailModel
@@ -771,7 +793,7 @@ final class ProcessDetailWindows {
         window.titlebarAppearsTransparent = true
         window.identifier = themedIdentifier
         let s = ThemeRuntime.scale
-        window.setContentSize(NSSize(width: 700 * s, height: 560 * s))
+        window.setContentSize(usualSize(scale: s))
         window.contentMinSize = contentMinSize(scale: s)
         SettingsWindow.applyWindowOpacity(window)
         window.isReleasedWhenClosed = false
@@ -849,6 +871,7 @@ struct ProcessDetailPage: View {
         case .libraries: ProcessLibrariesPage(live: model.live, list: model.libraries)
         case .memory: ProcessMemoryPage(live: model.live, list: model.memory, isOver: model.ended != nil) { [weak model] in model?.memoryReader.refresh() }
         case .environment: ProcessEnvironmentPage(live: model.live, list: model.environment, isOver: model.ended != nil) { [weak model] in model?.environmentReader.refresh() }
+        case .rights: ProcessRightsPage(live: model.live, list: model.rights, isOver: model.ended != nil) { [weak model] in model?.rightsReader.refresh() }
         case .files: ProcessFilesPage(live: model.live, list: model.files)
         case .connections: ProcessConnectionsPage(live: model.live, list: model.connections)
         }

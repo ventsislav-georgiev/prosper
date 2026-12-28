@@ -29,6 +29,9 @@ public struct ProcessSigning: Sendable, Equatable {
     public var isAdHoc: Bool { has(0x2) }
     public var allowsDebugging: Bool { has(0x4) }           // get-task-allow
     public var isHardened: Bool { has(0x1_0000) }
+    /// #3145: asked for by the program, or put on it by macOS.
+    public var checksLibraries: Bool { has(0x2000) || has(0x10) }
+    public var isRestricted: Bool { has(0x800) }
     public var isPlatform: Bool { has(0x0400_0000) }
     public var isSigned: Bool { has(0x2000_0000) }
 

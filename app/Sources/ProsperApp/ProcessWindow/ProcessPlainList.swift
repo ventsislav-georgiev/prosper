@@ -1,5 +1,6 @@
 import AppKit
 import ProsperClipboard
+import ProsperCore
 import SwiftUI
 
 // #3129: a flat list for the pages of one program's window: columns to sort, move, widen and hide, a filter over it, and Copy.
@@ -61,6 +62,8 @@ struct PlainListRow: Identifiable, Equatable, Sendable {
     var path: String?
     /// The page's first menu entry, Return and a double click are for it.
     var canOpen = false
+    /// #3145: its value may be a secret, shown now or not; and the column that shows one now.
+    var holdsSecret = false, secretColumn: String?
     /// #3140: the addresses it stands for: a whole one in the filter finds it.
     var span: Range<UInt64>?
     var shownKind: ProcessRowKind? { mark ?? kind }
@@ -256,6 +259,8 @@ final class PlainList: ObservableObject {
     var isOpeningOnlyWhereItCan = false
     /// What else the menu copies, a line for each chosen row that has it.
     var copying: [(one: String, many: String, text: (PlainListRow) -> String?)] = []
+    /// #3145: the entries of `copying` that take the value itself, also of a row that hides it.
+    var secretCopies: Set<String> = []
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -805,12 +810,25 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func texts(_ row: PlainListRow, _ columns: [PlainListColumn]) -> String {
         columns.compactMap { list.places[$0.id] }.map { row.cells.indices.contains($0) ? row.cells[$0].whole ?? row.cells[$0].text : "" }.joined(separator: "\t")
     }
-    private func put(_ lines: [String]) {
+    /// #3145: a secret has the mark that clipboard histories pass over, Prosper's own too. Text and mark come in one step: a
+    /// history that looks in between would take the text.
+    private func put(_ lines: [String], isSecret: Bool = false) {
         guard !lines.isEmpty else { return }
+        let text = lines.joined(separator: "\n")
         Pasteboard.general.clearContents()
-        Pasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        guard isSecret else { return _ = Pasteboard.general.setString(text, forType: .string) }
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardCapture.concealedMarker))
+        Pasteboard.general.writeObjects([item])
     }
-    private func copySelected() { put(selected().map { texts($0, list.shownColumns) }) }
+    private func showSecret(_ rows: [PlainListRow], _ columns: [PlainListColumn]) -> Bool {
+        rows.contains { row in row.secretColumn != nil && columns.contains { $0.id == row.secretColumn } }
+    }
+    private func copySelected() {
+        let rows = selected(), columns = list.shownColumns
+        put(rows.map { texts($0, columns) }, isSecret: showSecret(rows, columns))
+    }
 
     private func add(_ title: String, to menu: NSMenu, isOn: Bool = false, isEnabled: Bool = true, _ run: @escaping () -> Void) {
         let item = ProcessMenuItem(title: title, run: run)
@@ -848,8 +866,8 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             menu.items.last?.toolTip = opening.hint
         }
         for copying in list.copying {
-            let lines = rows.compactMap(copying.text)
-            add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines) }
+            let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
+            add(lines.count > 1 ? copying.many : copying.one, to: menu, isEnabled: !lines.isEmpty) { [weak self] in self?.put(lines, isSecret: isSecret) }
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         add("Copy", to: menu, isEnabled: !rows.isEmpty) { [weak self] in self?.copySelected() }
@@ -857,12 +875,12 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             let column = columns[column]
             add("Copy \"\(column.title)\"", to: menu, isEnabled: !rows.isEmpty) { [weak self] in
                 guard let self else { return }
-                put(rows.map { self.texts($0, [column]) })
+                put(rows.map { self.texts($0, [column]) }, isSecret: showSecret(rows, [column]))
             }
         }
         add("Copy All", to: menu, isEnabled: !shown.isEmpty) { [weak self] in
             guard let self else { return }
-            put([columns.map(\.title).joined(separator: "\t")] + shown.map { self.texts($0, columns) })
+            put([columns.map(\.title).joined(separator: "\t")] + shown.map { self.texts($0, columns) }, isSecret: showSecret(shown, columns))
         }
         menu.addItem(.separator())
         let order = NSMenu()
