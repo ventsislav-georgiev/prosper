@@ -80,6 +80,7 @@ struct ServiceContent: Equatable {
         self.groups = groups.filter { !$0.lines.isEmpty }
     }
 
+    static func seconds(_ number: Int) -> String { number == 1 ? "1 second" : "\(number.formatted()) seconds" }
     private static func short(_ text: String) -> String { ProcessEnvironmentLine.cut(ProcessText.shown(text), ProcessEnvironmentLine.mostInHint) }
     private static func cutWords(_ names: [String]) -> String { names.count < LaunchPlist.mostWakes ? "" : ". The file may have more" }
 
@@ -112,7 +113,7 @@ struct ServiceContent: Equatable {
             if texts.count >= LaunchPlist.mostWakes { lines.append(Line(title: title, text: "The file may have more of them")) }
         }
         if plist.runsAtLoad { add(domain == .user ? "At login" : "At start", ["As soon as macOS loads it"]) }
-        if let interval = plist.interval { add("Interval", ["Every \(interval.formatted()) seconds"]) }
+        if let interval = plist.interval { add("Interval", ["Every \(seconds(interval))"]) }
         add("Time", plist.calendar.map(time))
         add("Folder", plist.watched.map { "A change of \($0)" } + plist.queues.map { "Something in \($0)" })
         if plist.startsOnMount { add("Disk", ["Each time a disk is mounted"]) }
@@ -162,7 +163,7 @@ struct ServiceContent: Equatable {
             }
             add("Kept alive", text)
         }
-        if let throttle = plist.throttle { add("Throttle", "At least \(throttle.formatted()) seconds between two starts") }
+        if let throttle = plist.throttle { add("Throttle", "At least \(seconds(throttle)) between two starts") }
         return lines
     }
 

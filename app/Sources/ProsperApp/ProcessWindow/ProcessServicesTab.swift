@@ -129,7 +129,7 @@ extension LaunchJob {
             return names.count > 5 ? shown + " and \((names.count - 5).formatted()) more" : shown
         }
         var all: [(String, String)] = []
-        if let interval = plist.interval { all.append(("Time", "Every \(interval.formatted()) seconds.")) }
+        if let interval = plist.interval { all.append(("Time", "Every \(ServiceContent.seconds(interval)).")) }
         if plist.times > 0 {
             let times = plist.times == 1 ? "At a time of the calendar." : "At \(plist.times.formatted()) times of the calendar."
             if plist.interval == nil { all.append(("Time", times)) } else { all[0].1 += " " + times }
@@ -294,6 +294,8 @@ final class ProcessServicesLive: ObservableObject {
     var openProperties: (LaunchJob) -> String? = { _ in nil }
     /// An action is at work or over, and this tab is not seen.
     var onUnseen: () -> Void = {}
+    /// #3155: a service by its id as it was read last, also when this tab has read nothing.
+    var known: (String) -> LaunchJob? = { _ in nil }
     /// #3155: the row to choose when the next reading is there.
     private var wanted: LaunchJob?
 
@@ -426,7 +428,7 @@ final class ProcessServicesLive: ObservableObject {
         for running in [reading, waiting] { running?.cancel() }
         (reading, waiting, watch, model, reader) = (nil, nil, nil, nil, nil)
         (list.main, list.focusField, list.focusTable, list.onOption, list.opening) = (nil, nil, nil, nil, nil)
-        (onAnswer, openProperties, onUnseen, wanted) = (nil, { _ in nil }, {}, nil)
+        (onAnswer, openProperties, onUnseen, known, wanted) = (nil, { _ in nil }, {}, { _ in nil }, nil)
         list.empty()
         (files, jobs, reveal, wasOn, wasChosen, isStarted, owed) = ([:], [:], { _ in }, false, false, false, 0)
     }

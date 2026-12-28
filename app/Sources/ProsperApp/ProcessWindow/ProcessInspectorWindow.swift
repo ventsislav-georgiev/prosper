@@ -150,6 +150,7 @@ final class ProcessInspectorWindow {
         model.frame.services.onAnswer = { [weak self] in self?.details.services.book.take($0, began: $1, at: $2) }
         model.frame.services.openProperties = { [weak self] in self?.details.services.open($0) }
         model.frame.services.onUnseen = { [weak self] in self?.details.services.book.changed() }
+        model.frame.services.known = { [weak self] id in self?.details.services.book.last?.jobs.first { $0.id == id } }
         model.leaders = leaders
         model.alsoReads = { [weak self] in self?.details.showsGPU == true ? .gpu : [] }
         model.frame.system = { [weak self] in self?.reading() }
@@ -258,7 +259,7 @@ struct ProcessInspectorView: View {
             }
             // #3155: on both tabs: the menu of a process starts and stops services too.
             Group {
-                ServiceResults(actions: frame.services.actions, job: { [weak model] in model?.frame.services.jobs[$0] }).modifier(behind)
+                ServiceResults(actions: frame.services.actions, job: { [weak model] in model?.frame.services.known($0) }).modifier(behind)
             }
             if frame.settings.showsStatusBar { ProcessStatusBar(model: model).modifier(behind) }
         }

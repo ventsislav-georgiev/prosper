@@ -94,6 +94,7 @@ final class ProcessServiceContentTests: XCTestCase {
             try feed.put("a.plain", .daemons, ["UserName": "example"])
         }
         XCTAssertEqual(texts(all["a.interval"], "Interval"), ["Every 300 seconds"])
+        XCTAssertEqual(ServiceContent.seconds(1), "1 second")
         XCTAssertEqual(texts(all["a.interval"], "At login"), ["As soon as macOS loads it"])
         XCTAssertEqual(texts(all["a.interval"], "Throttle"), ["At least 30 seconds between two starts"])
         XCTAssertEqual(texts(all["a.interval"], "Kept alive"), [], "what the file does not say has no line")
@@ -415,6 +416,20 @@ final class ProcessServiceWindowTests: XCTestCase {
         r.s.live.actions.answer(true)
         await eventually("stopped") { r.launchctl.lines == ["bootout gui/501/com.example.sync"] && r.s.live.actions.work == nil }
         await eventually("and the menu knows it") { r.menu(ServiceStage.rows[1]) == nil }
+    }
+
+    /// From the menu of a process, with the tab never opened: Try Again knows the service.
+    func testTryAgainWithoutTheTab() async throws {
+        let r = try await stage(.processes), acts = r.s.live.actions
+        await eventually("there") { r.menu(ServiceStage.rows[1]) != nil }
+        r.launchctl.answer = { _ in LaunchAnswer(status: 1, text: "Not permitted") }
+        (r.menu(ServiceStage.rows[1])?.submenu?.items[4] as? ProcessMenuItem)?.press()
+        acts.answer(true)
+        await eventually("refused") { acts.work == nil && acts.notes.last?.again == .stop }
+        XCTAssertTrue(r.s.live.jobs.isEmpty, "the tab has read nothing")
+        let note = try XCTUnwrap(acts.notes.last)
+        acts.again(note, r.s.live.known(note.id))
+        XCTAssertEqual(acts.question?.title, "Stop com.example.sync?")
     }
 
     /// The tab was never opened: the first reading of the programs is followed by one of the services, and later ones are not.

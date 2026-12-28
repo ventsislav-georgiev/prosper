@@ -396,7 +396,7 @@ struct ServiceResults: View {
         if let work = actions.work {
             ProcessResultBar(count: 1, clear: nil) {
                 line(work.text)
-                ProcessButton(title: "Cancel") { actions.cancel() }.help("Wait no longer (Esc in the list). What macOS was asked goes on")
+                ProcessButton(title: "Cancel") { actions.cancel() }.help("Wait no longer. What macOS was asked goes on")
             }
         }
         if !actions.notes.isEmpty {
