@@ -178,10 +178,10 @@ final class XrayFieldBoxTests: XCTestCase {
                 // #3144: a field that macOS gave the height of another font moves the list by what is missing; its cell knows it
                 let missing = try XCTUnwrap(field.cell).cellSize.height - at.height
                 if abs(missing) > 1 { print("#3144 FIELDS \(what), its cell \(at.height + missing)") }
-                let off = abs(missing) > 1 ? [0, missing] : [0]
+                let off = abs(missing) > 1 ? missing : 0
                 let under = s.top + sz(10) + old.height + sz(4) + s.between, centre = s.top + sz(10) + old.height / 2
-                XCTAssertTrue(off.contains { abs(list.minY + $0 - under) <= close }, "list, not \(under): \(what)")
-                XCTAssertTrue(off.contains { abs(at.midY + $0 / 2 - centre) <= middle }, "middle, not \(centre): \(what)")
+                XCTAssertEqual(list.minY + off, under, accuracy: close, what)
+                XCTAssertEqual(at.midY + off / 2, centre, accuracy: middle, what)
                 XCTAssertEqual(s.textX ?? -1, sz(10) + old.text, accuracy: 1.1, what)
                 XCTAssertEqual(s.fields.count, 1, what)
                 XCTAssertEqual(field.placeholderString ?? field.placeholderAttributedString?.string, want.placeholder, what)
