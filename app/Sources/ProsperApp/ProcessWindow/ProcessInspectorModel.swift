@@ -28,10 +28,13 @@ actor ProcessReader {
     private let groups: ProcessGroupBook?
     /// #3117: nil: the numbers of the whole Mac are not read.
     private let totals: ProcessTotalsBook?
+    /// #3116: nil: the rows come with their GPU, or without.
+    private let gpu: ProcessGPUBook?
 
     init(source: Source? = nil, facts: (any ProcessFactReader)? = nil, coalitions: (any CoalitionReader)? = nil,
-         totals: ProcessTotalsBook? = nil) {
+         totals: ProcessTotalsBook? = nil, gpu: ProcessGPUBook? = nil) {
         self.source = source
+        self.gpu = gpu ?? (source == nil ? ProcessGPUBook() : nil)
         self.totals = totals ?? (source == nil ? ProcessTotalsBook() : nil)
         let live = LiveProcessFacts { try? BoundedFileRead.data(URL(fileURLWithPath: $0), maxBytes: $1) }
         book = (facts ?? (source == nil ? live : nil)).map { ProcessFactBook($0) }
@@ -44,6 +47,7 @@ actor ProcessReader {
         book?.close()
         groups?.close()
         totals?.close()
+        gpu?.close()
     }
 
     /// `first`: the rows on screen, whose facts are asked first. `mac`: what is read of the whole Mac besides the columns' totals.
@@ -56,12 +60,14 @@ actor ProcessReader {
         Perf.end("process.read", reading)
         guard var rows = read else { return nil }
         let time = Date(), steady = NetworkReader.monotonicSeconds()        // #3133: of the numbers, not of the facts after them
+        if let gpu { rows = gpu.fill(rows, reads) }
         // Who belongs together is one of the facts.
         let isGrouped = groups != nil && !reads.isDisjoint(with: .groups)
         if let book { rows = await book.fill(rows, isGrouped ? reads.union(.ids) : reads, first: first) }
         if let groups { rows = await groups.fill(rows, reads) }
         let leaders = ProcessLeaders.of(rows, time: time, steady: steady)
-        let all = await ofMac ?? ProcessTotals()
+        var all = await ofMac ?? ProcessTotals()
+        if reads.contains(.gpu) { all.gpu = ProcessGPU.total(rows) }
         let ordering = Perf.begin("process.order")
         defer { Perf.end("process.order", ordering) }
         // #3091: a row that has just ended is searched and put in order like the others, so it stays where it was.
@@ -120,6 +126,8 @@ final class ProcessInspectorModel: ObservableObject {
     var onReading: (([ProcessRow]) -> Void)?
     /// #3133: hears of each reading who led. It is the window's, and stays when the window closes.
     var leaders: ProcessLeaderHistory?
+    /// #3116: what the windows of single programs need of each reading, besides the columns.
+    var alsoReads: () -> ProcessReads = { [] }
     /// #3091: other colours, the same rows.
     var onColours: (() -> Void)?
     /// #3088: the processes on screen; the table sets it.
@@ -190,6 +198,7 @@ final class ProcessInspectorModel: ObservableObject {
          facts: (any ProcessFactReader)? = nil,
          coalitions: (any CoalitionReader)? = nil,
          totals: ProcessTotalsBook? = nil,
+         gpu: ProcessGPUBook? = nil,
          signals: ProcessSignals = ProcessSignals(apps: .live),
          interval: ProcessInterval = .usual,
          keep: @escaping (ProcessInterval) -> Void = { _ in },
@@ -207,7 +216,7 @@ final class ProcessInspectorModel: ObservableObject {
         refresh = ProcessRefreshState(interval: interval)
         actions = ProcessActions(signals: signals, pause: ending)
         choice = ProcessColumnChoice(sets: sets, keep: keepSets)
-        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions, totals: totals)
+        reader = ProcessReader(source: source, facts: facts, coalitions: coalitions, totals: totals, gpu: gpu)
         self.keep = keep
         self.columns = columns
         self.keepColumns = keepColumns
@@ -244,7 +253,7 @@ final class ProcessInspectorModel: ObservableObject {
         marks = ProcessRowMarks()
         reader.close()
         (onChange, onColumns, onScreen, focusField, focusTable) = (nil, nil, nil, nil, nil)
-        (onReading, history, leaders) = (nil, nil, nil)
+        (onReading, history, leaders, alsoReads) = (nil, nil, nil, { [] })
         actions.stop()
         choice.stop()
         frame.stop()
@@ -323,6 +332,8 @@ final class ProcessInspectorModel: ObservableObject {
         isReading = true
         begun = now()
         round += 1
+        // #3116: nobody sees the GPU column of a covered window; the windows of single programs show its readings too.
+        let reads = (isCovered ? reads.subtracting(.gpu) : reads).union(alsoReads())
         return (tree, search, reads, statusReads, reads.isDisjoint(with: .facts) ? [] : onScreen?() ?? [],
                 ProcessRowPast(last: last, marks: marks, isGap: isGap, round: round, off: coloursOff))
     }

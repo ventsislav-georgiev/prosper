@@ -90,9 +90,9 @@ final class ProcessTotalsTests: XCTestCase {
         func texts(_ totals: ProcessTotals) -> [ProcessColumn: String] {
             Dictionary(uniqueKeysWithValues: ProcessColumn.allCases.compactMap { c in c.spec.total.map { (c, $0(totals) ?? "none") } })
         }
-        XCTAssertEqual(texts(all), [.cpu: StatsFormat.percent(0.5 * ProcessFormat.cores), .cpuOfMac: "50.0%", .memory: "8.0 GB",
+        XCTAssertEqual(texts(all), [.cpu: StatsFormat.percent(0.5 * ProcessFormat.cores), .cpuOfMac: "50.0%", .gpu: "none", .memory: "8.0 GB",
                                     .disk: "3.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "1.0 MB/s"])
-        XCTAssertEqual(texts(ProcessTotals(diskRead: 5)), [.cpu: "none", .cpuOfMac: "none", .memory: "none", .disk: "none", .diskRead: "5 B/s", .diskWrite: "none"])
+        XCTAssertEqual(texts(ProcessTotals(diskRead: 5)), [.cpu: "none", .cpuOfMac: "none", .gpu: "none", .memory: "none", .disk: "none", .diskRead: "5 B/s", .diskWrite: "none"])
         XCTAssertEqual(Set(texts(ProcessTotals(cpu: .nan, memory: .infinity, diskRead: .nan, diskWritten: .nan)).values), ["none"])
     }
 
@@ -419,7 +419,7 @@ final class ProcessTotalsHeaderTests: XCTestCase {
         defer { ThemeRuntime.scale = scale }
         for size in [0.7, 1, 1.45] {
             ThemeRuntime.scale = size
-            let most = ProcessTotals(cpu: 1, memory: 999.9 * 1_073_741_824, diskRead: 499_900_000, diskWritten: 499_900_000)
+            let most = ProcessTotals(cpu: 1, memory: 999.9 * 1_073_741_824, diskRead: 499_900_000, diskWritten: 499_900_000, gpu: 1)
             for column in ProcessColumn.allCases {
                 guard let text = column.spec.total?(most) else { continue }
                 let room = sz(column.spec.width) - sz(12), total = ProcessHeaderCell.text(text, isOn: true, isTotal: true).size()

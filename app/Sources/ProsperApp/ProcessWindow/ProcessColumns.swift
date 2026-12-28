@@ -7,6 +7,7 @@ import StatsCore
 enum ProcessColumn: String, CaseIterable, Sendable {
     case name, pid, parentPID, children
     case cpu, cpuHistory, cpuOfMac, cpuAverage, cpuSystem, cpuProgram, cpuTime
+    case gpu, gpuTime, gpuHistory
     case memory, memoryHistory, peakMemory, memoryChange, residentMemory, virtualSize
     case disk, diskHistory, diskRead, diskWrite, diskReadTotal, diskWrittenTotal
     case user, root, nice, state
@@ -63,6 +64,11 @@ enum ProcessColumn: String, CaseIterable, Sendable {
             }
         case .cpuTime:
             return .counted("CPU time", "CPU time in all", width: 100, text: F.cpuTime, own: { $0.numbers?.cpuSeconds }, group: { $0.cpuSeconds })
+
+        // #3116
+        case .gpu: return .gpu("GPU", width: 70, isUsual: true, isRate: true, total: .gpu, about: ProcessColumnSpec.aboutGPU, text: F.share) { $0.share }
+        case .gpuTime: return .gpu("GPU time", "GPU time of the open connections", width: 100, about: ProcessColumnSpec.aboutGPUTime, text: F.cpuTime) { $0.seconds }
+        case .gpuHistory: return Self.gpu.made.graph("GPU History", width: 100, reads: .gpu)
 
         case .memory: return .number("Memory", width: 90, isUsual: true, total: .memory, text: StatsFormat.bytes) { ($0.numbers?.memory).map { Double($0) } }
         case .memoryHistory: return Self.memory.made.graph("Memory History", width: 112, reads: .memoryTotal)
@@ -186,6 +192,21 @@ struct ProcessColumnSpec: Sendable {
     static let silentApp = "The app around this program does not say."
     static let countedTogether = "Counted by macOS for this program, with its ended helpers and earlier runs"
     static let oneKind = "This Mac has one kind of cores, or macOS does not tell them apart."
+    // #3116
+    static let noGPU = "macOS does not tell on this Mac how much of the GPU each program uses."
+    static let refusedGPU = "macOS does not tell how much of the GPU this program uses."
+    static let aboutGPU = "Share of the whole GPU now; with several GPUs, of all of them together. macOS counts a job when it ends."
+    static let aboutGPUTime = "How long the GPU has worked for the program since it began to use it. Only connections to the GPU that are open now count, so it can go down."
+
+    /// Why there is no GPU number.
+    @Sendable static func lackingGPU(_ row: ProcessRow) -> String {
+        switch row.gpu {
+        case .notAsked, .given: tooEarly
+        case .late: notComing
+        case .missing: noGPU
+        case .refused: refusedGPU
+        }
+    }
 
     @Sendable static func noBundle(_ bundle: ProcessBundle) -> String {
         switch bundle.problem {
@@ -217,6 +238,8 @@ struct ProcessColumnSpec: Sendable {
     /// nil: a dash.
     let text: Text
     let sorted: @Sendable (_ rows: [ProcessRow], _ ascending: Bool) -> [ProcessRow]
+    /// #3116: more about the numbers, for the tooltip of the header.
+    var about: String?
 
     static func words<Key: Comparable & Sendable>(
         _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, reads: ProcessReads = [], lacking: Text? = nil,
@@ -248,7 +271,7 @@ struct ProcessColumnSpec: Sendable {
     /// #3092: the past of this value. Its order, its text and why there is none are those of the value of now.
     func graph(_ title: String, width: CGFloat, isUsual: Bool = false, reads: ProcessReads) -> Self {
         Self(title: title, name: title, width: width, isText: false, isUsual: isUsual, isRate: isRate, reads: reads, lacking: lacking, note: note,
-             total: nil, text: text, sorted: sorted)
+             total: nil, text: text, sorted: sorted, about: about)
     }
 
     /// A value that is not finite is none.
@@ -261,6 +284,18 @@ struct ProcessColumnSpec: Sendable {
         return Self(title: title, name: name ?? title, width: width, isText: false, isUsual: isUsual, isRate: isRate,
                     reads: reads.union(total?.reads ?? []), lacking: lacking, note: note, total: total?.shown(text),
                     text: { known($0).flatMap(text) }, sorted: { sort($0, $1, by: known) })
+    }
+
+    /// #3116: told of every program, whoever it belongs to.
+    static func gpu(
+        _ title: String, _ name: String? = nil, width: CGFloat, isUsual: Bool = false, isRate: Bool = false, total: ProcessTotal? = nil, about: String,
+        text: @escaping @Sendable (Double) -> String?, value: @escaping @Sendable (ProcessGPU) -> Double?
+    ) -> Self {
+        var spec = number(title, name, width: width, isUsual: isUsual, isRate: isRate, reads: .gpu, lacking: lackingGPU, total: total, text: text) {
+            $0.gpu.value.flatMap(value)
+        }
+        spec.about = about
+        return spec
     }
 
     /// #3089: a number that macOS refuses for other users' programs and tells of their group. The process's own always wins; the
@@ -379,6 +414,9 @@ enum ProcessFormat {
     @Sendable static func whole(_ value: Double) -> String? { Int(exactly: value.rounded()).map { String($0) } }
     /// With a tenth: a share of the whole Mac is often below one percent.
     @Sendable static func percent(_ share: Double) -> String? { String(format: "%.1f%%", share * 100) }
+
+    /// #3116: of the GPU, of which most programs use little.
+    @Sendable static func share(_ share: Double) -> String? { String(format: "%.2f%%", share * 100) }
 
     @Sendable static func watts(_ watts: Double) -> String? {
         let small = max(watts, 0) * 1_000

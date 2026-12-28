@@ -7,7 +7,7 @@ extension ProcessGraphKind {
     var lower: ProcessGraphColor? {
         switch self {
         case .cpu: .cpuSystem
-        case .memory: nil
+        case .memory, .gpu: nil
         case .disk: .read
         }
     }
@@ -16,13 +16,14 @@ extension ProcessGraphKind {
         case .cpu: .cpuUser
         case .memory: .memory
         case .disk: .write
+        case .gpu: .graphics
         }
     }
 
     /// The value at the full height. A small program stays small beside the Mac, and a large one is never cut.
     func full(highest: Double, _ mac: ProcessTotals) -> Double {
         switch self {
-        case .cpu: 1
+        case .cpu, .gpu: 1
         case .memory: max(highest, (mac.memory ?? 0) / 4)
         case .disk: max(highest, (mac.diskRead ?? 0) + (mac.diskWritten ?? 0))
         }
@@ -34,6 +35,7 @@ extension ProcessGraphKind {
         case .cpu: "CPU"
         case .memory: "Memory"
         case .disk: "Disk"
+        case .gpu: "GPU"
         }
         var said = now.map { "\(name) now \($0)" + (self == .cpu ? " of this Mac" : "") } ?? "\(name) now not known"
         let all = samples.compactMap { sample -> Double? in
@@ -41,6 +43,7 @@ extension ProcessGraphKind {
             case .cpu: sample.cpu.map { $0 / ProcessFormat.cores }
             case .memory: sample.memory
             case .disk: sample.disk
+            case .gpu: sample.gpu
             }
         }
         guard all.count > 1, let highest = all.max(), let first = samples.first, let last = samples.last else { return said }
@@ -48,6 +51,7 @@ extension ProcessGraphKind {
         case .cpu: ProcessFormat.percent(highest) ?? ""
         case .memory: StatsFormat.bytes(highest)
         case .disk: StatsFormat.rateMenu(highest)
+        case .gpu: ProcessFormat.share(highest) ?? ""
         }
         said += ", highest \(text)"
         return said + (ProcessFormat.span(last.time.timeIntervalSince(first.time).rounded()).map { " in the last \($0)" } ?? "")
@@ -61,6 +65,7 @@ extension ProcessColumn {
         case .cpuHistory: .cpu
         case .memoryHistory: .memory
         case .diskHistory: .disk
+        case .gpuHistory: .gpu
         default: nil
         }
     }

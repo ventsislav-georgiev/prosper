@@ -71,6 +71,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, What It May Do: as whom it runs, its sandbox, its groups
   and its entitlements in plain words. Environment: a secret that you copy stays out of clipboard histories, and a long
   token in an address is hidden. (#3145)
+- Process Inspector shows how much of the GPU each program uses, in a new column beside CPU. GPU time and GPU History are
+  further columns to switch on. A program's own window has its GPU on the pages Statistics and Performance. (#3116)
 
 ## v2.213.0
 

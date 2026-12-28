@@ -195,6 +195,7 @@ final class ProcessTableColumnsTests: XCTestCase {
         row.facts.isSandboxed = .given(k == 1)
         row.facts.bundle = .given(ProcessBundle(name: "App \(k)", version: "\(k).0", identifier: "com.example.\(k)"))
         row.facts.responsible = .given(ProcessResponsible(pid: 50, name: "owner \(k)"))
+        row.gpu = .given(ProcessGPU(clients: 1, seconds: Double(k), share: Double(k) / 10))
         return row
     }
     /// Nothing is known of it.
@@ -214,6 +215,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             task: .given(ProcessTaskNumbers(threads: 9, running: 0, switches: 100, faults: 4_096, virtualSize: 4 << 30)),
             switchRate: 250, openFiles: .given(11))
         row.architecture = .rosetta
+        row.gpu = .given(ProcessGPU(clients: 2, seconds: 75.5, share: 0.12345))
         row.group = ProcessGroup(members: 3, memory: Double(70 << 20), membersWithoutMemory: 1, usage: .given(CoalitionUsage()),
                                  rates: .init(cpu: 1.75, power: 3.21))
         row.facts.signing = .given(ProcessSigning(flags: 0x2000_0001, team: "ABCDE12345"))
@@ -225,6 +227,7 @@ final class ProcessTableColumnsTests: XCTestCase {
             .name: "tool", .pid: "7", .parentPID: "3", .children: "2",
             .cpu: "150%", .cpuOfMac: String(format: "%.1f%%", 150 / cores), .cpuAverage: "4.1%", .cpuSystem: "50.0%", .cpuProgram: "100.0%",
             .cpuTime: "1:02:05", .cpuHistory: String(format: "%.1f%%", 150 / cores), .memoryHistory: "50 MB", .diskHistory: "2.0 MB/s",
+            .gpu: "12.35%", .gpuTime: "1:15.50", .gpuHistory: "12.35%",
             .memory: "50 MB", .peakMemory: "80 MB", .memoryChange: "\u{2212}5 MB", .residentMemory: "60 MB", .virtualSize: "4.0 GB",
             .disk: "2.0 MB/s", .diskRead: "2.0 MB/s", .diskWrite: "3 KB/s", .diskReadTotal: "3 MB", .diskWrittenTotal: "2.0 GB",
             .user: "root", .root: "Yes", .nice: "5", .state: "Sleeping",
@@ -262,9 +265,9 @@ final class ProcessTableColumnsTests: XCTestCase {
         }
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.name)).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(ProcessColumn.allCases.map(\.spec.title)).count, ProcessColumn.allCases.count)
-        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpu, .cpuHistory, .memory, .disk, .user])
-        XCTAssertEqual(ProcessColumn.usual.map(\.spec.title), ["Name", "PID", "CPU", "CPU History", "Memory", "Disk", "User"])
-        XCTAssertEqual(ProcessColumn.usual.map(\.spec.width), [300, 70, 70, 100, 90, 100, 130])
+        XCTAssertEqual(ProcessColumn.usual, [.name, .pid, .cpu, .cpuHistory, .gpu, .memory, .disk, .user])
+        XCTAssertEqual(ProcessColumn.usual.map(\.spec.title), ["Name", "PID", "CPU", "CPU History", "GPU", "Memory", "Disk", "User"])
+        XCTAssertEqual(ProcessColumn.usual.map(\.spec.width), [300, 70, 70, 100, 70, 90, 100, 130])
     }
 
     func testADashSaysWhy() {
@@ -290,11 +293,11 @@ final class ProcessTableColumnsTests: XCTestCase {
     }
 
     func testWhatMustBeReadComesFromTheShownAndTheSortedColumn() {
-        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), [.coalitions, .totals])
+        XCTAssertEqual(ProcessColumn.reads(ProcessColumn.usual, sort: nil), [.coalitions, .totals, .gpu])
         XCTAssertEqual(ProcessColumn.reads([.name, .threads, .faults], sort: nil), .task)
         XCTAssertEqual(ProcessColumn.reads([.name, .children], sort: ProcessSort(column: .openFiles, ascending: true)), [.children, .files])
         let calls = ProcessColumn.allCases.filter { !$0.spec.reads.isEmpty }
-        XCTAssertEqual(calls, [.children, .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuTime, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
+        XCTAssertEqual(calls, [.children, .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuTime, .gpu, .gpuTime, .gpuHistory, .memory, .memoryHistory, .virtualSize, .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal,
                                .state, .threads, .switches, .faults, .openFiles, .power, .energy, .appCPU, .appMemory, .appPower,
                                .signer, .team, .sandboxed, .hardened, .appName, .version, .bundleID, .responsible])
     }
@@ -471,20 +474,20 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
             + ["", "Choose Columns\u{2026}", "Column Sets", "Usual Columns", "", "Row Colours\u{2026}"])
         XCTAssertEqual(items(menu).count, ProcessColumn.allCases.count)
         XCTAssertEqual(Set(items(menu).map(\.title)), Set(ProcessColumn.allCases.map(\.spec.name)), "every column once")
-        XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "CPU History", "Memory", "Disk", "User"])
+        XCTAssertEqual(Set(items(menu).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU", "CPU History", "GPU", "Memory", "Disk", "User"])
         XCTAssertEqual(items(menu).filter { !$0.isEnabled }.map(\.title), ["Name"])
         XCTAssertEqual(menu.items.first { $0.title == "Usual Columns" }?.isEnabled, false, "they are shown")
         press(items(menu).first { $0.title == "Nice value" })
         press(menu.items.first)
-        XCTAssertEqual(ids(controller), ["name", "pid", "cpuHistory", "memory", "disk", "user", "nice"])
+        XCTAssertEqual(ids(controller), ["name", "pid", "cpuHistory", "gpu", "memory", "disk", "user", "nice"])
         let next = try XCTUnwrap(header.onMenu?(0))
-        XCTAssertEqual(Set(items(next).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU History", "Memory", "Disk", "User", "Nice value"])
+        XCTAssertEqual(Set(items(next).filter { $0.state == .on }.map(\.title)), ["Name", "PID", "CPU History", "GPU", "Memory", "Disk", "User", "Nice value"])
         XCTAssertEqual(next.items.first?.title, "Hide Name")
         XCTAssertEqual(next.items.first?.isEnabled, false)
         XCTAssertEqual(header.onMenu?(-1)?.items.first?.title, "Process", "past the last column there is nothing to hide")
         press(next.items.first { $0.title == "Usual Columns" })
         XCTAssertEqual(model.columns, ProcessColumn.usual)
-        let rect = header.headerRect(ofColumn: 4), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let rect = header.headerRect(ofColumn: 5), at = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                      context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         XCTAssertEqual(header.menu(for: click)?.items.first?.title, "Hide Memory", "the one under the pointer")
@@ -547,7 +550,7 @@ final class ProcessTableColumnChoiceTests: XCTestCase {
         XCTAssertEqual([may(2, -1), may(2, 1), may(1, 5)], [true, true, true])
         table.moveColumn(2, toColumn: 0)
         XCTAssertEqual(ids(controller), ProcessColumn.usual.map(\.rawValue), "put back")
-        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 7), (.cpu, 2), (.threads, 1)] {
+        for (column, place) in [(ProcessColumn.name, 2), (.cpu, 0), (.cpu, -1), (.cpu, 8), (.cpu, 2), (.threads, 1)] {
             XCTAssertFalse(model.move(column, to: place), "\(column) \(place)")
         }
         XCTAssertEqual(kept, [])

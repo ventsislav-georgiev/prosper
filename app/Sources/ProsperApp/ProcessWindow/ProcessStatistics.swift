@@ -4,16 +4,18 @@ import StatsCore
 /// #3128: the rows of the Statistics page, in their usual order. The raw value is a name, never shown.
 enum ProcessStatistic: String, CaseIterable, Sendable {
     case cpu, cpuUser, cpuSystem, cpuAverage, cpuOfMac, switches, switchRate, systemTime, userTime, totalTime, fastTime, priority, nice
+    case gpu, gpuPeak, gpuTime
     case memory, memoryChange, peakMemory, virtualSize, faults, faultRate, residentMemory
     case diskRead, diskReadRate, diskWritten, diskWriteRate, diskTotal, diskTotalRate, diskAverageRate
     case openFiles, threads, runningTime, wakeups
     case energy, power
 
     enum Group: String, CaseIterable, Sendable {
-        case cpu, memory, disk, other, energy
+        case cpu, gpu, memory, disk, other, energy
         var title: String {
             switch self {
             case .cpu: "CPU"
+            case .gpu: "GPU"
             case .memory: "Memory"
             case .disk: "Disk"
             case .other: "Other"
@@ -27,6 +29,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         switch self {
         case .cpu, .cpuUser, .cpuSystem, .cpuAverage, .cpuOfMac, .switches, .switchRate, .systemTime, .userTime, .totalTime, .fastTime,
              .priority, .nice: .cpu
+        case .gpu, .gpuPeak, .gpuTime: .gpu
         case .memory, .memoryChange, .peakMemory, .virtualSize, .faults, .faultRate, .residentMemory: .memory
         case .diskRead, .diskReadRate, .diskWritten, .diskWriteRate, .diskTotal, .diskTotalRate, .diskAverageRate: .disk
         case .openFiles, .threads, .runningTime, .wakeups: .other
@@ -50,6 +53,9 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .fastTime: ("Fast core time", "CPU time on the fast cores since the start.")
         case .priority: ("Priority", "Its base priority in macOS. A higher number goes first.")
         case .nice: ("Nice", "From \u{2212}20 to 20. A higher number gives way to others.")
+        case .gpu: ("GPU", ProcessColumnSpec.aboutGPU)
+        case .gpuPeak: ("Highest GPU", "The largest share since this window opened. It is read while this page or Performance is shown.")
+        case .gpuTime: ("GPU time", ProcessColumnSpec.aboutGPUTime)
         case .memory: ("Memory", "Its memory footprint, as in Activity Monitor.")
         case .memoryChange: ("Memory change", "Since the last reading.")
         case .peakMemory: ("Peak memory", "The largest footprint since the start.")
@@ -79,7 +85,8 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .cpu, .cpuUser, .cpuSystem, .cpuAverage, .cpuOfMac: return F.percent(value)
         case .switches, .switchRate, .priority, .nice, .faults, .faultRate, .openFiles, .threads, .wakeups:
             return Int(exactly: value.rounded()).map { $0.formatted() }
-        case .systemTime, .userTime, .totalTime, .fastTime: return F.cpuTime(value)
+        case .gpu, .gpuPeak: return F.share(value)
+        case .systemTime, .userTime, .totalTime, .fastTime, .gpuTime: return F.cpuTime(value)
         case .memory, .peakMemory, .virtualSize, .residentMemory, .diskRead, .diskWritten, .diskTotal: return StatsFormat.bytes(value)
         case .memoryChange: return F.change(value)
         case .diskReadRate, .diskWriteRate, .diskTotalRate, .diskAverageRate: return StatsFormat.rateMenu(value)
@@ -96,6 +103,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         case .cpuUser: sample.cpuUser
         case .cpuSystem: sample.cpuSystem
         case .cpuOfMac: sample.cpu.map { $0 / ProcessFormat.cores }
+        case .gpu: sample.gpu
         case .memory: sample.memory
         case .diskReadRate: sample.diskRead
         case .diskWriteRate: sample.diskWrite
@@ -103,7 +111,7 @@ enum ProcessStatistic: String, CaseIterable, Sendable {
         default: nil
         }
     }
-    static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate]
+    static let ofHistory: Set<ProcessStatistic> = [.cpu, .cpuUser, .cpuSystem, .cpuOfMac, .gpu, .memory, .diskReadRate, .diskWriteRate, .diskTotalRate]
     /// By a call of its own for this program (`ProcessCounts`).
     static let ofCounts: Set<ProcessStatistic> = [.switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .openFiles, .threads]
 }
@@ -169,6 +177,7 @@ struct ProcessStatistics {
     mutating func take(_ row: ProcessRow) {
         self.row = row
         for id in ProcessStatistic.allCases where !ProcessStatistic.ofCounts.contains(id) { put(id, Self.value(id, row)) }
+        put(.gpuPeak, range[.gpu]?.upperBound)
     }
 
     mutating func take(_ counts: ProcessCounts, at now: Date, longest: Double) {
@@ -208,6 +217,8 @@ struct ProcessStatistics {
         case .totalTime: return numbers?.cpuSeconds
         case .fastTime: return numbers?.fastSeconds
         case .nice: return Double(row.nice)
+        case .gpu: return row.gpu.value?.share
+        case .gpuTime: return row.gpu.value?.seconds
         case .memory: return numbers.map { Double($0.memory) }
         case .memoryChange: return rates?.memoryChange
         case .peakMemory: return numbers.map { Double($0.peakMemory) }
@@ -223,7 +234,7 @@ struct ProcessStatistics {
         case .wakeups: return rates?.wakeups
         case .energy: return numbers?.energy
         case .power: return rates?.power
-        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .openFiles, .threads: return nil
+        case .switches, .switchRate, .priority, .virtualSize, .faults, .faultRate, .openFiles, .threads, .gpuPeak: return nil
         }
     }
 
@@ -255,6 +266,7 @@ struct ProcessStatistics {
         case .faultRate: return asked(counts.task, counts.task.value?.faults == nil ? Spec.full : Spec.tooEarly)
         case .priority, .virtualSize, .threads: return asked(counts.task, Spec.refused)
         case .runningTime: return Spec.noStart
+        case .gpu, .gpuPeak, .gpuTime: return Spec.lackingGPU(row)
         default: break
         }
         guard let numbers = row.numbers else { return refused }

@@ -108,6 +108,7 @@ final class ProcessInspectorWindow {
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
         }
         model.leaders = leaders
+        model.alsoReads = { [weak self] in self?.details.showsGPU == true ? .gpu : [] }
         model.frame.system = { [weak self] in self?.reading() }
         model.actions.properties = { [weak self] in self?.details.open($0, $1) }
         let win = Self.build(model)

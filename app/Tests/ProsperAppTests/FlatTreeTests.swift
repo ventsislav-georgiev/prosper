@@ -11,9 +11,9 @@ func fakeProcess(_ pid: Int32, parent: Int32 = 0, start: Int = 10, name: String?
                rates: cpu.map { ProcessRates(cpu: $0, diskRead: disk, diskWritten: 0) })
 }
 
-/// The usual columns without the graph (#3092).
+/// The usual columns as they were before the graph (#3092) and the GPU (#3116).
 extension ProcessColumn {
-    static let texts = usual.filter { $0.graph == nil }
+    static let texts = usual.filter { $0.graph == nil && $0 != .gpu }
 }
 
 /// #3022: the visible rows of the Process Inspector's table: tree, branches and the three-step sort.

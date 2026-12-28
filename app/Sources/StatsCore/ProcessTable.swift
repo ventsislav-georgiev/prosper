@@ -90,6 +90,9 @@ public struct ProcessReads: OptionSet, Sendable, Hashable {
     public static let memoryTotal = ProcessReads(rawValue: 4_096)
     public static let diskTotal = ProcessReads(rawValue: 8_192)
     public static let totals: ProcessReads = [cpuTotal, memoryTotal, diskTotal]
+
+    /// #3116: one walk over the clients of the GPU, by ProcessGPUBook; `ProcessTable.read` does not look at it.
+    public static let gpu = ProcessReads(rawValue: 16_384)
 }
 
 /// What came of a call that is made only when asked for.
@@ -172,6 +175,7 @@ public struct ProcessRow: Sendable, Equatable, Identifiable {
     public internal(set) var group: ProcessGroup?                   // #3089: nil: not asked for, or its group is not known
     public internal(set) var isTraced = false                       // #3091: a debugger holds it
     public internal(set) var isBackground: Bool?                    // #3091: macOS gave it the background role; nil: refused
+    public internal(set) var gpu = ProcessAnswer<ProcessGPU>.notAsked   // #3116
 }
 
 /// A row in tree order. What is below a row is what follows it with a greater depth.

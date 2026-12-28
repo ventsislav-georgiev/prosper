@@ -259,6 +259,8 @@ final class ProcessDetailModel: ObservableObject {
     // MARK: when it reads
 
     private var isLive: Bool { isStarted && !isStopped && ended == nil }
+    /// #3116: a page with GPU numbers can be seen. Only then they are read, by the main window too.
+    var showsGPU: Bool { isLive && !isCovered && (page == .statistics || page == .performance) }
 
     private func rest() {
         task?.cancel()
@@ -277,12 +279,13 @@ final class ProcessDetailModel: ObservableObject {
     private func run(isAsked: Bool = false) {
         rest()
         guard isLive, !isCovered else { return }
-        let id = id, look = source.look, pause = pause
+        let id = id, look = source.look, gpu = source.gpu, pause = pause
         task = Task { [weak self] in
             var isAsked = isAsked
             while let isFed = self?.isFed() {
                 if isAsked || !isFed {
-                    let found = await ProcessDetailWork.kernel { look(id) }
+                    let showsGPU = self?.showsGPU ?? false
+                    let found = await ProcessDetailWork.kernel { gpu(look(id), showsGPU) }
                     if Task.isCancelled { return }          // closed or covered meanwhile: dropped
                     self?.take(found)
                 }
@@ -691,6 +694,7 @@ final class ProcessDetailWindows {
     private weak var newest: NSWindow?
 
     var count: Int { entries.count }
+    var showsGPU: Bool { entries.values.contains { $0.model.showsGPU } }
     func window(_ id: ProcessIdentity) -> NSWindow? { entries[id]?.window }
     func model(_ id: ProcessIdentity) -> ProcessDetailModel? { entries[id]?.model }
 

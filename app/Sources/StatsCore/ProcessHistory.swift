@@ -14,10 +14,13 @@ public struct ProcessSample: Sendable, Equatable {
     public var memory: Double?
     /// Bytes per second; both or none.
     public var diskRead: Double?, diskWrite: Double?
+    /// #3116: of the whole GPU, 0 to 1.
+    public var gpu: Double?
 
-    public init(time: Date, cpu: Double? = nil, cpuSystem: Double? = nil, memory: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil) {
+    public init(time: Date, cpu: Double? = nil, cpuSystem: Double? = nil, memory: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil,
+                gpu: Double? = nil) {
         self.time = time
-        (self.cpu, self.cpuSystem, self.memory, self.diskRead, self.diskWrite) = (cpu, cpuSystem, memory, diskRead, diskWrite)
+        (self.cpu, self.cpuSystem, self.memory, self.diskRead, self.diskWrite, self.gpu) = (cpu, cpuSystem, memory, diskRead, diskWrite, gpu)
     }
 
     /// The part the program itself used.
@@ -29,15 +32,17 @@ public struct ProcessSample: Sendable, Equatable {
         // #3092: as in the columns: where macOS refuses the numbers of a program, those of its group while it is alone there.
         let group = hasRates ? row.ratesOfGroup : nil
         self.init(time: time, cpu: rates?.cpu ?? group?.cpu, cpuSystem: rates?.cpuSystem, memory: row.numbers.map { Double($0.memory) },
-                  diskRead: rates?.diskRead ?? group?.diskRead, diskWrite: rates?.diskWritten ?? group?.diskWritten)
+                  diskRead: rates?.diskRead ?? group?.diskRead, diskWrite: rates?.diskWritten ?? group?.diskWritten,
+                  gpu: hasRates ? row.gpu.value?.share : nil)
     }
 
-    /// Without what is known of its group only; a program's own numbers always come with its memory.
-    var own: ProcessSample { memory == nil ? ProcessSample(time: time) : self }
+    /// Without what is known of its group only; a program's own numbers always come with its memory. The GPU is told of each
+    /// program, also where macOS refuses the others.
+    var own: ProcessSample { memory == nil ? ProcessSample(time: time, gpu: gpu) : self }
 }
 
 /// #3092: what a small graph in the list shows.
-public enum ProcessGraphKind: Sendable { case cpu, memory, disk }
+public enum ProcessGraphKind: Sendable { case cpu, memory, disk, gpu }
 
 /// #3092: one reading as a small graph needs it. Two plain numbers and no optionals: thousands are made at each reading.
 public struct ProcessPoint: Sendable, Equatable {
@@ -48,12 +53,12 @@ public struct ProcessPoint: Sendable, Equatable {
     public init(all: Double, part: Double) { (self.all, self.part) = (all, part) }
 }
 
-/// A sample in 20 bytes. A pair (system and all, read and both) is its sum and the first one's share of it, so the parts
+/// A sample in 24 bytes. A pair (system and all, read and both) is its sum and the first one's share of it, so the parts
 /// always add up; a share is right to 1/131,068 of the sum.
 struct PackedProcessSample {
     /// Hundredths of a second since the history began.
     private var time: Int32
-    private var cpu: Float, memory: Float, disk: Float      // NaN: not known
+    private var cpu: Float, memory: Float, disk: Float, gpu: Float      // NaN: not known
     private var system: UInt16, read: UInt16
     private static let whole = 65_534.0, unknown = UInt16.max
 
@@ -63,6 +68,7 @@ struct PackedProcessSample {
         cpu = Self.number(sample.cpu)
         memory = Self.number(sample.memory)
         disk = Self.number(sample.disk)
+        gpu = Self.number(sample.gpu)
         system = Self.share(sample.cpuSystem, of: sample.cpu)
         read = Self.share(sample.diskRead, of: sample.disk)
     }
@@ -70,17 +76,18 @@ struct PackedProcessSample {
     func sample(since start: Date) -> ProcessSample {
         let disk = Self.value(disk), read = Self.part(read, of: disk)
         return ProcessSample(time: start.addingTimeInterval(Double(time) / 100), cpu: Self.value(cpu), cpuSystem: Self.part(system, of: Self.value(cpu)),
-                             memory: Self.value(memory), diskRead: read, diskWrite: read.flatMap { read in disk.map { max($0 - read, 0) } })
+                             memory: Self.value(memory), diskRead: read, diskWrite: read.flatMap { read in disk.map { max($0 - read, 0) } },
+                             gpu: Self.value(gpu))
     }
 
     /// #3092: the same numbers as `sample` has.
     func point(_ kind: ProcessGraphKind) -> ProcessPoint {
-        let number = kind == .cpu ? cpu : kind == .memory ? memory : disk
+        let number = kind == .cpu ? cpu : kind == .memory ? memory : kind == .disk ? disk : gpu
         guard number.isFinite else { return ProcessPoint(all: .nan, part: 0) }
         let all = Double(number)
         switch kind {
         case .cpu: return ProcessPoint(all: all, part: system == Self.unknown ? 0 : all * Double(system) / Self.whole)
-        case .memory: return ProcessPoint(all: all, part: 0)
+        case .memory, .gpu: return ProcessPoint(all: all, part: 0)
         case .disk:
             guard read != Self.unknown else { return ProcessPoint(all: .nan, part: 0) }
             let part = all * Double(read) / Self.whole, rest = all - part

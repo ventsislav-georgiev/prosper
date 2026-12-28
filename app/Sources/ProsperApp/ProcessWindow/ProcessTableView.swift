@@ -330,7 +330,9 @@ final class ProcessTableController: NSObject, NSTableViewDataSource, NSTableView
             let state = sort.map { $0.ascending ? "sorted ascending" : "sorted descending" } ?? "not sorted"
             let all = spec.total.map { ", all programs together \($0(model.totals) ?? "not known")" } ?? "", said = "\(spec.name)\(all), \(state)"
             if cell.accessibilityLabel() != said { cell.setAccessibilityLabel(said) }
-            let tip = all.isEmpty && spec.name == spec.title ? nil : spec.name + all
+            let named = all.isEmpty && spec.name == spec.title ? nil : spec.name + all
+            let tip = spec.about.map { [named, $0].compactMap { $0 }.joined(separator: "\n") } ?? named
+            if cell.accessibilityHelp() != spec.about { cell.setAccessibilityHelp(spec.about) }
             if c.headerToolTip != tip { c.headerToolTip = tip }
         }
         guard isChanged else { return }

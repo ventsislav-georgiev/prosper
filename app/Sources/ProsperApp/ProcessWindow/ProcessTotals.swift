@@ -11,6 +11,8 @@ struct ProcessTotals: Sendable, Equatable {
     var memoryFree: Double?, memorySize: Double?
     /// Bytes per second, all disks together.
     var diskRead: Double?, diskWritten: Double?
+    /// #3116: 0 to 1. The exception: the sum of the rows, because what macOS says of the whole GPU is another measure.
+    var gpu: Double?
 }
 
 /// Which of them a column has, in the column's own unit.
@@ -34,6 +36,7 @@ struct ProcessTotal: Sendable {
     static let disk = Self(reads: .diskTotal) { all in all.diskRead.flatMap { read in all.diskWritten.map { read + $0 } } }
     static let diskRead = Self(reads: .diskTotal) { $0.diskRead }
     static let diskWritten = Self(reads: .diskTotal) { $0.diskWritten }
+    static let gpu = Self(reads: .gpu) { $0.gpu }
 }
 
 /// Makes the readers of System Stats. Each counts from its own first reading on.
@@ -187,10 +190,10 @@ final class ProcessStatusNumbers: ObservableObject {
     /// nil: no reading yet.
     @Published private(set) var processes: Int?
 
-    /// The disks are not in the status bar.
+    /// The disks and the GPU are not in the status bar.
     func take(_ all: ProcessTotals) {
         var new = all
-        (new.diskRead, new.diskWritten) = (nil, nil)
+        (new.diskRead, new.diskWritten, new.gpu) = (nil, nil, nil)
         if new != mac { mac = new }
     }
     func take(processes new: Int?) { if new != processes { processes = new } }

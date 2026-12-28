@@ -168,6 +168,8 @@ public struct ProcessDetailSource: Sendable {
     public var look: @Sendable (ProcessIdentity) -> ProcessLook
     /// #3128: what the main window does not read for all programs. nil: it has ended.
     public var counts: @Sendable (ProcessIdentity) -> ProcessCounts? = { _ in ProcessCounts() }
+    /// #3116: the look with the GPU in its row. `isShown` false: nothing is read, and the last reading is forgotten.
+    public var gpu: @Sendable (_ look: ProcessLook, _ isShown: Bool) -> ProcessLook = { look, _ in look }
     /// #3129
     public var threads: @Sendable (ProcessIdentity) -> ProcessDetailAnswer<ProcessThreadReading> = { _ in .given(ProcessThreadReading()) }
     /// #3130
@@ -223,6 +225,11 @@ public struct ProcessDetailSource: Sendable {
             let counts = ProcessCounts(task: ProcessSource.liveTask(id.pid).map { .given($0) } ?? .refused,
                                        files: ProcessSource.countFiles(id.pid).map { .given($0) } ?? .refused)
             return isThere(id, record) ? counts : nil
+        }
+        let gpu = ProcessGPUBook()
+        source.gpu = { look, isShown in
+            guard case .there(let row, let parent) = look else { return look }
+            return .there(gpu.fill([row], isShown ? .gpu : []).first ?? row, parent: parent)
         }
         source.threads = { id in ask(id, record) { ProcessThreadReading.read(id.pid) } }
         source.files = { id in ask(id, record) { ProcessFileReading.read(id.pid) } }

@@ -1,0 +1,62 @@
+{
+ "entry": 3116,
+ "filter": "GPUUseTests|ProcessGPUColumnTests",
+ "mutants": [
+  {
+   "name": "a-new-connection-brings-its-old-time",
+   "file": "app/Sources/StatsCore/GPUUse.swift",
+   "old": "            guard let before else { continue }",
+   "new": "            let before = before ?? Known(owner: owner, nanoseconds: 0)",
+   "filter": "GPUUseTests/testAConnectionThatGoesOrComesIsNoUse",
+   "expect": "killed"
+  },
+  {
+   "name": "a-number-given-again-keeps-its-share",
+   "file": "app/Sources/StatsCore/GPUUse.swift",
+   "old": "if before.owner != owner { use.isDoubtful = true }",
+   "new": "",
+   "filter": "GPUUseTests/testANumberThatIsSomebodyElsesNowTellsNothing",
+   "expect": "killed"
+  },
+  {
+   "name": "above-the-whole-gpu",
+   "file": "app/Sources/StatsCore/GPUUse.swift",
+   "old": "shares[id] = min(use.new / seconds / Double(max(all.accelerators, 1)), 1)",
+   "new": "shares[id] = use.new / seconds / Double(max(all.accelerators, 1))",
+   "filter": "GPUUseTests/testNeverAboveTheWholeGPU",
+   "expect": "killed"
+  },
+  {
+   "name": "not-told-is-a-zero",
+   "file": "app/Sources/StatsCore/GPUUse.swift",
+   "old": "accelerators > 0 && (clients.isEmpty || clients.contains { $0.nanoseconds != nil })",
+   "new": "true",
+   "filter": "GPUUseTests/testNotToldIsNotZero",
+   "expect": "killed"
+  },
+  {
+   "name": "a-share-over-the-hidden-time",
+   "file": "app/Sources/StatsCore/GPUUse.swift",
+   "old": "if !reads.contains(.gpu) { base = nil }",
+   "new": "",
+   "filter": "GPUUseTests/testHiddenOrClosedNothingIsRead",
+   "expect": "killed"
+  },
+  {
+   "name": "read-under-another-window",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorModel.swift",
+   "old": "(isCovered ? reads.subtracting(.gpu) : reads).union(alsoReads())",
+   "new": "reads.union(alsoReads())",
+   "filter": "ProcessGPUColumnTests/testItIsReadOnlyWhileItCanBeSeen",
+   "expect": "killed"
+  },
+  {
+   "name": "the-page-of-a-program-does-not-ask",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessInspectorWindow.swift",
+   "old": "self?.details.showsGPU == true ? .gpu : []",
+   "new": "[]",
+   "filter": "ProcessGPUColumnTests/testTheListReadsForTheWindowOfAProgram",
+   "expect": "killed"
+  }
+ ]
+}

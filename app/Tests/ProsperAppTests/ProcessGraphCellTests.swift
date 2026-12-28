@@ -40,6 +40,7 @@ enum PlainGraph {
             case .cpu: (sample.cpuSystem.map { $0 / cores }, sample.cpu.map { $0 / cores })
             case .memory: (nil, sample.memory)
             case .disk: (sample.diskRead, sample.disk)
+            case .gpu: (nil, sample.gpu)
             }
             return all.map { all in (part.map { min($0, all) } ?? 0, all) }
         }
@@ -375,7 +376,7 @@ final class ProcessGraphCellTests: XCTestCase {
     /// Nothing is stored until the person changes a column, so a stored list is a choice, also the old usual one.
     func testAStoredChoiceStaysAsItIs() {
         let old = ["name", "pid", "cpu", "memory", "disk", "user"]
-        XCTAssertTrue(ProcessColumn.shown(stored: nil).contains(.cpuHistory))
+        XCTAssertTrue(ProcessColumn.shown(stored: nil).contains(.cpuHistory) && ProcessColumn.shown(stored: nil).contains(.gpu))
         XCTAssertEqual(ProcessColumn.shown(stored: old).map(\.rawValue), old)
         XCTAssertEqual(ProcessColumn.shown(stored: ["name", "from-the-future", "memoryHistory"]), [.name, .memoryHistory])
         XCTAssertEqual(ProcessColumnSet(name: "Graphs", stored: ["name", "diskHistory", "cpuHistory"]).columns, [.name, .diskHistory, .cpuHistory])
@@ -386,6 +387,7 @@ final class ProcessGraphCellTests: XCTestCase {
         XCTAssertEqual(model.columns, ProcessColumn.usual)
         XCTAssertTrue(Preferences.defaults.object(forKey: key) == nil, "opening the window is no choice")
         model.setShown(.cpuHistory, false)
+        model.setShown(.gpu, false)
         XCTAssertEqual(Preferences.defaults.object(forKey: key) as? [String], old)
         XCTAssertEqual(Preferences.processInspectorColumns, ProcessColumn.texts, "hidden it stays hidden")
         model.stop()
@@ -592,9 +594,11 @@ final class ProcessGraphCellTests: XCTestCase {
             let kept = ProcessHistory(start: at(0)), id = program(1).id
             for n in 0..<history.count {
                 let cpu = history.cpu(n), part = cpu.map { $0 * (n % 3 == 0 ? 1 : chance()) }
-                kept.take([program(1, cpu: cpu, system: n % 11 == 0 ? nil : part, memory: UInt64((cpu ?? 0) / cores * 2e9), read: (part ?? 0) * 1e6, write: (cpu ?? 0) * 3e5)], at: at(Double(n)))
+                var row = program(1, cpu: cpu, system: n % 11 == 0 ? nil : part, memory: UInt64((cpu ?? 0) / cores * 2e9), read: (part ?? 0) * 1e6, write: (cpu ?? 0) * 3e5)
+                row.gpu = cpu.map { .given(ProcessGPU(clients: 1, seconds: 1, share: $0 / cores)) } ?? .refused
+                kept.take([row], at: at(Double(n)))
             }
-            for kind in [ProcessGraphKind.cpu, .memory, .disk] {
+            for kind in [ProcessGraphKind.cpu, .memory, .disk, .gpu] {
                 for scale in [1, 2] {
                     for place in [CGRect(x: 2, y: 1, width: 96, height: 16), CGRect(x: 2, y: 1, width: 141, height: 24), CGRect(x: 2, y: 1, width: 67, height: 10.6)] {
                         for (paint, isDim) in [(nil, false), (ProcessRowKind.allCases.first, false), (nil, true)] {

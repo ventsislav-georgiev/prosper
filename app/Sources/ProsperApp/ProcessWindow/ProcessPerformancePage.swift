@@ -25,7 +25,7 @@ final class ProcessDetailLive: ObservableObject {
     @Published var isReadingRights = false
 }
 
-/// The three graphs of the Performance page.
+/// The four graphs of the Performance page.
 struct ProcessPerformance: Equatable {
     var cpu = ProcessGraphData(title: "CPU", first: .init(name: "System", color: .cpuSystem), second: .init(name: "User", color: .cpuUser),
                                unit: .percent, scale: .peak(floor: 1))
@@ -33,7 +33,10 @@ struct ProcessPerformance: Equatable {
     var disk = ProcessGraphData(title: "Disk", first: .init(name: "Read", color: .read), second: .init(name: "Write", color: .write),
                                 unit: .bytesPerSecond, scale: .peak(floor: 1_000_000))
 
-    var all: [ProcessGraphData] { [cpu, memory, disk] }
+    /// #3116
+    var gpu = ProcessGraphData(title: "GPU", first: .init(name: "GPU", color: .graphics), unit: .percent, scale: .fixed(1))
+
+    var all: [ProcessGraphData] { [cpu, memory, disk, gpu] }
 
     init() {}
     /// `newest`: the number of the last sample.
@@ -41,7 +44,9 @@ struct ProcessPerformance: Equatable {
         cpu.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.cpuSystem, second: $0.cpuUser) }
         memory.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.memory) }
         disk.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.diskRead, second: $0.diskWrite) }
-        (cpu.newest, memory.newest, disk.newest) = (newest, newest, newest)
+        gpu.samples = samples.map { ProcessGraphSample(time: $0.time, first: $0.gpu) }
+        (cpu.newest, memory.newest, disk.newest, gpu.newest) = (newest, newest, newest, newest)
+        gpu.corner = row.gpu.value?.share.map(ProcessGraphUnit.percent.text) ?? ProcessColumnSpec.lackingGPU(row)
         let peak = samples.reduce(Double(row.numbers?.peakMemory ?? 0)) { max($0, $1.memory ?? 0) }
         if peak > 0 { memory.scale = .fixed(peak) }
 
@@ -74,7 +79,7 @@ extension ProcessGraphData {
     }
 }
 
-/// Three boxes of one height that fill the page.
+/// Four boxes of one height that fill the page.
 struct ProcessPerformancePage: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var live: ProcessDetailLive

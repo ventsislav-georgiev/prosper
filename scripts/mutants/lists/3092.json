@@ -61,7 +61,7 @@
   {
    "name": "the-window-of-a-program-tells-its-group",
    "file": "app/Sources/StatsCore/ProcessHistory.swift",
-   "old": "memory == nil ? ProcessSample(time: time) : self",
+   "old": "memory == nil ? ProcessSample(time: time, gpu: gpu) : self",
    "new": "self",
    "filter": "ProcessGraphCellTests/testAProgramAloneInItsGroupHasAGraph",
    "expect": "killed"

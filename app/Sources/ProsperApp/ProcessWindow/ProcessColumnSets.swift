@@ -2,7 +2,7 @@ import Foundation
 
 /// #3090: the headings the columns stand under in the header's menu and in the chooser.
 enum ProcessColumnGroup: String, CaseIterable, Sendable {
-    case process = "Process", cpu = "CPU", memory = "Memory", disk = "Disk", energy = "Energy", app = "App", signing = "Signing",
+    case process = "Process", cpu = "CPU", gpu = "GPU", memory = "Memory", disk = "Disk", energy = "Energy", app = "App", signing = "Signing",
          details = "Details"
 
     var columns: [ProcessColumn] { ProcessColumn.allCases.filter { $0.group == self } }
@@ -14,6 +14,7 @@ extension ProcessColumn {
         switch self {
         case .name, .pid, .parentPID, .children, .user, .root, .state, .started, .age, .path: .process
         case .cpu, .cpuHistory, .cpuOfMac, .cpuAverage, .cpuSystem, .cpuProgram, .cpuTime, .fastCores, .nice: .cpu
+        case .gpu, .gpuTime, .gpuHistory: .gpu
         case .memory, .memoryHistory, .peakMemory, .memoryChange, .residentMemory, .virtualSize: .memory
         case .disk, .diskHistory, .diskRead, .diskWrite, .diskReadTotal, .diskWrittenTotal: .disk
         case .power, .energy, .wakeups: .energy
