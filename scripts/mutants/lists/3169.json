@@ -1,0 +1,70 @@
+{
+ "entry": 3169,
+ "filter": "ProcessNoteEditorTests",
+ "mutants": [
+  {
+   "name": "a-long-text-is-lost-when-prosper-quits",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "MainActor.assumeIsolated { self?.keepWhatFits() }",
+   "new": "MainActor.assumeIsolated { _ = self?.save() }",
+   "filter": "ProcessNoteEditorTests/testWhatIsTooLongIsCountedAndItsBeginningOutlivesTheField",
+   "expect": "killed"
+  },
+  {
+   "name": "a-long-text-is-lost-when-the-window-goes",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "        keepWhatFits()\n        isStopped = true\n",
+   "new": "        save()\n        isStopped = true\n",
+   "filter": "ProcessNoteEditorTests/testWhatIsTooLongIsCountedAndItsBeginningOutlivesTheField",
+   "expect": "killed"
+  },
+  {
+   "name": "nobody-says-that-another-text-came",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "let other = now != saved?.comment ?? \"\" && now != text",
+   "new": "let other = now != now",
+   "filter": "ProcessNoteEditorTests/testATextBeingTypedStaysAndIsToldOfAnotherOne",
+   "expect": "killed"
+  },
+  {
+   "name": "command-w-closes-under-an-input-method",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessDetailWindow.swift",
+   "old": "if let text = firstResponder as? NSTextView, text.hasMarkedText() {",
+   "new": "if let text = firstResponder as? NSTextView, text.hasMarkedText(), text.isHidden {",
+   "filter": "ProcessNoteEditorTests/testAComposedTextKeepsTabAndCommandWAndIsTakenAsItStandsByAnythingElse",
+   "expect": "killed"
+  },
+  {
+   "name": "the-word-about-another-text-goes-with-the-next-letter",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteEditor.swift",
+   "old": "(said(ProcessNoteStore.tooMany(new)), false)",
+   "new": "(ProcessNoteStore.tooMany(new), false)",
+   "filter": "ProcessNoteEditorTests/testATextBeingTypedStaysAndIsToldOfAnotherOne",
+   "expect": "killed"
+  },
+  {
+   "name": "undo-writes-over-a-newer-entry",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "let gone = last.filter { store.notes.note($0.key) == nil }, room",
+   "new": "let gone = last, room",
+   "filter": "ProcessNoteListTests/testWhatCameAnewMeanwhileStays",
+   "expect": "killed"
+  },
+  {
+   "name": "what-does-not-fit-is-forgotten",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "        if !left.isEmpty { removed.append(left) }\n",
+   "new": "",
+   "filter": "ProcessNoteListTests/testAtTheLimitWhatDoesNotFitWaits",
+   "expect": "killed"
+  },
+  {
+   "name": "an-older-reading-replaces-a-newer-one",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessNoteList.swift",
+   "old": "if let rows, before == readings { take(rows) }",
+   "new": "if let rows, before <= readings { take(rows) }",
+   "filter": "ProcessNoteListTests/testAnOlderReadingDoesNotReplaceANewerOne",
+   "expect": "killed"
+  }
+ ]
+}

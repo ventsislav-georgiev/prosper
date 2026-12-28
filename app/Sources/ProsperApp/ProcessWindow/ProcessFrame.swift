@@ -42,6 +42,8 @@ final class ProcessFrame: ObservableObject {
     var openSettings: () -> Void = {}
     /// #3100: System Information at this page; nil: where it was left. The window sets it.
     var openSystem: (String?) -> Void = { _ in }
+    /// #3169: Comments and Highlights. The window sets it.
+    var openNotes: () -> Void = {}
     /// #3133: the history for the toolbar's graphs, asked for when one of them is on screen. The window sets it.
     var system: () -> SystemReading? = { nil }
     /// #3133: the history has a new sample; the toolbar sets it.
@@ -78,7 +80,7 @@ final class ProcessFrame: ObservableObject {
         services.stop()
         keep = { _ in }
         openSettings = {}
-        openSystem = { _ in }
+        (openSystem, openNotes) = ({ _ in }, {})
         popUp = { _, _ in }
         close = {}
         (setOnTop, focusMenus, focusTools) = (nil, nil, nil)

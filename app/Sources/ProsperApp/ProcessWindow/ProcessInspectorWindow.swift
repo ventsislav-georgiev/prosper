@@ -14,6 +14,7 @@ final class ProcessInspectorWindow {
         shared.history = .shared
         shared.details.services.book.make = { (ProcessServicesLive.newReader(), ProcessServicesLive.live().doer) }
         shared.details.services.book.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        shared.notes.goLive()
         return shared
     }()
     /// AppDelegate.applyThemedWindowSizing finds the open window by this.
@@ -25,6 +26,7 @@ final class ProcessInspectorWindow {
         didSet {
             details.extLive = extLive
             system.extLive = extLive
+            notes.extLive = extLive
             if !extLive { window?.close() }
             if !extLive { leaders.removeAll() }
             if !extLive { awaited = nil }
@@ -34,6 +36,8 @@ final class ProcessInspectorWindow {
     let details = ProcessDetailWindows()
     /// #3100: the window System Information. It stays when this one closes.
     let system = SystemInfoWindow()
+    /// #3169: the window Comments and Highlights. It stays when this one closes.
+    let notes = ProcessNoteWindow()
     /// #3100: held while this window can be seen, so that System Information opens with full graphs. nil, as in a row's own window: none.
     var history: MacHistory?
     /// #3133: who led at each reading of the list. It stays when the window closes; only a reading of the list adds to it.
@@ -51,6 +55,7 @@ final class ProcessInspectorWindow {
         system.openLeader = { [weak self] in self?.open($0) }
         details.services.book.tab = { [weak self] in self?.model?.frame.services }
         details.services.book.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
+        notes.goToProgram = { [weak self] in self?.goToProgram($0, $1) }
         details.startMainGPU = { [weak self] in self?.model?.startGPU() }
         details.isFed = { [weak self] in self?.model.map { !$0.refresh.isPaused && !$0.isCovered } ?? false }
     }
@@ -144,6 +149,7 @@ final class ProcessInspectorWindow {
         model.onReading = { [weak self, weak model] in
             if let model { self?.details.take($0, isCovered: model.isCovered, interval: model.refresh.interval.time) }
             self?.details.services.book.readFirst()
+            self?.notes.model?.take($0)
             self?.goToAwaited()
         }
         model.actions.service = { [weak self] in self?.serviceItem($0) }
@@ -166,9 +172,11 @@ final class ProcessInspectorWindow {
         model.frame.setOnTop = { [weak self, weak win] in
             self?.system.follow(onTop: $0)
             self?.details.follow(onTop: $0)
+            self?.notes.follow(onTop: $0)
             win?.keep(onTop: $0)   // last: whatever macOS does with the order at a new level, this window is in use
         }
         model.frame.openSystem = { [weak self] in self?.system.open($0) }
+        model.frame.openNotes = { [weak self] in self?.notes.open() }
         win.onSystem = { [weak model] in if let model { ProcessCommand.systemInfo(nil).run(in: model) } }
         coverObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: win, queue: .main

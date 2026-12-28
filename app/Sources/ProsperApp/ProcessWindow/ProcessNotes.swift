@@ -87,6 +87,15 @@ struct ProcessNotes: Equatable, Sendable {
         index()
     }
 
+    /// #3169: many with one look at the whole list. One that says nothing goes.
+    mutating func set(_ notes: [ProcessNote]) {
+        for note in notes {
+            if let place = places[note.key] { all[place] = note } else { places[note.key] = all.count; all.append(note) }
+        }
+        all.removeAll(where: \.isEmpty)
+        index()
+    }
+
     mutating func remove(_ key: ProcessNote.Key) {
         all.removeAll { $0.key == key }
         index()
@@ -163,9 +172,28 @@ final class ProcessNoteStore: ObservableObject {
     static let full = "\(most.formatted(.number.locale(Locale(identifier: "en_US")))) programs have a comment or a highlight already. Take one away first."
     static let tooMuch = "The comments and highlights take up too much room in their file. Shorten or take away some first."
 
+    static func number(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
     static func tooLong(_ count: Int) -> String {
-        func number(_ n: Int) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
-        return "Not saved: a comment has at most \(number(mostCharacters)) characters, and this one has \(number(count))."
+        "Not saved: a comment has at most \(number(mostCharacters)) characters, and this one has \(number(count))."
+    }
+
+    /// #3169: while it is typed. nil: it is not too long.
+    static func tooMany(_ text: String) -> String? {
+        guard text.utf8.count > mostCharacters else { return nil }
+        let over = text.count - mostCharacters
+        guard over > 0 else { return nil }
+        return "\(number(over)) \(over == 1 ? "character" : "characters") too many: a comment has at most \(number(mostCharacters)). Shorten it, or only its beginning is kept."
+    }
+
+    /// #3169: the beginning that can be kept.
+    static func fitting(_ text: String) -> String {
+        var out = "", bytes = 0
+        for sign in text.prefix(mostCharacters) {
+            bytes += sign.utf8.count
+            guard bytes <= mostCharacters * 16 else { break }
+            out.append(sign)
+        }
+        return out
     }
 
     /// The person's own. A test that reaches it keeps nothing.

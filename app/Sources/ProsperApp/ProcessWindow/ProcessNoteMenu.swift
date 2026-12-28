@@ -1,6 +1,36 @@
 import AppKit
 import StatsCore
 
+/// #3169: None and the six colours, for the list of the processes and the list of all entries.
+@MainActor
+enum ProcessHighlightMenu {
+    static func state(_ count: Int, of all: Int) -> NSControl.StateValue { count == 0 ? .off : count == all ? .on : .mixed }
+
+    /// `stored`: what the chosen ones have now.
+    static func menu(_ stored: [String?], run: @escaping (ProcessHighlight?) -> Void) -> NSMenu {
+        let menu = NSMenu(), paints = ProcessRowPaint.all()
+        menu.autoenablesItems = false
+        for one in [nil] + ProcessHighlight.allCases.map(Optional.some) {
+            let item = ProcessMenuItem(title: one?.title ?? "None") { run(one) }
+            item.state = state(stored.count { $0 == one?.rawValue }, of: stored.count)
+            if let paint = one.flatMap({ paints[$0.kind] }) { item.image = mark(paint.fill) }
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    static func mark(_ fill: NSColor, side: CGFloat = 12) -> NSImage {
+        NSImage(size: NSSize(width: side, height: side), flipped: false) { box in
+            let circle = NSBezierPath(ovalIn: box.insetBy(dx: 1, dy: 1))
+            fill.setFill()
+            circle.fill()
+            NSColor.secondaryLabelColor.setStroke()
+            circle.stroke()
+            return true
+        }
+    }
+}
+
 /// #3095: the comments and highlights in the list of the processes.
 extension ProcessInspectorModel {
     /// The entry that a new colour of this row goes to.
@@ -19,34 +49,14 @@ extension ProcessInspectorModel {
             }
             return [highlight, collapse]
         }
-        func state(_ count: Int, of all: Int) -> NSControl.StateValue { count == 0 ? .off : count == all ? .on : .mixed }
-        let menu = NSMenu(), paints = ProcessRowPaint.all()
-        menu.autoenablesItems = false
-        for one in [nil] + ProcessHighlight.allCases.map(Optional.some) {
-            let item = ProcessMenuItem(title: one?.title ?? "None") { [weak self] in self?.highlight(one, ids) }
-            item.state = state(found.count { $0.note?.highlight == one?.rawValue }, of: found.count)
-            if let paint = one.flatMap({ paints[$0.kind] }) { item.image = Self.mark(paint.fill) }
-            menu.addItem(item)
-        }
-        highlight.submenu = menu
+        highlight.submenu = ProcessHighlightMenu.menu(found.map { $0.note?.highlight }) { [weak self] in self?.highlight($0, ids) }
 
         let parents = found.filter { hasChildren($0.id) }
         collapse.isEnabled = !parents.isEmpty
-        collapse.state = state(parents.count { $0.note?.isCollapsed == true }, of: parents.count)
+        collapse.state = ProcessHighlightMenu.state(parents.count { $0.note?.isCollapsed == true }, of: parents.count)
         collapse.toolTip = parents.isEmpty ? "Collapse by Default is not possible: the program has not started another one"
             : "The branch of this program is closed when the program appears. What you open stays open."
         return [highlight, collapse]
-    }
-
-    private static func mark(_ fill: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { box in
-            let circle = NSBezierPath(ovalIn: box.insetBy(dx: 1, dy: 1))
-            fill.setFill()
-            circle.fill()
-            NSColor.secondaryLabelColor.setStroke()
-            circle.stroke()
-            return true
-        }
     }
 
     /// `color` nil: none. All of them with one write.

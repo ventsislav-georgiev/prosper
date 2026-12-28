@@ -306,6 +306,17 @@ final class PlainList: ObservableObject {
     var main: Main?
     /// #3155: as `Main.entries`, for a page of another window.
     var entries: ((_ rows: [PlainListRow]) -> [Main.Entry?])?
+    /// #3169: after `entries`: those with a tick or a menu of their own.
+    var items: ((_ rows: [PlainListRow]) -> [NSMenuItem])?
+    /// #3169: the tooltip of the first entry for these rows, above all why it is grey. nil: the one of `opening`.
+    var openingHint: ((_ rows: [PlainListRow]) -> String?)?
+    /// #3169: the Delete key while the list has the keys.
+    var onDelete: (() -> Void)?
+    /// #3169: a picture before the text, outside the main window; the rows are as high as there. nil: this column has none.
+    struct Pictures { let icons: ProcessIcons, image: (_ row: PlainListRow, _ column: String) -> NSImage? }
+    var pictures: Pictures?
+    /// #3169: where the filter looks.
+    var searched = "in any column"
     private let keep: (PlainListLayout) -> Void
     private let highlighting: ProcessInspectorModel.Pause
 
@@ -638,7 +649,7 @@ struct PlainListView: View {
                                 list?.focusField = { [weak field] in field.map { _ = $0.window?.makeFirstResponder($0) } }
                             })
                 .frame(maxWidth: .infinity)
-                .help("Shows the rows that have all these words, in any column (\u{2318}F). Escape empties it.")
+                .help("Shows the rows that have all these words, \(list.searched) (\u{2318}F). Escape empties it.")
             if !list.filter.isEmpty {
                 Button { _ = list.clearFilter() } label: { Image(systemName: "xmark.circle.fill").font(Neon.font(11)) }
                     .buttonStyle(.plain).foregroundStyle(Neon.textSecondary)
@@ -715,6 +726,11 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             (table.onRefresh, table.onPause, table.onTab, table.takesKeys, table.onEscape) = (main.onRefresh, main.onPause, main.onTab, true, main.onEscape)
             main.icons.onCome = { [weak self] in self?.fill() }
             main.onTable { [weak self] in self?.takeKeys(pick: $0) }
+        }
+        table.onDelete = list.onDelete
+        if let pictures = list.pictures {
+            table.takesKeys = true
+            pictures.icons.onCome = { [weak self] in self?.fill() }
         }
         table.target = self
         table.doubleAction = #selector(openClicked)
@@ -798,7 +814,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func put(_ row: PlainListRow, _ column: String, in cell: PlainListCellView?) {
         guard let cell, let place = list.places[column], let content = row.cell(place) else { return }
-        let icon = list.main.flatMap { $0.iconColumn == column ? $0.icons.image(for: row.program) : nil }
+        let icon = list.pictures?.image(row, column) ?? list.main.flatMap { $0.iconColumn == column ? $0.icons.image(for: row.program) : nil }
         if cell.show(content, look, row.shownKind, icon: icon) { changedCells += 1 }
     }
 
@@ -888,13 +904,13 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func look(at generation: Int) {
         guard generation != look.table.generation else { return }
-        look = PlainListLook(generation: generation, isMain: list.main != nil)
+        look = PlainListLook(generation: generation, isMain: list.main != nil || list.pictures != nil)
         applyLook()
         fill()
     }
 
     private func applyLook() {
-        list.main?.icons.use(points: look.table.icon)
+        (list.main?.icons ?? list.pictures?.icons)?.use(points: look.table.icon)
         table.rowHeight = look.rowHeight
         table.backgroundColor = look.small.background
         table.gridColor = look.small.line
@@ -975,7 +991,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
         let canOpen = rows.count == 1 && rows.first?.canOpen == true
         if let opening = list.opening, canOpen || !list.isOpeningOnlyWhereItCan {
             add(opening.title, to: menu, isEnabled: canOpen) { rows.first.map(opening.run) }
-            menu.items.last?.toolTip = opening.hint
+            menu.items.last?.toolTip = list.openingHint?(rows) ?? opening.hint
         }
         for copying in list.copying {
             let lines = rows.compactMap(copying.text), isSecret = list.secretCopies.contains(copying.one) && rows.contains(where: \.holdsSecret)
@@ -986,6 +1002,7 @@ final class PlainListController: NSObject, NSTableViewDataSource, NSTableViewDel
             add(entry.title, to: menu, isEnabled: entry.isEnabled, entry.run)
             menu.items.last?.toolTip = entry.hint
         }
+        for item in list.items?(rows) ?? [] { menu.addItem(item) }
         for act in list.main?.acts ?? [] {
             add(act.title, to: menu, isEnabled: rows.count == 1 && rows.allSatisfy(act.can)) { rows.first.map(act.run) }
             menu.items.last?.toolTip = act.hint
@@ -1084,6 +1101,8 @@ final class PlainListTable: NSTableView {
     var onRefresh: (() -> Void)?, onPause: (() -> Void)?, onTab: ((_ back: Bool) -> Bool)?, takesKeys = false, onEscape: (() -> Bool)?
     /// #3151: it came into a window, a moment later.
     var onCome: (() -> Void)?
+    /// #3169
+    var onDelete: (() -> Void)?
 
     /// The tab before this one had the keys, and its list goes only after this one has come.
     override func viewDidMoveToWindow() {
@@ -1107,6 +1126,10 @@ final class PlainListTable: NSTableView {
         if event.keyCode == 36 || event.keyCode == 76, held.isEmpty, !event.isARepeat, onOpen?(nil) == true { return }
         if event.keyCode == 48, held.isEmpty || held == .shift, onTab?(held == .shift) == true { return }
         if event.keyCode == 53, held.isEmpty, !event.isARepeat, onEscape?() == true { return }
+        if event.keyCode == 51 || event.keyCode == 117, held.isEmpty, let onDelete {
+            if !event.isARepeat { onDelete() }
+            return
+        }
         super.keyDown(with: event)
     }
 

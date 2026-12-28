@@ -919,6 +919,11 @@ class ProcessDetailNSWindow: MinimumKeepingWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let held = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if held == .command, isCommandW(event) {          // #3151, #3163: the letter, not the key: that one is a comma on Dvorak
+            // #3169: an input method that is still composing takes it itself, as Escape. It composes for the window with the keys only.
+            if let text = firstResponder as? NSTextView, text.hasMarkedText() {
+                if isKeyWindow { text.inputContext?.handleEvent(event) }
+                return true
+            }
             performClose(nil)
             return true
         }

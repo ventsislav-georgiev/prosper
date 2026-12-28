@@ -535,10 +535,104 @@ final class ProcessNoteEditorTests: XCTestCase {
         model.turn(to: .threads)
         XCTAssertFalse(window.windowShouldClose(window))
         XCTAssertEqual(model.page, .general, "where the text and the reason are")
-        XCTAssertEqual(model.note?.message?.hasSuffix(ProcessNoteEditor.onceMore), true)
+        XCTAssertEqual(model.note?.message?.hasSuffix(ProcessNoteEditor.onceMoreCut), true)
         XCTAssertEqual(windows.count, 1)
         XCTAssertTrue(window.windowShouldClose(window))
         XCTAssertTrue(store.notes.all.isEmpty)
+    }
+
+    // MARK: #3169
+
+    func testWhatIsTooLongIsCountedAndItsBeginningOutlivesTheField() {
+        let center = NotificationCenter(), store = ProcessNoteStore(file: nil), most = String(repeating: "x", count: 2_000)
+        put(store, note("/opt/tool", nil, "kept"))
+        func kept() -> String? { store.notes.match("/opt/tool", nil)?.comment }
+        let e = editor(store, center: center)
+        e.type(most)
+        XCTAssertTrue(e.message == nil, "exactly at the limit")
+        e.type(most + "y")
+        XCTAssertEqual(e.message, "1 character too many: a comment has at most 2,000. Shorten it, or only its beginning is kept.")
+        e.type(most + "yz")
+        XCTAssertEqual(e.message?.hasPrefix("2 characters too many: "), true)
+        XCTAssertFalse(e.save())
+        XCTAssertEqual(e.text, most + "yz", "leaving the field takes nothing away")
+        XCTAssertEqual(kept(), "kept")
+        center.post(name: NSApplication.willTerminateNotification, object: nil)
+        XCTAssertEqual(kept(), most, "Prosper quits")
+
+        let closing = editor(store)
+        closing.type("b" + most)
+        closing.stop()
+        XCTAssertEqual(kept(), "b" + String(most.dropLast()), "the extension goes off")
+        // Nothing of it fits: the comment that is kept stays.
+        let blank = editor(store)
+        blank.type(String(repeating: " ", count: 2_000) + "x")
+        blank.stop()
+        XCTAssertEqual(kept(), "b" + String(most.dropLast()))
+    }
+
+    func testATextBeingTypedStaysAndIsToldOfAnotherOne() {
+        let store = ProcessNoteStore(file: nil), e = editor(store)
+        put(store, note("/opt/tool", nil, "one"))
+        e.type("mine")
+        put(store, note("/opt/tool", nil, "one", .red))
+        XCTAssertTrue(e.message == nil, "only the colour is another one")
+        put(store, note("/opt/tool", nil, "theirs", .red))
+        XCTAssertEqual(e.text, "mine")
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere)
+        e.type("mine too")
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere, "the person types on and can still read it")
+        e.type(String(repeating: "x", count: 2_001))
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere + " " + (ProcessNoteStore.tooMany(e.text) ?? "-"), "both hold")
+        XCTAssertFalse(e.save())
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere + " " + ProcessNoteStore.tooLong(2_001))
+        e.type("mine")
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere)
+        e.revert()
+        XCTAssertEqual(e.text, "theirs", "not the one from before")
+        XCTAssertTrue(e.message == nil && !e.isDirty)
+        e.type("mine")
+        XCTAssertTrue(e.save())
+        XCTAssertEqual(store.notes.all, [note("/opt/tool", nil, "mine", .red)])
+        XCTAssertTrue(e.message == nil, "its own writing is not another one's")
+        e.type("mine again")
+        put(store, note("/opt/tool", nil, "theirs", .red))
+        XCTAssertEqual(e.message, ProcessNoteEditor.elsewhere)
+        XCTAssertTrue(e.save())
+        XCTAssertTrue(e.message == nil && store.notes.all == [note("/opt/tool", nil, "mine again", .red)], "saved, it is gone")
+        e.type("and on")
+        XCTAssertTrue(e.message == nil)
+    }
+
+    /// Marked text as an input method sets it; no input method is asked, for the window never has the keys.
+    func testAComposedTextKeepsTabAndCommandWAndIsTakenAsItStandsByAnythingElse() throws {
+        let store = ProcessNoteStore(file: nil), (windows, model, window, field) = try opened(store)
+        func compose(_ text: String) {
+            field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+            field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        func kept() -> String? { store.notes.match("/opt/tool", nil)?.comment }
+        XCTAssertTrue(window.makeFirstResponder(field))
+        compose("\u{306B}\u{307B}")
+        XCTAssertTrue(field.hasMarkedText(), "control")
+        XCTAssertEqual(model.note?.text, "", "AppKit does not tell of a composed text, so whoever saves has to settle it")
+        field.insertTab(nil)
+        field.insertBacktab(nil)
+        XCTAssertTrue(window.firstResponder === field && field.hasMarkedText())
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                                 characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+        XCTAssertTrue(window.performKeyEquivalent(with: key))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertTrue(field.hasMarkedText() && kept() == nil)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertFalse(field.hasMarkedText())
+        XCTAssertEqual(kept(), "\u{306B}\u{307B}", "leaving the field")
+
+        XCTAssertTrue(window.makeFirstResponder(field))
+        compose("\u{3093}")
+        window.performClose(nil)
+        XCTAssertEqual(windows.count, 0)
+        XCTAssertEqual(kept(), "\u{306B}\u{307B}\u{3093}", "the close button")
     }
 
     func testWithoutAPathThereIsNoField() throws {

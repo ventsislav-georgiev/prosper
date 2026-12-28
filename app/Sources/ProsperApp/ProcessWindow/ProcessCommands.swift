@@ -6,8 +6,8 @@ enum ProcessCommand: Hashable {
     case settings, close
     case columns, colours, refresh, every(ProcessInterval), automatic, mode(RowSearch.Mode), toolbar, statusBar, onTop
     case options, end, forceEnd, details, pause
-    /// #3103
-    case stuck
+    /// #3103, #3169
+    case stuck, notes
     /// #3100: at this page; nil: where it was left.
     case systemInfo(String?)
     /// #3133: this small graph in the toolbar.
@@ -61,6 +61,7 @@ enum ProcessCommand: Hashable {
         case .stuck:
             let isOne = selection.count == 1 && actions.stuck != nil
             return Look(title: ProcessStuckWindows.menuTitle, tip: isOne ? "Look at the selected program for a second and say what it waits for" : "Why Is It Stuck: select one program first", isEnabled: isOne)
+        case .notes: return Look(title: ProcessNoteWindow.title + "\u{2026}", tip: "Every program that you gave a comment or a highlight, also those that do not run")
         case .columns: return Look(title: "Columns\u{2026}", tip: "Choose the columns and their order")
         case .colours: return Look(title: "Row Colours\u{2026}", tip: "What the colours of the rows mean, and which are on")
         case .refresh:
@@ -111,6 +112,7 @@ enum ProcessCommand: Hashable {
         case .close: frame.close()
         case .systemInfo(let page): frame.openSystem(page)
         case .stuck: actions.openStuck(actions.selected)
+        case .notes: frame.openNotes()
         case .columns: model.choice.openChooser()
         case .colours: model.choice.openColours()
         case .refresh: if frame.isOnServices { frame.services.ask(isFull: true) } else { model.refreshNow() }
@@ -172,7 +174,7 @@ struct ProcessMenu {
     static let all = [
         ProcessMenu(name: "System", entries: [.command(.settings), .line, .command(.close)]),
         ProcessMenu(name: "View", entries: [
-            .command(.systemInfo(nil)), .command(.stuck), .line,
+            .command(.systemInfo(nil)), .command(.stuck), .command(.notes), .line,
             .command(.columns), .command(.colours), .below("Search Options", RowSearch.Mode.allCases.map { .command(.mode($0)) }), .line,
         ] + list + [.line,
             .command(.refresh), .below("Refresh Interval", ProcessInterval.allCases.map { .command(.every($0)) }), .command(.automatic), .line,

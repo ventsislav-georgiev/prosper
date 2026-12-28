@@ -84,6 +84,7 @@ final class CommandWTests: XCTestCase {
         addTeardownBlock { @MainActor in r.done() }
         try check("Process Inspector") { r.main.show(); return r.main.window }
         try check("System Information") { r.main.system.open(); return r.main.system.window }
+        try check("Comments and Highlights", any: false) { r.main.notes.open(); return r.main.notes.window }
         try check("one program's window", any: false) { r.main.details.open(r.row); return r.main.details.window(r.row.id) }
         try check("Why Is It Stuck", any: false) { r.main.details.stuck.open(r.row); return r.main.details.stuck.window(r.row.id) }
     }

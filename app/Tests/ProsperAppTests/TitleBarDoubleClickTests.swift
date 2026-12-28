@@ -78,6 +78,10 @@ final class TitleBarDoubleClickTests: XCTestCase {
         r.windows.stuck.sampler = ProcessStuckSampler(look: { _ in .ended })
         XCTAssertTrue(r.windows.stuck.open(row) == nil)
         try check(r.windows.stuck.window(row.id), "Why Is It Stuck")
+        let notes = r.main.notes
+        (notes.present, notes.rememberFrame, notes.isOnTop) = ({ _ in }, { _ in }, { false })
+        XCTAssertTrue(notes.open())
+        try check(notes.window, "Comments and Highlights")
         let services = r.windows.services, job = ServiceStage.job("com.example.one")
         (services.present, services.rememberFrame, services.keepFrame) = ({ _ in }, { _, _ in }, { _ in })
         XCTAssertTrue(services.open(job) == nil)

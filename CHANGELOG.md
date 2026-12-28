@@ -121,6 +121,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: a program's window has a page Services with the services that it runs for or that start it.
   (#3155)
 - Process Inspector: the menu of a process goes to its service, and starts, stops and restarts it. (#3155)
+- Process Inspector: View > Comments and Highlights lists every entry; go to the program, change or remove it (#3169).
+- Process Inspector: a comment that is too long says by how much, and its beginning is kept when Prosper quits
+  (#3169).
 
 ## v2.213.0
 
