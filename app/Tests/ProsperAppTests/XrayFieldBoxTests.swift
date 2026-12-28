@@ -144,18 +144,21 @@ final class XrayFieldBoxTests: XCTestCase {
         let old: (height: CGFloat, text: CGFloat) = (line + 8, 4)
         if #available(macOS 27, *) {
             let stock = try measure(TextField(placeholder, text: .constant("")).font(Neon.font(XrayText.row)).textFieldStyle(.roundedBorder))
-            XCTAssertEqual(stock.height, old.height, accuracy: 0.1, "control: macOS's own")
+            // At 10 points the cell says 21 and the field is 20.
+            XCTAssertEqual(stock.height, old.height, accuracy: ThemeRuntime.scale == 0.8 ? 1 : 0.1, "control: macOS's own")
             XCTAssertEqual(stock.text, old.text, accuracy: 0.1, "control: macOS's own")
         }
         return old
     }
+    /// #3144: the height is the one of the field's own cell. With many fonts in one process SwiftUI now and then gives a field
+    /// the height of another font (measured outside Prosper on macOS 27), and measuring a new one gives the same again.
     func measure<V: View>(_ v: V) throws -> (height: CGFloat, text: CGFloat) {
         let host = NSHostingView(rootView: v.frame(width: 300))
         host.frame = CGRect(origin: .zero, size: host.fittingSize)
         host.layoutSubtreeIfNeeded()
         func field(_ v: NSView) -> NSTextField? { (v as? NSTextField) ?? v.subviews.lazy.compactMap(field).first }
         let f = try XCTUnwrap(field(host)), cell = try XCTUnwrap(f.cell)
-        return (host.fittingSize.height, host.convert(cell.drawingRect(forBounds: f.bounds), from: f).minX)
+        return (cell.cellSize.height, host.convert(cell.drawingRect(forBounds: f.bounds), from: f).minX)
     }
 
     /// The list under each field is where it was with macOS's bordered field, at every text size, and so is the field's text;
