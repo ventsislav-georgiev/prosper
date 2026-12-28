@@ -11,11 +11,15 @@
 import Foundation
 import Darwin
 
+/// #3138
+public enum CPUCoreKind: Sendable { case performance, efficiency }
+
 public struct CPUReader: StatsReader {
     private let facts: SystemFacts
     private let eFirst: Bool
     typealias Ticks = (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)
     private var prev: [Ticks] = []
+    private var kinds: [CPUCoreKind?] = []
     // Reference type: residency state lives across reads. nil on Intel / when the
     // IOReport "CPU Stats" group or DVFS tables are unavailable → freq stays NaN.
     private let freq: CPUFrequency?
@@ -57,6 +61,9 @@ public struct CPUReader: StatsReader {
             }
         }
 
+        if kinds.count != n {
+            kinds = Self.kinds(count: n, performance: facts.performanceCores, efficiency: facts.efficiencyCores, eFirst: eFirst)
+        }
         let loadAvg = Self.loadAverage()
         let uptime = Self.uptimeSeconds()
         // Residency is a ratio over the interval — both readers share the same
@@ -71,7 +78,7 @@ public struct CPUReader: StatsReader {
                              system: 0, user: 0, idle: 1,
                              perCore: Array(repeating: 0, count: n),
                              loadAverage: loadAvg, uptimeSeconds: uptime,
-                             freqE: f.0, freqP: f.1, isLoadKnown: false)
+                             freqE: f.0, freqP: f.1, isLoadKnown: false, kinds: kinds)
         }
         let isLoadKnown = Self.isLoadKnown(from: prev, to: cur)
 
@@ -101,7 +108,7 @@ public struct CPUReader: StatsReader {
             idle: sumTotal > 0 ? sumIdle / sumTotal : 1,
             perCore: perCore,
             loadAverage: loadAvg, uptimeSeconds: uptime,
-            freqE: f.0, freqP: f.1, isLoadKnown: isLoadKnown)
+            freqE: f.0, freqP: f.1, isLoadKnown: isLoadKnown, kinds: kinds)
     }
 
     /// #3117: time has passed and no counter went back. The counters are 32 bits wide and start again at 0 when full, so
@@ -131,13 +138,20 @@ public struct CPUReader: StatsReader {
         return max(0, Int(time(nil) - bt.tv_sec))
     }
 
+    /// #3138: which entry of the processor list is which kind of core. nil: the Mac names no kinds, or not this one.
+    static func kinds(count: Int, performance p: Int, efficiency e: Int, eFirst: Bool) -> [CPUCoreKind?] {
+        guard e > 0, p > 0, e + p <= count else { return Array(repeating: nil, count: count) }
+        let slow = [CPUCoreKind?](repeating: .efficiency, count: e), fast = [CPUCoreKind?](repeating: .performance, count: p)
+        let rest = [CPUCoreKind?](repeating: nil, count: count - e - p)
+        return eFirst ? slow + fast + rest : fast + rest + slow
+    }
+
     /// Average load of the E and P clusters from the per-core array.
     private func clusterLoads(_ perCore: [Double]) -> (efficiency: Double, performance: Double) {
-        let e = facts.efficiencyCores, p = facts.performanceCores
-        guard e > 0, p > 0, e + p <= perCore.count else { return (.nan, .nan) }
-        let eSlice = eFirst ? perCore[0..<e] : perCore[(perCore.count - e)...]
-        let pSlice = eFirst ? perCore[e..<(e + p)] : perCore[0..<p]
-        func avg(_ s: ArraySlice<Double>) -> Double { s.isEmpty ? 0 : s.reduce(0, +) / Double(s.count) }
-        return (avg(eSlice), avg(pSlice))
+        func avg(_ kind: CPUCoreKind) -> Double {
+            let all = zip(perCore, kinds).filter { $0.1 == kind }.map(\.0)
+            return all.isEmpty ? .nan : all.reduce(0, +) / Double(all.count)
+        }
+        return (avg(.efficiency), avg(.performance))
     }
 }

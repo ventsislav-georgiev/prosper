@@ -19,7 +19,8 @@ final class SystemInfoWindow {
     // Seams: a row orders no window front, touches no saved frame and reads nothing of this Mac.
     var makeModel: () -> SystemInfoModel = {
         SystemInfoModel(history: .shared, machine: SystemMachine(.current), page: Preferences.processInspectorSystemPage,
-                        keep: { Preferences.processInspectorSystemPage = $0 })
+                        keep: { Preferences.processInspectorSystemPage = $0 }, isPerCore: Preferences.processInspectorSystemCores,
+                        keepPerCore: { Preferences.processInspectorSystemCores = $0 })
     }
     var isCovered: (NSWindow) -> Bool = { !$0.occlusionState.contains(.visible) || $0.isMiniaturized }
     var present: (NSWindow) -> Void = { DockPolicy.present($0) }
@@ -101,7 +102,8 @@ protocol SystemStop: NSView {
 }
 
 /// #3100: the window's keys. Escape and Command-W close it, 1 to 9 open a section, Command-[ and Backspace go back, up and
-/// down go through the sections, Tab through every graph.
+/// down go through the sections, Tab through every graph. #3138: S turns the graphs of the cores on and off, up and down go
+/// from one of them to the next.
 final class SystemInfoNSWindow: MarketplaceClosableWindow {
     weak var model: SystemInfoModel?
     /// The keys 1 to 9 of the upper row, also on a keyboard whose digits need Shift.
@@ -123,8 +125,8 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
         if event.keyCode == 48, held.isEmpty || held == .shift { return goOn(in: stops, by: held == .shift ? -1 : 1, isRound: true) }
         guard held.isEmpty else { return false }
         switch event.keyCode {
-        case 126: return goOn(in: stops.filter { $0 is any SystemStop }, by: -1, isRound: false)
-        case 125: return goOn(in: stops.filter { $0 is any SystemStop }, by: 1, isRound: false)
+        case 126: return goOn(in: likeFocus, by: -1, isRound: false)
+        case 125: return goOn(in: likeFocus, by: 1, isRound: false)
         case 53:
             if !event.isARepeat { performClose(nil) }
             return true
@@ -132,6 +134,7 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
             if !event.isARepeat { _ = back() }
             return true
         case 115, 116, 119, 121: return scroll(event.keyCode)
+        case _ where isCoresKey(event): return turnCores(event)
         default:
             let place = event.charactersIgnoringModifiers.flatMap { Int($0) } ?? Self.digits.firstIndex(of: event.keyCode).map { $0 + 1 }
             guard let model, let place, (1...9).contains(place) else { return false }
@@ -139,6 +142,20 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
             if place <= sections.count { turn(to: sections[place - 1].name) }
             return true
         }
+    }
+
+    /// S, or the key in its place where the keyboard writes no Latin letters.
+    private func isCoresKey(_ event: NSEvent) -> Bool {
+        guard model?.page == SystemSection.cpu.name else { return false }
+        let text = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        return text == "s" || event.keyCode == 1 && !text.allSatisfy(\.isASCII)
+    }
+
+    /// The graph the keys stood on is gone then: they go on at the row of the page.
+    private func turnCores(_ event: NSEvent) -> Bool {
+        guard !event.isARepeat, let model, model.turnCores(), firstResponder is ProcessGraphView, !(firstResponder is any SystemStop) else { return true }
+        turn(to: model.page)
+        return true
     }
 
     /// #3137: the page's table, if it is longer than its room. The keys stand on no line of it, so these move it from anywhere.
@@ -178,15 +195,22 @@ final class SystemInfoNSWindow: MarketplaceClosableWindow {
         if let stop = marks.first(where: { $0.name == name }) ?? marks.first { makeFirstResponder(stop) }
     }
 
-    /// Everything the keys can stand on: the left column from top to bottom, then the page.
+    /// What up and down go through: the graphs of the cores from one of them, else the sections.
+    private var likeFocus: [NSView] {
+        firstResponder is SystemCoreView ? stops.filter { $0 is SystemCoreView } : stops.filter { $0 is any SystemStop }
+    }
+
+    /// Everything the keys can stand on: the left column from top to bottom, then the page line by line.
     private var stops: [NSView] {
         func all(_ view: NSView) -> [NSView] {
-            if view is any SystemStop || view is ProcessGraphView { return view.acceptsFirstResponder ? [view] : [] }
+            if view is any SystemStop || view is ProcessGraphView || view is SystemSwitchView { return view.acceptsFirstResponder ? [view] : [] }
             return view.subviews.flatMap(all)
         }
         guard let contentView else { return [] }
-        return all(contentView).map { ($0, $0.convert($0.bounds, to: nil)) }
-            .sorted { $0.1.minX != $1.1.minX ? $0.1.minX < $1.1.minX : $0.1.maxY > $1.1.maxY }.map(\.0)
+        return all(contentView).map { view in
+            let frame = view.convert(view.bounds, to: nil)
+            return (view, [view is SystemRowView ? 0 : 1, -frame.maxY.rounded(), frame.minX] as [CGFloat])
+        }.sorted { $0.1.lexicographicallyPrecedes($1.1) }.map(\.0)
     }
 
     private func goOn(in stops: [NSView], by step: Int, isRound: Bool) -> Bool {

@@ -1,0 +1,71 @@
+{
+ "entry": "3138",
+ "suite": "app",
+ "filter": "SystemInfoCoresTests",
+ "mutants": [
+  {
+   "name": "the-main-window-keeps-the-cores-too",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": "if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore) }",
+   "new": "sample.cores = MacCores(cpu.perCore)",
+   "filter": "SystemInfoCoresTests/testOnlyWhoAsksHasTheCoresKept",
+   "expect": "killed"
+  },
+  {
+   "name": "a-core-without-a-number-is-zero",
+   "file": "app/Sources/StatsCore/MacHistory.swift",
+   "old": ".rounded()) : Self.none }",
+   "new": ".rounded()) : 0 }",
+   "filter": "SystemInfoCoresTests/testWhatIsNotReadIsAGapAndNoZero",
+   "expect": "killed"
+  },
+  {
+   "name": "the-kinds-stand-the-other-way-round",
+   "file": "app/Sources/StatsCore/CPUReader.swift",
+   "old": "return eFirst ? slow + fast + rest : fast + rest + slow",
+   "new": "return eFirst ? fast + rest + slow : slow + fast + rest",
+   "filter": "SystemInfoCoresTests/testTheFastCoresComeFirstWhereverTheReaderHasThem",
+   "expect": "killed"
+  },
+  {
+   "name": "a-speed-of-the-time-the-page-was-away",
+   "file": "app/Sources/StatsCore/CPUSpeed.swift",
+   "old": "time > $0 && time - $0 <= MacHistory.longest",
+   "new": "time > $0",
+   "filter": "SystemInfoCoresTests/testASpeedNeedsAReadingShortlyBefore",
+   "expect": "killed"
+  },
+  {
+   "name": "old-readings-belong-to-other-cores",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
+   "old": "$0.cores.flatMap { $0.count == count ? $0[core.place] : nil }",
+   "new": "$0.cores.flatMap { $0[core.place] }",
+   "filter": "SystemInfoCoresTests/testAnotherNumberOfCoresBreaksTheLines",
+   "expect": "killed"
+  },
+  {
+   "name": "a-text-wider-than-its-cell",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoCores.swift",
+   "old": "text.width + 2 * margin <= cell.width && ",
+   "new": "",
+   "filter": "SystemInfoCoresTests/testAllCellsFitAtTheSmallestWindow",
+   "expect": "killed"
+  },
+  {
+   "name": "s-works-on-every-page",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoWindow.swift",
+   "old": "        guard model?.page == SystemSection.cpu.name else { return false }\n",
+   "new": "",
+   "filter": "SystemInfoCoresTests/testAPageTurnedMeanwhileKeepsTheSwitch",
+   "expect": "killed"
+  },
+  {
+   "name": "the-switch-is-forgotten",
+   "file": "app/Sources/ProsperApp/ProcessWindow/SystemInfoModel.swift",
+   "old": "        keepPerCore(reading.isPerCore)\n",
+   "new": "",
+   "filter": "SystemInfoCoresTests/testTheSwitchByKeyByClickAndByVoiceOver",
+   "expect": "killed"
+  }
+ ]
+}

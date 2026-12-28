@@ -41,14 +41,16 @@ public struct CPUSample: Sendable, Equatable {
     public let freqP: Double          // P-cluster GHz, residency-weighted (NaN if unknown)
     /// #3117: false: there is no load to show, the zeros stand for "nothing to compare with".
     public let isLoadKnown: Bool
+    /// #3138: the kind of each entry of `perCore`; empty: not said.
+    public let kinds: [CPUCoreKind?]
     public init(total: Double, performance: Double, efficiency: Double,
                 system: Double, user: Double, idle: Double, perCore: [Double],
                 loadAverage: [Double] = [], uptimeSeconds: Int = 0,
-                freqE: Double = .nan, freqP: Double = .nan, isLoadKnown: Bool = true) {
+                freqE: Double = .nan, freqP: Double = .nan, isLoadKnown: Bool = true, kinds: [CPUCoreKind?] = []) {
         self.total = total; self.performance = performance; self.efficiency = efficiency
         self.system = system; self.user = user; self.idle = idle; self.perCore = perCore
         self.loadAverage = loadAverage; self.uptimeSeconds = uptimeSeconds
-        self.freqE = freqE; self.freqP = freqP; self.isLoadKnown = isLoadKnown
+        self.freqE = freqE; self.freqP = freqP; self.isLoadKnown = isLoadKnown; self.kinds = kinds
     }
 }
 

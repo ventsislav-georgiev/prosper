@@ -13,7 +13,8 @@ struct SystemInfoView: View {
                 HStack(spacing: 0) {
                     SystemColumn(model: model).frame(width: SystemRowView.width).padding(sz(3))
                     Rectangle().fill(Neon.stroke).frame(width: 2)
-                    section.page(model.reading).environment(\.openLeader, model.openLeader).padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    section.page(model.reading).environment(\.openLeader, model.openLeader).environment(\.turnCores, { [weak model] in model?.turnCores() })
+                        .padding(sz(7)).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
                 VStack(spacing: 4) {
@@ -337,16 +338,27 @@ struct SystemCPUPage: View {
 
     var body: some View {
         SystemPage(title: "CPU", side: reading.machine.chip) {
-            SystemPageGraph(label: "", data: SystemSection.cpu.series(reading))
-        } numbers: {
-            HStack(spacing: sz(6)) {
-                Text("Utilization:")
-                Text(SystemText.text(reading.cpu, .percent)).monospacedDigit()
+            if reading.showsCores {
+                SystemCoreGrid(reading: reading).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                SystemPageGraph(label: "", data: SystemSection.cpu.series(reading))
             }
-            .font(Neon.font(15)).foregroundStyle(Neon.textPrimary)
-            .help("How much of all processor cores is in use")
-            .accessibilityElement(children: .combine)
+        } numbers: {
+            HStack(alignment: .firstTextBaseline, spacing: sz(14)) {
+                HStack(spacing: sz(6)) {
+                    Text("Utilization:")
+                    Text(SystemText.text(reading.cpu, .percent)).monospacedDigit()
+                }
+                .font(Neon.font(15)).foregroundStyle(Neon.textPrimary).fixedSize()
+                .help("How much of all processor cores is in use")
+                .accessibilityElement(children: .combine)
+                ViewThatFits(in: .horizontal) {
+                    SystemSpeedLine(speeds: SystemSpeed.all(reading), isShort: false)
+                    SystemSpeedLine(speeds: SystemSpeed.all(reading), isShort: true)
+                }
+            }
             SystemFigureBoxes(groups: SystemFigures.cpu(reading))
+            SystemCoreSwitch(isOn: reading.showsCores, isEnabled: reading.canBePerCore)
         }
     }
 }

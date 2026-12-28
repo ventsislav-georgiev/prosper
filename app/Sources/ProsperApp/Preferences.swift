@@ -250,6 +250,7 @@ enum Preferences {
         static let processInspectorGraphsOff = "processInspectorGraphsOff"
         static let processInspectorColoursOff = "processInspectorColoursOff"
         static let processInspectorSystemPage = "processInspectorSystemPage"
+        static let processInspectorSystemCores = "processInspectorSystemCores"
         static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
         static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
         static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
@@ -1942,6 +1943,12 @@ enum Preferences {
     static var processInspectorSystemPage: String {
         get { defaults.object(forKey: Keys.processInspectorSystemPage) as? String ?? "" }
         set { defaults.set(newValue, forKey: Keys.processInspectorSystemPage) }
+    }
+
+    /// #3138: one graph per core on the CPU page of System Information. No Settings pane has it.
+    static var processInspectorSystemCores: Bool {
+        get { defaults.object(forKey: Keys.processInspectorSystemCores) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.processInspectorSystemCores) }
     }
 
     /// #3128: sort, folded groups and column widths of the Statistics page. No Settings pane has it.

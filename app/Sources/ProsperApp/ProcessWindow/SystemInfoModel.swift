@@ -25,15 +25,22 @@ struct SystemDetail: Equatable, Sendable {
     var memory: MemorySample?
     /// #3137: by BSD name. nil: not read yet.
     var links: [String: NetworkLink]?
+    /// #3138: nil: not read yet.
+    var speed: CPUSpeed?
 
-    /// Asked off the main thread, once for each new sample and only for the open page.
-    static let live: @Sendable (SystemNeed) -> SystemDetail = { need in
+    /// Asked off the main thread, once for each new sample and only for the open page. #3138: each window has its own, for
+    /// the speed is measured from one reading to the next.
+    static func live() -> @Sendable (SystemNeed) -> SystemDetail {
+        let speed = CPUSpeedReader()
+        return { read($0, speed) }
+    }
+    private static func read(_ need: SystemNeed, _ speed: CPUSpeedReader) -> SystemDetail {
         switch need {
         case .load:
             var reader = CPUReader(frequency: false)
             let cpu = try? reader.read()
             return SystemDetail(load: cpu?.loadAverage ?? [], uptime: cpu.flatMap { $0.uptimeSeconds > 0 ? $0.uptimeSeconds : nil },
-                                processes: ProcessTable.count())
+                                processes: ProcessTable.count(), speed: speed.read())
         case .memory:
             var reader = MemoryReader()
             return SystemDetail(memory: try? reader.read())
@@ -54,6 +61,8 @@ struct SystemReading: Equatable {
     var leaders: [ProcessLeaders?] = []
     /// #3137: of the newest sample.
     var latest = MacNow()
+    /// #3138: what the person chose; `showsCores` is what is shown.
+    var isPerCore = false
 
     var newest: MacSample? { samples.last }
     /// #3137: a Mac that never gave a number for it has none.
@@ -332,7 +341,7 @@ final class SystemInfoModel: ObservableObject {
         }
     }
 
-    private let history: MacHistory, read: @Sendable (SystemNeed) -> SystemDetail, keep: (String) -> Void
+    private let history: MacHistory, read: @Sendable (SystemNeed) -> SystemDetail, keep: (String) -> Void, keepPerCore: (Bool) -> Void
     private var token: MacHistory.Token?
     private var isStarted = false, isStopped = false, isReading = false
     /// Goes up with each page and each rest: an answer from before is dropped.
@@ -340,13 +349,14 @@ final class SystemInfoModel: ObservableObject {
     /// The sample the page was read for.
     private var askedFor: Int?
 
-    init(history: MacHistory, machine: SystemMachine, read: @escaping @Sendable (SystemNeed) -> SystemDetail = SystemDetail.live,
-         page: String = "", keep: @escaping (String) -> Void = { _ in }, sections: [SystemSection]? = nil) {
-        (self.history, self.read, self.keep) = (history, read, keep)
+    init(history: MacHistory, machine: SystemMachine, read: @escaping @Sendable (SystemNeed) -> SystemDetail = SystemDetail.live(),
+         page: String = "", keep: @escaping (String) -> Void = { _ in }, isPerCore: Bool = false, keepPerCore: @escaping (Bool) -> Void = { _ in },
+         sections: [SystemSection]? = nil) {
+        (self.history, self.read, self.keep, self.keepPerCore) = (history, read, keep, keepPerCore)
         let sections = sections ?? SystemSection.all
         self.sections = sections
         self.page = sections.contains { $0.name == page } ? page : nil
-        reading = SystemReading(machine: machine)
+        reading = SystemReading(machine: machine, isPerCore: isPerCore)
     }
 
     var section: SystemSection? { sections.first { $0.name == page } }
@@ -378,10 +388,20 @@ final class SystemInfoModel: ObservableObject {
         ask()
     }
 
+    /// #3138: one graph for the processor, or one per core. false: this Mac has a single one.
+    @discardableResult
+    func turnCores() -> Bool {
+        guard reading.canBePerCore, !isStopped else { return false }
+        reading.isPerCore.toggle()
+        keepPerCore(reading.isPerCore)
+        return true
+    }
+
     private func wake() {
         guard isStarted, !isStopped, !isCovered, token == nil else { return }
         // #3137: every page has all the graphs, so all of it is read while this window can be seen; the main window asks for less.
-        token = history.hold([.network, .gpu]) { [weak self] in self?.take() }
+        // #3138: so are the cores, on every page: the reader has their numbers anyway, and the graphs are full when they are turned on.
+        token = history.hold([.network, .gpu, .cores]) { [weak self] in self?.take() }
         take()
     }
 

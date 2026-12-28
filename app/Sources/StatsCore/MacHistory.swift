@@ -7,6 +7,24 @@
 
 import Foundation
 
+/// #3138: the use of each core at one reading, in the order of `CPUSample.perCore`. Two bytes a core, in steps of 0.0015 %:
+/// 512 readings of 32 cores are 512 x (8 + 32 + 64) = 53 KB.
+public struct MacCores: Sendable, Equatable {
+    private static let whole: Double = 65_534, none = UInt16.max
+    private let parts: [UInt16]
+
+    /// nil: no core at all.
+    public init?(_ use: [Double]) {
+        guard !use.isEmpty else { return nil }
+        parts = use.map { $0.isFinite && $0 >= 0 ? UInt16((min(1, $0) * Self.whole).rounded()) : Self.none }
+    }
+    public var count: Int { parts.count }
+    /// 0...1; nil: that core gave no number, or there is none of that number.
+    public subscript(_ place: Int) -> Double? {
+        parts.indices.contains(place) && parts[place] != Self.none ? Double(parts[place]) / Self.whole : nil
+    }
+}
+
 public struct MacSample: Sendable, Equatable {
     public let time: Date
     /// #3133: seconds on a clock nobody sets, which goes on while the Mac sleeps.
@@ -21,21 +39,24 @@ public struct MacSample: Sendable, Equatable {
     public var netReceived: Double?, netSent: Double?
     /// #3137: 0...1, and bytes of the shared memory.
     public var gpu: Double?, gpuMemory: Double?
+    /// #3138
+    public var cores: MacCores?
 
     public init(time: Date, steady: Double = 0, cpuSystem: Double? = nil, cpuUser: Double? = nil, memoryUsed: Double? = nil,
                 swapUsed: Double? = nil, diskRead: Double? = nil, diskWrite: Double? = nil, netReceived: Double? = nil, netSent: Double? = nil,
-                gpu: Double? = nil, gpuMemory: Double? = nil) {
+                gpu: Double? = nil, gpuMemory: Double? = nil, cores: MacCores? = nil) {
         self.time = time; self.steady = steady
         self.cpuSystem = cpuSystem; self.cpuUser = cpuUser
         self.memoryUsed = memoryUsed; self.swapUsed = swapUsed
         self.diskRead = diskRead; self.diskWrite = diskWrite
         self.netReceived = netReceived; self.netSent = netSent
         self.gpu = gpu; self.gpuMemory = gpuMemory
+        self.cores = cores
     }
 }
 
-/// #3137: what is read only while a holder asks for it.
-public enum MacPart: Sendable { case network, gpu }
+/// #3137: what is read only while a holder asks for it. #3138: `cores` come with the processor in any case, and are only kept.
+public enum MacPart: Sendable { case network, gpu, cores }
 
 /// #3137: of the newest reading, what the samples do not keep.
 public struct MacNow: Sendable, Equatable {
@@ -46,6 +67,8 @@ public struct MacNow: Sendable, Equatable {
     public var gpu: GPUSample?
     /// nil: it was never asked for. A reading that fails once does not make it go.
     public var hasGPU: Bool?
+    /// #3138: of each core, as the reader last said; empty: not asked for yet.
+    public var coreKinds: [CPUCoreKind?] = []
     public init() {}
 }
 
@@ -157,6 +180,7 @@ public final class MacHistory: @unchecked Sendable {
         if follows, let cpu, cpu.isLoadKnown {
             sample.cpuSystem = cpu.system
             sample.cpuUser = max(0, cpu.total - cpu.system)
+            if asked.contains(.cores) { sample.cores = MacCores(cpu.perCore) }
         }
         if follows, let disk {
             sample.diskRead = disk.isReadKnown ? disk.readBytesPerSec : nil
@@ -175,6 +199,7 @@ public final class MacHistory: @unchecked Sendable {
             (latest.network, latest.gpu) = (network, gpu)
             if network != nil, latest.networkSince == nil { latest.networkSince = now.date }
             if asked.contains(.gpu) { latest.hasGPU = gpu != nil || latest.hasGPU == true }
+            if asked.contains(.cores), let cpu { latest.coreKinds = cpu.kinds }
             if !follows, !ring.isEmpty { add(MacSample(time: now.date, steady: now.steady)) }
             add(sample)
             return holders.filter { $0.value.told != nil }.map(\.key).sorted()

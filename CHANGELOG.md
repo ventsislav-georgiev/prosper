@@ -42,6 +42,9 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: the window of one program has a new page, Connections: its TCP and UDP sockets with local and
   remote address, port, protocol and state. Sort and filter them, copy remote addresses, and add columns for the
   services behind the ports and for when each was first seen. (#3135)
+- Process Inspector: the CPU page of System Information can show one graph per core, performance cores first (key S or
+  the box under the figures). It also shows how fast the performance and efficiency cores run now, beside the highest
+  speed they have. (#3138)
 
 ## v2.213.0
 

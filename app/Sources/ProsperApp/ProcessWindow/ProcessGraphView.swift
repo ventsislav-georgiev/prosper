@@ -142,11 +142,13 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
     var openLeader: ProcessLeaderOpen?
     /// #3133: in place of the hover text, until the mark goes on; `x`: where the pointer was.
     private(set) var word: (text: String, x: CGFloat?)?
+    /// Lines behind the graph, on the background of a card.
+    var hasGrid: Bool { style == .large }
 
     var plot: ProcessGraphPlot {
         if let kept { return kept }
         let plot = ProcessGraphPlot(samples: data.samples, isStacked: data.second != nil, scale: data.scale, newest: data.newest,
-                                    size: bounds.size, hasGrid: style == .large)
+                                    size: bounds.size, hasGrid: hasGrid)
         kept = plot
         return plot
     }
@@ -325,7 +327,7 @@ class ProcessGraphView: NSView, NSViewToolTipOwner {
         defer { context.restoreGState() }
         // A line that begins left of the graph stays out of what is beside it; the peak's ring may stand over the right edge.
         context.clip(to: CGRect(x: 0, y: 0, width: bounds.width + 8, height: bounds.height))
-        if isLarge {
+        if hasGrid {
             look.background.setFill()
             bounds.fill()
             look.line.setFill()

@@ -22,7 +22,7 @@ final class FakeMac: @unchecked Sendable {
             MacReaders(cpu: {
                 if self.fails { throw Broken() }
                 return CPUSample(total: self.system + self.user, performance: 0, efficiency: 0, system: self.system, user: self.user,
-                                 idle: 1 - self.system - self.user, perCore: [])
+                                 idle: 1 - self.system - self.user, perCore: self.cores, isLoadKnown: self.isLoadKnown, kinds: self.kinds)
             }, memory: {
                 if self.fails { throw Broken() }
                 return FakeMac.memory(used: self.used, swap: self.swap)
@@ -41,6 +41,9 @@ final class FakeMac: @unchecked Sendable {
             })
         })
     }
+    // #3138: as the reader gives them, the cores that save power first
+    var cores: [Double] = (0..<12).map { Double($0) / 20 }, isLoadKnown = true
+    var kinds: [CPUCoreKind?] = CPUReader.kinds(count: 12, performance: 8, efficiency: 4, eFirst: true)
     // #3137
     var received = 3_000_000.0, sent = 250_000.0, networkFails = false, hasGPU = true, networkReads = 0, gpuReads = 0
     var gpu = GPUSample(utilization: 0.4, name: "Example M9 Pro", usedMemory: 2 << 30, renderUtil: 0.35, tilerUtil: 0.1, coreCount: 20, allocatedMemory: 5 << 30)
@@ -65,6 +68,7 @@ final class FakeMac: @unchecked Sendable {
 /// What a page asks for, and how often.
 final class FakeDetail: @unchecked Sendable {
     private let lock = NSLock()
+    static let speed = CPUSpeed(performance: .init(now: 3.92, top: 4.51), efficiency: .init(now: 2.1, top: 2.75))
     private var _asked: [SystemNeed] = [], _held = false
     var asked: [SystemNeed] { lock.withLock { _asked } }
     var held: Bool { get { lock.withLock { _held } } set { lock.withLock { _held = newValue } } }
@@ -72,7 +76,7 @@ final class FakeDetail: @unchecked Sendable {
         lock.withLock { _asked.append(need) }
         while held { usleep(1_000) }
         switch need {
-        case .load: return SystemDetail(load: [2.31, 1.98, 1.75], uptime: 273_906, processes: 612)
+        case .load: return SystemDetail(load: [2.31, 1.98, 1.75], uptime: 273_906, processes: 612, speed: FakeDetail.speed)
         case .memory: return SystemDetail(memory: FakeMac.memory())
         case .links: return SystemDetail(links: FakeMac.links)
         }
