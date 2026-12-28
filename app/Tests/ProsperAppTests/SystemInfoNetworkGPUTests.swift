@@ -367,6 +367,7 @@ final class SystemInfoNetworkGPUTests: XCTestCase {
 
     /// #3141: with the day too, at the smallest window and each size of the interface, as regions with long forms write it.
     func testSinceWithTheDayFitsItsBox() async throws {
+        _ = ThemeStore.shared   // its first use sets the scale
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
         var calendar = Calendar(identifier: .gregorian)
