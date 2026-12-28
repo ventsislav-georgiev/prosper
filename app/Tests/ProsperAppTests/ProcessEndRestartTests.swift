@@ -118,7 +118,7 @@ final class ProcessEndRestartTests: XCTestCase {
         await eventually("nothing to wait for") { gone.fake.sent == ["301 TERM"] }
     }
 
-    func testAnAppInAnAppAndTwoCopiesOfOne() async {
+    func testAnAppInAnAppAndThreeCopiesOfOne() async {
         let all = [row(300, "Browser"), row(400, parent: 300, "Notebook"), row(401, parent: 400, "spelling")]
         let r = rig(all, apps: [300: browserFile, 400: notesFile])
         end(r, all.map(\.id))
@@ -131,10 +131,10 @@ final class ProcessEndRestartTests: XCTestCase {
         await run(r, "then its helper") { r.fake.sent.count >= 3 }
         XCTAssertEqual(r.fake.sent, ["300 QUIT", "400 QUIT", "401 TERM"])
 
-        let file = "/Applications/Browser.app/Contents/MacOS/Browser", copies = [row(300, "Browser", path: file), row(310, "Browser", path: file)]
-        let two = rig(copies, apps: [300: browserFile, 310: browserFile])
-        end(two, copies.map(\.id))
-        XCTAssertEqual(two.fake.sent, ["300 QUIT", "310 QUIT"], "neither waits for the other")
+        let file = "/Applications/Browser.app/Contents/MacOS/Browser", copies = [300, 310, 320].map { row($0, "Browser", path: file) }
+        let three = rig(copies, apps: [300: browserFile, 310: browserFile, 320: browserFile])
+        end(three, copies.map(\.id))
+        XCTAssertEqual(three.fake.sent, ["300 QUIT", "310 QUIT", "320 QUIT"], "none waits for another")
     }
 
     func testForceEndTakesAllAtOnceAndAClosedWindowEndsNothing() async {

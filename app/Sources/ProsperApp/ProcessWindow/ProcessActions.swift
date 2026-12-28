@@ -540,7 +540,8 @@ final class ProcessActions: ObservableObject {
             let others = apps.filter { $0.id != id }
             if let app = others.first(where: { $0.below.contains(id) }) { return app.id }
             guard let file = files[id] ?? nil else { return nil }
-            return others.first { $0.folder.map(file.hasPrefix) ?? false }?.id
+            let own = apps.first { $0.id == id }?.folder            // another copy of the same app does not stand above it
+            return others.first { $0.folder.map { $0 != own && file.hasPrefix($0) } ?? false }?.id
         }
         var result: [ProcessIdentity: ProcessIdentity] = [:]
         for target in asked.targets {

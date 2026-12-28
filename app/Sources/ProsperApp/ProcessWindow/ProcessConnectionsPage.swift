@@ -80,7 +80,7 @@ struct ProcessConnection {
 
     private func service(_ port: UInt16, _ none: String, _ services: ProcessServices?) -> PlainListCell {
         guard port > 0 else { return PlainListCell(none: none) }
-        guard let services else { return PlainListCell(unknown: "The names are read while one of the service columns is shown.") }
+        guard let services else { return PlainListCell(unknown: "The names are read while the program runs and one of the service columns is shown.") }
         guard socket.kind == .tcp || socket.kind == .udp, let name = services.name(port, isUDP: socket.kind == .udp).map(ProcessText.shown), !name.isEmpty else {
             return PlainListCell(none: "This Mac's list has no name for port \(port).")
         }

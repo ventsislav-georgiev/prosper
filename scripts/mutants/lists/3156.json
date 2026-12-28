@@ -13,9 +13,17 @@
   {
    "name": "a-helper-by-its-file-is-not-known",
    "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
-   "old": "$0.folder.map(file.hasPrefix) ?? false",
+   "old": "$0.folder.map { $0 != own && file.hasPrefix($0) } ?? false",
    "new": "$0.folder == file",
    "filter": "ProcessEndRestartTests/testTheAppIsAskedFirstAndItsHelpersEndAfterIt",
+   "expect": "killed"
+  },
+  {
+   "name": "another-copy-stands-above-the-app",
+   "file": "app/Sources/ProsperApp/ProcessWindow/ProcessActions.swift",
+   "old": "$0 != own && file.hasPrefix($0)",
+   "new": "file.hasPrefix($0)",
+   "filter": "ProcessEndRestartTests/testAnAppInAnAppAndThreeCopiesOfOne",
    "expect": "killed"
   },
   {

@@ -103,7 +103,8 @@ tag from the now-released section and put it on the new top draft.
 - Process Inspector: sizes over 1,024 GB are shown in TB, and temperatures are written the same way on every
   page. (#3151)
 - Process Inspector: a program window reads the memory map again only when asked, in half the memory. (#3160)
-- Process Inspector: a stuck disk holds up no more than its own calls; data in your folders is not looked at. (#3160)
+- Process Inspector: one program on a stuck disk no longer holds up the pages of others; data in your folders is not
+  looked at. (#3160)
 - Process Inspector: reserved memory, graphs after a pause, toolbar leaders and more entitlements are right. (#3160)
 - Process Inspector: End on an app and its helpers together asks the app first; its helpers end only after it. (#3156)
 - Process Inspector: Force End during a Restart is final, and Restart waits until macOS has let the old app go.
