@@ -1,7 +1,15 @@
 {
  "entry": 3140,
- "filter": "MemoryMapRegionTests|ProcessMemoryMapPageTests|ProcessLibrariesPageTests",
+ "filter": "MemoryMapReadingTests|MemoryMapRegionTests|ProcessMemoryMapPageTests|ProcessLibrariesPageTests",
  "mutants": [
+  {
+   "name": "a-guard-of-no-size-is-a-row",
+   "file": "app/Sources/StatsCore/MemoryMap.swift",
+   "old": "if region.size > 0 { all.regions.append(region) }",
+   "new": "all.regions.append(region)",
+   "filter": "MemoryMapReadingTests/testTheWalkAndItsEnds",
+   "expect": "killed"
+  },
   {
    "name": "copied-pages-are-shared",
    "file": "app/Sources/StatsCore/MemoryRegionKind.swift",

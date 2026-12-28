@@ -72,7 +72,7 @@ public struct MemoryRegion: Sendable, Equatable {
 }
 
 public struct MemoryMapReading: Sendable, Equatable {
-    /// A limit against a walk without an end; a large browser or a Java program has some thousands.
+    /// A limit against a walk without an end; most programs have a few thousand, one in about a thousand has more than this (#3140).
     public static let most = 50_000
     public var regions: [MemoryRegion]
     /// false: the limit was reached, or the walk broke off.
@@ -114,7 +114,8 @@ public struct MemoryMapReading: Sendable, Equatable {
                     all.isWhole = false
                     return all
                 }
-                all.regions.append(region)
+                // #3140: seen in one program of twenty: a guard of no size, at the address of the region after it.
+                if region.size > 0 { all.regions.append(region) }
                 at = end
             }
         }

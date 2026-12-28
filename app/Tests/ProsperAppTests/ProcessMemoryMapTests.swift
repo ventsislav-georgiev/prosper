@@ -390,7 +390,7 @@ final class ProcessMemoryMapPageTests: XCTestCase {
         _ = ThemeStore.shared
         let scale = ThemeRuntime.scale
         defer { ThemeRuntime.scale = scale }
-        for (size, still) in [(0.85, true), (1, false), (1.45, true)] as [(CGFloat, Bool)] {
+        for (size, still) in [(0.7, false), (0.85, true), (1, false), (1.45, true)] as [(CGFloat, Bool)] {
             ThemeRuntime.scale = size
             var all = [region(0x7FFF_0000_0000, 1_023 * M, tag: 2, pages: 65_472), region(0x7FFF_7000_0000, 1_023 * M, share: .shared, pages: 65_472, file: "/opt/example/a/very/long/path/to/a/file/that/does/not/fit.dylib")]
             for n in UInt64(0)..<80 { all.append(region(0x7FFF_F000_0000 + n * 0x10_000, tag: 30)) }

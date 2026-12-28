@@ -59,6 +59,10 @@ final class MemoryMapReadingTests: XCTestCase {
             let found = try XCTUnwrap(MemoryMapReading.read(7, onlyFiles: false, same, most: 100))
             XCTAssertTrue(found.regions.count <= 1 && !found.isWhole)
         }
+        // #3140: a guard of no size, then the region at the same address: two rows would have one identity.
+        let guarded = MemoryMapCalls(now: { 5 }, next: { [region = region(0x5000), none = region(0x5000, 0)] in $1 < 0x5000 ? .region(none) : $1 < 0x6000 ? .region(region) : .end },
+                                     nextFile: { _, _ in .end })
+        XCTAssertEqual(MemoryMapReading.read(7, onlyFiles: false, guarded), MemoryMapReading([region(0x5000)], time: 5))
         var asked = 0
         XCTAssertTrue(MemoryMapReading.read(7, onlyFiles: false, calls(all), isWanted: { asked += 1; return asked < 3 }) == nil)
         XCTAssertEqual(asked, 3, "asked between two calls")
